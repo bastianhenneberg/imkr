@@ -2253,4 +2253,58 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(repo.parent().unwrap());
     }
+
+    // Counter-checks of the review of 793c253 (#10628): more tools that
+    // fix or update with a flag, scripts reached through `@name`, and the
+    // main `target` spelled another way.
+    #[test]
+    fn more_fixing_flags_and_spellings_are_caught() {
+        for line in [
+            "npx biome check --write",
+            "npx biome check --apply",
+            "npx stylelint \"**/*.css\" --fix",
+            "npx jest --ci -u",
+            "npm test -- -u",
+            "php artisan test --update-snapshots",
+            "cargo insta test --accept",
+            "make fmt",
+        ] {
+            assert_eq!(check_form(line), None, "{line}");
+        }
+        let dir = temp("refs");
+        std::fs::write(
+            dir.join("composer.json"),
+            r#"{"scripts":{"lint":["@pint"],"pint":"pint","style":"php-cs-fixer fix"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("package.json"),
+            r#"{"scripts":{"lint":"npm run lint:js","lint:js":"eslint . --fix",
+                "build":"vite build && prettier --write dist"}}"#,
+        )
+        .unwrap();
+        let files = tree_of(&dir);
+        for line in [
+            "composer lint",
+            "composer style",
+            "pnpm lint",
+            "npm run build",
+        ] {
+            assert!(script_writes(&files, line), "{line}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let repo = repo("target-spelled");
+        std::fs::create_dir_all(repo.join("target")).unwrap();
+        let tree = repo.parent().unwrap().join(".worktrees/repo/review-x");
+        for given in [
+            repo.join("target/"),
+            repo.join("./target"),
+            repo.join("target/."),
+        ] {
+            let (dir, _) = build_dir_with(&repo, &tree, false, Some(given.clone())).unwrap();
+            assert!(dir.ends_with(".review-target"), "{}", given.display());
+        }
+        let _ = std::fs::remove_dir_all(repo.parent().unwrap());
+    }
 }
