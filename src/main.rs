@@ -36,6 +36,7 @@ mod release;
 mod render;
 mod reply;
 mod review;
+mod reviewer;
 mod screen;
 mod server;
 mod settings;
@@ -240,6 +241,18 @@ For scripts and agents:
                 shown in Ctrl+B O. --account as for keeper. Prints its
                 address. An agent that asks something first (trust the
                 folder?) is left asking: exit 1
+  spawn NAME --role reviewer --commits A..B [--level kurz|voll] [--print]
+        [--dir REPO] [--brief FILE|-] [same options]
+                a review bee (alias pruefer): imkr fixes the range to its
+                commit ids, makes a detached review tree
+                .worktrees/<repo>/review-NAME on its last commit and writes
+                the briefing itself: range, the project's rules and skills
+                (named, not copied; missing ones said), its check commands
+                ([review] commands in .imkr.toml, else AGENTS.md/CLAUDE.md,
+                else the manifests), the steps of the level (voll by
+                default) and the limits. Rust builds in a review target
+                shared beside the worktrees. --brief adds to it, --print
+                only shows it. Template: roles/reviewer.md beside the config
   fleet NAME [-n N] [--agent A] PROMPT
                 N agents (3, claude) on the same prompt, each in a worktree
                 window NAME-1 …; `fleet NAME --diff` compares what they did

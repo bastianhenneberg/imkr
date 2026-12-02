@@ -695,19 +695,53 @@ fn show(host: Option<&str>, name: &str) -> Result<()> {
     client::run(false, false, remote, false)
 }
 
+/// A review bee's own options (#10628): `--role reviewer --commits A..B
+/// [--level kurz|voll] [--print]`.
+struct Review {
+    commits: String,
+    level: crate::reviewer::Level,
+    print: bool,
+}
+
 /// `imkr spawn NAME --brief FILE [--host H] [--dir REPO] [--worktree]
 /// [--task N] [--keeper K] [--json]`: a bee, its own session with the
-/// default agent, that gets its briefing as the first message.
+/// default agent, that gets its briefing as the first message. With
+/// `--role reviewer` imkr writes the briefing (`--brief` adds to it).
 pub fn spawn(args: &[String], host: Option<String>) -> Result<()> {
     use crate::cli::{take_flag, take_value};
     const USAGE: &str = "usage: imkr spawn NAME --brief FILE|- [--host H] [--dir REPO] \
-                         [--worktree] [--task N] [--keeper K] [--account A] [--json]";
+                         [--worktree] [--task N] [--keeper K] [--account A] [--json]\n       \
+                         imkr spawn NAME --role reviewer --commits A..B [--level kurz|voll] \
+                         [--dir REPO] [--brief FILE|-] [--print] [same options]";
     if crate::cli::wants_help(args) {
         println!("{USAGE}");
         return Ok(());
     }
     let mut rest = args.to_vec();
-    let brief = take_value(&mut rest, "--brief")?.context(USAGE)?;
+    let role = take_value(&mut rest, "--role")?
+        .map(|r| crate::reviewer::Role::parse(&r))
+        .transpose()?;
+    let commits = take_value(&mut rest, "--commits")?;
+    let level = take_value(&mut rest, "--level")?
+        .map(|l| crate::reviewer::Level::parse(&l))
+        .transpose()?;
+    let print = take_flag(&mut rest, "--print");
+    let review = match role {
+        Some(crate::reviewer::Role::Reviewer) => Some(Review {
+            commits: commits.context("a reviewer needs --commits A..B (or one commit)")?,
+            level: level.unwrap_or(crate::reviewer::Level::Full),
+            print,
+        }),
+        None if commits.is_some() || level.is_some() || print => {
+            bail!("--commits, --level and --print are for --role reviewer")
+        }
+        None => None,
+    };
+    let brief = match take_value(&mut rest, "--brief")? {
+        Some(brief) => Some(brief),
+        None if review.is_some() => None,
+        None => bail!(USAGE),
+    };
     let dir = take_value(&mut rest, "--dir")?;
     let worktree = take_flag(&mut rest, "--worktree");
     let task = take_value(&mut rest, "--task")?
@@ -727,18 +761,75 @@ pub fn spawn(args: &[String], host: Option<String>) -> Result<()> {
     if !protocol::valid_session_name(name) {
         bail!("{name:?} is no session name: letters, digits, - and _");
     }
-    let text = if brief == "-" {
-        let mut text = String::new();
-        std::io::stdin().read_to_string(&mut text)?;
-        text
-    } else {
-        std::fs::read_to_string(&brief).with_context(|| format!("cannot read {brief}"))?
+    let text = match brief.as_deref() {
+        Some("-") => {
+            let mut text = String::new();
+            std::io::stdin().read_to_string(&mut text)?;
+            text
+        }
+        Some(brief) => {
+            std::fs::read_to_string(brief).with_context(|| format!("cannot read {brief}"))?
+        }
+        None => String::new(),
     };
-    if text.trim().is_empty() {
+    if text.trim().is_empty() && review.is_none() {
         bail!("the briefing is empty");
+    }
+    if review.is_some() && worktree {
+        bail!("a reviewer gets a review tree of its own: no --worktree with --role");
     }
     let mine = given.is_none();
     let from = given.unwrap_or_else(crate::cli::own_address);
+    // Only the briefing: nothing started, nothing recorded.
+    if let Some(review) = review.as_ref().filter(|r| r.print) {
+        if let Some(host) = &host {
+            let mut there = vec![
+                "spawn",
+                name.as_str(),
+                "--brief",
+                "-",
+                "--from",
+                from.as_str(),
+            ];
+            let task_text = task.map(|t| t.to_string());
+            review_args(
+                &mut there,
+                review,
+                dir.as_deref(),
+                account.as_deref(),
+                task_text.as_deref(),
+            );
+            let out = client::remote_output(host, &there, &text).map_err(|e| too_old(host, e))?;
+            print!("{out}");
+            return Ok(());
+        }
+        let (config, _) = crate::config::Config::load();
+        // Without --account no usage is measured for a mere look: the
+        // skills are those of the default account then.
+        let (tool, agent) = match account.as_deref() {
+            Some(_) => {
+                let (tool, agent, _) = agent_for(account.as_deref(), &config.default_agent)?;
+                (tool, agent)
+            }
+            None => (config.default_agent.clone(), "<agent>".to_owned()),
+        };
+        let made = review_brief(
+            name,
+            &from,
+            task,
+            review,
+            dir.as_deref(),
+            &tool,
+            &agent,
+            &text,
+            false,
+        )?;
+        for warning in &made.warnings {
+            eprintln!("{warning}");
+        }
+        print!("{}", made.text);
+        return Ok(());
+    }
 
     let bee = match &host {
         Some(host) => {
@@ -752,22 +843,39 @@ pub fn spawn(args: &[String], host: Option<String>) -> Result<()> {
                 "--json",
             ];
             let task_text = task.map(|t| t.to_string());
-            if let Some(dir) = &dir {
-                there.extend(["--dir", dir]);
-            }
-            if worktree {
-                there.push("--worktree");
-            }
             if let Some(by) = &by {
                 there.extend(["--by", by]);
             }
-            if let Some(task) = &task_text {
-                there.extend(["--task", task]);
+            match &review {
+                Some(review) => review_args(
+                    &mut there,
+                    review,
+                    dir.as_deref(),
+                    account.as_deref(),
+                    task_text.as_deref(),
+                ),
+                None => {
+                    if let Some(dir) = &dir {
+                        there.extend(["--dir", dir]);
+                    }
+                    if worktree {
+                        there.push("--worktree");
+                    }
+                    if let Some(task) = &task_text {
+                        there.extend(["--task", task]);
+                    }
+                    if let Some(account) = &account {
+                        there.extend(["--account", account]);
+                    }
+                }
             }
-            if let Some(account) = &account {
-                there.extend(["--account", account]);
-            }
-            let out = client::remote_output(host, &there, &text)?;
+            let out = client::remote_output(host, &there, &text).map_err(|e| {
+                if review.is_some() {
+                    too_old(host, e)
+                } else {
+                    e
+                }
+            })?;
             let value: serde_json::Value = serde_json::from_str(out.trim())
                 .with_context(|| format!("{host} answered {:?}", out.trim()))?;
             client::remember_host(host);
@@ -791,15 +899,44 @@ pub fn spawn(args: &[String], host: Option<String>) -> Result<()> {
                 bail!("there is a session {name} already");
             }
             let (config, _) = crate::config::Config::load();
-            let (_, agent, chosen) = agent_for(account.as_deref(), &config.default_agent)?;
-            let brief = if brief == "-" {
-                keep_brief(&crate::persist::state_dir()?, name, &text)?
-            } else {
-                std::fs::canonicalize(&brief)?
-            };
-            let cwd = match &dir {
-                Some(dir) => crate::template::home_dir(std::path::Path::new(dir)),
-                None => std::env::current_dir()?,
+            let (tool, agent, chosen) = agent_for(account.as_deref(), &config.default_agent)?;
+            let (brief, cwd) = match &review {
+                Some(review) => {
+                    let made = review_brief(
+                        name,
+                        &from,
+                        task,
+                        review,
+                        dir.as_deref(),
+                        &tool,
+                        &agent,
+                        &text,
+                        true,
+                    )?;
+                    for warning in &made.warnings {
+                        eprintln!("{warning}");
+                    }
+                    if let Some(target) = &made.target {
+                        // The server, and with it the bee's shell, inherits it.
+                        // SAFETY: no other thread runs yet.
+                        unsafe { std::env::set_var("CARGO_TARGET_DIR", target) };
+                    }
+                    let path = keep_brief(&crate::persist::state_dir()?, name, &made.text)?;
+                    (path, made.tree)
+                }
+                None => {
+                    let brief = brief.as_deref().unwrap_or("-");
+                    let path = if brief == "-" {
+                        keep_brief(&crate::persist::state_dir()?, name, &text)?
+                    } else {
+                        std::fs::canonicalize(brief)?
+                    };
+                    let cwd = match &dir {
+                        Some(dir) => crate::template::home_dir(std::path::Path::new(dir)),
+                        None => std::env::current_dir()?,
+                    };
+                    (path, cwd)
+                }
             };
             let (socket, pane, dir, ready) = start(name, &cwd, worktree, by.clone(), &agent)?;
             let brief = brief.display().to_string();
@@ -869,6 +1006,99 @@ pub fn spawn(args: &[String], host: Option<String>) -> Result<()> {
         println!("{}", bee.address);
     }
     Ok(())
+}
+
+/// The options a review bee is passed on to another machine with.
+fn review_args<'a>(
+    there: &mut Vec<&'a str>,
+    review: &'a Review,
+    dir: Option<&'a str>,
+    account: Option<&'a str>,
+    task: Option<&'a str>,
+) {
+    there.extend(["--role", "reviewer", "--commits", &review.commits]);
+    there.extend(["--level", review.level.word()]);
+    if review.print {
+        there.push("--print");
+    }
+    for (option, value) in [("--dir", dir), ("--account", account), ("--task", task)] {
+        if let Some(value) = value {
+            there.extend([option, value]);
+        }
+    }
+}
+
+/// An error from imkr on `host` that may not know `--role` yet.
+fn too_old(host: &str, error: anyhow::Error) -> anyhow::Error {
+    error.context(format!(
+        "imkr on {host} may be too old for --role: `imkr hosts sync` updates it"
+    ))
+}
+
+/// A review bee's briefing as made.
+struct Made {
+    text: String,
+    warnings: Vec<String>,
+    /// Where it works (planned only, with nothing made).
+    tree: PathBuf,
+    /// Its Rust build folder.
+    target: Option<PathBuf>,
+}
+
+/// Fixes the range, makes the review tree and the build folder (with
+/// `make`; else only says where they would be) and writes the briefing.
+#[allow(clippy::too_many_arguments)]
+fn review_brief(
+    name: &str,
+    keeper: &str,
+    task: Option<u64>,
+    review: &Review,
+    dir: Option<&str>,
+    tool: &str,
+    agent: &str,
+    extra: &str,
+    make: bool,
+) -> Result<Made> {
+    use crate::reviewer;
+    let from = match dir {
+        Some(dir) => crate::template::home_dir(Path::new(dir)),
+        None => std::env::current_dir()?,
+    };
+    let main = crate::worktree::main_root(&from)?;
+    let range = reviewer::resolve(&main, &review.commits)?;
+    let mut build = Vec::new();
+    let (config, _) = crate::config::Config::load();
+    let tree = if make {
+        let (tree, notes) = reviewer::make_tree(&main, name, &range.to, &config.worktree)?;
+        build.extend(notes);
+        tree
+    } else {
+        let setup = crate::worktree::setup_for(&main, &config.worktree)?;
+        reviewer::tree_dir(&main, name, &setup)?
+    };
+    let target = reviewer::build_dir(&main, &tree, make).map(|(dir, lines)| {
+        build.splice(0..0, lines);
+        dir
+    });
+    let places = reviewer::skill_places(&main, tool, agent);
+    let (text, warnings) = reviewer::build(&reviewer::Input {
+        name,
+        keeper,
+        task,
+        level: review.level,
+        repo: &main,
+        tree: &tree,
+        range: &range,
+        places: &places,
+        build,
+        extra: Some(extra),
+    })?;
+    Ok(Made {
+        text,
+        warnings,
+        tree,
+        target,
+    })
 }
 
 #[cfg(test)]

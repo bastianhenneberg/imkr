@@ -658,6 +658,62 @@ it should start empty. On another machine the briefing travels along on stdin an
 readable only by you. It prints the bee's address (`--json` for scripts) and notes the bee in
 the keeper's `bees.json`: `Ctrl+B O` shows each bee's task, and its briefing above its screen.
 
+### Review bees
+
+A bee that checks what another built gets its briefing from imkr itself:
+
+```bash
+imkr spawn check-login --role reviewer --commits a1b2c3..HEAD --dir ~/src/api --task 9133
+imkr spawn check-fix --role pruefer --commits 4d5e6f --level kurz --print
+```
+
+imkr fixes the range to commit ids at once (other bees commit on; the range does not move with
+them; one commit alone is just that one), makes a review tree — a detached git worktree
+`.worktrees/<repo>/review-NAME` on the range's last commit, with `[worktree]` copy, symlink and
+`post_create` — and starts the bee there, so open changes of other bees in the shared tree are
+not what it checks. The briefing names:
+
+- the range, with `git log` and `git diff --stat`;
+- the project's rules: `AGENTS.md` and `CLAUDE.md` with their sections and lines, to be read,
+  not copied;
+- the skills those name, and where each is — the repository (`.claude/skills`; one only in
+  `.agents/skills` is not loaded by Claude Code and is named with its path), the account the bee
+  starts in, or a plugin installed there. A named skill found nowhere is said in the briefing and
+  on stderr: skills of an account are not there under another account or on another machine,
+  which is why a project's rules belong in its repository. Checking skills found anywhere
+  (testing, review, e2e, and for a web app browser and DevStack) come with them;
+- the commands that check the project, each with where it came from. `[review] commands` in
+  `.imkr.toml` is all there is when given; else the command sections of `AGENTS.md`/`CLAUDE.md`
+  (code in them that starts with a known tool), then the manifests (`Cargo.toml`, `deny.toml`,
+  `package.json` scripts, `composer.json`, `Makefile`/`justfile`) for what the docs leave out.
+  What would change things is put in the form that only checks (`cargo fmt --check`,
+  `pint --test`, `--check` for `--write`); servers, installs, migrations and fixes are left out,
+  as is what a line forbids;
+- the steps of the level, `voll` (suite, gates, coverage per endpoint, code review, browser) or
+  `kurz` (suite, gates, the fix), the browser part only for a web app (`[review] web` decides
+  where imkr guesses wrong), with the warning that a DevStack serves the shared tree, not the
+  review tree;
+- the limits: tests only, on a branch `review/NAME` of the review tree, committed with
+  `git commit --only`; no product code, no push, no release.
+
+```toml
+# .imkr.toml
+[review]
+commands = ["cargo test --workspace", "cargo clippy --workspace --all-targets", "npm run check"]
+web = true
+notes = "Log in as admin@example.test in the DevStack."
+```
+
+A Rust repository builds in `.worktrees/<repo>/.review-target` (`CARGO_TARGET_DIR` in the bee's
+session), shared by its review bees — not the main checkout's `target`, where a build of another
+commit would replace the binary a running server uses. On btrfs or xfs the first one is filled
+from the main `target` without taking room (`cp --reflink`), else it starts cold; two builds at
+once wait for each other on cargo's lock. `--brief` adds the keeper's own notes, `--print` only
+shows the briefing. Its text is `roles/reviewer.md` next to the config if you put one there
+(`{{range}}`, `{{rules}}`, `{{skills}}`, `{{commands}}` and the others; one it lacks is added at
+its end). Afterwards `imkr worktree merge review/NAME` takes the bee's tests over and
+`imkr worktree rm review-NAME` removes the tree.
+
 When a bee stops, its keeper hears it without asking: a session started for somebody
 (`imkr spawn`, `imkr new --by ADDRESS`) sends them a message when its agent is done, blocked or
 failed and has stayed so for ten seconds:

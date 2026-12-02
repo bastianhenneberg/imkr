@@ -383,11 +383,16 @@ fn same_dir(a: &Path, b: &Path) -> bool {
     a.canonicalize().ok() == b.canonicalize().ok()
 }
 
-/// The worktree `name` of the repository `from` is in.
+/// The worktree `name` of the repository `from` is in: by name, branch or
+/// folder (a review tree `review-NAME` keeps its folder's name once its
+/// bee is on a branch of its own).
 pub fn find(from: &Path, name: &str) -> Result<Info> {
-    list(from)?
-        .into_iter()
-        .find(|w| w.name == name || w.branch == name)
+    let list = list(from)?;
+    let by_folder = |w: &Info| w.dir.file_name().is_some_and(|f| f == name);
+    let found = list.iter().position(|w| w.name == name || w.branch == name);
+    found
+        .or_else(|| list.iter().position(by_folder))
+        .map(|i| list[i].clone())
         .with_context(|| format!("no worktree {name}"))
 }
 

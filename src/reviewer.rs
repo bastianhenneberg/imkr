@@ -1,0 +1,1866 @@
+//! Review bees (#10628): `imkr spawn NAME --role reviewer --commits A..B`
+//! starts a bee that checks a fixed range of commits, with a briefing imkr
+//! writes itself from what the repository says about itself: its rules
+//! (AGENTS.md, CLAUDE.md, named by section, not copied), the skills they
+//! name and where those are, and the commands that check it — from
+//! `[review]` in `.imkr.toml`, else the docs, else the manifests.
+//!
+//! Everything here reads; only [`make_tree`] and [`build_dir`] write, and
+//! only into the review tree and the shared review build folder.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use anyhow::{Context, Result, bail};
+use serde::Deserialize;
+
+/// The built-in briefing; `roles/reviewer.md` next to the config replaces it.
+const TEMPLATE: &str = include_str!("roles/reviewer.md");
+
+/// Placeholders a briefing cannot do without: a template of one's own that
+/// lacks one gets that part added at its end.
+const NEEDED: [(&str, &str); 4] = [
+    ("range", "Bereich"),
+    ("rules", "Regeln des Projekts"),
+    ("skills", "Skills"),
+    ("commands", "Prüfbefehle"),
+];
+
+/// Lines of `git log` and `git diff --stat` the briefing shows at most; the
+/// bee reads the whole diff itself.
+const LOG_LINES: usize = 40;
+const STAT_LINES: usize = 60;
+
+/// The roles a bee can be given.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    Reviewer,
+}
+
+impl Role {
+    pub fn parse(word: &str) -> Result<Self> {
+        match word {
+            "reviewer" | "pruefer" | "prüfer" => Ok(Self::Reviewer),
+            _ => bail!("no role {word:?}: there is reviewer (pruefer)"),
+        }
+    }
+}
+
+/// How much a review covers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Level {
+    /// Suite, gates and a look at one fix.
+    Short,
+    /// Everything: coverage, code review, browser.
+    Full,
+}
+
+impl Level {
+    pub fn parse(word: &str) -> Result<Self> {
+        match word {
+            "kurz" | "short" => Ok(Self::Short),
+            "voll" | "full" => Ok(Self::Full),
+            _ => bail!("no level {word:?}: kurz (short) or voll (full)"),
+        }
+    }
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Short => "kurz",
+            Self::Full => "voll",
+        }
+    }
+}
+
+fn git(dir: &Path, args: &[&str]) -> Result<String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .context("could not run git")?;
+    if !output.status.success() {
+        bail!("{}", String::from_utf8_lossy(&output.stderr).trim());
+    }
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .trim_end()
+        .to_owned())
+}
+
+/// A range of commits, fixed to their ids when the review starts: other
+/// bees commit on, the range must not move with them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Range {
+    /// As the keeper wrote it.
+    pub spec: String,
+    /// The commit before the first one checked; `None` from the root.
+    pub from: Option<String>,
+    /// The last commit checked: the review tree stands on it.
+    pub to: String,
+}
+
+impl Range {
+    /// For git and the briefing: `FROM..TO`, or `TO` from the root.
+    pub fn shown(&self) -> String {
+        match &self.from {
+            Some(from) => format!("{from}..{}", self.to),
+            None => self.to.clone(),
+        }
+    }
+}
+
+fn commit(repo: &Path, rev: &str) -> Result<String> {
+    git(
+        repo,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("{rev}^{{commit}}"),
+        ],
+    )
+    .ok()
+    .filter(|s| !s.is_empty())
+    .with_context(|| format!("{rev:?} is no commit in {}", repo.display()))
+}
+
+/// `A..B`, `A..` (to HEAD) or a single commit `C` (just that one).
+pub fn resolve(repo: &Path, spec: &str) -> Result<Range> {
+    let spec = spec.trim();
+    if spec.contains("...") {
+        bail!("{spec:?}: give A..B, not A...B");
+    }
+    let (from, to) = match spec.split_once("..") {
+        Some((a, b)) => {
+            let to = commit(repo, if b.is_empty() { "HEAD" } else { b })?;
+            (Some(commit(repo, a)?), to)
+        }
+        None => {
+            let to = commit(repo, spec)?;
+            // The root commit has nothing before it.
+            (commit(repo, &format!("{to}^")).ok(), to)
+        }
+    };
+    if let Some(from) = &from {
+        let count = git(repo, &["rev-list", "--count", &format!("{from}..{to}")])?;
+        if count.trim() == "0" {
+            bail!("{spec:?} holds no commits: the first one is already in the second");
+        }
+    }
+    Ok(Range {
+        spec: spec.to_owned(),
+        from,
+        to,
+    })
+}
+
+fn capped(text: &str, max: usize, keep_last: bool) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    if lines.len() <= max {
+        return text.to_owned();
+    }
+    let mut out: Vec<String> = lines[..max].iter().map(|l| (*l).to_owned()).collect();
+    out.push(format!("… {} more lines", lines.len() - max));
+    if keep_last && let Some(last) = lines.last() {
+        out.push((*last).to_owned());
+    }
+    out.join("\n")
+}
+
+/// `git log --oneline` and `git diff --stat` of the range, shortened.
+fn log_and_stat(repo: &Path, range: &Range) -> (String, String) {
+    let shown = range.shown();
+    let (log, stat) = match &range.from {
+        Some(_) => (
+            git(repo, &["log", "--oneline", "--no-decorate", &shown]),
+            git(repo, &["diff", "--stat=100", &shown]),
+        ),
+        None => (
+            git(
+                repo,
+                &["log", "--oneline", "--no-decorate", "-1", &range.to],
+            ),
+            git(repo, &["show", "--stat=100", "--format=", &range.to]),
+        ),
+    };
+    let or_say = |r: Result<String>| r.unwrap_or_else(|e| format!("(git: {e})"));
+    (
+        capped(&or_say(log), LOG_LINES, false),
+        capped(&or_say(stat), STAT_LINES, true),
+    )
+}
+
+/// `[review]` in a project's `.imkr.toml`: says outright what imkr would
+/// otherwise guess.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Project {
+    /// The commands that check the project, run as given.
+    pub commands: Vec<String>,
+    /// Whether it is a web app (the browser part of the briefing).
+    pub web: Option<bool>,
+    /// Added to every review briefing of the project.
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct ProjectFile {
+    review: Project,
+}
+
+/// `[review]` of `repo`'s `.imkr.toml`; nothing without the file.
+pub fn project(repo: &Path) -> Result<Project> {
+    let path = repo.join(crate::worktree::PROJECT_FILE);
+    match std::fs::read_to_string(&path) {
+        Ok(text) => Ok(toml::from_str::<ProjectFile>(&text)
+            .with_context(|| format!("cannot read {}", path.display()))?
+            .review),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Project::default()),
+        Err(e) => Err(e).with_context(|| format!("cannot read {}", path.display())),
+    }
+}
+
+/// What a command checks; one of a kind per tool family is enough.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Test,
+    Types,
+    Format,
+    Deps,
+    Lint,
+    Build,
+    Other,
+}
+
+pub fn kind_of(line: &str) -> Kind {
+    let has = |words: &[&str]| words.iter().any(|w| line.contains(w));
+    if has(&["types:check", "typecheck", "type-check", "tsc"]) {
+        Kind::Types
+    } else if has(&[" test", "pest", "phpunit", "pytest", "nextest"]) {
+        Kind::Test
+    } else if has(&["fmt", "pint", "prettier", "format"]) {
+        Kind::Format
+    } else if has(&["deny", "audit"]) {
+        Kind::Deps
+    } else if has(&[
+        "clippy", "lint", "phpstan", "larastan", "analyse", " vet", "ruff", "mypy",
+    ]) {
+        Kind::Lint
+    } else if has(&["build", "cargo check"]) {
+        Kind::Build
+    } else if line.contains("check") {
+        Kind::Lint
+    } else {
+        Kind::Other
+    }
+}
+
+/// The tool family of a command: `npm test` and `pnpm test` are the same
+/// check, `cargo test` another.
+fn family(line: &str) -> &'static str {
+    let first = line.split_whitespace().next().unwrap_or_default();
+    match first {
+        "cargo" => "cargo",
+        "npm" | "pnpm" | "yarn" | "bun" | "npx" | "vp" | "tsc" | "deno" => "js",
+        "php" | "composer" | "pest" | "phpunit" => "php",
+        "make" | "just" => "make",
+        "pytest" | "ruff" | "mypy" => "python",
+        "go" => "go",
+        _ if first.contains("vendor/bin/") => "php",
+        _ => "other",
+    }
+}
+
+/// Whether `line` starts with a program that checks code; prose and paths
+/// in backticks do not.
+fn is_command(line: &str) -> bool {
+    let first = line.split_whitespace().next().unwrap_or_default();
+    matches!(
+        first,
+        "cargo"
+            | "npm"
+            | "pnpm"
+            | "yarn"
+            | "bun"
+            | "npx"
+            | "vp"
+            | "tsc"
+            | "deno"
+            | "composer"
+            | "php"
+            | "pest"
+            | "phpunit"
+            | "make"
+            | "just"
+            | "pytest"
+            | "ruff"
+            | "mypy"
+            | "go"
+    ) || first.starts_with("vendor/bin/")
+        || first.starts_with("./vendor/bin/")
+}
+
+/// Words that make a command one that changes or serves something: not
+/// run in a review.
+fn changes_things(word: &str) -> bool {
+    let word = word.trim_start_matches('-');
+    matches!(
+        word,
+        "dev"
+            | "serve"
+            | "watch"
+            | "start"
+            | "install"
+            | "ci"
+            | "add"
+            | "remove"
+            | "require"
+            | "update"
+            | "upgrade"
+            | "seed"
+            | "tinker"
+            | "fix"
+            | "run-script"
+            | "ssr"
+            | "preview"
+    ) || word.starts_with("migrate")
+        || word.starts_with("db:")
+        || word.ends_with(":fix")
+        || word.starts_with("dev:")
+}
+
+/// `line` in the form that checks without changing anything, and why it
+/// was changed; `None` for a command a review does not run.
+pub fn check_form(line: &str) -> Option<(String, Option<&'static str>)> {
+    let line = line.trim().trim_start_matches("$ ").trim();
+    if !is_command(line) {
+        return None;
+    }
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let first = words[0];
+    let second = words.get(1).copied().unwrap_or_default();
+    match first {
+        "cargo" => {
+            if !matches!(
+                second,
+                "test"
+                    | "clippy"
+                    | "fmt"
+                    | "check"
+                    | "deny"
+                    | "build"
+                    | "doc"
+                    | "nextest"
+                    | "audit"
+                    | "machete"
+            ) {
+                return None;
+            }
+            if second == "fmt" && !words.contains(&"--check") {
+                let mut out: Vec<&str> = Vec::new();
+                let mut put = false;
+                for w in &words {
+                    if *w == "--" && !put {
+                        out.push("--check");
+                        put = true;
+                    }
+                    out.push(w);
+                }
+                if !put {
+                    out.push("--check");
+                }
+                return Some((out.join(" "), Some("prüft statt umzuformatieren")));
+            }
+            Some((line.to_owned(), None))
+        }
+        "php" => {
+            (second == "artisan" && words.get(2) == Some(&"test")).then(|| (line.to_owned(), None))
+        }
+        "composer" => matches!(
+            second,
+            "test" | "lint" | "check" | "analyse" | "audit" | "validate" | "phpstan"
+        )
+        .then(|| (line.to_owned(), None)),
+        "make" | "just" => matches!(second, "test" | "check" | "lint" | "verify" | "ci")
+            .then(|| (line.to_owned(), None)),
+        _ if first.ends_with("vendor/bin/pint") => {
+            if words.contains(&"--test") {
+                return Some((line.to_owned(), None));
+            }
+            let mut out: Vec<&str> = words.iter().copied().filter(|w| *w != "--dirty").collect();
+            out.push("--test");
+            Some((out.join(" "), Some("prüft statt umzuformatieren")))
+        }
+        _ => {
+            if words.iter().any(|w| changes_things(w)) {
+                return None;
+            }
+            // `npm run X`: the script name decides.
+            if matches!(first, "npm" | "pnpm" | "yarn" | "bun") && second == "run" {
+                let script = words.get(2).copied().unwrap_or_default();
+                if script.is_empty() || script.split(':').any(changes_things) {
+                    return None;
+                }
+            }
+            let mut changed = None;
+            let out: Vec<String> = words
+                .iter()
+                .map(|w| match *w {
+                    "--write" => {
+                        changed = Some("prüft statt umzuformatieren");
+                        "--check".to_owned()
+                    }
+                    w => w.to_owned(),
+                })
+                .collect();
+            Some((out.join(" "), changed))
+        }
+    }
+}
+
+/// One command of the briefing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Check {
+    pub line: String,
+    pub kind: Kind,
+    /// Where it came from: `.imkr.toml`, `AGENTS.md:21`, `Cargo.toml`.
+    pub source: String,
+    /// Why imkr changed it, with what was written.
+    pub changed: Option<String>,
+}
+
+/// A Markdown heading: line number (from 1), level, title.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Heading {
+    pub line: usize,
+    pub level: usize,
+    pub title: String,
+}
+
+/// The headings of `text`, not counting `#` in code blocks.
+pub fn headings(text: &str) -> Vec<Heading> {
+    let mut out = Vec::new();
+    let mut fenced = false;
+    for (i, line) in text.lines().enumerate() {
+        if line.trim_start().starts_with("```") {
+            fenced = !fenced;
+            continue;
+        }
+        if fenced {
+            continue;
+        }
+        let level = line.chars().take_while(|c| *c == '#').count();
+        if level > 0 && line[level..].starts_with(' ') {
+            out.push(Heading {
+                line: i + 1,
+                level,
+                title: line[level..].trim().to_owned(),
+            });
+        }
+    }
+    out
+}
+
+/// The sections of `text` whose title holds one of `words` (lower case):
+/// the heading and the lines up to the next heading of the same level or
+/// above, each with its number.
+fn sections<'a>(text: &'a str, words: &[&str]) -> Vec<(Heading, Vec<(usize, &'a str)>)> {
+    let lines: Vec<&str> = text.lines().collect();
+    let all = headings(text);
+    let mut out = Vec::new();
+    for (i, heading) in all.iter().enumerate() {
+        let title = heading.title.to_lowercase();
+        if !words.iter().any(|w| title.contains(w)) {
+            continue;
+        }
+        let end = all[i + 1..]
+            .iter()
+            .find(|h| h.level <= heading.level)
+            .map_or(lines.len(), |h| h.line - 1);
+        let body = (heading.line..end).map(|n| (n + 1, lines[n])).collect();
+        out.push((heading.clone(), body));
+    }
+    out
+}
+
+/// The text in single backticks on `line`.
+fn code_spans(line: &str) -> Vec<&str> {
+    line.split('`').skip(1).step_by(2).collect()
+}
+
+/// Words that say "do not run this" on a line.
+fn forbids(line: &str) -> bool {
+    let line = line.to_lowercase();
+    ["do not", "don't", "never", "nicht ", "nie "]
+        .iter()
+        .any(|w| line.contains(w))
+}
+
+/// Headings that hold the commands of a project.
+const COMMAND_SECTIONS: [&str; 10] = [
+    "command", "check", "quality", "gate", "test", "verif", "prüf", "befehl", "lint", "format",
+];
+
+/// The checking commands named in the command sections of `text`, from
+/// inline code and code blocks; `file` for the source.
+pub fn doc_checks(file: &str, text: &str) -> Vec<Check> {
+    let mut out: Vec<Check> = Vec::new();
+    for (_, body) in sections(text, &COMMAND_SECTIONS) {
+        let mut fenced = false;
+        for (n, line) in body {
+            if line.trim_start().starts_with("```") {
+                fenced = !fenced;
+                continue;
+            }
+            let found: Vec<&str> = if fenced {
+                vec![line]
+            } else if forbids(line) {
+                Vec::new()
+            } else {
+                code_spans(line)
+            };
+            for raw in found {
+                let Some((line_out, why)) = check_form(raw) else {
+                    continue;
+                };
+                let source = format!("{file}:{n}");
+                add_doc_check(
+                    &mut out,
+                    line_out,
+                    why.map(|w| format!("{w}: `{}`", raw.trim())),
+                    source,
+                );
+            }
+        }
+    }
+    out
+}
+
+/// Adds a command found in the docs; one named again with the same program
+/// and subcommand (`cargo clippy …` twice) gives its flags to the first.
+fn add_doc_check(out: &mut Vec<Check>, line: String, changed: Option<String>, source: String) {
+    let key = |l: &str| l.split_whitespace().take(3).collect::<Vec<_>>().join(" ");
+    let short = |l: &str| l.split_whitespace().take(2).collect::<Vec<_>>().join(" ");
+    let kind = kind_of(&line);
+    // `npm run check` and `npm run build` are not the same: three words for
+    // a script, two for the rest.
+    let same = |c: &Check| {
+        c.kind == kind
+            && if line.split_whitespace().nth(1) == Some("run") {
+                key(&c.line) == key(&line)
+            } else {
+                short(&c.line) == short(&line)
+            }
+    };
+    if let Some(first) = out.iter_mut().find(|c| same(c)) {
+        let words: Vec<String> = first.line.split_whitespace().map(str::to_owned).collect();
+        let flags: Vec<&str> = line
+            .split_whitespace()
+            // Not what narrows a run to some tests (`--filter=x`).
+            .filter(|w| {
+                w.starts_with("--")
+                    && w.len() > 2
+                    && !w.contains('=')
+                    && !matches!(*w, "--filter" | "--package" | "--test" | "--bin" | "--lib")
+                    && !words.iter().any(|x| x == w)
+            })
+            .collect();
+        // Before a `--` that hands arguments on, if there is one.
+        if !flags.is_empty() {
+            let mut merged: Vec<String> = Vec::new();
+            let mut put = false;
+            for w in words {
+                if w == "--" && !put {
+                    merged.extend(flags.iter().map(|f| (*f).to_owned()));
+                    put = true;
+                }
+                merged.push(w);
+            }
+            if !put {
+                merged.extend(flags.iter().map(|f| (*f).to_owned()));
+            }
+            first.line = merged.join(" ");
+        }
+        let at = source.rsplit(':').next().unwrap_or_default();
+        let known = first
+            .source
+            .split(", ")
+            .any(|s| s.rsplit(':').next() == Some(at));
+        if !known {
+            first.source = format!("{}, :{at}", first.source);
+        }
+        return;
+    }
+    out.push(Check {
+        kind,
+        line,
+        source,
+        changed,
+    });
+}
+
+/// Which `npm` a project uses, by its lock file.
+fn package_manager(repo: &Path) -> &'static str {
+    if repo.join("pnpm-lock.yaml").exists() {
+        "pnpm"
+    } else if repo.join("yarn.lock").exists() {
+        "yarn"
+    } else if repo.join("bun.lock").exists() || repo.join("bun.lockb").exists() {
+        "bun"
+    } else {
+        "npm"
+    }
+}
+
+fn read_json(path: &Path) -> Option<serde_json::Value> {
+    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+}
+
+/// Scripts a review runs, by name.
+const SCRIPTS: [&str; 8] = [
+    "test",
+    "lint",
+    "check",
+    "typecheck",
+    "types:check",
+    "type-check",
+    "format:check",
+    "build",
+];
+
+/// What the manifests of `repo` say checks it: the fallback.
+pub fn manifest_checks(repo: &Path) -> Vec<Check> {
+    let mut out = Vec::new();
+    let mut put = |line: String, source: &str| {
+        out.push(Check {
+            kind: kind_of(&line),
+            line,
+            source: source.to_owned(),
+            changed: None,
+        });
+    };
+    if let Ok(text) = std::fs::read_to_string(repo.join("Cargo.toml")) {
+        let workspace = text
+            .parse::<toml::Table>()
+            .is_ok_and(|t| t.contains_key("workspace"));
+        let all = if workspace { " --workspace" } else { "" };
+        put(format!("cargo test{all}"), "Cargo.toml");
+        put(
+            format!("cargo clippy{all} --all-targets -- -D warnings"),
+            "Cargo.toml",
+        );
+        put(
+            format!("cargo fmt{} --check", if workspace { " --all" } else { "" }),
+            "Cargo.toml",
+        );
+        if repo.join("deny.toml").exists() {
+            put("cargo deny check".into(), "deny.toml");
+        }
+    }
+    if let Some(package) = read_json(&repo.join("package.json")) {
+        let pm = package_manager(repo);
+        if let Some(scripts) = package["scripts"].as_object() {
+            for name in SCRIPTS {
+                if scripts.contains_key(name) {
+                    let line = if name == "test" {
+                        format!("{pm} test")
+                    } else {
+                        format!("{pm} run {name}")
+                    };
+                    put(line, "package.json");
+                }
+            }
+        }
+    }
+    if let Some(composer) = read_json(&repo.join("composer.json")) {
+        let has = |name: &str| {
+            ["require", "require-dev"]
+                .iter()
+                .any(|k| composer[k].get(name).is_some())
+        };
+        if composer["scripts"].get("test").is_some() {
+            put("composer test".into(), "composer.json");
+        } else if repo.join("artisan").exists() {
+            put("php artisan test".into(), "composer.json");
+        } else if has("phpunit/phpunit") || has("pestphp/pest") {
+            put(
+                format!(
+                    "vendor/bin/{}",
+                    if has("pestphp/pest") {
+                        "pest"
+                    } else {
+                        "phpunit"
+                    }
+                ),
+                "composer.json",
+            );
+        }
+        if has("laravel/pint") {
+            put("vendor/bin/pint --test".into(), "composer.json");
+        }
+        if has("phpstan/phpstan") || has("larastan/larastan") || has("nunomaduro/larastan") {
+            put("vendor/bin/phpstan analyse".into(), "composer.json");
+        }
+    }
+    for file in ["Makefile", "justfile"] {
+        if let Ok(text) = std::fs::read_to_string(repo.join(file)) {
+            let tool = if file == "Makefile" { "make" } else { "just" };
+            for target in ["test", "check", "lint"] {
+                let starts = |l: &str| {
+                    l.strip_prefix(target)
+                        .is_some_and(|r| r.trim_start().starts_with(':'))
+                };
+                if text.lines().any(starts) {
+                    put(format!("{tool} {target}"), file);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The commands that check `repo`: `[review] commands` alone if given, else
+/// those of AGENTS.md/CLAUDE.md, with the manifests' for what the docs do
+/// not cover (by kind and tool family).
+pub fn checks(repo: &Path, project: &Project) -> Vec<Check> {
+    if !project.commands.is_empty() {
+        return project
+            .commands
+            .iter()
+            .map(|line| Check {
+                kind: kind_of(line),
+                line: line.clone(),
+                source: crate::worktree::PROJECT_FILE.to_owned(),
+                changed: None,
+            })
+            .collect();
+    }
+    let mut out = Vec::new();
+    for file in ["AGENTS.md", "CLAUDE.md"] {
+        if let Ok(text) = std::fs::read_to_string(repo.join(file)) {
+            for check in doc_checks(file, &text) {
+                if !out.iter().any(|c: &Check| c.line == check.line) {
+                    out.push(check);
+                }
+            }
+        }
+    }
+    for check in manifest_checks(repo) {
+        let covered = out
+            .iter()
+            .any(|c| c.kind == check.kind && family(&c.line) == family(&check.line));
+        if !covered {
+            out.push(check);
+        }
+    }
+    out
+}
+
+/// Whether `repo` is a web app: `[review] web`, else a Laravel route file or
+/// a frontend framework in package.json.
+pub fn is_web(repo: &Path, project: &Project) -> bool {
+    if let Some(web) = project.web {
+        return web;
+    }
+    if repo.join("routes/web.php").exists() {
+        return true;
+    }
+    let Some(package) = read_json(&repo.join("package.json")) else {
+        return false;
+    };
+    const FRAMEWORKS: [&str; 11] = [
+        "vite",
+        "@inertiajs/react",
+        "@inertiajs/vue3",
+        "react",
+        "vue",
+        "next",
+        "nuxt",
+        "svelte",
+        "@sveltejs/kit",
+        "astro",
+        "vite-plus",
+    ];
+    ["dependencies", "devDependencies"].iter().any(|k| {
+        package[k]
+            .as_object()
+            .is_some_and(|deps| FRAMEWORKS.iter().any(|f| deps.contains_key(*f)))
+    })
+}
+
+/// Headings that hold a project's rules and the skills it names.
+const RULE_SECTIONS: [&str; 6] = [
+    "skill",
+    "convention",
+    "konvention",
+    "regel",
+    "rule",
+    "guideline",
+];
+
+/// Whether `text` only imports AGENTS.md (`@AGENTS.md`), as CLAUDE.md often does.
+fn only_imports(text: &str) -> bool {
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    !lines.is_empty() && lines.iter().all(|l| l.starts_with('@'))
+}
+
+/// The rule files of `repo` as briefing lines: file, size, and the
+/// sections to read with their lines.
+pub fn rules(repo: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    for file in ["AGENTS.md", "CLAUDE.md"] {
+        let path = repo.join(file);
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        if only_imports(&text) {
+            let imports: Vec<&str> = text
+                .lines()
+                .map(str::trim)
+                .filter(|l| l.starts_with('@'))
+                .collect();
+            out.push(format!(
+                "- `{}` bindet nur ein: {}",
+                path.display(),
+                imports.join(", ")
+            ));
+            continue;
+        }
+        let all = headings(&text);
+        let top = all.iter().map(|h| h.level).min().unwrap_or(1);
+        let mut named: Vec<String> = all
+            .iter()
+            .filter(|h| {
+                let title = h.title.to_lowercase();
+                h.level <= top + 1
+                    || RULE_SECTIONS.iter().any(|w| title.contains(w))
+                    || COMMAND_SECTIONS.iter().any(|w| title.contains(w))
+            })
+            .map(|h| format!("{} (Z. {})", h.title, h.line))
+            .collect();
+        const SHOWN: usize = 14;
+        if named.len() > SHOWN {
+            let more = named.len() - SHOWN;
+            named.truncate(SHOWN);
+            named.push(format!("… {more} weitere"));
+        }
+        let mut line = format!("- `{}` ({} Zeilen)", path.display(), text.lines().count());
+        if !named.is_empty() {
+            line.push_str(&format!(" — Abschnitte: {}", named.join(", ")));
+        }
+        out.push(line);
+    }
+    if out.is_empty() {
+        out.push(
+            "- Das Repo hat weder AGENTS.md noch CLAUDE.md. Prüf gegen die Gepflogenheiten des \
+             umgebenden Codes und sag dem Keeper, dass das Projekt keine geschriebenen Regeln hat."
+                .to_owned(),
+        );
+    }
+    out
+}
+
+/// Whether `word` looks like a skill's name.
+fn skill_like(word: &str) -> bool {
+    let (plugin, name) = word.split_once(':').unwrap_or(("", word));
+    let ok = |s: &str| {
+        s.len() >= 3
+            && s.starts_with(|c: char| c.is_ascii_lowercase())
+            && s.chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    };
+    ok(name) && (plugin.is_empty() || ok(plugin))
+}
+
+/// A skill the rules name: where they name it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Named {
+    pub name: String,
+    pub at: String,
+}
+
+/// The skills the rule files of `repo` name: the first code span of a list
+/// item in a skills section, a span followed by "skill", or a span that is
+/// a skill `known` has.
+pub fn named_skills(repo: &Path, known: impl Fn(&str) -> bool) -> Vec<Named> {
+    let mut out: Vec<Named> = Vec::new();
+    for file in ["AGENTS.md", "CLAUDE.md"] {
+        let Ok(text) = std::fs::read_to_string(repo.join(file)) else {
+            continue;
+        };
+        for (heading, body) in sections(&text, &RULE_SECTIONS) {
+            let skills_section = heading.title.to_lowercase().contains("skill");
+            for (n, line) in body {
+                let trimmed = line.trim_start();
+                let item = trimmed.starts_with("- ") || trimmed.starts_with("* ");
+                for (i, span) in code_spans(line).into_iter().enumerate() {
+                    if !skill_like(span) {
+                        continue;
+                    }
+                    let after = line
+                        .split_once(&format!("`{span}`"))
+                        .map(|(_, rest)| rest.trim_start().to_lowercase())
+                        .unwrap_or_default();
+                    let said = (skills_section && item && i == 0)
+                        || after.starts_with("skill")
+                        || known(span);
+                    if said && !out.iter().any(|s| s.name == span) {
+                        out.push(Named {
+                            name: span.to_owned(),
+                            at: format!("{file}:{n}"),
+                        });
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Where a bee's agent finds skills, as imkr can tell.
+#[derive(Clone, Debug, Default)]
+pub struct SkillPlaces {
+    /// The repository's own folders, each with whether the agent loads it
+    /// by itself (Claude Code reads `.claude/skills`, Codex `.agents/skills`).
+    pub repo: Vec<(PathBuf, bool)>,
+    /// The account's (or user's) folder and how to call it.
+    pub account: Option<(PathBuf, String)>,
+    /// Installed plugins: name and install folder.
+    pub plugins: Vec<(String, PathBuf)>,
+}
+
+/// Where `skill` is, as a briefing word, or `None` if nowhere imkr looks.
+fn found_in(places: &SkillPlaces, skill: &str) -> Option<String> {
+    let (plugin, name) = skill.split_once(':').unwrap_or(("", skill));
+    let has = |dir: &Path| dir.join(name).join("SKILL.md").is_file();
+    if plugin.is_empty() {
+        for (dir, loaded) in &places.repo {
+            if has(dir) && *loaded {
+                return Some("Repo".to_owned());
+            }
+        }
+        if let Some((dir, label)) = &places.account
+            && has(dir)
+        {
+            return Some(label.clone());
+        }
+    }
+    for (plugin_name, dir) in &places.plugins {
+        if (plugin.is_empty() || plugin_name == plugin) && has(&dir.join("skills")) {
+            return Some(format!("Plugin {plugin_name}"));
+        }
+    }
+    if plugin.is_empty() {
+        for (dir, loaded) in &places.repo {
+            if has(dir) && !*loaded {
+                return Some(format!(
+                    "nur in `{}` — lädt dein Agent nicht von selbst: lies `{}`",
+                    dir.display(),
+                    dir.join(name).join("SKILL.md").display()
+                ));
+            }
+        }
+    }
+    None
+}
+
+/// The skills in `dir`: folder names with a SKILL.md.
+fn skills_in(dir: &Path) -> Vec<String> {
+    let mut out: Vec<String> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().join("SKILL.md").is_file())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    out.sort();
+    out
+}
+
+/// Skills that check: testing, review, end-to-end; browser and DevStack
+/// only for a web app.
+fn reviews(name: &str, web: bool) -> bool {
+    let name = name.rsplit(':').next().unwrap_or(name);
+    name.contains("test")
+        || name.contains("review")
+        || name.contains("e2e")
+        || name == "qa"
+        || (web && (name.contains("browser") || name == "devstack"))
+}
+
+/// The skills part of the briefing, and the named skills nowhere to be
+/// found (for the keeper, on stderr too).
+pub fn skills_text(repo: &Path, places: &SkillPlaces, web: bool) -> (String, Vec<String>) {
+    let named = named_skills(repo, |s| found_in(places, s).is_some());
+    let mut lines = Vec::new();
+    let mut missing = Vec::new();
+    if named.is_empty() {
+        lines.push("- Die Regeln nennen keine Skills.".to_owned());
+    }
+    for skill in &named {
+        match found_in(places, &skill.name) {
+            Some(place) => lines.push(format!(
+                "- `{}` — genannt in {}; da: {place}",
+                skill.name, skill.at
+            )),
+            None => {
+                lines.push(format!(
+                    "- `{}` — genannt in {}; **fehlt** für dieses Konto/diesen Rechner",
+                    skill.name, skill.at
+                ));
+                missing.push(skill.name.clone());
+            }
+        }
+    }
+    let mut checking: Vec<String> = Vec::new();
+    let mut all: Vec<String> = places.repo.iter().flat_map(|(d, _)| skills_in(d)).collect();
+    if let Some((dir, _)) = &places.account {
+        all.extend(skills_in(dir));
+    }
+    for (plugin, dir) in &places.plugins {
+        all.extend(
+            skills_in(&dir.join("skills"))
+                .into_iter()
+                .map(|s| format!("{plugin}:{s}")),
+        );
+    }
+    for skill in all {
+        if reviews(&skill, web)
+            && !named.iter().any(|n| n.name == skill)
+            && !checking.contains(&skill)
+        {
+            checking.push(skill);
+        }
+    }
+    lines.push(String::new());
+    lines.push("Prüf-Skills:".to_owned());
+    for skill in &checking {
+        let place = found_in(places, &skill.clone()).unwrap_or_default();
+        lines.push(format!("- `{skill}` — da: {place}"));
+    }
+    lines.push(
+        "- `code-review`, `security-review` — in Claude Code eingebaut, wenn sie in deiner Liste stehen"
+            .to_owned(),
+    );
+    (lines.join("\n"), missing)
+}
+
+/// Where the agent `tool`, started as `agent` (`<claude@work>` or a plain
+/// placeholder), finds skills besides the repository: its account's
+/// folder and the plugins installed there.
+pub fn skill_places(repo: &Path, tool: &str, agent: &str) -> SkillPlaces {
+    let codex = tool == "codex";
+    let repo_dirs = vec![
+        (repo.join(".claude/skills"), !codex),
+        (repo.join(".agents/skills"), codex),
+    ];
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    let account = agent
+        .strip_prefix('<')
+        .and_then(|a| a.strip_suffix('>'))
+        .and_then(|a| a.split_once('@'))
+        .and_then(|(tool, name)| {
+            let dir = crate::persist::state_dir()
+                .ok()?
+                .join("accounts")
+                .join(tool)
+                .join(name);
+            Some((dir, format!("Konto {tool}:{name}")))
+        })
+        .or_else(|| {
+            let (var, own) = match tool {
+                "claude" => ("CLAUDE_CONFIG_DIR", ".claude"),
+                "codex" => ("CODEX_HOME", ".codex"),
+                _ => return None,
+            };
+            Some(match std::env::var_os(var) {
+                Some(dir) => (PathBuf::from(dir), format!("Konto ({var})")),
+                None => (home.join(own), format!("~/{own}")),
+            })
+        });
+    let plugins = account
+        .as_ref()
+        .and_then(|(root, _)| read_json(&root.join("plugins/installed_plugins.json")))
+        .and_then(|v| v["plugins"].as_object().cloned())
+        .map(|all| {
+            all.iter()
+                .filter_map(|(key, installs)| {
+                    let name = key.split('@').next().unwrap_or(key).to_owned();
+                    let path = installs.as_array()?.last()?["installPath"].as_str()?;
+                    Some((name, PathBuf::from(path)))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    SkillPlaces {
+        repo: repo_dirs,
+        account: account.map(|(root, label)| (root.join("skills"), label)),
+        plugins,
+    }
+}
+
+/// The commands part of the briefing.
+fn commands_text(checks: &[Check]) -> String {
+    if checks.is_empty() {
+        return "- imkr hat keine Prüfbefehle gefunden. Such sie in den Regeln oben und sag dem \
+                 Keeper, dass das Projekt sie in `.imkr.toml` unter `[review] commands` nennen sollte."
+            .to_owned();
+    }
+    checks
+        .iter()
+        .map(|c| {
+            let mut line = format!("- `{}` — aus {}", c.line, c.source);
+            if let Some(changed) = &c.changed {
+                line.push_str(&format!(" (geändert, {changed})"));
+            }
+            line
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// What a review tree needs besides its checkout, as briefing lines.
+fn needs(tree: &Path, repo: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    let missing = |dir: &str| repo.join(dir).exists() && !tree.join(dir).exists();
+    if missing("vendor") {
+        out.push(
+            "- `vendor/` fehlt im Prüfbaum (git trägt es nicht). `composer install` im Prüfbaum, \
+             oder das Projekt nennt es in `.imkr.toml` unter `[worktree] symlink`."
+                .to_owned(),
+        );
+    }
+    if missing("node_modules") {
+        out.push(
+            "- `node_modules/` fehlt im Prüfbaum. Installier es dort mit dem Lockfile (`npm ci` \
+             o. ä.), oder das Projekt nennt es in `.imkr.toml` unter `[worktree] symlink`."
+                .to_owned(),
+        );
+    }
+    if missing(".env") {
+        out.push(
+            "- `.env` fehlt im Prüfbaum: `[worktree] copy = [\".env\"]` in `.imkr.toml` holt sie mit."
+                .to_owned(),
+        );
+    }
+    out
+}
+
+/// What [`build`] needs.
+pub struct Input<'a> {
+    pub name: &'a str,
+    /// The keeper's address the bee reports to.
+    pub keeper: &'a str,
+    pub task: Option<u64>,
+    pub level: Level,
+    /// The main checkout.
+    pub repo: &'a Path,
+    /// The review tree (planned or made).
+    pub tree: &'a Path,
+    pub range: &'a Range,
+    pub places: &'a SkillPlaces,
+    /// Lines about the build folder and the tree's setup.
+    pub build: Vec<String>,
+    /// The keeper's own additions (`--brief`).
+    pub extra: Option<&'a str>,
+}
+
+/// The briefing, and what the keeper should hear (a named skill missing,
+/// a template of one's own without a needed part).
+pub fn build(input: &Input) -> Result<(String, Vec<String>)> {
+    let project = project(input.repo)?;
+    let web = is_web(input.repo, &project);
+    let checks = checks(input.repo, &project);
+    let (skills, missing) = skills_text(input.repo, input.places, web);
+    let (log, stat) = log_and_stat(input.repo, input.range);
+    let mut warnings: Vec<String> = missing
+        .iter()
+        .map(|s| format!("the rules name the skill {s}, which this account/machine does not have"))
+        .collect();
+    let mut build = input.build.clone();
+    build.extend(needs(input.tree, input.repo));
+    if input.repo.join("artisan").exists() && !input.repo.join("Cargo.toml").exists() {
+        build.push(
+            "- PHP-Tests: der DevStack-Container (Skill `devstack`) mountet den geteilten Baum, \
+             nicht deinen Prüfbaum. Laufen sie dort, vergleich wie im Browser-Teil, ob der \
+             geteilte Baum den geprüften Commit enthält."
+                .to_owned(),
+        );
+    }
+    let build = if build.is_empty() {
+        String::new()
+    } else {
+        format!("\nBau und Umgebung:\n\n{}", build.join("\n"))
+    };
+    let mut extra = String::new();
+    if let Some(notes) = project.notes.as_deref().filter(|n| !n.trim().is_empty()) {
+        extra.push_str(&format!(
+            "\n## Hinweise des Projekts (.imkr.toml)\n\n{}\n",
+            notes.trim()
+        ));
+    }
+    if let Some(more) = input.extra.filter(|t| !t.trim().is_empty()) {
+        extra.push_str(&format!("\n## Zusatz vom Keeper\n\n{}\n", more.trim()));
+    }
+    // Not run from a pane ("the user at …"): no address to report to.
+    let keeper = if input.keeper.contains(char::is_whitespace) {
+        warnings.push(
+            "not started from a keeper's pane: the briefing has no address to report to".into(),
+        );
+        "<Adresse des Keepers>".to_owned()
+    } else {
+        input.keeper.to_owned()
+    };
+    let vars: Vec<(&str, String)> = vec![
+        ("name", input.name.to_owned()),
+        ("keeper", keeper),
+        (
+            "task",
+            input
+                .task
+                .map(|t| format!(", Task #{t}"))
+                .unwrap_or_default(),
+        ),
+        ("level", input.level.word().to_owned()),
+        ("repo", input.repo.display().to_string()),
+        ("tree", input.tree.display().to_string()),
+        ("range", input.range.shown()),
+        ("to", input.range.to.clone()),
+        ("log", log),
+        ("stat", stat),
+        ("rules", rules(input.repo).join("\n")),
+        ("skills", skills),
+        ("commands", commands_text(&checks)),
+        ("build", build),
+        ("extra", extra),
+    ];
+    let flags = [
+        ("voll", input.level == Level::Full),
+        ("kurz", input.level == Level::Short),
+        ("web", web),
+    ];
+    let (template, own) = template();
+    let (text, lacking) = fill(&template, &vars, &flags);
+    if let Some(own) = own {
+        for (key, _) in &lacking {
+            warnings.push(format!(
+                "{} has no {{{{{key}}}}}: added at its end",
+                own.display()
+            ));
+        }
+    }
+    Ok((text, warnings))
+}
+
+/// The template: `roles/reviewer.md` next to the config if there is one
+/// (and which), else the built-in one.
+fn template() -> (String, Option<PathBuf>) {
+    let own = crate::config::path()
+        .ok()
+        .and_then(|p| Some(p.parent()?.join("roles/reviewer.md")));
+    match own.as_ref().and_then(|p| std::fs::read_to_string(p).ok()) {
+        Some(text) if !text.trim().is_empty() => (text, own),
+        _ => (TEMPLATE.to_owned(), None),
+    }
+}
+
+/// `template` with `{{key}}` filled in, `{{#flag}}…{{/flag}}` kept or left
+/// out, and the [`NEEDED`] parts it lacks added at its end (returned too).
+pub fn fill(
+    template: &str,
+    vars: &[(&str, String)],
+    flags: &[(&str, bool)],
+) -> (String, Vec<(&'static str, &'static str)>) {
+    let mut text = template.to_owned();
+    for (flag, on) in flags {
+        let open = format!("{{{{#{flag}}}}}");
+        let close = format!("{{{{/{flag}}}}}");
+        while let Some(start) = text.find(&open) {
+            let Some(len) = text[start..].find(&close) else {
+                break;
+            };
+            let end = start + len;
+            let inner = text[start + open.len()..end].to_owned();
+            let mut after = end + close.len();
+            // The line a tag stood on alone goes with it.
+            if text[after..].starts_with('\n') {
+                after += 1;
+            }
+            let inner = inner.strip_prefix('\n').unwrap_or(&inner).to_owned();
+            text.replace_range(start..after, if *on { &inner } else { "" });
+        }
+    }
+    let lacking: Vec<(&'static str, &'static str)> = NEEDED
+        .iter()
+        .filter(|(key, _)| !text.contains(&format!("{{{{{key}}}}}")))
+        .copied()
+        .collect();
+    for (key, title) in &lacking {
+        text.push_str(&format!("\n## {title}\n\n{{{{{key}}}}}\n"));
+    }
+    for (key, value) in vars {
+        text = text.replace(&format!("{{{{{key}}}}}"), value);
+    }
+    (text, lacking)
+}
+
+/// The folder the review tree of bee `name` goes in: beside the other
+/// worktrees of `main` (`.worktrees/<repo>/review-NAME`).
+pub fn tree_dir(main: &Path, name: &str, setup: &crate::worktree::Setup) -> Result<PathBuf> {
+    let base =
+        crate::worktree::base_for(main, setup).context("the repository has no folder above it")?;
+    crate::worktree::dir_for(main, &format!("review-{name}"), &base)
+        .context("the repository has no name")
+}
+
+/// Makes the review tree: a detached worktree of `main` on `to`, with what
+/// `[worktree]` copies and links, and its `post_create` run (output on
+/// stderr). Says what it did, and what failed.
+pub fn make_tree(
+    main: &Path,
+    name: &str,
+    to: &str,
+    global: &crate::worktree::Setup,
+) -> Result<(PathBuf, Vec<String>)> {
+    let setup = crate::worktree::setup_for(main, global)?;
+    let dir = tree_dir(main, name, &setup)?;
+    if dir.symlink_metadata().is_ok() {
+        bail!(
+            "{} is there already: a review gets a fresh tree, remove the old one with \
+             `imkr worktree rm review-{name} --force`",
+            dir.display()
+        );
+    }
+    if let Some(parent) = dir.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    git(
+        main,
+        &["worktree", "add", "--detach", &dir.to_string_lossy(), to],
+    )?;
+    let mut notes: Vec<String> = crate::worktree::prepare(main, &dir, &setup)?
+        .into_iter()
+        .map(|done| format!("- Prüfbaum: {done} (aus [worktree])"))
+        .collect();
+    for step in &setup.post_create {
+        let status = Command::new("sh")
+            .args(["-c", step])
+            .current_dir(&dir)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::io::stderr())
+            .status();
+        if !status.is_ok_and(|s| s.success()) {
+            notes.push(format!(
+                "- `post_create` `{step}` ist im Prüfbaum gescheitert: führ ihn selbst aus oder sag es dem Keeper."
+            ));
+        }
+    }
+    Ok((dir, notes))
+}
+
+/// The build folder review bees of a Rust repository share, and the lines
+/// that say so. Not the main checkout's `target`: a build of another commit
+/// there would overwrite the binary a running dev server or a building bee
+/// uses. One folder per repository beside its worktrees, so the second
+/// review is warm; first filled from the main `target` where the disk can
+/// share blocks (`cp --reflink=always`, btrfs/xfs), else built cold. Two
+/// reviews at once wait for each other on cargo's own lock.
+pub fn build_dir(main: &Path, tree: &Path, make: bool) -> Option<(PathBuf, Vec<String>)> {
+    if !main.join("Cargo.toml").exists() {
+        return None;
+    }
+    if let Some(given) = std::env::var_os("CARGO_TARGET_DIR") {
+        let given = PathBuf::from(given);
+        return Some((
+            given.clone(),
+            vec![format!(
+                "- `CARGO_TARGET_DIR={}` gilt schon für dich (vom Aufrufer).",
+                given.display()
+            )],
+        ));
+    }
+    let dir = tree.parent()?.join(".review-target");
+    let mut lines = vec![format!(
+        "- Rust baut nach `CARGO_TARGET_DIR={}`, gemeinsam für die Prüf-Bienen dieses Repos (in \
+         deiner Sitzung gesetzt). Nicht das `target` des Hauptbaums: dort überschriebe dein Bau \
+         das Binary, das der Hauptbaum gerade nutzt. Prüfen zwei gleichzeitig, wartet einer \
+         („Blocking waiting for file lock“) — das ist richtig so.",
+        dir.display()
+    )];
+    if make && !dir.exists() {
+        let source = main.join("target");
+        let copied = source.is_dir()
+            && Command::new("cp")
+                .args(["-a", "--reflink=always"])
+                .arg(&source)
+                .arg(&dir)
+                .stderr(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success());
+        if copied {
+            lines.push("- Der Ordner ist aus dem `target` des Hauptbaums vorbelegt (geteilte Blöcke, kein Platz).".to_owned());
+        } else {
+            let _ = std::fs::remove_dir_all(&dir);
+            let _ = std::fs::create_dir_all(&dir);
+            lines.push("- Der Ordner ist neu: der erste Bau ist kalt.".to_owned());
+        }
+    }
+    Some((dir, lines))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("imkr-reviewer-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn sh(dir: &Path, script: &str) {
+        let status = Command::new("sh")
+            .args(["-c", script])
+            .current_dir(dir)
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@t")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@t")
+            .status()
+            .unwrap();
+        assert!(status.success(), "{script}");
+    }
+
+    fn repo(name: &str) -> PathBuf {
+        let dir = temp(name).join("repo");
+        std::fs::create_dir_all(&dir).unwrap();
+        sh(
+            &dir,
+            "git init -q -b main && echo a > a && git add a && git commit -qm one \
+             && echo b > b && git add b && git commit -qm two \
+             && echo c > c && git add c && git commit -qm three",
+        );
+        dir
+    }
+
+    const RUST_AGENTS: &str = include_str!("fixtures/review/laravel-rust-AGENTS.md");
+    const PHP_AGENTS: &str = include_str!("fixtures/review/laravel-boost-AGENTS.md");
+
+    #[test]
+    fn a_range_is_fixed_to_commit_ids() {
+        let repo = repo("range");
+        let head = git(&repo, &["rev-parse", "HEAD"]).unwrap();
+        let first = git(&repo, &["rev-parse", "HEAD~2"]).unwrap();
+        let range = resolve(&repo, "HEAD~2..HEAD").unwrap();
+        assert_eq!(range.from.as_deref(), Some(first.as_str()));
+        assert_eq!(range.to, head);
+        // `A..` runs to HEAD, one commit is just that one.
+        assert_eq!(resolve(&repo, "HEAD~2..").unwrap().to, head);
+        let one = resolve(&repo, "HEAD~1").unwrap();
+        assert_eq!(one.from.unwrap(), first);
+        // The root has nothing before it.
+        let root = resolve(&repo, &first).unwrap();
+        assert_eq!(root.from, None);
+        assert_eq!(root.shown(), first);
+        // Wrong, empty and three dots are refused.
+        assert!(resolve(&repo, "nope..HEAD").is_err());
+        assert!(resolve(&repo, "HEAD..HEAD~1").is_err());
+        assert!(resolve(&repo, "HEAD~1...HEAD").is_err());
+        let _ = std::fs::remove_dir_all(repo.parent().unwrap());
+    }
+
+    #[test]
+    fn commands_are_put_in_the_form_that_only_checks() {
+        let form = |l: &str| check_form(l).map(|(l, why)| (l, why.is_some()));
+        assert_eq!(form("cargo fmt"), Some(("cargo fmt --check".into(), true)));
+        assert_eq!(
+            form("cargo fmt --all -- --config x"),
+            Some(("cargo fmt --all --check -- --config x".into(), true))
+        );
+        assert_eq!(
+            form("cargo fmt --check"),
+            Some(("cargo fmt --check".into(), false))
+        );
+        assert_eq!(
+            form("vendor/bin/pint --dirty"),
+            Some(("vendor/bin/pint --test".into(), true))
+        );
+        assert_eq!(
+            form("npx prettier --write ."),
+            Some(("npx prettier --check .".into(), true))
+        );
+        assert_eq!(
+            form("php artisan test --compact"),
+            Some(("php artisan test --compact".into(), false))
+        );
+        // What serves, installs, migrates or fixes is no check.
+        for line in [
+            "cargo run -- queue:work",
+            "npm run dev",
+            "npm run check:fix",
+            "npm run build:ssr",
+            "npm install",
+            "php artisan migrate",
+            "php artisan serve",
+            "composer install",
+            "make deploy",
+            ".agents/skills/",
+            "laravel route:list",
+        ] {
+            assert_eq!(check_form(line), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn the_rust_projects_commands_come_from_its_agents_md() {
+        let checks = doc_checks("AGENTS.md", RUST_AGENTS);
+        let lines: Vec<&str> = checks.iter().map(|c| c.line.as_str()).collect();
+        assert_eq!(
+            lines,
+            [
+                "cargo test",
+                "cargo clippy --all-targets --workspace",
+                "cargo fmt --check",
+                "npm run types:check",
+                "npm run check",
+                "npm run build",
+                "cargo deny check",
+            ]
+        );
+        assert_eq!(checks[0].source, "AGENTS.md:21");
+        // The gates' `--workspace` went into the first clippy, with both lines.
+        assert!(
+            checks[1].source.starts_with("AGENTS.md:23"),
+            "{}",
+            checks[1].source
+        );
+        assert!(checks[1].source.contains(":56"), "{}", checks[1].source);
+        assert!(
+            checks[2]
+                .changed
+                .as_deref()
+                .unwrap()
+                .contains("`cargo fmt`")
+        );
+    }
+
+    #[test]
+    fn the_php_projects_commands_skip_what_the_rules_forbid() {
+        let checks = doc_checks("AGENTS.md", PHP_AGENTS);
+        let lines: Vec<&str> = checks.iter().map(|c| c.line.as_str()).collect();
+        assert!(lines.contains(&"php artisan test --compact"), "{lines:?}");
+        // Named three times, said once per line.
+        let test = checks
+            .iter()
+            .find(|c| c.line.starts_with("php artisan test"))
+            .unwrap();
+        assert_eq!(test.source, "AGENTS.md:121, :205");
+        // `pint --dirty` is turned into the check; the forbidding line adds nothing.
+        assert!(lines.contains(&"vendor/bin/pint --test"), "{lines:?}");
+        assert!(
+            !lines
+                .iter()
+                .any(|l| l.contains("migrate") || l.contains("dev")),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn manifests_fill_in_what_the_docs_leave_out() {
+        let dir = temp("manifest");
+        std::fs::write(dir.join("Cargo.toml"), "[workspace]\nmembers = []\n").unwrap();
+        std::fs::write(dir.join("deny.toml"), "").unwrap();
+        std::fs::write(
+            dir.join("package.json"),
+            r#"{"scripts":{"dev":"vite","test":"vitest","lint":"eslint .","check:fix":"x"}}"#,
+        )
+        .unwrap();
+        std::fs::write(dir.join("pnpm-lock.yaml"), "").unwrap();
+        std::fs::write(dir.join("Makefile"), "test:\n\tcargo test\nrelease:\n\tx\n").unwrap();
+        let lines: Vec<String> = manifest_checks(&dir).into_iter().map(|c| c.line).collect();
+        assert_eq!(
+            lines,
+            [
+                "cargo test --workspace",
+                "cargo clippy --workspace --all-targets -- -D warnings",
+                "cargo fmt --all --check",
+                "cargo deny check",
+                "pnpm test",
+                "pnpm run lint",
+                "make test",
+            ]
+        );
+        // The docs win per kind and family: their cargo test stays alone.
+        std::fs::write(dir.join("AGENTS.md"), "## Commands\n\n- `cargo test -q`\n").unwrap();
+        let all = checks(&dir, &Project::default());
+        assert_eq!(all[0].line, "cargo test -q");
+        assert_eq!(all[0].source, "AGENTS.md:3");
+        assert!(!all.iter().any(|c| c.line == "cargo test --workspace"));
+        assert!(all.iter().any(|c| c.line == "pnpm test"));
+        // `[review] commands` in .imkr.toml is all there is.
+        std::fs::write(
+            dir.join(".imkr.toml"),
+            "[worktree]\ncopy = [\".env\"]\n[review]\ncommands = [\"just ci\"]\nweb = false\n",
+        )
+        .unwrap();
+        let project = project(&dir).unwrap();
+        let all = checks(&dir, &project);
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].source, ".imkr.toml");
+        assert!(!is_web(&dir, &project));
+        // And the worktree part of the file still reads.
+        let setup = crate::worktree::setup_for(&dir, &Default::default()).unwrap();
+        assert_eq!(setup.copy, [".env"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_frontend_makes_a_web_app() {
+        let dir = temp("web");
+        assert!(!is_web(&dir, &Project::default()));
+        std::fs::write(
+            dir.join("package.json"),
+            r#"{"devDependencies":{"vite":"8"}}"#,
+        )
+        .unwrap();
+        assert!(is_web(&dir, &Project::default()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn places(dir: &Path) -> SkillPlaces {
+        SkillPlaces {
+            repo: vec![
+                (dir.join(".claude/skills"), true),
+                (dir.join(".agents/skills"), false),
+            ],
+            account: Some((dir.join("account/skills"), "Konto claude:work".into())),
+            plugins: vec![("tools".into(), dir.join("plugin"))],
+        }
+    }
+
+    fn skill(dir: &Path, name: &str) {
+        std::fs::create_dir_all(dir.join(name)).unwrap();
+        std::fs::write(dir.join(name).join("SKILL.md"), "---\nname: x\n---\n").unwrap();
+    }
+
+    #[test]
+    fn named_skills_are_looked_up_and_missing_ones_said() {
+        let dir = temp("skills");
+        std::fs::write(dir.join("AGENTS.md"), RUST_AGENTS).unwrap();
+        std::fs::write(dir.join("CLAUDE.md"), "@AGENTS.md\n").unwrap();
+        for name in ["writing-laravel-rust-apps", "testing-laravel-rust-apps"] {
+            skill(&dir.join(".claude/skills"), name);
+        }
+        // Only in .agents/skills: there, but not loaded by Claude Code.
+        skill(&dir.join(".agents/skills"), "database-and-models");
+        skill(&dir.join("account/skills"), "e2e-testen");
+        skill(&dir.join("account/skills"), "rust-best-practices");
+        skill(&dir.join("plugin/skills"), "review-pr");
+        let places = places(&dir);
+        let named = named_skills(&dir, |s| found_in(&places, s).is_some());
+        let names: Vec<&str> = named.iter().map(|n| n.name.as_str()).collect();
+        assert_eq!(names[0], "writing-laravel-rust-apps");
+        assert!(names.contains(&"inertia-frontend"));
+        assert!(names.contains(&"rust-best-practices"));
+        // Code that is no skill is not taken for one.
+        assert!(!names.contains(&"anyhow"), "{names:?}");
+        assert!(!names.iter().any(|n| n.contains('/')), "{names:?}");
+        let (text, missing) = skills_text(&dir, &places, true);
+        assert!(
+            text.contains("`writing-laravel-rust-apps` — genannt in AGENTS.md:"),
+            "{text}"
+        );
+        assert!(
+            text.contains("`rust-best-practices` — genannt in AGENTS.md:48; da: Konto claude:work"),
+            "{text}"
+        );
+        assert!(
+            text.contains("`database-and-models`")
+                && text.contains("lädt dein Agent nicht von selbst"),
+            "{text}"
+        );
+        assert!(
+            missing.contains(&"inertia-frontend".to_owned()),
+            "{missing:?}"
+        );
+        assert!(!missing.contains(&"database-and-models".to_owned()));
+        // Checking skills from wherever they are, without repeating named ones.
+        assert!(
+            text.contains("- `e2e-testen` — da: Konto claude:work"),
+            "{text}"
+        );
+        assert!(
+            text.contains("- `tools:review-pr` — da: Plugin tools"),
+            "{text}"
+        );
+        assert_eq!(
+            text.matches("`testing-laravel-rust-apps`").count(),
+            1,
+            "{text}"
+        );
+        assert!(text.contains("`code-review`"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rules_are_named_by_section_not_copied() {
+        let dir = temp("rules");
+        assert!(rules(&dir)[0].contains("weder AGENTS.md noch CLAUDE.md"));
+        std::fs::write(dir.join("AGENTS.md"), RUST_AGENTS).unwrap();
+        std::fs::write(dir.join("CLAUDE.md"), "@AGENTS.md\n").unwrap();
+        let lines = rules(&dir);
+        assert!(lines[0].contains("(56 Zeilen)"), "{}", lines[0]);
+        assert!(lines[0].contains("Skills (Z. 37)"), "{}", lines[0]);
+        assert!(lines[0].contains("Quality gates (Z. 52)"), "{}", lines[0]);
+        assert!(!lines[0].contains("Check the installed framework docs"));
+        assert!(
+            lines[1].contains("bindet nur ein: @AGENTS.md"),
+            "{}",
+            lines[1]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_template_of_ones_own_keeps_what_it_needs() {
+        let vars = [
+            ("range", "a..b".to_owned()),
+            ("rules", "R".to_owned()),
+            ("skills", "S".to_owned()),
+            ("commands", "C".to_owned()),
+        ];
+        let (text, lacking) = fill(
+            "Check {{range}}.\n{{#web}}\nBrowser\n{{/web}}\n{{#kurz}}\nShort\n{{/kurz}}\nEnd\n",
+            &vars,
+            &[("web", false), ("kurz", true)],
+        );
+        assert!(text.starts_with("Check a..b.\nShort\nEnd\n"), "{text}");
+        assert!(!text.contains("Browser"));
+        assert_eq!(lacking.len(), 3);
+        assert!(text.contains("## Prüfbefehle\n\nC"), "{text}");
+        // The built-in one lacks nothing and leaves no tag behind.
+        let (text, lacking) = fill(
+            TEMPLATE,
+            &vars,
+            &[("voll", true), ("kurz", false), ("web", true)],
+        );
+        assert!(lacking.is_empty());
+        assert!(!text.contains("{{#") && !text.contains("{{/"), "{text}");
+    }
+
+    #[test]
+    fn the_briefing_names_the_range_the_tree_and_the_gaps() {
+        let repo = repo("brief");
+        std::fs::write(repo.join("AGENTS.md"), RUST_AGENTS).unwrap();
+        std::fs::write(
+            repo.join("package.json"),
+            r#"{"devDependencies":{"vite":"8"}}"#,
+        )
+        .unwrap();
+        std::fs::create_dir_all(repo.join("node_modules")).unwrap();
+        sh(
+            &repo,
+            "git add AGENTS.md package.json && git commit -qm rules",
+        );
+        let range = resolve(&repo, "HEAD~2..").unwrap();
+        let tree = repo.parent().unwrap().join(".worktrees/repo/review-x");
+        let places = places(repo.parent().unwrap());
+        let input = Input {
+            name: "x",
+            keeper: "laptop:keeper/0",
+            task: Some(7),
+            level: Level::Short,
+            repo: &repo,
+            tree: &tree,
+            range: &range,
+            places: &places,
+            build: vec!["- Rust baut nach X".into()],
+            extra: Some("Look at the login."),
+        };
+        let (text, warnings) = build(&input).unwrap();
+        assert!(
+            text.contains(&format!("Bereich: `{}`", range.shown())),
+            "{text}"
+        );
+        assert!(
+            text.contains("vom Keeper laptop:keeper/0, Task #7) — Stufe kurz"),
+            "{text}"
+        );
+        assert!(text.contains("rules\n") && text.contains("three"), "{text}");
+        assert!(text.contains(&format!("merge-base --is-ancestor {} HEAD", range.to)));
+        assert!(text.contains("`node_modules/` fehlt im Prüfbaum"), "{text}");
+        assert!(text.contains("## Zusatz vom Keeper\n\nLook at the login."));
+        assert!(text.contains("git switch -c review/x"));
+        assert!(!text.contains("Abdeckung"), "full steps in a short review");
+        assert!(!text.contains("{{"), "{text}");
+        assert!(
+            warnings.iter().any(|w| w.contains("inertia-frontend")),
+            "{warnings:?}"
+        );
+        // Not from a pane: no made-up address to report to.
+        let input = Input {
+            keeper: "the user at laptop",
+            ..input
+        };
+        let (text, warnings) = build(&input).unwrap();
+        assert!(
+            text.contains("imkr msg <Adresse des Keepers> --stdin"),
+            "{text}"
+        );
+        assert!(warnings.iter().any(|w| w.contains("no address")));
+        let _ = std::fs::remove_dir_all(repo.parent().unwrap());
+    }
+
+    #[test]
+    fn the_review_tree_stands_detached_on_the_last_commit() {
+        let repo = repo("tree");
+        let range = resolve(&repo, "HEAD~1").unwrap();
+        // Work of another bee in the shared tree stays out.
+        std::fs::write(repo.join("a"), "changed").unwrap();
+        let (tree, _) = make_tree(&repo, "x", &range.to, &Default::default()).unwrap();
+        assert!(
+            tree.ends_with(".worktrees/repo/review-x"),
+            "{}",
+            tree.display()
+        );
+        assert_eq!(git(&tree, &["rev-parse", "HEAD"]).unwrap(), range.to);
+        assert_eq!(git(&tree, &["branch", "--show-current"]).unwrap(), "");
+        assert_eq!(std::fs::read_to_string(tree.join("a")).unwrap(), "a\n");
+        assert!(!tree.join("c").exists());
+        // A second review of the same name is refused, not reused.
+        assert!(make_tree(&repo, "x", &range.to, &Default::default()).is_err());
+        // Found by its folder's name, also once the bee is on its branch.
+        sh(&tree, "git switch -qc review/x");
+        assert_eq!(crate::worktree::find(&repo, "review-x").unwrap().dir, tree);
+        let _ = std::fs::remove_dir_all(repo.parent().unwrap());
+    }
+
+    #[test]
+    fn rust_reviews_build_beside_not_in_the_main_target() {
+        let repo = repo("target");
+        let tree = repo.parent().unwrap().join(".worktrees/repo/review-x");
+        assert!(build_dir(&repo, &tree, false).is_none());
+        std::fs::write(repo.join("Cargo.toml"), "[package]\nname = \"x\"\n").unwrap();
+        // The test's own run may have it set; this is about the default.
+        if std::env::var_os("CARGO_TARGET_DIR").is_none() {
+            let (dir, lines) = build_dir(&repo, &tree, true).unwrap();
+            assert_eq!(
+                dir,
+                repo.parent()
+                    .unwrap()
+                    .join(".worktrees/repo/.review-target")
+            );
+            assert!(dir.is_dir());
+            assert!(lines[0].contains("Nicht das `target` des Hauptbaums"));
+        }
+        let _ = std::fs::remove_dir_all(repo.parent().unwrap());
+    }
+}
