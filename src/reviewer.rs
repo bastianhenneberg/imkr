@@ -447,10 +447,30 @@ fn segment_writes(segment: &str) -> bool {
     {
         return true;
     }
-    if redirects(&words) {
+    if redirects(&words) || substitutes(segment) {
         return true;
     }
     match tool {
+        // A shell or `eval` runs a text imkr does not judge.
+        "sh" | "bash" | "zsh" | "dash" | "ksh" | "fish" | "eval" | "source" | "." => true,
+        "find" => has(&[
+            "-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprintf", "-fls",
+        ]),
+        // `xargs CMD`: what CMD does.
+        "xargs" => {
+            let mut words = rest[1..].iter().copied().peekable();
+            while let Some(flag) = words.next_if(|w| w.starts_with('-')) {
+                // Options that take the next word as their value.
+                if matches!(
+                    flag,
+                    "-I" | "-i" | "-n" | "-P" | "-L" | "-l" | "-d" | "-E" | "-s" | "-a"
+                ) {
+                    words.next();
+                }
+            }
+            let command: Vec<&str> = words.collect();
+            command.is_empty() || segment_writes(&command.join(" "))
+        }
         "prettier" => !has(&["--check", "-c", "--list-different", "-l"]),
         "pint" => !has(&["--test"]),
         "php-cs-fixer" | "rector" => match fixer_mode(&rest) {
@@ -535,50 +555,75 @@ fn redirects(words: &[&str]) -> bool {
     })
 }
 
-/// `line` cut into its commands at `&&`, `||`, `;` and `|`.
+/// `line` cut into its commands at `&&`, `||`, `;`, `|`, `&` and line
+/// ends, outside quotes. `2>&1`, `>&2`, `&>out` and `|&` are no extra
+/// commands. Command substitution (`$(…)`, backticks) is not cut out:
+/// [`substitutes`] says it is there, and such a line is no check.
 pub fn commands_in(line: &str) -> Vec<String> {
-    // Separators written without spaces (`a&&b`, `a;b`, `a|b`) count too;
-    // `2>&1` and `>&2` are no separators.
-    let mut spaced = String::with_capacity(line.len() + 8);
     let chars: Vec<char> = line.chars().collect();
+    let mut out: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+    let end = |current: &mut String, out: &mut Vec<String>| {
+        let command = current.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !command.is_empty() {
+            out.push(command);
+        }
+        current.clear();
+    };
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
+        let before = i.checked_sub(1).map(|b| chars[b]);
         let next = chars.get(i + 1).copied();
-        if (c == '&' && next == Some('&')) || (c == '|' && next == Some('|')) {
-            spaced.push_str(&format!(" {c}{c} "));
-            i += 2;
+        if let Some(q) = quote {
+            current.push(c);
+            if c == q {
+                quote = None;
+            } else if c == '\\'
+                && q == '"'
+                && let Some(n) = next
+            {
+                current.push(n);
+                i += 1;
+            }
+            i += 1;
             continue;
         }
-        if c == ';' || (c == '|' && i > 0 && chars[i - 1] != '>') {
-            spaced.push_str(&format!(" {c} "));
-        } else {
-            spaced.push(c);
+        match c {
+            '\'' | '"' => {
+                quote = Some(c);
+                current.push(c);
+            }
+            '\\' => {
+                current.push(c);
+                if let Some(n) = next {
+                    current.push(n);
+                    i += 1;
+                }
+            }
+            ';' | '\n' => end(&mut current, &mut out),
+            '&' | '|' if next == Some(c) => {
+                end(&mut current, &mut out);
+                i += 1;
+            }
+            // `2>&1`, `>&2`, `&>out`, `|&`.
+            '&' if before == Some('>') || next == Some('>') || before == Some('|') => {
+                current.push(c)
+            }
+            '&' | '|' => end(&mut current, &mut out),
+            _ => current.push(c),
         }
         i += 1;
     }
-    let mut out: Vec<String> = Vec::new();
-    let mut current: Vec<&str> = Vec::new();
-    for word in spaced.split_whitespace() {
-        let (body, ends) = match word {
-            "&&" | "||" | ";" | "|" => ("", true),
-            _ => match word.strip_suffix(';') {
-                Some(body) => (body, true),
-                None => (word, false),
-            },
-        };
-        if !body.is_empty() {
-            current.push(body);
-        }
-        if ends && !current.is_empty() {
-            out.push(current.join(" "));
-            current.clear();
-        }
-    }
-    if !current.is_empty() {
-        out.push(current.join(" "));
-    }
+    end(&mut current, &mut out);
     out
+}
+
+/// Whether `line` runs a command inside another (`$(…)`, backticks,
+/// `<(…)`, `>(…)`): what that one does, imkr does not judge.
+pub fn substitutes(line: &str) -> bool {
+    line.contains("$(") || line.contains('`') || line.contains("<(") || line.contains(">(")
 }
 
 /// The body of the script `line` runs (`npm run X`, `npm test`,
@@ -638,7 +683,10 @@ pub fn script_writes(files: &Files, line: &str) -> bool {
         body.iter()
             .any(|segment| segment_writes(segment) || down(files, segment, depth + 1))
     }
-    down(files, line, 0)
+    // Every command of the line: `npm test && npm run fmt` runs both.
+    commands_in(line)
+        .iter()
+        .any(|command| down(files, command, 0))
 }
 
 /// `line` in the form that checks without changing anything, and why it
@@ -647,6 +695,9 @@ pub fn script_writes(files: &Files, line: &str) -> bool {
 /// of them changes anything; flags are put into single commands only.
 pub fn check_form(line: &str) -> Option<(String, Option<&'static str>)> {
     let line = line.trim().trim_start_matches("$ ").trim();
+    if substitutes(line) {
+        return None;
+    }
     let commands = commands_in(line);
     if commands.len() < 2 {
         return check_one(line);
@@ -672,6 +723,10 @@ fn check_one(line: &str) -> Option<(String, Option<&'static str>)> {
     let words: Vec<&str> = line.split_whitespace().collect();
     let first = words[0];
     let second = words.get(1).copied().unwrap_or_default();
+    // `php vendor/bin/x …` is judged as `vendor/bin/x …`.
+    if first == "php" && second.contains('/') {
+        return check_one(&words[1..].join(" ")).map(|(l, why)| (format!("php {l}"), why));
+    }
     let add = |flag: &'static str| {
         let mut out: Vec<&str> = Vec::new();
         let mut put = false;
@@ -2107,6 +2162,114 @@ mod tests {
             commands_in("a b && c; d | e || f;"),
             ["a b", "c", "d", "e", "f"]
         );
+    }
+
+    #[test]
+    fn a_line_is_cut_at_every_separator_outside_quotes() {
+        assert_eq!(
+            commands_in("a & b && c | d || e; f\ng"),
+            ["a", "b", "c", "d", "e", "f", "g"]
+        );
+        // Redirections are no separators, quoted text is one word.
+        assert_eq!(
+            commands_in("cargo test 2>&1 | grep x"),
+            ["cargo test 2>&1", "grep x"]
+        );
+        assert_eq!(commands_in("cargo test &>out"), ["cargo test &>out"]);
+        assert_eq!(
+            commands_in("cargo test -- 'a;b' \"c && d\""),
+            ["cargo test -- 'a;b' \"c && d\""]
+        );
+        for line in [
+            "cargo test & rm -rf vendor",
+            "cargo test $(rm -rf vendor)",
+            "cargo test `git clean -fdx`",
+            "cargo test\nrm -rf x",
+            "cargo test && diff <(git status) x",
+            "npx eslint . && npx eslint --fix .",
+            "composer test && composer fix",
+        ] {
+            assert_eq!(check_form(line), None, "{line:?}");
+        }
+        assert_eq!(
+            check_form("cargo test -- 'a;b'"),
+            Some(("cargo test -- 'a;b'".into(), None))
+        );
+    }
+
+    #[test]
+    fn deleting_and_shelling_out_counts_as_writing() {
+        for line in [
+            "find . -delete",
+            "find . -name x -exec rm {} ;",
+            "xargs rm",
+            "xargs -n 1 rm -f",
+            "xargs -I {} git clean -fdx {}",
+            "bash -c 'rm -rf x'",
+            "sh -c true",
+            "sh script.sh",
+            "eval cargo test",
+        ] {
+            assert!(segment_writes(line), "{line}");
+        }
+        for line in ["find . -name '*.rs'", "xargs -n 1 echo", "xargs grep x"] {
+            assert!(!segment_writes(line), "{line}");
+        }
+        for line in [
+            "cargo test && find . -delete",
+            "cargo test && xargs rm < list",
+            "cargo test && bash -c 'rm -rf x'",
+        ] {
+            assert_eq!(check_form(line), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn php_running_a_file_is_judged_like_the_file() {
+        let form = |l: &str| check_form(l).map(|(l, why)| (l, why.is_some()));
+        assert_eq!(
+            form("php vendor/bin/php-cs-fixer list-files"),
+            Some(("php vendor/bin/php-cs-fixer list-files".into(), false))
+        );
+        assert_eq!(
+            form("php vendor/bin/php-cs-fixer fix"),
+            Some(("php vendor/bin/php-cs-fixer fix --dry-run".into(), true))
+        );
+        assert_eq!(
+            form("php vendor/bin/pint"),
+            Some(("php vendor/bin/pint --test".into(), true))
+        );
+        assert_eq!(check_form("php vendor/bin/rector init"), None);
+        assert_eq!(check_form("php artisan migrate"), None);
+    }
+
+    #[test]
+    fn every_command_of_a_script_line_is_followed() {
+        let dir = temp("script-lines");
+        std::fs::write(
+            dir.join("package.json"),
+            r#"{"scripts":{"test":"vitest run","fmt":"prettier --write .","clean":"find . -delete"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("composer.json"),
+            r#"{"scripts":{"test":"phpunit","tidy":"php vendor/bin/php-cs-fixer fix","files":"php vendor/bin/php-cs-fixer list-files"}}"#,
+        )
+        .unwrap();
+        let files = tree_of(&dir);
+        for line in [
+            "npm test && npm run fmt",
+            "npm test; npm run fmt",
+            "cargo test && npm run fmt",
+            "composer test && composer tidy",
+            "npm run clean",
+        ] {
+            assert!(script_writes(&files, line), "{line}");
+        }
+        for line in ["npm test", "composer test && composer files"] {
+            assert!(!script_writes(&files, line), "{line}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
