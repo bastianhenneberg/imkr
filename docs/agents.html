@@ -769,15 +769,24 @@ review tree, or with <code>--print</code> the commit itself), never from the sha
   <code>package.json</code> scripts, <code>composer.json</code>, <code>Makefile</code>/<code>justfile</code>) for what the docs leave out.
   What would change things is put in the form that only checks (<code>cargo fmt --check</code>,
   <code>pint --test</code>, <code>ruff format --check</code>, prettier with <code>--check</code>, <code>php-cs-fixer</code> and <code>rector</code>
-  with <code>--dry-run</code>); servers, installs,
-  migrations and anything with a fixing or updating flag (<code>--fix</code>, <code>-w</code>, <code>-u</code>, <code>--update…</code>) are
-  left out, as is what a line forbids. An <code>npm run</code> or <code>composer</code> script is judged by what it
-  runs, followed into the scripts it calls: a <code>lint</code> that runs <code>eslint --fix</code> is no check.
-  <code>make</code> targets and <code>run-s</code>/<code>npm-run-all</code> are not followed. A line of several commands
-  (<code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, <code>|</code>, <code>&amp;</code>, line ends) counts only when none of them changes anything —
-  <code>eslint . &amp;&amp; git clean -fdx</code> is out, as is output sent into a file, <code>find … -delete</code>,
-  <code>xargs rm</code>, a shell (<code>bash -c …</code>) and any command substitution (<code>$(…)</code>, backticks); a script
-  line is followed command by command;
+  with <code>--dry-run</code>). Then an allow list decides, and what it does not know is left out — one
+  check too few costs less than a <code>deploy</code> run by a review. A command counts only when it is a
+  known checking tool in a mode that reads (<code>cargo test|clippy|check|fmt --check</code>, <code>go test|vet</code>,
+  <code>npm test</code>, <code>npm run</code> of a script named like a check, <code>phpunit</code>, <code>pest</code>, <code>php artisan test</code>,
+  <code>phpstan analyse</code>, <code>pint --test</code>, <code>eslint</code>, <code>tsc --noEmit</code>, <code>vitest run</code>, <code>pytest</code>, <code>ruff
+  check</code>, …), without a fixing, updating or watching flag (<code>--fix</code>, <code>-w</code>, <code>-u</code>, <code>--update…</code>,
+  <code>--watch</code>), started at most through <code>NAME=value</code>, <code>env</code>, <code>cross-env</code>, <code>npx</code>, <code>pnpm exec</code> or
+  <code>php vendor/bin/…</code>. Shell syntax is out (groups, <code>!</code>, <code>$</code>, backticks, output into a file;
+  only <code>2&gt;&amp;1</code> and <code>/dev/null</code> pass), and so is any other program, even one that only reads
+  (<code>cd web &amp;&amp; …</code>, <code>find</code>, <code>xargs</code>, <code>./scripts/check.sh</code>). A script's name must read like a check
+  (<code>test</code>, <code>lint:js</code>, <code>types:check</code>, <code>format:check</code>; never <code>deploy</code>, <code>release</code>, <code>ci</code>, <code>fix</code>,
+  <code>watch</code>), and what it runs, with npm's <code>pre…</code>/<code>post…</code> scripts and the scripts it calls, must
+  pass the same list: a <code>lint</code> that runs <code>eslint --fix</code> is no check. <code>make</code> targets are not
+  followed. A line of several commands (<code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, <code>|</code>, <code>&amp;</code>, line ends) counts only when
+  each passes as written; it may pipe into <code>grep</code>, <code>head</code>, <code>tail</code>, <code>wc</code>, <code>sort</code>, <code>cat</code>.
+  What a line forbids is left out as well. A project whose checks the list does not know (its
+  own script, a <code>cd</code> into a subfolder, <code>tsc</code> without <code>--noEmit</code>) names them in <code>[review]
+  commands</code> of <code>.imkr.toml</code>: those are taken as written, and they are all there is.
   Because no such list is complete, the bee runs <code>git status --short</code> after every command: a
   command that changed the tree fails its gate. Warnings count as findings too;</li>
 <li>the steps of the level, <code>voll</code> (suite, gates, coverage per endpoint, code review, browser) or
