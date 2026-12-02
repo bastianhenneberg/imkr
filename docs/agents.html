@@ -774,9 +774,14 @@ review tree, or with <code>--print</code> the commit itself), never from the sha
   known checking tool in a mode that reads (<code>cargo test|clippy|check|fmt --check</code>, <code>go test|vet</code>,
   <code>npm test</code>, <code>npm run</code> of a script named like a check, <code>phpunit</code>, <code>pest</code>, <code>php artisan test</code>,
   <code>phpstan analyse</code>, <code>pint --test</code>, <code>eslint</code>, <code>tsc --noEmit</code>, <code>vitest run</code>, <code>pytest</code>, <code>ruff
-  check</code>, …), without a fixing, updating or watching flag (<code>--fix</code>, <code>-w</code>, <code>-u</code>, <code>--update…</code>,
-  <code>--watch</code>), started at most through <code>NAME=value</code>, <code>env</code>, <code>cross-env</code>, <code>npx</code>, <code>pnpm exec</code> or
-  <code>php vendor/bin/…</code>. Shell syntax is out (groups, <code>!</code>, <code>$</code>, backticks, output into a file;
+  check</code>, …), with options from that tool's own list — what narrows, shapes or reports a run.
+  An option with a program, a configuration, a folder, a file to write or another project
+  (<code>--config</code>, <code>go test -exec</code>, <code>--outDir</code>, <code>--output…</code>, <code>--manifest-path</code>, <code>make -C</code>,
+  <code>--prefix</code>, <code>--workspaces</code>) is never taken, nor a path outside the tree, and <code>make</code>/<code>just</code>
+  get exactly one target. It is started at most through a few variables (<code>CI</code>,
+  <code>APP_ENV=testing</code>, <code>NODE_ENV</code>, <code>RUST_BACKTRACE</code>, <code>XDEBUG_MODE</code>, colours), <code>env</code>, <code>cross-env</code>,
+  <code>npx --no</code>, <code>pnpm exec</code> or <code>php vendor/bin/…</code>; <code>npx</code> without <code>--no</code> and <code>bunx</code> would fetch a
+  missing package from the network. Shell syntax is out (groups, <code>!</code>, <code>$</code>, backticks, output into a file;
   only <code>2&gt;&amp;1</code> and <code>/dev/null</code> pass), and so is any other program, even one that only reads
   (<code>cd web &amp;&amp; …</code>, <code>find</code>, <code>xargs</code>, <code>./scripts/check.sh</code>). A script's name must read like a check
   (<code>test</code>, <code>lint:js</code>, <code>types:check</code>, <code>format:check</code>; never <code>deploy</code>, <code>release</code>, <code>ci</code>, <code>fix</code>,
@@ -785,7 +790,7 @@ review tree, or with <code>--print</code> the commit itself), never from the sha
   followed. A line of several commands (<code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, <code>|</code>, <code>&amp;</code>, line ends) counts only when
   each passes as written; it may pipe into <code>grep</code>, <code>head</code>, <code>tail</code>, <code>wc</code>, <code>sort</code>, <code>cat</code>.
   What a line forbids is left out as well. A project whose checks the list does not know (its
-  own script, a <code>cd</code> into a subfolder, <code>tsc</code> without <code>--noEmit</code>) names them in <code>[review]
+  own script, a <code>cd</code> into a subfolder, <code>tsc</code> without <code>--noEmit</code>, a <code>-c</code> config) names them in <code>[review]
   commands</code> of <code>.imkr.toml</code>: those are taken as written, and they are all there is.
   Because no such list is complete, the bee runs <code>git status --short</code> after every command: a
   command that changed the tree fails its gate. Warnings count as findings too;</li>
