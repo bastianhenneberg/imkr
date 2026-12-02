@@ -1038,8 +1038,11 @@ Projekt-Slug: `imkr`
   CLAUDE.md (`doc_checks`, `check_form`), dann Manifeste je (Art, Familie); verändernde fallen raus
   (`writes`, `segment_writes` auch im allgemeinen Arm von `check_form`, `script_writes` folgt
   npm-/composer-Skripten samt `@ref`, nicht `make`/`run-s`; php-cs-fixer/rector → `--dry-run` nur bei fix/process/ohne Unterbefehl (`fixer_mode`); Zeilen mit
-  `&&`/`||`/`;`/`|` zerlegt `commands_in`, jedes Teil muss unverändert durchgehen, Flags nur an
-  Einzelbefehle; prettiers `-u` = --ignore-unknown) — die Liste
+  `&&`/`||`/`;`/`|`/`&`/Zeilenende zerlegt `commands_in` (außerhalb von Anführungszeichen, `2>&1`
+  trennt nicht), jedes Teil muss unverändert durchgehen, Flags nur an Einzelbefehle, `substitutes`
+  (`$(…)`, Backticks, `<(…)`) verwirft; `find -delete/-exec`, `xargs CMD`, Shells/`eval` schreiben;
+  `script_writes` folgt jedem Befehl der Zeile; `php vendor/bin/x` wie `vendor/bin/x`; prettiers
+  `-u` = --ignore-unknown) — die Liste
   ist nie vollständig, darum steht im Briefing `git status --short` nach jedem Befehl als Gate.
   Skills: genannt (`named_skills`) und gesucht in Repo/Konto der Biene/Plugins (`skill_places`,
   `found_in`), fehlende im Briefing und auf stderr. `--host` reicht die Rollen-Optionen durch, das
