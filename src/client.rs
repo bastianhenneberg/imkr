@@ -1733,7 +1733,7 @@ fn failed_start(session: &str, e: anyhow::Error) -> anyhow::Error {
     if never_started(&e) {
         e.context(format!("session {session} did not start"))
     } else if e.is::<NoAnswer>() {
-        e.context(format!("session {session} has not answered yet"))
+        e
     } else {
         e.context(format!("session {session}"))
     }
@@ -1940,8 +1940,14 @@ pub fn start_server_in(
         }
         thread::sleep(Duration::from_millis(20));
     }
+    // Named in itself: most callers say it as it is, without `failed_start`.
+    let name = session
+        .map(str::to_owned)
+        .or_else(|| Some(path.file_stem()?.to_string_lossy().into_owned()))
+        .unwrap_or_else(|| path.display().to_string());
     Err(NoAnswer(format!(
-        "its server started but did not answer within 2 s, see {}",
+        "session {name} has not answered yet: its server started but did not answer \
+         within 2 s, see {}",
         path.with_extension("log").display()
     ))
     .into())

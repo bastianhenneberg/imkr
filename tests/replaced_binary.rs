@@ -14,10 +14,19 @@ struct World {
     root: PathBuf,
     run: PathBuf,
     bin: PathBuf,
+    /// One world at a time: a test writes executables (`install`, a fake
+    /// server) while another forks, and a child forked between `open` and
+    /// `close` of such a file makes its `exec` fail with "Text file busy"
+    /// (ETXTBSY) until that child has exec'd itself.
+    _serial: std::sync::MutexGuard<'static, ()>,
 }
+
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 impl World {
     fn new(name: &str) -> World {
+        // A test that failed holding the lock poisons it; the next goes on.
+        let serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let id = std::process::id();
         let root = std::env::temp_dir().join(format!("imkr-{name}-{id}"));
         // Socket paths are short: no deep temp directory for the runtime.
@@ -34,7 +43,12 @@ impl World {
         std::fs::write(&fake, "#!/bin/sh\nexit 0\n").unwrap();
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::fs::write(root.join("config.toml"), "notifications = \"off\"\n").unwrap();
-        let world = World { root, run, bin };
+        let world = World {
+            root,
+            run,
+            bin,
+            _serial: serial,
+        };
         world.install();
         world
     }
@@ -187,8 +201,15 @@ fn a_session_that_cannot_be_written_is_named() {
     )
     .unwrap();
     std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o500)).unwrap();
+    // Writable again however the test ends, or the world cannot be removed.
+    struct Writable<'a>(&'a Path);
+    impl Drop for Writable<'_> {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(self.0, std::fs::Permissions::from_mode(0o700));
+        }
+    }
+    let _writable = Writable(&state);
     let output = hive_start(&world, GAMMA, || {});
-    std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o700)).unwrap();
     let text = said(&output);
     assert!(
         !output.status.success(),
