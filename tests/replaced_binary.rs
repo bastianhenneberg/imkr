@@ -124,16 +124,10 @@ fn a_popup_opens_when_the_focused_pane_directory_is_gone() {
     assert!(popup.status.success(), "{}", said(&popup));
 }
 
-/// When a session cannot start, that is said — in the error, and in the
-/// session's log — and no layout stays behind to list it as "stopped", as
-/// if it had run (the sessions of 02.12. stood there with an empty log).
-#[test]
-fn a_session_that_cannot_start_says_why_and_leaves_no_stopped_session() {
+/// `hive start` with `layout` on stdin; `meanwhile` runs once the command
+/// runs and before it reads the layout, e.g. to take its binary away.
+fn hive_start(world: &World, layout: &str, meanwhile: impl FnOnce()) -> Output {
     use std::io::Write;
-    let world = World::new("no-start");
-    // `hive start`, as a hive or a template on another machine starts a
-    // session: the layout comes on stdin, so the binary can go before the
-    // server is started from it, and nothing can start it any more.
     let mut child = world
         .command(world.imkr())
         .args(["hive", "start"])
@@ -142,14 +136,82 @@ fn a_session_that_cannot_start_says_why_and_leaves_no_stopped_session() {
         .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
-    std::fs::remove_file(world.imkr()).unwrap();
-    let layout = r#"{"gamma": {"saved_at": 0, "layout": {"version": 1, "active": 1,
-        "workspaces": {"1": {"layout": {"root": {"Leaf": 0}}, "floats": [], "focus": 0,
-        "last_tiled": 0, "name": "x", "zoomed": null}}, "panes": {"0": {"cwd": "~/proj"}}}}}"#;
+    meanwhile();
     let mut stdin = child.stdin.take().unwrap();
     stdin.write_all(layout.as_bytes()).unwrap();
     drop(stdin);
-    let output = child.wait_with_output().unwrap();
+    child.wait_with_output().unwrap()
+}
+
+const GAMMA: &str = r#"{"gamma": {"saved_at": 0, "layout": {"version": 1, "active": 1,
+    "workspaces": {"1": {"layout": {"root": {"Leaf": 0}}, "floats": [], "focus": 0,
+    "last_tiled": 0, "name": "x", "zoomed": null}}, "panes": {"0": {"cwd": "~/proj"}}}}}"#;
+
+/// A server that was started but has not answered in time may still come
+/// up: its layout stays, and it is not called "did not start".
+#[test]
+fn a_session_whose_server_is_slow_keeps_its_layout() {
+    let world = World::new("slow");
+    let output = hive_start(&world, GAMMA, || {
+        // What starts now is a server that never opens its socket.
+        std::fs::remove_file(world.imkr()).unwrap();
+        std::fs::write(world.imkr(), "#!/bin/sh\nsleep 3\n").unwrap();
+        std::fs::set_permissions(world.imkr(), std::fs::Permissions::from_mode(0o755)).unwrap();
+    });
+    let text = said(&output);
+    world.install();
+    assert!(
+        !output.status.success(),
+        "it claims to have started: {text}"
+    );
+    assert!(
+        text.contains("session gamma has not answered yet") && !text.contains("did not start"),
+        "{text}"
+    );
+    assert!(
+        world.root.join("state/imkr/gamma.json").exists(),
+        "the layout of a server that may still come is gone"
+    );
+}
+
+/// Every failure to start a session names it, also one before any server.
+#[test]
+fn a_session_that_cannot_be_written_is_named() {
+    let world = World::new("unwritable");
+    let state = world.root.join("state/imkr");
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(state.join("gamma.json"), "").unwrap();
+    std::fs::set_permissions(
+        state.join("gamma.json"),
+        std::fs::Permissions::from_mode(0o400),
+    )
+    .unwrap();
+    std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let output = hive_start(&world, GAMMA, || {});
+    std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let text = said(&output);
+    assert!(
+        !output.status.success(),
+        "it claims to have started: {text}"
+    );
+    assert!(
+        text.contains("session gamma"),
+        "the session is not named: {text}"
+    );
+}
+
+/// When a session cannot start, that is said — in the error, and in the
+/// session's log — and no layout stays behind to list it as "stopped", as
+/// if it had run (the sessions of 02.12. stood there with an empty log).
+#[test]
+fn a_session_that_cannot_start_says_why_and_leaves_no_stopped_session() {
+    let world = World::new("no-start");
+    // `hive start`, as a hive or a template on another machine starts a
+    // session: the layout comes on stdin, so the binary can go before the
+    // server is started from it, and nothing can start it any more.
+    let output = hive_start(&world, GAMMA, || {
+        std::fs::remove_file(world.imkr()).unwrap();
+    });
     let text = said(&output);
     world.install();
     assert!(

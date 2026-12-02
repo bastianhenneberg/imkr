@@ -585,7 +585,9 @@ Projekt-Slug: `imkr`
   `web::restart_when_replaced`). Ebenso `Pane::cwd`: ein gelöschter Ordner ist `None`, sonst
   scheitert jedes Popup (Ctrl+B s u) an „pane directory … (deleted)“. Scheitern wird gesagt, nicht
   still: `restore_sessions` nennt Session und Grund, schreibt ihn ins Session-Log und löscht den eben
-  geschriebenen Layout-Stand (sonst stand sie als „stopped“ da, als wäre sie gelaufen); `restore`
+  geschriebenen Layout-Stand (sonst stand sie als „stopped“ da, als wäre sie gelaufen) — **nur** bei
+  `client::NotSpawned` (Prozess nie gestartet); `NoAnswer` (gestartet, Socket nach 2 s stumm) behält
+  ihn und heißt „has not answered yet“. `failed_start` setzt den Sessionnamen vor **jeden** Fehler; `restore`
   setzt nicht startende Panes in den Flash (vorher nur stderr). Test `tests/replaced_binary.rs`.
 - SIGPIPE: Rust ignoriert es, `println!` paniced dann an einer geschlossenen Pipe. `main` setzt für
   reine Ausgabebefehle `SIG_DFL` (still Exit 141), nicht für die an Verbindungen lebenden

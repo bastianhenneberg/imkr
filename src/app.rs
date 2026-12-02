@@ -12057,7 +12057,8 @@ impl App {
                     Request::Go { target: name }
                 }
                 Err(e) => Request::Flash {
-                    text: format!("here: {e:#}"),
+                    // Names the session and why, see `client::restore_sessions`.
+                    text: format!("{e:#}"),
                 },
             };
             let _ = crate::client::request_at(&socket, request);

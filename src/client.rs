@@ -1688,37 +1688,80 @@ pub fn restore_sessions(
 ) -> Result<Vec<String>> {
     let mut started = Vec::new();
     for (session, saved) in sessions {
-        let socket = session_socket(&session)?;
-        if UnixStream::connect(&socket).is_ok() {
-            continue;
+        // Every failure names its session: the flash that says it is
+        // read by someone who started several, or from another machine.
+        if restore_session(&session, saved).map_err(|e| failed_start(&session, e))? {
+            started.push(session);
         }
-        // Resolve on the destination machine, before writing a layout or
-        // starting a server. Pane spawning itself never creates directories.
-        for pane in saved.layout.panes.values() {
-            if let Some(dir) = &pane.cwd {
-                let dir = crate::template::home_dir(dir);
-                std::fs::create_dir_all(&dir).with_context(|| {
-                    format!(
-                        "cannot create session {session} directory {}",
-                        dir.display()
-                    )
-                })?;
-            }
-        }
-        // The server brings back what it finds in its state file.
-        let path = crate::persist::path_for(&session)?;
-        crate::persist::write(&path, &crate::persist::to_json(&saved.layout)?)?;
-        if let Err(e) = start_server(&socket, Some(&session)) {
-            // A layout without a server lists as "stopped", as if it had
-            // run: a session that never started leaves nothing behind.
-            if UnixStream::connect(&socket).is_err() {
-                let _ = std::fs::remove_file(&path);
-            }
-            return Err(e.context(format!("session {session} did not start")));
-        }
-        started.push(session);
     }
     Ok(started)
+}
+
+/// `restore_sessions` for one session: false when it runs already.
+fn restore_session(session: &str, saved: crate::persist::HiveSession) -> Result<bool> {
+    let socket = session_socket(session)?;
+    if UnixStream::connect(&socket).is_ok() {
+        return Ok(false);
+    }
+    // Resolve on the destination machine, before writing a layout or
+    // starting a server. Pane spawning itself never creates directories.
+    for pane in saved.layout.panes.values() {
+        if let Some(dir) = &pane.cwd {
+            let dir = crate::template::home_dir(dir);
+            std::fs::create_dir_all(&dir)
+                .with_context(|| format!("cannot create directory {}", dir.display()))?;
+        }
+    }
+    // The server brings back what it finds in its state file.
+    let path = crate::persist::path_for(session)?;
+    crate::persist::write(&path, &crate::persist::to_json(&saved.layout)?)?;
+    if let Err(e) = start_server(&socket, Some(session)) {
+        // A layout without a server lists as "stopped", as if it had run:
+        // a server that was never started leaves nothing behind. One that
+        // started but has not answered yet may still come, and needs it.
+        if never_started(&e) && UnixStream::connect(&socket).is_err() {
+            let _ = std::fs::remove_file(&path);
+        }
+        return Err(e);
+    }
+    Ok(true)
+}
+
+/// What a failed `restore_session` says: always with the session's name,
+/// and "did not start" only where that is certain.
+fn failed_start(session: &str, e: anyhow::Error) -> anyhow::Error {
+    if never_started(&e) {
+        e.context(format!("session {session} did not start"))
+    } else if e.is::<NoAnswer>() {
+        e.context(format!("session {session} has not answered yet"))
+    } else {
+        e.context(format!("session {session}"))
+    }
+}
+
+/// The server process could not be started at all.
+#[derive(Debug)]
+pub struct NotSpawned(String);
+impl std::fmt::Display for NotSpawned {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for NotSpawned {}
+
+/// The server process was started, but its socket did not answer in time:
+/// it may still come up.
+#[derive(Debug)]
+pub struct NoAnswer(String);
+impl std::fmt::Display for NoAnswer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for NoAnswer {}
+
+fn never_started(e: &anyhow::Error) -> bool {
+    e.chain().any(|cause| cause.is::<NotSpawned>())
 }
 
 /// Starts session `name` here with `layout`, unless it runs. True when
@@ -1888,7 +1931,7 @@ pub fn start_server_in(
     if let Err(e) = cmd.spawn() {
         let why = format!("failed to start the imkr server {}: {e}", exe.display());
         let _ = writeln!(said, "{why}");
-        bail!(why);
+        return Err(NotSpawned(why).into());
     }
 
     for _ in 0..100 {
@@ -1897,10 +1940,11 @@ pub fn start_server_in(
         }
         thread::sleep(Duration::from_millis(20));
     }
-    bail!(
-        "the imkr server did not start, see {}",
+    Err(NoAnswer(format!(
+        "its server started but did not answer within 2 s, see {}",
         path.with_extension("log").display()
-    )
+    ))
+    .into())
 }
 
 /// `imkr proxy`: connects stdin and stdout to this machine's server, for a
