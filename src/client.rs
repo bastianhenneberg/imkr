@@ -1555,13 +1555,20 @@ pub fn revive_stopped() -> Vec<String> {
             continue;
         };
         if UnixStream::connect(&socket).is_err() {
-            report.push(match start_server(&socket, Some(&dormant.name)) {
-                Ok(_) => format!("{name} is back"),
-                Err(e) => format!("{name} did not come back: {e:#}"),
-            });
+            report.push(came_back(&name, start_server(&socket, Some(&dormant.name))));
         }
     }
     report
+}
+
+/// The journal line of `revive_stopped` for `name`: named once. A server
+/// that has not answered says its session itself (`NoAnswer`).
+fn came_back(name: &str, started: Result<UnixStream>) -> String {
+    match started {
+        Ok(_) => format!("{name} is back"),
+        Err(e) if e.is::<NoAnswer>() => format!("{e:#}"),
+        Err(e) => format!("{name} did not come back: {e:#}"),
+    }
 }
 
 // --- The outbox: messages for machines this one cannot reach ---
@@ -2009,6 +2016,19 @@ fn is_ctrl_v(event: &Event) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_session_that_did_not_come_back_is_named_once() {
+        let slow = NoAnswer("session api has not answered yet: see the log".into());
+        let line = came_back("api", Err(slow.into()));
+        assert_eq!(line.matches("api").count(), 1, "{line}");
+        let gone = NotSpawned("failed to start the imkr server /x: gone".into());
+        let line = came_back("api", Err(gone.into()));
+        assert_eq!(
+            line,
+            "api did not come back: failed to start the imkr server /x: gone"
+        );
+    }
 
     #[test]
     fn words_are_quoted_for_sh() {
