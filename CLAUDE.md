@@ -379,12 +379,24 @@ Projekt-Slug: `imkr`
   `Request::PasteImage` (base64, ≤15 MB) → `App::paste_image` legt es in `paste_dir()`
   (`~/.cache/imkr/paste`, 0600, >3 Tage weg) und fügt den Pfad per `paste` ein. Sonst geht
   Ctrl+V durch.
-- Eine Person = ein Konto (#8577): `Store::last_identity` (auch abgemeldet), `left_over` →
-  `listed(tool)` statt `of_tool` in Listen, Login-Wache, Nutzung. `account add NAME`: gibt es
-  NAME → neu anmelden; `logged_out_as` (abgemeldetes benanntes Konto dieser Person) → das
-  anmelden; nach dem Login `same_person` (nur benannte Ziele) → `move_login` (Datei verschieben,
-  `account_bound`-Schlüssel), neues Konto weg, außer `account_in_use`. Nie in `standard`
-  hineinziehen (Name ginge verloren, Kontolisten-Sync ist eine Vereinigung).
+- Kontonamen (imkr-konten, 02.12.2026, ersetzt #8577 „eine Person = ein Konto“): ein Konto heißt,
+  wie es angelegt wurde, nie nach dem Login (`Store::label`; `shown` nur noch für Pane-Rahmen und
+  Meldungen). `named`/`pick` nur nach Name, `logged_in_as` nur für den Hinweis. `listed` = alle
+  benannten, auch abgemeldet; `~/.claude` (`standard`) nur mit eigenem lebendem Login
+  (`base_has_login`, über `identity`, nicht über die Datei: macOS-Keychain). `default_set` ist
+  die Markierung, `default_of` nur, wo Agents starten. `add`/`login` melden ausschließlich den
+  genannten Platz an, `move_login`/`logged_out_as`/`same_person`/`left_over` sind weg;
+  `cli::login_warnings` (andere Person als vorher, gleicher Login an zwei Plätzen).
+  `rename`: Ordner + Symlink alter→neuer Name (laufende `CLAUDE_CONFIG_DIR` bleiben gültig),
+  `File::renamed` (find über alten Namen, `merge_in` holt ihn nicht zurück). `MAX_RESET_AHEAD`
+  (8 Tage) in `reset_date`, `used_up`, `mark_used_up`.
+  Gemessen (Probe konto-probe, Claude Code 2.1.334): Wechsel per `account switch` (Neustart mit
+  `--resume` in anderem Platz) zeigt **keinen** Besitzer-Dialog, nur die Vertrauensfrage (je Platz
+  eigene `.claude.json`). „This session belongs to another account“ kommt, wenn sich die
+  `.credentials.json` unter einem laufenden Prozess ändert — ein `/login` in irgendeinem Agent
+  eines Platzes trifft alle dort. `App::watch_place_logins` (in `name_accounts`, `login_changes`)
+  meldet den Personenwechsel mit Panes, `explain_account_dialogs` (`account_dialog`) erklärt
+  beide Dialoge, antwortet nie. Transkripte tragen `{"type":"session-owner",…}`; nie fälschen.
 - Worktrees (#8567): `worktree::Setup` (`copy`/`symlink`/`post_create`/`pre_remove`) aus Config
   `[worktree]` + `.imkr.toml` (`setup_for`, Listen ersetzen, `"<global>"` fügt ein), `prepare`
   (Globs `expand`/`fits`) nur bei frischem Worktree in `worktree_window`, `post_create` per
