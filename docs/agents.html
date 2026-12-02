@@ -351,6 +351,7 @@ imkr account run privat -- claude       # one command in it
 imkr account sync                       # share what is new in ~/.claude, MCP servers again
 imkr account default henneberg          # marks it as the standard: new shells start in it
 imkr account rename crewtex info        # running agents go on: the old directory links to the new
+imkr account rename info crewtex        # and back: the link left there gives way
 </code></pre>
 <p>Every account has the name you gave it, whoever is logged in to it: the list shows the name
 first and the login beside it, also when it is logged out (<em>logged out (was stelljes@…)</em>, with the
@@ -536,8 +537,10 @@ account of all of them, to whoever the browser was signed in as, and Claude Code
 each with <em>This session belongs to another account</em>. imkr cannot prevent that, but it notices:
 when the login of an account changes to another person, it says so with the panes it hit. To move
 one agent to another account, use <code>Ctrl+B s c</code> or <code>imkr account switch</code>: that restarts only this
-agent in the other account. Each account keeps its own list of trusted folders, so after a switch
-Claude Code may ask once whether to trust the folder; imkr says why.</p>
+agent in the other account. Each account keeps its own list of trusted folders: a switch carries
+the trust in exactly the agent's folder over from the account it comes from, when that one trusts
+it, so the restarted agent does not stop at Claude Code's trust question. Where it still asks
+(a folder the old account did not trust either), imkr says why.</p>
 <p>A limit reset more than a week ahead is no reset (an old line read after its day), and is not
 noted.</p>
 <p>A Claude login lasts about 30 days from <code>/login</code>; Claude Code renewing its key does not move

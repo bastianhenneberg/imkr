@@ -388,7 +388,9 @@ Projekt-Slug: `imkr`
   genannten Platz an, `move_login`/`logged_out_as`/`same_person`/`left_over` sind weg;
   `cli::login_warnings` (andere Person als vorher, gleicher Login an zwei Plätzen).
   `rename`: Ordner + Symlink alter→neuer Name (laufende `CLAUDE_CONFIG_DIR` bleiben gültig),
-  `File::renamed` (find über alten Namen, `merge_in` holt ihn nicht zurück). `MAX_RESET_AHEAD`
+  `File::renamed` (find über alten Namen, `merge_in` holt ihn nicht zurück).
+  Zurück auf einen früheren Namen: `move_dir` räumt dort nur den Link, der auf genau diesen Ordner
+  führt; jeder andere Inhalt bricht ab. `MAX_RESET_AHEAD`
   (8 Tage) in `reset_date`, `used_up`, `mark_used_up`.
   Gemessen (Probe konto-probe, Claude Code 2.1.334): Wechsel per `account switch` (Neustart mit
   `--resume` in anderem Platz) zeigt **keinen** Besitzer-Dialog, nur die Vertrauensfrage (je Platz
