@@ -157,12 +157,15 @@ fn locks(store: &Store) -> PathBuf {
 }
 
 /// Whether a Claude process uses `account` now: one with its
-/// `CLAUDE_CONFIG_DIR`, or for `standard` one without any.
+/// `CLAUDE_CONFIG_DIR`, or for `standard` one without any. Compared by
+/// where the paths lead: an agent started before `account rename` still
+/// has the old one, a link to the account's directory now.
 pub fn claude_runs_in(account: &Account, dir: &Path) -> bool {
     let Ok(entries) = std::fs::read_dir("/proc") else {
         return false;
     };
-    let wanted = format!("CLAUDE_CONFIG_DIR={}", dir.display());
+    use std::os::unix::ffi::OsStrExt;
+    let real = dir.canonicalize().ok();
     entries.flatten().any(|entry| {
         let path = entry.path();
         let Ok(argv) = std::fs::read(path.join("cmdline")) else {
@@ -181,9 +184,14 @@ pub fn claude_runs_in(account: &Account, dir: &Path) -> bool {
             return false;
         };
         let vars: Vec<&[u8]> = env.split(|&b| b == 0).collect();
-        let configured = vars.iter().find(|v| v.starts_with(b"CLAUDE_CONFIG_DIR="));
+        let configured = vars
+            .iter()
+            .find_map(|v| v.strip_prefix(b"CLAUDE_CONFIG_DIR="));
         match configured {
-            Some(var) => *var == wanted.as_bytes(),
+            Some(var) => {
+                let its = Path::new(std::ffi::OsStr::from_bytes(var));
+                its == dir || (real.is_some() && its.canonicalize().ok() == real)
+            }
             None => account.is_standard(),
         }
     })
@@ -198,6 +206,49 @@ mod tests {
             "accessToken": "a", "refreshToken": refresh,
             "expiresAt": key_ends * 1000,
             "refreshTokenExpiresAt": refresh_ends * 1000}})
+    }
+
+    /// An agent started before `account rename` has the old path, a link
+    /// now: its login must not be renewed next to it.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn an_agent_on_the_old_path_of_a_renamed_account_is_seen() {
+        use std::os::unix::process::CommandExt;
+        let base = std::env::temp_dir().join(format!("imkr-runs-in-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let store = Store {
+            root: base.join("accounts"),
+            home: base.join("home"),
+        };
+        let add = |name: &str| {
+            store
+                .add(Account {
+                    name: name.into(),
+                    tool: "claude".into(),
+                    ..Account::default()
+                })
+                .unwrap()
+        };
+        let old = add("crewtex");
+        let other = add("other");
+        let dir = |account: &Account| store.dir_of(account).unwrap();
+        let mut agent = std::process::Command::new("sleep")
+            .arg0("claude")
+            .arg("60")
+            .env("CLAUDE_CONFIG_DIR", dir(&old))
+            .spawn()
+            .unwrap();
+        let before = claude_runs_in(&old, &dir(&old));
+        let new = store.rename("claude", "crewtex", "info").unwrap();
+        let after = claude_runs_in(&new, &dir(&new));
+        let elsewhere = claude_runs_in(&other, &dir(&other));
+        let gone = claude_runs_in(&other, &base.join("not-there"));
+        agent.kill().unwrap();
+        agent.wait().unwrap();
+        let ended = claude_runs_in(&new, &dir(&new));
+        let _ = std::fs::remove_dir_all(&base);
+        assert!(before && after);
+        assert!(!elsewhere && !gone && !ended);
     }
 
     #[test]

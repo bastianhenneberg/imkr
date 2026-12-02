@@ -3470,13 +3470,22 @@ pub fn hive(args: &[String]) -> Result<()> {
     }
 }
 
+/// Said when `account` takes a name that `other` had before.
+fn old_name_taken(account: &crate::account::Account, other: &crate::account::Account) -> String {
+    format!(
+        "warning: {} was an old name of account {}: agents of it started under that name use \
+         the login of {} from now on; restart them with `imkr account switch {}:{} --pane N`",
+        account.name, other.name, account.name, other.tool, other.name
+    )
+}
+
 /// `imkr account …`: several accounts of Claude Code and Codex here, see
 /// `account`. A name may say its agent, `claude:privat`, where both have it.
 pub fn account(args: &[String]) -> Result<()> {
     const USAGE: &str = "usage: imkr account [ls [--json]] | add claude|codex NAME [--url URL] [--model M] \
                          [--token-stdin | --token KEY] | login NAME | rm NAME | sync | env NAME \
                          | run NAME -- COMMAND… | use NAME | switch NAME [--pane N] [--json] [--brief FILE] [--dir DIR] [--source-session UUID] \
-                         | default [NAME] | usage [--json]";
+                         | default [NAME] | rename NAME NEW | usage [--json]";
     // How much each account used of its plan; `--wait` keeps it on screen
     // in the popup of Ctrl+B s u.
     if args.first().is_some_and(|a| a == "usage") {
@@ -3531,7 +3540,21 @@ pub fn account(args: &[String]) -> Result<()> {
             .collect();
         match found.as_slice() {
             [one] => Ok(one.clone()),
-            [] => bail!("no account {given}, see `imkr account`"),
+            // By name only: the login in it is no name of it (`info` used to
+            // find the account `crewtex`, and changed with every login).
+            [] => match TOOLS
+                .iter()
+                .filter(|t| tool.is_none_or(|tool| tool == **t))
+                .find_map(|t| store.logged_in_as(t, name))
+            {
+                Some(there) => bail!(
+                    "no account {given}; {name} is logged in to account {}: say {}:{}",
+                    store.label(&there),
+                    there.tool,
+                    there.name
+                ),
+                None => bail!("no account {given}, see `imkr account`"),
+            },
             _ => bail!("both agents have an account {name}: say claude:{name} or codex:{name}"),
         }
     };
@@ -3570,6 +3593,7 @@ pub fn account(args: &[String]) -> Result<()> {
             let mut out = Vec::new();
             for tool in TOOLS {
                 let default = store.default_of(tool);
+                let marked = store.default_set(tool);
                 for account in store.listed(tool) {
                     let dir = store
                         .dir_of(&account)
@@ -3582,6 +3606,8 @@ pub fn account(args: &[String]) -> Result<()> {
                         "tool": tool,
                         "name": account.name,
                         "standard": account.name == default,
+                        "marked_standard": marked.as_deref() == Some(account.name.as_str()),
+                        "was": store.last_identity(&account).map(|who| who.shown),
                         "dir": dir,
                         "claude_json": claude_json,
                         "logged_in": store.logged_in(&account),
@@ -3601,34 +3627,47 @@ pub fn account(args: &[String]) -> Result<()> {
             for tool in TOOLS {
                 println!("{tool}");
                 let default = store.default_of(tool);
+                let marked = store.default_set(tool);
                 for account in store.listed(tool) {
-                    // By the subscription it is logged in to, `(standard)` for
-                    // the one new shells start in.
-                    let mut name = crate::account::shown(&store, &account);
-                    if account.url.is_some() {
-                        name = account.name.clone();
-                    }
-                    if account.name == default {
+                    // By its own name — who is logged in there stands
+                    // beside it; `(standard)` for the one marked as such.
+                    let mut name = store.label(&account);
+                    let is_marked = match &marked {
+                        Some(marked) => *marked == account.name,
+                        None => account.name == default,
+                    };
+                    if is_marked {
                         name.push_str(" (standard)");
                     }
                     let mut note = String::new();
-                    if account.is_standard() {
-                        note.push_str(&format!("  ~/.{tool}"));
-                    } else if account.url.is_some() {
+                    if account.url.is_some() {
                         note.push_str(&format!("  {}", account.kind()));
                     }
                     if let Some(who) = store.identity(&account) {
                         note.push_str(&format!("  {}", who.shown));
                     }
+                    let was = store
+                        .last_identity(&account)
+                        .map(|who| format!(" (was {})", who.shown))
+                        .unwrap_or_default();
                     if store.login_dead(&account) {
                         note.push_str(&format!(
-                            "  logged out (the login was refused): `imkr account login {}:{}`",
+                            "  logged out{was}: `imkr account login {}:{}`",
                             account.tool, account.name
                         ));
                     } else if !store.logged_in(&account) {
                         note.push_str(&format!(
-                            "  not logged in: `imkr account login {}:{}`",
+                            "  not logged in{was}: `imkr account login {}:{}`",
                             account.tool, account.name
+                        ));
+                    }
+                    if is_marked && account.name != default {
+                        note.push_str(&format!(
+                            "; new agents start in {} meanwhile",
+                            store
+                                .find(tool, &default)
+                                .map(|a| store.label(&a))
+                                .unwrap_or(default.clone())
                         ));
                     }
                     if let Some(ends) = crate::login::login_ends_soon(&store, &account) {
@@ -3650,8 +3689,8 @@ pub fn account(args: &[String]) -> Result<()> {
                     }
                     if let Some(other) = store.same_login(&account) {
                         note.push_str(&format!(
-                            "  same subscription as {}",
-                            crate::account::shown(&store, &other)
+                            "  SAME LOGIN as {}: logging in one of them can log the other out",
+                            store.label(&other)
                         ));
                     }
                     println!("  {name:<24}{note}");
@@ -3671,21 +3710,15 @@ pub fn account(args: &[String]) -> Result<()> {
             );
             Ok(())
         }
-        // Again for an account there is, or one this person had: logged in
-        // anew, never a second account of the same person (#8577).
+        // Again for an account there is: logged in anew, in that place and
+        // no other (#8577 moved logins between places; never again).
         ["add", tool, name] if url.is_none() && token.is_none() && !token_stdin => {
-            if let Some(there) = store.find(tool, name) {
+            // By this very name: an old one of another account is free.
+            if let Some(there) = store.find(tool, name).filter(|a| a.name == *name) {
                 println!("{tool} account {name} is there already: logging it in again");
                 return login(&store, &there);
             }
-            if let Some(was) = store.logged_out_as(tool, name) {
-                println!(
-                    "{tool} account {} was {name} and is logged out: logging it in again \
-                     instead of adding a second one",
-                    was.name
-                );
-                return login(&store, &was);
-            }
+            let had_it = store.find(tool, name);
             let account = store.add(Account {
                 name: (*name).to_owned(),
                 tool: (*tool).to_owned(),
@@ -3694,29 +3727,10 @@ pub fn account(args: &[String]) -> Result<()> {
                 model: None,
             })?;
             println!("{} account {} added", account.tool, account.name);
-            login(&store, &account)?;
-            let Some(other) = store.same_person(&account) else {
-                return Ok(());
-            };
-            let who = store
-                .identity(&account)
-                .map(|i| i.shown)
-                .unwrap_or_default();
-            if account_in_use(&account.tool, &account.name) {
-                println!(
-                    "careful: {} is logged in as {who}, like account {}; agents use {} \
-                     already, so it stays: `imkr account rm {}:{}` once they are done",
-                    account.name, other.name, account.name, account.tool, account.name
-                );
-                return Ok(());
+            if let Some(other) = had_it {
+                println!("{}", old_name_taken(&account, &other));
             }
-            store.move_login(&account, &other)?;
-            store.remove(&account.tool, &account.name)?;
-            println!(
-                "{who} is account {} already: logged in there, no second account",
-                other.name
-            );
-            Ok(())
+            login(&store, &account)
         }
         ["add", tool, name] => {
             let token = match (token, token_stdin) {
@@ -3729,6 +3743,7 @@ pub fn account(args: &[String]) -> Result<()> {
                 (None, false) => None,
             };
             let provider = url.is_some();
+            let had_it = store.find(tool, name);
             let account = store.add(Account {
                 name: (*name).to_owned(),
                 tool: (*tool).to_owned(),
@@ -3737,34 +3752,31 @@ pub fn account(args: &[String]) -> Result<()> {
                 model,
             })?;
             println!("{} account {} added", account.tool, account.name);
+            if let Some(other) = had_it {
+                println!("{}", old_name_taken(&account, &other));
+            }
             if !provider {
                 login(&store, &account)?;
-                // Logged in to a subscription that has an account already:
-                // a second one shares its limit and gains nothing. Only
-                // said: removing it would throw away a login agents may
-                // already use.
-                if let Some(other) = store.same_login(&account) {
-                    println!(
-                        "careful: {} is logged in as {}, the same as account {}: its limit \
-                         is shared; `imkr account rm {}:{}` if you do not need both",
-                        account.name,
-                        store.identity(&other).map(|i| i.shown).unwrap_or_default(),
-                        other.name,
-                        account.tool,
-                        account.name
-                    );
-                }
             }
             Ok(())
         }
         ["default"] => {
             for tool in TOOLS {
-                let name = store.default_of(tool);
-                let shown = store
-                    .find(tool, &name)
-                    .map(|a| crate::account::shown(&store, &a))
-                    .unwrap_or(name);
-                println!("{tool}: {shown}");
+                let now = store.default_of(tool);
+                let label = |name: &str| {
+                    store
+                        .find(tool, name)
+                        .map(|a| store.label(&a))
+                        .unwrap_or_else(|| name.to_owned())
+                };
+                match store.default_set(tool) {
+                    Some(marked) if marked != now => println!(
+                        "{tool}: {} (not logged in: new agents start in {} meanwhile)",
+                        label(&marked),
+                        label(&now)
+                    ),
+                    _ => println!("{tool}: {}", label(&now)),
+                }
             }
             Ok(())
         }
@@ -3772,31 +3784,47 @@ pub fn account(args: &[String]) -> Result<()> {
         // keep theirs (`switch` moves one).
         ["default", given] => {
             let account = pick(given)?;
-            if !store.logged_in(&account) {
-                bail!(
-                    "{} is not logged in: `imkr account login {given}`",
-                    account.name
-                );
-            }
             store.set_default(&account)?;
             println!(
-                "new shells start in {} account {} (standard); running agents keep theirs, \
-                 `imkr account switch {} --pane N` moves one",
+                "{} account {} is the standard: new shells start in it; running agents keep \
+                 theirs, `imkr account switch {}:{} --pane N` moves one",
                 account.tool,
-                crate::account::shown(&store, &account),
-                given
+                store.label(&account),
+                account.tool,
+                account.name
             );
+            if !store.logged_in(&account) {
+                println!(
+                    "it is not logged in yet: `imkr account login {}:{}` — until then new \
+                     agents start in {}",
+                    account.tool,
+                    account.name,
+                    store.default_of(&account.tool)
+                );
+            }
             Ok(())
         }
-        ["login", given] => {
+        ["login", given] => login(&store, &pick(given)?),
+        ["rename", given, new] => {
             let account = pick(given)?;
-            login(&store, &account)?;
-            if let Some(other) = store.same_login(&account) {
-                println!(
-                    "careful: {} is the same subscription as account {}, its limit is shared; \
-                     `imkr account rm {}:{}` if you do not need both",
-                    account.name, other.name, account.tool, account.name
+            if account.is_standard() {
+                bail!(
+                    "`~/.{}` is the agents' own directory: it has no name to change",
+                    account.tool
                 );
+            }
+            // Whose old name this is, if another account had it.
+            let had_it = store
+                .find(&account.tool, new)
+                .filter(|other| other.name != account.name);
+            let renamed = store.rename(&account.tool, &account.name, new)?;
+            println!(
+                "{} account {} is now {}; running agents go on (the old directory links to the \
+                 new one)",
+                renamed.tool, account.name, renamed.name
+            );
+            if let Some(other) = had_it {
+                println!("{}", old_name_taken(&renamed, &other));
             }
             Ok(())
         }
@@ -3917,8 +3945,28 @@ fn login(store: &crate::account::Store, account: &crate::account::Account) -> Re
         );
         return Ok(());
     }
+    let before = store.last_identity(account);
+    let place = store
+        .dir_of(account)
+        .unwrap_or_else(|| store.usual_dir(&account.tool));
     if account.tool == "claude" {
-        println!("Claude Code starts in this account: log in, then leave it with /exit.");
+        println!(
+            "Claude Code starts in account {} ({}): log in, then leave it with /exit.",
+            store.label(account),
+            place.display()
+        );
+        // The browser decides who logs in, not imkr: claude.ai signs in
+        // whoever it is signed in as there.
+        match &before {
+            Some(was) => println!(
+                "It was {}: claude.ai in the browser must be signed in as {} too, \
+                 or this account becomes whoever it is signed in as.",
+                was.shown, was.shown
+            ),
+            None => println!(
+                "claude.ai in the browser decides who: check who it is signed in as first."
+            ),
+        }
     }
     let mut run = Command::new(&command[0]);
     run.args(&command[1..]);
@@ -3931,7 +3979,18 @@ fn login(store: &crate::account::Store, account: &crate::account::Account) -> Re
         .status()
         .with_context(|| format!("could not run {}", command[0]))?;
     if store.logged_in(account) {
-        println!("{} account {} is logged in", account.tool, account.name);
+        let now = store.identity(account);
+        println!(
+            "{} account {} is logged in{}",
+            account.tool,
+            store.label(account),
+            now.as_ref()
+                .map(|who| format!(" as {}", who.shown))
+                .unwrap_or_default()
+        );
+        for line in login_warnings(store, account, before.as_ref(), now.as_ref()) {
+            println!("{line}");
+        }
     } else if !status.success() {
         println!(
             "not logged in; again with `imkr account login {}:{}`",
@@ -3939,6 +3998,56 @@ fn login(store: &crate::account::Store, account: &crate::account::Account) -> Re
         );
     }
     Ok(())
+}
+
+/// What to say after a login: another person than before in this place,
+/// or a login another place has too — logging in one of the two can log
+/// the other out, and both renew the same login.
+fn login_warnings(
+    store: &crate::account::Store,
+    account: &crate::account::Account,
+    before: Option<&crate::account::Identity>,
+    now: Option<&crate::account::Identity>,
+) -> Vec<String> {
+    let mut said = Vec::new();
+    if let (Some(was), Some(now)) = (before, now)
+        && was.key != now.key
+    {
+        said.push(format!(
+            "careful: account {} was {} and is {} now — the browser was signed in as {}. \
+             Every agent running in {} uses {} from now on. Wrong? Sign the browser in as {} \
+             and `imkr account login {}:{}` again.",
+            store.label(account),
+            was.shown,
+            now.shown,
+            now.shown,
+            store.label(account),
+            now.shown,
+            was.shown,
+            account.tool,
+            account.name
+        ));
+        if account_in_use(&account.tool, &account.name) {
+            said.push(format!(
+                "agents running in {} right now will show Claude Code's \"This session belongs \
+                 to another account\": their conversations started as {}.",
+                store.label(account),
+                was.shown
+            ));
+        }
+    }
+    if let Some(other) = store.same_login(account) {
+        said.push(format!(
+            "careful: {} is logged in to account {} as well. Two places with one login can log \
+             each other out; log one of them in as someone else, or `imkr account rm {}:{}`.",
+            now.map(|who| who.shown.as_str())
+                .unwrap_or("the same login"),
+            store.label(&other),
+            account.tool,
+            account.name
+        ));
+    }
+    said
 }
 
 /// `imkr outbox`: the messages waiting here for machines out of reach;

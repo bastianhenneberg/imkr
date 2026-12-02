@@ -1738,6 +1738,13 @@ pub struct App {
     carried_until: Option<Instant>,
     /// When `name_accounts` last looked.
     accounts_named: Option<Instant>,
+    /// Who each account here was logged in to at the last look, `None`
+    /// before the first: `name_accounts` says when it changes under
+    /// running agents (a `/login` in one of them changes them all).
+    place_logins: Option<HashMap<(String, String), Option<String>>>,
+    /// Panes already told about a Claude Code dialog that follows from
+    /// their account (`account_dialog`), with which one.
+    account_dialogs: HashMap<PaneId, &'static str>,
     /// Logins: held while this imkr is the one watching them on this
     /// machine (`login::take_renewer`), when they were last looked at, and
     /// those already said to be logged out or to end soon.
@@ -2002,6 +2009,8 @@ impl App {
             carried: HashMap::new(),
             carried_until: None,
             accounts_named: None,
+            place_logins: None,
+            account_dialogs: HashMap::new(),
             renewer: None,
             logins_checked: None,
             dead_logins: HashSet::new(),
@@ -5663,6 +5672,102 @@ impl App {
                 Some(shown)
             });
         }
+        self.watch_place_logins(&store);
+        self.explain_account_dialogs();
+    }
+
+    /// Says when the login of an account changes under the agents running
+    /// in it: every agent of one account reads the same login file, so a
+    /// `/login` in one of them moves them all to whoever the browser was
+    /// signed in as (02.12.2026: a `/login` in the keeper turned the
+    /// account crewtex into department, and every bee in it with it).
+    /// imkr cannot stop that — Claude Code writes the file — it says it,
+    /// with the panes it hits and the way that moves only one.
+    fn watch_place_logins(&mut self, store: &crate::account::Store) {
+        let mut now = HashMap::new();
+        for tool in crate::account::TOOLS {
+            for (account, key) in store.logins(tool) {
+                now.insert((account.tool, account.name), key);
+            }
+        }
+        let before = self.place_logins.replace(now.clone());
+        let Some(before) = before else {
+            return;
+        };
+        for ((tool, name), was, is) in login_changes(&before, &now) {
+            let hit: Vec<PaneId> = self
+                .panes
+                .iter()
+                .filter(|(_, p)| {
+                    p.program().as_deref() == Some(tool.as_str())
+                        && p.accounts
+                            .get(&tool)
+                            .map_or(name == crate::account::STANDARD, |n| *n == name)
+                })
+                .map(|(&id, _)| id)
+                .collect();
+            let shown = |key: &str| key.split('|').next().unwrap_or(key).to_owned();
+            let place = store
+                .find(&tool, &name)
+                .map(|a| store.label(&a))
+                .unwrap_or(name.clone());
+            let what = format!(
+                "account {place} is {} now, was {} — a /login in one of its agents? {}; \
+                 Ctrl+B s c moves one agent to another account",
+                shown(&is),
+                shown(&was),
+                match hit.len() {
+                    0 => "no agent of this session runs in it".to_owned(),
+                    _ => format!(
+                        "every agent in it changed with it, here panes {}",
+                        hit.iter()
+                            .map(|id| id.to_string())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                }
+            );
+            self.flash = Some(what.clone());
+            if let Some(&first) = hit.first() {
+                self.notify(first, "account", &what);
+            }
+        }
+    }
+
+    /// Explains the dialogs Claude Code shows because of accounts, where
+    /// an agent stops at one: “This session belongs to another account”
+    /// (its login changed under it, see `watch_place_logins`) and the
+    /// question whether to trust the folder, which each account asks once
+    /// for itself — after a switch the agent waits there. Once per pane
+    /// and dialog; nothing is answered.
+    fn explain_account_dialogs(&mut self) {
+        let mut said = Vec::new();
+        for (&id, pane) in &self.panes {
+            if !pane
+                .program()
+                .is_some_and(|p| crate::account::TOOLS.contains(&p.as_str()))
+            {
+                continue;
+            }
+            let tail = agent::tail(&pane.screen(), 30);
+            let Some(dialog) = account_dialog(&tail) else {
+                self.account_dialogs.remove(&id);
+                continue;
+            };
+            if self.account_dialogs.get(&id) == Some(&dialog) {
+                continue;
+            }
+            self.account_dialogs.insert(id, dialog);
+            let account = pane
+                .program()
+                .and_then(|tool| pane.accounts.get(&tool).cloned())
+                .unwrap_or_else(|| "~/.claude".to_owned());
+            said.push((id, account_dialog_text(dialog, id, &account)));
+        }
+        for (id, what) in said {
+            self.flash = Some(what.clone());
+            self.notify(id, "account", &what);
+        }
     }
 
     fn update_agents(&mut self) {
@@ -7298,6 +7403,21 @@ impl App {
         crate::handoff::check_cwd(target_cwd).map_err(|e| {
             format!("selected working directory unavailable; source kept running: {e}")
         })?;
+        // Each account answers Claude Code's trust question for itself:
+        // without this the restarted agent waits at it (F200, Bastian
+        // 02.12.2026). Exactly this folder, only if the account it comes
+        // from trusts it; a failure costs the question, not the switch.
+        if source_tool == "claude"
+            && let Some(from) = store.find(
+                source_tool,
+                pane.accounts
+                    .get(source_tool)
+                    .map(String::as_str)
+                    .unwrap_or(crate::account::STANDARD),
+            )
+        {
+            let _ = store.carry_trust(&from, account, target_cwd);
+        }
         let mut source = None;
         if !same_tool || brief.is_some() || source_tool == "codex" {
             let source_account = pane
@@ -14796,7 +14916,12 @@ impl App {
                     _ => account.kind(),
                 };
                 if !store.logged_in(&account) {
-                    hint.push_str(" · not logged in");
+                    match store.last_identity(&account) {
+                        Some(was) if hint != was.shown => {
+                            hint = format!("{hint} · not logged in (was {})", was.shown);
+                        }
+                        _ => hint.push_str(" · not logged in"),
+                    }
                 }
                 if let Some(ends) = crate::login::login_ends_soon(&store, &account) {
                     let when = crate::usage::reset_label(ends, crate::persist::now());
@@ -14819,11 +14944,7 @@ impl App {
                     key: char::from_digit((items.len() as u32 + 1) % 10, 10).unwrap_or(' '),
                     title: format!(
                         "{marks} {}{}",
-                        if account.url.is_some() {
-                            account.name.clone()
-                        } else {
-                            crate::account::shown(&store, &account)
-                        },
+                        store.label(&account),
                         if account.name == default {
                             " (standard)"
                         } else {
@@ -14995,11 +15116,7 @@ impl App {
                 if let Some(until) = store.used_up_until(&account) {
                     hint.push_str(&format!(" · used up until {until}"));
                 }
-                let name = if account.url.is_some() {
-                    account.name.clone()
-                } else {
-                    crate::account::shown(&store, &account)
-                };
+                let name = store.label(&account);
                 items.push(menu::MenuItem {
                     key: char::from_digit((items.len() as u32 + 1) % 10, 10).unwrap_or(' '),
                     title: format!(
@@ -17581,8 +17698,102 @@ fn with_title(label: String, title: &str) -> String {
     }
 }
 
+/// Accounts whose login went from one person to another between two
+/// looks (`App::watch_place_logins`): `(tool, name)`, was, is. Logging
+/// out or in after being logged out is no change of person.
+fn login_changes(
+    before: &HashMap<(String, String), Option<String>>,
+    now: &HashMap<(String, String), Option<String>>,
+) -> Vec<((String, String), String, String)> {
+    let mut changed: Vec<_> = now
+        .iter()
+        .filter_map(|(place, is)| {
+            let was = before.get(place)?.as_ref()?;
+            let is = is.as_ref()?;
+            (was != is).then(|| (place.clone(), was.clone(), is.clone()))
+        })
+        .collect();
+    changed.sort();
+    changed
+}
+
+/// Which of Claude Code's account dialogs the end of a screen shows:
+/// `owner` (the conversation started under another login) or `trust`
+/// (the folder, asked once per account).
+fn account_dialog(tail: &str) -> Option<&'static str> {
+    if tail.contains("This session belongs to another") {
+        Some("owner")
+    } else if tail.contains("Is this a project you created or one you trust")
+        || tail.contains("Yes, I trust this folder")
+    {
+        Some("trust")
+    } else {
+        None
+    }
+}
+
+/// What imkr says about an account dialog in pane `id`.
+fn account_dialog_text(dialog: &str, id: PaneId, account: &str) -> String {
+    match dialog {
+        "owner" => format!(
+            "pane {id}: Claude Code asks which account — its conversation started under another \
+             login than account {account} has now (a /login in an agent of {account} changes \
+             them all). Exit, then Ctrl+B s c to the account it started in; \"Copy to …\" \
+             shares the conversation with the new one"
+        ),
+        _ => format!(
+            "pane {id}: Claude Code asks whether to trust this folder — each account keeps its \
+             own list, so account {account} asks once; answer in the pane"
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+
+    /// 02.12.2026: a /login in the keeper made the account crewtex
+    /// department; every bee in it went with it, unsaid. A change of
+    /// person is said, logging out or in again is not.
+    #[test]
+    fn a_login_that_changes_person_under_an_account_is_noticed() {
+        let place = |name: &str| ("claude".to_owned(), name.to_owned());
+        let before: HashMap<_, _> = [
+            (place("crewtex"), Some("info@y|o2".to_owned())),
+            (place("henneberg"), Some("henneberg@x|o1".to_owned())),
+            (place("stelljes"), None),
+        ]
+        .into();
+        let now: HashMap<_, _> = [
+            (place("crewtex"), Some("department@x|o1".to_owned())),
+            (place("henneberg"), None),
+            (place("stelljes"), Some("stelljes@x|o1".to_owned())),
+            (place("new"), Some("new@x|o1".to_owned())),
+        ]
+        .into();
+        assert_eq!(
+            login_changes(&before, &now),
+            [(
+                place("crewtex"),
+                "info@y|o2".to_owned(),
+                "department@x|o1".to_owned()
+            )]
+        );
+    }
+
+    /// The two dialogs Claude Code shows because of accounts, as measured
+    /// with 2.1.334 (the owner one in the bees of 02.12., the trust one
+    /// after `account switch` in the probe of the same day).
+    #[test]
+    fn claude_codes_account_dialogs_are_told_apart() {
+        let owner = "This session belongs to another account\n\n  Started as\n  henneberg@x\n  \
+                     Logged in as\n  department@x\n\n  ❯ Exit Claude Code\n    Change login";
+        let trust = " Quick safety check: Is this a project you created or one you trust?\n \
+                     ❯ No, exit\n   Yes, I trust this folder";
+        assert_eq!(account_dialog(owner), Some("owner"));
+        assert_eq!(account_dialog(trust), Some("trust"));
+        assert_eq!(account_dialog("❯ Try \"how do I log an error?\""), None);
+        assert!(account_dialog_text("owner", 3, "crewtex").contains("pane 3"));
+    }
 
     #[test]
     fn the_usage_popup_runs_this_binary_not_the_one_in_the_path() {

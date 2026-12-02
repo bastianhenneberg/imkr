@@ -1073,14 +1073,25 @@ fn review_brief(
         build.extend(notes);
         tree
     } else {
-        let setup = crate::worktree::setup_for(&main, &config.worktree)?;
+        let setup = reviewer::setup_at(&main, &range.to, &config.worktree)?;
         reviewer::tree_dir(&main, name, &setup)?
     };
-    let target = reviewer::build_dir(&main, &tree, make).map(|(dir, lines)| {
+    // The project as of the reviewed commit, not the shared checkout.
+    let files = if make {
+        reviewer::Files::Tree(tree.clone())
+    } else {
+        reviewer::Files::Commit {
+            repo: main.clone(),
+            rev: range.to.clone(),
+            shown: tree.clone(),
+        }
+    };
+    let rust = files.exists("Cargo.toml");
+    let target = reviewer::build_dir(&main, &tree, rust, make).map(|(dir, lines)| {
         build.splice(0..0, lines);
         dir
     });
-    let places = reviewer::skill_places(&main, tool, agent);
+    let places = reviewer::skill_places(tool, agent);
     let (text, warnings) = reviewer::build(&reviewer::Input {
         name,
         keeper,
@@ -1088,6 +1099,7 @@ fn review_brief(
         level: review.level,
         repo: &main,
         tree: &tree,
+        files: &files,
         range: &range,
         places: &places,
         build,

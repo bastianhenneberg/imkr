@@ -135,6 +135,7 @@ const COMMANDS: &[Command] = &[
             sub("ls", Nothing),
             sub("add", Tools),
             sub("login", Accounts),
+            sub("rename", Accounts),
             sub("rm", Accounts),
             sub("sync", Nothing),
             sub("env", Accounts),
@@ -568,11 +569,8 @@ pub fn complete(args: &[String]) -> Result<()> {
                 crate::account::TOOLS
                     .iter()
                     .flat_map(|tool| store.of_tool(tool))
-                    .flat_map(|a| {
-                        // A subscription also by its login (`stelljes`).
-                        let shown = a.url.is_none().then(|| crate::account::shown(&store, &a));
-                        std::iter::once(a.name).chain(shown)
-                    })
+                    // By name only: that is what `pick` takes.
+                    .map(|a| a.name)
                     .collect()
             })
             .unwrap_or_default(),

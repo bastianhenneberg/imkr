@@ -338,7 +338,7 @@ address and key (OpenRouter, a local Ollama). Each account is an environment the
 with: a subscription gets a directory of its own (<code>CLAUDE_CONFIG_DIR</code>, <code>CODEX_HOME</code>) holding only
 its login, and everything else links to <code>~/.claude</code> or <code>~/.codex</code>, settings, hooks, skills, MCP
 servers and the conversations. So a conversation goes on in another account where it stopped.
-<code>~/.claude</code> itself is the account <code>standard</code>.</p>
+<code>~/.claude</code> itself is what they all share; with a login of its own it shows as <code>~/.claude</code> too.</p>
 <pre><code class="language-bash">imkr account add claude privat          # logs it in: Claude Code starts in it, /login, /exit
 imkr account add codex work             # `codex login` in it
 echo &quot;$KEY&quot; | imkr account add claude router --url https://openrouter.ai/api \
@@ -349,11 +349,17 @@ imkr account use privat                 # new shells of this session start in it
 imkr account switch privat --pane 3     # restarts the agent in pane 3 in it, same conversation
 imkr account run privat -- claude       # one command in it
 imkr account sync                       # share what is new in ~/.claude, MCP servers again
-imkr account default henneberg          # new shells on this machine start in it
+imkr account default henneberg          # marks it as the standard: new shells start in it
+imkr account rename crewtex info        # running agents go on: the old directory links to the new
+imkr account rename info crewtex        # and back: an old link there gives way
 </code></pre>
-<p>Accounts show by the subscription they are logged in to, <code>(standard)</code> marks the one new shells
-start in (<code>imkr account default</code>, else <code>~/.claude</code>), and commands take either name:
-<code>imkr account use stelljes</code> finds <code>standard</code> when that is stelljes' login. A pane keeps the account
+<p>Every account has the name you gave it, whoever is logged in to it: the list shows the name
+first and the login beside it, also when it is logged out (<em>logged out (was stelljes@…)</em>, with the
+<code>imkr account login</code> that logs it in again). Commands take that name only; a login name that is
+no account's says which account it is in (<em>info is logged in to account crewtex</em>).
+<code>(standard)</code> is a mark you set with <code>imkr account default NAME</code> on any account, logged in or
+not; it stays there while its login is gone, and the list says where new agents start
+meanwhile. Without a mark, <code>~/.claude</code> is the standard. A pane keeps the account
 it started in, also when the default changes later. <code>imkr settings sync</code> brings the list of accounts to the other
 machines, without logins: log in there once with <code>imkr account login NAME</code>.</p>
 <p>Every agent's frame says what it runs on, after its state: <code>claude ● working · henneberg · opus 5.5</code>
@@ -518,16 +524,25 @@ is logged in as, and <code>add</code> and <code>login</code> warn when an accoun
 has one already; nothing is removed for it. One used up counts for every account of the same
 subscription, so falling back never lands in the same limit.</p>
 <p>A login Claude Code has emptied, because the server refused its refresh token, shows as
-<em>logged out</em>, also for <code>~/.claude</code> (<code>imkr account login claude:standard</code> logs it in again). Such
-an account is no subscription: it is not counted twice, not fallen back to, and new shells do
-not start in it: when the default is logged out, they start in the first account that is
-logged in. A pane whose account is logged out starts in the default when it comes back.</p>
-<p>One person is one account. <code>imkr account add claude stelljes</code> again logs <code>stelljes</code> in anew
-instead of failing, and so does adding a name a logged out account was logged in as. When the
-browser login of a new account turns out to be a person another account was or is logged in as,
-the login moves into that account and the new one goes again (unless agents run in it already).
-A logged out account whose person is logged in elsewhere, such as an old <code>~/.claude</code>, is left
-out of the lists.</p>
+<em>logged out</em>. Such an account is no subscription: it is not counted twice and not fallen back
+to. A pane whose account is logged out starts in the default when it comes back. <code>~/.claude</code>
+without a login of its own is not listed.</p>
+<p>Logging in changes exactly the account named, never another one. Who logs in is decided by the
+browser: Claude Code's <code>/login</code> signs in whoever claude.ai is signed in as there. So
+<code>imkr account login</code> says beforehand who the account was, and afterwards when it is someone
+else now, or when another account has the same login (two places with one login can log each
+other out).</p>
+<p>All agents of one account read the same login file. A <code>/login</code> inside one of them changes the
+account of all of them, to whoever the browser was signed in as, and Claude Code then stops in
+each with <em>This session belongs to another account</em>. imkr cannot prevent that, but it notices:
+when the login of an account changes to another person, it says so with the panes it hit. To move
+one agent to another account, use <code>Ctrl+B s c</code> or <code>imkr account switch</code>: that restarts only this
+agent in the other account. Each account keeps its own list of trusted folders: a switch carries
+the trust in exactly the agent's folder over from the account it comes from, when that one trusts
+it, so the restarted agent does not stop at Claude Code's trust question. Where it still asks
+(a folder the old account did not trust either), imkr says why.</p>
+<p>A limit reset more than a week ahead is no reset (an old line read after its day), and is not
+noted.</p>
 <p>A Claude login lasts about 30 days from <code>/login</code>; Claude Code renewing its key does not move
 that end. So imkr says it ahead: three days before, <code>imkr account</code> and the account lists show
 <em>login ends …</em>, and one imkr on the machine sends a notification once, as it does when a login
@@ -735,8 +750,9 @@ imkr spawn check-fix --role pruefer --commits 4d5e6f --level kurz --print
 <p>imkr fixes the range to commit ids at once (other bees commit on; the range does not move with
 them; one commit alone is just that one), makes a review tree — a detached git worktree
 <code>.worktrees/&lt;repo&gt;/review-NAME</code> on the range's last commit, with <code>[worktree]</code> copy, symlink and
-<code>post_create</code> — and starts the bee there, so open changes of other bees in the shared tree are
-not what it checks. The briefing names:</p>
+<code>post_create</code> as the reviewed commit's <code>.imkr.toml</code> has them — and starts the bee there, so open changes of other bees in the shared tree are
+not what it checks. What the briefing says about the project is read from that commit too (the
+review tree, or with <code>--print</code> the commit itself), never from the shared checkout. It names:</p>
 <ul>
 <li>the range, with <code>git log</code> and <code>git diff --stat</code>;</li>
 <li>the project's rules: <code>AGENTS.md</code> and <code>CLAUDE.md</code> with their sections and lines, to be read,
@@ -752,8 +768,16 @@ not what it checks. The briefing names:</p>
   (code in them that starts with a known tool), then the manifests (<code>Cargo.toml</code>, <code>deny.toml</code>,
   <code>package.json</code> scripts, <code>composer.json</code>, <code>Makefile</code>/<code>justfile</code>) for what the docs leave out.
   What would change things is put in the form that only checks (<code>cargo fmt --check</code>,
-  <code>pint --test</code>, <code>--check</code> for <code>--write</code>); servers, installs, migrations and fixes are left out,
-  as is what a line forbids;</li>
+  <code>pint --test</code>, <code>ruff format --check</code>, prettier with <code>--check</code>, <code>php-cs-fixer</code> and <code>rector</code>
+  with <code>--dry-run</code>); servers, installs,
+  migrations and anything with a fixing or updating flag (<code>--fix</code>, <code>-w</code>, <code>-u</code>, <code>--update…</code>) are
+  left out, as is what a line forbids. An <code>npm run</code> or <code>composer</code> script is judged by what it
+  runs, followed into the scripts it calls: a <code>lint</code> that runs <code>eslint --fix</code> is no check.
+  <code>make</code> targets and <code>run-s</code>/<code>npm-run-all</code> are not followed. A line of several commands
+  (<code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, <code>|</code>) counts only when none of them changes anything — <code>eslint . &amp;&amp; git clean
+  -fdx</code> is out, as is output sent into a file;
+  Because no such list is complete, the bee runs <code>git status --short</code> after every command: a
+  command that changed the tree fails its gate. Warnings count as findings too;</li>
 <li>the steps of the level, <code>voll</code> (suite, gates, coverage per endpoint, code review, browser) or
   <code>kurz</code> (suite, gates, the fix), the browser part only for a web app (<code>[review] web</code> decides
   where imkr guesses wrong), with the warning that a DevStack serves the shared tree, not the
@@ -769,13 +793,16 @@ notes = &quot;Log in as admin@example.test in the DevStack.&quot;
 </code></pre>
 <p>A Rust repository builds in <code>.worktrees/&lt;repo&gt;/.review-target</code> (<code>CARGO_TARGET_DIR</code> in the bee's
 session), shared by its review bees — not the main checkout's <code>target</code>, where a build of another
-commit would replace the binary a running server uses. On btrfs or xfs the first one is filled
-from the main <code>target</code> without taking room (<code>cp --reflink</code>), else it starts cold; two builds at
-once wait for each other on cargo's lock. <code>--brief</code> adds the keeper's own notes, <code>--print</code> only
+commit would replace the binary a running server uses (a <code>CARGO_TARGET_DIR</code> of the caller's is
+kept, unless it is that <code>target</code> or relative). On btrfs or xfs the first one is filled from the main <code>target</code>
+without taking room (<code>cp --reflink</code>), else it starts cold; two builds at once wait for each other
+on cargo's lock. The folder grows with every review and is never cleared by imkr — keeping it
+warm is its point: remove it (<code>rm -rf .worktrees/&lt;repo&gt;/.review-target</code>) while no review runs,
+and the next build is cold. <code>--brief</code> adds the keeper's own notes, <code>--print</code> only
 shows the briefing. Its text is <code>roles/reviewer.md</code> next to the config if you put one there
 (<code>{{range}}</code>, <code>{{rules}}</code>, <code>{{skills}}</code>, <code>{{commands}}</code> and the others; one it lacks is added at
-its end). Afterwards <code>imkr worktree merge review/NAME</code> takes the bee's tests over and
-<code>imkr worktree rm review-NAME</code> removes the tree.</p>
+its end). Afterwards <code>imkr worktree merge review/NAME</code> takes the bee's tests over and removes the
+tree with them; without tests <code>imkr worktree rm review-NAME --force</code> removes it.</p>
 <p>When a bee stops, its keeper hears it without asking: a session started for somebody
 (<code>imkr spawn</code>, <code>imkr new --by ADDRESS</code>) sends them a message when its agent is done, blocked or
 failed and has stayed so for ten seconds:</p>

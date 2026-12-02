@@ -379,12 +379,34 @@ Projekt-Slug: `imkr`
   `Request::PasteImage` (base64, ≤15 MB) → `App::paste_image` legt es in `paste_dir()`
   (`~/.cache/imkr/paste`, 0600, >3 Tage weg) und fügt den Pfad per `paste` ein. Sonst geht
   Ctrl+V durch.
-- Eine Person = ein Konto (#8577): `Store::last_identity` (auch abgemeldet), `left_over` →
-  `listed(tool)` statt `of_tool` in Listen, Login-Wache, Nutzung. `account add NAME`: gibt es
-  NAME → neu anmelden; `logged_out_as` (abgemeldetes benanntes Konto dieser Person) → das
-  anmelden; nach dem Login `same_person` (nur benannte Ziele) → `move_login` (Datei verschieben,
-  `account_bound`-Schlüssel), neues Konto weg, außer `account_in_use`. Nie in `standard`
-  hineinziehen (Name ginge verloren, Kontolisten-Sync ist eine Vereinigung).
+- Kontonamen (imkr-konten, 02.12.2026, ersetzt #8577 „eine Person = ein Konto“): ein Konto heißt,
+  wie es angelegt wurde, nie nach dem Login (`Store::label`; `shown` nur noch für Pane-Rahmen und
+  Meldungen). `named`/`pick` nur nach Name, `logged_in_as` nur für den Hinweis. `listed` = alle
+  benannten, auch abgemeldet; `~/.claude` (`standard`) nur mit eigenem lebendem Login
+  (`base_has_login`, über `identity`, nicht über die Datei: macOS-Keychain). `default_set` ist
+  die Markierung, `default_of` nur, wo Agents starten. `add`/`login` melden ausschließlich den
+  genannten Platz an, `move_login`/`logged_out_as`/`same_person`/`left_over` sind weg;
+  `cli::login_warnings` (andere Person als vorher, gleicher Login an zwei Plätzen).
+  `rename`: Ordner + Symlink alter→neuer Name (laufende `CLAUDE_CONFIG_DIR` bleiben gültig),
+  `File::renamed` (find über alten Namen, `merge_in` holt ihn nicht zurück).
+  `rename` geht immer, außer am Zielnamen steht ein Konto oder ein echter Ordner (Bastian 02.12.):
+  `move_dir` räumt dort jeden Link, `point_past` biegt vorher Links um, die durch ihn führten
+  (Agents eines anderen Kontos auf noch älterem Pfad); war es ein alter Name eines anderen Kontos,
+  warnt die CLI, dessen Agents auf genau diesem Pfad landen im umbenannten. `add` mit
+  früherem Namen räumt den Link (`clear_left_link`) und den `renamed`-Eintrag, `claude_runs_in`
+  vergleicht aufgelöste Pfade. `MAX_RESET_AHEAD`
+  (8 Tage) in `reset_date`, `used_up`, `mark_used_up`.
+  Gemessen (Probe konto-probe, Claude Code 2.1.334): Wechsel per `account switch` (Neustart mit
+  `--resume` in anderem Platz) zeigt **keinen** Besitzer-Dialog, nur die Vertrauensfrage (je Platz
+  eigene `.claude.json`). „This session belongs to another account“ kommt, wenn sich die
+  `.credentials.json` unter einem laufenden Prozess ändert — ein `/login` in irgendeinem Agent
+  eines Platzes trifft alle dort. `App::watch_place_logins` (in `name_accounts`, `login_changes`)
+  meldet den Personenwechsel mit Panes, `explain_account_dialogs` (`account_dialog`) erklärt
+  beide Dialoge, antwortet nie. Transkripte tragen `{"type":"session-owner",…}`; nie fälschen.
+  Ordner-Vertrauen (F200, Bastian 02.12.): `switch_account` → `Store::carry_trust` setzt im
+  Zielplatz `projects[<cwd>].hasTrustDialogAccepted` für **genau** den Ordner des Panes, nur
+  wenn der Quellplatz ihm (oder einem Ordner darüber, `trusts`) vertraut; sonst nichts kopiert,
+  Fehler kosten nur die Frage. Ausnahme von „imkr schreibt nie selbst Vertrauen“.
 - Worktrees (#8567): `worktree::Setup` (`copy`/`symlink`/`post_create`/`pre_remove`) aus Config
   `[worktree]` + `.imkr.toml` (`setup_for`, Listen ersetzen, `"<global>"` fügt ein), `prepare`
   (Globs `expand`/`fits`) nur bei frischem Worktree in `worktree_window`, `post_create` per
@@ -1035,6 +1057,26 @@ Projekt-Slug: `imkr`
   vorhandenes answers-Pane neu (`Request::Kill`, reiner Viewer) — ein altes Pane läuft sonst
   mit altem Code weiter. Keeper-Skill (AI Brain) muss `imkr answer add` nennen. E2E:
   `python3 tests/keeper_answers.py NEU ALT OUT` (ALT = v0.21.120).
+- Prüf-Bienen (#10628): `src/reviewer.rs`, Vorlage `src/roles/reviewer.md` (deutsch, überschreibbar
+  durch `roles/reviewer.md` neben der Config; `fill` mit `{{key}}` und `{{#flag}}…{{/flag}}`, fehlende
+  `NEEDED`-Teile hinten angehängt). `imkr spawn NAME --role reviewer|pruefer --commits A..B|A..|C
+  [--level kurz|voll] [--print]` → `keeper::review_brief`: `resolve` legt den Bereich auf IDs fest,
+  `make_tree` = detached Worktree `.worktrees/<repo>/review-NAME` (`worktree::find` findet ihn auch
+  am Ordnernamen, nachdem die Biene auf `review/NAME` ist), `build_dir` = gemeinsames
+  `.review-target` (nie `<main>/target`, auch nicht vom Aufrufer übernommen; reflink-Vorbelegung;
+  wächst, imkr räumt nie; relatives CARGO_TARGET_DIR des Aufrufers verworfen), `[worktree]` des
+  Prüfbaums per `setup_at` aus der `.imkr.toml` des Commits. **Gelesen wird aus dem geprüften Stand**, nie aus dem geteilten Baum:
+  `Files::Tree` bzw. bei `--print` `Files::Commit` (`git show REV:pfad`, `ls-tree`). Prüfbefehle
+  `checks`: `[review] commands` in `.imkr.toml` allein, sonst Befehls-Abschnitte von AGENTS.md/
+  CLAUDE.md (`doc_checks`, `check_form`), dann Manifeste je (Art, Familie); verändernde fallen raus
+  (`writes`, `segment_writes` auch im allgemeinen Arm von `check_form`, `script_writes` folgt
+  npm-/composer-Skripten samt `@ref`, nicht `make`/`run-s`; php-cs-fixer/rector → `--dry-run` nur bei fix/process/ohne Unterbefehl (`fixer_mode`); Zeilen mit
+  `&&`/`||`/`;`/`|` zerlegt `commands_in`, jedes Teil muss unverändert durchgehen, Flags nur an
+  Einzelbefehle; prettiers `-u` = --ignore-unknown) — die Liste
+  ist nie vollständig, darum steht im Briefing `git status --short` nach jedem Befehl als Gate.
+  Skills: genannt (`named_skills`) und gesucht in Repo/Konto der Biene/Plugins (`skill_places`,
+  `found_in`), fehlende im Briefing und auf stderr. `--host` reicht die Rollen-Optionen durch, das
+  Briefing entsteht drüben. E2E: `cargo build && python3 tests/review_bee.py` (0.21.121 fällt).
 - Getippter Rückfall erst bei echter Ruhe (#9379, v0.21.93): `QUIET_BEFORE_TYPING` (5 s ohne
   Ausgabe) zusätzlich zu `HOOK_WITHIN`. Gemeldetes idle allein genügt nicht — zwischen zwei
   Zügen meldet ein Agent kurz idle, während er mitten in der Arbeit ist, und genau dann traf
