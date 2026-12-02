@@ -392,7 +392,9 @@ Projekt-Slug: `imkr`
   `rename` geht immer, außer am Zielnamen steht ein Konto oder ein echter Ordner (Bastian 02.12.):
   `move_dir` räumt dort jeden Link, `point_past` biegt vorher Links um, die durch ihn führten
   (Agents eines anderen Kontos auf noch älterem Pfad); war es ein alter Name eines anderen Kontos,
-  warnt die CLI, dessen Agents auf genau diesem Pfad landen im umbenannten. `MAX_RESET_AHEAD`
+  warnt die CLI, dessen Agents auf genau diesem Pfad landen im umbenannten. `add` mit
+  früherem Namen räumt den Link (`clear_left_link`) und den `renamed`-Eintrag, `claude_runs_in`
+  vergleicht aufgelöste Pfade. `MAX_RESET_AHEAD`
   (8 Tage) in `reset_date`, `used_up`, `mark_used_up`.
   Gemessen (Probe konto-probe, Claude Code 2.1.334): Wechsel per `account switch` (Neustart mit
   `--resume` in anderem Platz) zeigt **keinen** Besitzer-Dialog, nur die Vertrauensfrage (je Platz

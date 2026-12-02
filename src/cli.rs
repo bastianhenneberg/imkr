@@ -3470,6 +3470,15 @@ pub fn hive(args: &[String]) -> Result<()> {
     }
 }
 
+/// Said when `account` takes a name that `other` had before.
+fn old_name_taken(account: &crate::account::Account, other: &crate::account::Account) -> String {
+    format!(
+        "warning: {} was an old name of account {}: agents of it started under that name use \
+         the login of {} from now on; restart them with `imkr account switch {}:{} --pane N`",
+        account.name, other.name, account.name, other.tool, other.name
+    )
+}
+
 /// `imkr account …`: several accounts of Claude Code and Codex here, see
 /// `account`. A name may say its agent, `claude:privat`, where both have it.
 pub fn account(args: &[String]) -> Result<()> {
@@ -3704,10 +3713,12 @@ pub fn account(args: &[String]) -> Result<()> {
         // Again for an account there is: logged in anew, in that place and
         // no other (#8577 moved logins between places; never again).
         ["add", tool, name] if url.is_none() && token.is_none() && !token_stdin => {
-            if let Some(there) = store.find(tool, name) {
+            // By this very name: an old one of another account is free.
+            if let Some(there) = store.find(tool, name).filter(|a| a.name == *name) {
                 println!("{tool} account {name} is there already: logging it in again");
                 return login(&store, &there);
             }
+            let had_it = store.find(tool, name);
             let account = store.add(Account {
                 name: (*name).to_owned(),
                 tool: (*tool).to_owned(),
@@ -3716,6 +3727,9 @@ pub fn account(args: &[String]) -> Result<()> {
                 model: None,
             })?;
             println!("{} account {} added", account.tool, account.name);
+            if let Some(other) = had_it {
+                println!("{}", old_name_taken(&account, &other));
+            }
             login(&store, &account)
         }
         ["add", tool, name] => {
@@ -3729,6 +3743,7 @@ pub fn account(args: &[String]) -> Result<()> {
                 (None, false) => None,
             };
             let provider = url.is_some();
+            let had_it = store.find(tool, name);
             let account = store.add(Account {
                 name: (*name).to_owned(),
                 tool: (*tool).to_owned(),
@@ -3737,6 +3752,9 @@ pub fn account(args: &[String]) -> Result<()> {
                 model,
             })?;
             println!("{} account {} added", account.tool, account.name);
+            if let Some(other) = had_it {
+                println!("{}", old_name_taken(&account, &other));
+            }
             if !provider {
                 login(&store, &account)?;
             }
@@ -3806,12 +3824,7 @@ pub fn account(args: &[String]) -> Result<()> {
                 renamed.tool, account.name, renamed.name
             );
             if let Some(other) = had_it {
-                println!(
-                    "warning: {} was an old name of account {}: agents of it started under that \
-                     name use this account's login from now on; restart them with `imkr account \
-                     switch {}:{} --pane N`",
-                    renamed.name, other.name, other.tool, other.name
-                );
+                println!("{}", old_name_taken(&renamed, &other));
             }
             Ok(())
         }
