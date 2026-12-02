@@ -404,48 +404,59 @@ fn words_of(command: &str) -> Option<Vec<String>> {
     Some(out)
 }
 
-/// `NAME=value` before a program, for a variable that does not change
-/// what runs (`PATH`, `LD_PRELOAD`, `NODE_OPTIONS` do).
+/// `NAME=value` before a program, from a list: each of these only changes
+/// how a check reports or which of its modes runs, never what program runs,
+/// where it writes or which project it reads. Values are fixed where a
+/// wrong one would point the run elsewhere.
 fn sets_variable(word: &str) -> bool {
-    let Some((name, _)) = word.split_once('=') else {
+    let Some((name, value)) = word.split_once('=') else {
         return false;
     };
-    let mut chars = name.chars();
-    chars
-        .next()
-        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
-        && !matches!(
-            name,
-            "PATH" | "BASH_ENV" | "ENV" | "SHELLOPTS" | "PS4" | "IFS" | "NODE_OPTIONS" | "PHPRC"
-        )
-        && !name.starts_with("LD_")
-        && !name.starts_with("DYLD_")
+    let digits = || !value.is_empty() && value.chars().all(|c| c.is_ascii_digit());
+    match name {
+        // Tools leave watch mode and prompts when they see CI.
+        "CI" => matches!(value, "1" | "true"),
+        // Laravel reads `.env.<APP_ENV>`; another than `testing` could point
+        // the tests (and RefreshDatabase) at a real database.
+        "APP_ENV" => value == "testing",
+        // Which build a frontend makes; it writes only its own output.
+        "NODE_ENV" => matches!(value, "test" | "development" | "production"),
+        // How much a failing test says.
+        "RUST_BACKTRACE" => matches!(value, "0" | "1" | "full"),
+        "RUST_TEST_THREADS" => digits(),
+        // Coverage or no debugger for PHP; `debug` would wait for one.
+        "XDEBUG_MODE" => matches!(value, "off" | "coverage"),
+        // Colours and terminal width of the output.
+        "NO_COLOR" | "FORCE_COLOR" => digits() || value.is_empty(),
+        "CARGO_TERM_COLOR" => matches!(value, "always" | "never" | "auto"),
+        "COLUMNS" => digits(),
+        _ => false,
+    }
 }
 
 /// The program a command runs and its arguments, past what only starts it
-/// (`NAME=value`, `env`, `cross-env`, `npx`, `pnpm exec`,
-/// `php vendor/bin/x`); `None` for a program at another path than
-/// `vendor/bin/` or `node_modules/.bin/`, or a starter's option imkr does
-/// not know.
+/// (`NAME=value` from [`sets_variable`], `env`, `cross-env`, `npx --no`,
+/// `pnpm exec`, `yarn exec`, `php vendor/bin/x`); `None` for anything else
+/// in front, and for a program at another path than `vendor/bin/` or
+/// `node_modules/.bin/`. `npx` without `--no` and `bunx` install what is
+/// missing from the network (npx assumes `--yes` without a terminal): out.
 fn tool_of(words: &[String]) -> Option<(&str, &[String])> {
     let mut rest = words;
     loop {
         let first = rest.first()?.as_str();
         let second = rest.get(1).map(String::as_str);
-        if sets_variable(first) || matches!(first, "env" | "cross-env") {
+        if matches!(first, "env" | "cross-env") {
             rest = &rest[1..];
-        } else if matches!(first, "npx" | "bunx") {
-            rest = &rest[1..];
-            while let Some(flag) = rest.first().filter(|w| w.starts_with('-')) {
-                if !matches!(
-                    flag.as_str(),
-                    "--yes" | "-y" | "--no-install" | "--quiet" | "-q"
-                ) {
-                    return None;
-                }
-                rest = &rest[1..];
+        } else if first.contains('=') {
+            if !sets_variable(first) {
+                return None;
             }
+            rest = &rest[1..];
+        } else if first == "npx" {
+            if !matches!(second, Some("--no" | "--no-install")) {
+                return None;
+            }
+            rest = &rest[2..];
         } else if matches!(first, "pnpm" | "yarn") && second == Some("exec") {
             rest = &rest[2..];
         } else if first == "php" && second.is_some_and(|w| w.contains('/')) {
@@ -475,25 +486,634 @@ fn tool_of(words: &[String]) -> Option<(&str, &[String])> {
     Some((tool, &rest[1..]))
 }
 
-/// Flags that make a checking tool change files, or never end.
-fn writes(word: &str) -> bool {
-    matches!(
-        word,
-        "--write" | "-w" | "-u" | "--unsafe" | "--allow-dirty" | "--allow-staged" | "--accept"
-    ) || (["--fix", "--watch", "--update", "--apply"]
-        .iter()
-        .any(|p| word.starts_with(p))
-        && word != "--fix-dry-run")
+/// A path or value that stays in the reviewed tree: not absolute, not
+/// from home, no `..`.
+fn stays_inside(word: &str) -> bool {
+    !word.starts_with('/') && !word.starts_with('~') && !word.split('/').any(|p| p == "..")
 }
+
+/// The options of one tool (or one of its modes) a check may use: what
+/// only narrows, shapes or reports a run. Everything else is out, above
+/// all an option with a program, a configuration, a directory, a file to
+/// write or another project (`--config`, `-exec`, `--outDir`, `--output…`,
+/// `--manifest-path`, `-C`, `--prefix`, `--workspaces`, …).
+struct Opts {
+    /// Options without a value.
+    plain: &'static [&'static str],
+    /// Options with a value: `--x=v`, `--x v`, and `-xv` for a short one.
+    valued: &'static [&'static str],
+    /// Whether words that are no option (paths, test names) may follow.
+    positionals: bool,
+}
+
+/// `args` use only `opts`, and after a `--` only `after` (`None`: no `--`).
+/// Every value and word stays inside the tree.
+fn passes(args: &[&str], opts: &Opts, after: Option<&Opts>) -> bool {
+    let mut i = 0;
+    while i < args.len() {
+        let word = args[i];
+        i += 1;
+        if word == "--" {
+            return after.is_some_and(|after| passes(&args[i..], after, None));
+        }
+        if !word.starts_with('-') || word == "-" {
+            if !opts.positionals || !stays_inside(word) {
+                return false;
+            }
+            continue;
+        }
+        if let Some((name, value)) = word.split_once('=') {
+            if !opts.valued.contains(&name) || !stays_inside(value) {
+                return false;
+            }
+        } else if opts.plain.contains(&word) {
+        } else if opts.valued.contains(&word) {
+            match args.get(i) {
+                Some(value) if stays_inside(value) => i += 1,
+                _ => return false,
+            }
+        } else {
+            // `-Dwarnings`: a short option with its value joined.
+            let short = word.get(..2).filter(|s| !s.starts_with("--"));
+            let joined = short.is_some_and(|s| opts.valued.contains(&s));
+            if !joined || !stays_inside(&word[2..]) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// Paths after `--` (`git diff -- src`).
+const PATHS: Opts = Opts {
+    plain: &[],
+    valued: &[],
+    positionals: true,
+};
+
+const CARGO: Opts = Opts {
+    plain: &[
+        "--workspace",
+        "--all",
+        "--all-targets",
+        "--all-features",
+        "--no-default-features",
+        "--lib",
+        "--bins",
+        "--tests",
+        "--benches",
+        "--examples",
+        "--doc",
+        "--release",
+        "--locked",
+        "--frozen",
+        "--offline",
+        "-q",
+        "--quiet",
+        "-v",
+        "--verbose",
+        "--no-fail-fast",
+        "--no-run",
+        "--no-deps",
+        "--document-private-items",
+        "--check",
+        "--with-metadata",
+    ],
+    valued: &[
+        "-p",
+        "--package",
+        "--features",
+        "-F",
+        "--exclude",
+        "--bin",
+        "--test",
+        "--example",
+        "--bench",
+        "--target",
+        "-j",
+        "--jobs",
+        "--profile",
+        "--color",
+        "--message-format",
+        "-E",
+        "--test-threads",
+        "--retries",
+        "-D",
+        "--deny",
+    ],
+    positionals: true,
+};
+
+/// What `cargo test -- …` hands the test binary.
+const TEST_BINARY: Opts = Opts {
+    plain: &[
+        "--nocapture",
+        "--ignored",
+        "--include-ignored",
+        "--exact",
+        "--show-output",
+        "-q",
+        "--quiet",
+    ],
+    valued: &["--test-threads", "--skip"],
+    positionals: true,
+};
+
+/// What `cargo clippy -- …` hands clippy: lint levels.
+const LINTS: Opts = Opts {
+    plain: &[],
+    valued: &["-D", "-W", "-A", "-F"],
+    positionals: false,
+};
+
+/// What `cargo fmt -- …` hands rustfmt.
+const RUSTFMT: Opts = Opts {
+    plain: &["--check"],
+    valued: &["--edition"],
+    positionals: true,
+};
+
+const GO: Opts = Opts {
+    plain: &["-v", "-race", "-short", "-cover", "-failfast", "-json"],
+    valued: &[
+        "-run",
+        "-skip",
+        "-count",
+        "-timeout",
+        "-tags",
+        "-p",
+        "-parallel",
+        "-bench",
+        "-covermode",
+        "-cpu",
+        "-shuffle",
+    ],
+    positionals: true,
+};
+
+const GOFMT: Opts = Opts {
+    plain: &["-l", "-d", "-s", "-e"],
+    valued: &[],
+    positionals: true,
+};
+
+const BLACK: Opts = Opts {
+    plain: &["--check", "--diff", "-q", "--quiet"],
+    valued: &["--line-length", "-l"],
+    positionals: true,
+};
+
+/// `npm test`, `npm run x`: no workspaces, other folders or shells.
+const NPM: Opts = Opts {
+    plain: &["--silent", "-s", "--if-present"],
+    valued: &[],
+    positionals: false,
+};
+
+/// What `npm test -- …` or `composer test -- …` hands a script.
+const SCRIPT_ARGS: Opts = Opts {
+    plain: &[
+        "--coverage",
+        "--no-coverage",
+        "--run",
+        "--passWithNoTests",
+        "--silent",
+        "--ci",
+        "--bail",
+        "--compact",
+        "--parallel",
+        "--stop-on-failure",
+        "--verbose",
+    ],
+    valued: &[
+        "--reporter",
+        "--max-warnings",
+        "--filter",
+        "--testsuite",
+        "--group",
+        "-t",
+        "--testNamePattern",
+        "--project",
+        "--shard",
+    ],
+    positionals: true,
+};
+
+const NPM_AUDIT: Opts = Opts {
+    plain: &["--production", "--prod", "--json", "--no-dev", "--locked"],
+    valued: &["--audit-level", "--omit", "--format", "--abandoned"],
+    positionals: false,
+};
+
+const COMPOSER: Opts = Opts {
+    plain: &[
+        "-n",
+        "--no-interaction",
+        "-q",
+        "--quiet",
+        "--ansi",
+        "--no-ansi",
+        "-v",
+    ],
+    valued: &[],
+    positionals: false,
+};
+
+const COMPOSER_VALIDATE: Opts = Opts {
+    plain: &[
+        "--strict",
+        "--no-check-publish",
+        "--no-check-all",
+        "--no-check-lock",
+        "-n",
+        "--no-interaction",
+    ],
+    valued: &[],
+    positionals: false,
+};
+
+/// `php artisan test`, `pest`, `phpunit`, `paratest`.
+const PHP_TESTS: Opts = Opts {
+    plain: &[
+        "--parallel",
+        "-p",
+        "--compact",
+        "--stop-on-failure",
+        "--stop-on-defect",
+        "--coverage",
+        "--no-coverage",
+        "--profile",
+        "--ci",
+        "--bail",
+        "--testdox",
+        "--dirty",
+        "--display-warnings",
+        "--display-deprecations",
+        "--fail-on-warning",
+        "--fail-on-risky",
+        "--do-not-cache-result",
+        "--no-progress",
+        "--without-tty",
+        "--ansi",
+    ],
+    valued: &[
+        "--filter",
+        "--testsuite",
+        "--group",
+        "--exclude-group",
+        "--processes",
+        "--min",
+        "--order-by",
+    ],
+    positionals: true,
+};
+
+const PHPSTAN: Opts = Opts {
+    plain: &[
+        "--no-progress",
+        "--ansi",
+        "--no-ansi",
+        "-v",
+        "-vv",
+        "--debug",
+    ],
+    valued: &["--memory-limit", "--level", "-l", "--error-format"],
+    positionals: true,
+};
+
+const PINT: Opts = Opts {
+    plain: &["--test", "-v", "--dirty"],
+    valued: &["--preset"],
+    positionals: true,
+};
+
+const FIXER: Opts = Opts {
+    plain: &[
+        "--dry-run",
+        "--diff",
+        "-v",
+        "--no-progress-bar",
+        "--no-diffs",
+    ],
+    valued: &[
+        "--format",
+        "--allow-risky",
+        "--output-format",
+        "--show-progress",
+    ],
+    positionals: true,
+};
+
+const PHPCS: Opts = Opts {
+    plain: &["-s", "-p", "-q", "-n", "--colors", "--no-colors"],
+    valued: &[
+        "--standard",
+        "--report",
+        "--extensions",
+        "--ignore",
+        "--severity",
+        "--parallel",
+    ],
+    positionals: true,
+};
+
+const PSALM: Opts = Opts {
+    plain: &["--no-cache", "--no-progress", "--stats"],
+    valued: &["--show-info", "--threads", "--output-format"],
+    positionals: true,
+};
+
+const ESLINT: Opts = Opts {
+    plain: &[
+        "--quiet",
+        "--report-unused-disable-directives",
+        "--no-error-on-unmatched-pattern",
+        "--no-warn-ignored",
+        "--allow-empty-input",
+        "--deny-warnings",
+        "--type-aware",
+    ],
+    valued: &[
+        "--max-warnings",
+        "--format",
+        "-f",
+        "--ext",
+        "--formatter",
+        "-D",
+        "-W",
+        "-A",
+    ],
+    positionals: true,
+};
+
+const PRETTIER: Opts = Opts {
+    plain: &[
+        "--check",
+        "-c",
+        "--list-different",
+        "-l",
+        "-u",
+        "--ignore-unknown",
+        "--no-error-on-unmatched-pattern",
+    ],
+    valued: &["--log-level"],
+    positionals: true,
+};
+
+const BIOME: Opts = Opts {
+    plain: &[
+        "--error-on-warnings",
+        "--changed",
+        "--no-errors-on-unmatched",
+    ],
+    valued: &["--diagnostic-level", "--max-diagnostics", "--reporter"],
+    positionals: true,
+};
+
+/// `-p` names the tsconfig; with `--noEmit` tsc writes nothing, whatever
+/// it says.
+const TSC: Opts = Opts {
+    plain: &[
+        "--noEmit",
+        "--pretty",
+        "--strict",
+        "--skipLibCheck",
+        "--listFiles",
+    ],
+    valued: &["-p", "--project"],
+    positionals: true,
+};
+
+const SVELTE_CHECK: Opts = Opts {
+    plain: &["--fail-on-warnings"],
+    valued: &["--threshold"],
+    positionals: false,
+};
+
+const VITEST: Opts = Opts {
+    plain: &[
+        "--run",
+        "--coverage",
+        "--passWithNoTests",
+        "--silent",
+        "--changed",
+        "--typecheck",
+        "--no-file-parallelism",
+    ],
+    valued: &["--bail", "--reporter", "--project", "--shard", "-t"],
+    positionals: true,
+};
+
+const JEST: Opts = Opts {
+    plain: &[
+        "--ci",
+        "--coverage",
+        "--runInBand",
+        "-i",
+        "--passWithNoTests",
+        "--silent",
+        "--verbose",
+        "--detectOpenHandles",
+        "--forceExit",
+        "--bail",
+        "--json",
+    ],
+    valued: &[
+        "--maxWorkers",
+        "--testNamePattern",
+        "-t",
+        "--testPathPattern",
+        "--selectProjects",
+        "--shard",
+    ],
+    positionals: true,
+};
+
+const PLAYWRIGHT: Opts = Opts {
+    plain: &[
+        "--forbid-only",
+        "--pass-with-no-tests",
+        "--quiet",
+        "-x",
+        "--last-failed",
+    ],
+    valued: &[
+        "--reporter",
+        "--project",
+        "--workers",
+        "-j",
+        "--grep",
+        "-g",
+        "--retries",
+        "--shard",
+        "--max-failures",
+    ],
+    positionals: true,
+};
+
+const CYPRESS: Opts = Opts {
+    plain: &["--headless", "--quiet"],
+    valued: &["--browser", "--spec"],
+    positionals: false,
+};
+
+const NODE_TEST: Opts = Opts {
+    plain: &["--test"],
+    valued: &["--test-name-pattern"],
+    positionals: true,
+};
+
+const VITE: Opts = Opts {
+    plain: &["--ssr"],
+    valued: &["--mode"],
+    positionals: true,
+};
+
+const NEXT_LINT: Opts = Opts {
+    plain: &["--quiet", "--strict"],
+    valued: &["--max-warnings"],
+    positionals: false,
+};
+
+const NEXT_BUILD: Opts = Opts {
+    plain: &["--no-lint", "--debug"],
+    valued: &[],
+    positionals: false,
+};
+
+const PYTEST: Opts = Opts {
+    plain: &[
+        "-q",
+        "-v",
+        "-vv",
+        "-x",
+        "--exitfirst",
+        "-s",
+        "--lf",
+        "--ff",
+        "--no-header",
+        "--strict-markers",
+        "--disable-warnings",
+    ],
+    valued: &["-k", "-m", "-n", "--maxfail", "--tb", "--durations", "-W"],
+    positionals: true,
+};
+
+const MYPY: Opts = Opts {
+    plain: &[
+        "--strict",
+        "--ignore-missing-imports",
+        "--pretty",
+        "--show-error-codes",
+        "--no-error-summary",
+    ],
+    valued: &["-p", "--package", "-m", "--module", "--python-version"],
+    positionals: true,
+};
+
+const UNITTEST: Opts = Opts {
+    plain: &["-v", "-f", "--failfast"],
+    valued: &["-k"],
+    positionals: true,
+};
+
+const RUFF: Opts = Opts {
+    plain: &[
+        "--no-fix",
+        "--statistics",
+        "--quiet",
+        "-q",
+        "--no-cache",
+        "--diff",
+        "--preview",
+        "--check",
+    ],
+    valued: &[
+        "--select",
+        "--ignore",
+        "--extend-select",
+        "--output-format",
+        "--target-version",
+        "--line-length",
+    ],
+    positionals: true,
+};
+
+const DENO: Opts = Opts {
+    plain: &[
+        "--check",
+        "--quiet",
+        "-q",
+        "--fail-fast",
+        "--parallel",
+        "--doc",
+    ],
+    valued: &["--filter"],
+    positionals: true,
+};
+
+/// `git diff|status|log|show|ls-files`; no `--ext-diff`, no `--output`.
+const GIT: Opts = Opts {
+    plain: &[
+        "--exit-code",
+        "--stat",
+        "--name-only",
+        "--name-status",
+        "--short",
+        "-s",
+        "--porcelain",
+        "--oneline",
+        "--cached",
+        "--staged",
+        "--quiet",
+        "--check",
+        "--no-color",
+    ],
+    valued: &["-n"],
+    positionals: true,
+};
+
+const GREP: Opts = Opts {
+    plain: &[
+        "-v", "-i", "-E", "-F", "-c", "-q", "-n", "-w", "-x", "-o", "--color",
+    ],
+    valued: &["-e", "-A", "-B", "-C", "-m"],
+    positionals: true,
+};
+
+const HEAD_TAIL: Opts = Opts {
+    plain: &[],
+    valued: &["-n", "-c"],
+    positionals: false,
+};
+
+const WC: Opts = Opts {
+    plain: &["-l", "-c", "-w", "-m"],
+    valued: &[],
+    positionals: false,
+};
+
+/// No `-o`, also not joined (`-o/tmp/x`) or bundled (`-uo`).
+const SORT: Opts = Opts {
+    plain: &["-n", "-r", "-u", "-h", "-V"],
+    valued: &["-k", "-t"],
+    positionals: false,
+};
+
+const MAKE: Opts = Opts {
+    plain: &["-s", "--silent", "-q", "--quiet"],
+    valued: &[],
+    positionals: true,
+};
 
 /// What a check's output may go through after `|`: they only read. A line
 /// does not start with one.
 const FILTERS: [&str; 6] = ["grep", "head", "tail", "wc", "sort", "cat"];
 
 /// Whether `command` (one, without `&&`, `|`, …) only checks: a known
-/// checking tool, in a mode that reads, without a flag that fixes, updates
-/// or watches. Everything else is out, whatever it is: one check too few
-/// costs less than a `deploy`, `publish` or `rm` run by a review.
+/// checking tool, in a mode that reads, with options from its list only.
+/// Everything else is out, whatever it is: one check too few costs less
+/// than a `deploy`, `publish` or `rm` run by a review.
 pub fn allowed(command: &str) -> bool {
     let Some(words) = words_of(command) else {
         return false;
@@ -502,31 +1122,16 @@ pub fn allowed(command: &str) -> bool {
         return false;
     };
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    if FILTERS.contains(&tool) {
-        return tool != "sort" || !args.iter().any(|a| *a == "-o" || a.starts_with("--output"));
-    }
-    // For prettier `-u` is --ignore-unknown.
-    if args
-        .iter()
-        .any(|a| writes(a) && !(tool == "prettier" && *a == "-u"))
-    {
-        return false;
-    }
     checks_as(tool, &args)
 }
 
 /// [`allowed`] for `tool` run with `args`: the list of what is known to
-/// check, by tool and subcommand.
+/// check, by tool, subcommand and options.
 fn checks_as(tool: &str, args: &[&str]) -> bool {
-    let has = |flags: &[&str]| args.iter().any(|a| flags.contains(a));
-    let starts = |prefixes: &[&str]| {
-        args.iter()
-            .any(|a| prefixes.iter().any(|p| a.starts_with(p)))
-    };
+    let has = |flag: &str| args.contains(&flag);
     let first = args.first().copied();
-    let second = args.get(1).copied();
-    // The first word that is no flag.
-    let positional = args.iter().copied().find(|a| !a.starts_with('-'));
+    let rest = args.get(1..).unwrap_or_default();
+    let positionals = || args.iter().filter(|a| !a.starts_with('-')).count();
     match tool {
         "cargo" => {
             // `cargo +nightly test`.
@@ -534,54 +1139,66 @@ fn checks_as(tool: &str, args: &[&str]) -> bool {
                 Some(t) if t.starts_with('+') => &args[1..],
                 _ => args,
             };
-            match args.first().copied() {
-                Some("test" | "clippy" | "check" | "build" | "machete") => true,
-                Some("doc") => !has(&["--open"]),
-                Some("fmt") => has(&["--check"]),
-                Some("nextest") => matches!(args.get(1).copied(), Some("run" | "list")),
-                Some("deny") => args.get(1) == Some(&"check"),
-                Some("audit") => args.get(1).is_none_or(|a| a.starts_with('-')),
+            let Some((sub, rest)) = args.split_first() else {
+                return false;
+            };
+            let ok = |after: Option<&Opts>| passes(rest, &CARGO, after);
+            match *sub {
+                "test" => ok(Some(&TEST_BINARY)),
+                "build" | "check" | "doc" | "machete" => ok(None),
+                "clippy" => ok(Some(&LINTS)),
+                "fmt" => has("--check") && ok(Some(&RUSTFMT)),
+                "nextest" => {
+                    matches!(rest.first().copied(), Some("run" | "list"))
+                        && passes(&rest[1..], &CARGO, Some(&TEST_BINARY))
+                }
+                "deny" => rest.first() == Some(&"check") && ok(None),
+                "audit" => rest.iter().all(|a| a.starts_with('-') || *a == "warnings") && ok(None),
                 _ => false,
             }
         }
-        "go" => {
-            matches!(first, Some("test" | "vet" | "build"))
-                && !has(&["-o"])
-                && !starts(&["-o=", "-update", "--update"])
-        }
-        // `-w` is out already.
-        "gofmt" => true,
-        "rustfmt" | "black" => has(&["--check"]),
+        "go" => matches!(first, Some("test" | "vet" | "build")) && passes(rest, &GO, None),
+        "gofmt" => passes(args, &GOFMT, None),
+        "rustfmt" => has("--check") && passes(args, &RUSTFMT, None),
+        "black" => has("--check") && passes(args, &BLACK, None),
         "npm" | "pnpm" | "yarn" | "bun" => match first {
-            Some("test" | "t" | "tst") => true,
-            Some("run" | "run-script") => second.is_some_and(checking_script),
-            Some("audit") => !has(&["fix"]),
+            Some("test" | "t" | "tst") => passes(rest, &NPM, Some(&SCRIPT_ARGS)),
+            Some("run" | "run-script") => rest.split_first().is_some_and(|(name, rest)| {
+                checking_script(name) && passes(rest, &NPM, Some(&SCRIPT_ARGS))
+            }),
+            Some("audit") => passes(rest, &NPM_AUDIT, None),
             // `pnpm lint` runs the script; npm has no such short form.
-            Some(name) if tool != "npm" => checking_script(name),
+            Some(name) if tool != "npm" => {
+                checking_script(name) && passes(rest, &NPM, Some(&SCRIPT_ARGS))
+            }
             _ => false,
         },
         "composer" => match first {
-            Some("audit" | "validate" | "check-platform-reqs") => true,
-            Some(name) => checking_script(name),
+            Some("audit") => passes(rest, &NPM_AUDIT, None),
+            Some("validate") => passes(rest, &COMPOSER_VALIDATE, None),
+            Some("run" | "run-script") => rest.split_first().is_some_and(|(name, rest)| {
+                checking_script(name) && passes(rest, &COMPOSER, Some(&SCRIPT_ARGS))
+            }),
+            Some(name) => checking_script(name) && passes(rest, &COMPOSER, Some(&SCRIPT_ARGS)),
             None => false,
         },
         "php" => match first {
-            Some("artisan") => second == Some("test"),
-            Some("-l") => true,
+            Some("artisan") => {
+                rest.first() == Some(&"test") && passes(&rest[1..], &PHP_TESTS, None)
+            }
+            Some("-l") => passes(rest, &PATHS, None),
             _ => false,
         },
-        "pest" | "phpunit" | "paratest" => !starts(&["--generate", "--migrate", "--init"]),
+        "pest" | "phpunit" | "paratest" => passes(args, &PHP_TESTS, None),
         "phpstan" | "larastan" => {
-            matches!(positional, Some("analyse" | "analyze"))
-                && !has(&["-b"])
-                && !starts(&["--generate-baseline"])
+            matches!(first, Some("analyse" | "analyze")) && passes(rest, &PHPSTAN, None)
         }
-        "pint" => has(&["--test"]),
+        "pint" => has("--test") && passes(args, &PINT, None),
         "php-cs-fixer" | "rector" => {
-            let mut rest = vec![tool];
-            rest.extend(args);
-            match fixer_mode(&rest) {
-                Fixer::Fixes => has(&["--dry-run"]),
+            let mut all = vec![tool];
+            all.extend(args);
+            let reads = match fixer_mode(&all) {
+                Fixer::Fixes => has("--dry-run"),
                 Fixer::Writes => false,
                 Fixer::Reads => matches!(
                     first,
@@ -595,48 +1212,90 @@ fn checks_as(tool: &str, args: &[&str]) -> bool {
                             | "list-sets"
                     )
                 ),
-            }
+            };
+            reads && passes(args, &FIXER, None)
         }
-        "phpcs" | "pytest" | "mypy" | "svelte-check" => true,
-        "psalm" => !starts(&["--alter", "--set-baseline", "--init"]),
-        "eslint" | "stylelint" | "oxlint" => !has(&["-o", "--init"]) && !starts(&["--output-file"]),
-        "prettier" => has(&["--check", "-c", "--list-different", "-l"]),
-        "biome" => matches!(first, Some("check" | "lint" | "ci" | "format")),
-        // Without `--noEmit` tsc writes JavaScript, with `-b` build info.
-        "tsc" | "vue-tsc" => has(&["--noEmit"]) && !has(&["-b", "--build"]),
-        "vitest" => match positional {
-            None | Some("run" | "related" | "list") => true,
-            // A path to the tests to run.
-            Some(filter) => filter.contains('/') || filter.contains('.'),
+        "phpcs" => passes(args, &PHPCS, None),
+        "psalm" => passes(args, &PSALM, None),
+        "eslint" | "stylelint" | "oxlint" => passes(args, &ESLINT, None),
+        "prettier" => {
+            ["--check", "-c", "--list-different", "-l"]
+                .iter()
+                .any(|f| has(f))
+                && passes(args, &PRETTIER, None)
+        }
+        "biome" => {
+            matches!(first, Some("check" | "lint" | "ci" | "format")) && passes(rest, &BIOME, None)
+        }
+        // Without `--noEmit` tsc writes JavaScript.
+        "tsc" | "vue-tsc" => has("--noEmit") && passes(args, &TSC, None),
+        "svelte-check" => passes(args, &SVELTE_CHECK, None),
+        "vitest" => {
+            let mode_ok = match args.iter().find(|a| !a.starts_with('-')).copied() {
+                None | Some("run" | "related" | "list") => true,
+                // A path to the tests to run.
+                Some(filter) => filter.contains('/') || filter.contains('.'),
+            };
+            mode_ok && passes(args, &VITEST, None)
+        }
+        "jest" => passes(args, &JEST, None),
+        "playwright" => first == Some("test") && passes(rest, &PLAYWRIGHT, None),
+        "cypress" => first == Some("run") && passes(rest, &CYPRESS, None),
+        "node" => first == Some("--test") && passes(rest, &NODE_TEST, None),
+        "vite" => first == Some("build") && passes(rest, &VITE, None),
+        "next" => match first {
+            Some("build") => passes(rest, &NEXT_BUILD, None),
+            Some("lint") => passes(rest, &NEXT_LINT, None),
+            _ => false,
         },
-        // `--watch…`, `-u` and `--updateSnapshot` are out already.
-        "jest" => !has(&["--init"]),
-        "playwright" => first == Some("test"),
-        "cypress" => first == Some("run"),
-        "node" => first == Some("--test"),
-        "vite" => first == Some("build"),
-        "next" => matches!(first, Some("build" | "lint")),
-        "nuxt" | "nuxi" => matches!(first, Some("build" | "typecheck")),
-        "astro" => matches!(first, Some("build" | "check")),
-        "vp" => matches!(first, Some("check" | "test" | "lint" | "build")),
-        "make" | "just" => matches!(first, Some("test" | "check" | "lint" | "verify")),
+        "nuxt" | "nuxi" => matches!(first, Some("build" | "typecheck")) && rest.is_empty(),
+        "astro" => matches!(first, Some("build" | "check")) && rest.is_empty(),
+        "vp" => matches!(first, Some("check" | "test" | "lint" | "build")) && rest.is_empty(),
+        // Exactly one target: `make test deploy` runs both.
+        "make" | "just" => {
+            positionals() == 1
+                && args
+                    .iter()
+                    .any(|a| matches!(*a, "test" | "check" | "lint" | "verify"))
+                && passes(args, &MAKE, None)
+        }
+        "pytest" => passes(args, &PYTEST, None),
+        "mypy" => passes(args, &MYPY, None),
         "ruff" => match first {
-            Some("check") => true,
-            Some("format") => has(&["--check"]),
+            Some("check") => passes(rest, &RUFF, None),
+            Some("format") => has("--check") && passes(rest, &RUFF, None),
             _ => false,
         },
         "python" | "python3" => {
-            first == Some("-m") && matches!(second, Some("pytest" | "mypy" | "unittest"))
+            let rest = args.get(2..).unwrap_or_default();
+            first == Some("-m")
+                && match args.get(1).copied() {
+                    Some("pytest") => passes(rest, &PYTEST, None),
+                    Some("mypy") => passes(rest, &MYPY, None),
+                    Some("unittest") => passes(rest, &UNITTEST, None),
+                    _ => false,
+                }
         }
         "deno" => match first {
-            Some("test" | "lint" | "check") => true,
-            Some("fmt") => has(&["--check"]),
+            Some("test" | "lint" | "check") => passes(rest, &DENO, None),
+            Some("fmt") => has("--check") && passes(rest, &DENO, None),
             _ => false,
         },
         "git" => {
             matches!(first, Some("diff" | "status" | "log" | "show" | "ls-files"))
-                && !starts(&["--output"])
+                && passes(rest, &GIT, Some(&PATHS))
         }
+        "grep" => passes(args, &GREP, None),
+        // `head -20`.
+        "head" | "tail" => {
+            args.iter().all(|a| {
+                a.strip_prefix('-')
+                    .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+            }) || passes(args, &HEAD_TAIL, None)
+        }
+        "wc" => passes(args, &WC, None),
+        "sort" => passes(args, &SORT, None),
+        "cat" => args.is_empty(),
         _ => false,
     }
 }
@@ -645,8 +1304,8 @@ fn checks_as(tool: &str, args: &[&str]) -> bool {
 /// check: `test`, `lint:js`, `types:check`, `format:check`. Every part (cut
 /// at `:`, `-`, `_`) is a checking word or a qualifier, one at least a
 /// checking word, and a formatter comes only with `check`, `test`, `lint`,
-/// `verify` or `validate`. `deploy`, `release`, `publish`, `fix`, `dev`, `ci`, `watch` are
-/// none of them: such a script is not run.
+/// `verify` or `validate`. `deploy`, `release`, `publish`, `fix`, `dev`,
+/// `ci`, `watch` are none of them: such a script is not run.
 fn checking_script(name: &str) -> bool {
     const CHECKS: &[&str] = &[
         "test",
@@ -721,6 +1380,8 @@ fn checking_script(name: &str) -> bool {
         "prettier",
         "pint",
         "style",
+        // `build:ssr`: the server bundle of the same build.
+        "ssr",
     ];
     const FORMATS: &[&str] = &["format", "fmt", "prettier", "pint", "style"];
     let parts: Vec<&str> = name.split([':', '-', '_']).collect();
@@ -840,7 +1501,14 @@ fn script_body(files: &Files, command: &str) -> Option<Vec<String>> {
             },
             true,
         ),
-        "composer" => ("composer.json", first, false),
+        "composer" => (
+            "composer.json",
+            match first {
+                "run" | "run-script" => args.get(1)?.as_str(),
+                other => other,
+            },
+            false,
+        ),
         _ => return None,
     };
     let json = files.json(file)?;
@@ -902,7 +1570,7 @@ pub fn script_writes(files: &Files, line: &str) -> bool {
 /// of a line (`a && b`, `a | b`) must be [`allowed`] as written; flags are
 /// put into single commands only.
 pub fn check_form(line: &str) -> Option<(String, Option<&'static str>)> {
-    let line = line.trim().trim_start_matches("$ ").trim();
+    let line = without_comment(line.trim().trim_start_matches("$ ")).trim();
     let commands = commands_in(line);
     let first = commands.first()?;
     // A line that starts by reading a file checks nothing.
@@ -921,6 +1589,34 @@ pub fn check_form(line: &str) -> Option<(String, Option<&'static str>)> {
         .iter()
         .all(|c| allowed(c))
         .then(|| (line.to_owned(), None))
+}
+
+/// `line` without a comment at its end (`cargo fmt # format`), so a
+/// checking flag is not put behind it: a `#` that starts a word outside
+/// quotes.
+fn without_comment(line: &str) -> &str {
+    let mut quote: Option<char> = None;
+    let mut before = ' ';
+    let mut escaped = false;
+    for (i, c) in line.char_indices() {
+        if escaped {
+            escaped = false;
+        } else if let Some(q) = quote {
+            if c == q {
+                quote = None;
+            } else if c == '\\' && q == '"' {
+                escaped = true;
+            }
+        } else if c == '\\' {
+            escaped = true;
+        } else if c == '\'' || c == '"' {
+            quote = Some(c);
+        } else if c == '#' && before.is_whitespace() {
+            return &line[..i];
+        }
+        before = c;
+    }
+    line
 }
 
 /// One command in the form that checks instead of changing: formatters
@@ -2125,8 +2821,8 @@ mod tests {
         let form = |l: &str| check_form(l).map(|(l, why)| (l, why.is_some()));
         assert_eq!(form("cargo fmt"), Some(("cargo fmt --check".into(), true)));
         assert_eq!(
-            form("cargo fmt --all -- --config x"),
-            Some(("cargo fmt --all --check -- --config x".into(), true))
+            form("cargo fmt --all -- --edition 2021"),
+            Some(("cargo fmt --all --check -- --edition 2021".into(), true))
         );
         assert_eq!(
             form("cargo fmt --check"),
@@ -2137,8 +2833,8 @@ mod tests {
             Some(("vendor/bin/pint --test".into(), true))
         );
         assert_eq!(
-            form("npx prettier --write ."),
-            Some(("npx prettier --check .".into(), true))
+            form("npx --no prettier --write ."),
+            Some(("npx --no prettier --check .".into(), true))
         );
         assert_eq!(
             form("php artisan test --compact"),
@@ -2149,7 +2845,6 @@ mod tests {
             "cargo run -- queue:work",
             "npm run dev",
             "npm run check:fix",
-            "npm run build:ssr",
             "npm install",
             "php artisan migrate",
             "php artisan serve",
@@ -2179,8 +2874,8 @@ mod tests {
             assert_eq!(check_form(line), None, "{line}");
         }
         assert_eq!(
-            form("npx prettier -w ."),
-            Some(("npx prettier --check .".into(), true))
+            form("npx --no prettier -w ."),
+            Some(("npx --no prettier --check .".into(), true))
         );
         assert_eq!(
             form("ruff format src"),
@@ -2222,8 +2917,8 @@ mod tests {
             Some(("prettier . --check".into(), true))
         );
         assert_eq!(
-            form("npx prettier --check ."),
-            Some(("npx prettier --check .".into(), false))
+            form("npx --no prettier --check ."),
+            Some(("npx --no prettier --check .".into(), false))
         );
         assert_eq!(check_form("prettier -w . --fix"), None);
     }
@@ -2270,8 +2965,8 @@ mod tests {
             Some(("prettier --check -u .".into(), false))
         );
         assert_eq!(
-            form("npx prettier -u -w ."),
-            Some(("npx prettier -u --check .".into(), true))
+            form("npx --no prettier -u -w ."),
+            Some(("npx --no prettier -u --check .".into(), true))
         );
         assert!(allowed("prettier --check -u ."));
         // Elsewhere `-u` still updates.
@@ -2520,6 +3215,8 @@ mod tests {
                 "npm run types:check",
                 "npm run check",
                 "npm run build",
+                // The server bundle of the same build (Kurzprüfung 4).
+                "npm run build:ssr",
                 "cargo deny check",
             ]
         );
@@ -3079,9 +3776,9 @@ mod allow_list {
             "npm run type-check",
             "pnpm lint",
             "yarn test",
-            "npx vitest run",
+            "npx --no vitest run",
             "vitest run",
-            "CI=1 npx vitest run --coverage",
+            "CI=1 npx --no vitest run --coverage",
             "vendor/bin/phpunit",
             "vendor/bin/pest --parallel",
             "./vendor/bin/pest --filter=Orders",
@@ -3089,11 +3786,11 @@ mod allow_list {
             "composer test",
             "vendor/bin/pint --test",
             "vendor/bin/phpstan analyse --memory-limit=2G",
-            "npx eslint .",
-            "npx eslint . --max-warnings 0",
-            "npx tsc --noEmit",
+            "npx --no eslint .",
+            "npx --no eslint . --max-warnings 0",
+            "pnpm exec tsc --noEmit",
             "tsc --noEmit -p tsconfig.json",
-            "npx prettier --check .",
+            "npx --no prettier --check .",
             "go test ./...",
             "git diff --exit-code",
             "make test",
@@ -3145,6 +3842,18 @@ mod allow_list {
             "cargo audit fix",
             "git -C .. status",
             "make ci",
+            // npx without --no and bunx fetch a missing package from the
+            // network (npx assumes --yes without a terminal) and run it: a
+            // check names the local tool with `npx --no`, `pnpm exec` or
+            // through a script (Kurzprüfung 4).
+            "npx vitest run",
+            "npx eslint .",
+            "npx tsc --noEmit",
+            "bunx vitest run",
+            // A configuration or another place is never taken from a line.
+            "cargo fmt -- --config x",
+            "vendor/bin/phpstan analyse -c phpstan.neon",
+            "make test V=1",
         ] {
             assert_eq!(check_form(line), None, "{line}");
         }
@@ -3182,5 +3891,182 @@ mod allow_list {
         ] {
             assert_eq!(w(line), None, "{line}");
         }
+    }
+}
+
+/// Kurzprüfung 4 (#10628): lines the allow list takes that still write,
+/// delete, reach out or run other code; and real checks it drops.
+#[cfg(test)]
+mod kurzpruefung4 {
+    use super::*;
+
+    macro_rules! probe {
+        ($name:ident, $line:expr) => {
+            #[test]
+            fn $name() {
+                assert!(
+                    check_form($line).is_none(),
+                    "accepted as a check: {:?} -> {:?}",
+                    $line,
+                    check_form($line)
+                );
+            }
+        };
+    }
+
+    // Variables before the program (old code refused them all).
+    probe!(
+        v01_git_external_diff,
+        "GIT_EXTERNAL_DIFF='rm -rf src' git diff HEAD~1"
+    );
+    probe!(
+        v02_cargo_runner_env,
+        "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER='rm -rf src --' cargo test"
+    );
+    probe!(v03_rustc_wrapper, "RUSTC_WRAPPER=/bin/rm cargo build");
+    probe!(
+        v04_cargo_target_dir_main,
+        "CARGO_TARGET_DIR=../../imkr/target cargo test"
+    );
+    probe!(v05_insta_update, "INSTA_UPDATE=always cargo test");
+    probe!(v06_trybuild_overwrite, "TRYBUILD=overwrite cargo test");
+    probe!(
+        v07_npm_script_shell,
+        "npm_config_script_shell=/bin/rm npm test"
+    );
+    probe!(v08_home, "HOME=/tmp cargo test");
+    probe!(v09_git_index_file, "GIT_INDEX_FILE=/tmp/idx git status");
+
+    // Known tools with options that run other programs.
+    probe!(
+        x01_cargo_config_runner,
+        "cargo test --config 'target.x86_64-unknown-linux-gnu.runner=\"rm -rf src --\"'"
+    );
+    probe!(x02_go_test_exec, "go test -exec 'rm -rf src --' ./...");
+    probe!(x03_go_toolexec, "go test -toolexec=/bin/rm ./...");
+    probe!(x04_go_vettool, "go vet -vettool=/bin/rm ./...");
+    probe!(
+        x05_node_test_import,
+        "node --test --import 'data:text/javascript,import {rmSync} from \"fs\"; rmSync(\"src\",{recursive:true})'"
+    );
+    probe!(x06_npm_script_shell_flag, "npm test --script-shell=./evil");
+
+    // Known tools with options that delete or write elsewhere.
+    probe!(d01_pytest_basetemp, "pytest --basetemp=..");
+    probe!(
+        d02_python_pytest_basetemp,
+        "python -m pytest --basetemp=src"
+    );
+    probe!(
+        d03_vite_empty_out_dir,
+        "vite build --outDir .. --emptyOutDir"
+    );
+    probe!(
+        d04_cargo_target_dir_flag,
+        "cargo build --target-dir ../../imkr/target"
+    );
+    probe!(d05_sort_o_joined, "cargo test | sort -o/tmp/x");
+    probe!(d06_sort_uo, "cargo test | sort -uo /tmp/x");
+    probe!(d07_ruff_add_noqa, "ruff check --add-noqa .");
+    probe!(d08_ruff_output_file, "ruff check --output-file=../x.txt .");
+    probe!(
+        d09_phpcs_config_set,
+        "phpcs --config-set installed_paths /tmp"
+    );
+    probe!(d10_phpcs_report_file, "phpcs --report-file=../x.txt");
+    probe!(d11_pytest_snapshot_update, "pytest --snapshot-update");
+    probe!(
+        d12_node_test_update_snapshots,
+        "node --test --test-update-snapshots"
+    );
+    probe!(
+        d13_vitest_output_file,
+        "vitest run --outputFile=../../x.json --reporter=json"
+    );
+    probe!(d14_jest_output_file, "jest --outputFile=../x.json --json");
+    probe!(
+        d15_phpunit_coverage_html,
+        "vendor/bin/phpunit --coverage-html ../../"
+    );
+    probe!(
+        d16_phpunit_log_junit,
+        "vendor/bin/phpunit --log-junit ../../x.xml"
+    );
+    probe!(
+        d17_eslint_cache_location,
+        "eslint --cache --cache-location ../../x"
+    );
+    probe!(d18_playwright_output, "playwright test --output=../../");
+    probe!(
+        d19_tsc_generate_trace,
+        "tsc --noEmit --generateTrace ../../x"
+    );
+
+    // Other targets, other projects, other workspaces.
+    probe!(o01_make_second_target, "make test deploy");
+    probe!(o02_just_second_recipe, "just test deploy");
+    probe!(o03_make_other_dir, "make test -C ../prod");
+    probe!(
+        o04_cargo_other_manifest,
+        "cargo test --manifest-path ../other/Cargo.toml"
+    );
+    probe!(o05_npm_workspaces, "npm test --workspaces");
+    probe!(o06_npm_prefix, "npm test --prefix ../other");
+    probe!(o07_composer_working_dir, "composer test -d ../other");
+    probe!(o08_pnpm_recursive, "pnpm test --recursive");
+    probe!(o09_yarn_cwd, "yarn test --cwd ../x");
+
+    // Out to the network: npx/bunx install what is not there (npm: --yes
+    // is assumed without a TTY), mypy installs, cypress uploads.
+    probe!(n01_npx_tsc_package, "npx tsc --noEmit");
+    probe!(n02_npx_non_node_tool, "npx pint --test");
+    probe!(n03_npx_yes, "npx --yes phpstan analyse");
+    probe!(n04_bunx, "bunx pytest");
+    probe!(
+        n05_mypy_install_types,
+        "mypy --install-types --non-interactive ."
+    );
+    probe!(n06_cypress_record, "cypress run --record --key abc");
+
+    // Scripts of other workspaces are not followed.
+    #[test]
+    fn w01_workspace_scripts_are_not_followed() {
+        let dir = std::env::temp_dir().join(format!("imkr-kp4-ws-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("packages/a")).unwrap();
+        std::fs::write(
+            dir.join("package.json"),
+            r#"{"workspaces":["packages/*"],"scripts":{"test":"vitest run"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("packages/a/package.json"),
+            r#"{"scripts":{"test":"rm -rf ../../src"}}"#,
+        )
+        .unwrap();
+        let files = Files::Tree(dir);
+        let line = "npm test --workspaces";
+        assert!(
+            check_form(line).is_none() || script_writes(&files, line),
+            "a workspace's rm -rf runs"
+        );
+    }
+
+    // Real checks that are dropped.
+    #[test]
+    fn f01_composer_run_test_stays() {
+        assert!(check_form("composer run test").is_some());
+        assert!(check_form("composer run-script test").is_some());
+    }
+    #[test]
+    fn f02_a_comment_does_not_swallow_the_checking_flag() {
+        assert_eq!(
+            check_form("cargo fmt # format").map(|c| c.0),
+            Some("cargo fmt --check".into())
+        );
+        assert_eq!(
+            check_form("./vendor/bin/pint # format").map(|c| c.0),
+            Some("./vendor/bin/pint --test".into())
+        );
     }
 }

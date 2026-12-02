@@ -1071,10 +1071,17 @@ Projekt-Slug: `imkr`
   CLAUDE.md (`doc_checks`, `check_form`), dann Manifeste je (Art, Familie). **Erlaubt-Liste**
   statt Verbotsliste (Bastian 02.12.: „Scheitert sicher“): `allowed` nimmt einen Befehl nur, wenn
   `words_of` ihn ohne Shell-Syntax zerlegt (keine `( ) { } < ! $`/Backticks, Umleitung nur
-  `2>&1`/`>&2`/`/dev/null`), `tool_of` ihn auf ein Werkzeug zurückführt (vorn nur `NAME=wert`
-  ohne PATH/LD_*/NODE_OPTIONS, `env`, `cross-env`, `npx`, `pnpm exec`, `php vendor/bin/x`; Pfade
-  nur `vendor/bin/`, `node_modules/.bin/`) und `checks_as` Werkzeug + Unterbefehl kennt; `writes`
-  (`--fix*`, `-w`, `-u`, `--watch*`, `--update*`, …) gilt überall, prettiers `-u` ausgenommen.
+  `2>&1`/`>&2`/`/dev/null`), `tool_of` ihn auf ein Werkzeug zurückführt (vorn nur Variablen aus
+  `sets_variable` — CI, APP_ENV=testing, NODE_ENV, RUST_BACKTRACE, XDEBUG_MODE=off|coverage, Farben —,
+  `env`, `cross-env`, `npx --no`, `pnpm|yarn exec`, `php vendor/bin/x`; `npx` ohne `--no` und `bunx`
+  laden aus dem Netz: raus; Pfade nur `vendor/bin/`, `node_modules/.bin/`) und `checks_as` Werkzeug
+  + Unterbefehl kennt. Auch Optionen sind eine Erlaubt-Liste (Kurzprüfung 4): je Werkzeug ein
+  `Opts` (plain, valued, positionals), `passes` prüft, nach `--` eine eigene Liste
+  (`TEST_BINARY`, `LINTS`, `SCRIPT_ARGS`, `PATHS`); Werte und Pfade `stays_inside` (nicht absolut,
+  kein `~`, kein `..`). Nie: Optionen mit Programm, Config, Ordner, Datei oder anderem Projekt
+  (`--config`, `-exec`, `--outDir`, `--output…`, `--manifest-path`, `-C`, `--prefix`,
+  `--workspaces`). `make`/`just` genau ein Ziel. Kommentar am Zeilenende trennt
+  `without_comment` vor dem Umschreiben ab.
   Skripte: Name per `checking_script` (Teile an `:`/`-`/`_` aus Prüfwörtern + Qualifiern,
   Formatierer nur mit check/test/lint/verify/validate; deploy/release/ci/fix/watch nie), Körper samt npm-`pre`/
   `post`-Hooks per `script_writes` rekursiv durch `allowed` (zu tief = raus). Unbekannt = raus,
@@ -1083,7 +1090,7 @@ Projekt-Slug: `imkr`
   schreibt nur noch um (prettier `--check`, `cargo fmt --check`, pint `--test`, Fixer `--dry-run`
   per `fixer_mode`), entscheiden tut `allowed`. Ketten (`commands_in`): jedes Teil muss
   unverändert durch, Flags nur an Einzelbefehle; eine Zeile darf nicht mit einem Filter (`grep`,
-  `cat`, …) anfangen. Proben: `mod allow_list` (gegen die alte Verbotsliste fallen 21). Auch die
+  `cat`, …) anfangen. Proben: `mod allow_list` (gegen die alte Verbotsliste fallen 22) und `mod kurzpruefung4` (gegen aa2466e fallen alle 52). Auch die
   Erlaubt-Liste
   ist nie vollständig, darum steht im Briefing `git status --short` nach jedem Befehl als Gate.
   Skills: genannt (`named_skills`) und gesucht in Repo/Konto der Biene/Plugins (`skill_places`,

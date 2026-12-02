@@ -711,9 +711,14 @@ review tree, or with `--print` the commit itself), never from the shared checkou
   known checking tool in a mode that reads (`cargo test|clippy|check|fmt --check`, `go test|vet`,
   `npm test`, `npm run` of a script named like a check, `phpunit`, `pest`, `php artisan test`,
   `phpstan analyse`, `pint --test`, `eslint`, `tsc --noEmit`, `vitest run`, `pytest`, `ruff
-  check`, …), without a fixing, updating or watching flag (`--fix`, `-w`, `-u`, `--update…`,
-  `--watch`), started at most through `NAME=value`, `env`, `cross-env`, `npx`, `pnpm exec` or
-  `php vendor/bin/…`. Shell syntax is out (groups, `!`, `$`, backticks, output into a file;
+  check`, …), with options from that tool's own list — what narrows, shapes or reports a run.
+  An option with a program, a configuration, a folder, a file to write or another project
+  (`--config`, `go test -exec`, `--outDir`, `--output…`, `--manifest-path`, `make -C`,
+  `--prefix`, `--workspaces`) is never taken, nor a path outside the tree, and `make`/`just`
+  get exactly one target. It is started at most through a few variables (`CI`,
+  `APP_ENV=testing`, `NODE_ENV`, `RUST_BACKTRACE`, `XDEBUG_MODE`, colours), `env`, `cross-env`,
+  `npx --no`, `pnpm exec` or `php vendor/bin/…`; `npx` without `--no` and `bunx` would fetch a
+  missing package from the network. Shell syntax is out (groups, `!`, `$`, backticks, output into a file;
   only `2>&1` and `/dev/null` pass), and so is any other program, even one that only reads
   (`cd web && …`, `find`, `xargs`, `./scripts/check.sh`). A script's name must read like a check
   (`test`, `lint:js`, `types:check`, `format:check`; never `deploy`, `release`, `ci`, `fix`,
@@ -722,7 +727,7 @@ review tree, or with `--print` the commit itself), never from the shared checkou
   followed. A line of several commands (`&&`, `||`, `;`, `|`, `&`, line ends) counts only when
   each passes as written; it may pipe into `grep`, `head`, `tail`, `wc`, `sort`, `cat`.
   What a line forbids is left out as well. A project whose checks the list does not know (its
-  own script, a `cd` into a subfolder, `tsc` without `--noEmit`) names them in `[review]
+  own script, a `cd` into a subfolder, `tsc` without `--noEmit`, a `-c` config) names them in `[review]
   commands` of `.imkr.toml`: those are taken as written, and they are all there is.
   Because no such list is complete, the bee runs `git status --short` after every command: a
   command that changed the tree fails its gate. Warnings count as findings too;
