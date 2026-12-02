@@ -177,7 +177,7 @@ address and key (OpenRouter, a local Ollama). Each account is an environment the
 with: a subscription gets a directory of its own (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`) holding only
 its login, and everything else links to `~/.claude` or `~/.codex`, settings, hooks, skills, MCP
 servers and the conversations. So a conversation goes on in another account where it stopped.
-`~/.claude` itself is the account `standard`.
+`~/.claude` itself is what they all share; with a login of its own it shows as `~/.claude` too.
 
 ```bash
 imkr account add claude privat          # logs it in: Claude Code starts in it, /login, /exit
@@ -190,12 +190,17 @@ imkr account use privat                 # new shells of this session start in it
 imkr account switch privat --pane 3     # restarts the agent in pane 3 in it, same conversation
 imkr account run privat -- claude       # one command in it
 imkr account sync                       # share what is new in ~/.claude, MCP servers again
-imkr account default henneberg          # new shells on this machine start in it
+imkr account default henneberg          # marks it as the standard: new shells start in it
+imkr account rename crewtex info        # running agents go on: the old directory links to the new
 ```
 
-Accounts show by the subscription they are logged in to, `(standard)` marks the one new shells
-start in (`imkr account default`, else `~/.claude`), and commands take either name:
-`imkr account use stelljes` finds `standard` when that is stelljes' login. A pane keeps the account
+Every account has the name you gave it, whoever is logged in to it: the list shows the name
+first and the login beside it, also when it is logged out (*logged out (was stelljes@…)*, with the
+`imkr account login` that logs it in again). Commands take that name only; a login name that is
+no account's says which account it is in (*info is logged in to account crewtex*).
+`(standard)` is a mark you set with `imkr account default NAME` on any account, logged in or
+not; it stays there while its login is gone, and the list says where new agents start
+meanwhile. Without a mark, `~/.claude` is the standard. A pane keeps the account
 it started in, also when the default changes later. `imkr settings sync` brings the list of accounts to the other
 machines, without logins: log in there once with `imkr account login NAME`.
 
@@ -383,17 +388,26 @@ has one already; nothing is removed for it. One used up counts for every account
 subscription, so falling back never lands in the same limit.
 
 A login Claude Code has emptied, because the server refused its refresh token, shows as
-*logged out*, also for `~/.claude` (`imkr account login claude:standard` logs it in again). Such
-an account is no subscription: it is not counted twice, not fallen back to, and new shells do
-not start in it: when the default is logged out, they start in the first account that is
-logged in. A pane whose account is logged out starts in the default when it comes back.
+*logged out*. Such an account is no subscription: it is not counted twice and not fallen back
+to. A pane whose account is logged out starts in the default when it comes back. `~/.claude`
+without a login of its own is not listed.
 
-One person is one account. `imkr account add claude stelljes` again logs `stelljes` in anew
-instead of failing, and so does adding a name a logged out account was logged in as. When the
-browser login of a new account turns out to be a person another account was or is logged in as,
-the login moves into that account and the new one goes again (unless agents run in it already).
-A logged out account whose person is logged in elsewhere, such as an old `~/.claude`, is left
-out of the lists.
+Logging in changes exactly the account named, never another one. Who logs in is decided by the
+browser: Claude Code's `/login` signs in whoever claude.ai is signed in as there. So
+`imkr account login` says beforehand who the account was, and afterwards when it is someone
+else now, or when another account has the same login (two places with one login can log each
+other out).
+
+All agents of one account read the same login file. A `/login` inside one of them changes the
+account of all of them, to whoever the browser was signed in as, and Claude Code then stops in
+each with *This session belongs to another account*. imkr cannot prevent that, but it notices:
+when the login of an account changes to another person, it says so with the panes it hit. To move
+one agent to another account, use `Ctrl+B s c` or `imkr account switch`: that restarts only this
+agent in the other account. Each account keeps its own list of trusted folders, so after a switch
+Claude Code may ask once whether to trust the folder; imkr says why.
+
+A limit reset more than a week ahead is no reset (an old line read after its day), and is not
+noted.
 
 A Claude login lasts about 30 days from `/login`; Claude Code renewing its key does not move
 that end. So imkr says it ahead: three days before, `imkr account` and the account lists show

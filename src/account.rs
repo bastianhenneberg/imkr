@@ -63,10 +63,21 @@ struct File {
     /// The account new shells start in, by agent, when not `standard`.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     default: std::collections::BTreeMap<String, String>,
+    /// Old names of renamed accounts, `tool:old` → new name: panes and
+    /// saves that still carry the old one find the account, and another
+    /// machine's list does not bring the old name back (`merge_in`).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    renamed: std::collections::BTreeMap<String, String>,
     /// In the order to fall back in when one is used up.
     #[serde(default, rename = "account")]
     accounts: Vec<Account>,
 }
+
+/// How far ahead a limit can reset: the longest window is a week. A reset
+/// read further ahead is an old line read after its day had passed, taken
+/// for the same day next year (department was "used up until 09.11." for
+/// a year).
+pub const MAX_RESET_AHEAD: u64 = 8 * 24 * 3600;
 
 /// Where the accounts are kept, and the user's home with the agents'
 /// usual directories.
@@ -100,19 +111,22 @@ impl Store {
         self.read().accounts
     }
 
-    /// The account new shells of `tool` start in: the one set with
-    /// `imkr account default`, else `standard`. One not logged in here
-    /// (synced from another machine, see `merge_in`, or logged out) does not
-    /// count: then the first that is logged in, so that a new agent does
-    /// not start at a login screen.
+    /// The account new shells of `tool` start in: the one marked with
+    /// `imkr account default`, else `standard`. One marked but not logged
+    /// in here (synced from another machine, see `merge_in`, or logged out)
+    /// keeps its mark — lists say so, see `default_set` — but agents start
+    /// meanwhile in the first that is logged in, so that a new agent does
+    /// not start at a login screen. `~/.claude` without a login of its own
+    /// is not one of those.
     pub fn default_of(&self, tool: &str) -> String {
-        let set = self.read().default.get(tool).cloned();
-        if let Some(name) = &set
-            && self.find(tool, name).is_some_and(|a| self.logged_in(&a))
+        if let Some(account) = self
+            .default_set(tool)
+            .and_then(|name| self.find(tool, &name))
+            .filter(|a| self.logged_in(a))
         {
-            return name.clone();
+            return account.name;
         }
-        self.of_tool(tool)
+        self.listed(tool)
             .into_iter()
             .find(|a| self.logged_in(a))
             .map(|a| a.name)
@@ -143,6 +157,9 @@ impl Store {
                 .accounts
                 .iter()
                 .any(|a| a.tool == account.tool && a.name == account.name)
+                || file
+                    .renamed
+                    .contains_key(&format!("{}:{}", account.tool, account.name))
             {
                 continue;
             }
@@ -171,6 +188,14 @@ impl Store {
         Ok(added)
     }
 
+    /// The account marked as the standard of `tool` (`imkr account
+    /// default NAME`), whether logged in or not; `None` when none is
+    /// marked, then `~/.claude` (`standard`) is it.
+    pub fn default_set(&self, tool: &str) -> Option<String> {
+        let name = self.read().default.get(tool).cloned()?;
+        self.find(tool, &name).map(|a| a.name)
+    }
+
     /// Makes `account` the one new shells of its agent start in.
     pub fn set_default(&self, account: &Account) -> Result<()> {
         let mut file = self.read();
@@ -183,15 +208,84 @@ impl Store {
         self.write(&file)
     }
 
-    /// The account of `tool` called `given`, by its own name or by the
-    /// subscription it is logged in to (`shown`): `stelljes` finds
-    /// `standard` when that one is stelljes' login.
+    /// The account of `tool` called `given`: by its name only. It used to
+    /// be found by who is logged in to it as well (`info` found the account
+    /// `crewtex`), so the same word meant another place whenever a login
+    /// changed — and a login had to go to exactly the place named.
     pub fn named(&self, tool: &str, given: &str) -> Option<Account> {
-        self.find(tool, given).or_else(|| {
-            self.of_tool(tool)
-                .into_iter()
-                .find(|a| a.url.is_none() && shown(self, a) == given)
+        self.find(tool, given)
+    }
+
+    /// The account of `tool` someone called `given` is logged in to, for
+    /// saying “did you mean …” when no account has that name.
+    pub fn logged_in_as(&self, tool: &str, given: &str) -> Option<Account> {
+        self.of_tool(tool).into_iter().find(|a| {
+            a.url.is_none()
+                && self.last_identity(a).is_some_and(|i| {
+                    i.shown
+                        .split('@')
+                        .next()
+                        .is_some_and(|who| who.eq_ignore_ascii_case(given))
+                })
         })
+    }
+
+    /// Renames the account `from` of `tool` to `to`: its entry, its
+    /// directory, the default and its used-up note. The old directory
+    /// stays as a link to the new one, so agents running with the old path
+    /// in `CLAUDE_CONFIG_DIR` go on; the old name is remembered, so panes
+    /// that carry it still find the account.
+    pub fn rename(&self, tool: &str, from: &str, to: &str) -> Result<Account> {
+        if !valid_name(to) {
+            bail!("account names use letters, digits, - and _, and are not `standard`");
+        }
+        let mut file = self.read();
+        let Some(at) = file
+            .accounts
+            .iter()
+            .position(|a| a.tool == tool && a.name == from)
+        else {
+            bail!("there is no {tool} account {from}");
+        };
+        if file.accounts.iter().any(|a| a.tool == tool && a.name == to) {
+            bail!("there is a {tool} account {to} already");
+        }
+        let old = file.accounts[at].clone();
+        let mut new = old.clone();
+        new.name = to.to_owned();
+        if let (Some(old_dir), Some(new_dir)) = (self.dir_of(&old), self.dir_of(&new)) {
+            if new_dir.symlink_metadata().is_ok() {
+                bail!("{} is there already", new_dir.display());
+            }
+            if old_dir.exists() {
+                std::fs::rename(&old_dir, &new_dir)
+                    .with_context(|| format!("could not rename {}", old_dir.display()))?;
+                std::os::unix::fs::symlink(to, &old_dir)
+                    .with_context(|| format!("could not leave a link at {}", old_dir.display()))?;
+            }
+        }
+        file.accounts[at] = new.clone();
+        if file.default.get(tool).is_some_and(|d| d == from) {
+            file.default.insert(tool.to_owned(), to.to_owned());
+        }
+        for target in file.renamed.values_mut() {
+            if target == from {
+                *target = to.to_owned();
+            }
+        }
+        file.renamed.remove(&format!("{tool}:{to}"));
+        file.renamed.insert(format!("{tool}:{from}"), to.to_owned());
+        self.write(&file)?;
+        let mut used_up: std::collections::BTreeMap<String, u64> =
+            std::fs::read_to_string(self.used_up_file())
+                .ok()
+                .and_then(|text| serde_json::from_str(&text).ok())
+                .unwrap_or_default();
+        if let Some(until) = used_up.remove(&format!("{tool}:{from}")) {
+            used_up.insert(format!("{tool}:{to}"), until);
+            std::fs::write(self.used_up_file(), serde_json::to_string(&used_up)?)?;
+        }
+        Ok(new)
     }
 
     fn save(&self, accounts: &[Account]) -> Result<()> {
@@ -230,9 +324,45 @@ impl Store {
         all
     }
 
-    /// The account called `name` of `tool`.
+    /// The account called `name` of `tool`, also by a name it had before
+    /// `rename`.
     pub fn find(&self, tool: &str, name: &str) -> Option<Account> {
-        self.of_tool(tool).into_iter().find(|a| a.name == name)
+        let all = self.of_tool(tool);
+        if let Some(found) = all.iter().find(|a| a.name == name) {
+            return Some(found.clone());
+        }
+        let now = self
+            .read()
+            .renamed
+            .get(&format!("{tool}:{name}"))
+            .cloned()?;
+        all.into_iter().find(|a| a.name == now)
+    }
+
+    /// What lists call an account: its name, and for `standard` the
+    /// directory it is (`~/.claude`) — `standard` is no name a person
+    /// gave, and who is logged in there is said beside it.
+    pub fn label(&self, account: &Account) -> String {
+        if account.is_standard() {
+            format!("~/.{}", account.tool)
+        } else {
+            account.name.clone()
+        }
+    }
+
+    /// Whether `~/.claude` (`standard`) holds a login of its own that is
+    /// alive: only then lists show it. Everyone's named accounts share it,
+    /// it is no account of anyone's without one.
+    fn base_has_login(&self, tool: &str) -> bool {
+        let base = Account {
+            name: STANDARD.into(),
+            tool: tool.into(),
+            ..Account::default()
+        };
+        // Who `.claude.json` names, with a login that is not spent: the
+        // login itself may live in the system's keychain (macOS), so its
+        // file is not asked for.
+        self.identity(&base).is_some()
     }
 
     /// The agent's usual directory, which accounts share everything but
@@ -380,11 +510,25 @@ impl Store {
         };
         let account = accounts.remove(at);
         self.save(&accounts)?;
-        if self.read().default.get(tool) == Some(&account.name) {
-            let mut file = self.read();
+        let mut file = self.read();
+        if file.default.get(tool) == Some(&account.name) {
             file.default.remove(tool);
-            self.write(&file)?;
         }
+        // Links left by `rename` go with it.
+        let old: Vec<String> = file
+            .renamed
+            .iter()
+            .filter(|(key, to)| key.starts_with(&format!("{tool}:")) && **to == account.name)
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in old {
+            file.renamed.remove(&key);
+            let link = self.root.join(tool).join(&key[tool.len() + 1..]);
+            if link.symlink_metadata().is_ok_and(|m| m.is_symlink()) {
+                let _ = std::fs::remove_file(link);
+            }
+        }
+        self.write(&file)?;
         if let Some(dir) = self.dir_of(&account) {
             // Links and the login only: remove_dir_all does not follow links.
             let _ = std::fs::remove_dir_all(dir);
@@ -397,7 +541,8 @@ impl Store {
     }
 
     /// Until when each account is used up, seconds since 1970, by
-    /// `tool:name`; past ones left out.
+    /// `tool:name`; past ones left out, and those further ahead than any
+    /// limit resets (`MAX_RESET_AHEAD`): written before that was checked.
     fn used_up(&self) -> std::collections::BTreeMap<String, u64> {
         let now = crate::persist::now();
         let mut all: std::collections::BTreeMap<String, u64> =
@@ -405,13 +550,16 @@ impl Store {
                 .ok()
                 .and_then(|text| serde_json::from_str(&text).ok())
                 .unwrap_or_default();
-        all.retain(|_, until| *until > now);
+        all.retain(|_, until| *until > now && *until <= now + MAX_RESET_AHEAD);
         all
     }
 
     /// Notes that `account` hit its limit, until `until` (seconds since
     /// 1970), so that falling back skips it till then.
     pub fn mark_used_up(&self, account: &Account, until: u64) -> Result<()> {
+        if until > crate::persist::now() + MAX_RESET_AHEAD {
+            return Ok(());
+        }
         let mut all = self.used_up();
         all.insert(format!("{}:{}", account.tool, account.name), until);
         std::fs::create_dir_all(&self.root)?;
@@ -647,96 +795,32 @@ impl Store {
             .find(|other| self.identity(other).is_some_and(|i| i.key == identity.key))
     }
 
-    /// Whether `account` is left over (#8577): logged out, and the person
-    /// it was logged in as has another account that is logged in. Lists
-    /// leave it out, so that one person shows once.
-    pub fn left_over(&self, account: &Account) -> bool {
-        if !self.login_dead(account) {
-            return false;
-        }
-        let Some(was) = self.last_identity(account) else {
-            return false;
-        };
-        self.of_tool(&account.tool).iter().any(|other| {
-            other.name != account.name && self.identity(other).is_some_and(|i| i.key == was.key)
-        })
-    }
-
-    /// The accounts of `tool` as lists show them: `of_tool` without those
-    /// left over.
+    /// The accounts of `tool` as lists show them: every named one, logged
+    /// in or not — a place keeps its name and its line when its login is
+    /// gone, so that it can be logged in again by that name. `~/.claude`
+    /// (`standard`) only when it holds a login of its own, or when there
+    /// is no named account at all.
     pub fn listed(&self, tool: &str) -> Vec<Account> {
-        self.of_tool(tool)
-            .into_iter()
-            .filter(|a| !self.left_over(a))
+        let all = self.of_tool(tool);
+        let named = all.len() > 1;
+        all.into_iter()
+            .filter(|a| !a.is_standard() || !named || self.base_has_login(tool))
             .collect()
     }
 
-    /// Another named account (not `standard`) of the person `account` is
-    /// logged in as, logged in or not: where its login belongs.
-    pub fn same_person(&self, account: &Account) -> Option<Account> {
-        let me = self.identity(account)?;
-        self.of_tool(&account.tool).into_iter().find(|other| {
-            other.name != account.name
-                && !other.is_standard()
-                && self.last_identity(other).is_some_and(|i| i.key == me.key)
-        })
-    }
-
-    /// A named account of `tool` that is logged out and was the person
-    /// called `name` (the part of the address before the @): to log in
-    /// again instead of adding a second one.
-    pub fn logged_out_as(&self, tool: &str, name: &str) -> Option<Account> {
-        self.of_tool(tool).into_iter().find(|a| {
-            !a.is_standard()
-                && self.login_dead(a)
-                && self.last_identity(a).is_some_and(|i| {
-                    i.shown
-                        .split('@')
-                        .next()
-                        .is_some_and(|who| who.eq_ignore_ascii_case(name))
-                })
-        })
-    }
-
-    /// Moves the login of `from` into the account `into` of the same
-    /// agent: the login file, and for Claude what of `.claude.json` belongs
-    /// to the login. A login is never in two places: both would renew it
-    /// and lock each other out.
-    pub fn move_login(&self, from: &Account, into: &Account) -> Result<()> {
-        let (Some(from_dir), Some(into_dir)) = (self.dir_of(from), self.dir_of(into)) else {
-            bail!("only between named accounts");
-        };
-        let file = if from.tool == "codex" {
-            "auth.json"
-        } else {
-            ".credentials.json"
-        };
-        let target = into_dir.join(file);
-        // A link (to what is shared) is replaced, not written through.
-        if target.symlink_metadata().is_ok() {
-            std::fs::remove_file(&target)?;
-        }
-        std::fs::rename(from_dir.join(file), &target)
-            .with_context(|| format!("could not move the login into {}", into.name))?;
-        if from.tool != "codex" {
-            let read = |path: &Path| -> serde_json::Map<String, serde_json::Value> {
-                std::fs::read_to_string(path)
-                    .ok()
-                    .and_then(|t| serde_json::from_str(&t).ok())
-                    .unwrap_or_default()
-            };
-            let source = read(&from_dir.join(".claude.json"));
-            let path = into_dir.join(".claude.json");
-            let mut own = read(&path);
-            own.retain(|key, _| !account_bound(key));
-            for (key, value) in source {
-                if account_bound(&key) {
-                    own.insert(key, value);
-                }
-            }
-            std::fs::write(&path, serde_json::to_string_pretty(&own)?)?;
-        }
-        Ok(())
+    /// Who each subscription account of `tool` is logged in to now, by
+    /// name: the `Identity::key`, `None` when logged out. `App` compares
+    /// it from look to look to notice a login that changed under running
+    /// agents (a `/login` in one of them).
+    pub fn logins(&self, tool: &str) -> Vec<(Account, Option<String>)> {
+        self.of_tool(tool)
+            .into_iter()
+            .filter(|a| a.url.is_none())
+            .map(|a| {
+                let key = self.identity(&a).map(|i| i.key);
+                (a, key)
+            })
+            .collect()
     }
 
     /// The file holding the Claude login of `account`, `standard`'s too.
@@ -1188,7 +1272,7 @@ fn reset_date(rest: &str, now: u64) -> Option<u64> {
         want.tm_min = minute as i32;
         want.tm_isdst = -1;
         let stamp = unsafe { libc::mktime(&mut want) };
-        if stamp > 0 && stamp as u64 > now {
+        if stamp > 0 && stamp as u64 > now && stamp as u64 <= now + MAX_RESET_AHEAD {
             return Some(stamp as u64);
         }
     }
@@ -1498,22 +1582,23 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// 2026-10-22: stelljes logged in anew as a second account while the
-    /// spent `~/.claude` still named stelljes: one person shows once, and
-    /// a person with a logged out account is logged in there again.
+    /// 02.12.2026 (imkr-konten): an account keeps its name whoever is or
+    /// was logged in to it, a logged out one stays listed under it, and
+    /// `~/.claude` without a login of its own is no account in the list.
     #[test]
-    fn one_person_is_one_account() {
-        let base = std::env::temp_dir().join(format!("imkr-one-person-{}", std::process::id()));
+    fn every_account_keeps_its_name() {
+        let base = std::env::temp_dir().join(format!("imkr-names-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let store = Store {
             root: base.join("state/accounts"),
             home: base.join("home"),
         };
         let spent = r#"{"claudeAiOauth":{"accessToken":"","refreshToken":"","expiresAt":0}}"#;
-        claude_login(&store.home, "me@x", "org1");
+        let alive = r#"{"claudeAiOauth":{"accessToken":"a","refreshToken":"r","expiresAt":0}}"#;
+        claude_login(&store.home, "stelljes@x", "org1");
         std::fs::create_dir_all(store.usual_dir("claude")).unwrap();
         std::fs::write(store.usual_dir("claude").join(".credentials.json"), spent).unwrap();
-        for name in ["me", "old", "fresh"] {
+        for name in ["henneberg", "crewtex"] {
             store
                 .add(Account {
                     name: name.into(),
@@ -1523,43 +1608,175 @@ mod tests {
                 .unwrap();
         }
         let dir = |name: &str| store.root.join(format!("claude/{name}"));
-        claude_login(&dir("me"), "me@x", "org1");
-        claude_login(&dir("old"), "you@x", "org1");
-        std::fs::write(dir("old").join(".credentials.json"), spent).unwrap();
-        let find = |name: &str| store.find("claude", name).unwrap();
-
-        // The spent standard was me, who has an account: left out.
-        assert!(store.left_over(&find(STANDARD)));
-        let listed: Vec<String> = store.listed("claude").into_iter().map(|a| a.name).collect();
-        assert_eq!(listed, ["me", "old", "fresh"]);
-        // `old` is logged out and has no one else: listed, and `add you`
-        // logs it in again.
-        assert!(!store.left_over(&find("old")));
-        assert_eq!(store.logged_out_as("claude", "You").unwrap().name, "old");
-        assert!(store.logged_out_as("claude", "me").is_none());
-
-        // `fresh` logged in as you: its login moves into `old`.
-        claude_login(&dir("fresh"), "you@x", "org1");
-        std::fs::write(dir("fresh").join(".credentials.json"), "new login").unwrap();
-        assert_eq!(store.same_person(&find("fresh")).unwrap().name, "old");
-        std::fs::write(
-            dir("old").join(".claude.json"),
-            r#"{"oauthAccount":{"emailAddress":"you@x"},"mcpServers":{"brain":{}}}"#,
-        )
-        .unwrap();
-        store.move_login(&find("fresh"), &find("old")).unwrap();
+        claude_login(&dir("henneberg"), "henneberg@x", "org1");
+        std::fs::write(dir("henneberg").join(".credentials.json"), alive).unwrap();
+        claude_login(&dir("crewtex"), "info@y", "org2");
+        std::fs::write(dir("crewtex").join(".credentials.json"), spent).unwrap();
+        let names = || -> Vec<String> {
+            store
+                .listed("claude")
+                .iter()
+                .map(|a| store.label(a))
+                .collect()
+        };
+        // The spent ~/.claude is no account; crewtex is listed although
+        // logged out, under its name, not as `info`.
+        assert_eq!(names(), ["henneberg", "crewtex"]);
+        assert!(!store.logged_in(&store.find("claude", "crewtex").unwrap()));
         assert_eq!(
-            std::fs::read_to_string(dir("old").join(".credentials.json")).unwrap(),
-            "new login"
+            store
+                .last_identity(&store.find("claude", "crewtex").unwrap())
+                .unwrap()
+                .shown,
+            "info@y"
         );
-        assert!(!dir("fresh").join(".credentials.json").exists());
-        let config: serde_json::Value = serde_json::from_str(
-            &std::fs::read_to_string(dir("old").join(".claude.json")).unwrap(),
+        // Found by name only; the login only for saying what was meant.
+        assert!(store.named("claude", "info").is_none());
+        assert_eq!(
+            store.logged_in_as("claude", "info").unwrap().name,
+            "crewtex"
+        );
+        // With a login of its own, ~/.claude is listed, as itself.
+        std::fs::write(store.usual_dir("claude").join(".credentials.json"), alive).unwrap();
+        assert_eq!(names(), ["~/.claude", "henneberg", "crewtex"]);
+
+        // Who each is logged in to, for noticing a change under agents.
+        let logins: Vec<(String, Option<String>)> = store
+            .logins("claude")
+            .into_iter()
+            .map(|(a, key)| (a.name, key))
+            .collect();
+        assert_eq!(
+            logins,
+            [
+                (STANDARD.to_owned(), Some("stelljes@x|org1".to_owned())),
+                ("henneberg".to_owned(), Some("henneberg@x|org1".to_owned())),
+                ("crewtex".to_owned(), None),
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// The standard is a mark on an account, chosen freely, and stays on
+    /// it while it is logged out — agents start elsewhere meanwhile, and
+    /// lists say so instead of moving the mark.
+    #[test]
+    fn the_standard_mark_stays_where_it_was_set() {
+        let base = std::env::temp_dir().join(format!("imkr-mark-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let store = Store {
+            root: base.join("state/accounts"),
+            home: base.join("home"),
+        };
+        std::fs::create_dir_all(store.usual_dir("claude")).unwrap();
+        for name in ["henneberg", "department"] {
+            store
+                .add(Account {
+                    name: name.into(),
+                    tool: "claude".into(),
+                    ..Account::default()
+                })
+                .unwrap();
+        }
+        let dir = |name: &str| store.root.join(format!("claude/{name}"));
+        std::fs::write(dir("department").join(".credentials.json"), "{}").unwrap();
+        store
+            .set_default(&store.find("claude", "henneberg").unwrap())
+            .unwrap();
+        assert_eq!(store.default_set("claude").as_deref(), Some("henneberg"));
+        // henneberg has no login: agents start in department, not in a
+        // ~/.claude without one.
+        assert_eq!(store.default_of("claude"), "department");
+        std::fs::write(dir("henneberg").join(".credentials.json"), "{}").unwrap();
+        assert_eq!(store.default_of("claude"), "henneberg");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// `imkr account rename crewtex info`: the directory moves and the old
+    /// path links to it (agents running with it go on), the default and
+    /// the used-up note follow, the old name still finds it, and another
+    /// machine's list does not bring the old name back.
+    #[test]
+    fn an_account_is_renamed_without_stopping_its_agents() {
+        let base = std::env::temp_dir().join(format!("imkr-rename-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let store = Store {
+            root: base.join("state/accounts"),
+            home: base.join("home"),
+        };
+        std::fs::create_dir_all(store.usual_dir("claude")).unwrap();
+        let crewtex = store
+            .add(Account {
+                name: "crewtex".into(),
+                tool: "claude".into(),
+                ..Account::default()
+            })
+            .unwrap();
+        let old_dir = store.root.join("claude/crewtex");
+        std::fs::write(old_dir.join(".credentials.json"), "login").unwrap();
+        store.set_default(&crewtex).unwrap();
+        let soon = crate::persist::now() + 3600;
+        store.mark_used_up(&crewtex, soon).unwrap();
+
+        let info = store.rename("claude", "crewtex", "info").unwrap();
+        assert_eq!(info.name, "info");
+        let new_dir = store.root.join("claude/info");
+        assert_eq!(
+            std::fs::read_to_string(new_dir.join(".credentials.json")).unwrap(),
+            "login"
+        );
+        // The old path is a link and still reaches the login.
+        assert!(old_dir.symlink_metadata().unwrap().is_symlink());
+        assert_eq!(
+            std::fs::read_to_string(old_dir.join(".credentials.json")).unwrap(),
+            "login"
+        );
+        assert_eq!(store.default_set("claude").as_deref(), Some("info"));
+        assert!(store.used_up_until(&info).is_some());
+        assert_eq!(store.find("claude", "crewtex").unwrap().name, "info");
+        assert!(store.rename("claude", "info", "standard").is_err());
+        // A list from before the rename adds nothing back.
+        let added = store
+            .merge_in("[[account]]\nname = \"crewtex\"\ntool = \"claude\"\n")
+            .unwrap();
+        assert!(added.is_empty());
+        assert_eq!(store.load().len(), 1);
+        // Removing it takes the link along.
+        store.remove("claude", "info").unwrap();
+        assert!(old_dir.symlink_metadata().is_err());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// department stood “used up until 09.11.” for a year: an old line
+    /// read after the 9th was taken for the 9th of next year. No limit
+    /// resets further ahead than a week.
+    #[test]
+    fn a_reset_further_ahead_than_a_week_is_no_reset() {
+        let base = std::env::temp_dir().join(format!("imkr-reset-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let store = Store {
+            root: base.join("state/accounts"),
+            home: base.join("home"),
+        };
+        let account = Account {
+            name: "department".into(),
+            tool: "claude".into(),
+            ..Account::default()
+        };
+        let now = crate::persist::now();
+        // Written by an older imkr: left out when read.
+        std::fs::create_dir_all(&store.root).unwrap();
+        std::fs::write(
+            store.root.join("used-up.json"),
+            format!("{{\"claude:department\":{}}}", now + 340 * 24 * 3600),
         )
         .unwrap();
-        assert_eq!(config["oauthAccount"]["emailAddress"], "you@x");
-        assert!(config["mcpServers"]["brain"].is_object());
-        assert!(store.logged_in(&find("old")));
+        assert!(store.used_up_until(&account).is_none());
+        // Not written any more either.
+        store.mark_used_up(&account, now + 30 * 24 * 3600).unwrap();
+        assert!(store.used_up_until(&account).is_none());
+        store.mark_used_up(&account, now + 3 * 24 * 3600).unwrap();
+        assert!(store.used_up_until(&account).is_some());
         let _ = std::fs::remove_dir_all(&base);
     }
 
@@ -1630,8 +1847,12 @@ mod tests {
         claude_login(&store.root.join("claude/work"), "henneberg@x", "o2");
 
         assert_eq!(store.default_of("claude"), STANDARD);
-        assert_eq!(store.named("claude", "stelljes").unwrap().name, STANDARD);
-        assert_eq!(store.named("claude", "henneberg").unwrap().name, "work");
+        // By name only (#imkr-konten): the login is said, not taken.
+        assert!(store.named("claude", "stelljes").is_none());
+        assert_eq!(
+            store.logged_in_as("claude", "henneberg").unwrap().name,
+            "work"
+        );
         store
             .set_default(&store.find("claude", "work").unwrap())
             .unwrap();
