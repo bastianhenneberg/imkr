@@ -2222,6 +2222,7 @@ impl App {
         };
         let mut asking: BTreeMap<String, Vec<(PaneId, String)>> = BTreeMap::new();
         let mut lost: Vec<String> = Vec::new();
+        let mut failed: Vec<String> = Vec::new();
         let mut workspaces = saved.workspaces;
         for ws in workspaces.values_mut() {
             for (id, rect) in ws.rects(self.body) {
@@ -2300,6 +2301,7 @@ impl App {
                     }
                     Err(e) => {
                         eprintln!("could not restore pane {id}: {e:#}");
+                        failed.push(format!("pane {id} did not start: {e:#}"));
                         ws.remove(id);
                     }
                 }
@@ -2307,7 +2309,11 @@ impl App {
         }
         let kept: Vec<PaneId> = self.panes.keys().copied().collect();
         persist::prune_scrollback(&path, &kept);
+        // Said where it is seen, not only in the log: a session whose panes
+        // could not start came up as a bare shell, or as nothing at all.
+        let failed = (!failed.is_empty()).then(|| failed.join(" — "));
         if !self.install(workspaces, saved.active) {
+            self.flash = failed;
             return;
         }
         let mut asking = asking.into_iter().map(|(tool, panes)| AgentStart {
@@ -2325,6 +2331,9 @@ impl App {
             Some(template) => format!("started {count} {panes} from template {template}"),
             None => format!("restored {count} {panes} from before the restart"),
         };
+        if let Some(failed) = failed {
+            flash = format!("{flash} — {failed}");
+        }
         if let Some(note) = not_resumed(&lost) {
             eprintln!("{note}");
             flash = format!("{flash} — {note}");
@@ -10038,7 +10047,8 @@ impl App {
         match place.host.clone() {
             None => match crate::client::start_from(&place.name, saved) {
                 Ok(_) => self.go_to(&place),
-                Err(e) => self.flash = Some(format!("{} did not start: {e:#}", place.name)),
+                // Names the session and why, see `client::restore_sessions`.
+                Err(e) => self.flash = Some(format!("{e:#}")),
             },
             Some(host) => {
                 if !self.active_caps().is_some_and(|caps| caps.hosts) {
@@ -12047,7 +12057,7 @@ impl App {
                     Request::Go { target: name }
                 }
                 Err(e) => Request::Flash {
-                    text: format!("{name} did not start here: {e:#}"),
+                    text: format!("here: {e:#}"),
                 },
             };
             let _ = crate::client::request_at(&socket, request);

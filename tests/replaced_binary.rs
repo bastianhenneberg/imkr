@@ -52,8 +52,15 @@ impl World {
 
     /// `sh -c script` in this world, `$IMKR` naming its imkr.
     fn sh(&self, script: &str) -> Output {
-        Command::new("/bin/sh")
+        self.command("/bin/sh")
             .args(["-c", script])
+            .output()
+            .unwrap()
+    }
+
+    fn command(&self, program: impl AsRef<std::ffi::OsStr>) -> Command {
+        let mut command = Command::new(program);
+        command
             .env_clear()
             .env("IMKR", self.imkr())
             .env("PATH", format!("{}:/usr/bin:/bin", self.bin.display()))
@@ -64,15 +71,14 @@ impl World {
             .env("XDG_RUNTIME_DIR", &self.run)
             .env("IMKR_CONFIG", self.root.join("config.toml"))
             .env("IMKR_HOSTNAME", "testhost")
-            .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent")
-            .output()
-            .unwrap()
+            .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent");
+        command
     }
 }
 
 impl Drop for World {
     fn drop(&mut self) {
-        for session in ["alpha", "beta"] {
+        for session in ["alpha", "beta", "gamma"] {
             let _ = self.sh(&format!("\"$IMKR\" -s {session} kill-server"));
         }
         let _ = std::fs::remove_dir_all(&self.root);
@@ -116,4 +122,103 @@ fn a_popup_opens_when_the_focused_pane_directory_is_gone() {
         dir.display()
     ));
     assert!(popup.status.success(), "{}", said(&popup));
+}
+
+/// When a session cannot start, that is said — in the error, and in the
+/// session's log — and no layout stays behind to list it as "stopped", as
+/// if it had run (the sessions of 02.12. stood there with an empty log).
+#[test]
+fn a_session_that_cannot_start_says_why_and_leaves_no_stopped_session() {
+    use std::io::Write;
+    let world = World::new("no-start");
+    // `hive start`, as a hive or a template on another machine starts a
+    // session: the layout comes on stdin, so the binary can go before the
+    // server is started from it, and nothing can start it any more.
+    let mut child = world
+        .command(world.imkr())
+        .args(["hive", "start"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::fs::remove_file(world.imkr()).unwrap();
+    let layout = r#"{"gamma": {"saved_at": 0, "layout": {"version": 1, "active": 1,
+        "workspaces": {"1": {"layout": {"root": {"Leaf": 0}}, "floats": [], "focus": 0,
+        "last_tiled": 0, "name": "x", "zoomed": null}}, "panes": {"0": {"cwd": "~/proj"}}}}}"#;
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(layout.as_bytes()).unwrap();
+    drop(stdin);
+    let output = child.wait_with_output().unwrap();
+    let text = said(&output);
+    world.install();
+    assert!(
+        !output.status.success(),
+        "it claims to have started: {text}"
+    );
+    assert!(
+        text.contains("gamma did not start") && text.contains("No such file"),
+        "not said why: {text}"
+    );
+    let log = std::fs::read_to_string(world.run.join("imkr/gamma.log")).unwrap_or_default();
+    assert!(log.contains("No such file"), "the log is silent: {log:?}");
+    let listed = said(&world.sh("\"$IMKR\" ls"));
+    assert!(
+        !listed.contains("gamma"),
+        "listed as if it had run: {listed}"
+    );
+}
+
+/// A pane that cannot start when a session comes back is said on the
+/// screen, not only in the server's log, where nobody looks.
+#[test]
+fn a_pane_that_cannot_start_is_said_on_screen() {
+    if Command::new("tmux").arg("-V").output().is_err() {
+        eprintln!("no tmux, skipped");
+        return;
+    }
+    let world = World::new("no-pane");
+    let state = world.root.join("state/imkr");
+    std::fs::create_dir_all(&state).unwrap();
+    let home = world.root.join("home");
+    let layout = format!(
+        r#"{{"version": 1, "active": 2, "workspaces": {{
+        "1": {{"layout": {{"root": {{"Leaf": 0}}}}, "floats": [], "focus": 0, "last_tiled": 0,
+        "name": "gone", "zoomed": null}},
+        "2": {{"layout": {{"root": {{"Leaf": 1}}}}, "floats": [], "focus": 1, "last_tiled": 1,
+        "name": "here", "zoomed": null}}}},
+        "panes": {{"0": {{"cwd": "/nonexistent-imkr-dir"}}, "1": {{"cwd": "{}"}}}}}}"#,
+        home.display()
+    );
+    std::fs::write(state.join("gamma.json"), layout).unwrap();
+    let tmux = format!("imkr-no-pane-{}", std::process::id());
+    let started = world
+        .command("tmux")
+        .args(["-L", &tmux, "new-session", "-d", "-x", "200", "-y", "40"])
+        .arg(format!("{} -s gamma", world.imkr().display()))
+        .output()
+        .unwrap();
+    assert!(started.status.success(), "{}", said(&started));
+    let mut screen = String::new();
+    for _ in 0..50 {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        screen = said(
+            &world
+                .command("tmux")
+                .args(["-L", &tmux, "capture-pane", "-p"])
+                .output()
+                .unwrap(),
+        );
+        if screen.contains("did not start") {
+            break;
+        }
+    }
+    let _ = world
+        .command("tmux")
+        .args(["-L", &tmux, "kill-server"])
+        .output();
+    assert!(
+        screen.contains("pane 0 did not start"),
+        "not said on screen:\n{screen}"
+    );
 }

@@ -583,7 +583,10 @@ Projekt-Slug: `imkr`
   aus ihm scheiterte mit „No such file or directory“ (02.12., Bastian vom desktop an der Keeper-
   Session). Roh bleibt es nur dort, wo das Ersetzen **erkannt** werden soll (`reexec_if_replaced`,
   `web::restart_when_replaced`). Ebenso `Pane::cwd`: ein gelöschter Ordner ist `None`, sonst
-  scheitert jedes Popup (Ctrl+B s u) an „pane directory … (deleted)“. Test `tests/replaced_binary.rs`.
+  scheitert jedes Popup (Ctrl+B s u) an „pane directory … (deleted)“. Scheitern wird gesagt, nicht
+  still: `restore_sessions` nennt Session und Grund, schreibt ihn ins Session-Log und löscht den eben
+  geschriebenen Layout-Stand (sonst stand sie als „stopped“ da, als wäre sie gelaufen); `restore`
+  setzt nicht startende Panes in den Flash (vorher nur stderr). Test `tests/replaced_binary.rs`.
 - SIGPIPE: Rust ignoriert es, `println!` paniced dann an einer geschlossenen Pipe. `main` setzt für
   reine Ausgabebefehle `SIG_DFL` (still Exit 141), nicht für die an Verbindungen lebenden
   (`lives_on_connections`: Client, attach, proxy, server, web, hosted, attach-pane). Neuer

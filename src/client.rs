@@ -1708,7 +1708,14 @@ pub fn restore_sessions(
         // The server brings back what it finds in its state file.
         let path = crate::persist::path_for(&session)?;
         crate::persist::write(&path, &crate::persist::to_json(&saved.layout)?)?;
-        start_server(&socket, Some(&session))?;
+        if let Err(e) = start_server(&socket, Some(&session)) {
+            // A layout without a server lists as "stopped", as if it had
+            // run: a session that never started leaves nothing behind.
+            if UnixStream::connect(&socket).is_err() {
+                let _ = std::fs::remove_file(&path);
+            }
+            return Err(e.context(format!("session {session} did not start")));
+        }
         started.push(session);
     }
     Ok(started)
@@ -1841,7 +1848,11 @@ pub fn start_server_in(
         .create(true)
         .append(true)
         .open(path.with_extension("log"))?;
-    let mut cmd = Command::new(crate::protocol::own_exe()?);
+    // Said in the log as well: it stayed empty when the server never ran,
+    // and nothing told why a session came up as stopped.
+    let mut said = log.try_clone()?;
+    let exe = crate::protocol::own_exe()?;
+    let mut cmd = Command::new(&exe);
     if let Some(name) = session {
         cmd.env("IMKR_SESSION", name).env_remove("IMKR_SOCKET");
     }
@@ -1874,7 +1885,11 @@ pub fn start_server_in(
             Ok(())
         });
     }
-    cmd.spawn().context("failed to start the imkr server")?;
+    if let Err(e) = cmd.spawn() {
+        let why = format!("failed to start the imkr server {}: {e}", exe.display());
+        let _ = writeln!(said, "{why}");
+        bail!(why);
+    }
 
     for _ in 0..100 {
         if let Ok(stream) = UnixStream::connect(path) {
