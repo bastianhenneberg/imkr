@@ -823,6 +823,86 @@ impl Store {
             .collect()
     }
 
+    /// Claude Code's `.claude.json` of `account`: in its directory, for
+    /// `standard` the one in the home.
+    fn claude_json(&self, account: &Account) -> PathBuf {
+        match self.dir_of(account) {
+            Some(dir) => dir.join(".claude.json"),
+            None => self.home.join(".claude.json"),
+        }
+    }
+
+    /// Whether Claude Code in `account` trusts `dir`: it or a folder above
+    /// it has the trust question answered (`projects[path]
+    /// .hasTrustDialogAccepted`), as Claude Code itself looks.
+    pub fn trusts(&self, account: &Account, dir: &Path) -> bool {
+        let Some(config) = std::fs::read_to_string(self.claude_json(account))
+            .ok()
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        else {
+            return false;
+        };
+        dir.ancestors().any(|at| {
+            config["projects"][at.to_string_lossy().as_ref()]["hasTrustDialogAccepted"]
+                .as_bool()
+                .unwrap_or(false)
+        })
+    }
+
+    /// Carries the trust in `dir` from account `from` into `into` on a
+    /// switch (F200, Bastian 02.12.2026): each account keeps its own list,
+    /// so after a switch Claude Code asked again and the agent stood still.
+    /// Only for exactly `dir`, only when `from` trusts it, and nothing
+    /// else of the entry or the file. Returns whether it wrote.
+    pub fn carry_trust(&self, from: &Account, into: &Account, dir: &Path) -> Result<bool> {
+        if from.tool != "claude"
+            || into.tool != "claude"
+            || into.url.is_some()
+            || !self.trusts(from, dir)
+            || self.trusts(into, dir)
+        {
+            return Ok(false);
+        }
+        let path = self.claude_json(into);
+        let mut config: serde_json::Value = match std::fs::read_to_string(&path) {
+            Ok(text) => serde_json::from_str(&text)
+                .with_context(|| format!("{} is not readable", path.display()))?,
+            Err(_) => serde_json::json!({}),
+        };
+        let Some(top) = config.as_object_mut() else {
+            bail!("{} is no JSON object", path.display());
+        };
+        let projects = top
+            .entry("projects")
+            .or_insert_with(|| serde_json::json!({}));
+        let Some(projects) = projects.as_object_mut() else {
+            bail!("projects in {} is no object", path.display());
+        };
+        let entry = projects
+            .entry(dir.to_string_lossy().into_owned())
+            .or_insert_with(|| serde_json::json!({}));
+        let Some(entry) = entry.as_object_mut() else {
+            bail!("the entry of {} is no object", dir.display());
+        };
+        entry.insert(
+            "hasTrustDialogAccepted".into(),
+            serde_json::Value::Bool(true),
+        );
+        // Next to it and renamed over it: Claude Code reads it any time.
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let tmp = path.with_extension("json.imkr-tmp");
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&tmp)?;
+        file.write_all(serde_json::to_string_pretty(&config)?.as_bytes())?;
+        std::fs::rename(&tmp, &path)?;
+        Ok(true)
+    }
+
     /// The file holding the Claude login of `account`, `standard`'s too.
     pub fn claude_credentials(&self, account: &Account) -> PathBuf {
         self.dir_of(account)
@@ -1744,6 +1824,61 @@ mod tests {
         // Removing it takes the link along.
         store.remove("claude", "info").unwrap();
         assert!(old_dir.symlink_metadata().is_err());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// F200: a switch carries the trust in exactly the pane's folder from
+    /// the account it comes from, when that one trusts it (also through a
+    /// folder above), and touches nothing else.
+    #[test]
+    fn a_switch_carries_the_trust_in_exactly_this_folder() {
+        let base = std::env::temp_dir().join(format!("imkr-trust-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let store = Store {
+            root: base.join("state/accounts"),
+            home: base.join("home"),
+        };
+        std::fs::create_dir_all(store.usual_dir("claude")).unwrap();
+        let add = |name: &str| {
+            store
+                .add(Account {
+                    name: name.into(),
+                    tool: "claude".into(),
+                    ..Account::default()
+                })
+                .unwrap()
+        };
+        let (from, into) = (add("stelljes"), add("department"));
+        let dir = |name: &str| store.root.join(format!("claude/{name}/.claude.json"));
+        std::fs::write(
+            dir("stelljes"),
+            r#"{"projects":{"/dev":{"hasTrustDialogAccepted":true},"/other":{"hasTrustDialogAccepted":true}}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir("department"),
+            r#"{"mcpServers":{"brain":{}},"projects":{"/dev/app":{"allowedTools":["x"]}}}"#,
+        )
+        .unwrap();
+        let app = Path::new("/dev/app");
+        assert!(store.trusts(&from, app));
+        assert!(!store.trusts(&into, app));
+        assert!(store.carry_trust(&from, &into, app).unwrap());
+        assert!(store.trusts(&into, app));
+        let config: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(dir("department")).unwrap()).unwrap();
+        // Its own entry kept, nothing else of the source taken along.
+        assert_eq!(config["projects"]["/dev/app"]["allowedTools"][0], "x");
+        assert!(config["projects"]["/dev"].is_null());
+        assert!(config["projects"]["/other"].is_null());
+        assert!(config["mcpServers"]["brain"].is_object());
+        // Again: nothing to do. Not trusted at the source: nothing written.
+        assert!(!store.carry_trust(&from, &into, app).unwrap());
+        assert!(
+            !store
+                .carry_trust(&into, &from, Path::new("/elsewhere"))
+                .unwrap()
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 

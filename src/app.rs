@@ -7394,6 +7394,21 @@ impl App {
         crate::handoff::check_cwd(target_cwd).map_err(|e| {
             format!("selected working directory unavailable; source kept running: {e}")
         })?;
+        // Each account answers Claude Code's trust question for itself:
+        // without this the restarted agent waits at it (F200, Bastian
+        // 02.12.2026). Exactly this folder, only if the account it comes
+        // from trusts it; a failure costs the question, not the switch.
+        if source_tool == "claude"
+            && let Some(from) = store.find(
+                source_tool,
+                pane.accounts
+                    .get(source_tool)
+                    .map(String::as_str)
+                    .unwrap_or(crate::account::STANDARD),
+            )
+        {
+            let _ = store.carry_trust(&from, account, target_cwd);
+        }
         let mut source = None;
         if !same_tool || brief.is_some() || source_tool == "codex" {
             let source_account = pane

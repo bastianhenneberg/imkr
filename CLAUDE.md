@@ -397,6 +397,10 @@ Projekt-Slug: `imkr`
   eines Platzes trifft alle dort. `App::watch_place_logins` (in `name_accounts`, `login_changes`)
   meldet den Personenwechsel mit Panes, `explain_account_dialogs` (`account_dialog`) erklärt
   beide Dialoge, antwortet nie. Transkripte tragen `{"type":"session-owner",…}`; nie fälschen.
+  Ordner-Vertrauen (F200, Bastian 02.12.): `switch_account` → `Store::carry_trust` setzt im
+  Zielplatz `projects[<cwd>].hasTrustDialogAccepted` für **genau** den Ordner des Panes, nur
+  wenn der Quellplatz ihm (oder einem Ordner darüber, `trusts`) vertraut; sonst nichts kopiert,
+  Fehler kosten nur die Frage. Ausnahme von „imkr schreibt nie selbst Vertrauen“.
 - Worktrees (#8567): `worktree::Setup` (`copy`/`symlink`/`post_create`/`pre_remove`) aus Config
   `[worktree]` + `.imkr.toml` (`setup_for`, Listen ersetzen, `"<global>"` fügt ein), `prepare`
   (Globs `expand`/`fits`) nur bei frischem Worktree in `worktree_window`, `post_create` per

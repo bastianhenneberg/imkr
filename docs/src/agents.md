@@ -403,8 +403,10 @@ account of all of them, to whoever the browser was signed in as, and Claude Code
 each with *This session belongs to another account*. imkr cannot prevent that, but it notices:
 when the login of an account changes to another person, it says so with the panes it hit. To move
 one agent to another account, use `Ctrl+B s c` or `imkr account switch`: that restarts only this
-agent in the other account. Each account keeps its own list of trusted folders, so after a switch
-Claude Code may ask once whether to trust the folder; imkr says why.
+agent in the other account. Each account keeps its own list of trusted folders: a switch carries
+the trust in exactly the agent's folder over from the account it comes from, when that one trusts
+it, so the restarted agent does not stop at Claude Code's trust question. Where it still asks
+(a folder the old account did not trust either), imkr says why.
 
 A limit reset more than a week ahead is no reset (an old line read after its day), and is not
 noted.
