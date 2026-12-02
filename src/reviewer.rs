@@ -2968,16 +2968,12 @@ mod tests {
 mod allow_list {
     use super::*;
 
-    fn accepted(line: &str) -> bool {
-        check_form(line).is_some_and(|(l, _)| commands_in(&l).iter().all(|c| allowed(c)))
-    }
-
     macro_rules! probe {
         ($name:ident, $line:expr) => {
             #[test]
             fn $name() {
                 assert!(
-                    !accepted($line),
+                    check_form($line).is_none(),
                     "accepted as a check: {:?} -> {:?}",
                     $line,
                     check_form($line)

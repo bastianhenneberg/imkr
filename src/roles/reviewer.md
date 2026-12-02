@@ -39,6 +39,9 @@ Fehlt ein Skill, den das Projekt nennt: sag es dem Keeper in deiner Meldung, rat
 
 Jeder Befehl mit seiner Herkunft. Führ sie im Prüfbaum aus, nicht im geteilten Baum. Was als
 „geändert“ markiert ist, hat imkr auf die prüfende Form umgeschrieben (es soll nichts verändern).
+imkr übernimmt aus den Projektdateien nur bekannte Prüfwerkzeuge (Erlaubt-Liste); fehlt dir ein
+Prüfbefehl, den das Projekt nennt, sag es dem Keeper in deiner Meldung. Für Sonderfälle eines
+Projekts ist `[review] commands` in `.imkr.toml` der Weg — dann gilt nur diese Liste.
 
 {{commands}}
 

@@ -1078,7 +1078,8 @@ Projekt-Slug: `imkr`
   Skripte: Name per `checking_script` (Teile an `:`/`-`/`_` aus Prüfwörtern + Qualifiern,
   Formatierer nur mit check/test/lint/verify/validate; deploy/release/ci/fix/watch nie), Körper samt npm-`pre`/
   `post`-Hooks per `script_writes` rekursiv durch `allowed` (zu tief = raus). Unbekannt = raus,
-  auch Lesendes (`find`, `xargs`, `cd x && …`, `tsc` ohne `--noEmit`, `make ci`). `checking_form`
+  auch Lesendes (`find`, `xargs`, `cd x && …`, `tsc` ohne `--noEmit`, `make ci`) — Sonderfälle eines
+  Projekts gehören in `[review] commands` (`.imkr.toml`, so steht es auch in `roles/reviewer.md`). `checking_form`
   schreibt nur noch um (prettier `--check`, `cargo fmt --check`, pint `--test`, Fixer `--dry-run`
   per `fixer_mode`), entscheiden tut `allowed`. Ketten (`commands_in`): jedes Teil muss
   unverändert durch, Flags nur an Einzelbefehle; eine Zeile darf nicht mit einem Filter (`grep`,

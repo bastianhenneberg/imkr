@@ -721,7 +721,9 @@ review tree, or with `--print` the commit itself), never from the shared checkou
   pass the same list: a `lint` that runs `eslint --fix` is no check. `make` targets are not
   followed. A line of several commands (`&&`, `||`, `;`, `|`, `&`, line ends) counts only when
   each passes as written; it may pipe into `grep`, `head`, `tail`, `wc`, `sort`, `cat`.
-  What a line forbids is left out as well.
+  What a line forbids is left out as well. A project whose checks the list does not know (its
+  own script, a `cd` into a subfolder, `tsc` without `--noEmit`) names them in `[review]
+  commands` of `.imkr.toml`: those are taken as written, and they are all there is.
   Because no such list is complete, the bee runs `git status --short` after every command: a
   command that changed the tree fails its gate. Warnings count as findings too;
 - the steps of the level, `voll` (suite, gates, coverage per endpoint, code review, browser) or
