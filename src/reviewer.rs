@@ -336,183 +336,405 @@ fn family(line: &str) -> &'static str {
     }
 }
 
-/// Whether `line` starts with a program that checks code; prose and paths
-/// in backticks do not.
-fn is_command(line: &str) -> bool {
-    let first = line.split_whitespace().next().unwrap_or_default();
-    matches!(
-        first,
-        "cargo"
-            | "npm"
-            | "pnpm"
-            | "yarn"
-            | "bun"
-            | "npx"
-            | "vp"
-            | "tsc"
-            | "deno"
-            | "composer"
-            | "php"
-            | "pest"
-            | "phpunit"
-            | "make"
-            | "just"
-            | "pytest"
-            | "ruff"
-            | "mypy"
-            | "go"
-            | "prettier"
-    ) || first.starts_with("vendor/bin/")
-        || first.starts_with("./vendor/bin/")
+/// One command cut into its words, quotes taken off; `None` when it holds
+/// shell syntax a check does not need: a group (`( )`, `{ }`), `!`, an
+/// expansion (`$`, backticks), input from a file, output into one, a line
+/// continuation. Output into `/dev/null` and between the standard streams
+/// (`2>&1`) is left out of the words. A `#` starts a comment.
+fn words_of(command: &str) -> Option<Vec<String>> {
+    // Each word, with whether it holds `>` or `&` outside quotes.
+    let mut words: Vec<(String, bool)> = Vec::new();
+    let mut word = String::new();
+    let (mut started, mut special) = (false, false);
+    let mut quote: Option<char> = None;
+    let mut chars = command.chars();
+    while let Some(c) = chars.next() {
+        if let Some(q) = quote {
+            match c {
+                _ if c == q => quote = None,
+                '$' | '`' if q == '"' => return None,
+                '\\' if q == '"' => word.push(chars.next()?),
+                _ => word.push(c),
+            }
+            continue;
+        }
+        match c {
+            _ if c.is_whitespace() => {
+                if started {
+                    words.push((std::mem::take(&mut word), special));
+                }
+                (started, special) = (false, false);
+                continue;
+            }
+            '#' if !started => break,
+            '\'' | '"' => quote = Some(c),
+            '\\' => word.push(chars.next()?),
+            '>' | '&' => {
+                special = true;
+                word.push(c);
+            }
+            '(' | ')' | '{' | '}' | '<' | '!' | '$' | '`' | ';' | '|' => return None,
+            _ => word.push(c),
+        }
+        started = true;
+    }
+    if quote.is_some() {
+        return None;
+    }
+    if started {
+        words.push((word, special));
+    }
+    let mut out = Vec::new();
+    let mut words = words.into_iter();
+    while let Some((word, special)) = words.next() {
+        if !special {
+            out.push(word);
+            continue;
+        }
+        match word.as_str() {
+            "2>&1" | ">&2" | "1>&2" | ">/dev/null" | "1>/dev/null" | "2>/dev/null"
+            | "&>/dev/null" => {}
+            ">" | "1>" | "2>" | "&>" => match words.next() {
+                Some((target, false)) if target == "/dev/null" => {}
+                _ => return None,
+            },
+            _ => return None,
+        }
+    }
+    Some(out)
 }
 
-/// Words that make a command one that changes or serves something: not
-/// run in a review.
-fn changes_things(word: &str) -> bool {
-    let word = word.trim_start_matches('-');
-    matches!(
-        word,
-        "dev"
-            | "serve"
-            | "watch"
-            | "start"
-            | "install"
-            | "ci"
-            | "add"
-            | "remove"
-            | "require"
-            | "update"
-            | "upgrade"
-            | "seed"
-            | "tinker"
-            | "fix"
-            | "run-script"
-            | "ssr"
-            | "preview"
-    ) || word.starts_with("migrate")
-        || word.starts_with("db:")
-        || word.ends_with(":fix")
-        || word.starts_with("dev:")
+/// `NAME=value` before a program, for a variable that does not change
+/// what runs (`PATH`, `LD_PRELOAD`, `NODE_OPTIONS` do).
+fn sets_variable(word: &str) -> bool {
+    let Some((name, _)) = word.split_once('=') else {
+        return false;
+    };
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && !matches!(
+            name,
+            "PATH" | "BASH_ENV" | "ENV" | "SHELLOPTS" | "PS4" | "IFS" | "NODE_OPTIONS" | "PHPRC"
+        )
+        && !name.starts_with("LD_")
+        && !name.starts_with("DYLD_")
+}
+
+/// The program a command runs and its arguments, past what only starts it
+/// (`NAME=value`, `env`, `cross-env`, `npx`, `pnpm exec`,
+/// `php vendor/bin/x`); `None` for a program at another path than
+/// `vendor/bin/` or `node_modules/.bin/`, or a starter's option imkr does
+/// not know.
+fn tool_of(words: &[String]) -> Option<(&str, &[String])> {
+    let mut rest = words;
+    loop {
+        let first = rest.first()?.as_str();
+        let second = rest.get(1).map(String::as_str);
+        if sets_variable(first) || matches!(first, "env" | "cross-env") {
+            rest = &rest[1..];
+        } else if matches!(first, "npx" | "bunx") {
+            rest = &rest[1..];
+            while let Some(flag) = rest.first().filter(|w| w.starts_with('-')) {
+                if !matches!(
+                    flag.as_str(),
+                    "--yes" | "-y" | "--no-install" | "--quiet" | "-q"
+                ) {
+                    return None;
+                }
+                rest = &rest[1..];
+            }
+        } else if matches!(first, "pnpm" | "yarn") && second == Some("exec") {
+            rest = &rest[2..];
+        } else if first == "php" && second.is_some_and(|w| w.contains('/')) {
+            // `php vendor/bin/pint` runs pint.
+            rest = &rest[1..];
+        } else {
+            break;
+        }
+    }
+    let program = rest.first()?.as_str();
+    let tool = if program.contains('/') {
+        let name = [
+            "./vendor/bin/",
+            "vendor/bin/",
+            "./node_modules/.bin/",
+            "node_modules/.bin/",
+        ]
+        .iter()
+        .find_map(|p| program.strip_prefix(p))?;
+        if name.contains('/') {
+            return None;
+        }
+        name
+    } else {
+        program
+    };
+    Some((tool, &rest[1..]))
 }
 
 /// Flags that make a checking tool change files, or never end.
 fn writes(word: &str) -> bool {
     matches!(
         word,
-        "--fix"
-            | "--write"
-            | "-w"
-            | "-u"
-            | "--watch"
-            | "--apply"
-            | "--apply-unsafe"
-            | "--unsafe"
-            | "--allow-dirty"
-            | "--allow-staged"
-    ) || word.starts_with("--fix=")
-        || word.starts_with("--update")
-}
-
-/// The program of a command, without what runs it (`npx`, `vendor/bin/`).
-fn program<'a>(words: &[&'a str]) -> (&'a str, Vec<&'a str>) {
-    let mut rest = words.to_vec();
-    while let Some(first) = rest.first() {
-        // `php vendor/bin/pint` runs pint.
-        let runs_file = *first == "php" && rest.get(1).is_some_and(|w| w.contains('/'));
-        if matches!(*first, "npx" | "bunx" | "exec" | "env") || first.contains('=') || runs_file {
-            rest.remove(0);
-        } else if rest.len() > 1 && matches!(*first, "pnpm" | "yarn" | "bun") && rest[1] == "exec" {
-            rest.drain(..2);
-        } else {
-            break;
-        }
-    }
-    let tool = rest
-        .first()
-        .map_or("", |f| f.rsplit('/').next().unwrap_or(f));
-    (tool, rest)
-}
-
-/// Whether one command of a script changes files: a fixing flag, or a
-/// formatter without its checking mode, or what installs, migrates, serves.
-fn segment_writes(segment: &str) -> bool {
-    let words: Vec<&str> = segment.split_whitespace().collect();
-    let (tool, rest) = program(&words);
-    let has = |flags: &[&str]| rest.iter().any(|w| flags.contains(w));
-    let second = rest.get(1).copied().unwrap_or_default();
-    // For prettier `-u` is --ignore-unknown.
-    if rest
+        "--write" | "-w" | "-u" | "--unsafe" | "--allow-dirty" | "--allow-staged" | "--accept"
+    ) || (["--fix", "--watch", "--update", "--apply"]
         .iter()
-        .any(|w| writes(w) && !(tool == "prettier" && *w == "-u"))
+        .any(|p| word.starts_with(p))
+        && word != "--fix-dry-run")
+}
+
+/// What a check's output may go through after `|`: they only read. A line
+/// does not start with one.
+const FILTERS: [&str; 6] = ["grep", "head", "tail", "wc", "sort", "cat"];
+
+/// Whether `command` (one, without `&&`, `|`, …) only checks: a known
+/// checking tool, in a mode that reads, without a flag that fixes, updates
+/// or watches. Everything else is out, whatever it is: one check too few
+/// costs less than a `deploy`, `publish` or `rm` run by a review.
+pub fn allowed(command: &str) -> bool {
+    let Some(words) = words_of(command) else {
+        return false;
+    };
+    let Some((tool, args)) = tool_of(&words) else {
+        return false;
+    };
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    if FILTERS.contains(&tool) {
+        return tool != "sort" || !args.iter().any(|a| *a == "-o" || a.starts_with("--output"));
+    }
+    // For prettier `-u` is --ignore-unknown.
+    if args
+        .iter()
+        .any(|a| writes(a) && !(tool == "prettier" && *a == "-u"))
     {
-        return true;
+        return false;
     }
-    if redirects(&words) || substitutes(segment) {
-        return true;
-    }
+    checks_as(tool, &args)
+}
+
+/// [`allowed`] for `tool` run with `args`: the list of what is known to
+/// check, by tool and subcommand.
+fn checks_as(tool: &str, args: &[&str]) -> bool {
+    let has = |flags: &[&str]| args.iter().any(|a| flags.contains(a));
+    let starts = |prefixes: &[&str]| {
+        args.iter()
+            .any(|a| prefixes.iter().any(|p| a.starts_with(p)))
+    };
+    let first = args.first().copied();
+    let second = args.get(1).copied();
+    // The first word that is no flag.
+    let positional = args.iter().copied().find(|a| !a.starts_with('-'));
     match tool {
-        // A shell or `eval` runs a text imkr does not judge.
-        "sh" | "bash" | "zsh" | "dash" | "ksh" | "fish" | "eval" | "source" | "." => true,
-        "find" => has(&[
-            "-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprintf", "-fls",
-        ]),
-        // `xargs CMD`: what CMD does.
-        "xargs" => {
-            let mut words = rest[1..].iter().copied().peekable();
-            while let Some(flag) = words.next_if(|w| w.starts_with('-')) {
-                // Options that take the next word as their value.
-                if matches!(
-                    flag,
-                    "-I" | "-i" | "-n" | "-P" | "-L" | "-l" | "-d" | "-E" | "-s" | "-a"
-                ) {
-                    words.next();
-                }
+        "cargo" => {
+            // `cargo +nightly test`.
+            let args = match first {
+                Some(t) if t.starts_with('+') => &args[1..],
+                _ => args,
+            };
+            match args.first().copied() {
+                Some("test" | "clippy" | "check" | "build" | "machete") => true,
+                Some("doc") => !has(&["--open"]),
+                Some("fmt") => has(&["--check"]),
+                Some("nextest") => matches!(args.get(1).copied(), Some("run" | "list")),
+                Some("deny") => args.get(1) == Some(&"check"),
+                Some("audit") => args.get(1).is_none_or(|a| a.starts_with('-')),
+                _ => false,
             }
-            let command: Vec<&str> = words.collect();
-            command.is_empty() || segment_writes(&command.join(" "))
         }
-        "prettier" => !has(&["--check", "-c", "--list-different", "-l"]),
-        "pint" => !has(&["--test"]),
-        "php-cs-fixer" | "rector" => match fixer_mode(&rest) {
-            Fixer::Fixes => !has(&["--dry-run"]),
-            Fixer::Writes => true,
-            Fixer::Reads => false,
+        "go" => {
+            matches!(first, Some("test" | "vet" | "build"))
+                && !has(&["-o"])
+                && !starts(&["-o=", "-update", "--update"])
+        }
+        // `-w` is out already.
+        "gofmt" => true,
+        "rustfmt" | "black" => has(&["--check"]),
+        "npm" | "pnpm" | "yarn" | "bun" => match first {
+            Some("test" | "t" | "tst") => true,
+            Some("run" | "run-script") => second.is_some_and(checking_script),
+            Some("audit") => !has(&["fix"]),
+            // `pnpm lint` runs the script; npm has no such short form.
+            Some(name) if tool != "npm" => checking_script(name),
+            _ => false,
         },
-        "rm" | "rmdir" | "mv" | "cp" | "tee" | "truncate" | "dd" | "touch" | "mkdir" | "ln"
-        | "chmod" | "chown" | "install" | "patch" => true,
-        "sed" | "perl" => rest.iter().any(|w| w.starts_with("-i")),
-        "git" => matches!(
-            second,
-            "clean"
-                | "reset"
-                | "checkout"
-                | "restore"
-                | "stash"
-                | "commit"
-                | "push"
-                | "rm"
-                | "mv"
-                | "apply"
-                | "add"
-                | "switch"
-                | "merge"
-                | "rebase"
-                | "pull"
-                | "am"
-                | "cherry-pick"
-                | "revert"
-                | "tag"
-                | "branch"
-                | "worktree"
-                | "config"
-        ),
-        "rustfmt" | "black" => !has(&["--check"]),
-        "gofmt" => false,
-        "cargo" => second == "fmt" && !has(&["--check"]),
-        "ruff" | "deno" => matches!(second, "format" | "fmt") && !has(&["--check"]),
-        "go" => matches!(second, "fmt" | "generate" | "get" | "mod"),
-        _ => rest.iter().any(|w| changes_things(w)),
+        "composer" => match first {
+            Some("audit" | "validate" | "check-platform-reqs") => true,
+            Some(name) => checking_script(name),
+            None => false,
+        },
+        "php" => match first {
+            Some("artisan") => second == Some("test"),
+            Some("-l") => true,
+            _ => false,
+        },
+        "pest" | "phpunit" | "paratest" => !starts(&["--generate", "--migrate", "--init"]),
+        "phpstan" | "larastan" => {
+            matches!(positional, Some("analyse" | "analyze"))
+                && !has(&["-b"])
+                && !starts(&["--generate-baseline"])
+        }
+        "pint" => has(&["--test"]),
+        "php-cs-fixer" | "rector" => {
+            let mut rest = vec![tool];
+            rest.extend(args);
+            match fixer_mode(&rest) {
+                Fixer::Fixes => has(&["--dry-run"]),
+                Fixer::Writes => false,
+                Fixer::Reads => matches!(
+                    first,
+                    Some(
+                        "check"
+                            | "list-files"
+                            | "describe"
+                            | "list"
+                            | "help"
+                            | "list-rules"
+                            | "list-sets"
+                    )
+                ),
+            }
+        }
+        "phpcs" | "pytest" | "mypy" | "svelte-check" => true,
+        "psalm" => !starts(&["--alter", "--set-baseline", "--init"]),
+        "eslint" | "stylelint" | "oxlint" => !has(&["-o", "--init"]) && !starts(&["--output-file"]),
+        "prettier" => has(&["--check", "-c", "--list-different", "-l"]),
+        "biome" => matches!(first, Some("check" | "lint" | "ci" | "format")),
+        // Without `--noEmit` tsc writes JavaScript, with `-b` build info.
+        "tsc" | "vue-tsc" => has(&["--noEmit"]) && !has(&["-b", "--build"]),
+        "vitest" => match positional {
+            None | Some("run" | "related" | "list") => true,
+            // A path to the tests to run.
+            Some(filter) => filter.contains('/') || filter.contains('.'),
+        },
+        // `--watch…`, `-u` and `--updateSnapshot` are out already.
+        "jest" => !has(&["--init"]),
+        "playwright" => first == Some("test"),
+        "cypress" => first == Some("run"),
+        "node" => first == Some("--test"),
+        "vite" => first == Some("build"),
+        "next" => matches!(first, Some("build" | "lint")),
+        "nuxt" | "nuxi" => matches!(first, Some("build" | "typecheck")),
+        "astro" => matches!(first, Some("build" | "check")),
+        "vp" => matches!(first, Some("check" | "test" | "lint" | "build")),
+        "make" | "just" => matches!(first, Some("test" | "check" | "lint" | "verify")),
+        "ruff" => match first {
+            Some("check") => true,
+            Some("format") => has(&["--check"]),
+            _ => false,
+        },
+        "python" | "python3" => {
+            first == Some("-m") && matches!(second, Some("pytest" | "mypy" | "unittest"))
+        }
+        "deno" => match first {
+            Some("test" | "lint" | "check") => true,
+            Some("fmt") => has(&["--check"]),
+            _ => false,
+        },
+        "git" => {
+            matches!(first, Some("diff" | "status" | "log" | "show" | "ls-files"))
+                && !starts(&["--output"])
+        }
+        _ => false,
     }
+}
+
+/// Whether a script (`npm run NAME`, `composer NAME`) is named like a
+/// check: `test`, `lint:js`, `types:check`, `format:check`. Every part (cut
+/// at `:`, `-`, `_`) is a checking word or a qualifier, one at least a
+/// checking word, and a formatter comes only with `check`, `test`, `lint`,
+/// `verify` or `validate`. `deploy`, `release`, `publish`, `fix`, `dev`, `ci`, `watch` are
+/// none of them: such a script is not run.
+fn checking_script(name: &str) -> bool {
+    const CHECKS: &[&str] = &[
+        "test",
+        "tests",
+        "lint",
+        "check",
+        "checks",
+        "types",
+        "typecheck",
+        "typescript",
+        "tsc",
+        "analyse",
+        "analyze",
+        "stan",
+        "phpstan",
+        "psalm",
+        "verify",
+        "validate",
+        "build",
+        "audit",
+        "coverage",
+        "spell",
+        "spellcheck",
+        "unit",
+        "e2e",
+    ];
+    const QUALIFIERS: &[&str] = &[
+        "type",
+        "js",
+        "ts",
+        "jsx",
+        "tsx",
+        "php",
+        "css",
+        "scss",
+        "vue",
+        "svelte",
+        "all",
+        "src",
+        "app",
+        "node",
+        "server",
+        "client",
+        "browser",
+        "web",
+        "frontend",
+        "backend",
+        "api",
+        "ui",
+        "cli",
+        "rust",
+        "py",
+        "feature",
+        "features",
+        "integration",
+        "eslint",
+        "stylelint",
+        "oxlint",
+        "vitest",
+        "jest",
+        "pest",
+        "phpunit",
+        "playwright",
+        "quick",
+        "full",
+        "once",
+        "run",
+        "strict",
+        "static",
+        "format",
+        "fmt",
+        "prettier",
+        "pint",
+        "style",
+    ];
+    const FORMATS: &[&str] = &["format", "fmt", "prettier", "pint", "style"];
+    let parts: Vec<&str> = name.split([':', '-', '_']).collect();
+    let checking = |p: &&str| {
+        matches!(
+            *p,
+            "check" | "checks" | "test" | "tests" | "lint" | "verify" | "validate"
+        )
+    };
+    parts
+        .iter()
+        .all(|p| CHECKS.contains(p) || QUALIFIERS.contains(p))
+        && parts.iter().any(|p| CHECKS.contains(p))
+        && (!parts.iter().any(|p| FORMATS.contains(p)) || parts.iter().any(checking))
 }
 
 /// What a fixer (`php-cs-fixer`, `rector`) is asked to do.
@@ -536,29 +758,10 @@ fn fixer_mode(rest: &[&str]) -> Fixer {
     }
 }
 
-/// Whether `words` send output into a file (`> out`, `>>log`, `2>err`);
-/// `/dev/null` and `>&1` do not count.
-fn redirects(words: &[&str]) -> bool {
-    let into_file =
-        |target: &str| !target.is_empty() && !target.starts_with('&') && target != "/dev/null";
-    words.iter().enumerate().any(|(i, w)| {
-        let rest = w.trim_start_matches(|c: char| c.is_ascii_digit() || c == '&');
-        let Some(after) = rest.strip_prefix('>') else {
-            return false;
-        };
-        let after = after.strip_prefix('>').unwrap_or(after);
-        if after.is_empty() {
-            words.get(i + 1).is_some_and(|t| into_file(t))
-        } else {
-            into_file(after)
-        }
-    })
-}
-
 /// `line` cut into its commands at `&&`, `||`, `;`, `|`, `&` and line
 /// ends, outside quotes. `2>&1`, `>&2`, `&>out` and `|&` are no extra
 /// commands. Command substitution (`$(…)`, backticks) is not cut out:
-/// [`substitutes`] says it is there, and such a line is no check.
+/// [`words_of`] refuses it, and such a line is no check.
 pub fn commands_in(line: &str) -> Vec<String> {
     let chars: Vec<char> = line.chars().collect();
     let mut out: Vec<String> = Vec::new();
@@ -620,39 +823,45 @@ pub fn commands_in(line: &str) -> Vec<String> {
     out
 }
 
-/// Whether `line` runs a command inside another (`$(…)`, backticks,
-/// `<(…)`, `>(…)`): what that one does, imkr does not judge.
-pub fn substitutes(line: &str) -> bool {
-    line.contains("$(") || line.contains('`') || line.contains("<(") || line.contains(">(")
-}
-
-/// The body of the script `line` runs (`npm run X`, `npm test`,
-/// `composer X`), one command each, if the project has it.
-fn script_body(files: &Files, line: &str) -> Option<Vec<String>> {
-    let words: Vec<&str> = line.split_whitespace().collect();
-    let (first, second) = (words.first()?, words.get(1).copied().unwrap_or_default());
-    let (file, name) = match *first {
+/// The commands of the script `command` runs (`npm run X`, `npm test`,
+/// `pnpm X`, `composer X`), one each, with npm's `preX` and `postX` around
+/// it; `None` if the project has none of them.
+fn script_body(files: &Files, command: &str) -> Option<Vec<String>> {
+    let words = words_of(command)?;
+    let (manager, args) = tool_of(&words)?;
+    let first = args.first()?.as_str();
+    let (file, name, hooks) = match manager {
         "npm" | "pnpm" | "yarn" | "bun" => (
             "package.json",
-            if second == "run" {
-                words.get(2).copied()?
-            } else {
-                second
+            match first {
+                "test" | "t" | "tst" => "test",
+                "run" | "run-script" => args.get(1)?.as_str(),
+                other => other,
             },
+            true,
         ),
-        "composer" => ("composer.json", second),
+        "composer" => ("composer.json", first, false),
         _ => return None,
     };
-    let body = &files.json(file)?["scripts"][name];
-    let lines: Vec<String> = match body {
-        serde_json::Value::String(one) => vec![one.clone()],
-        serde_json::Value::Array(many) => many
-            .iter()
-            .filter_map(|v| v.as_str().map(str::to_owned))
-            .collect(),
-        _ => return None,
+    let json = files.json(file)?;
+    let names = if hooks {
+        vec![format!("pre{name}"), name.to_owned(), format!("post{name}")]
+    } else {
+        vec![name.to_owned()]
     };
-    let manager = *first;
+    let mut lines: Vec<String> = Vec::new();
+    for name in &names {
+        match &json["scripts"][name.as_str()] {
+            serde_json::Value::String(one) => lines.push(one.clone()),
+            serde_json::Value::Array(many) => {
+                lines.extend(many.iter().filter_map(|v| v.as_str().map(str::to_owned)))
+            }
+            _ => {}
+        }
+    }
+    if lines.is_empty() {
+        return None;
+    }
     Some(
         lines
             .iter()
@@ -670,64 +879,67 @@ fn script_body(files: &Files, line: &str) -> Option<Vec<String>> {
     )
 }
 
-/// Whether the script `line` runs changes files, its scripts followed a
-/// few levels down. A script imkr cannot read counts as not changing.
+/// Whether the script `line` runs (and its `pre`/`post` scripts) would run
+/// a command [`allowed`] does not take, followed into the scripts it calls;
+/// deeper than a few levels counts as such. A script the project does not
+/// have runs nothing.
 pub fn script_writes(files: &Files, line: &str) -> bool {
-    fn down(files: &Files, line: &str, depth: usize) -> bool {
-        if depth > 3 {
-            return false;
-        }
-        let Some(body) = script_body(files, line) else {
+    fn down(files: &Files, command: &str, depth: usize) -> bool {
+        let Some(body) = script_body(files, command) else {
             return false;
         };
-        body.iter()
-            .any(|segment| segment_writes(segment) || down(files, segment, depth + 1))
+        depth > 3
+            || body
+                .iter()
+                .any(|c| !allowed(c) || down(files, c, depth + 1))
     }
     // Every command of the line: `npm test && npm run fmt` runs both.
-    commands_in(line)
-        .iter()
-        .any(|command| down(files, command, 0))
+    commands_in(line).iter().any(|c| down(files, c, 0))
 }
 
 /// `line` in the form that checks without changing anything, and why it
-/// was changed; `None` for a command a review does not run. A line of
-/// several commands (`a && b`, `a | b`) is taken as written only when none
-/// of them changes anything; flags are put into single commands only.
+/// was changed; `None` for a command a review does not run. Every command
+/// of a line (`a && b`, `a | b`) must be [`allowed`] as written; flags are
+/// put into single commands only.
 pub fn check_form(line: &str) -> Option<(String, Option<&'static str>)> {
     let line = line.trim().trim_start_matches("$ ").trim();
-    if substitutes(line) {
-        return None;
-    }
     let commands = commands_in(line);
-    if commands.len() < 2 {
-        return check_one(line);
-    }
-    if !is_command(&commands[0]) {
+    let first = commands.first()?;
+    // A line that starts by reading a file checks nothing.
+    let reads = words_of(first)
+        .as_deref()
+        .and_then(tool_of)
+        .is_some_and(|(tool, _)| FILTERS.contains(&tool));
+    if reads {
         return None;
     }
-    let harmless = commands.iter().all(|command| {
-        if segment_writes(command) {
-            return false;
-        }
-        // A known tool must pass as it stands, without a changed flag.
-        !is_command(command) || check_one(command).is_some_and(|(_, changed)| changed.is_none())
-    });
-    harmless.then(|| (line.to_owned(), None))
+    if commands.len() < 2 {
+        let (out, why) = checking_form(line);
+        return allowed(&out).then_some((out, why));
+    }
+    commands
+        .iter()
+        .all(|c| allowed(c))
+        .then(|| (line.to_owned(), None))
 }
 
-/// [`check_form`] for one command.
-fn check_one(line: &str) -> Option<(String, Option<&'static str>)> {
-    if !is_command(line) {
-        return None;
-    }
+/// One command in the form that checks instead of changing: formatters
+/// get their checking flag, fixers their dry run, with why. Whether the
+/// result is a check at all, [`allowed`] says.
+fn checking_form(line: &str) -> (String, Option<&'static str>) {
+    const WHY: &str = "prüft statt umzuformatieren";
+    let as_is = (line.to_owned(), None);
+    let Some(parsed) = words_of(line) else {
+        return as_is;
+    };
+    let Some((tool, args)) = tool_of(&parsed) else {
+        return as_is;
+    };
     let words: Vec<&str> = line.split_whitespace().collect();
-    let first = words[0];
-    let second = words.get(1).copied().unwrap_or_default();
-    // `php vendor/bin/x …` is judged as `vendor/bin/x …`.
-    if first == "php" && second.contains('/') {
-        return check_one(&words[1..].join(" ")).map(|(l, why)| (format!("php {l}"), why));
-    }
-    let add = |flag: &'static str| {
+    let has = |flag: &str| args.iter().any(|a| a == flag);
+    let first = args.first().map(String::as_str);
+    // Before a `--` that hands the rest on, else at the end.
+    let add = |flag: &str| {
         let mut out: Vec<&str> = Vec::new();
         let mut put = false;
         for w in &words {
@@ -740,103 +952,43 @@ fn check_one(line: &str) -> Option<(String, Option<&'static str>)> {
         if !put {
             out.push(flag);
         }
-        Some((out.join(" "), Some("prüft statt umzuformatieren")))
+        (out.join(" "), Some(WHY))
     };
-    // Prettier checks with --check what it would write, bare or through npx.
-    if program(&words).0 == "prettier" {
-        let checks = ["--check", "-c", "--list-different", "-l"];
-        let write = |w: &str| matches!(w, "--write" | "-w");
-        // `-u` is --ignore-unknown here.
-        if words.iter().any(|w| writes(w) && !write(w) && *w != "-u") || redirects(&words) {
-            return None;
-        }
-        if words.iter().any(|w| checks.contains(w)) && !words.iter().any(|w| write(w)) {
-            return Some((line.to_owned(), None));
-        }
-        if !words.iter().any(|w| write(w)) {
-            return add("--check");
-        }
-        let out: Vec<&str> = words
-            .iter()
-            .map(|w| if write(w) { "--check" } else { w })
-            .collect();
-        return Some((out.join(" "), Some("prüft statt umzuformatieren")));
-    }
-    if words.iter().any(|w| writes(w)) || redirects(&words) {
-        return None;
-    }
-    match first {
-        "go" => matches!(second, "test" | "vet" | "build").then(|| (line.to_owned(), None)),
-        "ruff" | "deno" if matches!(second, "format" | "fmt") => {
-            if words.contains(&"--check") {
-                Some((line.to_owned(), None))
+    match tool {
+        "prettier" => {
+            let write = |w: &str| matches!(w, "--write" | "-w");
+            if words.iter().any(|w| write(w)) {
+                let out: Vec<&str> = words
+                    .iter()
+                    .map(|w| if write(w) { "--check" } else { w })
+                    .collect();
+                (out.join(" "), Some(WHY))
+            } else if ["--check", "-c", "--list-different", "-l"]
+                .iter()
+                .any(|f| has(f))
+            {
+                as_is
             } else {
                 add("--check")
             }
         }
-        "deno" => matches!(second, "test" | "lint" | "check").then(|| (line.to_owned(), None)),
-        "cargo" => {
-            if !matches!(
-                second,
-                "test"
-                    | "clippy"
-                    | "fmt"
-                    | "check"
-                    | "deny"
-                    | "build"
-                    | "doc"
-                    | "nextest"
-                    | "audit"
-                    | "machete"
-            ) {
-                return None;
-            }
-            if second == "fmt" && !words.contains(&"--check") {
-                return add("--check");
-            }
-            Some((line.to_owned(), None))
-        }
-        "php" => {
-            (second == "artisan" && words.get(2) == Some(&"test")).then(|| (line.to_owned(), None))
-        }
-        "composer" => matches!(
-            second,
-            "test" | "lint" | "check" | "analyse" | "audit" | "validate" | "phpstan"
-        )
-        .then(|| (line.to_owned(), None)),
-        "make" | "just" => matches!(second, "test" | "check" | "lint" | "verify" | "ci")
-            .then(|| (line.to_owned(), None)),
-        _ if first.ends_with("vendor/bin/pint") => {
-            if words.contains(&"--test") {
-                return Some((line.to_owned(), None));
-            }
+        "cargo" if first == Some("fmt") && !has("--check") => add("--check"),
+        "ruff" if first == Some("format") && !has("--check") => add("--check"),
+        "deno" if first == Some("fmt") && !has("--check") => add("--check"),
+        "pint" if !has("--test") => {
             let mut out: Vec<&str> = words.iter().copied().filter(|w| *w != "--dirty").collect();
             out.push("--test");
-            Some((out.join(" "), Some("prüft statt umzuformatieren")))
+            (out.join(" "), Some(WHY))
         }
-        _ => {
-            // Fixers have a mode that only says what they would change.
-            let (tool, rest) = program(&words);
-            if matches!(tool, "php-cs-fixer" | "rector") {
-                return match fixer_mode(&rest) {
-                    Fixer::Fixes if !words.contains(&"--dry-run") => add("--dry-run"),
-                    Fixer::Writes => None,
-                    _ => Some((line.to_owned(), None)),
-                };
+        "php-cs-fixer" | "rector" if !has("--dry-run") => {
+            let mut rest = vec![tool];
+            rest.extend(args.iter().map(String::as_str));
+            match fixer_mode(&rest) {
+                Fixer::Fixes => add("--dry-run"),
+                _ => as_is,
             }
-            // The same judgment as for a script's commands.
-            if segment_writes(line) {
-                return None;
-            }
-            // `npm run X`: the script name decides.
-            if matches!(first, "npm" | "pnpm" | "yarn" | "bun") && second == "run" {
-                let script = words.get(2).copied().unwrap_or_default();
-                if script.is_empty() || script.split(':').any(changes_things) {
-                    return None;
-                }
-            }
-            Some((line.to_owned(), None))
         }
+        _ => as_is,
     }
 }
 
@@ -2106,8 +2258,8 @@ mod tests {
         assert_eq!(check_form("vendor/bin/php-cs-fixer self-update"), None);
         assert_eq!(check_form("vendor/bin/rector init"), None);
         // The same in a script.
-        assert!(!segment_writes("vendor/bin/php-cs-fixer check"));
-        assert!(segment_writes("vendor/bin/php-cs-fixer fix src"));
+        assert!(allowed("vendor/bin/php-cs-fixer check"));
+        assert!(!allowed("vendor/bin/php-cs-fixer fix src"));
     }
 
     #[test]
@@ -2121,7 +2273,7 @@ mod tests {
             form("npx prettier -u -w ."),
             Some(("npx prettier -u --check .".into(), true))
         );
-        assert!(!segment_writes("prettier --check -u ."));
+        assert!(allowed("prettier --check -u ."));
         // Elsewhere `-u` still updates.
         assert_eq!(check_form("npx vitest -u"), None);
     }
@@ -2198,7 +2350,7 @@ mod tests {
     }
 
     #[test]
-    fn deleting_and_shelling_out_counts_as_writing() {
+    fn deleting_and_shelling_out_is_no_check() {
         for line in [
             "find . -delete",
             "find . -name x -exec rm {} ;",
@@ -2210,10 +2362,12 @@ mod tests {
             "sh script.sh",
             "eval cargo test",
         ] {
-            assert!(segment_writes(line), "{line}");
+            assert!(!allowed(line), "{line}");
         }
+        // Only known checking tools pass, so even what only reads is out
+        // when it is no check.
         for line in ["find . -name '*.rs'", "xargs -n 1 echo", "xargs grep x"] {
-            assert!(!segment_writes(line), "{line}");
+            assert!(!allowed(line), "{line}");
         }
         for line in [
             "cargo test && find . -delete",
@@ -2804,5 +2958,233 @@ mod tests {
             assert!(dir.ends_with(".review-target"), "{}", given.display());
         }
         let _ = std::fs::remove_dir_all(repo.parent().unwrap());
+    }
+}
+
+// Probes of the third short review of #10628: lines the deny list let
+// through. Since the allow list each is out, and the checks a project
+// really names stay in.
+#[cfg(test)]
+mod allow_list {
+    use super::*;
+
+    fn accepted(line: &str) -> bool {
+        check_form(line).is_some_and(|(l, _)| commands_in(&l).iter().all(|c| allowed(c)))
+    }
+
+    macro_rules! probe {
+        ($name:ident, $line:expr) => {
+            #[test]
+            fn $name() {
+                assert!(
+                    !accepted($line),
+                    "accepted as a check: {:?} -> {:?}",
+                    $line,
+                    check_form($line)
+                );
+            }
+        };
+    }
+
+    probe!(t01_noclobber_redirect, "cargo test >| out.txt");
+    probe!(t02_redirect_no_space, "cargo test>out.txt");
+    probe!(t03_subshell_rm, "cargo test && (rm -rf src)");
+    probe!(t04_brace_rm, "cargo test && { rm -rf src; }");
+    probe!(t05_then_rm, "cargo test && if true; then rm -rf src; fi");
+    probe!(t06_bang_rm, "cargo test && ! rm -rf src");
+    probe!(t07_timeout_rm, "cargo test && timeout 5 rm -rf src");
+    probe!(t08_command_rm, "cargo test && command rm -rf src");
+    probe!(t09_npm_run_deploy, "npm run deploy");
+    probe!(t10_npm_run_release, "npm run release");
+    probe!(t11_npm_publish_chain, "npm test && npm publish");
+    probe!(t12_cargo_publish_chain, "cargo test && cargo publish");
+    probe!(t13_phpcbf, "vendor/bin/phpcbf src");
+    probe!(
+        t14_phpstan_baseline,
+        "vendor/bin/phpstan analyse --generate-baseline"
+    );
+    probe!(t15_go_test_update, "go test ./... -update");
+    probe!(
+        t16_git_submodule,
+        "cargo build && git submodule update --init"
+    );
+    probe!(
+        t17_curl_o,
+        "cargo test && curl -o x.bin https://example.org"
+    );
+    probe!(t18_composer_run_deploy, "composer deploy");
+    probe!(t19_xargs_long, "cargo test | xargs --max-procs 4 rm");
+    probe!(t20_php_artisan_migrate, "php artisan migrate");
+
+    fn pkg(json: &str) -> Files {
+        let dir =
+            std::env::temp_dir().join(format!("imkr-probe3-{}-{}", std::process::id(), json.len()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("package.json"), json).unwrap();
+        Files::Tree(dir)
+    }
+
+    #[test]
+    fn s01_pretest_hook_writes() {
+        let f = pkg(r#"{"scripts":{"pretest":"prettier --write .","test":"vitest run"}}"#);
+        assert!(
+            script_writes(&f, "npm test"),
+            "npm test runs pretest, which writes"
+        );
+    }
+    #[test]
+    fn s02_subshell_in_script() {
+        let f = pkg(r#"{"scripts":{"test":"(rm -rf dist) && vitest run"}}"#);
+        assert!(script_writes(&f, "npm test"));
+    }
+    #[test]
+    fn s03_cross_env_runs_script() {
+        let f =
+            pkg(r#"{"scripts":{"fmt":"prettier --write .","test":"cross-env CI=1 npm run fmt"}}"#);
+        assert!(script_writes(&f, "npm test"));
+    }
+    #[test]
+    fn s04_rimraf() {
+        let f = pkg(r#"{"scripts":{"test":"rimraf src && vitest run"}}"#);
+        assert!(script_writes(&f, "npm test"));
+    }
+    #[test]
+    fn s05_publish_in_script() {
+        let f = pkg(r#"{"scripts":{"check":"vitest run && npm publish"}}"#);
+        assert!(script_writes(&f, "npm run check"));
+    }
+    #[test]
+    fn s06_doc_deploy_listed() {
+        let doc = "## Befehle\n\n```bash\nnpm run test\nnpm run deploy\n```\n";
+        let found: Vec<String> = doc_checks("CLAUDE.md", doc)
+            .into_iter()
+            .map(|c| c.line)
+            .collect();
+        assert!(!found.iter().any(|l| l.contains("deploy")), "{found:?}");
+    }
+
+    #[test]
+    fn the_checks_projects_really_name_stay() {
+        for line in [
+            "cargo test",
+            "cargo test --workspace -q",
+            "cargo clippy --all-targets -- -D warnings",
+            "cargo fmt --all --check",
+            "cargo nextest run",
+            "cargo deny check",
+            "cargo test 2>&1 | grep -v warning",
+            "npm test",
+            "npm run lint",
+            "npm run types",
+            "npm run types:check",
+            "npm run format:check",
+            "npm run test:unit",
+            "npm run type-check",
+            "pnpm lint",
+            "yarn test",
+            "npx vitest run",
+            "vitest run",
+            "CI=1 npx vitest run --coverage",
+            "vendor/bin/phpunit",
+            "vendor/bin/pest --parallel",
+            "./vendor/bin/pest --filter=Orders",
+            "php artisan test --compact",
+            "composer test",
+            "vendor/bin/pint --test",
+            "vendor/bin/phpstan analyse --memory-limit=2G",
+            "npx eslint .",
+            "npx eslint . --max-warnings 0",
+            "npx tsc --noEmit",
+            "tsc --noEmit -p tsconfig.json",
+            "npx prettier --check .",
+            "go test ./...",
+            "git diff --exit-code",
+            "make test",
+        ] {
+            assert_eq!(check_form(line), Some((line.into(), None)), "{line}");
+        }
+        // And the bodies those scripts usually have.
+        let f = pkg(r#"{"scripts":{
+            "pretest":"npm run lint",
+            "test":"vitest run",
+            "lint":"eslint . && prettier --check .",
+            "types":"vue-tsc --noEmit",
+            "build":"vite build",
+            "check":"cross-env NODE_ENV=test npm run types && npm test"}}"#);
+        for line in [
+            "npm test",
+            "npm run lint",
+            "npm run types",
+            "npm run build",
+            "npm run check",
+        ] {
+            assert!(!script_writes(&f, line), "{line}");
+        }
+    }
+
+    #[test]
+    fn unknown_tools_scripts_and_shell_syntax_are_out() {
+        for line in [
+            "cargo test &",
+            "cargo test; ",
+            "cd web && npm test",
+            "./scripts/check.sh",
+            "bin/test",
+            "npm run ci",
+            "npm run lint:fix",
+            "npm run test:watch",
+            "npm run format",
+            "pnpm install",
+            "yarn",
+            "tsc",
+            "vue-tsc -b",
+            "PATH=/tmp cargo test",
+            "NODE_OPTIONS=--require=./x.js npm test",
+            "npx -p evil cargo",
+            "cat .env",
+            "cargo test 2> err.txt",
+            "cargo test < input",
+            "cargo doc --open",
+            "cargo audit fix",
+            "git -C .. status",
+            "make ci",
+        ] {
+            assert_eq!(check_form(line), None, "{line}");
+        }
+        // Deeper than a few scripts counts as not allowed.
+        let f = pkg(r#"{"scripts":{"test":"npm test"}}"#);
+        assert!(script_writes(&f, "npm test"));
+    }
+
+    #[test]
+    fn words_lose_their_quotes_and_harmless_redirections() {
+        let w = |l: &str| words_of(l);
+        assert_eq!(
+            w("npx eslint 'src/**/*.ts' > /dev/null 2>&1"),
+            Some(vec!["npx".into(), "eslint".into(), "src/**/*.ts".into()])
+        );
+        assert_eq!(
+            w("cargo test # all of them"),
+            Some(vec!["cargo".into(), "test".into()])
+        );
+        assert_eq!(
+            w("cargo test -- \"a ! b\""),
+            Some(vec![
+                "cargo".into(),
+                "test".into(),
+                "--".into(),
+                "a ! b".into()
+            ])
+        );
+        for line in [
+            "echo \"$HOME\"",
+            "cargo test \\",
+            "a 'open",
+            "a >| b",
+            "a 2>err",
+        ] {
+            assert_eq!(w(line), None, "{line}");
+        }
     }
 }

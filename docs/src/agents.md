@@ -706,15 +706,22 @@ review tree, or with `--print` the commit itself), never from the shared checkou
   `package.json` scripts, `composer.json`, `Makefile`/`justfile`) for what the docs leave out.
   What would change things is put in the form that only checks (`cargo fmt --check`,
   `pint --test`, `ruff format --check`, prettier with `--check`, `php-cs-fixer` and `rector`
-  with `--dry-run`); servers, installs,
-  migrations and anything with a fixing or updating flag (`--fix`, `-w`, `-u`, `--update…`) are
-  left out, as is what a line forbids. An `npm run` or `composer` script is judged by what it
-  runs, followed into the scripts it calls: a `lint` that runs `eslint --fix` is no check.
-  `make` targets and `run-s`/`npm-run-all` are not followed. A line of several commands
-  (`&&`, `||`, `;`, `|`, `&`, line ends) counts only when none of them changes anything —
-  `eslint . && git clean -fdx` is out, as is output sent into a file, `find … -delete`,
-  `xargs rm`, a shell (`bash -c …`) and any command substitution (`$(…)`, backticks); a script
-  line is followed command by command;
+  with `--dry-run`). Then an allow list decides, and what it does not know is left out — one
+  check too few costs less than a `deploy` run by a review. A command counts only when it is a
+  known checking tool in a mode that reads (`cargo test|clippy|check|fmt --check`, `go test|vet`,
+  `npm test`, `npm run` of a script named like a check, `phpunit`, `pest`, `php artisan test`,
+  `phpstan analyse`, `pint --test`, `eslint`, `tsc --noEmit`, `vitest run`, `pytest`, `ruff
+  check`, …), without a fixing, updating or watching flag (`--fix`, `-w`, `-u`, `--update…`,
+  `--watch`), started at most through `NAME=value`, `env`, `cross-env`, `npx`, `pnpm exec` or
+  `php vendor/bin/…`. Shell syntax is out (groups, `!`, `$`, backticks, output into a file;
+  only `2>&1` and `/dev/null` pass), and so is any other program, even one that only reads
+  (`cd web && …`, `find`, `xargs`, `./scripts/check.sh`). A script's name must read like a check
+  (`test`, `lint:js`, `types:check`, `format:check`; never `deploy`, `release`, `ci`, `fix`,
+  `watch`), and what it runs, with npm's `pre…`/`post…` scripts and the scripts it calls, must
+  pass the same list: a `lint` that runs `eslint --fix` is no check. `make` targets are not
+  followed. A line of several commands (`&&`, `||`, `;`, `|`, `&`, line ends) counts only when
+  each passes as written; it may pipe into `grep`, `head`, `tail`, `wc`, `sort`, `cat`.
+  What a line forbids is left out as well.
   Because no such list is complete, the bee runs `git status --short` after every command: a
   command that changed the tree fails its gate. Warnings count as findings too;
 - the steps of the level, `voll` (suite, gates, coverage per endpoint, code review, browser) or
