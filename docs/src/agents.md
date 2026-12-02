@@ -693,7 +693,9 @@ review tree, or with `--print` the commit itself), never from the shared checkou
   migrations and anything with a fixing or updating flag (`--fix`, `-w`, `-u`, `--update…`) are
   left out, as is what a line forbids. An `npm run` or `composer` script is judged by what it
   runs, followed into the scripts it calls: a `lint` that runs `eslint --fix` is no check.
-  `make` targets and `run-s`/`npm-run-all` are not followed;
+  `make` targets and `run-s`/`npm-run-all` are not followed. A line of several commands
+  (`&&`, `||`, `;`, `|`) counts only when none of them changes anything — `eslint . && git clean
+  -fdx` is out, as is output sent into a file;
   Because no such list is complete, the bee runs `git status --short` after every command: a
   command that changed the tree fails its gate. Warnings count as findings too;
 - the steps of the level, `voll` (suite, gates, coverage per endpoint, code review, browser) or

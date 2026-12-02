@@ -440,13 +440,52 @@ fn segment_writes(segment: &str) -> bool {
     let (tool, rest) = program(&words);
     let has = |flags: &[&str]| rest.iter().any(|w| flags.contains(w));
     let second = rest.get(1).copied().unwrap_or_default();
-    if rest.iter().any(|w| writes(w)) {
+    // For prettier `-u` is --ignore-unknown.
+    if rest
+        .iter()
+        .any(|w| writes(w) && !(tool == "prettier" && *w == "-u"))
+    {
+        return true;
+    }
+    if redirects(&words) {
         return true;
     }
     match tool {
         "prettier" => !has(&["--check", "-c", "--list-different", "-l"]),
         "pint" => !has(&["--test"]),
-        "php-cs-fixer" | "rector" => !has(&["--dry-run"]),
+        "php-cs-fixer" | "rector" => match fixer_mode(&rest) {
+            Fixer::Fixes => !has(&["--dry-run"]),
+            Fixer::Writes => true,
+            Fixer::Reads => false,
+        },
+        "rm" | "rmdir" | "mv" | "cp" | "tee" | "truncate" | "dd" | "touch" | "mkdir" | "ln"
+        | "chmod" | "chown" | "install" | "patch" => true,
+        "sed" | "perl" => rest.iter().any(|w| w.starts_with("-i")),
+        "git" => matches!(
+            second,
+            "clean"
+                | "reset"
+                | "checkout"
+                | "restore"
+                | "stash"
+                | "commit"
+                | "push"
+                | "rm"
+                | "mv"
+                | "apply"
+                | "add"
+                | "switch"
+                | "merge"
+                | "rebase"
+                | "pull"
+                | "am"
+                | "cherry-pick"
+                | "revert"
+                | "tag"
+                | "branch"
+                | "worktree"
+                | "config"
+        ),
         "rustfmt" | "black" => !has(&["--check"]),
         "gofmt" => false,
         "cargo" => second == "fmt" && !has(&["--check"]),
@@ -454,6 +493,92 @@ fn segment_writes(segment: &str) -> bool {
         "go" => matches!(second, "fmt" | "generate" | "get" | "mod"),
         _ => rest.iter().any(|w| changes_things(w)),
     }
+}
+
+/// What a fixer (`php-cs-fixer`, `rector`) is asked to do.
+enum Fixer {
+    /// `fix`, `process`, or no subcommand: fixes unless `--dry-run`.
+    Fixes,
+    /// Writes in any case (`self-update`, `init`, …).
+    Writes,
+    /// Only reads (`check`, `list-files`, `describe`, …).
+    Reads,
+}
+
+/// The mode of a fixer run as `rest` (the program first).
+fn fixer_mode(rest: &[&str]) -> Fixer {
+    match rest.get(1).copied() {
+        None | Some("fix" | "process") => Fixer::Fixes,
+        // A path or a flag: the default command, which fixes.
+        Some(w) if w.starts_with('-') || w.contains('/') || w.contains('.') => Fixer::Fixes,
+        Some("self-update" | "selfupdate" | "init" | "setup-ci" | "custom-rule") => Fixer::Writes,
+        Some(_) => Fixer::Reads,
+    }
+}
+
+/// Whether `words` send output into a file (`> out`, `>>log`, `2>err`);
+/// `/dev/null` and `>&1` do not count.
+fn redirects(words: &[&str]) -> bool {
+    let into_file =
+        |target: &str| !target.is_empty() && !target.starts_with('&') && target != "/dev/null";
+    words.iter().enumerate().any(|(i, w)| {
+        let rest = w.trim_start_matches(|c: char| c.is_ascii_digit() || c == '&');
+        let Some(after) = rest.strip_prefix('>') else {
+            return false;
+        };
+        let after = after.strip_prefix('>').unwrap_or(after);
+        if after.is_empty() {
+            words.get(i + 1).is_some_and(|t| into_file(t))
+        } else {
+            into_file(after)
+        }
+    })
+}
+
+/// `line` cut into its commands at `&&`, `||`, `;` and `|`.
+pub fn commands_in(line: &str) -> Vec<String> {
+    // Separators written without spaces (`a&&b`, `a;b`, `a|b`) count too;
+    // `2>&1` and `>&2` are no separators.
+    let mut spaced = String::with_capacity(line.len() + 8);
+    let chars: Vec<char> = line.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let next = chars.get(i + 1).copied();
+        if (c == '&' && next == Some('&')) || (c == '|' && next == Some('|')) {
+            spaced.push_str(&format!(" {c}{c} "));
+            i += 2;
+            continue;
+        }
+        if c == ';' || (c == '|' && i > 0 && chars[i - 1] != '>') {
+            spaced.push_str(&format!(" {c} "));
+        } else {
+            spaced.push(c);
+        }
+        i += 1;
+    }
+    let mut out: Vec<String> = Vec::new();
+    let mut current: Vec<&str> = Vec::new();
+    for word in spaced.split_whitespace() {
+        let (body, ends) = match word {
+            "&&" | "||" | ";" | "|" => ("", true),
+            _ => match word.strip_suffix(';') {
+                Some(body) => (body, true),
+                None => (word, false),
+            },
+        };
+        if !body.is_empty() {
+            current.push(body);
+        }
+        if ends && !current.is_empty() {
+            out.push(current.join(" "));
+            current.clear();
+        }
+    }
+    if !current.is_empty() {
+        out.push(current.join(" "));
+    }
+    out
 }
 
 /// The body of the script `line` runs (`npm run X`, `npm test`,
@@ -486,9 +611,7 @@ fn script_body(files: &Files, line: &str) -> Option<Vec<String>> {
     Some(
         lines
             .iter()
-            .flat_map(|l| l.split(['&', '|', ';']))
-            .map(str::trim)
-            .filter(|l| !l.is_empty())
+            .flat_map(|l| commands_in(l))
             // `@lint` in composer is its script lint.
             .map(|l| match l.strip_prefix('@') {
                 // `@php vendor/bin/x` and `@composer x` run those.
@@ -496,7 +619,7 @@ fn script_body(files: &Files, line: &str) -> Option<Vec<String>> {
                     other.to_owned()
                 }
                 Some(other) if manager == "composer" => format!("composer {other}"),
-                _ => l.to_owned(),
+                _ => l.clone(),
             })
             .collect(),
     )
@@ -519,9 +642,30 @@ pub fn script_writes(files: &Files, line: &str) -> bool {
 }
 
 /// `line` in the form that checks without changing anything, and why it
-/// was changed; `None` for a command a review does not run.
+/// was changed; `None` for a command a review does not run. A line of
+/// several commands (`a && b`, `a | b`) is taken as written only when none
+/// of them changes anything; flags are put into single commands only.
 pub fn check_form(line: &str) -> Option<(String, Option<&'static str>)> {
     let line = line.trim().trim_start_matches("$ ").trim();
+    let commands = commands_in(line);
+    if commands.len() < 2 {
+        return check_one(line);
+    }
+    if !is_command(&commands[0]) {
+        return None;
+    }
+    let harmless = commands.iter().all(|command| {
+        if segment_writes(command) {
+            return false;
+        }
+        // A known tool must pass as it stands, without a changed flag.
+        !is_command(command) || check_one(command).is_some_and(|(_, changed)| changed.is_none())
+    });
+    harmless.then(|| (line.to_owned(), None))
+}
+
+/// [`check_form`] for one command.
+fn check_one(line: &str) -> Option<(String, Option<&'static str>)> {
     if !is_command(line) {
         return None;
     }
@@ -547,7 +691,8 @@ pub fn check_form(line: &str) -> Option<(String, Option<&'static str>)> {
     if program(&words).0 == "prettier" {
         let checks = ["--check", "-c", "--list-different", "-l"];
         let write = |w: &str| matches!(w, "--write" | "-w");
-        if words.iter().any(|w| writes(w) && !write(w)) {
+        // `-u` is --ignore-unknown here.
+        if words.iter().any(|w| writes(w) && !write(w) && *w != "-u") || redirects(&words) {
             return None;
         }
         if words.iter().any(|w| checks.contains(w)) && !words.iter().any(|w| write(w)) {
@@ -562,7 +707,7 @@ pub fn check_form(line: &str) -> Option<(String, Option<&'static str>)> {
             .collect();
         return Some((out.join(" "), Some("prüft statt umzuformatieren")));
     }
-    if words.iter().any(|w| writes(w)) {
+    if words.iter().any(|w| writes(w)) || redirects(&words) {
         return None;
     }
     match first {
@@ -616,10 +761,13 @@ pub fn check_form(line: &str) -> Option<(String, Option<&'static str>)> {
         }
         _ => {
             // Fixers have a mode that only says what they would change.
-            if matches!(program(&words).0, "php-cs-fixer" | "rector")
-                && !words.contains(&"--dry-run")
-            {
-                return add("--dry-run");
+            let (tool, rest) = program(&words);
+            if matches!(tool, "php-cs-fixer" | "rector") {
+                return match fixer_mode(&rest) {
+                    Fixer::Fixes if !words.contains(&"--dry-run") => add("--dry-run"),
+                    Fixer::Writes => None,
+                    _ => Some((line.to_owned(), None)),
+                };
             }
             // The same judgment as for a script's commands.
             if segment_writes(line) {
@@ -1871,6 +2019,94 @@ mod tests {
             Some(("npx prettier --check .".into(), false))
         );
         assert_eq!(check_form("prettier -w . --fix"), None);
+    }
+
+    #[test]
+    fn fixers_get_dry_run_only_where_they_would_fix() {
+        let form = |l: &str| check_form(l).map(|(l, why)| (l, why.is_some()));
+        for (line, out) in [
+            (
+                "vendor/bin/php-cs-fixer fix",
+                "vendor/bin/php-cs-fixer fix --dry-run",
+            ),
+            (
+                "vendor/bin/php-cs-fixer",
+                "vendor/bin/php-cs-fixer --dry-run",
+            ),
+            ("vendor/bin/rector", "vendor/bin/rector --dry-run"),
+            ("vendor/bin/rector src/", "vendor/bin/rector src/ --dry-run"),
+        ] {
+            assert_eq!(form(line), Some((out.into(), true)), "{line}");
+        }
+        // Subcommands that only read stay as they are.
+        for line in [
+            "vendor/bin/php-cs-fixer check",
+            "vendor/bin/php-cs-fixer list-files",
+            "vendor/bin/php-cs-fixer describe @PSR12",
+            "vendor/bin/rector list",
+        ] {
+            assert_eq!(form(line), Some((line.into(), false)), "{line}");
+        }
+        // And what writes in any case is out.
+        assert_eq!(check_form("vendor/bin/php-cs-fixer self-update"), None);
+        assert_eq!(check_form("vendor/bin/rector init"), None);
+        // The same in a script.
+        assert!(!segment_writes("vendor/bin/php-cs-fixer check"));
+        assert!(segment_writes("vendor/bin/php-cs-fixer fix src"));
+    }
+
+    #[test]
+    fn prettiers_dash_u_ignores_unknown_files() {
+        let form = |l: &str| check_form(l).map(|(l, why)| (l, why.is_some()));
+        assert_eq!(
+            form("prettier --check -u ."),
+            Some(("prettier --check -u .".into(), false))
+        );
+        assert_eq!(
+            form("npx prettier -u -w ."),
+            Some(("npx prettier -u --check .".into(), true))
+        );
+        assert!(!segment_writes("prettier --check -u ."));
+        // Elsewhere `-u` still updates.
+        assert_eq!(check_form("npx vitest -u"), None);
+    }
+
+    #[test]
+    fn every_command_of_a_line_is_judged() {
+        let form = |l: &str| check_form(l).map(|(l, why)| (l, why.is_some()));
+        for line in [
+            "npx eslint . && git clean -fdx",
+            "cargo test && rm -rf vendor",
+            "cargo test; git reset --hard",
+            "cargo test || git checkout -- .",
+            "npx tsc --noEmit | tee out.txt",
+            "cargo test > result.txt",
+            "cargo test && sed -i s/a/b/ x",
+            "cargo test && cargo fmt",
+            "cargo test && cargo run",
+            "cargo test&&ok; rm x",
+            "cargo test&&rm -rf x",
+            "cargo test;git clean -fdx",
+        ] {
+            assert_eq!(check_form(line), None, "{line}");
+        }
+        // Flags only for a single command; a harmless chain stays as written.
+        assert_eq!(
+            form("cargo test && cargo clippy --all-targets"),
+            Some(("cargo test && cargo clippy --all-targets".into(), false))
+        );
+        assert_eq!(
+            form("cargo test 2>&1 | grep -v warning"),
+            Some(("cargo test 2>&1 | grep -v warning".into(), false))
+        );
+        assert_eq!(
+            form("cargo test >/dev/null"),
+            Some(("cargo test >/dev/null".into(), false))
+        );
+        assert_eq!(
+            commands_in("a b && c; d | e || f;"),
+            ["a b", "c", "d", "e", "f"]
+        );
     }
 
     #[test]

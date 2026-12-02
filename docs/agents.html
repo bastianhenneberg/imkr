@@ -758,7 +758,9 @@ review tree, or with <code>--print</code> the commit itself), never from the sha
   migrations and anything with a fixing or updating flag (<code>--fix</code>, <code>-w</code>, <code>-u</code>, <code>--update…</code>) are
   left out, as is what a line forbids. An <code>npm run</code> or <code>composer</code> script is judged by what it
   runs, followed into the scripts it calls: a <code>lint</code> that runs <code>eslint --fix</code> is no check.
-  <code>make</code> targets and <code>run-s</code>/<code>npm-run-all</code> are not followed;
+  <code>make</code> targets and <code>run-s</code>/<code>npm-run-all</code> are not followed. A line of several commands
+  (<code>&amp;&amp;</code>, <code>||</code>, <code>;</code>, <code>|</code>) counts only when none of them changes anything — <code>eslint . &amp;&amp; git clean
+  -fdx</code> is out, as is output sent into a file;
   Because no such list is complete, the bee runs <code>git status --short</code> after every command: a
   command that changed the tree fails its gate. Warnings count as findings too;</li>
 <li>the steps of the level, <code>voll</code> (suite, gates, coverage per endpoint, code review, browser) or
