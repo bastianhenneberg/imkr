@@ -578,6 +578,12 @@ Projekt-Slug: `imkr`
 - `protocol::test_socket()`: `IMKR_SOCKET` zählt nur als Testwelt, wenn es außerhalb des
   Runtime-Verzeichnisses liegt. In einem Pane ist es der Socket der eigenen Session; vorher suchten
   `hive ls/save/restore/switch` aus einem Pane neben dem Socket und fanden keine Hives.
+- Eigenes Binary starten nur über `protocol::own_exe()`, nie `std::env::current_exe()`: nach einer
+  Installation liest `/proc/self/exe` des laufenden Servers `… (deleted)`, und jede neue Session
+  aus ihm scheiterte mit „No such file or directory“ (02.12., Bastian vom desktop an der Keeper-
+  Session). Roh bleibt es nur dort, wo das Ersetzen **erkannt** werden soll (`reexec_if_replaced`,
+  `web::restart_when_replaced`). Ebenso `Pane::cwd`: ein gelöschter Ordner ist `None`, sonst
+  scheitert jedes Popup (Ctrl+B s u) an „pane directory … (deleted)“. Test `tests/replaced_binary.rs`.
 - SIGPIPE: Rust ignoriert es, `println!` paniced dann an einer geschlossenen Pipe. `main` setzt für
   reine Ausgabebefehle `SIG_DFL` (still Exit 141), nicht für die an Verbindungen lebenden
   (`lives_on_connections`: Client, attach, proxy, server, web, hosted, attach-pane). Neuer

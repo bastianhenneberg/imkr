@@ -344,7 +344,7 @@ pub fn keep_running() {
     if TcpStream::connect_timeout(&probe, Duration::from_millis(500)).is_ok() {
         return;
     }
-    let Ok(exe) = std::env::current_exe() else {
+    let Ok(exe) = crate::protocol::own_exe() else {
         return;
     };
     let log = crate::persist::state_dir()
@@ -1367,7 +1367,7 @@ fn attach(
             None => {}
         }
         let pair = native_pty_system().openpty(size)?;
-        let mut cmd = CommandBuilder::new(std::env::current_exe()?);
+        let mut cmd = CommandBuilder::new(crate::protocol::own_exe()?);
         if let Some(host) = host {
             cmd.args(["--host", host]);
         }

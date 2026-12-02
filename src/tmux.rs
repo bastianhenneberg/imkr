@@ -453,7 +453,7 @@ pub fn shim_dir() -> Result<PathBuf> {
     let dir = crate::persist::state_dir()?.join("tmux-shim");
     std::fs::create_dir_all(&dir)?;
     let link = dir.join("tmux");
-    let exe = std::env::current_exe()?;
+    let exe = crate::protocol::own_exe()?;
     if std::fs::read_link(&link).ok().as_deref() != Some(exe.as_path()) {
         let _ = std::fs::remove_file(&link);
         std::os::unix::fs::symlink(&exe, &link)?;

@@ -1841,7 +1841,7 @@ pub fn start_server_in(
         .create(true)
         .append(true)
         .open(path.with_extension("log"))?;
-    let mut cmd = Command::new(std::env::current_exe()?);
+    let mut cmd = Command::new(crate::protocol::own_exe()?);
     if let Some(name) = session {
         cmd.env("IMKR_SESSION", name).env_remove("IMKR_SOCKET");
     }

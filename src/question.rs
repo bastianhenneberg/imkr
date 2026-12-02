@@ -771,7 +771,7 @@ fn follow_pane(
     name: &str,
 ) -> Result<u64> {
     use crate::protocol::Request;
-    let imkr = std::env::current_exe()
+    let imkr = crate::protocol::own_exe()
         .map(|exe| exe.display().to_string())
         .unwrap_or_else(|_| "imkr".to_owned());
     if let Some(beside) = beside {

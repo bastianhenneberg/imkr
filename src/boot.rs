@@ -88,12 +88,7 @@ WantedBy=default.target
 /// The binary running now, as the unit should name it: after `imkr update`
 /// replaced the file, `/proc/self/exe` ends in ` (deleted)`.
 fn own_exe() -> Result<PathBuf> {
-    let exe = std::env::current_exe()?;
-    let text = exe.to_string_lossy();
-    Ok(match text.strip_suffix(" (deleted)") {
-        Some(path) => PathBuf::from(path),
-        None => exe,
-    })
+    Ok(crate::protocol::own_exe()?)
 }
 
 /// What changed on disk.

@@ -1351,10 +1351,14 @@ impl Pane {
 
     /// The working directory of the program in the foreground of this pane,
     /// e.g. the shell, or nvim started from it. Read from `/proc`, so Linux
-    /// only.
+    /// only. `None` when that directory is gone: `/proc` then names it
+    /// `… (deleted)`, and a popup or pane started there failed with "pane
+    /// directory … does not exist".
     pub fn cwd(&self) -> Option<PathBuf> {
         let pid = self.foreground_pid()?;
-        std::fs::read_link(format!("/proc/{pid}/cwd")).ok()
+        std::fs::read_link(format!("/proc/{pid}/cwd"))
+            .ok()
+            .filter(|dir| dir.is_dir())
     }
 
     /// How far the view is scrolled back into the history, 0 when the live

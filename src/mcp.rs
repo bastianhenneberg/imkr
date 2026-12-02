@@ -288,7 +288,7 @@ fn call(tool: &str, args: &Value) -> (String, bool) {
         Ok(found) => found,
         Err(e) => return (e, true),
     };
-    let exe = match std::env::current_exe() {
+    let exe = match crate::protocol::own_exe() {
         Ok(exe) => exe,
         Err(e) => return (format!("cannot find imkr: {e}"), true),
     };

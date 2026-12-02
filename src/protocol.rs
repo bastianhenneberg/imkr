@@ -355,6 +355,24 @@ pub fn machine_name() -> String {
     .clone()
 }
 
+/// The binary to start for another imkr process: this one's path. Once an
+/// install replaced the file, `/proc/self/exe` reads `… (deleted)`, a path
+/// that names nothing — a long-running server then failed to start every
+/// new session with "No such file or directory". The new binary lies where
+/// the old one did.
+pub fn own_exe() -> std::io::Result<PathBuf> {
+    Ok(without_deleted(std::env::current_exe()?))
+}
+
+/// `path` without the ` (deleted)` Linux adds to a link in `/proc` whose
+/// target was removed or replaced.
+pub fn without_deleted(path: PathBuf) -> PathBuf {
+    match path.to_str().and_then(|p| p.strip_suffix(" (deleted)")) {
+        Some(stripped) => PathBuf::from(stripped),
+        None => path,
+    }
+}
+
 /// What tells this machine apart from every other: `/etc/machine-id`, or
 /// `$IMKR_HOSTNAME` where tests play several machines on one
 /// (`$IMKR_MACHINE_ID` keeps it while a test renames the machine).

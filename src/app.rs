@@ -884,7 +884,7 @@ fn digest_line(pings: &[&protocol::Ping]) -> String {
 /// outbox when that is out of reach (#1538). In the background, by this
 /// very binary, so that every way `msg` knows is this one too.
 fn send_to_keeper(to: &str, from: &str, text: &str) {
-    let Ok(exe) = std::env::current_exe() else {
+    let Ok(exe) = crate::protocol::own_exe() else {
         return;
     };
     let (to, from, text) = (to.to_owned(), from.to_owned(), text.to_owned());
@@ -8000,7 +8000,7 @@ impl App {
                 }
             }
             Command::ShareFolder => {
-                let exe = std::env::current_exe()
+                let exe = crate::protocol::own_exe()
                     .map_or("imkr".into(), |e| e.to_string_lossy().into_owned());
                 let command = vec![exe, "share".into(), "setup".into()];
                 let title = Some("Shared folder for files".to_owned());
@@ -8020,7 +8020,7 @@ impl App {
                 self.start_jump();
             }
             Command::PluginMarket => {
-                let exe = std::env::current_exe()
+                let exe = crate::protocol::own_exe()
                     .map_or("imkr".into(), |e| e.to_string_lossy().into_owned());
                 let command = vec![exe, "plugin".into(), "market".into()];
                 let title = Some("Plugin marketplace".to_owned());
@@ -10102,7 +10102,7 @@ impl App {
     /// Opens a window whose program runs on `host`, see `cli::new_hosted`,
     /// in the background: ssh may take a while.
     fn hosted_window(&mut self, host: String) {
-        let Ok(exe) = std::env::current_exe() else {
+        let Ok(exe) = crate::protocol::own_exe() else {
             return;
         };
         let socket = self.socket.clone();
@@ -17299,14 +17299,10 @@ fn usage_popup(imkr: &str) -> Vec<String> {
 
 /// This imkr, for commands typed into panes; `imkr` when it cannot say.
 fn imkr_path() -> String {
-    std::env::current_exe()
-        .ok()
-        .map(|exe| {
-            let exe = exe.to_string_lossy().into_owned();
-            // Replaced by an update while running: the new one is there.
-            exe.trim_end_matches(" (deleted)").to_owned()
-        })
-        .unwrap_or_else(|| "imkr".to_owned())
+    crate::protocol::own_exe().map_or_else(
+        |_| "imkr".to_owned(),
+        |exe| exe.to_string_lossy().into_owned(),
+    )
 }
 
 /// How many directories the directory prompt lists under the text.

@@ -337,13 +337,8 @@ fn gate_program() -> String {
             return path.display().to_string();
         }
     }
-    std::env::current_exe()
-        .map(|p| {
-            p.display()
-                .to_string()
-                .trim_end_matches(" (deleted)")
-                .to_owned()
-        })
+    crate::protocol::own_exe()
+        .map(|p| p.display().to_string())
         .unwrap_or_else(|_| "imkr".to_owned())
 }
 

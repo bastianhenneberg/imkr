@@ -596,7 +596,7 @@ const MAIL_SHARE: f32 = 0.74;
 /// writes in its agent undisturbed and reads the mail here. Only said
 /// when it fails: a keeper without it still works.
 fn mail_pane(socket: &Path, agent: PaneId) {
-    let imkr = std::env::current_exe()
+    let imkr = crate::protocol::own_exe()
         .map(|exe| exe.display().to_string())
         .unwrap_or_else(|_| "imkr".to_owned());
     let reply = client::request_at(

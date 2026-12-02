@@ -2312,7 +2312,7 @@ pub fn new_hosted(here: &std::path::Path, remote: &client::Remote, args: &[Strin
     if pane.parse::<PaneId>().is_err() {
         bail!("{host} answered {pane:?} instead of a pane");
     }
-    let exe = std::env::current_exe().context("cannot find imkr")?;
+    let exe = crate::protocol::own_exe().context("cannot find imkr")?;
     let mut hosted = vec![
         exe.to_string_lossy().into_owned(),
         "hosted".into(),
