@@ -235,7 +235,9 @@ impl Store {
     /// stays as a link to the new one, so agents running with the old path
     /// in `CLAUDE_CONFIG_DIR` go on; the old name is remembered, so panes
     /// that carry it still find the account. Back to a name it had before
-    /// works too: the link left there gives way (`move_dir`).
+    /// works too, and to one another account had: a link there gives way
+    /// (`move_dir`). Only an account of that name, or a real directory,
+    /// is in the way.
     pub fn rename(&self, tool: &str, from: &str, to: &str) -> Result<Account> {
         if !valid_name(to) {
             bail!("account names use letters, digits, - and _, and are not `standard`");
@@ -249,7 +251,7 @@ impl Store {
             bail!("there is no {tool} account {from}");
         };
         if file.accounts.iter().any(|a| a.tool == tool && a.name == to) {
-            bail!("there is a {tool} account {to} already");
+            bail!("there is a {tool} account {to} already; nothing was changed");
         }
         let old = file.accounts[at].clone();
         let mut new = old.clone();
@@ -275,8 +277,13 @@ impl Store {
                 .ok()
                 .and_then(|text| serde_json::from_str(&text).ok())
                 .unwrap_or_default();
-        if let Some(until) = used_up.remove(&format!("{tool}:{from}")) {
+        // A note left under the new name is of an account that is gone.
+        let left = used_up.remove(&format!("{tool}:{to}"));
+        let own = used_up.remove(&format!("{tool}:{from}"));
+        if let Some(until) = own {
             used_up.insert(format!("{tool}:{to}"), until);
+        }
+        if left.is_some() || own.is_some() {
             std::fs::write(self.used_up_file(), serde_json::to_string(&used_up)?)?;
         }
         Ok(new)
@@ -944,39 +951,48 @@ impl Store {
     }
 }
 
-/// Moves an account's directory and leaves a link to the new one. Where
-/// the new path is such a link to this very directory, left by an earlier
-/// rename, it gives way; anything else there stays and is an error. A
-/// step that fails takes those before it back: the list of accounts still
-/// has the old name then.
+/// Moves an account's directory and leaves a link to the new one. A link
+/// at the new path gives way, wherever it leads: only the link goes, never
+/// what it leads to, and links that went through it are pointed past it
+/// first, so the agents of another account on an older path stay in
+/// theirs. A real directory or file there is an error. A step that fails
+/// takes the move back: the list of accounts still has the old name then.
 fn move_dir(old: &Path, new: &Path) -> Result<()> {
     use std::os::unix::fs::symlink;
-    let own_link = match new.symlink_metadata() {
-        Err(_) => None,
-        Ok(there) => {
-            let leads_back = there.is_symlink()
-                && old.symlink_metadata().is_ok_and(|m| m.is_dir())
-                && new
-                    .canonicalize()
-                    .is_ok_and(|to| old.canonicalize().is_ok_and(|old| old == to));
-            if !leads_back {
-                bail!("{} is there already", new.display());
-            }
-            Some(std::fs::read_link(new)?)
-        }
+    let link = match new.symlink_metadata() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e).with_context(|| format!("could not look at {}", new.display())),
+        Ok(there) if there.is_symlink() => Some(std::fs::read_link(new)?),
+        Ok(_) => bail!(
+            "{} is there already and belongs to no account; nothing was changed. Move it away \
+             to use the name",
+            new.display()
+        ),
     };
+    let same = |a: &Path, b: &Path| {
+        a.canonicalize()
+            .is_ok_and(|a| b.canonicalize().is_ok_and(|b| a == b))
+    };
+    if link.is_some() && old.is_symlink() && same(old, new) {
+        // Both only lead to a directory elsewhere, maybe one through the
+        // other: the new path is right as it is.
+        return Ok(());
+    }
+    if let Some(target) = &link {
+        if !same(old, new) {
+            point_past(new, target)?;
+        }
+        std::fs::remove_file(new)
+            .with_context(|| format!("could not remove the link {}", new.display()))?;
+    }
     if !old.exists() {
         return Ok(());
     }
     let put_link_back = || {
-        if let Some(target) = &own_link {
+        if let Some(target) = &link {
             let _ = symlink(target, new);
         }
     };
-    if own_link.is_some() {
-        std::fs::remove_file(new)
-            .with_context(|| format!("could not remove the link {}", new.display()))?;
-    }
     if let Err(e) = std::fs::rename(old, new) {
         put_link_back();
         return Err(e).with_context(|| format!("could not rename {}", old.display()));
@@ -987,6 +1003,26 @@ fn move_dir(old: &Path, new: &Path) -> Result<()> {
             put_link_back();
         }
         return Err(e).with_context(|| format!("could not leave a link at {}", old.display()));
+    }
+    Ok(())
+}
+
+/// Points the links next to `link` that lead to it at its `target`.
+fn point_past(link: &Path, target: &Path) -> Result<()> {
+    let Some(parent) = link.parent() else {
+        return Ok(());
+    };
+    for entry in std::fs::read_dir(parent)?.flatten() {
+        let path = entry.path();
+        if path == link || !std::fs::read_link(&path).is_ok_and(|to| parent.join(to) == link) {
+            continue;
+        }
+        // Renamed over it, so that the path is never gone.
+        let tmp = parent.join(".imkr-link-tmp");
+        let _ = std::fs::remove_file(&tmp);
+        std::os::unix::fs::symlink(target, &tmp)
+            .and_then(|()| std::fs::rename(&tmp, &path))
+            .with_context(|| format!("could not point {} elsewhere", path.display()))?;
     }
     Ok(())
 }
@@ -1940,27 +1976,37 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// What is not a link to the account itself stays, and nothing changes.
+    /// A real directory or file, or an account of that name, is in the
+    /// way; nothing changes then.
     #[test]
-    fn a_rename_leaves_what_is_not_its_own_link() {
-        let (base, store) = rename_world("rename-foreign");
+    fn a_rename_stops_at_a_real_directory_or_an_account() {
+        let (base, store) = rename_world("rename-stops");
         let dir = |name: &str| store.root.join("claude").join(name);
-        let elsewhere = base.join("elsewhere");
-        std::fs::create_dir_all(&elsewhere).unwrap();
         std::fs::create_dir_all(dir("folder")).unwrap();
-        std::fs::write(dir("file"), "").unwrap();
-        std::os::unix::fs::symlink(&elsewhere, dir("foreign")).unwrap();
-        std::os::unix::fs::symlink("nowhere", dir("dangling")).unwrap();
+        std::fs::write(dir("folder/keep"), "mine").unwrap();
+        std::fs::write(dir("file"), "mine").unwrap();
+        store
+            .add(Account {
+                name: "other".into(),
+                tool: "claude".into(),
+                ..Account::default()
+            })
+            .unwrap();
         let before = std::fs::read_to_string(store.file()).unwrap();
-        for to in ["folder", "file", "foreign", "dangling"] {
-            let error = store.rename("claude", "crewtex", to).unwrap_err();
-            assert!(error.to_string().contains("is there already"), "{error}");
+        for to in ["folder", "file", "other", "crewtex"] {
+            let error = store
+                .rename("claude", "crewtex", to)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("already"), "{error}");
+            if matches!(to, "folder" | "file") {
+                assert!(error.contains(&dir(to).display().to_string()), "{error}");
+            }
             assert!(dir("crewtex").symlink_metadata().unwrap().is_dir());
+            assert_eq!(std::fs::read_to_string(store.file()).unwrap(), before);
         }
-        assert_eq!(std::fs::read_link(dir("foreign")).unwrap(), elsewhere);
-        assert_eq!(std::fs::read_to_string(store.file()).unwrap(), before);
-        assert!(dir("folder").symlink_metadata().unwrap().is_dir());
-        assert!(dir("file").is_file());
+        assert_eq!(std::fs::read_to_string(dir("folder/keep")).unwrap(), "mine");
+        assert_eq!(std::fs::read_to_string(dir("file")).unwrap(), "mine");
         // A name remembered for the other agent is not this account's.
         let mut file = store.read();
         file.renamed.insert("codex:old".into(), "crewtex".into());
@@ -1968,6 +2014,109 @@ mod tests {
         store.rename("claude", "crewtex", "info").unwrap();
         assert_eq!(store.read().renamed["codex:old"], "crewtex");
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Any link gives way, dead or leading elsewhere; what it leads to
+    /// stays, and a used-up note of an account that is gone is not taken.
+    #[test]
+    fn a_rename_takes_the_place_of_any_link() {
+        let (base, store) = rename_world("rename-links");
+        let dir = |name: &str| store.root.join("claude").join(name);
+        let elsewhere = base.join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::fs::write(elsewhere.join("keep"), "mine").unwrap();
+        std::os::unix::fs::symlink(&elsewhere, dir("foreign")).unwrap();
+        std::os::unix::fs::symlink("nowhere", dir("dead")).unwrap();
+        std::os::unix::fs::symlink("self", dir("self")).unwrap();
+        let mut from = "crewtex";
+        for to in ["foreign", "dead", "self"] {
+            store.rename("claude", from, to).unwrap();
+            assert!(dir(to).symlink_metadata().unwrap().is_dir());
+            for name in ["crewtex", from, to] {
+                let login = dir(name).join(".credentials.json");
+                assert_eq!(std::fs::read_to_string(login).unwrap(), "login");
+            }
+            from = to;
+        }
+        assert_eq!(
+            std::fs::read_to_string(elsewhere.join("keep")).unwrap(),
+            "mine"
+        );
+        assert!(!elsewhere.join(".credentials.json").exists());
+        std::fs::write(
+            store.used_up_file(),
+            format!("{{\"claude:gone\":{}}}", crate::persist::now() + 3600),
+        )
+        .unwrap();
+        let gone = store.rename("claude", "self", "gone").unwrap();
+        assert!(store.used_up_until(&gone).is_none());
+        // No directory yet: the link must not become the account's.
+        std::fs::remove_dir_all(dir("gone")).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, dir("again")).unwrap();
+        store.rename("claude", "gone", "again").unwrap();
+        assert!(dir("again").symlink_metadata().is_err());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// An old name of another account can be taken: that account keeps
+    /// its directory, and its still older path goes on leading there.
+    #[test]
+    fn a_rename_takes_an_old_name_of_another_account() {
+        let (base, store) = rename_world("rename-other");
+        let dir = |name: &str| store.root.join("claude").join(name);
+        let login =
+            |name: &str| std::fs::read_to_string(dir(name).join(".credentials.json")).unwrap();
+        store
+            .add(Account {
+                name: "first".into(),
+                tool: "claude".into(),
+                ..Account::default()
+            })
+            .unwrap();
+        std::fs::write(dir("first").join(".credentials.json"), "other").unwrap();
+        store.rename("claude", "first", "second").unwrap();
+        store.rename("claude", "second", "third").unwrap();
+
+        store.rename("claude", "crewtex", "second").unwrap();
+        for (name, whose, account) in [
+            ("first", "other", "third"),
+            ("third", "other", "third"),
+            ("second", "login", "second"),
+            ("crewtex", "login", "second"),
+        ] {
+            assert_eq!(login(name), whose, "{name}");
+            assert_eq!(store.find("claude", name).unwrap().name, account);
+        }
+        assert_eq!(store.default_set("claude").as_deref(), Some("second"));
+        // Removing the other leaves this one alone.
+        store.remove("claude", "third").unwrap();
+        assert_eq!(login("second"), "login");
+        assert!(dir("first").symlink_metadata().is_err());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A directory that is itself a link, with the new path leading to the
+    /// same place, through it or the other way round.
+    #[test]
+    fn a_rename_between_two_links_to_one_place_makes_no_loop() {
+        for through_new in [true, false] {
+            let (base, store) = rename_world(&format!("rename-loop-{through_new}"));
+            let dir = |name: &str| store.root.join("claude").join(name);
+            let elsewhere = base.join("elsewhere");
+            std::fs::rename(dir("crewtex"), &elsewhere).unwrap();
+            let (near, far) = if through_new {
+                ("info", "crewtex")
+            } else {
+                ("crewtex", "info")
+            };
+            std::os::unix::fs::symlink(&elsewhere, dir(near)).unwrap();
+            std::os::unix::fs::symlink(near, dir(far)).unwrap();
+            store.rename("claude", "crewtex", "info").unwrap();
+            for name in ["crewtex", "info"] {
+                assert!(dir(name).join(".credentials.json").exists());
+            }
+            let _ = std::fs::remove_dir_all(&base);
+        }
     }
 
     /// F200: a switch carries the trust in exactly the pane's folder from

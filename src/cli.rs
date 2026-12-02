@@ -3795,12 +3795,24 @@ pub fn account(args: &[String]) -> Result<()> {
                     account.tool
                 );
             }
+            // Whose old name this is, if another account had it.
+            let had_it = store
+                .find(&account.tool, new)
+                .filter(|other| other.name != account.name);
             let renamed = store.rename(&account.tool, &account.name, new)?;
             println!(
                 "{} account {} is now {}; running agents go on (the old directory links to the \
                  new one)",
                 renamed.tool, account.name, renamed.name
             );
+            if let Some(other) = had_it {
+                println!(
+                    "warning: {} was an old name of account {}: agents of it started under that \
+                     name use this account's login from now on; restart them with `imkr account \
+                     switch {}:{} --pane N`",
+                    renamed.name, other.name, other.tool, other.name
+                );
+            }
             Ok(())
         }
         // In the session this runs in: for new shells, or the agent of a

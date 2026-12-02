@@ -389,8 +389,10 @@ Projekt-Slug: `imkr`
   `cli::login_warnings` (andere Person als vorher, gleicher Login an zwei Plätzen).
   `rename`: Ordner + Symlink alter→neuer Name (laufende `CLAUDE_CONFIG_DIR` bleiben gültig),
   `File::renamed` (find über alten Namen, `merge_in` holt ihn nicht zurück).
-  Zurück auf einen früheren Namen: `move_dir` räumt dort nur den Link, der auf genau diesen Ordner
-  führt; jeder andere Inhalt bricht ab. `MAX_RESET_AHEAD`
+  `rename` geht immer, außer am Zielnamen steht ein Konto oder ein echter Ordner (Bastian 02.12.):
+  `move_dir` räumt dort jeden Link, `point_past` biegt vorher Links um, die durch ihn führten
+  (Agents eines anderen Kontos auf noch älterem Pfad); war es ein alter Name eines anderen Kontos,
+  warnt die CLI, dessen Agents auf genau diesem Pfad landen im umbenannten. `MAX_RESET_AHEAD`
   (8 Tage) in `reset_date`, `used_up`, `mark_used_up`.
   Gemessen (Probe konto-probe, Claude Code 2.1.334): Wechsel per `account switch` (Neustart mit
   `--resume` in anderem Platz) zeigt **keinen** Besitzer-Dialog, nur die Vertrauensfrage (je Platz
