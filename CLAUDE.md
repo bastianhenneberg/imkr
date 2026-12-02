@@ -1031,11 +1031,13 @@ Projekt-Slug: `imkr`
   `make_tree` = detached Worktree `.worktrees/<repo>/review-NAME` (`worktree::find` findet ihn auch
   am Ordnernamen, nachdem die Biene auf `review/NAME` ist), `build_dir` = gemeinsames
   `.review-target` (nie `<main>/target`, auch nicht vom Aufrufer übernommen; reflink-Vorbelegung;
-  wächst, imkr räumt nie). **Gelesen wird aus dem geprüften Stand**, nie aus dem geteilten Baum:
+  wächst, imkr räumt nie; relatives CARGO_TARGET_DIR des Aufrufers verworfen), `[worktree]` des
+  Prüfbaums per `setup_at` aus der `.imkr.toml` des Commits. **Gelesen wird aus dem geprüften Stand**, nie aus dem geteilten Baum:
   `Files::Tree` bzw. bei `--print` `Files::Commit` (`git show REV:pfad`, `ls-tree`). Prüfbefehle
   `checks`: `[review] commands` in `.imkr.toml` allein, sonst Befehls-Abschnitte von AGENTS.md/
   CLAUDE.md (`doc_checks`, `check_form`), dann Manifeste je (Art, Familie); verändernde fallen raus
-  (`writes`, `segment_writes`, `script_writes` folgt npm-/composer-Skripten samt `@ref`) — die Liste
+  (`writes`, `segment_writes` auch im allgemeinen Arm von `check_form`, `script_writes` folgt
+  npm-/composer-Skripten samt `@ref`, nicht `make`/`run-s`; php-cs-fixer/rector → `--dry-run`) — die Liste
   ist nie vollständig, darum steht im Briefing `git status --short` nach jedem Befehl als Gate.
   Skills: genannt (`named_skills`) und gesucht in Repo/Konto der Biene/Plugins (`skill_places`,
   `found_in`), fehlende im Briefing und auf stderr. `--host` reicht die Rollen-Optionen durch, das

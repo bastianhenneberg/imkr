@@ -735,7 +735,7 @@ imkr spawn check-fix --role pruefer --commits 4d5e6f --level kurz --print
 <p>imkr fixes the range to commit ids at once (other bees commit on; the range does not move with
 them; one commit alone is just that one), makes a review tree — a detached git worktree
 <code>.worktrees/&lt;repo&gt;/review-NAME</code> on the range's last commit, with <code>[worktree]</code> copy, symlink and
-<code>post_create</code> — and starts the bee there, so open changes of other bees in the shared tree are
+<code>post_create</code> as the reviewed commit's <code>.imkr.toml</code> has them — and starts the bee there, so open changes of other bees in the shared tree are
 not what it checks. What the briefing says about the project is read from that commit too (the
 review tree, or with <code>--print</code> the commit itself), never from the shared checkout. It names:</p>
 <ul>
@@ -753,10 +753,12 @@ review tree, or with <code>--print</code> the commit itself), never from the sha
   (code in them that starts with a known tool), then the manifests (<code>Cargo.toml</code>, <code>deny.toml</code>,
   <code>package.json</code> scripts, <code>composer.json</code>, <code>Makefile</code>/<code>justfile</code>) for what the docs leave out.
   What would change things is put in the form that only checks (<code>cargo fmt --check</code>,
-  <code>pint --test</code>, <code>ruff format --check</code>, <code>--check</code> for prettier's <code>--write</code>); servers, installs,
+  <code>pint --test</code>, <code>ruff format --check</code>, prettier with <code>--check</code>, <code>php-cs-fixer</code> and <code>rector</code>
+  with <code>--dry-run</code>); servers, installs,
   migrations and anything with a fixing or updating flag (<code>--fix</code>, <code>-w</code>, <code>-u</code>, <code>--update…</code>) are
   left out, as is what a line forbids. An <code>npm run</code> or <code>composer</code> script is judged by what it
   runs, followed into the scripts it calls: a <code>lint</code> that runs <code>eslint --fix</code> is no check.
+  <code>make</code> targets and <code>run-s</code>/<code>npm-run-all</code> are not followed;
   Because no such list is complete, the bee runs <code>git status --short</code> after every command: a
   command that changed the tree fails its gate. Warnings count as findings too;</li>
 <li>the steps of the level, <code>voll</code> (suite, gates, coverage per endpoint, code review, browser) or
@@ -775,7 +777,7 @@ notes = &quot;Log in as admin@example.test in the DevStack.&quot;
 <p>A Rust repository builds in <code>.worktrees/&lt;repo&gt;/.review-target</code> (<code>CARGO_TARGET_DIR</code> in the bee's
 session), shared by its review bees — not the main checkout's <code>target</code>, where a build of another
 commit would replace the binary a running server uses (a <code>CARGO_TARGET_DIR</code> of the caller's is
-kept, unless it is that <code>target</code>). On btrfs or xfs the first one is filled from the main <code>target</code>
+kept, unless it is that <code>target</code> or relative). On btrfs or xfs the first one is filled from the main <code>target</code>
 without taking room (<code>cp --reflink</code>), else it starts cold; two builds at once wait for each other
 on cargo's lock. The folder grows with every review and is never cleared by imkr — keeping it
 warm is its point: remove it (<code>rm -rf .worktrees/&lt;repo&gt;/.review-target</code>) while no review runs,

@@ -197,14 +197,24 @@ fn merged(project: Option<Vec<String>>, global: &[String]) -> Vec<String> {
 /// `main`: `global` with what its `.imkr.toml` says.
 pub fn setup_for(main: &Path, global: &Setup) -> Result<Setup> {
     let path = main.join(PROJECT_FILE);
-    let project = match std::fs::read_to_string(&path) {
-        Ok(text) => {
-            toml::from_str::<ProjectFile>(&text)
-                .with_context(|| format!("cannot read {}", path.display()))?
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => Some(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
+    };
+    setup_from(text.as_deref(), global)
+}
+
+/// [`setup_for`] with the project file's text given (`None`: no file), as
+/// a commit has it.
+pub fn setup_from(text: Option<&str>, global: &Setup) -> Result<Setup> {
+    let project = match text {
+        Some(text) => {
+            toml::from_str::<ProjectFile>(text)
+                .with_context(|| format!("cannot read {PROJECT_FILE}"))?
                 .worktree
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => ProjectSetup::default(),
-        Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
+        None => ProjectSetup::default(),
     };
     Ok(Setup {
         dir: global.dir.clone(),

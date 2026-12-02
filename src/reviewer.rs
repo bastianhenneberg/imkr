@@ -361,6 +361,7 @@ fn is_command(line: &str) -> bool {
             | "ruff"
             | "mypy"
             | "go"
+            | "prettier"
     ) || first.starts_with("vendor/bin/")
         || first.starts_with("./vendor/bin/")
 }
@@ -527,23 +528,6 @@ pub fn check_form(line: &str) -> Option<(String, Option<&'static str>)> {
     let words: Vec<&str> = line.split_whitespace().collect();
     let first = words[0];
     let second = words.get(1).copied().unwrap_or_default();
-    // Prettier checks with --check what it would write.
-    if program(&words).0 == "prettier" && words.iter().any(|w| matches!(*w, "--write" | "-w")) {
-        let out: Vec<&str> = words
-            .iter()
-            .map(|w| {
-                if matches!(*w, "--write" | "-w") {
-                    "--check"
-                } else {
-                    w
-                }
-            })
-            .collect();
-        return Some((out.join(" "), Some("prüft statt umzuformatieren")));
-    }
-    if words.iter().any(|w| writes(w)) {
-        return None;
-    }
     let add = |flag: &'static str| {
         let mut out: Vec<&str> = Vec::new();
         let mut put = false;
@@ -559,6 +543,28 @@ pub fn check_form(line: &str) -> Option<(String, Option<&'static str>)> {
         }
         Some((out.join(" "), Some("prüft statt umzuformatieren")))
     };
+    // Prettier checks with --check what it would write, bare or through npx.
+    if program(&words).0 == "prettier" {
+        let checks = ["--check", "-c", "--list-different", "-l"];
+        let write = |w: &str| matches!(w, "--write" | "-w");
+        if words.iter().any(|w| writes(w) && !write(w)) {
+            return None;
+        }
+        if words.iter().any(|w| checks.contains(w)) && !words.iter().any(|w| write(w)) {
+            return Some((line.to_owned(), None));
+        }
+        if !words.iter().any(|w| write(w)) {
+            return add("--check");
+        }
+        let out: Vec<&str> = words
+            .iter()
+            .map(|w| if write(w) { "--check" } else { w })
+            .collect();
+        return Some((out.join(" "), Some("prüft statt umzuformatieren")));
+    }
+    if words.iter().any(|w| writes(w)) {
+        return None;
+    }
     match first {
         "go" => matches!(second, "test" | "vet" | "build").then(|| (line.to_owned(), None)),
         "ruff" | "deno" if matches!(second, "format" | "fmt") => {
@@ -609,7 +615,14 @@ pub fn check_form(line: &str) -> Option<(String, Option<&'static str>)> {
             Some((out.join(" "), Some("prüft statt umzuformatieren")))
         }
         _ => {
-            if words.iter().any(|w| changes_things(w)) {
+            // Fixers have a mode that only says what they would change.
+            if matches!(program(&words).0, "php-cs-fixer" | "rector")
+                && !words.contains(&"--dry-run")
+            {
+                return add("--dry-run");
+            }
+            // The same judgment as for a script's commands.
+            if segment_writes(line) {
                 return None;
             }
             // `npm run X`: the script name decides.
@@ -1538,6 +1551,21 @@ pub fn fill(
     (text, lacking)
 }
 
+/// The worktree setup with `.imkr.toml` as of commit `rev`, not as the
+/// shared checkout has it now.
+pub fn setup_at(
+    main: &Path,
+    rev: &str,
+    global: &crate::worktree::Setup,
+) -> Result<crate::worktree::Setup> {
+    let text = git(
+        main,
+        &["show", &format!("{rev}:{}", crate::worktree::PROJECT_FILE)],
+    )
+    .ok();
+    crate::worktree::setup_from(text.as_deref(), global)
+}
+
 /// The folder the review tree of bee `name` goes in: beside the other
 /// worktrees of `main` (`.worktrees/<repo>/review-NAME`).
 pub fn tree_dir(main: &Path, name: &str, setup: &crate::worktree::Setup) -> Result<PathBuf> {
@@ -1556,7 +1584,8 @@ pub fn make_tree(
     to: &str,
     global: &crate::worktree::Setup,
 ) -> Result<(PathBuf, Vec<String>)> {
-    let setup = crate::worktree::setup_for(main, global)?;
+    // `[worktree]` as the reviewed commit has it.
+    let setup = setup_at(main, to, global)?;
     let dir = tree_dir(main, name, &setup)?;
     if dir.symlink_metadata().is_ok() {
         bail!(
@@ -1627,8 +1656,11 @@ fn build_dir_with(
     make: bool,
     given: Option<PathBuf>,
 ) -> Option<(PathBuf, Vec<String>)> {
-    // The caller's own, unless it is the main checkout's `target`.
-    let given = given.filter(|given| !same_place(given, &main.join("target")));
+    // The caller's own, unless it is the main checkout's `target`, or
+    // relative: the bee's shell resolves that in another folder.
+    let given = given
+        .filter(|given| given.is_absolute())
+        .filter(|given| !same_place(given, &main.join("target")));
     if let Some(given) = given {
         return Some((
             given.clone(),
@@ -1802,6 +1834,43 @@ mod tests {
         assert_eq!(form("deno fmt"), Some(("deno fmt --check".into(), true)));
         assert_eq!(form("go test ./..."), Some(("go test ./...".into(), false)));
         assert_eq!(form("ruff check ."), Some(("ruff check .".into(), false)));
+    }
+
+    #[test]
+    fn fixers_are_put_in_their_dry_run_and_prettier_checks_bare_too() {
+        let form = |l: &str| check_form(l).map(|(l, why)| (l, why.is_some()));
+        assert_eq!(
+            form("vendor/bin/rector process"),
+            Some(("vendor/bin/rector process --dry-run".into(), true))
+        );
+        assert_eq!(
+            form("vendor/bin/php-cs-fixer fix src"),
+            Some(("vendor/bin/php-cs-fixer fix src --dry-run".into(), true))
+        );
+        assert_eq!(
+            form("vendor/bin/rector process --dry-run"),
+            Some(("vendor/bin/rector process --dry-run".into(), false))
+        );
+        // The generic arm judges like a script's command does.
+        assert_eq!(check_form("vendor/bin/phpstan analyse --fix"), None);
+        assert_eq!(check_form("npm run x -- migrate"), None);
+        assert_eq!(
+            form("prettier -w ."),
+            Some(("prettier --check .".into(), true))
+        );
+        assert_eq!(
+            form("prettier --write src"),
+            Some(("prettier --check src".into(), true))
+        );
+        assert_eq!(
+            form("prettier ."),
+            Some(("prettier . --check".into(), true))
+        );
+        assert_eq!(
+            form("npx prettier --check ."),
+            Some(("npx prettier --check .".into(), false))
+        );
+        assert_eq!(check_form("prettier -w . --fix"), None);
     }
 
     #[test]
@@ -2232,10 +2301,40 @@ mod tests {
     }
 
     #[test]
+    fn the_review_tree_is_set_up_as_the_commit_says() {
+        let repo = repo("setup");
+        std::fs::write(repo.join(".imkr.toml"), "[worktree]\ncopy = [\".env\"]\n").unwrap();
+        sh(&repo, "git add .imkr.toml && git commit -qm setup");
+        let to = git(&repo, &["rev-parse", "HEAD"]).unwrap();
+        std::fs::write(repo.join(".env"), "SECRET=1\n").unwrap();
+        std::fs::write(repo.join("big"), "x").unwrap();
+        // The shared checkout's open change would link `big` and copy nothing.
+        std::fs::write(repo.join(".imkr.toml"), "[worktree]\nsymlink = [\"big\"]\n").unwrap();
+        let setup = setup_at(&repo, &to, &Default::default()).unwrap();
+        assert_eq!(setup.copy, [".env"]);
+        assert!(setup.symlink.is_empty());
+        let (tree, notes) = make_tree(&repo, "x", &to, &Default::default()).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(tree.join(".env")).unwrap(),
+            "SECRET=1\n"
+        );
+        assert!(!tree.join("big").exists());
+        assert!(notes.iter().any(|n| n.contains("copied .env")), "{notes:?}");
+        let _ = std::fs::remove_dir_all(repo.parent().unwrap());
+    }
+
+    #[test]
     fn rust_reviews_build_beside_not_in_the_main_target() {
         let repo = repo("target");
         let tree = repo.parent().unwrap().join(".worktrees/repo/review-x");
         assert!(build_dir(&repo, &tree, false, false).is_none());
+        // A relative one would point elsewhere from the bee's shell.
+        let relative = build_dir_with(&repo, &tree, false, Some("target".into())).unwrap();
+        assert!(
+            relative.0.ends_with(".review-target"),
+            "{}",
+            relative.0.display()
+        );
         // The caller's own folder is kept, the main checkout's is not.
         let own = build_dir_with(&repo, &tree, false, Some("/x/t".into())).unwrap();
         assert_eq!(own.0, PathBuf::from("/x/t"));

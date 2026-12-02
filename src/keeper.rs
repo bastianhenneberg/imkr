@@ -1073,7 +1073,7 @@ fn review_brief(
         build.extend(notes);
         tree
     } else {
-        let setup = crate::worktree::setup_for(&main, &config.worktree)?;
+        let setup = reviewer::setup_at(&main, &range.to, &config.worktree)?;
         reviewer::tree_dir(&main, name, &setup)?
     };
     // The project as of the reviewed commit, not the shared checkout.
