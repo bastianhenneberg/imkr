@@ -712,12 +712,18 @@ imkr question add --ref F1 --stdin < question.txt                               
 imkr question answer F1 "Keep it, delete after the release."     # your answer, word for word
 imkr question drop F2 --by F1                                     # taken over, or not needed
 imkr question ls [--all] [--json]
-imkr question pane                # the board above the message pane, for a running keeper
+imkr question ls --answers [--last 10] [--json]   # the answered ones, the latest first
+imkr question pane                # board and answers above the message pane, for a running keeper
 ```
 
 `imkr keeper` opens the board above the message pane: the open questions with where they come
 from, the recommendation and which questions they refer to, live. Answered and dropped ones leave
-it (`ls --all` keeps them, with the answer and its time). Numbers count on per session and are
+it (`ls --all` keeps them, with the answer and its time). Under it, the **answers** pane shows the
+last ten answered questions, the latest first: number and time, the question cut to one line,
+your answer word for word. `a` there shows all of them and back; ↑↓ (`j`/`k`, PgUp/PgDn, `g`/`G`)
+scroll both panes. A keeper window from before gets the answers pane with `imkr question pane`
+(or `imkr -s SESSION question pane` from elsewhere): it adds only what is missing and changes
+nothing else. Nothing is ever deleted from the board. Numbers count on per session and are
 never given twice. The sidebar shows `?2` before a session with two open questions, `imkr ls
 --json` as `questions`. `frage` works as well as `question`, `-s` names another session.
 

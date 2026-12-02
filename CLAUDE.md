@@ -1005,6 +1005,14 @@ Projekt-Slug: `imkr`
   Fragen: `question::open_count` in `client::local_sessions` → `SessionInfo::questions` →
   `SessionRow::questions` (`?N` vor dem Namen), `ls --json`. Antworten im Pane selbst: später
   (Keeper-Entscheid 25.11.).
+  Antworten-Pane (#10599): `ls --answers [--last N] --follow` (`answer_lines`, `Board::answered`
+  nach `closed_at`, neueste oben, je Eintrag `F12 13:37 Frage…` + `→ Antwort` wörtlich,
+  `LAST_ANSWERS` 10, Taste `a` = alle; überholte nicht). `board_pane` legt es per
+  `Request::New.below` (Column-Split ohne Swap, `QUESTIONS_SHARE` 0.6) unter das questions-Pane;
+  `open_pane` ergänzt nur, was fehlt (bestehender Keeper: `imkr -s S question pane`).
+  `follow_board` zeichnet nur, was passt (`screen_of`, letzte Zeile `↓ N more rows`), Raw-Mode
+  für ↑↓/j/k/PgUp/PgDn/g/G. Gespeichert war schon alles, nichts löscht. E2E
+  `tests/answers_pane.py NEU ALT OUT` (altes Fenster mit altem Binary, tmux-Abzug).
 - Getippter Rückfall erst bei echter Ruhe (#9379, v0.21.93): `QUIET_BEFORE_TYPING` (5 s ohne
   Ausgabe) zusätzlich zu `HOOK_WITHIN`. Gemeldetes idle allein genügt nicht — zwischen zwei
   Zügen meldet ein Agent kurz idle, während er mitten in der Arbeit ist, und genau dann traf

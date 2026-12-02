@@ -288,6 +288,7 @@ fn run_one(command: &[String]) -> Result<()> {
                 by: None,
                 ratio: None,
                 above: false,
+                below: false,
             })?;
             print_new(&o, reply, at.window)
         }
@@ -306,6 +307,7 @@ fn run_one(command: &[String]) -> Result<()> {
                 by: None,
                 ratio: None,
                 above: false,
+                below: false,
             })?;
             if let Some(name) = o.value('n') {
                 client::request(Request::Rename {

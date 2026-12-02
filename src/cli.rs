@@ -2252,6 +2252,7 @@ pub fn new(args: &[String]) -> Result<()> {
         by,
         ratio: None,
         above: false,
+        below: false,
     })?;
     if let (Some(name), Some(window)) = (name, value["workspace"].as_u64()) {
         client::request(Request::Rename {
@@ -2330,6 +2331,7 @@ pub fn new_hosted(here: &std::path::Path, remote: &client::Remote, args: &[Strin
             by: None,
             ratio: None,
             above: false,
+            below: false,
         },
     )?;
     let window = value["workspace"].as_u64().unwrap_or_default() as u8;

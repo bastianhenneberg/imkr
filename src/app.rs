@@ -3773,12 +3773,17 @@ impl App {
                 by,
                 ratio,
                 above,
+                below,
             } => {
                 // Who asked for the session, not for the pane: given, it
                 // marks this session from now on (#9087).
                 self.take_by(by);
-                let axis = if above { Axis::Column } else { Axis::Row };
-                self.new_pane(&command, float, workspace, cwd, fresh, (axis, ratio))
+                let axis = if above || below {
+                    Axis::Column
+                } else {
+                    Axis::Row
+                };
+                self.new_pane(&command, float, workspace, cwd, fresh, (axis, ratio, above))
             }
             Request::Worktree {
                 name,
@@ -4921,7 +4926,7 @@ impl App {
                 Some(self.workspace),
                 None,
                 false,
-                (Axis::Row, None),
+                (Axis::Row, None, false),
             )?;
         }
         let panes = self.ws.layout.panes();
@@ -5380,7 +5385,7 @@ impl App {
             Some(target),
             Some(dir.clone()),
             started_for,
-            (Axis::Row, None),
+            (Axis::Row, None, false),
         )?;
         let n = reply["workspace"].as_u64().map_or(n, |w| w as u8);
         if let (Some((tool, name)), Some(pane)) = (account, reply["pane"].as_u64())
@@ -5465,7 +5470,7 @@ impl App {
         workspace: Option<u8>,
         cwd: Option<PathBuf>,
         fresh: bool,
-        (axis, ratio): (Axis, Option<f32>),
+        (axis, ratio, on_top): (Axis, Option<f32>, bool),
     ) -> Reply {
         // `imkr new --start --window 0` started this server for this very
         // program: it belongs in the first window, not in a second one
@@ -5508,9 +5513,9 @@ impl App {
             let split = ws.focus;
             if ws.is_floating(split) || !ws.split_at(axis, id, ratio.unwrap_or(0.5)) {
                 ws.add_float(id, body);
-            } else if axis == Axis::Column {
-                // Split along a column only for `above` (`Request::New`):
-                // the new pane takes the upper place, with the share given.
+            } else if on_top {
+                // `above` (`Request::New`): the new pane takes the upper
+                // place, with the share given; `below` leaves it under.
                 ws.layout.swap(split, id);
             }
         }

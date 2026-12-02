@@ -414,6 +414,8 @@ const COMMANDS: &[Command] = &[
             "--stdin",
             "--by",
             "--all",
+            "--answers",
+            "--last",
             "--json",
             "--follow",
         ],

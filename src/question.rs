@@ -73,6 +73,17 @@ impl Board {
         self.questions.iter().filter(|q| q.state == State::Open)
     }
 
+    /// The answered questions, the latest answer first.
+    pub fn answered(&self) -> Vec<&Question> {
+        let mut answered: Vec<&Question> = self
+            .questions
+            .iter()
+            .filter(|q| q.state == State::Answered)
+            .collect();
+        answered.sort_by_key(|q| std::cmp::Reverse((q.closed_at.unwrap_or(0), q.id)));
+        answered
+    }
+
     /// Adds a question and returns its number.
     pub fn add(&mut self, mut question: Question) -> u32 {
         let id = self
@@ -236,6 +247,56 @@ pub fn lines(board: &Board, session: &str, width: usize, all: bool) -> Vec<Strin
     out
 }
 
+/// How many answers the answers pane shows until `a` shows them all.
+pub const LAST_ANSWERS: usize = 10;
+
+/// The lines that show the answered questions of `board` in a pane
+/// `width` wide, the latest first, two or three rows each so that a
+/// narrow pane still shows several: number, time and the question cut to
+/// one line, then the answer word for word. With `last`, only that many.
+pub fn answer_lines(
+    board: &Board,
+    session: &str,
+    width: usize,
+    last: Option<usize>,
+) -> Vec<String> {
+    let width = width.max(20);
+    let answered = board.answered();
+    let head = match (answered.len(), last) {
+        (0, _) => format!("answers of {session}: none yet"),
+        (n, Some(last)) if n > last => format!("answers of {session}: {n}, last {last} · a: all"),
+        (n, Some(_)) => format!("answers of {session}: {n}"),
+        (n, None) => format!("answers of {session}: {n}, all · a: last {LAST_ANSWERS}"),
+    };
+    let mut out = wrap(&head, width, "");
+    for q in answered.into_iter().take(last.unwrap_or(usize::MAX)) {
+        let mut head = format!("F{}", q.id);
+        if let Some(at) = q.closed_at.and_then(crate::protocol::chrono_like) {
+            head.push_str(&format!(" {at}"));
+        }
+        let room = width.saturating_sub(head.chars().count() + 1);
+        if room >= 8 {
+            out.push(format!("{head} {}", one_line(&q.text, room)));
+        } else {
+            out.push(head);
+        }
+        if let Some(answer) = &q.answer {
+            out.extend(wrap(&format!("→ {answer}"), width, "  "));
+        }
+    }
+    out
+}
+
+/// `text` on one line of at most `room` characters, cut with `…`.
+fn one_line(text: &str, room: usize) -> String {
+    let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if words.chars().count() <= room {
+        return words;
+    }
+    let cut: String = words.chars().take(room.saturating_sub(1)).collect();
+    format!("{}…", cut.trim_end())
+}
+
 /// `text` broken into lines of at most `width` characters, each starting
 /// with `indent`; a word longer than a line is cut.
 fn wrap(text: &str, width: usize, indent: &str) -> Vec<String> {
@@ -272,6 +333,7 @@ const USAGE: &str =
        imkr question answer F12 [--stdin | ANSWER]
        imkr question drop F12 [--by F14]
        imkr question ls [--all] [--json] [--follow]
+       imkr question ls --answers [--last N] [--json] [--follow]
        imkr question pane
   the questions this session's keeper still has to ask; -s picks another session";
 
@@ -335,17 +397,46 @@ pub fn cli(args: &[String]) -> Result<()> {
         }
         "ls" | "list" => {
             let all = crate::cli::take_flag(&mut rest, "--all");
+            let answers = crate::cli::take_flag(&mut rest, "--answers");
             let json = crate::cli::take_flag(&mut rest, "--json");
             let follow = crate::cli::take_flag(&mut rest, "--follow")
                 || crate::cli::take_flag(&mut rest, "-f");
-            if !rest.is_empty() {
+            let last = crate::cli::take_value(&mut rest, "--last")?
+                .map(|n| {
+                    n.parse::<usize>()
+                        .ok()
+                        .filter(|n| *n > 0)
+                        .with_context(|| format!("--last wants a count, not {n:?}"))
+                })
+                .transpose()?;
+            if !rest.is_empty() || (last.is_some() && !answers) {
                 bail!(USAGE);
             }
             if follow {
-                return follow_board(&file, &session, all);
+                let view = if answers {
+                    View::Answers {
+                        last: last.unwrap_or(LAST_ANSWERS),
+                    }
+                } else {
+                    View::Questions { all }
+                };
+                return follow_board(&file, &session, view);
             }
             let board = read(&file)?;
-            if json {
+            if answers {
+                if json {
+                    let shown: Vec<&Question> = board
+                        .answered()
+                        .into_iter()
+                        .take(last.unwrap_or(usize::MAX))
+                        .collect();
+                    println!("{}", serde_json::to_string_pretty(&shown)?);
+                } else {
+                    for line in answer_lines(&board, &session, 100, last) {
+                        println!("{line}");
+                    }
+                }
+            } else if json {
                 let shown: Vec<&Question> = board
                     .questions
                     .iter()
@@ -386,66 +477,156 @@ fn text_of(rest: &mut Vec<String>) -> Result<String> {
     Ok(text)
 }
 
+/// What a following pane shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum View {
+    /// The open questions, or all of them.
+    Questions { all: bool },
+    /// The answered ones, the latest `last` until `a` shows them all.
+    Answers { last: usize },
+}
+
 /// Shows the board in a pane and draws it again when it changes or the
-/// pane gets another size, until the pane is closed.
-fn follow_board(file: &Path, session: &str, all: bool) -> Result<()> {
-    let mut shown: Option<(Vec<String>, (u16, u16))> = None;
+/// pane gets another size, until the pane is closed. Only what fits is
+/// drawn; ↑↓ (j/k, PgUp/PgDn, g/G) scroll, `a` in the answers pane
+/// switches between the last few and all of them.
+fn follow_board(file: &Path, session: &str, view: View) -> Result<()> {
+    use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
+    let mut shown: Option<(Vec<String>, (u16, u16), usize)> = None;
     let mut out = std::io::stdout().lock();
+    // Keys come one by one, without echo; without a terminal there are none.
+    let raw = crossterm::terminal::enable_raw_mode().is_ok();
     // No cursor blinking in a board nobody types into.
     let _ = write!(out, "\x1b[?25l");
-    loop {
+    let mut every = false;
+    let mut top = 0usize;
+    let result = loop {
         let size = crossterm::terminal::size().unwrap_or((40, 20));
-        let board = match read(file) {
-            Ok(board) => lines(&board, session, size.0 as usize, all),
+        let lines = match read(file) {
+            Ok(board) => match view {
+                View::Questions { all } => lines(&board, session, size.0 as usize, all),
+                View::Answers { last } => {
+                    answer_lines(&board, session, size.0 as usize, (!every).then_some(last))
+                }
+            },
             Err(e) => vec![format!("{e:#}")],
         };
-        if shown.as_ref() != Some(&(board.clone(), size)) {
-            let mut screen = String::from("\x1b[H\x1b[2J");
-            for (i, line) in board.iter().enumerate() {
-                if i > 0 {
-                    screen.push_str("\r\n");
-                }
-                // The heading and each question's number stand out.
-                if i == 0 || line.starts_with('F') {
-                    screen.push_str(&format!("\x1b[1m{line}\x1b[0m"));
-                } else {
-                    screen.push_str(line);
-                }
-            }
+        let rows = (size.1 as usize).max(1);
+        top = top.min(lines.len().saturating_sub(rows));
+        if shown.as_ref() != Some(&(lines.clone(), size, top)) {
+            let screen = screen_of(&lines, top, rows);
             if write!(out, "{screen}").and_then(|()| out.flush()).is_err() {
-                return Ok(());
+                break Ok(());
             }
-            shown = Some((board, size));
+            shown = Some((lines, size, top));
         }
-        std::thread::sleep(std::time::Duration::from_millis(500));
+        if !raw {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            continue;
+        }
+        if !crossterm::event::poll(std::time::Duration::from_millis(500)).unwrap_or(false) {
+            continue;
+        }
+        let Ok(Event::Key(key)) = crossterm::event::read() else {
+            continue;
+        };
+        if key.kind == KeyEventKind::Release {
+            continue;
+        }
+        let page = rows.saturating_sub(1).max(1);
+        match key.code {
+            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => break Ok(()),
+            KeyCode::Char('a') if matches!(view, View::Answers { .. }) => {
+                every = !every;
+                top = 0;
+            }
+            KeyCode::Up | KeyCode::Char('k') => top = top.saturating_sub(1),
+            KeyCode::Down | KeyCode::Char('j') => top += 1,
+            KeyCode::PageUp => top = top.saturating_sub(page),
+            KeyCode::PageDown | KeyCode::Char(' ') => top += page,
+            KeyCode::Home | KeyCode::Char('g') => top = 0,
+            KeyCode::End | KeyCode::Char('G') => top = usize::MAX,
+            _ => {}
+        }
+    };
+    if raw {
+        let _ = crossterm::terminal::disable_raw_mode();
     }
+    result
+}
+
+/// The screen that shows `rows` of `lines` from `top` on: the heading and
+/// each question's number in bold. When more follows, the last row says
+/// how much instead of cutting it off unseen.
+fn screen_of(lines: &[String], top: usize, rows: usize) -> String {
+    let below = lines.len().saturating_sub(top + rows);
+    let shown = if below > 0 {
+        rows.saturating_sub(1)
+    } else {
+        rows
+    };
+    let mut screen = String::from("\x1b[H\x1b[2J");
+    for (i, line) in lines.iter().enumerate().skip(top).take(shown) {
+        if i > top {
+            screen.push_str("\r\n");
+        }
+        if i == 0 || line.starts_with('F') {
+            screen.push_str(&format!("\x1b[1m{line}\x1b[0m"));
+        } else {
+            screen.push_str(line);
+        }
+    }
+    if below > 0 {
+        if shown > 0 {
+            screen.push_str("\r\n");
+        }
+        // Counted from what the last row would have shown.
+        screen.push_str(&format!("\x1b[2m↓ {} more rows · j/k\x1b[0m", below + 1));
+    }
+    screen
 }
 
 /// The share of the right column the question board leaves the message
 /// pane under it.
 const BOARD_SHARE: f32 = 0.55;
 
+/// The share of the board's place the open questions keep above the
+/// answers.
+const QUESTIONS_SHARE: f32 = 0.6;
+
 /// `imkr question pane`: puts the board of this session above its message
 /// pane (the pane named `mail`, as `imkr keeper` makes it), else beside the
-/// focused pane.
+/// focused pane, and the answers under it. A session that has the board
+/// already only gets what it lacks: so a running keeper gets the answers
+/// pane by this command, nothing else changes.
 pub fn open_pane(session: &str) -> Result<()> {
     use crate::protocol::Request;
     let socket = crate::protocol::session_socket(session)?;
     let panes = crate::client::request_at(&socket, Request::List)?;
     let list = panes.as_array().cloned().unwrap_or_default();
-    if list.iter().any(|p| p["name"].as_str() == Some("questions")) {
-        println!("this session has its question pane already");
-        return Ok(());
-    }
-    let mail = list
-        .iter()
-        .find(|p| p["name"].as_str() == Some("mail"))
-        .and_then(|p| p["pane"].as_u64());
+    let named = |name: &str| {
+        list.iter()
+            .find(|p| p["name"].as_str() == Some(name))
+            .and_then(|p| p["pane"].as_u64())
+            .map(|p| p as crate::layout::PaneId)
+    };
     let back = list
         .iter()
         .find(|p| p["focused"].as_bool() == Some(true))
         .and_then(|p| p["pane"].as_u64());
-    board_pane(&socket, mail.map(|m| m as crate::layout::PaneId))?;
+    match (named("questions"), named("answers")) {
+        (Some(_), Some(_)) => {
+            println!("this session has its question and answers panes already");
+            return Ok(());
+        }
+        (Some(questions), None) => {
+            answers_pane(&socket, questions)?;
+            println!("answers pane added under the questions");
+        }
+        (None, _) => {
+            board_pane(&socket, named("mail"))?;
+        }
+    }
     if let Some(back) = back {
         let _ = crate::client::request_at(&socket, Request::Reveal { pane: back as _ });
     }
@@ -454,39 +635,76 @@ pub fn open_pane(session: &str) -> Result<()> {
 
 /// Opens the board pane in the session at `socket`: above pane `mail`
 /// when there is one (it is focused first, the board goes on top), else
-/// beside the focused pane. Returns its pane.
+/// beside the focused pane; and the answers pane under it. Returns the
+/// board's pane.
 pub fn board_pane(socket: &Path, mail: Option<crate::layout::PaneId>) -> Result<u64> {
+    let pane = follow_pane(
+        socket,
+        mail,
+        &["ls"],
+        if mail.is_some() { BOARD_SHARE } else { 0.7 },
+        mail.is_some(),
+        "questions",
+    )?;
+    answers_pane(socket, pane as _)?;
+    Ok(pane)
+}
+
+/// Opens the answers pane under the board pane `questions`.
+fn answers_pane(socket: &Path, questions: crate::layout::PaneId) -> Result<u64> {
+    follow_pane(
+        socket,
+        Some(questions),
+        &["ls", "--answers"],
+        QUESTIONS_SHARE,
+        false,
+        "answers",
+    )
+}
+
+/// A pane running `imkr question ARGS --follow`, named `name`: split off
+/// `beside` (focused first) along a column when `above` or under it, else
+/// off the focused pane.
+fn follow_pane(
+    socket: &Path,
+    beside: Option<crate::layout::PaneId>,
+    args: &[&str],
+    ratio: f32,
+    above: bool,
+    name: &str,
+) -> Result<u64> {
     use crate::protocol::Request;
     let imkr = std::env::current_exe()
         .map(|exe| exe.display().to_string())
         .unwrap_or_else(|_| "imkr".to_owned());
-    if let Some(mail) = mail {
-        crate::client::request_at(socket, Request::Reveal { pane: mail })?;
+    if let Some(beside) = beside {
+        crate::client::request_at(socket, Request::Reveal { pane: beside })?;
     }
+    let mut command = vec![imkr, "question".to_owned()];
+    command.extend(args.iter().map(|a| (*a).to_owned()));
+    command.push("--follow".to_owned());
     let reply = crate::client::request_at(
         socket,
         Request::New {
-            command: vec![
-                imkr,
-                "question".to_owned(),
-                "ls".to_owned(),
-                "--follow".to_owned(),
-            ],
+            command,
             float: false,
             workspace: None,
             cwd: None,
             fresh: false,
             by: None,
-            ratio: Some(if mail.is_some() { BOARD_SHARE } else { 0.7 }),
-            above: mail.is_some(),
+            ratio: Some(ratio),
+            above,
+            below: !above && beside.is_some(),
         },
     )?;
-    let pane = reply["pane"].as_u64().context("no pane for the board")?;
+    let pane = reply["pane"]
+        .as_u64()
+        .with_context(|| format!("no pane for the {name}"))?;
     let _ = crate::client::request_at(
         socket,
         Request::Rename {
             target: crate::protocol::RenameTarget::Pane(pane as _),
-            name: Some("questions".to_owned()),
+            name: Some(name.to_owned()),
         },
     );
     Ok(pane)
@@ -570,6 +788,100 @@ mod tests {
         let everything = lines(&board, "keeper", 80, true).join("\n");
         assert!(everything.contains("F2 ✓"), "{everything}");
         assert!(everything.contains("answer: ja"), "{everything}");
+    }
+
+    fn answered_board(n: u32) -> Board {
+        let mut board = Board::default();
+        for i in 1..=n {
+            board.add(Question {
+                text: format!("Frage {i}: soll die Biene den alten Zweig loeschen oder behalten?"),
+                ..Question::default()
+            });
+        }
+        board
+    }
+
+    #[test]
+    fn the_answers_pane_shows_the_latest_answer_first_and_only_the_last_few() {
+        let mut board = answered_board(14);
+        // Answered out of order: the time of the answer decides, not the number.
+        for (id, at) in [(3, 300), (1, 100), (2, 200)] {
+            board.answer(id, &format!("Antwort {id}"), at).unwrap();
+        }
+        for id in 4..=13 {
+            board
+                .answer(id, &format!("Antwort {id}"), 1000 + id as u64)
+                .unwrap();
+        }
+        board.drop(14, None, 5000).unwrap();
+        let order: Vec<u32> = board.answered().iter().map(|q| q.id).collect();
+        assert_eq!(order, vec![13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1]);
+
+        let shown = answer_lines(&board, "keeper", 40, Some(LAST_ANSWERS));
+        let text = shown.join("\n");
+        assert!(text.starts_with("answers of keeper: 13, last 10"), "{text}");
+        assert!(text.contains("a: all"), "{text}");
+        assert!(text.contains("F13"), "{text}");
+        assert!(text.contains("F4"), "{text}");
+        assert!(!text.contains("F3"), "only the last ten: {text}");
+        assert!(!text.contains("F14"), "a dropped one has no answer: {text}");
+        assert!(shown.iter().all(|l| l.chars().count() <= 40), "{shown:?}");
+        let first = shown.iter().position(|l| l.starts_with("F13 ")).unwrap();
+        assert_eq!(shown[first].chars().count(), 40, "{shown:?}");
+        assert!(shown[first].ends_with('…'), "question cut to one line");
+        assert!(shown[first].contains("Frage 13: soll"), "{shown:?}");
+        assert_eq!(shown[first + 1], "  → Antwort 13");
+        assert!(
+            shown[first + 2].starts_with("F12 "),
+            "no blank rows between: {shown:?}"
+        );
+
+        let all = answer_lines(&board, "keeper", 40, None).join("\n");
+        assert!(all.contains("\nF1 "), "{all}");
+        assert!(all.contains("a: last 10"), "{all}");
+    }
+
+    #[test]
+    fn an_answer_is_shown_word_for_word_however_long() {
+        let mut board = answered_board(1);
+        let answer = "Ja, aber erst nach dem Release am Freitag, und den Zweig vorher sichern.";
+        board.answer(1, answer, 10).unwrap();
+        let shown = answer_lines(&board, "keeper", 30, Some(10));
+        let start = shown.iter().position(|l| l.starts_with("  → ")).unwrap();
+        let joined = shown[start..]
+            .iter()
+            .map(|l| l.trim())
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert_eq!(joined, format!("→ {answer}"));
+        assert_eq!(
+            answer_lines(&Board::default(), "keeper", 30, Some(10)),
+            ["answers of keeper: none yet"]
+        );
+    }
+
+    #[test]
+    fn a_following_pane_draws_only_the_rows_it_has_from_where_it_is_scrolled() {
+        let lines: Vec<String> = (0..10).map(|i| format!("line {i}")).collect();
+        let screen = screen_of(&lines, 3, 4);
+        assert_eq!(screen.matches("\r\n").count(), 3, "{screen:?}");
+        assert!(
+            screen.contains("line 3") && screen.contains("line 5"),
+            "{screen:?}"
+        );
+        assert!(
+            !screen.contains("line 6") && !screen.contains("line 2"),
+            "{screen:?}"
+        );
+        assert!(
+            screen.contains("↓ 4 more rows"),
+            "the cut is said: {screen:?}"
+        );
+        let end = screen_of(&lines, 6, 4);
+        assert!(
+            end.contains("line 9") && !end.contains("more rows"),
+            "{end:?}"
+        );
     }
 
     #[test]

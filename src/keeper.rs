@@ -403,6 +403,7 @@ fn start(
                 by: by.clone(),
                 ratio: None,
                 above: false,
+                below: false,
             },
         )
     }
@@ -614,6 +615,7 @@ fn mail_pane(socket: &Path, agent: PaneId) {
             by: None,
             ratio: Some(MAIL_SHARE),
             above: false,
+            below: false,
         },
     );
     let reply = match reply {

@@ -657,6 +657,11 @@ pub enum Request {
         /// it and put it beside.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         above: bool,
+        /// The new pane goes under the one it splits instead of beside it,
+        /// that one keeping `ratio`: the answers under the question board.
+        /// Older servers do not know it and put it beside.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        below: bool,
     },
     /// Shows pane `pane` on this connection from now on: after the reply,
     /// its history and screen and then its output come as
@@ -1163,6 +1168,7 @@ mod tests {
                 by: Some("laptop:imker/0".into()),
                 ratio: None,
                 above: false,
+                below: false,
             }),
             ClientMsg::Request(Request::Tap {
                 pane: 4,
