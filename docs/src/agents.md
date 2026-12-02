@@ -671,7 +671,8 @@ imkr fixes the range to commit ids at once (other bees commit on; the range does
 them; one commit alone is just that one), makes a review tree — a detached git worktree
 `.worktrees/<repo>/review-NAME` on the range's last commit, with `[worktree]` copy, symlink and
 `post_create` — and starts the bee there, so open changes of other bees in the shared tree are
-not what it checks. The briefing names:
+not what it checks. What the briefing says about the project is read from that commit too (the
+review tree, or with `--print` the commit itself), never from the shared checkout. It names:
 
 - the range, with `git log` and `git diff --stat`;
 - the project's rules: `AGENTS.md` and `CLAUDE.md` with their sections and lines, to be read,
@@ -687,8 +688,12 @@ not what it checks. The briefing names:
   (code in them that starts with a known tool), then the manifests (`Cargo.toml`, `deny.toml`,
   `package.json` scripts, `composer.json`, `Makefile`/`justfile`) for what the docs leave out.
   What would change things is put in the form that only checks (`cargo fmt --check`,
-  `pint --test`, `--check` for `--write`); servers, installs, migrations and fixes are left out,
-  as is what a line forbids;
+  `pint --test`, `ruff format --check`, `--check` for prettier's `--write`); servers, installs,
+  migrations and anything with a fixing or updating flag (`--fix`, `-w`, `-u`, `--update…`) are
+  left out, as is what a line forbids. An `npm run` or `composer` script is judged by what it
+  runs, followed into the scripts it calls: a `lint` that runs `eslint --fix` is no check.
+  Because no such list is complete, the bee runs `git status --short` after every command: a
+  command that changed the tree fails its gate. Warnings count as findings too;
 - the steps of the level, `voll` (suite, gates, coverage per endpoint, code review, browser) or
   `kurz` (suite, gates, the fix), the browser part only for a web app (`[review] web` decides
   where imkr guesses wrong), with the warning that a DevStack serves the shared tree, not the
@@ -706,13 +711,16 @@ notes = "Log in as admin@example.test in the DevStack."
 
 A Rust repository builds in `.worktrees/<repo>/.review-target` (`CARGO_TARGET_DIR` in the bee's
 session), shared by its review bees — not the main checkout's `target`, where a build of another
-commit would replace the binary a running server uses. On btrfs or xfs the first one is filled
-from the main `target` without taking room (`cp --reflink`), else it starts cold; two builds at
-once wait for each other on cargo's lock. `--brief` adds the keeper's own notes, `--print` only
+commit would replace the binary a running server uses (a `CARGO_TARGET_DIR` of the caller's is
+kept, unless it is that `target`). On btrfs or xfs the first one is filled from the main `target`
+without taking room (`cp --reflink`), else it starts cold; two builds at once wait for each other
+on cargo's lock. The folder grows with every review and is never cleared by imkr — keeping it
+warm is its point: remove it (`rm -rf .worktrees/<repo>/.review-target`) while no review runs,
+and the next build is cold. `--brief` adds the keeper's own notes, `--print` only
 shows the briefing. Its text is `roles/reviewer.md` next to the config if you put one there
 (`{{range}}`, `{{rules}}`, `{{skills}}`, `{{commands}}` and the others; one it lacks is added at
-its end). Afterwards `imkr worktree merge review/NAME` takes the bee's tests over and
-`imkr worktree rm review-NAME` removes the tree.
+its end). Afterwards `imkr worktree merge review/NAME` takes the bee's tests over and removes the
+tree with them; without tests `imkr worktree rm review-NAME --force` removes it.
 
 When a bee stops, its keeper hears it without asking: a session started for somebody
 (`imkr spawn`, `imkr new --by ADDRESS`) sends them a message when its agent is done, blocked or

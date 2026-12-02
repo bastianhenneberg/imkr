@@ -182,7 +182,9 @@ def run(binary):
         (repo / 'AGENTS.md').write_text(AGENTS)
         (repo / 'CLAUDE.md').write_text('@AGENTS.md\n')
         (repo / 'Cargo.toml').write_text('[package]\nname = "app"\nversion = "0.1.0"\n')
-        (repo / 'package.json').write_text('{"devDependencies":{"vite":"8"}}')
+        (repo / 'package.json').write_text(
+            '{"devDependencies":{"vite":"8"},'
+            '"scripts":{"lint":"eslint . --fix","test":"vitest run"}}')
         skill = repo / '.claude' / 'skills' / 'testing-things'
         skill.mkdir(parents=True)
         (skill / 'SKILL.md').write_text('---\nname: testing-things\n---\n')
@@ -196,6 +198,8 @@ def run(binary):
         git(repo, 'commit', '-qam', 'feature part two')
         last = git(repo, 'rev-parse', 'HEAD')
         (repo / 'lib.rs').write_text('OPEN CHANGE OF ANOTHER BEE\n')
+        # Another bee's open change to the rules: not the reviewed commit's.
+        (repo / 'AGENTS.md').write_text(AGENTS + '- Uncommitted: `make secret-check`\n')
         (repo / 'target').mkdir()
         (repo / 'target' / 'marker').write_text('main build')
 
@@ -262,6 +266,16 @@ def run(binary):
                   and '`cargo test` — aus AGENTS.md:5' in brief
                   and '`cargo fmt --check`' in brief and 'npm run dev' not in brief.split('## Prüfbefehle')[1].split('## Ablauf')[0],
                   brief[:3000])
+            commands = brief.split('## Prüfbefehle')[1].split('## Ablauf')[0] if brief else ''
+            check("(3) read from the reviewed commit, not the shared tree's open change",
+                  'secret-check' not in brief
+                  and f'`{tree / "AGENTS.md"}`' in brief, commands)
+            check('(3) a script that fixes is left out, one that checks is in',
+                  'npm run lint' not in commands and '`npm test` — aus package.json' in commands,
+                  commands)
+            check('(3) every command is followed by git status, warnings are findings',
+                  'git status --short' in commands and 'Warnungen sind Funde' in commands,
+                  commands)
             check('(3) skills: the repo one found, the missing one said',
                   '`testing-things` — genannt in AGENTS.md:12; da: Repo' in brief
                   and '`not-installed` — genannt in AGENTS.md:13; **fehlt**' in brief, brief)
@@ -294,6 +308,13 @@ def run(binary):
             check('(5) the main target was not touched',
                   (repo / 'target' / 'marker').read_text() == 'main build'
                   and (repo / 'lib.rs').read_text() == 'OPEN CHANGE OF ANOTHER BEE\n')
+
+            # (5b) The caller's CARGO_TARGET_DIR on the main target is not taken over.
+            main_target = cli('spawn', 'look2', '--role', 'reviewer', '--commits', last,
+                              '--dir', str(repo), '--print',
+                              extra=dict(as_keeper, CARGO_TARGET_DIR=str(repo / 'target')))
+            check("(5b) the main checkout's target is not the review's",
+                  '.review-target' in main_target.stdout, main_target.stdout[-2500:])
 
             # (6) Through another machine: the briefing is made there.
             far = cli('--host', 'server', 'spawn', 'far', '--role', 'reviewer', '--commits',

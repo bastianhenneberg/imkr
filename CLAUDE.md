@@ -1024,6 +1024,22 @@ Projekt-Slug: `imkr`
   vorhandenes answers-Pane neu (`Request::Kill`, reiner Viewer) — ein altes Pane läuft sonst
   mit altem Code weiter. Keeper-Skill (AI Brain) muss `imkr answer add` nennen. E2E:
   `python3 tests/keeper_answers.py NEU ALT OUT` (ALT = v0.21.120).
+- Prüf-Bienen (#10628): `src/reviewer.rs`, Vorlage `src/roles/reviewer.md` (deutsch, überschreibbar
+  durch `roles/reviewer.md` neben der Config; `fill` mit `{{key}}` und `{{#flag}}…{{/flag}}`, fehlende
+  `NEEDED`-Teile hinten angehängt). `imkr spawn NAME --role reviewer|pruefer --commits A..B|A..|C
+  [--level kurz|voll] [--print]` → `keeper::review_brief`: `resolve` legt den Bereich auf IDs fest,
+  `make_tree` = detached Worktree `.worktrees/<repo>/review-NAME` (`worktree::find` findet ihn auch
+  am Ordnernamen, nachdem die Biene auf `review/NAME` ist), `build_dir` = gemeinsames
+  `.review-target` (nie `<main>/target`, auch nicht vom Aufrufer übernommen; reflink-Vorbelegung;
+  wächst, imkr räumt nie). **Gelesen wird aus dem geprüften Stand**, nie aus dem geteilten Baum:
+  `Files::Tree` bzw. bei `--print` `Files::Commit` (`git show REV:pfad`, `ls-tree`). Prüfbefehle
+  `checks`: `[review] commands` in `.imkr.toml` allein, sonst Befehls-Abschnitte von AGENTS.md/
+  CLAUDE.md (`doc_checks`, `check_form`), dann Manifeste je (Art, Familie); verändernde fallen raus
+  (`writes`, `segment_writes`, `script_writes` folgt npm-/composer-Skripten samt `@ref`) — die Liste
+  ist nie vollständig, darum steht im Briefing `git status --short` nach jedem Befehl als Gate.
+  Skills: genannt (`named_skills`) und gesucht in Repo/Konto der Biene/Plugins (`skill_places`,
+  `found_in`), fehlende im Briefing und auf stderr. `--host` reicht die Rollen-Optionen durch, das
+  Briefing entsteht drüben. E2E: `cargo build && python3 tests/review_bee.py` (0.21.121 fällt).
 - Getippter Rückfall erst bei echter Ruhe (#9379, v0.21.93): `QUIET_BEFORE_TYPING` (5 s ohne
   Ausgabe) zusätzlich zu `HOOK_WITHIN`. Gemeldetes idle allein genügt nicht — zwischen zwei
   Zügen meldet ein Agent kurz idle, während er mitten in der Arbeit ist, und genau dann traf

@@ -41,6 +41,10 @@ Jeder Befehl mit seiner Herkunft. Führ sie im Prüfbaum aus, nicht im geteilten
 „geändert“ markiert ist, hat imkr auf die prüfende Form umgeschrieben (es soll nichts verändern).
 
 {{commands}}
+
+- Nach jedem Befehl: `git status --short` im Prüfbaum. Hat ein Befehl etwas verändert, ist dieses
+  Gate nicht bestanden — ein Fund. Setz die Änderung zurück (`git restore .`), bevor du weiterprüfst.
+- Warnungen sind Funde, auch wenn der Befehl grün endet (z. B. clippy ohne `-D warnings`).
 {{build}}
 
 ## Ablauf (Stufe {{level}})
@@ -104,6 +108,6 @@ Jeder Befehl mit seiner Herkunft. Führ sie im Prüfbaum aus, nicht im geteilten
 Warum sich das lohnt — echte Funde solcher Prüfungen: Super-Admin übernehmbar, deaktivierte Konten
 angemeldet, Prefetch-Cache verschluckt Modulwechsel, abgelaufene Sitzung stumm.
 
-Nach deiner Meldung übernimmt der Keeper deine Tests (`imkr worktree merge review/{{name}}`) und
-räumt den Prüfbaum weg (`imkr worktree rm review-{{name}}`, ohne Tests `--force`).
+Nach deiner Meldung übernimmt der Keeper deine Tests mit `imkr worktree merge review/{{name}}` —
+das räumt den Prüfbaum mit weg. Ohne Tests: `imkr worktree rm review-{{name}} --force`.
 {{extra}}
