@@ -721,15 +721,39 @@ from, the recommendation and which questions they refer to, live. Answered and d
 it (`ls --all` keeps them, with the answer and its time). Under it, the **answers** pane shows the
 last ten answered questions, the latest first: number and time, the question cut to one line,
 your answer word for word. `a` there shows all of them and back; ↑↓ (`j`/`k`, PgUp/PgDn, `g`/`G`)
-scroll both panes. A keeper window from before gets the answers pane with `imkr question pane`
-(or `imkr -s SESSION question pane` from elsewhere): it adds only what is missing and changes
-nothing else. Nothing is ever deleted from the board. Numbers count on per session and are
+scroll both panes. A keeper window from before gets the current answers pane with `imkr
+question pane` (or `imkr -s SESSION question pane` from elsewhere): it adds what is missing and
+opens the answers pane anew — it only shows, nothing is lost — and changes nothing else. Nothing is ever deleted from the board. Numbers count on per session and are
 never given twice. The sidebar shows `?2` before a session with two open questions, `imkr ls
 --json` as `questions`. `frage` works as well as `question`, `-s` names another session.
 
 The board is a file per session, `~/.local/state/imkr/questions/SESSION.json`, written under a
 lock: it does not care which agent the keeper runs — Claude, Codex or one on Ollama write it with
 the same command.
+
+### The keeper's answers
+
+The other way round: you ask the keeper something in the conversation — *can Volker export
+now?*, *how far are we?* — and its answer scrolls away there. So the keeper puts the gist on a
+board of its own as well, A1, A2 … per session:
+
+```bash
+imkr answer add --q "Can Volker export now?" "Yes, on staging since v0.21.120; live after your go."
+imkr answer add --stdin <<'EOF'
+how far are we with "connect"?
+Three of five bees done, F4 still open.
+EOF                                  # first line the question, the rest the answer
+imkr answer drop A2                  # mistyped or no longer true; kept for ls --all
+imkr answer ls [--all] [--json]
+```
+
+The bottom pane of the keeper window (named *answers*) shows them, the latest first: number,
+time, your question on one line, the answer under it, at most five rows of it in the pane (`imkr
+answer ls` shows it whole). `a` shows all of them and back. **Tab** switches the same pane to
+*your* answers to the keeper's questions, as described above, and back; the top row says which
+one shows (`[keeper's] yours · Tab`). `imkr question ls --answers` keeps listing yours. The
+answers are a file of their own, `~/.local/state/imkr/answers/SESSION.json`, under a lock like
+the board. `antwort` works as well as `answer`, `-s` names another session.
 
 An agent that asks something before it starts — Claude Code's "trust this folder?" in a new
 worktree — is left asking: nothing is answered for you. `imkr spawn` says where it waits and

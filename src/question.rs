@@ -167,17 +167,33 @@ pub fn open_count(session: &str) -> usize {
 /// be read is an error, not an empty board: writing over it would lose
 /// every question in it.
 pub fn read(file: &Path) -> Result<Board> {
-    match std::fs::read_to_string(file) {
-        Ok(text) => serde_json::from_str(&text)
-            .with_context(|| format!("{} is no question board", file.display())),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Board::default()),
-        Err(e) => Err(e).with_context(|| format!("cannot read {}", file.display())),
-    }
+    load(file, "question board")
 }
 
 /// Changes the board in `file` under its lock and writes it back whole,
 /// so two keepers' commands at once lose nothing.
 pub fn change<T>(file: &Path, f: impl FnOnce(&mut Board) -> Result<T>) -> Result<T> {
+    locked(file, "question board", f)
+}
+
+/// What a JSON file of a session holds (`what` names it in errors); the
+/// default when there is none yet.
+pub fn load<B: serde::de::DeserializeOwned + Default>(file: &Path, what: &str) -> Result<B> {
+    match std::fs::read_to_string(file) {
+        Ok(text) => {
+            serde_json::from_str(&text).with_context(|| format!("{} is no {what}", file.display()))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(B::default()),
+        Err(e) => Err(e).with_context(|| format!("cannot read {}", file.display())),
+    }
+}
+
+/// Changes what `file` holds under a lock beside it and writes it back
+/// whole, through a temporary file.
+pub fn locked<B, T>(file: &Path, what: &str, f: impl FnOnce(&mut B) -> Result<T>) -> Result<T>
+where
+    B: serde::de::DeserializeOwned + Serialize + Default,
+{
     use std::os::fd::AsRawFd;
     let dir = file.parent().context("a board needs a folder")?;
     std::fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
@@ -192,7 +208,7 @@ pub fn change<T>(file: &Path, f: impl FnOnce(&mut Board) -> Result<T>) -> Result
     if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) } != 0 {
         bail!("cannot lock {}", lock_path.display());
     }
-    let mut board = read(file)?;
+    let mut board: B = load(file, what)?;
     let out = f(&mut board)?;
     let tmp = file.with_extension("json.tmp");
     std::fs::write(&tmp, serde_json::to_string_pretty(&board)? + "\n")
@@ -288,7 +304,7 @@ pub fn answer_lines(
 }
 
 /// `text` on one line of at most `room` characters, cut with `…`.
-fn one_line(text: &str, room: usize) -> String {
+pub fn one_line(text: &str, room: usize) -> String {
     let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if words.chars().count() <= room {
         return words;
@@ -299,7 +315,7 @@ fn one_line(text: &str, room: usize) -> String {
 
 /// `text` broken into lines of at most `width` characters, each starting
 /// with `indent`; a word longer than a line is cut.
-fn wrap(text: &str, width: usize, indent: &str) -> Vec<String> {
+pub fn wrap(text: &str, width: usize, indent: &str) -> Vec<String> {
     let room = width.saturating_sub(indent.chars().count()).max(8);
     let mut lines = Vec::new();
     let mut line = String::new();
@@ -415,12 +431,13 @@ pub fn cli(args: &[String]) -> Result<()> {
             if follow {
                 let view = if answers {
                     View::Answers {
+                        tab: Tab::Yours,
                         last: last.unwrap_or(LAST_ANSWERS),
                     }
                 } else {
                     View::Questions { all }
                 };
-                return follow_board(&file, &session, view);
+                return follow_board(&session, view);
             }
             let board = read(&file)?;
             if answers {
@@ -477,20 +494,96 @@ fn text_of(rest: &mut Vec<String>) -> Result<String> {
     Ok(text)
 }
 
+/// The two tabs of the answers pane under the board.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tab {
+    /// The keeper's answers to the user's questions (`imkr answer`).
+    Keeper,
+    /// The user's answers to the keeper's questions.
+    Yours,
+}
+
+impl Tab {
+    fn other(self) -> Tab {
+        match self {
+            Tab::Keeper => Tab::Yours,
+            Tab::Yours => Tab::Keeper,
+        }
+    }
+}
+
+/// The row over the answers pane that says which tab shows.
+pub fn tab_row(tab: Tab) -> &'static str {
+    match tab {
+        Tab::Keeper => "[keeper's] yours · Tab",
+        Tab::Yours => " keeper's [yours] · Tab",
+    }
+}
+
 /// What a following pane shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum View {
     /// The open questions, or all of them.
     Questions { all: bool },
-    /// The answered ones, the latest `last` until `a` shows them all.
-    Answers { last: usize },
+    /// The answers pane at `tab`, the latest `last` until `a` shows them
+    /// all; Tab switches.
+    Answers { tab: Tab, last: usize },
+}
+
+/// Follows the answers pane of `session`, starting at `tab`.
+pub fn follow_pane_of(session: &str, tab: Tab) -> Result<()> {
+    follow_board(
+        session,
+        View::Answers {
+            tab,
+            last: LAST_ANSWERS,
+        },
+    )
+}
+
+/// The lines of `view` in a pane `width` wide and how many of them on top
+/// are headings; `every` shows all answers instead of the last few.
+fn view_lines(session: &str, view: View, width: usize, every: bool) -> (Vec<String>, usize) {
+    let shown = |result: Result<Vec<String>>| result.unwrap_or_else(|e| vec![format!("{e:#}")]);
+    match view {
+        View::Questions { all } => (
+            shown(
+                path(session)
+                    .and_then(|f| read(&f))
+                    .map(|b| lines(&b, session, width, all)),
+            ),
+            1,
+        ),
+        View::Answers { tab, last } => {
+            let last = (!every).then_some(last);
+            let mut out = wrap(tab_row(tab), width.max(20), "");
+            let heads = out.len() + 1;
+            out.extend(shown(match tab {
+                Tab::Keeper => crate::reply::path(session)
+                    .and_then(|f| crate::reply::read(&f))
+                    .map(|r| {
+                        crate::reply::lines(
+                            &r,
+                            session,
+                            width,
+                            last,
+                            Some(crate::reply::REPLY_ROWS),
+                        )
+                    }),
+                Tab::Yours => path(session)
+                    .and_then(|f| read(&f))
+                    .map(|b| answer_lines(&b, session, width, last)),
+            }));
+            (out, heads)
+        }
+    }
 }
 
 /// Shows the board in a pane and draws it again when it changes or the
 /// pane gets another size, until the pane is closed. Only what fits is
 /// drawn; ↑↓ (j/k, PgUp/PgDn, g/G) scroll, `a` in the answers pane
 /// switches between the last few and all of them.
-fn follow_board(file: &Path, session: &str, view: View) -> Result<()> {
+fn follow_board(session: &str, mut view: View) -> Result<()> {
     use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
     let mut shown: Option<(Vec<String>, (u16, u16), usize)> = None;
     let mut out = std::io::stdout().lock();
@@ -502,19 +595,11 @@ fn follow_board(file: &Path, session: &str, view: View) -> Result<()> {
     let mut top = 0usize;
     let result = loop {
         let size = crossterm::terminal::size().unwrap_or((40, 20));
-        let lines = match read(file) {
-            Ok(board) => match view {
-                View::Questions { all } => lines(&board, session, size.0 as usize, all),
-                View::Answers { last } => {
-                    answer_lines(&board, session, size.0 as usize, (!every).then_some(last))
-                }
-            },
-            Err(e) => vec![format!("{e:#}")],
-        };
+        let (lines, heads) = view_lines(session, view, size.0 as usize, every);
         let rows = (size.1 as usize).max(1);
         top = top.min(lines.len().saturating_sub(rows));
         if shown.as_ref() != Some(&(lines.clone(), size, top)) {
-            let screen = screen_of(&lines, top, rows);
+            let screen = screen_of(&lines, heads, top, rows);
             if write!(out, "{screen}").and_then(|()| out.flush()).is_err() {
                 break Ok(());
             }
@@ -540,6 +625,12 @@ fn follow_board(file: &Path, session: &str, view: View) -> Result<()> {
                 every = !every;
                 top = 0;
             }
+            KeyCode::Tab | KeyCode::BackTab => {
+                if let View::Answers { tab, .. } = &mut view {
+                    *tab = tab.other();
+                    top = 0;
+                }
+            }
             KeyCode::Up | KeyCode::Char('k') => top = top.saturating_sub(1),
             KeyCode::Down | KeyCode::Char('j') => top += 1,
             KeyCode::PageUp => top = top.saturating_sub(page),
@@ -555,10 +646,10 @@ fn follow_board(file: &Path, session: &str, view: View) -> Result<()> {
     result
 }
 
-/// The screen that shows `rows` of `lines` from `top` on: the heading and
-/// each question's number in bold. When more follows, the last row says
+/// The screen that shows `rows` of `lines` from `top` on: the `heads`
+/// heading rows and each question's or answer's number in bold. When more follows, the last row says
 /// how much instead of cutting it off unseen.
-fn screen_of(lines: &[String], top: usize, rows: usize) -> String {
+fn screen_of(lines: &[String], heads: usize, top: usize, rows: usize) -> String {
     let below = lines.len().saturating_sub(top + rows);
     let shown = if below > 0 {
         rows.saturating_sub(1)
@@ -570,7 +661,9 @@ fn screen_of(lines: &[String], top: usize, rows: usize) -> String {
         if i > top {
             screen.push_str("\r\n");
         }
-        if i == 0 || line.starts_with('F') {
+        let numbered = matches!(line.chars().next(), Some('F' | 'A'))
+            && line.chars().nth(1).is_some_and(|c| c.is_ascii_digit());
+        if i < heads || numbered {
             screen.push_str(&format!("\x1b[1m{line}\x1b[0m"));
         } else {
             screen.push_str(line);
@@ -597,8 +690,9 @@ const QUESTIONS_SHARE: f32 = 0.6;
 /// `imkr question pane`: puts the board of this session above its message
 /// pane (the pane named `mail`, as `imkr keeper` makes it), else beside the
 /// focused pane, and the answers under it. A session that has the board
-/// already only gets what it lacks: so a running keeper gets the answers
-/// pane by this command, nothing else changes.
+/// already keeps it; its answers pane is opened anew, since one started
+/// by an older imkr knows neither the keeper's answers nor Tab — it only
+/// shows, nothing is lost.
 pub fn open_pane(session: &str) -> Result<()> {
     use crate::protocol::Request;
     let socket = crate::protocol::session_socket(session)?;
@@ -615,13 +709,15 @@ pub fn open_pane(session: &str) -> Result<()> {
         .find(|p| p["focused"].as_bool() == Some(true))
         .and_then(|p| p["pane"].as_u64());
     match (named("questions"), named("answers")) {
-        (Some(_), Some(_)) => {
-            println!("this session has its question and answers panes already");
-            return Ok(());
-        }
-        (Some(questions), None) => {
+        (Some(questions), old) => {
+            if let Some(old) = old {
+                crate::client::request_at(&socket, Request::Kill { pane: old })?;
+            }
             answers_pane(&socket, questions)?;
-            println!("answers pane added under the questions");
+            match old {
+                Some(_) => println!("answers pane opened anew under the questions"),
+                None => println!("answers pane added under the questions"),
+            }
         }
         (None, _) => {
             board_pane(&socket, named("mail"))?;
@@ -641,7 +737,7 @@ pub fn board_pane(socket: &Path, mail: Option<crate::layout::PaneId>) -> Result<
     let pane = follow_pane(
         socket,
         mail,
-        &["ls"],
+        &["question", "ls"],
         if mail.is_some() { BOARD_SHARE } else { 0.7 },
         mail.is_some(),
         "questions",
@@ -650,19 +746,20 @@ pub fn board_pane(socket: &Path, mail: Option<crate::layout::PaneId>) -> Result<
     Ok(pane)
 }
 
-/// Opens the answers pane under the board pane `questions`.
+/// Opens the answers pane under the board pane `questions`: the keeper's
+/// answers, Tab the user's.
 fn answers_pane(socket: &Path, questions: crate::layout::PaneId) -> Result<u64> {
     follow_pane(
         socket,
         Some(questions),
-        &["ls", "--answers"],
+        &["answer", "ls"],
         QUESTIONS_SHARE,
         false,
         "answers",
     )
 }
 
-/// A pane running `imkr question ARGS --follow`, named `name`: split off
+/// A pane running `imkr ARGS --follow`, named `name`: split off
 /// `beside` (focused first) along a column when `above` or under it, else
 /// off the focused pane.
 fn follow_pane(
@@ -680,7 +777,7 @@ fn follow_pane(
     if let Some(beside) = beside {
         crate::client::request_at(socket, Request::Reveal { pane: beside })?;
     }
-    let mut command = vec![imkr, "question".to_owned()];
+    let mut command = vec![imkr];
     command.extend(args.iter().map(|a| (*a).to_owned()));
     command.push("--follow".to_owned());
     let reply = crate::client::request_at(
@@ -863,7 +960,7 @@ mod tests {
     #[test]
     fn a_following_pane_draws_only_the_rows_it_has_from_where_it_is_scrolled() {
         let lines: Vec<String> = (0..10).map(|i| format!("line {i}")).collect();
-        let screen = screen_of(&lines, 3, 4);
+        let screen = screen_of(&lines, 1, 3, 4);
         assert_eq!(screen.matches("\r\n").count(), 3, "{screen:?}");
         assert!(
             screen.contains("line 3") && screen.contains("line 5"),
@@ -877,7 +974,7 @@ mod tests {
             screen.contains("↓ 4 more rows"),
             "the cut is said: {screen:?}"
         );
-        let end = screen_of(&lines, 6, 4);
+        let end = screen_of(&lines, 1, 6, 4);
         assert!(
             end.contains("line 9") && !end.contains("more rows"),
             "{end:?}"

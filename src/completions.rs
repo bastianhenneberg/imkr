@@ -427,6 +427,16 @@ const COMMANDS: &[Command] = &[
             sub("pane", Nothing),
         ],
     ),
+    with_subs(
+        "answer",
+        "the keeper's answers to your questions",
+        &["--q", "--stdin", "--all", "--json", "--follow"],
+        &[
+            sub("add", Nothing),
+            sub("drop", Nothing),
+            sub("ls", Nothing),
+        ],
+    ),
     cmd("push", "send a test push to the phone", &["test"], Nothing),
     cmd(
         "skill",

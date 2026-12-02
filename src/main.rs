@@ -34,6 +34,7 @@ mod push;
 mod question;
 mod release;
 mod render;
+mod reply;
 mod review;
 mod screen;
 mod server;
@@ -267,6 +268,13 @@ For scripts and agents:
                                         by its own hook). --follow keeps showing
                                         it; ADDRESS narrows it to one pane, on
                                         another machine too
+  answer add|drop|ls                    the keeper's answers to your questions,
+                                        A1, A2 … per session (alias antwort):
+                                        add --q QUESTION ANSWER, or add --stdin
+                                        (first line the question), drop A3, ls
+                                        [--all] [--json] [--follow]; the bottom
+                                        pane of the keeper's window shows them,
+                                        Tab there your answers to its questions
   question add|answer|drop|ls|pane      the questions a keeper still has to ask
                                         the user, F1, F2 … per session (alias
                                         frage): add [--from WHERE] [--recommend
@@ -468,6 +476,7 @@ fn main() -> Result<()> {
         ["msg", ..] => cli::msg(&args[1..]),
         ["mail", ..] => cli::mail(&args[1..]),
         ["question" | "frage", ..] => question::cli(&args[1..]),
+        ["answer" | "antwort", ..] => reply::cli(&args[1..]),
         ["overdue", ..] => cli::overdue(&args[1..]),
         ["note", ..] => cli::note(&args[1..]),
         ["connect", ..] => cli::connect(&args[1..]),

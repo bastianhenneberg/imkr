@@ -1013,6 +1013,17 @@ Projekt-Slug: `imkr`
   `follow_board` zeichnet nur, was passt (`screen_of`, letzte Zeile `↓ N more rows`), Raw-Mode
   für ↑↓/j/k/PgUp/PgDn/g/G. Gespeichert war schon alles, nichts löscht. E2E
   `tests/answers_pane.py NEU ALT OUT` (altes Fenster mit altem Binary, tmux-Abzug).
+  Keeper-Antworten (#10603, Bastian 02.12.: „Eigentlich wollte ich deine Antworten auf meine
+  Fragen in Imker sehen“): `src/reply.rs`, `imkr answer|antwort add --q FRAGE [--stdin|TEXT]`
+  (`--stdin` ohne `--q`: erste Zeile = Frage), `drop A3`, `ls [--all] [--json] [--follow]`.
+  Eigene Datei `<state>/answers/<session>.json` (`question::load`/`locked`), **nicht** im
+  Fragen-JSON: ein altes imkr würde das unbekannte Feld beim nächsten `question add` wegwerfen.
+  Das answers-Pane startet jetzt `imkr answer ls --follow`: zwei Reiter (`question::Tab`,
+  `tab_row`, Taste Tab), Vorgabe Keeper-Antworten (je Eintrag max. `REPLY_ROWS` 5 Zeilen),
+  `question ls --answers --follow` startet auf Bastians Reiter. `question pane` öffnet ein
+  vorhandenes answers-Pane neu (`Request::Kill`, reiner Viewer) — ein altes Pane läuft sonst
+  mit altem Code weiter. Keeper-Skill (AI Brain) muss `imkr answer add` nennen. E2E:
+  `python3 tests/keeper_answers.py NEU ALT OUT` (ALT = v0.21.120).
 - Getippter Rückfall erst bei echter Ruhe (#9379, v0.21.93): `QUIET_BEFORE_TYPING` (5 s ohne
   Ausgabe) zusätzlich zu `HOOK_WITHIN`. Gemeldetes idle allein genügt nicht — zwischen zwei
   Zügen meldet ein Agent kurz idle, während er mitten in der Arbeit ist, und genau dann traf
