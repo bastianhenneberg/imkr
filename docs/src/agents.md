@@ -706,36 +706,35 @@ review tree, or with `--print` the commit itself), never from the shared checkou
   `package.json` scripts, `composer.json`, `Makefile`/`justfile`) for what the docs leave out.
   What would change things is put in the form that only checks (`cargo fmt --check`,
   `pint --test`, `ruff format --check`, prettier with `--check`, `php-cs-fixer` and `rector`
-  with `--dry-run`). Then an allow list decides, and what it does not know is left out — one
-  check too few costs less than a `deploy` run by a review. A command counts only when it is a
-  known checking tool in a mode that reads (`cargo test|clippy|check|fmt --check`, `go test|vet`,
-  `npm test`, `npm run` of a script named like a check, `phpunit`, `pest`, `php artisan test`,
-  `phpstan analyse`, `pint --test`, `eslint`, `tsc --noEmit`, `vitest run`, `pytest`, `ruff
-  check --no-fix`, `cargo audit`, `cargo deny check`, `npm audit`, `composer audit`, …), with
-  options from that tool's own list — what narrows, shapes or reports a run. Options that load
-  configuration or code from the reviewed tree do pass (`tsc -p`, `phpcs --standard`,
-  `--format`, `--reporter`): the tree is what is under review, and its tests run anyway. An
-  option with a program, a configuration in place of the project's own, a folder or file to
-  write, or another project (`--config`, `go test -exec`, `--outDir`, `--output…`,
-  `--manifest-path`, `make -C`, `--prefix`, `--workspaces`) is never taken, nor a path or URL
-  outside the tree, and `make`/`just` get exactly one target. `cargo +toolchain` is out (rustup
-  takes a path there), `go build` too (on a main package it writes the binary; `go vet` checks
-  the same code), and `ruff check` counts only with `--no-fix` or `--diff`, since `fix = true`
-  in `pyproject.toml` would make it fix. The audits stay: they only read the advisory database. It is started at most through a few variables (`CI`,
-  `APP_ENV=testing`, `NODE_ENV`, `RUST_BACKTRACE`, `XDEBUG_MODE`, colours), `env`, `cross-env`,
-  `npx --no`, `pnpm exec` or `php vendor/bin/…`; `npx` without `--no` and `bunx` would fetch a
-  missing package from the network. Shell syntax is out (groups, `!`, `$`, backticks, output into a file;
-  only `2>&1` and `/dev/null` pass), and so is any other program, even one that only reads
-  (`cd web && …`, `find`, `xargs`, `./scripts/check.sh`). A script's name must read like a check
-  (`test`, `lint:js`, `types:check`, `format:check`; never `deploy`, `release`, `ci`, `fix`,
-  `watch`), and what it runs, with npm's `pre…`/`post…` scripts and the scripts it calls, must
-  pass the same list: a `lint` that runs `eslint --fix` is no check. `make` targets are not
-  followed. A line of several commands (`&&`, `||`, `;`, `|`, `&`, line ends) counts only when
-  each passes as written; it may pipe into `grep`, `head`, `tail`, `wc`, `sort`, `cat`.
-  What a line forbids is left out as well. A project whose checks the list does not know (its
-  own script, a `cd` into a subfolder, `tsc` without `--noEmit`, a `-c` config) names them in `[review]
-  commands` of `.imkr.toml`: those are taken as written, and they are all there is.
-  Because no such list is complete, the bee runs `git status --short` after every command: a
+  with `--dry-run`). Then a short table of fixed forms decides, and what is not one of them is
+  left out — one check too few costs less than a `deploy` run by a review. A form is a fixed
+  start, such as `cargo test`, `cargo clippy`, `cargo fmt --check`, `go test ./...`,
+  `go vet ./...`, `npm test`, `npm run NAME` (and `pnpm`/`yarn`/`bun` alike), `vitest run`,
+  `jest`, `tsc --noEmit`, `eslint .`, `prettier --check .`, `php artisan test`, `pest`,
+  `phpunit`, `composer test`, `vendor/bin/pint --test`, `phpstan analyse`, `pytest`,
+  `ruff check --no-fix`, `deno test`, `make test`, or one of the audits (`cargo audit`,
+  `cargo deny check`, `npm audit`, `composer audit`), which only read the advisory database.
+  After it come at most a few switches without a value from that form's own list
+  (`--workspace`, `--all-targets`, `--locked`, `--compact`, `--parallel`, `--coverage`, …), and
+  `cargo clippy` may end in `-- -D warnings`. Nothing else: no value (`--filter=X`,
+  `--memory-limit=2G`, `-p tsconfig.json`), no path or test name, no bundled short options
+  (`-tu`), no words handed on to a script after `--`, no pipe. `NAME` is a script named like a
+  check (`test`, `lint:js`, `types:check`, `format:check`; never `deploy`, `release`, `ci`,
+  `fix`, `watch`), and what it runs, with npm's `pre…`/`post…` scripts and the scripts it calls,
+  must be fixed forms too: a `lint` that runs `eslint --fix` is no check. Left out on purpose:
+  `cargo +toolchain` (rustup takes a path there), `go build` (on a main package it writes the
+  binary; `go vet` checks the same code), `ruff check` without `--no-fix` or `--diff` (`fix =
+  true` in `pyproject.toml` would make it fix). A form may start with a few fixed variables
+  (`CI=1`, `APP_ENV=testing`, `NODE_ENV`, `RUST_BACKTRACE`, `XDEBUG_MODE`, colours), `npx --no`,
+  `pnpm exec` or `vendor/bin/…`; `npx` without `--no` and `bunx` would fetch a missing package
+  from the network. Shell syntax is out (groups, `!`, `$`, backticks, output into a file; only
+  `2>&1` and `/dev/null` pass), and a line of several commands (`&&`, `||`, `;`) counts only
+  when each is a fixed form as written.
+  What a line forbids is left out as well. A project whose checks are no fixed form (a filter,
+  its own script, a `cd` into a subfolder, a config) names them in `.imkr.toml`; those are taken
+  as written, and they are all there is, for example `[review]` with
+  `commands = ["php artisan test --compact --filter=Orders", "cd web && npm test"]`.
+  Because no such table is complete, the bee runs `git status --short` after every command: a
   command that changed the tree fails its gate. Warnings count as findings too;
 - the steps of the level, `voll` (suite, gates, coverage per endpoint, code review, browser) or
   `kurz` (suite, gates, the fix), the browser part only for a web app (`[review] web` decides

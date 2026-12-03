@@ -1068,38 +1068,36 @@ Projekt-Slug: `imkr`
   Prüfbaums per `setup_at` aus der `.imkr.toml` des Commits. **Gelesen wird aus dem geprüften Stand**, nie aus dem geteilten Baum:
   `Files::Tree` bzw. bei `--print` `Files::Commit` (`git show REV:pfad`, `ls-tree`). Prüfbefehle
   `checks`: `[review] commands` in `.imkr.toml` allein, sonst Befehls-Abschnitte von AGENTS.md/
-  CLAUDE.md (`doc_checks`, `check_form`), dann Manifeste je (Art, Familie). **Erlaubt-Liste**
-  statt Verbotsliste (Bastian 02.12.: „Scheitert sicher“): `allowed` nimmt einen Befehl nur, wenn
-  `words_of` ihn ohne Shell-Syntax zerlegt (keine `( ) { } < ! $`/Backticks, Umleitung nur
-  `2>&1`/`>&2`/`/dev/null`), `tool_of` ihn auf ein Werkzeug zurückführt (vorn nur Variablen aus
-  `sets_variable` — CI, APP_ENV=testing, NODE_ENV, RUST_BACKTRACE, XDEBUG_MODE=off|coverage, Farben —,
-  `env`, `cross-env`, `npx --no`, `pnpm|yarn exec`, `php vendor/bin/x`; `npx` ohne `--no` und `bunx`
-  laden aus dem Netz: raus; Pfade nur `vendor/bin/`, `node_modules/.bin/`) und `checks_as` Werkzeug
-  + Unterbefehl kennt. Auch Optionen sind eine Erlaubt-Liste (Kurzprüfung 4): je Werkzeug ein
-  `Opts` (plain, valued, positionals), `passes` prüft, nach `--` eine eigene Liste
-  (`TEST_BINARY`, `LINTS`, `SCRIPT_ARGS`, `PATHS`); Werte und Pfade `stays_inside` (nicht absolut,
-  kein `~`, kein `..`, keine URL). Ehrlich: Optionen, die Konfiguration oder Code **aus dem
-  geprüften Baum** laden, gehen durch (`tsc -p`, `phpcs --standard`, `-f`/`--format`,
-  `--reporter`) — der Baum ist ohnehin das Geprüfte, seine Tests laufen auch. Nie: ein Programm,
-  eine Config **statt** der des Projekts, Ordner/Datei zum Schreiben, ein anderes Projekt
-  (`--config`, `-exec`, `--outDir`, `--output…`, `--manifest-path`, `-C`, `--prefix`,
-  `--workspaces`). `make`/`just` genau ein Ziel. Kommentar am Zeilenende trennt
-  `without_comment` vor dem Umschreiben ab. Kurzprüfung 5: `cargo +X` nie (rustup nimmt dort
-  einen Pfad; Bastian 03.12.: „Audits ja, +toolchain nein“), `cargo audit`/`deny check`,
-  `npm`/`composer audit` bleiben (lesen nur die Advisory-DB); `ruff check` nur mit `--no-fix`
-  oder `--diff` (`fix = true` in pyproject); `go build` raus (schreibt bei einem main-Paket das
-  Binary, `go vet` prüft dasselbe); vitest-Modus aus `positionals_of` (Werte von Optionen
-  zählen nicht).
+  CLAUDE.md (`doc_checks`, `check_form`), dann Manifeste je (Art, Familie). **Feste Formen**
+  statt Verbotsliste (Bastian 02.12.: „Scheitert sicher“; 03.12. nach Kurzprüfung 6: „Feste Formen“
+  statt Parser-Nachbau): `allowed` nimmt einen Befehl nur, wenn `words_of` ihn ohne Shell-Syntax
+  zerlegt (keine `( ) { } < ! $`/Backticks, Umleitung nur `2>&1`/`>&2`/`/dev/null`), `tool_of`
+  vorn nur feste Präfixe abnimmt (Variablen aus `sets_variable` — CI, APP_ENV=testing, NODE_ENV,
+  RUST_BACKTRACE, XDEBUG_MODE=off|coverage, Farben —, `npx --no`, `pnpm|yarn exec`,
+  `php vendor/bin/x`, Pfade nur `vendor/bin/`, `node_modules/.bin/`; kein `env`/`cross-env`, kein
+  `npx` ohne `--no`, kein `bunx`) und der Rest **genau** eine Zeile der Tabelle `FORMS` ist
+  (`fits`): `head` wörtlich in Reihenfolge (`NAME` = Skriptname nach `checking_script`), dann
+  `need` und `switches` in beliebiger Reihenfolge, jedes Wort einmal, sonst nichts; `tail` nur
+  `cargo clippy … -- -D warnings`. Also keine Werte, keine gebündelten Kurzoptionen (mri/yargs
+  lesen `-tu` als `-t -u`), keine freien Wörter (Pfade, Testnamen, URLs, `npm:`/`jsr:`), kein `--`
+  mit Wörtern an Skripte, keine Pipes (`pipes`). Die Tabelle ist auf einen Blick prüfbar; eine
+  Form gehört nur hinein, wenn sie mit jedem erlaubten Schalter nur liest. Bewusst nicht drin:
+  `cargo +X` (rustup nimmt dort einen Pfad; Bastian 03.12.: „Audits ja, +toolchain nein“),
+  `go build` (schreibt bei einem main-Paket das Binary, `go vet` prüft dasselbe), `ruff check`
+  ohne `--no-fix`/`--diff` (`fix = true` in pyproject); die Audits (`cargo audit`/`deny check`,
+  `npm`/`composer audit`) lesen nur die Advisory-DB. Kommentar am Zeilenende trennt
+  `without_comment` vor dem Umschreiben ab.
   Skripte: Name per `checking_script` (Teile an `:`/`-`/`_` aus Prüfwörtern + Qualifiern,
   Formatierer nur mit check/test/lint/verify/validate; deploy/release/ci/fix/watch nie), Körper samt npm-`pre`/
-  `post`-Hooks per `script_writes` rekursiv durch `allowed` (zu tief = raus). Unbekannt = raus,
-  auch Lesendes (`find`, `xargs`, `cd x && …`, `tsc` ohne `--noEmit`, `make ci`) — Sonderfälle eines
-  Projekts gehören in `[review] commands` (`.imkr.toml`, so steht es auch in `roles/reviewer.md`). `checking_form`
-  schreibt nur noch um (prettier `--check`, `cargo fmt --check`, pint `--test`, Fixer `--dry-run`
-  per `fixer_mode`), entscheiden tut `allowed`. Ketten (`commands_in`): jedes Teil muss
-  unverändert durch, Flags nur an Einzelbefehle; eine Zeile darf nicht mit einem Filter (`grep`,
-  `cat`, …) anfangen. Proben: `mod allow_list` (gegen die alte Verbotsliste fallen 22),
-  `mod kurzpruefung4` (gegen aa2466e fallen alle 52), `mod kurzpruefung5`. Auch die Erlaubt-Liste
+  `post`-Hooks per `script_writes` rekursiv durch `allowed` (zu tief = raus). Alles andere = raus,
+  auch Lesendes (`--filter=X`, Testpfade, `-p tsconfig.json`, `--memory-limit=2G`, `cd x && …`,
+  `| grep`) — Sonderfälle eines Projekts gehören in `[review] commands` (`.imkr.toml`, so steht es
+  auch in `roles/reviewer.md`), die gelten dann wörtlich und allein. `checking_form` schreibt nur
+  um (prettier `--check`, `cargo fmt --check`, pint `--test` ohne `--dirty`/`--format X`, Fixer
+  `--dry-run` per `fixer_mode`), entscheiden tut `allowed`. Ketten (`commands_in`, `&&`/`||`/`;`):
+  jedes Teil muss unverändert eine Form sein, Flags nur an Einzelbefehle. Proben: `mod allow_list`
+  (gegen die alte Verbotsliste fallen 22), `mod kurzpruefung4` (gegen aa2466e fallen alle 52),
+  `mod kurzpruefung5`, `mod kurzpruefung6` (gegen 328340c fallen 13). Auch die Tabelle
   ist nie vollständig, darum steht im Briefing `git status --short` nach jedem Befehl als Gate.
   Skills: genannt (`named_skills`) und gesucht in Repo/Konto der Biene/Plugins (`skill_places`,
   `found_in`), fehlende im Briefing und auf stderr. `--host` reicht die Rollen-Optionen durch, das
