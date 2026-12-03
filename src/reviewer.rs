@@ -487,14 +487,20 @@ fn tool_of(words: &[String]) -> Option<(&str, &[String])> {
 }
 
 /// A path or value that stays in the reviewed tree: not absolute, not
-/// from home, no `..`.
+/// from home, no `..`, no URL (`deno check https://…` downloads it).
 fn stays_inside(word: &str) -> bool {
-    !word.starts_with('/') && !word.starts_with('~') && !word.split('/').any(|p| p == "..")
+    !word.starts_with('/')
+        && !word.starts_with('~')
+        && !word.split('/').any(|p| p == "..")
+        && !word.contains("://")
 }
 
 /// The options of one tool (or one of its modes) a check may use: what
-/// only narrows, shapes or reports a run. Everything else is out, above
-/// all an option with a program, a configuration, a directory, a file to
+/// only narrows, shapes or reports a run. Some of those load configuration
+/// or code from the reviewed tree (`tsc -p`, `phpcs --standard`,
+/// `--format`, `--reporter`): taken, the tree is what is under review.
+/// Everything else is out, above all an option with a program, a
+/// configuration in place of the project's own, a directory or file to
 /// write or another project (`--config`, `-exec`, `--outDir`, `--output…`,
 /// `--manifest-path`, `-C`, `--prefix`, `--workspaces`, …).
 struct Opts {
@@ -509,39 +515,50 @@ struct Opts {
 /// `args` use only `opts`, and after a `--` only `after` (`None`: no `--`).
 /// Every value and word stays inside the tree.
 fn passes(args: &[&str], opts: &Opts, after: Option<&Opts>) -> bool {
+    positionals_of(args, opts, after).is_some()
+}
+
+/// The words of `args` that are no option and no option's value, if they
+/// [`passes`]; what a mode check must look at (`vitest -t a.b init`: `a.b`
+/// is the value of `-t`, `init` the mode).
+fn positionals_of<'a>(args: &[&'a str], opts: &Opts, after: Option<&Opts>) -> Option<Vec<&'a str>> {
+    let mut found = Vec::new();
     let mut i = 0;
     while i < args.len() {
         let word = args[i];
         i += 1;
         if word == "--" {
-            return after.is_some_and(|after| passes(&args[i..], after, None));
+            return after
+                .is_some_and(|after| passes(&args[i..], after, None))
+                .then_some(found);
         }
         if !word.starts_with('-') || word == "-" {
             if !opts.positionals || !stays_inside(word) {
-                return false;
+                return None;
             }
+            found.push(word);
             continue;
         }
         if let Some((name, value)) = word.split_once('=') {
             if !opts.valued.contains(&name) || !stays_inside(value) {
-                return false;
+                return None;
             }
         } else if opts.plain.contains(&word) {
         } else if opts.valued.contains(&word) {
             match args.get(i) {
                 Some(value) if stays_inside(value) => i += 1,
-                _ => return false,
+                _ => return None,
             }
         } else {
             // `-Dwarnings`: a short option with its value joined.
             let short = word.get(..2).filter(|s| !s.starts_with("--"));
             let joined = short.is_some_and(|s| opts.valued.contains(&s));
             if !joined || !stays_inside(&word[2..]) {
-                return false;
+                return None;
             }
         }
     }
-    true
+    Some(found)
 }
 
 /// Paths after `--` (`git diff -- src`).
@@ -781,9 +798,11 @@ const PHPSTAN: Opts = Opts {
     positionals: true,
 };
 
+/// `--format` is the output format (`--format agent`), `-p` runs in
+/// parallel (pint --help, v1.2x).
 const PINT: Opts = Opts {
-    plain: &["--test", "-v", "--dirty"],
-    valued: &["--preset"],
+    plain: &["--test", "-v", "--dirty", "--bail", "-p", "--parallel"],
+    valued: &["--preset", "--format"],
     positionals: true,
 };
 
@@ -870,8 +889,10 @@ const BIOME: Opts = Opts {
     positionals: true,
 };
 
-/// `-p` names the tsconfig; with `--noEmit` tsc writes nothing, whatever
-/// it says.
+/// `-p` names the tsconfig, which comes from the reviewed tree. With
+/// `--noEmit` tsc writes no JavaScript; a project with `incremental` or
+/// `composite` still writes its `.tsbuildinfo`, which the briefing's
+/// `git status --short` after every command shows.
 const TSC: Opts = Opts {
     plain: &[
         "--noEmit",
@@ -1134,11 +1155,8 @@ fn checks_as(tool: &str, args: &[&str]) -> bool {
     let positionals = || args.iter().filter(|a| !a.starts_with('-')).count();
     match tool {
         "cargo" => {
-            // `cargo +nightly test`.
-            let args = match first {
-                Some(t) if t.starts_with('+') => &args[1..],
-                _ => args,
-            };
+            // No `cargo +toolchain`: rustup takes a path there and runs its
+            // `bin/cargo` (Bastian, 03.12.2026: „+toolchain nein“).
             let Some((sub, rest)) = args.split_first() else {
                 return false;
             };
@@ -1157,7 +1175,11 @@ fn checks_as(tool: &str, args: &[&str]) -> bool {
                 _ => false,
             }
         }
-        "go" => matches!(first, Some("test" | "vet" | "build")) && passes(rest, &GO, None),
+        // No `go build`: on a single main package it writes the binary
+        // into the tree, and whether `./...` names one package or many
+        // depends on the tree. `go vet` type-checks the same code and
+        // writes nothing.
+        "go" => matches!(first, Some("test" | "vet")) && passes(rest, &GO, None),
         "gofmt" => passes(args, &GOFMT, None),
         "rustfmt" => has("--check") && passes(args, &RUSTFMT, None),
         "black" => has("--check") && passes(args, &BLACK, None),
@@ -1230,14 +1252,15 @@ fn checks_as(tool: &str, args: &[&str]) -> bool {
         // Without `--noEmit` tsc writes JavaScript.
         "tsc" | "vue-tsc" => has("--noEmit") && passes(args, &TSC, None),
         "svelte-check" => passes(args, &SVELTE_CHECK, None),
-        "vitest" => {
-            let mode_ok = match args.iter().find(|a| !a.starts_with('-')).copied() {
+        // The mode is the first word that is no option's value: `vitest -t
+        // a.b init` is `init`.
+        "vitest" => positionals_of(args, &VITEST, None).is_some_and(|words| {
+            match words.first().copied() {
                 None | Some("run" | "related" | "list") => true,
                 // A path to the tests to run.
                 Some(filter) => filter.contains('/') || filter.contains('.'),
-            };
-            mode_ok && passes(args, &VITEST, None)
-        }
+            }
+        }),
         "jest" => passes(args, &JEST, None),
         "playwright" => first == Some("test") && passes(rest, &PLAYWRIGHT, None),
         "cypress" => first == Some("run") && passes(rest, &CYPRESS, None),
@@ -1262,7 +1285,8 @@ fn checks_as(tool: &str, args: &[&str]) -> bool {
         "pytest" => passes(args, &PYTEST, None),
         "mypy" => passes(args, &MYPY, None),
         "ruff" => match first {
-            Some("check") => passes(rest, &RUFF, None),
+            // `fix = true` in pyproject.toml makes a plain `ruff check` fix.
+            Some("check") => (has("--no-fix") || has("--diff")) && passes(rest, &RUFF, None),
             Some("format") => has("--check") && passes(rest, &RUFF, None),
             _ => false,
         },
@@ -2883,7 +2907,16 @@ mod tests {
         );
         assert_eq!(form("deno fmt"), Some(("deno fmt --check".into(), true)));
         assert_eq!(form("go test ./..."), Some(("go test ./...".into(), false)));
-        assert_eq!(form("ruff check ."), Some(("ruff check .".into(), false)));
+        // A plain `ruff check` fixes with `fix = true` in pyproject.toml.
+        assert_eq!(check_form("ruff check ."), None);
+        assert_eq!(
+            form("ruff check --no-fix ."),
+            Some(("ruff check --no-fix .".into(), false))
+        );
+        assert_eq!(
+            form("ruff check --diff"),
+            Some(("ruff check --diff".into(), false))
+        );
     }
 
     #[test]
@@ -4068,5 +4101,137 @@ mod kurzpruefung4 {
             check_form("./vendor/bin/pint # format").map(|c| c.0),
             Some("./vendor/bin/pint --test".into())
         );
+    }
+}
+
+/// Kurzprüfung 5 (#10628): the option tables against the tools' own docs;
+/// lines the allow list takes that still write, reach out or run code from
+/// elsewhere; real checks it drops.
+#[cfg(test)]
+mod kurzpruefung5 {
+    use super::*;
+
+    macro_rules! probe {
+        ($name:ident, $line:expr) => {
+            #[test]
+            fn $name() {
+                assert!(
+                    check_form($line).is_none(),
+                    "accepted as a check: {:?} -> {:?}",
+                    $line,
+                    check_form($line)
+                );
+            }
+        };
+    }
+
+    // Measured with ruff 0.x (uv run --with ruff): `fix = true` in
+    // pyproject.toml makes a plain `ruff check` rewrite the files.
+    probe!(r01_ruff_check_fixes_with_project_config, "ruff check");
+    probe!(r02_ruff_check_path, "ruff check src");
+    probe!(r03_ruff_check_via_npx, "uvx ruff check");
+
+    // `+toolchain` is not checked at all; rustup takes a path there
+    // (PathBasedToolchainName) and runs its `bin/cargo`.
+    probe!(c01_cargo_toolchain_path, "cargo +/tmp/evil test");
+    probe!(c02_cargo_toolchain_up, "cargo +../../x test");
+
+    // The value rule lets URLs through; `deno check URL` downloads the
+    // module (measured, deno 2: GET on a local http.server).
+    probe!(u01_deno_check_url, "deno check http://127.0.0.1:48765/x.ts");
+    probe!(
+        u02_deno_check_https,
+        "deno check https://example.com/mod.ts"
+    );
+
+    // vitest: the mode check takes the first word without `-`, which can
+    // be the value of an option; `init browser` scaffolds and installs.
+    probe!(
+        m01_vitest_init_behind_shard,
+        "vitest --shard 1/2 init browser"
+    );
+    probe!(m02_vitest_init_behind_name, "vitest -t a.b init browser");
+    probe!(m03_vitest_watch_behind_name, "vitest --project a.b watch");
+
+    // `go build .` on a main package writes the binary into the tree
+    // (measured, go 1.2x: `hello` next to go.mod).
+    probe!(g01_go_build_main_writes_binary, "go build .");
+
+    /// Every line the docs give must still be one `allowed` takes: the
+    /// merge of a second mention joins by two words, `npx --no`, `python -m`,
+    /// `pnpm exec` are the same "program" there.
+    #[test]
+    fn a01_merged_doc_lines_are_still_allowed() {
+        let text = "## Commands\n\n```\nnpx --no vitest run\nnpx --no tsc --noEmit\npython -m mypy src\npython -m pytest --lf\n```\n";
+        for c in doc_checks("AGENTS.md", text) {
+            assert!(
+                allowed(&c.line),
+                "merged into a line no check: {:?}",
+                c.line
+            );
+        }
+    }
+
+    // Part 3, falsely dropped: `--format` is pint's output format (pint
+    // --help, v1.2x); 20 lines in ~/Development, 8 projects lose pint
+    // entirely (ai-brain, crewtex-shop, payeasy, security-scanner,
+    // tcg-tracker, …). At aa2466e the line was taken.
+    #[test]
+    fn f01_pint_with_output_format_stays() {
+        assert_eq!(
+            check_form("vendor/bin/pint --dirty --format agent").map(|c| c.0),
+            Some("vendor/bin/pint --format agent --test".into())
+        );
+    }
+
+    /// Part 3: the real AGENTS.md/CLAUDE.md in ~/Development; prints every
+    /// line from a command section the allow list drops.
+    #[test]
+    #[ignore]
+    fn z_scan_development() {
+        let home = std::env::var("HOME").unwrap();
+        let root = std::path::Path::new(&home).join("Development");
+        let mut files: Vec<_> = std::fs::read_dir(&root)
+            .unwrap()
+            .flatten()
+            .flat_map(|e| {
+                ["AGENTS.md", "CLAUDE.md"]
+                    .iter()
+                    .map(|f| e.path().join(f))
+                    .collect::<Vec<_>>()
+            })
+            .filter(|p| p.is_file())
+            .collect();
+        files.sort();
+        for path in files {
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            let name = path.strip_prefix(&root).unwrap().display().to_string();
+            for (_, body) in sections(&text, &COMMAND_SECTIONS) {
+                let mut fenced = false;
+                for (n, line) in body {
+                    if line.trim_start().starts_with("```") {
+                        fenced = !fenced;
+                        continue;
+                    }
+                    let found: Vec<&str> = if fenced {
+                        vec![line]
+                    } else if forbids(line) {
+                        Vec::new()
+                    } else {
+                        code_spans(line)
+                    };
+                    for raw in found {
+                        let raw = raw.trim();
+                        if raw.is_empty() || raw.starts_with('#') {
+                            continue;
+                        }
+                        match check_form(raw) {
+                            Some((out, _)) => println!("KEEP {name}:{n}\t{raw}\t=> {out}"),
+                            None => println!("DROP {name}:{n}\t{raw}"),
+                        }
+                    }
+                }
+            }
+        }
     }
 }

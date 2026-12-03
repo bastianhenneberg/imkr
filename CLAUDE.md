@@ -1078,10 +1078,18 @@ Projekt-Slug: `imkr`
   + Unterbefehl kennt. Auch Optionen sind eine Erlaubt-Liste (Kurzprüfung 4): je Werkzeug ein
   `Opts` (plain, valued, positionals), `passes` prüft, nach `--` eine eigene Liste
   (`TEST_BINARY`, `LINTS`, `SCRIPT_ARGS`, `PATHS`); Werte und Pfade `stays_inside` (nicht absolut,
-  kein `~`, kein `..`). Nie: Optionen mit Programm, Config, Ordner, Datei oder anderem Projekt
+  kein `~`, kein `..`, keine URL). Ehrlich: Optionen, die Konfiguration oder Code **aus dem
+  geprüften Baum** laden, gehen durch (`tsc -p`, `phpcs --standard`, `-f`/`--format`,
+  `--reporter`) — der Baum ist ohnehin das Geprüfte, seine Tests laufen auch. Nie: ein Programm,
+  eine Config **statt** der des Projekts, Ordner/Datei zum Schreiben, ein anderes Projekt
   (`--config`, `-exec`, `--outDir`, `--output…`, `--manifest-path`, `-C`, `--prefix`,
   `--workspaces`). `make`/`just` genau ein Ziel. Kommentar am Zeilenende trennt
-  `without_comment` vor dem Umschreiben ab.
+  `without_comment` vor dem Umschreiben ab. Kurzprüfung 5: `cargo +X` nie (rustup nimmt dort
+  einen Pfad; Bastian 03.12.: „Audits ja, +toolchain nein“), `cargo audit`/`deny check`,
+  `npm`/`composer audit` bleiben (lesen nur die Advisory-DB); `ruff check` nur mit `--no-fix`
+  oder `--diff` (`fix = true` in pyproject); `go build` raus (schreibt bei einem main-Paket das
+  Binary, `go vet` prüft dasselbe); vitest-Modus aus `positionals_of` (Werte von Optionen
+  zählen nicht).
   Skripte: Name per `checking_script` (Teile an `:`/`-`/`_` aus Prüfwörtern + Qualifiern,
   Formatierer nur mit check/test/lint/verify/validate; deploy/release/ci/fix/watch nie), Körper samt npm-`pre`/
   `post`-Hooks per `script_writes` rekursiv durch `allowed` (zu tief = raus). Unbekannt = raus,
@@ -1090,8 +1098,8 @@ Projekt-Slug: `imkr`
   schreibt nur noch um (prettier `--check`, `cargo fmt --check`, pint `--test`, Fixer `--dry-run`
   per `fixer_mode`), entscheiden tut `allowed`. Ketten (`commands_in`): jedes Teil muss
   unverändert durch, Flags nur an Einzelbefehle; eine Zeile darf nicht mit einem Filter (`grep`,
-  `cat`, …) anfangen. Proben: `mod allow_list` (gegen die alte Verbotsliste fallen 22) und `mod kurzpruefung4` (gegen aa2466e fallen alle 52). Auch die
-  Erlaubt-Liste
+  `cat`, …) anfangen. Proben: `mod allow_list` (gegen die alte Verbotsliste fallen 22),
+  `mod kurzpruefung4` (gegen aa2466e fallen alle 52), `mod kurzpruefung5`. Auch die Erlaubt-Liste
   ist nie vollständig, darum steht im Briefing `git status --short` nach jedem Befehl als Gate.
   Skills: genannt (`named_skills`) und gesucht in Repo/Konto der Biene/Plugins (`skill_places`,
   `found_in`), fehlende im Briefing und auf stderr. `--host` reicht die Rollen-Optionen durch, das

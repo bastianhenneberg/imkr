@@ -711,11 +711,17 @@ review tree, or with `--print` the commit itself), never from the shared checkou
   known checking tool in a mode that reads (`cargo test|clippy|check|fmt --check`, `go test|vet`,
   `npm test`, `npm run` of a script named like a check, `phpunit`, `pest`, `php artisan test`,
   `phpstan analyse`, `pint --test`, `eslint`, `tsc --noEmit`, `vitest run`, `pytest`, `ruff
-  check`, …), with options from that tool's own list — what narrows, shapes or reports a run.
-  An option with a program, a configuration, a folder, a file to write or another project
-  (`--config`, `go test -exec`, `--outDir`, `--output…`, `--manifest-path`, `make -C`,
-  `--prefix`, `--workspaces`) is never taken, nor a path outside the tree, and `make`/`just`
-  get exactly one target. It is started at most through a few variables (`CI`,
+  check --no-fix`, `cargo audit`, `cargo deny check`, `npm audit`, `composer audit`, …), with
+  options from that tool's own list — what narrows, shapes or reports a run. Options that load
+  configuration or code from the reviewed tree do pass (`tsc -p`, `phpcs --standard`,
+  `--format`, `--reporter`): the tree is what is under review, and its tests run anyway. An
+  option with a program, a configuration in place of the project's own, a folder or file to
+  write, or another project (`--config`, `go test -exec`, `--outDir`, `--output…`,
+  `--manifest-path`, `make -C`, `--prefix`, `--workspaces`) is never taken, nor a path or URL
+  outside the tree, and `make`/`just` get exactly one target. `cargo +toolchain` is out (rustup
+  takes a path there), `go build` too (on a main package it writes the binary; `go vet` checks
+  the same code), and `ruff check` counts only with `--no-fix` or `--diff`, since `fix = true`
+  in `pyproject.toml` would make it fix. The audits stay: they only read the advisory database. It is started at most through a few variables (`CI`,
   `APP_ENV=testing`, `NODE_ENV`, `RUST_BACKTRACE`, `XDEBUG_MODE`, colours), `env`, `cross-env`,
   `npx --no`, `pnpm exec` or `php vendor/bin/…`; `npx` without `--no` and `bunx` would fetch a
   missing package from the network. Shell syntax is out (groups, `!`, `$`, backticks, output into a file;
