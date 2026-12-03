@@ -777,7 +777,8 @@ review tree, or with <code>--print</code> the commit itself), never from the sha
   without a value from that form's own list, in any order, each once, and <code>cargo clippy</code> may end
   in <code>-- -D warnings</code>. Nothing else: no value (<code>--filter=X</code>, <code>--memory-limit=2G</code>,
   <code>-p tsconfig.json</code>), no path or test name, no bundled short options (<code>-tu</code>), no words handed
-  on to a script after <code>--</code>, no pipe. <code>NAME</code> is a script the project has, named like a check
+  on to a script after <code>--</code>, no pipe, no <code>&amp;</code> into the background (the gate and the verdict
+  could come before the check ends). <code>NAME</code> is a script the project has, named like a check
   (<code>test</code>, <code>lint:js</code>, <code>types:check</code>, <code>format:check</code>; never <code>deploy</code>, <code>release</code>, <code>ci</code>, <code>fix</code>,
   <code>watch</code>), and what it runs, with npm's <code>pre…</code>/<code>post…</code> scripts and the scripts it calls, must
   be fixed forms too: a <code>lint</code> that runs <code>eslint --fix</code> is no check, and a missing script is
