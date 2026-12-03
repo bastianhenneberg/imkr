@@ -1080,7 +1080,8 @@ Projekt-Slug: `imkr`
   `need` und `switches` in beliebiger Reihenfolge, jedes Wort einmal, sonst nichts; `tail` nur
   `cargo clippy … -- -D warnings`. Also keine Werte, keine gebündelten Kurzoptionen (mri/yargs
   lesen `-tu` als `-t -u`), keine freien Wörter (Pfade, Testnamen, URLs, `npm:`/`jsr:`), kein `--`
-  mit Wörtern an Skripte, keine Pipes (`pipes`). Die Tabelle ist auf einen Blick prüfbar und steht
+  mit Wörtern an Skripte, keine Pipes und kein `&` in den Hintergrund (`pipes_or_backgrounds`;
+  Gate und Urteil kämen sonst vor dem Ende des Checks), KP8. Die Tabelle ist auf einen Blick prüfbar und steht
   vollständig in `docs/src/agents.md` (aus `FORMS` erzeugt: `IMKR_WRITE_DOCS=1 cargo test
   docs_forms`). Eine Form schreibt in der Standardkonfiguration nichts; je nach Projekt-Config
   doch: `vitest run` schreibt ohne `CI` neue Snapshots (auch Inline-Snapshots in die Testdatei),

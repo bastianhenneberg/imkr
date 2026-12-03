@@ -714,7 +714,8 @@ review tree, or with `--print` the commit itself), never from the shared checkou
   without a value from that form's own list, in any order, each once, and `cargo clippy` may end
   in `-- -D warnings`. Nothing else: no value (`--filter=X`, `--memory-limit=2G`,
   `-p tsconfig.json`), no path or test name, no bundled short options (`-tu`), no words handed
-  on to a script after `--`, no pipe. `NAME` is a script the project has, named like a check
+  on to a script after `--`, no pipe, no `&` into the background (the gate and the verdict
+  could come before the check ends). `NAME` is a script the project has, named like a check
   (`test`, `lint:js`, `types:check`, `format:check`; never `deploy`, `release`, `ci`, `fix`,
   `watch`), and what it runs, with npm's `pre…`/`post…` scripts and the scripts it calls, must
   be fixed forms too: a `lint` that runs `eslint --fix` is no check, and a missing script is

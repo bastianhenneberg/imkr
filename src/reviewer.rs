@@ -980,7 +980,7 @@ pub fn script_writes(files: &Files, line: &str) -> bool {
 /// output is piped anywhere; flags are put into single commands only.
 pub fn check_form(line: &str) -> Option<(String, Option<&'static str>)> {
     let line = without_comment(line.trim().trim_start_matches("$ ")).trim();
-    if pipes(line) {
+    if pipes_or_backgrounds(line) {
         return None;
     }
     let commands = commands_in(line);
@@ -995,10 +995,14 @@ pub fn check_form(line: &str) -> Option<(String, Option<&'static str>)> {
         .then(|| (line.to_owned(), None))
 }
 
-/// Whether `line` pipes a command's output (`|`, `|&`) outside quotes;
-/// `||` is no pipe.
-fn pipes(line: &str) -> bool {
+/// Whether `line` pipes a command's output (`|`, `|&`) or sends a command
+/// into the background (`&`) outside quotes. `||` and `&&` are neither, nor
+/// is `&` in a redirection (`2>&1`, `&>/dev/null`). In the background a
+/// check may not have finished when the bee's `git status` gate and its
+/// verdict come.
+fn pipes_or_backgrounds(line: &str) -> bool {
     let mut quote: Option<char> = None;
+    let mut before = ' ';
     let mut chars = line.chars().peekable();
     while let Some(c) = chars.next() {
         match quote {
@@ -1009,13 +1013,15 @@ fn pipes(line: &str) -> bool {
                     chars.next();
                 }
                 '\'' | '"' => quote = Some(c),
-                '|' if chars.peek() == Some(&'|') => {
+                '|' | '&' if chars.peek() == Some(&c) => {
                     chars.next();
                 }
                 '|' => return true,
+                '&' if before != '>' && chars.peek() != Some(&'>') => return true,
                 _ => {}
             },
         }
+        before = c;
     }
     false
 }
@@ -1828,7 +1834,7 @@ fn commands_text(checks: &[Check]) -> String {
 }
 
 /// `line` with `CI=1` in front of each of its commands (after `&&`, `||`,
-/// `;` outside quotes) that does not set `CI` already. Taken from the
+/// `;`, a line end, outside quotes) that does not set `CI` already. Taken from the
 /// project's files, a check runs so: `vitest run` and `jest` then write no
 /// new snapshots (vitest 5.0.5 measured; a config with `update: true`
 /// still does, which the bee's `git status --short` gate shows), and tools
@@ -1862,7 +1868,7 @@ fn with_ci(line: &str) -> String {
                 let next = bytes.get(i + 1).map(|b| b.1);
                 let width = match (c, next) {
                     ('&', Some('&')) | ('|', Some('|')) => 2,
-                    (';', _) => 1,
+                    (';' | '\n', _) => 1,
                     _ => 0,
                 };
                 if width > 0 {
@@ -3994,5 +4000,129 @@ mod kurzpruefung7 {
             .collect();
         let _ = std::fs::remove_dir_all(&dir);
         assert!(!lines.contains(&"make test".to_owned()), "{lines:?}");
+    }
+}
+
+/// Kurzprüfung 8 (03.12.2026): probes of with_ci against commands_in.
+#[cfg(test)]
+mod kurzpruefung8 {
+    use super::*;
+
+    fn expected(line: &str) -> Vec<String> {
+        commands_in(line)
+            .into_iter()
+            .map(|c| {
+                if c.split_whitespace()
+                    .take_while(|w| w.contains('='))
+                    .any(|w| w.starts_with("CI="))
+                {
+                    c
+                } else {
+                    format!("CI=1 {c}")
+                }
+            })
+            .collect()
+    }
+
+    /// Every command the shell runs from an accepted line gets CI=1.
+    #[test]
+    fn c01_with_ci_covers_every_command_check_form_accepts() {
+        let parts = [
+            "cargo test",
+            "vitest run",
+            "jest --ci",
+            "npm test",
+            "\"cargo\" test",
+            "'vitest' run",
+        ];
+        let seps = [" && ", " || ", "; ", " & ", " &", "\n"];
+        let mut bad = Vec::new();
+        for a in parts {
+            for s in seps {
+                for b in parts {
+                    let line = format!("{a}{s}{b}");
+                    let Some((form, _)) = check_form(&line) else {
+                        continue;
+                    };
+                    if commands_in(&with_ci(&form)) != expected(&form) {
+                        bad.push(format!("{form:?} -> {:?}", with_ci(&form)));
+                    }
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+
+    /// `&` sends a check into the background: the bee's `git status` gate
+    /// and its verdict may come before the check has finished.
+    #[test]
+    fn c02_background_is_no_check() {
+        assert_eq!(check_form("cargo test & vitest run"), None);
+    }
+
+    /// End to end: an AGENTS.md line with `&` reaches the bee without CI on
+    /// the second command.
+    #[test]
+    fn c03_agents_md_background_line_in_the_briefing() {
+        let dir = std::env::temp_dir().join(format!("imkr-kp8-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("AGENTS.md"),
+            "## Checks\n\n```bash\ncargo test & vitest run\n```\n",
+        )
+        .unwrap();
+        let files = Files::Tree(dir.clone());
+        let text = commands_text(&checks(&files, &Project::default()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!text.contains("& vitest run`"), "{text}");
+    }
+
+    #[test]
+    fn c04_kp7_variants() {
+        for l in [
+            "pnpm exec vitest",
+            "yarn exec vitest",
+            "npx --no vitest",
+            "vitest --changed",
+            "vitest watch",
+            "vitest dev",
+            "jest",
+            "npx --no jest --coverage",
+            "pnpm exec jest",
+            "jest --ci -u",
+            "jest --ci --watch",
+            "vitest run -u",
+            "make test",
+            "just test",
+            "make",
+            "CI=1 make test",
+        ] {
+            assert!(check_form(l).is_none(), "{l} taken");
+        }
+        let dir = std::env::temp_dir().join(format!("imkr-kp8b-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("package.json"),
+            r#"{"scripts":{"test":"make test","lint":"vitest","check":"jest","types":"pnpm tsc"}}"#,
+        )
+        .unwrap();
+        let files = Files::Tree(dir.clone());
+        let got: Vec<&str> = [
+            "npm test",
+            "npm run lint",
+            "pnpm check",
+            "yarn types",
+            "pnpm tsc",
+            "bun run tsc",
+            "pnpm run tsc",
+            "yarn vitest",
+        ]
+        .into_iter()
+        .filter(|l| check_form(l).is_some() && !script_writes(&files, l))
+        .collect();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(got.is_empty(), "{got:?}");
     }
 }
