@@ -766,33 +766,27 @@ review tree, or with <code>--print</code> the commit itself), never from the sha
 <li>the commands that check the project, each with where it came from. <code>[review] commands</code> in
   <code>.imkr.toml</code> is all there is when given; else the command sections of <code>AGENTS.md</code>/<code>CLAUDE.md</code>
   (code in them that starts with a known tool), then the manifests (<code>Cargo.toml</code>, <code>deny.toml</code>,
-  <code>package.json</code> scripts, <code>composer.json</code>, <code>Makefile</code>/<code>justfile</code>) for what the docs leave out.
+  <code>package.json</code> scripts, <code>composer.json</code>) for what the docs leave out.
   What would change things is put in the form that only checks (<code>cargo fmt --check</code>,
   <code>pint --test</code>, <code>ruff format --check</code>, prettier with <code>--check</code>, <code>php-cs-fixer</code> and <code>rector</code>
-  with <code>--dry-run</code>). Then a short table of fixed forms decides, and what is not one of them is
+  with <code>--dry-run</code>). Then the table of fixed forms below decides, and what is not one of them is
   left out — one check too few costs less than a <code>deploy</code> run by a review. A form is a fixed
-  start, such as <code>cargo test</code>, <code>cargo clippy</code>, <code>cargo fmt --check</code>, <code>go test ./...</code>,
-  <code>go vet ./...</code>, <code>npm test</code>, <code>npm run NAME</code> (and <code>pnpm</code>/<code>yarn</code>/<code>bun</code> alike), <code>vitest run</code>,
-  <code>jest</code>, <code>tsc --noEmit</code>, <code>eslint .</code>, <code>prettier --check .</code>, <code>php artisan test</code>, <code>pest</code>,
-  <code>phpunit</code>, <code>composer test</code>, <code>vendor/bin/pint --test</code>, <code>phpstan analyse</code>, <code>pytest</code>,
-  <code>ruff check --no-fix</code>, <code>deno test</code>, <code>make test</code>, or one of the audits (<code>cargo audit</code>,
-  <code>cargo deny check</code>, <code>npm audit</code>, <code>composer audit</code>), which only read the advisory database.
-  After it come at most a few switches without a value from that form's own list
-  (<code>--workspace</code>, <code>--all-targets</code>, <code>--locked</code>, <code>--compact</code>, <code>--parallel</code>, <code>--coverage</code>, …), and
-  <code>cargo clippy</code> may end in <code>-- -D warnings</code>. Nothing else: no value (<code>--filter=X</code>,
-  <code>--memory-limit=2G</code>, <code>-p tsconfig.json</code>), no path or test name, no bundled short options
-  (<code>-tu</code>), no words handed on to a script after <code>--</code>, no pipe. <code>NAME</code> is a script named like a
-  check (<code>test</code>, <code>lint:js</code>, <code>types:check</code>, <code>format:check</code>; never <code>deploy</code>, <code>release</code>, <code>ci</code>,
-  <code>fix</code>, <code>watch</code>), and what it runs, with npm's <code>pre…</code>/<code>post…</code> scripts and the scripts it calls,
-  must be fixed forms too: a <code>lint</code> that runs <code>eslint --fix</code> is no check. Left out on purpose:
-  <code>cargo +toolchain</code> (rustup takes a path there), <code>go build</code> (on a main package it writes the
-  binary; <code>go vet</code> checks the same code), <code>ruff check</code> without <code>--no-fix</code> or <code>--diff</code> (<code>fix =
-  true</code> in <code>pyproject.toml</code> would make it fix). A form may start with a few fixed variables
-  (<code>CI=1</code>, <code>APP_ENV=testing</code>, <code>NODE_ENV</code>, <code>RUST_BACKTRACE</code>, <code>XDEBUG_MODE</code>, colours), <code>npx --no</code>,
-  <code>pnpm exec</code> or <code>vendor/bin/…</code>; <code>npx</code> without <code>--no</code> and <code>bunx</code> would fetch a missing package
-  from the network. Shell syntax is out (groups, <code>!</code>, <code>$</code>, backticks, output into a file; only
-  <code>2&gt;&amp;1</code> and <code>/dev/null</code> pass), and a line of several commands (<code>&amp;&amp;</code>, <code>||</code>, <code>;</code>) counts only
-  when each is a fixed form as written.
+  start, such as <code>cargo test</code>, <code>go test ./...</code>, <code>npm test</code>, <code>npm run NAME</code>, <code>vitest run</code>,
+  <code>jest --ci</code>, <code>tsc --noEmit</code>, <code>php artisan test</code>, <code>composer test</code>, <code>pint --test</code>, <code>pytest</code> or
+  one of the audits, which only read the advisory database; after it come at most the switches
+  without a value from that form's own list, in any order, each once, and <code>cargo clippy</code> may end
+  in <code>-- -D warnings</code>. Nothing else: no value (<code>--filter=X</code>, <code>--memory-limit=2G</code>,
+  <code>-p tsconfig.json</code>), no path or test name, no bundled short options (<code>-tu</code>), no words handed
+  on to a script after <code>--</code>, no pipe. <code>NAME</code> is a script the project has, named like a check
+  (<code>test</code>, <code>lint:js</code>, <code>types:check</code>, <code>format:check</code>; never <code>deploy</code>, <code>release</code>, <code>ci</code>, <code>fix</code>,
+  <code>watch</code>), and what it runs, with npm's <code>pre…</code>/<code>post…</code> scripts and the scripts it calls, must
+  be fixed forms too: a <code>lint</code> that runs <code>eslint --fix</code> is no check, and a missing script is
+  none either (<code>pnpm tsc</code> without a script <code>tsc</code> runs the program). A form may start with a few
+  fixed variables (<code>CI=1</code>, <code>APP_ENV=testing</code>, <code>NODE_ENV</code>, <code>RUST_BACKTRACE</code>, <code>XDEBUG_MODE</code>,
+  colours), <code>npx --no</code>, <code>pnpm exec</code> or <code>vendor/bin/…</code>; <code>npx</code> without <code>--no</code> and <code>bunx</code> would
+  fetch a missing package from the network. Shell syntax is out (groups, <code>!</code>, <code>$</code>, backticks,
+  output into a file; only <code>2&gt;&amp;1</code> and <code>/dev/null</code> pass), and a line of several commands (<code>&amp;&amp;</code>,
+  <code>||</code>, <code>;</code>) counts only when each is a fixed form as written.
   What a line forbids is left out as well. A project whose checks are no fixed form (a filter,
   its own script, a <code>cd</code> into a subfolder, a config) names them in <code>.imkr.toml</code>; those are taken
   as written, and they are all there is, for example <code>[review]</code> with
@@ -824,6 +818,377 @@ shows the briefing. Its text is <code>roles/reviewer.md</code> next to the confi
 (<code>{{range}}</code>, <code>{{rules}}</code>, <code>{{skills}}</code>, <code>{{commands}}</code> and the others; one it lacks is added at
 its end). Afterwards <code>imkr worktree merge review/NAME</code> takes the bee's tests over and removes the
 tree with them; without tests <code>imkr worktree rm review-NAME --force</code> removes it.</p>
+<h4 id="the-fixed-check-forms">The fixed check forms</h4>
+<p>Every command imkr takes from a project's files is one of these, generated from <code>FORMS</code> in
+<code>src/reviewer.rs</code>. <code>NAME</code> is a checking script the project has. Left out on purpose:
+<code>cargo +toolchain</code> (rustup takes a path there), <code>go build</code> (on a main package it writes the
+binary; <code>go vet</code> checks the same code), <code>ruff check</code> without <code>--no-fix</code> or <code>--diff</code> (<code>fix = true</code>
+in <code>pyproject.toml</code> would make it fix), bare <code>vitest</code> (with <code>watch: true</code> in its config it keeps
+watching, with <code>CI=1</code> too), <code>jest</code> without <code>--ci</code> (it writes new snapshots), and <code>make</code>/<code>just</code>
+(imkr does not read what a target runs). Not every form is harmless with every config: <code>vitest
+run</code> without <code>CI</code> writes new snapshots, and with <code>update: true</code> in its config even with <code>CI</code> —
+which is why the bee's gate after every command is <code>git status --short</code>.</p>
+<!-- forms -->
+<table>
+<thead>
+<tr>
+<th>Form</th>
+<th>Switches (no value, any order, each once)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>cargo test</code></td>
+<td><code>--workspace</code> <code>--all</code> <code>--all-targets</code> <code>--all-features</code> <code>--locked</code> <code>--frozen</code> <code>--offline</code> <code>--release</code> <code>-q</code></td>
+</tr>
+<tr>
+<td><code>cargo check</code></td>
+<td><code>--workspace</code> <code>--all</code> <code>--all-targets</code> <code>--all-features</code> <code>--locked</code> <code>--frozen</code> <code>--offline</code> <code>--release</code> <code>-q</code></td>
+</tr>
+<tr>
+<td><code>cargo build</code></td>
+<td><code>--workspace</code> <code>--all</code> <code>--all-targets</code> <code>--all-features</code> <code>--locked</code> <code>--frozen</code> <code>--offline</code> <code>--release</code> <code>-q</code></td>
+</tr>
+<tr>
+<td><code>cargo doc</code></td>
+<td><code>--workspace</code> <code>--all</code> <code>--all-targets</code> <code>--all-features</code> <code>--locked</code> <code>--frozen</code> <code>--offline</code> <code>--release</code> <code>-q</code></td>
+</tr>
+<tr>
+<td><code>cargo clippy</code></td>
+<td><code>--workspace</code> <code>--all</code> <code>--all-targets</code> <code>--all-features</code> <code>--locked</code> <code>--frozen</code> <code>--offline</code> <code>--release</code> <code>-q</code>; may end in <code>-- -D warnings</code></td>
+</tr>
+<tr>
+<td><code>cargo fmt --check</code></td>
+<td><code>--all</code></td>
+</tr>
+<tr>
+<td><code>cargo nextest run</code></td>
+<td><code>--workspace</code> <code>--all</code> <code>--all-targets</code> <code>--all-features</code> <code>--locked</code> <code>--frozen</code> <code>--offline</code> <code>--release</code> <code>-q</code></td>
+</tr>
+<tr>
+<td><code>cargo deny check</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>cargo audit</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>cargo machete</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>go test ./...</code></td>
+<td><code>-race</code> <code>-short</code> <code>-v</code></td>
+</tr>
+<tr>
+<td><code>go vet ./...</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>npm test</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>npm run NAME</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>npm run-script NAME</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>pnpm test</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>pnpm run NAME</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>pnpm NAME</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>yarn test</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>yarn run NAME</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>yarn NAME</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>bun run NAME</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>npm audit</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>pnpm audit</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>yarn audit</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>vitest run</code></td>
+<td><code>--coverage</code> <code>--passWithNoTests</code> <code>--silent</code> <code>--changed</code> <code>--typecheck</code></td>
+</tr>
+<tr>
+<td><code>vitest --run</code></td>
+<td><code>--coverage</code> <code>--passWithNoTests</code> <code>--silent</code> <code>--changed</code> <code>--typecheck</code></td>
+</tr>
+<tr>
+<td><code>jest --ci</code></td>
+<td><code>--coverage</code> <code>--passWithNoTests</code> <code>--silent</code> <code>--runInBand</code></td>
+</tr>
+<tr>
+<td><code>tsc --noEmit</code></td>
+<td><code>--pretty</code> <code>--strict</code> <code>--skipLibCheck</code></td>
+</tr>
+<tr>
+<td><code>vue-tsc --noEmit</code></td>
+<td><code>--pretty</code> <code>--strict</code> <code>--skipLibCheck</code></td>
+</tr>
+<tr>
+<td><code>eslint</code></td>
+<td><code>.</code> <code>--quiet</code></td>
+</tr>
+<tr>
+<td><code>oxlint</code></td>
+<td><code>.</code></td>
+</tr>
+<tr>
+<td><code>prettier --check</code></td>
+<td><code>.</code> <code>-u</code> <code>--ignore-unknown</code></td>
+</tr>
+<tr>
+<td><code>biome check</code></td>
+<td><code>.</code></td>
+</tr>
+<tr>
+<td><code>biome lint</code></td>
+<td><code>.</code></td>
+</tr>
+<tr>
+<td><code>biome ci</code></td>
+<td><code>.</code></td>
+</tr>
+<tr>
+<td><code>svelte-check</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>astro check</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>nuxi typecheck</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>nuxt typecheck</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>next lint</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>vite build</code></td>
+<td><code>--ssr</code></td>
+</tr>
+<tr>
+<td><code>next build</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>nuxt build</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>nuxi build</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>astro build</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>playwright test</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>node --test</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>php artisan test</code></td>
+<td><code>--compact</code> <code>--parallel</code> <code>--stop-on-failure</code> <code>--coverage</code></td>
+</tr>
+<tr>
+<td><code>pest</code></td>
+<td><code>--compact</code> <code>--parallel</code> <code>--stop-on-failure</code></td>
+</tr>
+<tr>
+<td><code>phpunit</code></td>
+<td><code>--compact</code> <code>--parallel</code> <code>--stop-on-failure</code></td>
+</tr>
+<tr>
+<td><code>paratest</code></td>
+<td><code>--compact</code> <code>--parallel</code> <code>--stop-on-failure</code></td>
+</tr>
+<tr>
+<td><code>pint --test</code></td>
+<td><code>-v</code></td>
+</tr>
+<tr>
+<td><code>phpstan analyse</code></td>
+<td><code>--no-progress</code></td>
+</tr>
+<tr>
+<td><code>phpstan analyze</code></td>
+<td><code>--no-progress</code></td>
+</tr>
+<tr>
+<td><code>larastan analyse</code></td>
+<td><code>--no-progress</code></td>
+</tr>
+<tr>
+<td><code>php-cs-fixer fix --dry-run</code></td>
+<td><code>--diff</code></td>
+</tr>
+<tr>
+<td><code>php-cs-fixer --dry-run</code></td>
+<td><code>--diff</code></td>
+</tr>
+<tr>
+<td><code>php-cs-fixer check</code></td>
+<td><code>--diff</code></td>
+</tr>
+<tr>
+<td><code>php-cs-fixer list-files</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>rector process --dry-run</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>rector --dry-run</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>rector list</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>phpcs</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>psalm</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>composer run NAME</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>composer run-script NAME</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>composer NAME</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>composer audit</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>composer validate</code></td>
+<td><code>--strict</code></td>
+</tr>
+<tr>
+<td><code>pytest</code></td>
+<td><code>-q</code> <code>-x</code> <code>--lf</code></td>
+</tr>
+<tr>
+<td><code>python -m pytest</code></td>
+<td><code>-q</code> <code>-x</code> <code>--lf</code></td>
+</tr>
+<tr>
+<td><code>python3 -m pytest</code></td>
+<td><code>-q</code> <code>-x</code> <code>--lf</code></td>
+</tr>
+<tr>
+<td><code>mypy .</code></td>
+<td><code>--strict</code></td>
+</tr>
+<tr>
+<td><code>python -m mypy .</code></td>
+<td><code>--strict</code></td>
+</tr>
+<tr>
+<td><code>python3 -m mypy .</code></td>
+<td><code>--strict</code></td>
+</tr>
+<tr>
+<td><code>ruff check --no-fix</code></td>
+<td><code>.</code></td>
+</tr>
+<tr>
+<td><code>ruff check --diff</code></td>
+<td><code>.</code></td>
+</tr>
+<tr>
+<td><code>ruff format --check</code></td>
+<td><code>.</code></td>
+</tr>
+<tr>
+<td><code>black --check .</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>deno test</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>deno lint</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>deno check</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>deno fmt --check</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>git diff --exit-code</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>git diff --check</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>git status --short</code></td>
+<td>—</td>
+</tr>
+</tbody>
+</table>
+<!-- /forms -->
+
 <p>When a bee stops, its keeper hears it without asking: a session started for somebody
 (<code>imkr spawn</code>, <code>imkr new --by ADDRESS</code>) sends them a message when its agent is done, blocked or
 failed and has stayed so for ten seconds:</p>
