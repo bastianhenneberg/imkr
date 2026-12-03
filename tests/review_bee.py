@@ -263,15 +263,15 @@ def run(binary):
                   seen['accepted'])
             check('(3) range fixed to ids, rules and commands named',
                   f'{base}..{last}' in brief and 'AGENTS.md' in brief
-                  and '`cargo test` — aus AGENTS.md:5' in brief
-                  and '`cargo fmt --check`' in brief and 'npm run dev' not in brief.split('## Prüfbefehle')[1].split('## Ablauf')[0],
+                  and '`CI=1 cargo test` — aus AGENTS.md:5' in brief
+                  and '`CI=1 cargo fmt --check`' in brief and 'npm run dev' not in brief.split('## Prüfbefehle')[1].split('## Ablauf')[0],
                   brief[:3000])
             commands = brief.split('## Prüfbefehle')[1].split('## Ablauf')[0] if brief else ''
             check("(3) read from the reviewed commit, not the shared tree's open change",
                   'secret-check' not in brief
                   and f'`{tree / "AGENTS.md"}`' in brief, commands)
             check('(3) a script that fixes is left out, one that checks is in',
-                  'npm run lint' not in commands and '`npm test` — aus package.json' in commands,
+                  'npm run lint' not in commands and '`CI=1 npm test` — aus package.json' in commands,
                   commands)
             check('(3) every command is followed by git status, warnings are findings',
                   'git status --short' in commands and 'Warnungen sind Funde' in commands,

@@ -1811,7 +1811,13 @@ fn commands_text(checks: &[Check]) -> String {
     checks
         .iter()
         .map(|c| {
-            let mut line = format!("- `{}` — aus {}", c.line, c.source);
+            // `[review] commands` are the project's own choice, as written.
+            let command = if c.source == crate::worktree::PROJECT_FILE {
+                c.line.clone()
+            } else {
+                with_ci(&c.line)
+            };
+            let mut line = format!("- `{command}` — aus {}", c.source);
             if let Some(changed) = &c.changed {
                 line.push_str(&format!(" (geändert, {changed})"));
             }
@@ -1819,6 +1825,60 @@ fn commands_text(checks: &[Check]) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// `line` with `CI=1` in front of each of its commands (after `&&`, `||`,
+/// `;` outside quotes) that does not set `CI` already. Taken from the
+/// project's files, a check runs so: `vitest run` and `jest` then write no
+/// new snapshots (vitest 5.0.5 measured; a config with `update: true`
+/// still does, which the bee's `git status --short` gate shows), and tools
+/// leave watch modes and prompts.
+fn with_ci(line: &str) -> String {
+    fn put(out: &mut String, command: &str) {
+        let trimmed = command.trim_start();
+        let lead = &command[..command.len() - trimmed.len()];
+        let sets_ci = trimmed
+            .split_whitespace()
+            .take_while(|w| w.contains('='))
+            .any(|w| w.starts_with("CI="));
+        out.push_str(lead);
+        if !trimmed.is_empty() && !sets_ci {
+            out.push_str("CI=1 ");
+        }
+        out.push_str(trimmed);
+    }
+    let mut out = String::new();
+    let mut start = 0;
+    let mut quote: Option<char> = None;
+    let bytes: Vec<(usize, char)> = line.char_indices().collect();
+    let mut i = 0;
+    while i < bytes.len() {
+        let (at, c) = bytes[i];
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some(_) => {}
+            None if c == '\'' || c == '"' => quote = Some(c),
+            None => {
+                let next = bytes.get(i + 1).map(|b| b.1);
+                let width = match (c, next) {
+                    ('&', Some('&')) | ('|', Some('|')) => 2,
+                    (';', _) => 1,
+                    _ => 0,
+                };
+                if width > 0 {
+                    put(&mut out, &line[start..at]);
+                    let end = at + width;
+                    out.push_str(&line[at..end]);
+                    start = end;
+                    i += width;
+                    continue;
+                }
+            }
+        }
+        i += 1;
+    }
+    put(&mut out, &line[start..]);
+    out
 }
 
 /// What a review tree needs besides its checkout, as briefing lines.
@@ -3768,6 +3828,59 @@ mod kurzpruefung6 {
         ] {
             assert!(check_form(line).is_some(), "dropped: {line}");
         }
+    }
+}
+
+/// Keeper, 03.12.2026: every command taken from the project's files runs
+/// with `CI=1`; `[review] commands` stay as written.
+#[cfg(test)]
+mod ci_in_front {
+    use super::*;
+
+    #[test]
+    fn each_command_from_the_files_runs_with_ci() {
+        assert_eq!(with_ci("npm test"), "CI=1 npm test");
+        assert_eq!(
+            with_ci("cargo test && cargo clippy; vitest run || pest"),
+            "CI=1 cargo test && CI=1 cargo clippy; CI=1 vitest run || CI=1 pest"
+        );
+        assert_eq!(with_ci("CI=true vitest run"), "CI=true vitest run");
+        assert_eq!(
+            with_ci("NODE_ENV=test CI=1 npm test"),
+            "NODE_ENV=test CI=1 npm test"
+        );
+        assert_eq!(
+            with_ci("APP_ENV=testing php artisan test"),
+            "CI=1 APP_ENV=testing php artisan test"
+        );
+        assert_eq!(
+            with_ci("cargo test -- 'a && b'"),
+            "CI=1 cargo test -- 'a && b'"
+        );
+        // What the bee is told: with CI from the files, as written from
+        // .imkr.toml.
+        let check = |line: &str, source: &str| Check {
+            line: line.into(),
+            kind: kind_of(line),
+            source: source.into(),
+            changed: None,
+        };
+        let text = commands_text(&[
+            check("npx --no vitest run", "AGENTS.md:3"),
+            check("npm test", "package.json"),
+            check("vitest", crate::worktree::PROJECT_FILE),
+        ]);
+        assert!(
+            text.contains("- `CI=1 npx --no vitest run` — aus AGENTS.md:3"),
+            "{text}"
+        );
+        assert!(
+            text.contains("- `CI=1 npm test` — aus package.json"),
+            "{text}"
+        );
+        assert!(text.contains("- `vitest` — aus .imkr.toml"), "{text}");
+        // A line with CI in front is still a fixed form.
+        assert!(check_form("CI=1 npm test && CI=1 cargo test").is_some());
     }
 }
 

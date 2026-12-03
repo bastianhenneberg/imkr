@@ -768,7 +768,11 @@ in `pyproject.toml` would make it fix), bare `vitest` (with `watch: true` in its
 watching, with `CI=1` too), `jest` without `--ci` (it writes new snapshots), and `make`/`just`
 (imkr does not read what a target runs). Not every form is harmless with every config: `vitest
 run` without `CI` writes new snapshots, and with `update: true` in its config even with `CI` —
-which is why the bee's gate after every command is `git status --short`.
+which is why the bee's gate after every command is `git status --short`. So every command taken
+from the project's files is given to the bee with `CI=1` in front (each command of a line, unless
+it sets `CI` itself): `vitest run` and `jest` then write no new snapshots, and tools leave watch
+modes and prompts. `[review] commands` from `.imkr.toml` are the project's own choice and are
+given as written.
 
 <!-- forms -->
 | Form | Switches (no value, any order, each once) |

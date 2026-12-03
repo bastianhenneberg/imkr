@@ -37,8 +37,10 @@ Fehlt ein Skill, den das Projekt nennt: sag es dem Keeper in deiner Meldung, rat
 
 ## Prüfbefehle
 
-Jeder Befehl mit seiner Herkunft. Führ sie im Prüfbaum aus, nicht im geteilten Baum. Was als
-„geändert“ markiert ist, hat imkr auf die prüfende Form umgeschrieben (es soll nichts verändern).
+Jeder Befehl mit seiner Herkunft. Führ sie im Prüfbaum aus, nicht im geteilten Baum, und genau
+so, wie sie hier stehen — das `CI=1` davor gehört dazu (sonst schreiben Testläufer neue
+Snapshots). Was als „geändert“ markiert ist, hat imkr auf die prüfende Form umgeschrieben (es
+soll nichts verändern).
 imkr übernimmt aus den Projektdateien nur feste Befehlsformen bekannter Prüfwerkzeuge (ohne
 Werte, Pfade oder Testnamen); fehlt dir ein Prüfbefehl, den das Projekt nennt, sag es dem Keeper
 in deiner Meldung. Für Sonderfälle eines Projekts ist `[review] commands` in `.imkr.toml` der

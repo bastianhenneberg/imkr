@@ -1085,7 +1085,9 @@ Projekt-Slug: `imkr`
   docs_forms`). Eine Form schreibt in der Standardkonfiguration nichts; je nach Projekt-Config
   doch: `vitest run` schreibt ohne `CI` neue Snapshots (auch Inline-Snapshots in die Testdatei),
   mit `update: true` in der Config sogar mit `CI=1` (vitest 5.0.5 gemessen) — dafür ist das
-  `git status --short`-Gate da. Kein bares `vitest` (mit `watch: true` in der Config läuft es
+  `git status --short`-Gate da. Darum bekommt die Biene jeden aus Projektdateien übernommenen
+  Befehl mit `CI=1` davor (`with_ci` in `commands_text`, je Teil einer Kette, außer es setzt `CI`
+  selbst; Keeper 03.12.); `[review] commands` aus `.imkr.toml` bleiben wörtlich. Kein bares `vitest` (mit `watch: true` in der Config läuft es
   auch mit `CI=1` weiter), `jest` nur mit `--ci` (sonst neue Snapshots), kein `make`/`just`
   (Rumpf eines Ziels liest imkr nicht, also nur über `[review] commands`; `manifest_checks`
   bietet sie nicht mehr an). Ein Skript, das das Projekt nicht hat, gilt als unbekannt
