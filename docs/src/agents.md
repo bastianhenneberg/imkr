@@ -703,33 +703,27 @@ review tree, or with `--print` the commit itself), never from the shared checkou
 - the commands that check the project, each with where it came from. `[review] commands` in
   `.imkr.toml` is all there is when given; else the command sections of `AGENTS.md`/`CLAUDE.md`
   (code in them that starts with a known tool), then the manifests (`Cargo.toml`, `deny.toml`,
-  `package.json` scripts, `composer.json`, `Makefile`/`justfile`) for what the docs leave out.
+  `package.json` scripts, `composer.json`) for what the docs leave out.
   What would change things is put in the form that only checks (`cargo fmt --check`,
   `pint --test`, `ruff format --check`, prettier with `--check`, `php-cs-fixer` and `rector`
-  with `--dry-run`). Then a short table of fixed forms decides, and what is not one of them is
+  with `--dry-run`). Then the table of fixed forms below decides, and what is not one of them is
   left out — one check too few costs less than a `deploy` run by a review. A form is a fixed
-  start, such as `cargo test`, `cargo clippy`, `cargo fmt --check`, `go test ./...`,
-  `go vet ./...`, `npm test`, `npm run NAME` (and `pnpm`/`yarn`/`bun` alike), `vitest run`,
-  `jest`, `tsc --noEmit`, `eslint .`, `prettier --check .`, `php artisan test`, `pest`,
-  `phpunit`, `composer test`, `vendor/bin/pint --test`, `phpstan analyse`, `pytest`,
-  `ruff check --no-fix`, `deno test`, `make test`, or one of the audits (`cargo audit`,
-  `cargo deny check`, `npm audit`, `composer audit`), which only read the advisory database.
-  After it come at most a few switches without a value from that form's own list
-  (`--workspace`, `--all-targets`, `--locked`, `--compact`, `--parallel`, `--coverage`, …), and
-  `cargo clippy` may end in `-- -D warnings`. Nothing else: no value (`--filter=X`,
-  `--memory-limit=2G`, `-p tsconfig.json`), no path or test name, no bundled short options
-  (`-tu`), no words handed on to a script after `--`, no pipe. `NAME` is a script named like a
-  check (`test`, `lint:js`, `types:check`, `format:check`; never `deploy`, `release`, `ci`,
-  `fix`, `watch`), and what it runs, with npm's `pre…`/`post…` scripts and the scripts it calls,
-  must be fixed forms too: a `lint` that runs `eslint --fix` is no check. Left out on purpose:
-  `cargo +toolchain` (rustup takes a path there), `go build` (on a main package it writes the
-  binary; `go vet` checks the same code), `ruff check` without `--no-fix` or `--diff` (`fix =
-  true` in `pyproject.toml` would make it fix). A form may start with a few fixed variables
-  (`CI=1`, `APP_ENV=testing`, `NODE_ENV`, `RUST_BACKTRACE`, `XDEBUG_MODE`, colours), `npx --no`,
-  `pnpm exec` or `vendor/bin/…`; `npx` without `--no` and `bunx` would fetch a missing package
-  from the network. Shell syntax is out (groups, `!`, `$`, backticks, output into a file; only
-  `2>&1` and `/dev/null` pass), and a line of several commands (`&&`, `||`, `;`) counts only
-  when each is a fixed form as written.
+  start, such as `cargo test`, `go test ./...`, `npm test`, `npm run NAME`, `vitest run`,
+  `jest --ci`, `tsc --noEmit`, `php artisan test`, `composer test`, `pint --test`, `pytest` or
+  one of the audits, which only read the advisory database; after it come at most the switches
+  without a value from that form's own list, in any order, each once, and `cargo clippy` may end
+  in `-- -D warnings`. Nothing else: no value (`--filter=X`, `--memory-limit=2G`,
+  `-p tsconfig.json`), no path or test name, no bundled short options (`-tu`), no words handed
+  on to a script after `--`, no pipe. `NAME` is a script the project has, named like a check
+  (`test`, `lint:js`, `types:check`, `format:check`; never `deploy`, `release`, `ci`, `fix`,
+  `watch`), and what it runs, with npm's `pre…`/`post…` scripts and the scripts it calls, must
+  be fixed forms too: a `lint` that runs `eslint --fix` is no check, and a missing script is
+  none either (`pnpm tsc` without a script `tsc` runs the program). A form may start with a few
+  fixed variables (`CI=1`, `APP_ENV=testing`, `NODE_ENV`, `RUST_BACKTRACE`, `XDEBUG_MODE`,
+  colours), `npx --no`, `pnpm exec` or `vendor/bin/…`; `npx` without `--no` and `bunx` would
+  fetch a missing package from the network. Shell syntax is out (groups, `!`, `$`, backticks,
+  output into a file; only `2>&1` and `/dev/null` pass), and a line of several commands (`&&`,
+  `||`, `;`) counts only when each is a fixed form as written.
   What a line forbids is left out as well. A project whose checks are no fixed form (a filter,
   its own script, a `cd` into a subfolder, a config) names them in `.imkr.toml`; those are taken
   as written, and they are all there is, for example `[review]` with
@@ -763,6 +757,110 @@ shows the briefing. Its text is `roles/reviewer.md` next to the config if you pu
 (`{{range}}`, `{{rules}}`, `{{skills}}`, `{{commands}}` and the others; one it lacks is added at
 its end). Afterwards `imkr worktree merge review/NAME` takes the bee's tests over and removes the
 tree with them; without tests `imkr worktree rm review-NAME --force` removes it.
+
+#### The fixed check forms
+
+Every command imkr takes from a project's files is one of these, generated from `FORMS` in
+`src/reviewer.rs`. `NAME` is a checking script the project has. Left out on purpose:
+`cargo +toolchain` (rustup takes a path there), `go build` (on a main package it writes the
+binary; `go vet` checks the same code), `ruff check` without `--no-fix` or `--diff` (`fix = true`
+in `pyproject.toml` would make it fix), bare `vitest` (with `watch: true` in its config it keeps
+watching, with `CI=1` too), `jest` without `--ci` (it writes new snapshots), and `make`/`just`
+(imkr does not read what a target runs). Not every form is harmless with every config: `vitest
+run` without `CI` writes new snapshots, and with `update: true` in its config even with `CI` —
+which is why the bee's gate after every command is `git status --short`.
+
+<!-- forms -->
+| Form | Switches (no value, any order, each once) |
+|---|---|
+| `cargo test` | `--workspace` `--all` `--all-targets` `--all-features` `--locked` `--frozen` `--offline` `--release` `-q` |
+| `cargo check` | `--workspace` `--all` `--all-targets` `--all-features` `--locked` `--frozen` `--offline` `--release` `-q` |
+| `cargo build` | `--workspace` `--all` `--all-targets` `--all-features` `--locked` `--frozen` `--offline` `--release` `-q` |
+| `cargo doc` | `--workspace` `--all` `--all-targets` `--all-features` `--locked` `--frozen` `--offline` `--release` `-q` |
+| `cargo clippy` | `--workspace` `--all` `--all-targets` `--all-features` `--locked` `--frozen` `--offline` `--release` `-q`; may end in `-- -D warnings` |
+| `cargo fmt --check` | `--all` |
+| `cargo nextest run` | `--workspace` `--all` `--all-targets` `--all-features` `--locked` `--frozen` `--offline` `--release` `-q` |
+| `cargo deny check` | — |
+| `cargo audit` | — |
+| `cargo machete` | — |
+| `go test ./...` | `-race` `-short` `-v` |
+| `go vet ./...` | — |
+| `npm test` | — |
+| `npm run NAME` | — |
+| `npm run-script NAME` | — |
+| `pnpm test` | — |
+| `pnpm run NAME` | — |
+| `pnpm NAME` | — |
+| `yarn test` | — |
+| `yarn run NAME` | — |
+| `yarn NAME` | — |
+| `bun run NAME` | — |
+| `npm audit` | — |
+| `pnpm audit` | — |
+| `yarn audit` | — |
+| `vitest run` | `--coverage` `--passWithNoTests` `--silent` `--changed` `--typecheck` |
+| `vitest --run` | `--coverage` `--passWithNoTests` `--silent` `--changed` `--typecheck` |
+| `jest --ci` | `--coverage` `--passWithNoTests` `--silent` `--runInBand` |
+| `tsc --noEmit` | `--pretty` `--strict` `--skipLibCheck` |
+| `vue-tsc --noEmit` | `--pretty` `--strict` `--skipLibCheck` |
+| `eslint` | `.` `--quiet` |
+| `oxlint` | `.` |
+| `prettier --check` | `.` `-u` `--ignore-unknown` |
+| `biome check` | `.` |
+| `biome lint` | `.` |
+| `biome ci` | `.` |
+| `svelte-check` | — |
+| `astro check` | — |
+| `nuxi typecheck` | — |
+| `nuxt typecheck` | — |
+| `next lint` | — |
+| `vite build` | `--ssr` |
+| `next build` | — |
+| `nuxt build` | — |
+| `nuxi build` | — |
+| `astro build` | — |
+| `playwright test` | — |
+| `node --test` | — |
+| `php artisan test` | `--compact` `--parallel` `--stop-on-failure` `--coverage` |
+| `pest` | `--compact` `--parallel` `--stop-on-failure` |
+| `phpunit` | `--compact` `--parallel` `--stop-on-failure` |
+| `paratest` | `--compact` `--parallel` `--stop-on-failure` |
+| `pint --test` | `-v` |
+| `phpstan analyse` | `--no-progress` |
+| `phpstan analyze` | `--no-progress` |
+| `larastan analyse` | `--no-progress` |
+| `php-cs-fixer fix --dry-run` | `--diff` |
+| `php-cs-fixer --dry-run` | `--diff` |
+| `php-cs-fixer check` | `--diff` |
+| `php-cs-fixer list-files` | — |
+| `rector process --dry-run` | — |
+| `rector --dry-run` | — |
+| `rector list` | — |
+| `phpcs` | — |
+| `psalm` | — |
+| `composer run NAME` | — |
+| `composer run-script NAME` | — |
+| `composer NAME` | — |
+| `composer audit` | — |
+| `composer validate` | `--strict` |
+| `pytest` | `-q` `-x` `--lf` |
+| `python -m pytest` | `-q` `-x` `--lf` |
+| `python3 -m pytest` | `-q` `-x` `--lf` |
+| `mypy .` | `--strict` |
+| `python -m mypy .` | `--strict` |
+| `python3 -m mypy .` | `--strict` |
+| `ruff check --no-fix` | `.` |
+| `ruff check --diff` | `.` |
+| `ruff format --check` | `.` |
+| `black --check .` | — |
+| `deno test` | — |
+| `deno lint` | — |
+| `deno check` | — |
+| `deno fmt --check` | — |
+| `git diff --exit-code` | — |
+| `git diff --check` | — |
+| `git status --short` | — |
+<!-- /forms -->
 
 When a bee stops, its keeper hears it without asking: a session started for somebody
 (`imkr spawn`, `imkr new --by ADDRESS`) sends them a message when its agent is done, blocked or

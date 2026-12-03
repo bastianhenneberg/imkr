@@ -1080,8 +1080,17 @@ Projekt-Slug: `imkr`
   `need` und `switches` in beliebiger Reihenfolge, jedes Wort einmal, sonst nichts; `tail` nur
   `cargo clippy … -- -D warnings`. Also keine Werte, keine gebündelten Kurzoptionen (mri/yargs
   lesen `-tu` als `-t -u`), keine freien Wörter (Pfade, Testnamen, URLs, `npm:`/`jsr:`), kein `--`
-  mit Wörtern an Skripte, keine Pipes (`pipes`). Die Tabelle ist auf einen Blick prüfbar; eine
-  Form gehört nur hinein, wenn sie mit jedem erlaubten Schalter nur liest. Bewusst nicht drin:
+  mit Wörtern an Skripte, keine Pipes (`pipes`). Die Tabelle ist auf einen Blick prüfbar und steht
+  vollständig in `docs/src/agents.md` (aus `FORMS` erzeugt: `IMKR_WRITE_DOCS=1 cargo test
+  docs_forms`). Eine Form schreibt in der Standardkonfiguration nichts; je nach Projekt-Config
+  doch: `vitest run` schreibt ohne `CI` neue Snapshots (auch Inline-Snapshots in die Testdatei),
+  mit `update: true` in der Config sogar mit `CI=1` (vitest 5.0.5 gemessen) — dafür ist das
+  `git status --short`-Gate da. Kein bares `vitest` (mit `watch: true` in der Config läuft es
+  auch mit `CI=1` weiter), `jest` nur mit `--ci` (sonst neue Snapshots), kein `make`/`just`
+  (Rumpf eines Ziels liest imkr nicht, also nur über `[review] commands`; `manifest_checks`
+  bietet sie nicht mehr an). Ein Skript, das das Projekt nicht hat, gilt als unbekannt
+  (`runs_script` in `script_writes`: `pnpm tsc`/`yarn tsc` ohne Skript `tsc` startet das
+  Programm). Bewusst nicht drin:
   `cargo +X` (rustup nimmt dort einen Pfad; Bastian 03.12.: „Audits ja, +toolchain nein“),
   `go build` (schreibt bei einem main-Paket das Binary, `go vet` prüft dasselbe), `ruff check`
   ohne `--no-fix`/`--diff` (`fix = true` in pyproject); die Audits (`cargo audit`/`deny check`,
@@ -1097,7 +1106,8 @@ Projekt-Slug: `imkr`
   `--dry-run` per `fixer_mode`), entscheiden tut `allowed`. Ketten (`commands_in`, `&&`/`||`/`;`):
   jedes Teil muss unverändert eine Form sein, Flags nur an Einzelbefehle. Proben: `mod allow_list`
   (gegen die alte Verbotsliste fallen 22), `mod kurzpruefung4` (gegen aa2466e fallen alle 52),
-  `mod kurzpruefung5`, `mod kurzpruefung6` (gegen 328340c fallen 13). Auch die Tabelle
+  `mod kurzpruefung5`, `mod kurzpruefung6` (gegen 328340c fallen 13), `mod kurzpruefung7` (gegen
+  a6242a0 fallen 3). Auch die Tabelle
   ist nie vollständig, darum steht im Briefing `git status --short` nach jedem Befehl als Gate.
   Skills: genannt (`named_skills`) und gesucht in Repo/Konto der Biene/Plugins (`skill_places`,
   `found_in`), fehlende im Briefing und auf stderr. `--host` reicht die Rollen-Optionen durch, das

@@ -520,7 +520,9 @@ const PHP_TEST_SWITCHES: &str = "--compact --parallel --stop-on-failure";
 
 /// Every check imkr takes from a project's files, on one screen. `go
 /// build` is not here: on a single main package it writes the binary into
-/// the tree; `go vet` checks the same code.
+/// the tree; `go vet` checks the same code. Nor `make`/`just`: imkr does not
+/// read what a target runs (npm and composer scripts it follows), so a
+/// project names those in `[review] commands`.
 const FORMS: &[Form] = &[
     // Rust. No `cargo +toolchain`: rustup takes a path there (Bastian,
     // 03.12.2026: „Audits ja, +toolchain nein“).
@@ -555,13 +557,13 @@ const FORMS: &[Form] = &[
     // JavaScript and TypeScript.
     form("vitest run", "", VITEST_SWITCHES, ""),
     form("vitest", "--run", VITEST_SWITCHES, ""),
-    // Bare `vitest`, the usual `"test"` script: without a terminal, as the
-    // bee runs it, vitest runs once.
-    form("vitest", "", VITEST_SWITCHES, ""),
+    // No bare `vitest`: with `watch: true` in its config it keeps watching,
+    // with `CI=1` too (vitest 5.0.5, measured). No `jest` without `--ci`:
+    // without it jest writes new snapshots.
     form(
         "jest",
-        "",
-        "--ci --coverage --passWithNoTests --silent --runInBand",
+        "--ci",
+        "--coverage --passWithNoTests --silent --runInBand",
         "",
     ),
     // With `--noEmit` tsc writes no JavaScript; with `incremental` or
@@ -637,15 +639,6 @@ const FORMS: &[Form] = &[
     form("deno lint", "", "", ""),
     form("deno check", "", "", ""),
     form("deno fmt", "--check", "", ""),
-    // One target each: `make test deploy` runs both.
-    form("make test", "", "", ""),
-    form("make check", "", "", ""),
-    form("make lint", "", "", ""),
-    form("make verify", "", "", ""),
-    form("just test", "", "", ""),
-    form("just check", "", "", ""),
-    form("just lint", "", "", ""),
-    form("just verify", "", "", ""),
     // Git, only what reads.
     form("git diff", "--exit-code", "", ""),
     form("git diff", "--check", "", ""),
@@ -801,24 +794,13 @@ fn checking_script(name: &str) -> bool {
         && (!parts.iter().any(|p| FORMATS.contains(p)) || parts.iter().any(checking))
 }
 
-/// What a fixer (`php-cs-fixer`, `rector`) is asked to do.
-enum Fixer {
-    /// `fix`, `process`, or no subcommand: fixes unless `--dry-run`.
-    Fixes,
-    /// Writes in any case (`self-update`, `init`, …).
-    Writes,
-    /// Only reads (`check`, `list-files`, `describe`, …).
-    Reads,
-}
-
-/// The mode of a fixer run as `rest` (the program first).
-fn fixer_mode(rest: &[&str]) -> Fixer {
+/// Whether a fixer (`php-cs-fixer`, `rector`) run as `rest` (the program
+/// first) fixes unless `--dry-run`: `fix`, `process`, no subcommand, or a
+/// path or flag, which run the default command.
+fn fixes(rest: &[&str]) -> bool {
     match rest.get(1).copied() {
-        None | Some("fix" | "process") => Fixer::Fixes,
-        // A path or a flag: the default command, which fixes.
-        Some(w) if w.starts_with('-') || w.contains('/') || w.contains('.') => Fixer::Fixes,
-        Some("self-update" | "selfupdate" | "init" | "setup-ci" | "custom-rule") => Fixer::Writes,
-        Some(_) => Fixer::Reads,
+        None | Some("fix" | "process") => true,
+        Some(w) => w.starts_with('-') || w.contains('/') || w.contains('.'),
     }
 }
 
@@ -950,14 +932,38 @@ fn script_body(files: &Files, command: &str) -> Option<Vec<String>> {
     )
 }
 
+/// Whether a form that runs a project script fits `command` (`npm test`,
+/// `pnpm run NAME`, `composer NAME`, …) and no other form does (`npm audit`,
+/// `composer validate` are commands of their own).
+fn runs_script(command: &str) -> bool {
+    let Some(words) = words_of(command) else {
+        return false;
+    };
+    let Some((tool, args)) = tool_of(&words) else {
+        return false;
+    };
+    let mut all = vec![tool];
+    all.extend(args.iter().map(String::as_str));
+    let script = |f: &Form| {
+        let manager = f.head.split(' ').next().unwrap_or_default();
+        matches!(manager, "npm" | "pnpm" | "yarn" | "bun" | "composer")
+            && (f.head.contains("NAME") || f.head.ends_with(" test"))
+    };
+    FORMS.iter().any(|f| script(f) && fits(f, &all))
+        && !FORMS.iter().any(|f| !script(f) && fits(f, &all))
+}
+
 /// Whether the script `line` runs (and its `pre`/`post` scripts) would run
 /// a command [`allowed`] does not take, followed into the scripts it calls;
 /// deeper than a few levels counts as such. A script the project does not
-/// have runs nothing.
+/// have counts as such too: `pnpm tsc`, `yarn tsc` then run a program of
+/// that name.
 pub fn script_writes(files: &Files, line: &str) -> bool {
     fn down(files: &Files, command: &str, depth: usize) -> bool {
         let Some(body) = script_body(files, command) else {
-            return false;
+            // `pnpm tsc` without a script `tsc` runs node_modules/.bin/tsc:
+            // a script the project does not have is unknown.
+            return runs_script(command);
         };
         depth > 3
             || body
@@ -1057,22 +1063,8 @@ fn checking_form(line: &str) -> (String, Option<&'static str>) {
     let words: Vec<&str> = line.split_whitespace().collect();
     let has = |flag: &str| args.iter().any(|a| a == flag);
     let first = args.first().map(String::as_str);
-    // Before a `--` that hands the rest on, else at the end.
-    let add = |flag: &str| {
-        let mut out: Vec<&str> = Vec::new();
-        let mut put = false;
-        for w in &words {
-            if *w == "--" && !put {
-                out.push(flag);
-                put = true;
-            }
-            out.push(w);
-        }
-        if !put {
-            out.push(flag);
-        }
-        (out.join(" "), Some(WHY))
-    };
+    // At the end: no form a flag is added to takes a `--`.
+    let add = |flag: &str| (format!("{} {flag}", words.join(" ")), Some(WHY));
     match tool {
         "prettier" => {
             let write = |w: &str| matches!(w, "--write" | "-w");
@@ -1113,9 +1105,10 @@ fn checking_form(line: &str) -> (String, Option<&'static str>) {
         "php-cs-fixer" | "rector" if !has("--dry-run") => {
             let mut rest = vec![tool];
             rest.extend(args.iter().map(String::as_str));
-            match fixer_mode(&rest) {
-                Fixer::Fixes => add("--dry-run"),
-                _ => as_is,
+            if fixes(&rest) {
+                add("--dry-run")
+            } else {
+                as_is
             }
         }
         _ => as_is,
@@ -1401,20 +1394,6 @@ pub fn manifest_checks(files: &Files) -> Vec<Check> {
         }
         if has("phpstan/phpstan") || has("larastan/larastan") || has("nunomaduro/larastan") {
             put("vendor/bin/phpstan analyse".into(), "composer.json");
-        }
-    }
-    for file in ["Makefile", "justfile"] {
-        if let Some(text) = files.read(file) {
-            let tool = if file == "Makefile" { "make" } else { "just" };
-            for target in ["test", "check", "lint"] {
-                let starts = |l: &str| {
-                    l.strip_prefix(target)
-                        .is_some_and(|r| r.trim_start().starts_with(':'))
-                };
-                if text.lines().any(starts) {
-                    put(format!("{tool} {target}"), file);
-                }
-            }
         }
     }
     out
@@ -2588,6 +2567,8 @@ mod tests {
             "npm run format",
             "npm run check",
             "npm run snap",
+            // A script the project does not have: `pnpm tsc` runs a program.
+            "npm run typecheck",
             "composer lint",
             "composer test",
             "composer fix",
@@ -2599,7 +2580,6 @@ mod tests {
             "npm run types",
             "composer analyse",
             "composer ci",
-            "npm run missing",
             "cargo test",
         ] {
             assert!(!script_writes(&files, line), "{line}");
@@ -2702,7 +2682,7 @@ mod tests {
         std::fs::write(dir.join("deny.toml"), "").unwrap();
         std::fs::write(
             dir.join("package.json"),
-            r#"{"scripts":{"dev":"vite","test":"vitest","lint":"eslint .","check:fix":"x"}}"#,
+            r#"{"scripts":{"dev":"vite","test":"vitest run","lint":"eslint .","check:fix":"x"}}"#,
         )
         .unwrap();
         std::fs::write(dir.join("pnpm-lock.yaml"), "").unwrap();
@@ -2720,7 +2700,6 @@ mod tests {
                 "cargo deny check",
                 "pnpm test",
                 "pnpm run lint",
-                "make test",
             ]
         );
         // The docs win per kind and family: their cargo test stays alone.
@@ -3225,7 +3204,6 @@ mod allow_list {
             "npx --no prettier --check .",
             "go test ./...",
             "git diff --exit-code",
-            "make test",
         ] {
             assert_eq!(check_form(line), Some((line.into(), None)), "{line}");
         }
@@ -3237,6 +3215,8 @@ mod allow_list {
             "vendor/bin/phpstan analyse --memory-limit=2G",
             "npx --no eslint . --max-warnings 0",
             "tsc --noEmit -p tsconfig.json",
+            // Kurzprüfung 7: imkr does not read what a target runs.
+            "make test",
         ] {
             assert_eq!(check_form(line), None, "{line}");
         }
@@ -3477,8 +3457,16 @@ mod kurzpruefung4 {
     // Scripts of other workspaces are not followed.
     #[test]
     fn w01_workspace_scripts_are_not_followed() {
+        /// Removes the tree also when an assertion fails.
+        struct Gone(std::path::PathBuf);
+        impl Drop for Gone {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
         let dir = std::env::temp_dir().join(format!("imkr-kp4-ws-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
+        let _gone = Gone(dir.clone());
         std::fs::create_dir_all(dir.join("packages/a")).unwrap();
         std::fs::write(
             dir.join("package.json"),
@@ -3780,5 +3768,118 @@ mod kurzpruefung6 {
         ] {
             assert!(check_form(line).is_some(), "dropped: {line}");
         }
+    }
+}
+
+/// The table of [`FORMS`] in docs/src/agents.md, between `<!-- forms -->`
+/// and `<!-- /forms -->`; written anew with
+/// `IMKR_WRITE_DOCS=1 cargo test docs_forms`.
+#[cfg(test)]
+mod forms_doc {
+    use super::*;
+
+    fn table() -> String {
+        let code = |w: &str| format!("`{w}`");
+        let mut out =
+            String::from("| Form | Switches (no value, any order, each once) |\n|---|---|\n");
+        for f in FORMS {
+            let form = [f.head, f.need]
+                .iter()
+                .filter(|p| !p.is_empty())
+                .copied()
+                .collect::<Vec<_>>()
+                .join(" ");
+            let switches: Vec<String> = f.switches.split_whitespace().map(code).collect();
+            let mut switches = if switches.is_empty() {
+                "—".to_owned()
+            } else {
+                switches.join(" ")
+            };
+            if !f.tail.is_empty() {
+                switches.push_str(&format!("; may end in {}", code(f.tail)));
+            }
+            out.push_str(&format!("| {} | {switches} |\n", code(&form)));
+        }
+        out
+    }
+
+    #[test]
+    fn docs_forms_are_current() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/docs/src/agents.md");
+        let have = std::fs::read_to_string(path).unwrap();
+        let (start, end) = ("<!-- forms -->\n", "<!-- /forms -->");
+        let a = have.find(start).expect("marker") + start.len();
+        let b = have.find(end).expect("end marker");
+        let want = format!("{}{}{}", &have[..a], table(), &have[b..]);
+        if std::env::var_os("IMKR_WRITE_DOCS").is_some() {
+            std::fs::write(path, &want).unwrap();
+        }
+        assert!(
+            std::fs::read_to_string(path).unwrap() == want,
+            "docs/src/agents.md: the forms table is out of date: IMKR_WRITE_DOCS=1 cargo test docs_forms"
+        );
+    }
+}
+
+/// Kurzprüfung 7 (03.12.2026): measured gaps of the fixed forms.
+#[cfg(test)]
+mod kurzpruefung7 {
+    use super::*;
+
+    fn tree(name: &str, files: &[(&str, &str)]) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("imkr-kp7-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (rel, text) in files {
+            std::fs::write(dir.join(rel), text).unwrap();
+        }
+        dir
+    }
+
+    fn taken(files: &Files, line: &str) -> bool {
+        check_form(line).is_some() && !script_writes(files, line)
+    }
+
+    /// pnpm 9 / yarn 1: without a script of that name `pnpm tsc`,
+    /// `yarn tsc`, `yarn run tsc` run node_modules/.bin/tsc, which writes
+    /// a.js beside a.ts (measured). `tsc` alone is out (needs --noEmit).
+    #[test]
+    fn p01_script_name_that_is_a_binary() {
+        let dir = tree(
+            "p01",
+            &[("package.json", r#"{"scripts":{"test":"echo hi"}}"#)],
+        );
+        let files = Files::Tree(dir.clone());
+        let got: Vec<&str> = ["pnpm tsc", "yarn tsc", "yarn run tsc", "bun run tsc"]
+            .into_iter()
+            .filter(|l| taken(&files, l))
+            .collect();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(got.is_empty(), "taken without a script: {got:?}");
+    }
+
+    /// vitest 5.0.5 with `test: { watch: true }` in vitest.config.js,
+    /// stdin /dev/null, no CI: bare `vitest` keeps watching (timeout 20 s,
+    /// "Waiting for file changes..."); `vitest run` ends.
+    #[test]
+    fn p02_bare_vitest_watches_by_config() {
+        assert!(check_form("vitest").is_none());
+        assert!(check_form("npx --no vitest").is_none());
+    }
+
+    /// `make test` is offered from a Makefile whose target runs a
+    /// formatter; npm and composer script bodies are followed, make and
+    /// just targets are not.
+    #[test]
+    fn p03_make_target_body_is_not_followed() {
+        let dir = tree("p03", &[("Makefile", "test:\n\tcargo fmt\n\tcargo test\n")]);
+        let files = Files::Tree(dir.clone());
+        let lines: Vec<String> = manifest_checks(&files)
+            .into_iter()
+            .filter(|c| !script_writes(&files, &c.line))
+            .map(|c| c.line)
+            .collect();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!lines.contains(&"make test".to_owned()), "{lines:?}");
     }
 }
