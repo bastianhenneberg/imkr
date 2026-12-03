@@ -774,11 +774,17 @@ review tree, or with <code>--print</code> the commit itself), never from the sha
   known checking tool in a mode that reads (<code>cargo test|clippy|check|fmt --check</code>, <code>go test|vet</code>,
   <code>npm test</code>, <code>npm run</code> of a script named like a check, <code>phpunit</code>, <code>pest</code>, <code>php artisan test</code>,
   <code>phpstan analyse</code>, <code>pint --test</code>, <code>eslint</code>, <code>tsc --noEmit</code>, <code>vitest run</code>, <code>pytest</code>, <code>ruff
-  check</code>, …), with options from that tool's own list — what narrows, shapes or reports a run.
-  An option with a program, a configuration, a folder, a file to write or another project
-  (<code>--config</code>, <code>go test -exec</code>, <code>--outDir</code>, <code>--output…</code>, <code>--manifest-path</code>, <code>make -C</code>,
-  <code>--prefix</code>, <code>--workspaces</code>) is never taken, nor a path outside the tree, and <code>make</code>/<code>just</code>
-  get exactly one target. It is started at most through a few variables (<code>CI</code>,
+  check --no-fix</code>, <code>cargo audit</code>, <code>cargo deny check</code>, <code>npm audit</code>, <code>composer audit</code>, …), with
+  options from that tool's own list — what narrows, shapes or reports a run. Options that load
+  configuration or code from the reviewed tree do pass (<code>tsc -p</code>, <code>phpcs --standard</code>,
+  <code>--format</code>, <code>--reporter</code>): the tree is what is under review, and its tests run anyway. An
+  option with a program, a configuration in place of the project's own, a folder or file to
+  write, or another project (<code>--config</code>, <code>go test -exec</code>, <code>--outDir</code>, <code>--output…</code>,
+  <code>--manifest-path</code>, <code>make -C</code>, <code>--prefix</code>, <code>--workspaces</code>) is never taken, nor a path or URL
+  outside the tree, and <code>make</code>/<code>just</code> get exactly one target. <code>cargo +toolchain</code> is out (rustup
+  takes a path there), <code>go build</code> too (on a main package it writes the binary; <code>go vet</code> checks
+  the same code), and <code>ruff check</code> counts only with <code>--no-fix</code> or <code>--diff</code>, since <code>fix = true</code>
+  in <code>pyproject.toml</code> would make it fix. The audits stay: they only read the advisory database. It is started at most through a few variables (<code>CI</code>,
   <code>APP_ENV=testing</code>, <code>NODE_ENV</code>, <code>RUST_BACKTRACE</code>, <code>XDEBUG_MODE</code>, colours), <code>env</code>, <code>cross-env</code>,
   <code>npx --no</code>, <code>pnpm exec</code> or <code>php vendor/bin/…</code>; <code>npx</code> without <code>--no</code> and <code>bunx</code> would fetch a
   missing package from the network. Shell syntax is out (groups, <code>!</code>, <code>$</code>, backticks, output into a file;
