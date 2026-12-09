@@ -332,6 +332,7 @@ impl Node {
         }
     }
 
+    #[expect(clippy::cast_precision_loss, reason = "pane counts, far below 2^24")]
     fn equalize(&mut self) {
         if let Node::Split {
             axis,
@@ -478,9 +479,19 @@ impl Node {
         if total < 2 * min {
             return Resize::Pending;
         }
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_precision_loss,
+            reason = "`total` is a width in cells, a u16, and `ratio` lies between 0 and 1"
+        )]
         let current = (total as f32 * *ratio).round() as i32;
         let wanted = (current + delta).clamp(min, total - min);
-        *ratio = wanted as f32 / total as f32;
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "widths in cells, far below 2^24"
+        )]
+        let share = wanted as f32 / total as f32;
+        *ratio = share;
         Resize::Done
     }
 }
@@ -492,6 +503,11 @@ fn split_rect(area: Rect, axis: Axis, ratio: f32) -> (Rect, Rect) {
         Axis::Row => area.width,
         Axis::Column => area.height,
     };
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "`ratio` lies between 0 and 1, so the share fits in `total`"
+    )]
     let first = if total >= 2 * MIN_PANE_SIZE {
         ((f32::from(total) * ratio).round() as u16).clamp(MIN_PANE_SIZE, total - MIN_PANE_SIZE)
     } else {

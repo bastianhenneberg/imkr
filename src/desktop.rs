@@ -1,5 +1,6 @@
 //! Presentation and ownership for imkr's automatic desktop alerts only.
 use crate::locks::Recover;
+use std::fmt::Write as _;
 use std::{
     collections::HashMap,
     fs::File,
@@ -53,7 +54,7 @@ pub fn event(
     );
     let mut body = format!("{} · {identity}", label(project.unwrap_or(""), "imkr"));
     if matches!(kind, "failed" | "delivery") && what != "stopped with an error" {
-        body.push_str(&format!(" · {}", label(what, "error")));
+        let _ = write!(body, " · {}", label(what, "error"));
     }
     (title, body)
 }
@@ -184,7 +185,7 @@ impl Queue {
             .entry(group)
             .or_insert_with(|| Batch {
                 since: now,
-                entries: Default::default(),
+                entries: std::collections::BTreeMap::default(),
             })
             .entries
             .insert(alert.source.clone(), alert);
@@ -388,11 +389,10 @@ pub fn remote_owner(host: &str) -> bool {
     if std::fs::create_dir_all(&dir).is_err() {
         return true;
     }
-    let key = host
-        .as_bytes()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect::<String>();
+    let key = host.as_bytes().iter().fold(String::new(), |mut hex, b| {
+        let _ = write!(hex, "{b:02x}");
+        hex
+    });
     let file = match lock(&dir.join(key)) {
         Ok(Some(file)) => file,
         Ok(None) => return false,
@@ -488,7 +488,11 @@ mod tests {
         }
         assert!(
             queue
-                .drain(now + BURST - std::time::Duration::from_nanos(1))
+                .drain(
+                    (now + BURST)
+                        .checked_sub(std::time::Duration::from_nanos(1))
+                        .unwrap()
+                )
                 .is_empty()
         );
         let notices = queue.drain(now + BURST);
@@ -525,7 +529,7 @@ mod tests {
         other.source.session = "other session".into();
         queue.submit(other, now + BURST * 3);
         assert_eq!(queue.drain(now + BURST * 4).len(), 2);
-        queue.retain_sources("", &Default::default());
+        queue.retain_sources("", &std::collections::HashSet::default());
         queue.submit(first, now + BURST * 4);
         assert_eq!(queue.drain(now + BURST * 5).len(), 1);
     }
@@ -584,7 +588,7 @@ mod tests {
         warning.detail = "mail could not reach its agent".into();
         queue.submit(warning.clone(), now);
         queue.observe(warning.source, "absent", String::new());
-        queue.retain_sources("", &Default::default());
+        queue.retain_sources("", &std::collections::HashSet::default());
         assert_eq!(queue.drain(now + BURST).len(), 1);
     }
     #[test]

@@ -12,6 +12,7 @@
 
 use crate::locks::Recover;
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::os::unix::net::UnixStream;
@@ -193,6 +194,10 @@ fn interfaces() -> Vec<(String, IpAddr)> {
         while !at.is_null() {
             let addr = (*at).ifa_addr;
             if !addr.is_null() && i32::from((*addr).sa_family) == libc::AF_INET {
+                #[expect(
+                    clippy::cast_ptr_alignment,
+                    reason = "getifaddrs aligns an AF_INET address as a sockaddr_in"
+                )]
                 let v4 = &*(addr as *const libc::sockaddr_in);
                 let ip = std::net::Ipv4Addr::from(u32::from_be(v4.sin_addr.s_addr));
                 let name = std::ffi::CStr::from_ptr((*at).ifa_name)
@@ -269,7 +274,7 @@ fn qr_lines(text: &str) -> Option<Vec<String>> {
         for x in 0..size {
             let fg = if dark(x, y) { 30 } else { 97 };
             let bg = if dark(x, y + 1) { 40 } else { 107 };
-            line.push_str(&format!("\x1b[{fg};{bg}m▀"));
+            let _ = write!(line, "\x1b[{fg};{bg}m▀");
         }
         line.push_str("\x1b[0m");
         lines.push(line);
@@ -503,7 +508,7 @@ fn note_seen(device: &str, address: &str, viewing: Option<Option<String>>) {
         });
         seen.last_mut().expect("pushed")
     };
-    entry.address = address.to_owned();
+    address.clone_into(&mut entry.address);
     entry.at = now;
     if let Some(viewing) = viewing {
         entry.viewing = viewing;
@@ -605,8 +610,10 @@ pub(crate) fn random_code() -> Result<String> {
 pub(crate) fn random_token() -> Result<String> {
     Ok(random_bytes::<32>()?
         .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect())
+        .fold(String::new(), |mut hex, b| {
+            let _ = write!(hex, "{b:02x}");
+            hex
+        }))
 }
 
 /// Whether two secrets are the same, in a time that does not tell how much
@@ -892,7 +899,7 @@ impl Response {
             head.push_str("Cache-Control: no-store\r\n");
         }
         for (name, value) in &self.headers {
-            head.push_str(&format!("{name}: {value}\r\n"));
+            let _ = writeln!(head, "{name}: {value}\r");
         }
         head.push_str("\r\n");
         stream.write_all(head.as_bytes())?;
@@ -939,7 +946,7 @@ fn handle(stream: TcpStream) {
         let Some(mut request) = read_request(&mut reader)? else {
             return Ok(());
         };
-        request.peer = peer.clone();
+        request.peer.clone_from(&peer);
         let mut stream = stream;
         let response = if request.method == "GET" && request.path == "/ws" {
             match request.device() {
@@ -1107,7 +1114,7 @@ fn send(body: &[u8]) -> Response {
         let reply = known_machine(host, &send.session).and_then(|()| {
             let pane = send.pane.to_string();
             // `--append`: typed as on this machine, where the page types
-            // keys and does not refuse (idea #641). An older imkr there
+            // keys and does not refuse. An older imkr there
             // takes the two options for text and drops them with `--stdin`.
             let from = format!("imkr web at {}", crate::protocol::machine_name());
             let mut args = vec![
@@ -1287,18 +1294,15 @@ fn terminal(mut stream: TcpStream, request: &HttpRequest) -> std::io::Result<()>
     let mut socket = None;
     let tapped = (|| -> Result<(Conn, serde_json::Value)> {
         let pane = pane.context("no pane")?;
-        let mut conn = match host {
-            // Through ssh to `imkr proxy` there, as `imkr --host` does.
-            Some(host) => {
-                known_machine(host, &session)?;
-                Conn::remote(host, Some(&session), false)?
-            }
-            None => {
-                let unix = UnixStream::connect(session_path(&session)?)
-                    .with_context(|| format!("session {session} does not run"))?;
-                socket = Some(unix.try_clone()?);
-                Conn::local(unix)?
-            }
+        // Through ssh to `imkr proxy` there, as `imkr --host` does.
+        let mut conn = if let Some(host) = host {
+            known_machine(host, &session)?;
+            Conn::remote(host, Some(&session), false)?
+        } else {
+            let unix = UnixStream::connect(session_path(&session)?)
+                .with_context(|| format!("session {session} does not run"))?;
+            socket = Some(unix.try_clone()?);
+            Conn::local(unix)?
         };
         let size = request
             .query
@@ -1540,8 +1544,8 @@ fn attach(
                 let size: serde_json::Value = serde_json::from_str(&message).unwrap_or_default();
                 if let (Some(cols), Some(rows)) = (size["cols"].as_u64(), size["rows"].as_u64()) {
                     let _ = master.resize(PtySize {
-                        rows: (rows as u16).clamp(5, 500),
-                        cols: (cols as u16).clamp(20, 1000),
+                        rows: u16::try_from(rows).unwrap_or(u16::MAX).clamp(5, 500),
+                        cols: u16::try_from(cols).unwrap_or(u16::MAX).clamp(20, 1000),
                         pixel_width: 0,
                         pixel_height: 0,
                     });

@@ -1,5 +1,5 @@
 //! Nobody who installs imkr may see every machine of the `NetBird` network
-//! (#9648): that network is shared with other people's machines. imkr
+//!: that network is shared with other people's machines. imkr
 //! never runs `netbird`, so its peers show up nowhere, while the
 //! user's own tailnet still does.
 

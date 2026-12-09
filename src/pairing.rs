@@ -1,4 +1,4 @@
-//! Pairing machines with a code (#605): a new machine comes in with one
+//! Pairing machines with a code: a new machine comes in with one
 //! confirmed pairing, without anyone copying keys into `authorized_keys`.
 //!
 //! `imkr hosts pair` on a machine already in opens a listener on its VPN

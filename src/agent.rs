@@ -225,6 +225,10 @@ pub fn short_model(id: &str) -> String {
 }
 
 /// `296636` → `297k`, `1234567` → `1.2M`.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "shown to one decimal, the lost digits never show"
+)]
 pub fn tokens(n: u64) -> String {
     match n {
         0..1000 => n.to_string(),
@@ -332,7 +336,7 @@ pub fn codex_dialog(screen: &crate::term::Parser) -> Option<String> {
         // MCP tool approvals use the generic form dialog controls.
         "enter to submit esc to cancel",
         // Codex 0.174's "Trust this folder?" before a session starts: no
-        // hook runs yet, so only the screen says it waits (#1714, #1335).
+        // hook runs yet, so only the screen says it waits.
         "enter continue esc back ^c quit",
     ]
     .into_iter()
@@ -359,7 +363,7 @@ pub fn question_for(argv: &[String], screen: &crate::term::Parser) -> Option<Str
 /// automatic switch. The two ran apart once: this list matched “weekly
 /// limit” as a substring, the other wanted “weekly limit reached”, so an
 /// agent showed ✗ “limit reached” and stood at a full account anyway
-/// (#1305). A wording added here belongs there too.
+///. A wording added here belongs there too.
 const FAILURES: &[(&str, &str)] = &[
     ("usage limit", "limit reached"),
     ("hit your limit", "limit reached"),
@@ -411,7 +415,7 @@ fn last_row(screen: &crate::term::Parser) -> u16 {
         .take(rows as usize)
         .enumerate()
         .filter(|(_, row)| !row.trim().is_empty())
-        .map(|(i, _)| i as u16)
+        .map(|(i, _)| u16::try_from(i).unwrap_or(u16::MAX))
         .last()
         .unwrap_or(rows.saturating_sub(1))
 }
@@ -478,7 +482,7 @@ mod tests {
     use super::*;
 
     fn argv(args: &[&str]) -> Vec<String> {
-        args.iter().map(|s| s.to_string()).collect()
+        args.iter().map(std::string::ToString::to_string).collect()
     }
 
     fn screen(text: &str) -> crate::term::Parser {
@@ -487,7 +491,7 @@ mod tests {
         parser
     }
 
-    /// #648: what asks for rights is found, so `send` refuses it; a
+    /// What asks for rights is found, so `send` refuses it; a
     /// question or a menu is not, so `send --key` can answer it.
     #[test]
     fn rights_are_told_apart_from_questions() {

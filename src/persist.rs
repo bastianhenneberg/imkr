@@ -32,14 +32,14 @@ pub struct Saved {
     pub accounts: BTreeMap<String, String>,
     /// Who had this session started (`imkr new --by`), as an address: it
     /// outlives a restart, a revive and an update, because the session
-    /// belongs under its orchestrator in every list (#9087).
+    /// belongs under its orchestrator in every list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<String>,
     /// A keeper's session (`imkr keeper`, `--mark`): marked in every list,
-    /// so the user sees which sessions they steer from (#9133).
+    /// so the user sees which sessions they steer from.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub keeper: bool,
-    /// The session's own id (#10630): the name is a label, free again once
+    /// The session's own id: the name is a label, free again once
     /// the session ends, the id tells two sessions of one name apart in the
     /// hive `last` and the archive. None in layouts from before and in
     /// templates; the server makes one when it starts.
@@ -118,7 +118,10 @@ pub fn new_session_id() -> String {
         let mixed = nanos ^ (u128::from(std::process::id()) << 64);
         bytes.copy_from_slice(&mixed.to_le_bytes()[..6]);
     }
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    bytes.iter().fold(String::new(), |mut hex, b| {
+        let _ = std::fmt::Write::write_fmt(&mut hex, format_args!("{b:02x}"));
+        hex
+    })
 }
 
 /// Whether `a` and `b` are layouts of the same session: the same id, or
@@ -298,7 +301,7 @@ pub fn revive(name: &str) -> Result<()> {
         return Ok(());
     }
     // Out of `last` for good: it runs again, and when it ends it goes back
-    // in as itself, not beside an old copy of itself (#10630).
+    // in as itself, not beside an old copy of itself.
     if let Some(mut hive) = load_hive(LAST)?
         && let Some(session) = hive.sessions.remove(name)
     {
@@ -357,7 +360,7 @@ pub struct Hive {
     #[serde(default)]
     pub machines: Vec<HiveMachine>,
     /// In `last`: the hive each session ran in when it ended, to file it
-    /// under that hive in the archive later (#506).
+    /// under that hive in the archive later.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub hive_of: BTreeMap<String, String>,
 }
@@ -449,7 +452,7 @@ fn put_in_last(
     at: u64,
 ) -> Vec<Archived> {
     // Another session that had this name before goes into the archive, it
-    // is not overwritten: a name is free again, its sessions stay (#10630).
+    // is not overwritten: a name is free again, its sessions stay.
     let mut before = Vec::new();
     if let Some(old) = hive.sessions.get(session)
         && !same_session(&old.layout, &layout)
@@ -474,7 +477,7 @@ fn put_in_last(
         None => hive.hive_of.remove(session),
     };
     let dropped = keep_newest(hive, LAST_KEEPS);
-    // What falls out of `last` goes into the archive, never away (#506).
+    // What falls out of `last` goes into the archive, never away.
     let dropped: Vec<Archived> = before
         .into_iter()
         .chain(dropped.into_iter().map(|(name, session)| Archived {
@@ -513,7 +516,7 @@ fn keep_newest(hive: &mut Hive, keep: usize) -> Vec<(String, HiveSession)> {
 }
 
 /// An ended session older than the ten in `last`, kept with the hive it
-/// ran in (#506).
+/// ran in.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Archived {
     pub name: String,
@@ -526,7 +529,7 @@ pub struct Archived {
 }
 
 impl Archived {
-    /// The id it is picked by in the archive (#10630): the session's own,
+    /// The id it is picked by in the archive: the session's own,
     /// or for one from before ids its name and when it ended, which no
     /// other entry has either.
     pub fn id(&self) -> String {
@@ -559,7 +562,7 @@ fn write_archive(list: &[Archived]) -> Result<()> {
 
 /// Files `entries` in the archive; an older copy of the same session is
 /// replaced, the newer counts. Another session of the same name stays
-/// beside it (#10630); sessions from before ids go by name and hive.
+/// beside it; sessions from before ids go by name and hive.
 fn archive(entries: Vec<Archived>) -> Result<()> {
     let mut list = archived();
     file_into(&mut list, entries);
@@ -719,7 +722,7 @@ pub fn archived_by_id(id: &str) -> Option<Archived> {
 /// Gets the archived session `id` ready to come back as session `as_name`:
 /// out of the archive, its layout the state file the server starting for
 /// `as_name` restores. Picked by id, so the one meant comes back, not
-/// another of the same name (#10630).
+/// another of the same name.
 pub fn revive_archived(id: &str, as_name: &str) -> Result<()> {
     let mut list = archived();
     let at = list
@@ -746,7 +749,7 @@ pub fn forget_archived(id: &str) -> Result<bool> {
     Ok(true)
 }
 
-/// Frees the name `name` for a new session (#10630): the session that
+/// Frees the name `name` for a new session: the session that
 /// stopped under it (state file) and the one closed under it (hive `last`)
 /// go into the archive, from where they can be brought back by their id.
 /// Returns the ids of those moved, empty when nothing had the name.
@@ -827,7 +830,7 @@ fn hive_for(session: &str) -> Option<String> {
 }
 
 /// The hive the user works in on this machine: set by switching to a hive
-/// and by saving one, saved again before the next switch (#507).
+/// and by saving one, saved again before the next switch.
 pub fn active_hive() -> Option<String> {
     let text = fs::read_to_string(saves_dir().ok()?.join(".active")).ok()?;
     let name = text.trim();
@@ -1223,7 +1226,7 @@ mod tests {
         assert!(delete_hive("beta").is_err());
         assert_eq!(saves(), ["last"]);
 
-        // The active hive follows renames and goes with its hive (#507).
+        // The active hive follows renames and goes with its hive.
         write_hive("alpha", &Hive::default()).unwrap();
         set_active_hive(Some("alpha")).unwrap();
         assert_eq!(active_hive().as_deref(), Some("alpha"));
@@ -1234,7 +1237,7 @@ mod tests {
         set_active_hive(Some("kunde")).unwrap();
 
         // What falls out of `last` goes into the archive with its hive,
-        // never away, and comes back from there (#506).
+        // never away, and comes back from there.
         for i in 0..LAST_KEEPS + 2 {
             keep_in_last(&format!("s{i:02}"), sample()).unwrap();
         }
@@ -1280,12 +1283,18 @@ mod tests {
         assert!(!self::archived().iter().any(|a| a.name == "api"));
         assert!(!saves().iter().any(|s| s.starts_with('.')), "{:?}", saves());
         drop_from_replica("coding.machine", "api").unwrap();
-        assert!(self::replicas()[0].sessions.is_empty());
+        let replicas = self::replicas();
+        assert!(
+            replicas[0].sessions.is_empty(),
+            "{:?}",
+            replicas[0].sessions
+        );
         // Started here while that machine was off: noted until it dropped it.
         note_taken("coding.machine", &theirs).unwrap();
         assert_eq!(taken().len(), 1);
         clear_taken(&taken()[0]).unwrap();
-        assert!(taken().is_empty());
+        let got = taken();
+        assert!(got.is_empty(), "{got:?}");
         // Only the very entry leaves an archive, not one ended later.
         let first = self::archived()[0].clone();
         assert!(!drop_archived(&first.name, first.saved_at + 1).unwrap());
@@ -1294,7 +1303,7 @@ mod tests {
         delete_hive("kunde").unwrap();
         assert_eq!(active_hive(), None);
 
-        // A name is free again (#10630): a new session under it sets the
+        // A name is free again: a new session under it sets the
         // old ones aside into the archive, from where each comes back by id.
         let mut stopped = sample();
         stopped.id = Some("aaaaaaaaaaaa".into());
@@ -1339,7 +1348,7 @@ mod tests {
         assert!(forget_archived("bbbbbbbbbbbb").unwrap());
         assert!(!forget_archived("bbbbbbbbbbbb").unwrap());
         // A closed session brought back leaves `last` for good: ended again,
-        // it is itself there, not next to an old copy (#10630).
+        // it is itself there, not next to an old copy.
         keep_in_last("web", closed.clone()).unwrap();
         revive("web").unwrap();
         assert!(
@@ -1366,21 +1375,24 @@ mod tests {
 
     #[test]
     fn a_new_session_of_a_name_puts_the_old_one_into_the_archive() {
-        // #10630: ending a session used to overwrite whatever had its name
+        // Ending a session used to overwrite whatever had its name
         // in `last`, so a new session of an old name lost the old one.
         let mut hive = Hive::default();
-        assert!(put_in_last(&mut hive, "api", with_id(Some("old")), None, 1).is_empty());
+        let got = put_in_last(&mut hive, "api", with_id(Some("old")), None, 1);
+        assert!(got.is_empty(), "{got:?}");
         let out = put_in_last(&mut hive, "api", with_id(Some("new")), None, 2);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].layout.id.as_deref(), Some("old"));
         assert_eq!(out[0].name, "api");
         assert_eq!(hive.sessions["api"].layout.id.as_deref(), Some("new"));
         // The same session ending again replaces itself.
-        assert!(put_in_last(&mut hive, "api", with_id(Some("new")), None, 3).is_empty());
+        let got = put_in_last(&mut hive, "api", with_id(Some("new")), None, 3);
+        assert!(got.is_empty(), "{got:?}");
         // Layouts from before ids go by name, as before.
         let mut old = Hive::default();
         put_in_last(&mut old, "web", with_id(None), None, 1);
-        assert!(put_in_last(&mut old, "web", with_id(None), None, 2).is_empty());
+        let got = put_in_last(&mut old, "web", with_id(None), None, 2);
+        assert!(got.is_empty(), "{got:?}");
         // One from before and one with an id are not the same: kept.
         assert_eq!(
             put_in_last(&mut old, "web", with_id(Some("x")), None, 3).len(),

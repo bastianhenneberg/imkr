@@ -1,6 +1,6 @@
 //! Watching the Claude logins of the accounts. A login is an access key
 //! that lasts some hours and a refresh token that lasts about 30 days from
-//! `/login`: renewing the key does not move that end (seen 2026-10-20), so
+//! `/login`: renewing the key does not move that end (as observed), so
 //! no renewal keeps a login alive for good. Claude Code empties a login
 //! when the server refuses its refresh token. One imkr per machine (the one
 //! holding `renew.lock`) says once when a login ends soon and when one is

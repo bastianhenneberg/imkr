@@ -1,4 +1,4 @@
-//! The question board of a session (#10254): what its keeper still has to
+//! The question board of a session: what its keeper still has to
 //! ask the user, numbered F1, F2 … per session, each with where it comes
 //! from, a recommendation and, once answered, the answer word for word.
 //!
@@ -9,6 +9,7 @@
 //! (`imkr question ls --follow`), so they are not lost up in its
 //! conversation, between pings and answers.
 
+use std::fmt::Write as _;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -239,10 +240,10 @@ pub fn lines(board: &Board, session: &str, width: usize, all: bool) -> Vec<Strin
             State::Superseded => head.push_str(" ✗"),
         }
         if let Some(from) = &q.from {
-            head.push_str(&format!(" · {from}"));
+            let _ = write!(head, " · {from}");
         }
         if let Some(at) = crate::protocol::chrono_like(q.at) {
-            head.push_str(&format!(" · {at}"));
+            let _ = write!(head, " · {at}");
         }
         out.extend(wrap(&head, width, ""));
         out.extend(wrap(&q.text, width, "  "));
@@ -288,7 +289,7 @@ pub fn answer_lines(
     for q in answered.into_iter().take(last.unwrap_or(usize::MAX)) {
         let mut head = format!("F{}", q.id);
         if let Some(at) = q.closed_at.and_then(crate::protocol::chrono_like) {
-            head.push_str(&format!(" {at}"));
+            let _ = write!(head, " {at}");
         }
         let room = width.saturating_sub(head.chars().count() + 1);
         if room >= 8 {
@@ -664,7 +665,7 @@ fn screen_of(lines: &[String], heads: usize, top: usize, rows: usize) -> String 
         let numbered = matches!(line.chars().next(), Some('F' | 'A'))
             && line.chars().nth(1).is_some_and(|c| c.is_ascii_digit());
         if i < heads || numbered {
-            screen.push_str(&format!("\x1b[1m{line}\x1b[0m"));
+            let _ = write!(screen, "\x1b[1m{line}\x1b[0m");
         } else {
             screen.push_str(line);
         }
@@ -674,7 +675,7 @@ fn screen_of(lines: &[String], heads: usize, top: usize, rows: usize) -> String 
             screen.push_str("\r\n");
         }
         // Counted from what the last row would have shown.
-        screen.push_str(&format!("\x1b[2m↓ {} more rows · j/k\x1b[0m", below + 1));
+        let _ = write!(screen, "\x1b[2m↓ {} more rows · j/k\x1b[0m", below + 1);
     }
     screen
 }
@@ -702,12 +703,13 @@ pub fn open_pane(session: &str) -> Result<()> {
         list.iter()
             .find(|p| p["name"].as_str() == Some(name))
             .and_then(|p| p["pane"].as_u64())
-            .map(|p| p as crate::layout::PaneId)
+            .and_then(|p| crate::layout::PaneId::try_from(p).ok())
     };
     let back = list
         .iter()
         .find(|p| p["focused"].as_bool() == Some(true))
-        .and_then(|p| p["pane"].as_u64());
+        .and_then(|p| p["pane"].as_u64())
+        .and_then(|p| crate::layout::PaneId::try_from(p).ok());
     match (named("questions"), named("answers")) {
         (Some(questions), old) => {
             if let Some(old) = old {
@@ -724,7 +726,7 @@ pub fn open_pane(session: &str) -> Result<()> {
         }
     }
     if let Some(back) = back {
-        let _ = crate::client::request_at(&socket, Request::Reveal { pane: back as _ });
+        let _ = crate::client::request_at(&socket, Request::Reveal { pane: back });
     }
     Ok(())
 }
@@ -742,7 +744,7 @@ pub fn board_pane(socket: &Path, mail: Option<crate::layout::PaneId>) -> Result<
         mail.is_some(),
         "questions",
     )?;
-    answers_pane(socket, pane as _)?;
+    answers_pane(socket, pane.try_into()?)?;
     Ok(pane)
 }
 
@@ -799,7 +801,7 @@ fn follow_pane(
     let _ = crate::client::request_at(
         socket,
         Request::Rename {
-            target: crate::protocol::RenameTarget::Pane(pane as _),
+            target: crate::protocol::RenameTarget::Pane(pane.try_into()?),
             name: Some(name.to_owned()),
         },
     );
@@ -906,7 +908,7 @@ mod tests {
         }
         for id in 4..=13 {
             board
-                .answer(id, &format!("Antwort {id}"), 1000 + id as u64)
+                .answer(id, &format!("Antwort {id}"), 1000 + u64::from(id))
                 .unwrap();
         }
         board.drop(14, None, 5000).unwrap();

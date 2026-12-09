@@ -422,7 +422,7 @@ fn main() -> Result<()> {
     };
     // The session asked from, before `-s` changes it: a hosted window
     // shows up there, and `imkr new` marks the session it starts as that
-    // pane's (#9087).
+    // pane's.
     let here = protocol::socket_path().ok();
     protocol::remember_caller();
     let mut session = None;

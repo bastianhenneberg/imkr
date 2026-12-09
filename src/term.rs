@@ -192,6 +192,10 @@ impl Parser {
     }
 
     /// (rows, columns)
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the terminal is sized from u16 rows and columns"
+    )]
     pub fn size(&self) -> (u16, u16) {
         (self.term.screen_lines() as u16, self.term.columns() as u16)
     }
@@ -206,6 +210,11 @@ impl Parser {
         self.term.grid().display_offset()
     }
 
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "bounded by the history, a few thousand lines"
+    )]
     pub fn set_scrollback(&mut self, rows: usize) {
         let now = self.scrollback() as i64;
         let wanted = rows.min(self.history_len()) as i64;
@@ -216,11 +225,21 @@ impl Parser {
     }
 
     /// The grid line view row `row` shows.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "bounded by the history, a few thousand lines"
+    )]
     fn line(&self, row: u16) -> Line {
         Line(i32::from(row) - self.scrollback() as i32)
     }
 
     /// The grid line of absolute row `abs`, 0 the oldest of the history.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "bounded by the history, a few thousand lines"
+    )]
     fn abs_line(&self, abs: usize) -> Line {
         Line(abs as i32 - self.history_len() as i32)
     }
@@ -236,6 +255,11 @@ impl Parser {
     }
 
     /// The cursor as (row, column) on the screen, not the view.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "the cursor lies on the screen, sized from u16, and is clamped at 0"
+    )]
     pub fn cursor_position(&self) -> (u16, u16) {
         let point = self.term.grid().cursor.point;
         (point.line.0.max(0) as u16, point.column.0 as u16)
@@ -454,6 +478,7 @@ fn sgr(cell: &alacritty_terminal::term::cell::Cell) -> String {
     format!("\x1b[{}m", codes.join(";"))
 }
 
+#[expect(clippy::cast_possible_truncation, reason = "below 16, or capped at 7")]
 fn convert(color: ansi::Color) -> Color {
     match color {
         ansi::Color::Spec(rgb) => Color::Rgb(rgb.r, rgb.g, rgb.b),
@@ -565,7 +590,8 @@ mod tests {
         let mut p = Parser::new(5, 10, 0);
         p.process(b"ab\x1b[6n");
         assert_eq!(p.answers(), b"\x1b[1;3R");
-        assert!(p.answers().is_empty());
+        let got = p.answers();
+        assert!(got.is_empty(), "{got:?}");
     }
 
     #[test]

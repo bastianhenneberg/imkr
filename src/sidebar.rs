@@ -3,6 +3,7 @@
 //! the git branch of the focused pane and the files of its project. Rows are
 //! clickable.
 
+use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 use std::time::Duration;
@@ -63,17 +64,17 @@ pub struct SessionRow {
     /// Not running, but it can come back: stopped or closed.
     pub dormant: bool,
     /// Who had it started, as `by laptop:imker/0` — only when that
-    /// session is not right above it in the list (#9087).
+    /// session is not right above it in the list.
     pub by: Option<String>,
     /// How far under its orchestrator it sits: 0 for a session of its
     /// own, 1 and more for one started for another.
     pub depth: usize,
     /// Its own machine, when that is not the one of the group it sits in:
-    /// a worker under an orchestrator on another machine (#9621).
+    /// a worker under an orchestrator on another machine.
     pub elsewhere: Option<String>,
-    /// A keeper's session (#9133): ⚑ in front of its name.
+    /// A keeper's session: ⚑ in front of its name.
     pub keeper: bool,
-    /// Its open questions to the user (#10254): `?N` before its name.
+    /// Its open questions to the user: `?N` before its name.
     pub questions: usize,
 }
 
@@ -108,7 +109,7 @@ pub struct OtherAgentRow {
     pub since: Duration,
     /// What it says it does, as `AgentRow::title`.
     pub title: String,
-    /// Its session is a keeper's (#9133).
+    /// Its session is a keeper's.
     pub keeper: bool,
 }
 
@@ -126,7 +127,7 @@ pub struct Data {
     pub agents: Vec<AgentRow>,
     pub here: Option<String>,
     pub session: String,
-    /// This session is a keeper's (#9133).
+    /// This session is a keeper's.
     pub keeper: bool,
     pub branch: Option<String>,
     /// Changed files in the focused pane's repository, as `git status`
@@ -337,7 +338,7 @@ pub fn lines(data: &Data, width: u16) -> Vec<(Line<'static>, Option<Target>)> {
                 continue;
             }
             // A session started for another sits under it, with the
-            // arrow in place of the blank marker (#9087).
+            // arrow in place of the blank marker.
             let marker = if session.current {
                 "▸ "
             } else if session.dormant {
@@ -357,10 +358,10 @@ pub fn lines(data: &Data, width: u16) -> Vec<(Line<'static>, Option<Target>)> {
                 String::new()
             };
             if session.questions > 0 {
-                mark.push_str(&format!("?{} ", session.questions));
+                let _ = write!(mark, "?{} ", session.questions);
             }
             // A worker from another machine names it after its own name,
-            // the name first when the width runs out (#9621).
+            // the name first when the width runs out.
             let room = width.saturating_sub(
                 right.chars().count() + 1 + lead.chars().count() + mark.chars().count(),
             );
@@ -1108,7 +1109,7 @@ mod tests {
 
     /// A session started for another sits under it with an arrow; one
     /// whose orchestrator is elsewhere or gone says so underneath, and
-    /// that line goes to the same session (#9087).
+    /// that line goes to the same session.
     #[test]
     fn worker_sessions_sit_under_their_orchestrator() {
         let mut data = data();
@@ -1165,8 +1166,8 @@ mod tests {
             .collect();
         let find = |text: &str| rows.iter().find(|(line, _)| line.contains(text)).cloned();
         assert!(find("↳ worker").is_some(), "{rows:#?}");
-        // A keeper's session carries its mark (#9133).
-        // And its open questions to the user (#10254).
+        // A keeper's session carries its mark.
+        // And its open questions to the user.
         assert!(find("▸ ⚑ ?2 imker").is_some(), "{rows:#?}");
         assert_eq!(find("↳ worker").unwrap().1, Some(Target::Session(1)));
         // No arrow for the one whose orchestrator is not above it.
@@ -1176,7 +1177,7 @@ mod tests {
     }
 
     /// A worker from another machine sits under its orchestrator, in its
-    /// group, and names its own machine; clicking it goes there (#9621).
+    /// group, and names its own machine; clicking it goes there.
     #[test]
     fn workers_from_other_machines_name_their_machine() {
         let mut data = data();
@@ -1254,7 +1255,7 @@ mod tests {
         assert!(at("▸ deploy-tui") < at("deploy-web"));
     }
 
-    /// A keeper's agents come first on their machine, marked (#9133).
+    /// A keeper's agents come first on their machine, marked.
     #[test]
     fn keepers_agents_lead_their_machine() {
         let mut data = data();

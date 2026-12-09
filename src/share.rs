@@ -1,4 +1,4 @@
-//! The folder where imkr puts files meant for a person to look at (#9082):
+//! The folder where imkr puts files meant for a person to look at:
 //! screenshots and whatever comes after them.
 //!
 //! An agent gets its screenshot back over the wire and needs nothing of
@@ -35,6 +35,7 @@
 
 use crate::locks::Recover;
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -201,7 +202,7 @@ impl Placed {
     pub fn line(&self) -> String {
         let mut line = format!("saved to {}", self.path.display());
         for (host, path) in &self.elsewhere {
-            line.push_str(&format!("\non {host}: {path}"));
+            let _ = write!(line, "\non {host}: {path}");
         }
         line
     }

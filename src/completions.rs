@@ -5,6 +5,7 @@
 //! KIND`, so they are always the current ones.
 
 use anyhow::{Result, bail};
+use std::fmt::Write as _;
 
 /// What the words after a command (or subcommand) are.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -555,6 +556,10 @@ pub fn script(args: &[String]) -> Result<()> {
 /// `imkr complete KIND`: the current names of one kind, one per line, for the
 /// completion scripts. Quiet when there are none or something fails: Tab
 /// should never print errors into the line being typed.
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "one signature with the other commands `main` dispatches"
+)]
 pub fn complete(args: &[String]) -> Result<()> {
     let names: Vec<String> = match args.first().map(String::as_str) {
         Some("sessions") => crate::client::local_sessions()
@@ -669,7 +674,7 @@ fn zsh() -> String {
          \x20 case $prev in\n",
     );
     for (option, words) in GLOBAL {
-        out.push_str(&format!("    {option}) {}; return;;\n", zsh_offer(*words)));
+        let _ = writeln!(out, "    {option}) {}; return;;", zsh_offer(*words));
     }
     out.push_str(
         "    -t) compadd -- ${(f)\"$(imkr complete sessions 2>/dev/null)\"}; return;;\n\
@@ -689,11 +694,7 @@ fn zsh() -> String {
          \x20   local -a commands=(\n",
     );
     for command in COMMANDS {
-        out.push_str(&format!(
-            "      '{}:{}'\n",
-            command.name,
-            quote_zsh(command.about)
-        ));
+        let _ = writeln!(out, "      '{}:{}'", command.name, quote_zsh(command.about));
     }
     out.push_str(
         "    )\n\
@@ -705,28 +706,30 @@ fn zsh() -> String {
     );
     for command in COMMANDS {
         let options = command.options.join(" ");
-        out.push_str(&format!("    {})\n", command.name));
+        let _ = writeln!(out, "    {})", command.name);
         if !options.is_empty() {
-            out.push_str(&format!(
-                "      if [[ $cur == -* ]]; then compadd -- {options}; return; fi\n"
-            ));
+            let _ = writeln!(
+                out,
+                "      if [[ $cur == -* ]]; then compadd -- {options}; return; fi"
+            );
         }
         if command.subs.is_empty() {
             let offer = zsh_offer(command.words);
             if !offer.is_empty() {
-                out.push_str(&format!("      {offer}\n"));
+                let _ = writeln!(out, "      {offer}");
             }
         } else {
             let names: Vec<&str> = command.subs.iter().map(|s| s.name).collect();
-            out.push_str(&format!(
-                "      if (( CURRENT == i + 1 )); then compadd -- {}; {}; return; fi\n      case $sub in\n",
+            let _ = writeln!(
+                out,
+                "      if (( CURRENT == i + 1 )); then compadd -- {}; {}; return; fi\n      case $sub in",
                 names.join(" "),
                 if_empty(zsh_offer(command.words))
-            ));
+            );
             for sub in command.subs {
                 let offer = zsh_offer(sub.words);
                 if !offer.is_empty() {
-                    out.push_str(&format!("        {}) {offer};;\n", sub.name));
+                    let _ = writeln!(out, "        {}) {offer};;", sub.name);
                 }
             }
             out.push_str("      esac\n");
@@ -746,7 +749,7 @@ fn bash() -> String {
          \x20 case $prev in\n",
     );
     for (option, words) in GLOBAL {
-        out.push_str(&format!("    {option}) {}; return;;\n", bash_offer(*words)));
+        let _ = writeln!(out, "    {option}) {}; return;;", bash_offer(*words));
     }
     out.push_str(
         "    -t) COMPREPLY=($(compgen -W \"$(imkr complete sessions 2>/dev/null)\" -- \"$cur\")); return;;\n\
@@ -765,34 +768,37 @@ fn bash() -> String {
          \x20   if [[ $cur == -* ]]; then COMPREPLY=($(compgen -W '-s --host' -- \"$cur\")); return; fi\n",
     );
     let names: Vec<&str> = COMMANDS.iter().map(|c| c.name).collect();
-    out.push_str(&format!(
-        "    COMPREPLY=($(compgen -W '{}' -- \"$cur\"))\n    return\n  fi\n  local sub=${{COMP_WORDS[i+1]}}\n  case $command in\n",
+    let _ = writeln!(
+        out,
+        "    COMPREPLY=($(compgen -W '{}' -- \"$cur\"))\n    return\n  fi\n  local sub=${{COMP_WORDS[i+1]}}\n  case $command in",
         names.join(" ")
-    ));
+    );
     for command in COMMANDS {
         let options = command.options.join(" ");
-        out.push_str(&format!("    {})\n", command.name));
+        let _ = writeln!(out, "    {})", command.name);
         if !options.is_empty() {
-            out.push_str(&format!(
-                "      if [[ $cur == -* ]]; then COMPREPLY=($(compgen -W '{options}' -- \"$cur\")); return; fi\n"
-            ));
+            let _ = writeln!(
+                out,
+                "      if [[ $cur == -* ]]; then COMPREPLY=($(compgen -W '{options}' -- \"$cur\")); return; fi"
+            );
         }
         if command.subs.is_empty() {
             let offer = bash_offer(command.words);
             if !offer.is_empty() {
-                out.push_str(&format!("      {offer}\n"));
+                let _ = writeln!(out, "      {offer}");
             }
         } else {
             let names: Vec<&str> = command.subs.iter().map(|s| s.name).collect();
-            out.push_str(&format!(
-                "      if (( COMP_CWORD == i + 1 )); then COMPREPLY=($(compgen -W '{}' -- \"$cur\")); {}; return; fi\n      case $sub in\n",
+            let _ = writeln!(
+                out,
+                "      if (( COMP_CWORD == i + 1 )); then COMPREPLY=($(compgen -W '{}' -- \"$cur\")); {}; return; fi\n      case $sub in",
                 names.join(" "),
                 if_empty(bash_offer(command.words).replace("COMPREPLY=(", "COMPREPLY+=("))
-            ));
+            );
             for sub in command.subs {
                 let offer = bash_offer(sub.words);
                 if !offer.is_empty() {
-                    out.push_str(&format!("        {}) {offer};;\n", sub.name));
+                    let _ = writeln!(out, "        {}) {offer};;", sub.name);
                 }
             }
             out.push_str("      esac\n");
@@ -817,9 +823,9 @@ mod tests {
         "complete",
         "status",
         // The far end of `App::tell_sender` over ssh, like `status` for the
-        // hooks: imkr calls it, people do not (#1307).
+        // hooks: imkr calls it, people do not.
         "overdue",
-        // What imkr's lines in authorized_keys run (#605).
+        // What imkr's lines in authorized_keys run.
         "gate",
         "--skill",
     ];

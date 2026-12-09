@@ -1,4 +1,4 @@
-//! Push to the phone (#8566): when an agent needs you, stopped on an error
+//! Push to the phone: when an agent needs you, stopped on an error
 //! or its account is used up, the server tells ntfy and/or a webhook, so it
 //! reaches you with no terminal attached and the web page closed.
 //!

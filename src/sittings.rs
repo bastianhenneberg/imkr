@@ -1,5 +1,5 @@
 //! What imkr knows about an agent's session that its transcript does not
-//! (#9352): which imkr session it ran in, who started that, whether it is a
+//!: which imkr session it ran in, who started that, whether it is a
 //! keeper, and under which account it ran when, also across a switch of the
 //! account in the same conversation (`Ctrl+B s c`).
 //!
@@ -81,7 +81,7 @@ pub fn note(dir: &Path, seen: &Seen, now: &str) -> Result<bool> {
         started: now.to_owned(),
         ..Record::default()
     });
-    record.agent = seen.agent.to_owned();
+    seen.agent.clone_into(&mut record.agent);
     record.by = seen.by.map(str::to_owned);
     record.keeper = seen.keeper;
     if record.accounts.last().map(|s| s.account.as_str()) != Some(seen.account) {
@@ -106,6 +106,10 @@ pub fn note(dir: &Path, seen: &Seen, now: &str) -> Result<bool> {
 
 /// `seconds` since 1970 as ISO 8601 in UTC: `2026-11-02T09:12:00Z`.
 pub fn iso(seconds: u64) -> String {
+    #[expect(
+        clippy::cast_possible_wrap,
+        reason = "u64::MAX / 86_400 fits in an i64"
+    )]
     let days = (seconds / 86_400) as i64;
     let rest = seconds % 86_400;
     // Days to a civil date (Howard Hinnant's algorithm).

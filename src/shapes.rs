@@ -52,6 +52,12 @@ impl Shape {
     }
 
     /// The preset `name` for `n` panes.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_precision_loss,
+        clippy::cast_sign_loss,
+        reason = "pane counts, small and positive"
+    )]
     pub fn preset(name: &str, n: usize) -> Option<Self> {
         let n = n.max(1);
         let chain = |axis| (0..n - 1).map(|i| (i, axis, 0.5)).collect();

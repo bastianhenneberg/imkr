@@ -1,5 +1,5 @@
 //! Git worktrees for windows of their own: an agent works on its own
-//! branch in its own directory, out of sight of the projects (#9784).
+//! branch in its own directory, out of sight of the projects.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -24,7 +24,7 @@ pub fn valid_name(name: &str) -> bool {
 /// `~/.local/share`: Claude Code lets a worktree inherit trust from the
 /// folders above *its own* path or from its main checkout, not from the
 /// folders above that, so out there every bee of a repository trusted only
-/// through `~/Development` would stop at the trust question (#9784).
+/// through `~/Development` would stop at the trust question.
 pub const HIDDEN: &str = ".worktrees";
 
 /// The folder the worktrees of the repository at `top` go in: `setup.dir`
@@ -43,7 +43,7 @@ pub fn dir_for(top: &Path, name: &str, base: &Path) -> Option<PathBuf> {
     Some(base.join(repo).join(name.replace('/', "-")))
 }
 
-/// Where worktrees went before #9784, next to the repository as
+/// Where worktrees used to go, next to the repository as
 /// `<repo>--<name>`: still found by name, made there no more.
 fn old_name<'a>(main: &Path, dir: &'a str) -> Option<&'a str> {
     let repo = main.file_name()?.to_str()?;
@@ -123,7 +123,7 @@ pub fn create(from: &Path, name: &str, setup: &Setup) -> Result<(PathBuf, bool)>
     Ok((dir, true))
 }
 
-/// What a new worktree gets besides its checkout (#8567), from `[worktree]`
+/// What a new worktree gets besides its checkout, from `[worktree]`
 /// in the config and in `.imkr.toml` at the repository's root.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -349,7 +349,7 @@ pub fn list(from: &Path) -> Result<Vec<Info>> {
             if let Some(path) = line.strip_prefix("worktree ") {
                 dir = Some(PathBuf::from(path));
             } else if let Some(name) = line.strip_prefix("branch refs/heads/") {
-                branch = name.to_owned();
+                name.clone_into(&mut branch);
             }
         }
         let Some(dir) = dir else { continue };
@@ -542,7 +542,7 @@ mod tests {
                     .unwrap()
                     .status
                     .success()
-            )
+            );
         };
         run(&["init", "-q"]);
         run(&[
@@ -569,7 +569,7 @@ mod tests {
         );
         assert!(create(&repo, "a b", &setup).is_err());
 
-        // One made next to the repository before #9784 is still the one.
+        // One made next to the repository the old way is still the one.
         run(&["worktree", "add", "-q", "-b", "old", "../api--old"]);
         let (old, fresh) = create(&repo, "old", &setup).unwrap();
         assert_eq!((old.clone(), fresh), (base.join("api--old"), false));
@@ -704,7 +704,8 @@ mod tests {
         remove(&repo, "feature", &Setup::default(), false).unwrap();
         assert!(!dir.exists());
         assert!(!base.join(HIDDEN).exists(), "empty folders are left");
-        assert!(list(&repo).unwrap().is_empty());
+        let got = list(&repo).unwrap();
+        assert!(got.is_empty(), "{got:?}");
         let _ = std::fs::remove_dir_all(base);
     }
 
@@ -727,7 +728,7 @@ mod tests {
         };
         git_in(&repo, &["init", "-q", "-b", "main"]);
         git_in(&repo, &["commit", "-q", "--allow-empty", "-m", "start"]);
-        // Before #9784: beside the repository, the branch named otherwise.
+        // The old place: beside the repository, the branch named otherwise.
         let old = base.join("web--login");
         let old_path = old.to_string_lossy().into_owned();
         git_in(
@@ -742,7 +743,8 @@ mod tests {
         assert!(find(&repo, "logi").is_err());
         remove(&repo, "login", &Setup::default(), false).unwrap();
         assert!(!old.exists());
-        assert!(list(&repo).unwrap().is_empty());
+        let got = list(&repo).unwrap();
+        assert!(got.is_empty(), "{got:?}");
         let _ = std::fs::remove_dir_all(base);
     }
 }

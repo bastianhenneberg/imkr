@@ -9,12 +9,20 @@ use std::os::unix::net::UnixStream;
 pub const MAX_FDS: usize = 253;
 
 /// Space for the control message carrying `count` descriptors.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "at most `MAX_FDS` descriptors, a few bytes each"
+)]
 fn space(count: usize) -> usize {
     // SAFETY: a pure size calculation.
     unsafe { libc::CMSG_SPACE((count * size_of::<RawFd>()) as u32) as usize }
 }
 
 /// Sends `fds` along with one byte. The receiver gets its own copies.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "`fds` holds at most `MAX_FDS`, checked first"
+)]
 pub fn send(stream: &UnixStream, fds: &[RawFd]) -> io::Result<()> {
     if fds.len() > MAX_FDS {
         return Err(io::Error::other("too many panes to move at once"));

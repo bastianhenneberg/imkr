@@ -61,8 +61,14 @@ fn panes() -> Result<Vec<PaneInfo>> {
         .into_iter()
         .flatten()
         .map(|p| PaneInfo {
-            id: p["pane"].as_u64().unwrap_or(0) as PaneId,
-            window: p["workspace"].as_u64().unwrap_or(0) as u8,
+            id: p["pane"]
+                .as_u64()
+                .and_then(|p| p.try_into().ok())
+                .unwrap_or(0),
+            window: p["workspace"]
+                .as_u64()
+                .and_then(|w| w.try_into().ok())
+                .unwrap_or(0),
             window_name: p["workspace_name"].as_str().unwrap_or_default().to_owned(),
             program: p["name"]
                 .as_str()
@@ -335,7 +341,7 @@ fn run_one(command: &[String]) -> Result<()> {
                 guard: false,
                 clear: false,
                 // Agents drive the shim (Claude Code's teams): no rights
-                // through it either (#648).
+                // through it either.
                 no_rights: true,
                 from: Some(match crate::protocol::caller() {
                     Some(caller) => format!("{caller} (tmux send-keys)"),
@@ -352,7 +358,11 @@ fn run_one(command: &[String]) -> Result<()> {
                 .value('S')
                 .and_then(|s| s.parse::<i64>().ok())
                 .filter(|s| *s < 0)
-                .map(|s| s.unsigned_abs() as usize + 200);
+                .map(|s| {
+                    usize::try_from(s.unsigned_abs())
+                        .unwrap_or(usize::MAX)
+                        .saturating_add(200)
+                });
             let reply = client::request(Request::Read { pane: at.id, lines })?;
             println!("{}", reply["text"].as_str().unwrap_or_default());
             Ok(())
@@ -419,12 +429,12 @@ fn run_one(command: &[String]) -> Result<()> {
             })?;
             Ok(())
         }
-        "has-session" | "has" => Ok(()),
-        // What only changes looks, or tmux's own state: done.
-        "select-layout" | "selectl" | "resize-pane" | "resizep" | "set-option" | "set"
-        | "set-window-option" | "setw" | "refresh-client" | "refresh" | "select-window"
-        | "selectw" | "wait-for" | "wait" | "source-file" | "source" | "set-environment"
-        | "setenv" => Ok(()),
+        // The session asked about is this one; and what only changes
+        // looks, or tmux's own state: done.
+        "has-session" | "has" | "select-layout" | "selectl" | "resize-pane" | "resizep"
+        | "set-option" | "set" | "set-window-option" | "setw" | "refresh-client" | "refresh"
+        | "select-window" | "selectw" | "wait-for" | "wait" | "source-file" | "source"
+        | "set-environment" | "setenv" => Ok(()),
         "kill-session" | "kill-server" | "kill-window" | "killw" => {
             bail!("{name} is not done through imkr's tmux; close it in imkr")
         }
@@ -433,10 +443,17 @@ fn run_one(command: &[String]) -> Result<()> {
 }
 
 /// What `split-window` and `new-window` print with `-P`.
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "one signature with the other commands it ends"
+)]
 fn print_new(o: &Options, reply: serde_json::Value, window: u8) -> Result<()> {
     if o.has('P') {
         let pane = PaneInfo {
-            id: reply["pane"].as_u64().unwrap_or(0) as PaneId,
+            id: reply["pane"]
+                .as_u64()
+                .and_then(|p| p.try_into().ok())
+                .unwrap_or(0),
             window,
             ..Default::default()
         };
@@ -467,7 +484,7 @@ mod tests {
     use super::*;
 
     fn args(list: &[&str]) -> Vec<String> {
-        list.iter().map(|s| s.to_string()).collect()
+        list.iter().map(std::string::ToString::to_string).collect()
     }
 
     #[test]
@@ -490,7 +507,8 @@ mod tests {
         assert_eq!(o.value('F'), Some("#{pane_id}"));
         assert_eq!(o.value('t'), Some("%3"));
         assert_eq!(o.command(), args(&["env", "A=1", "sh", "-c", "claude --x"]));
-        assert!(Options::parse(&args(&["-h"]), "t").command().is_empty());
+        let got = Options::parse(&args(&["-h"]), "t").command();
+        assert!(got.is_empty(), "{got:?}");
     }
 
     #[test]

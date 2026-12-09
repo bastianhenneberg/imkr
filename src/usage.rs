@@ -7,6 +7,7 @@
 use crate::account::{Account, Store};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
+use std::fmt::Write as _;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -104,7 +105,7 @@ fn subscriptions(store: &Store, tool: &str) -> Vec<Vec<Account>> {
 /// The limits of every account here, without the tokens of `report`, and
 /// kept for `cached` just as well: what deciding about an account needs.
 /// Reading a week of transcripts for the tokens is the costly part, and a
-/// server that watches its agents' limits (#9899) asks every few minutes.
+/// server that watches its agents' limits asks every few minutes.
 pub fn limits() -> Result<Vec<AccountUsage>> {
     let store = Store::here()?;
     let now = crate::persist::now();
@@ -237,7 +238,7 @@ pub fn fullness(usage: &AccountUsage) -> Option<(f64, f64)> {
 
 /// Whether any window of `usage` — the week or the five hours — has
 /// reached `at` percent: the threshold for moving an agent before its
-/// account runs out (`Config::account_switch_at`, #9899).
+/// account runs out (`Config::account_switch_at`).
 pub fn reaches(usage: &AccountUsage, at: f64) -> bool {
     usage.windows.iter().any(|w| w.used >= at)
 }
@@ -621,6 +622,10 @@ pub fn reset_label(at: u64, now: u64) -> String {
 }
 
 /// `1234567` as `1.2 M`.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "shown to one decimal, the lost digits never show"
+)]
 pub fn short_count(n: u64) -> String {
     match n {
         0..1_000 => n.to_string(),
@@ -674,7 +679,7 @@ pub fn print(report: &Report, colour: bool) -> String {
             let lead = format!("  {name:<width$}  {plan:<8}");
             if account.windows.is_empty() {
                 let note = account.note.as_deref().unwrap_or("nothing known");
-                out.push_str(&format!("{lead}  {}\n", paint("2", note)));
+                let _ = writeln!(out, "{lead}  {}", paint("2", note));
                 continue;
             }
             for (i, window) in account.windows.iter().enumerate() {
@@ -683,6 +688,11 @@ pub fn print(report: &Report, colour: bool) -> String {
                 } else {
                     " ".repeat(lead.chars().count())
                 };
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "a percentage; `as` turns a negative into 0, `min` caps it at 10"
+                )]
                 let filled = ((window.used / 10.0).round() as usize).min(10);
                 let bar = format!("{}{}", "█".repeat(filled), "░".repeat(10 - filled));
                 let code = match window.used {
@@ -694,17 +704,18 @@ pub fn print(report: &Report, colour: bool) -> String {
                     .resets_at
                     .map(|at| reset_label(at, crate::persist::now()))
                     .map_or_default(|at| format!("  resets {at}"));
-                out.push_str(&format!(
-                    "{lead}  {:<11} {} {:>3.0} %{}\n",
+                let _ = writeln!(
+                    out,
+                    "{lead}  {:<11} {} {:>3.0} %{}",
                     window.label,
                     paint(code, &bar),
                     window.used,
                     paint("2", &resets)
-                ));
+                );
             }
             if let Some(note) = &account.note {
                 let pad = " ".repeat(lead.chars().count() + 2);
-                out.push_str(&format!("{pad}{}\n", paint("2", note)));
+                let _ = writeln!(out, "{pad}{}", paint("2", note));
             }
         }
     }
@@ -721,11 +732,12 @@ pub fn print(report: &Report, colour: bool) -> String {
         } else {
             "Claude"
         };
-        out.push_str(&format!(
-            "  {tool:<8} 5h {:>8}   7 days {:>8}\n",
+        let _ = writeln!(
+            out,
+            "  {tool:<8} 5h {:>8}   7 days {:>8}",
             short_count(tokens.last_5h),
             short_count(tokens.last_7d)
-        ));
+        );
     }
     out
 }

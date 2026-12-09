@@ -52,7 +52,7 @@ pub fn latest_tag_from_json(body: &str) -> Result<String> {
 /// `github.com/<repo>/releases/latest` redirects to, which is no API call:
 /// the API allows 60 a hour for each address, and every machine here
 /// shares one, so a day of releases used them up and `imkr upgrade`
-/// stopped (#556). The API stays as the way back, should the redirect
+/// stopped. The API stays as the way back, should the redirect
 /// ever change.
 fn latest_tag() -> Result<String> {
     if downloader()? == "curl"
@@ -123,7 +123,7 @@ fn fetch(url: &str, into: Option<&Path>) -> Result<Vec<u8>> {
         .with_context(|| format!("could not run the downloader for {url}"))?;
     if !out.status.success() {
         // curl says why (403, 429 for a used-up limit), which spares the
-        // guessing a bare address left (#556).
+        // guessing a bare address left.
         let why = String::from_utf8_lossy(&out.stderr).trim().to_owned();
         if why.is_empty() {
             bail!("could not download {url}");
@@ -243,7 +243,7 @@ fn verify_checksum(dir: &Path, archive_name: &str, url: &str) -> Result<()> {
             }
             // The tool ran and said no — that is an answer, not a missing tool.
             Ok(_) => bail!("checksum does not match, nothing was replaced"),
-            Err(_) => continue,
+            Err(_) => {}
         }
     }
     bail!(
@@ -262,7 +262,7 @@ mod tests {
     use super::*;
 
     /// The newest release is read off the redirect, not the rate-limited
-    /// API (#556); anything that is not a release page gives no tag.
+    /// API; anything that is not a release page gives no tag.
     #[test]
     fn the_tag_comes_from_the_release_page_address() {
         let url = "https://github.com/bastianhenneberg/imkr/releases/tag/v0.21.141\n";
@@ -329,7 +329,7 @@ mod tests {
         // Nothing staged is left lying around.
         let leftovers: Vec<_> = std::fs::read_dir(&dir)
             .unwrap()
-            .filter_map(|e| e.ok())
+            .filter_map(std::result::Result::ok)
             .filter(|e| e.file_name().to_string_lossy().starts_with(".imkr"))
             .collect();
         assert!(leftovers.is_empty(), "staged file left behind");

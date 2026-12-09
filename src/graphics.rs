@@ -211,8 +211,8 @@ pub fn cell_size(
     let cols = cmd.number("c").or(from_pixels.map(|p| p.0))?;
     let rows = cmd.number("r").or(from_pixels.map(|p| p.1))?;
     Some((
-        cols.min(u32::from(u16::MAX)) as u16,
-        rows.min(u32::from(u16::MAX)) as u16,
+        u16::try_from(cols).unwrap_or(u16::MAX),
+        u16::try_from(rows).unwrap_or(u16::MAX),
     ))
 }
 
@@ -236,7 +236,7 @@ fn decode_base64(text: &[u8]) -> Option<Vec<u8>> {
             .collect::<Option<_>>()?;
         let n = digits.iter().fold(0, |acc, d| acc << 6 | d) << (6 * (4 - digits.len()));
         for i in 0..digits.len().saturating_sub(1) {
-            out.push((n >> (16 - 8 * i)) as u8);
+            out.push((n >> (16 - 8 * i)).to_le_bytes()[0]);
         }
     }
     Some(out)
@@ -626,7 +626,7 @@ mod tests {
     fn chunked_transmissions_show_once_complete() {
         let mut g = enabled();
         assert!(g.handle(b"a=T,f=24,s=20,v=20,m=1;AAAA", (0, 0)).is_none());
-        assert!(g.placements.is_empty());
+        assert!(g.placements.is_empty(), "{:?}", g.placements);
         assert!(g.handle(b"m=1;BBBB", (0, 0)).is_none());
         assert!(g.handle(b"m=0;CCCC", (0, 0)).is_some());
         assert_eq!(g.placements.len(), 1);
@@ -641,7 +641,7 @@ mod tests {
         g.handle(b"a=d,d=i,i=1", (0, 0));
         assert_eq!(g.placements.len(), 1);
         g.handle(b"a=d,d=A", (0, 0));
-        assert!(g.placements.is_empty());
+        assert!(g.placements.is_empty(), "{:?}", g.placements);
         assert!(String::from_utf8_lossy(g.outbox.last().unwrap()).contains("d=I"));
     }
 

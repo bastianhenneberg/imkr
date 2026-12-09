@@ -8,6 +8,7 @@
 //! people and who may write to whom. imkr does not sign in there itself, it
 //! goes through `ai-brain-harness message` (contacts, send, fetch).
 
+use std::fmt::Write as _;
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
@@ -435,7 +436,7 @@ fn take_in(
     Ok(serde_json::json!({ "queued": id }))
 }
 
-/// Puts an arrived message in AI Brain's shared inbox too (#536), so it is
+/// Puts an arrived message in AI Brain's shared inbox too, so it is
 /// still there when nobody was at the terminal. Nothing without a harness
 /// or with the setting off.
 ///
@@ -455,7 +456,7 @@ fn tell_brain(incoming: &Incoming, pane: Option<u64>) {
         kind: "message".to_owned(),
         machine: protocol::machine_name(),
         session,
-        pane: pane.unwrap_or(0) as crate::layout::PaneId,
+        pane: pane.and_then(|p| p.try_into().ok()).unwrap_or(0),
         agent: incoming.contact.clone(),
         title: match pane {
             Some(_) => format!("message from {}", incoming.contact),
@@ -791,7 +792,7 @@ pub(crate) fn post(
         body.len()
     );
     if let Some(token) = token {
-        head.push_str(&format!("Authorization: Bearer {token}\r\n"));
+        let _ = writeln!(head, "Authorization: Bearer {token}\r");
     }
     head.push_str("\r\n");
     stream.write_all(head.as_bytes())?;
@@ -838,7 +839,7 @@ mod tests {
 
     #[test]
     fn what_ai_brain_hands_over() {
-        // As `ai-brain-harness message fetch --json` answers (#495).
+        // As `ai-brain-harness message fetch --json` answers.
         let out = r#"{"nachrichten":[{"id":123,"von_person":"Alice",
             "von":"claude@omarchy:imkr/0","ziel":"api/claude","text":"hi",
             "angelegt":"2026-10-14T13:00:00Z","abholungen":2},
@@ -870,7 +871,7 @@ mod tests {
         let brain: Vec<Contact> = serde_json::from_str(brain).unwrap();
         assert!(old[0].brain.is_none());
         assert_eq!(brain[0].brain.as_deref(), Some("martin"));
-        assert!(brain[0].url.is_empty());
+        assert!(brain[0].url.is_empty(), "{:?}", brain[0].url);
     }
 
     #[test]

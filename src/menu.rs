@@ -56,8 +56,8 @@ pub fn draw_which_key(
         lines.extend(footer_lines(grid));
     }
 
-    let width = lines.iter().map(Line::width).max().unwrap_or(0) as u16 + 4;
-    let height = lines.len() as u16 + 2;
+    let width = cells(lines.iter().map(Line::width).max().unwrap_or(0)).saturating_add(4);
+    let height = cells(lines.len()).saturating_add(2);
     let width = width.min(area.width);
     let height = height.min(area.height);
     let x = match side {
@@ -81,8 +81,10 @@ pub fn draw_copy_keys(frame: &mut Frame, area: Rect, side: Side, cursor: Option<
     let area = inset(area);
     let max_width = usize::from(area.width).saturating_sub(4);
     let lines = copy_lines(max_width);
-    let width = (lines.iter().map(Line::width).max().unwrap_or(0) as u16 + 4).min(area.width);
-    let height = (lines.len() as u16 + 2).min(area.height);
+    let width = cells(lines.iter().map(Line::width).max().unwrap_or(0))
+        .saturating_add(4)
+        .min(area.width);
+    let height = cells(lines.len()).saturating_add(2).min(area.height);
     let x = match side {
         Side::Left => area.x,
         Side::Right => area.right() - width,
@@ -188,8 +190,8 @@ pub fn draw_help(frame: &mut Frame, area: Rect, scroll: u16) {
         ]),
     ]);
 
-    let width = lines.iter().map(Line::width).max().unwrap_or(0) as u16 + 6;
-    let height = lines.len() as u16 + 2;
+    let width = cells(lines.iter().map(Line::width).max().unwrap_or(0)).saturating_add(6);
+    let height = cells(lines.len()).saturating_add(2);
     let width = width.min(area.width);
     let height = height.min(area.height);
     let popup = Rect::new(
@@ -200,7 +202,7 @@ pub fn draw_help(frame: &mut Frame, area: Rect, scroll: u16) {
     );
 
     // Scroll no further than the last line reaching the bottom.
-    let overflow = (lines.len() as u16 + 2).saturating_sub(height);
+    let overflow = cells(lines.len()).saturating_add(2).saturating_sub(height);
     draw_box_scrolled(
         frame,
         popup,
@@ -455,8 +457,8 @@ pub fn draw_choices(
     // Border and two columns of padding on each side.
     lines.extend(key_lines(keys, usize::from(area.width).saturating_sub(6)));
 
-    let width = lines.iter().map(Line::width).max().unwrap_or(0) as u16 + 6;
-    let height = lines.len() as u16 + 2;
+    let width = cells(lines.iter().map(Line::width).max().unwrap_or(0)).saturating_add(6);
+    let height = cells(lines.len()).saturating_add(2);
     let width = width.min(area.width);
     let height = height.min(area.height);
     let popup = Rect::new(
@@ -527,7 +529,7 @@ pub fn draw_settings(
         Span::raw(" close"),
     ]));
     // The note does not widen the box, a long path is cut off instead.
-    let width = lines.iter().map(Line::width).max().unwrap_or(0) as u16 + 6;
+    let width = cells(lines.iter().map(Line::width).max().unwrap_or(0)).saturating_add(6);
     if let Some(note) = note {
         let hint = lines.len() - 1;
         lines.insert(
@@ -535,7 +537,7 @@ pub fn draw_settings(
             Line::styled(note.to_owned(), Style::new().add_modifier(Modifier::DIM)),
         );
     }
-    let height = lines.len() as u16 + 2;
+    let height = cells(lines.len()).saturating_add(2);
     let width = width.min(area.width);
     let height = height.min(area.height);
     let popup = Rect::new(
@@ -546,8 +548,11 @@ pub fn draw_settings(
     );
     // On a short screen the list scrolls so the selected setting shows.
     let rows = height.saturating_sub(2);
-    let overflow = (lines.len() as u16).saturating_sub(rows);
-    let scroll = (selected as u16 + 2).saturating_sub(rows).min(overflow);
+    let overflow = cells(lines.len()).saturating_sub(rows);
+    let scroll = cells(selected)
+        .saturating_add(2)
+        .saturating_sub(rows)
+        .min(overflow);
     draw_box_scrolled(frame, popup, " ⬢ Settings ".into(), 2, lines, scroll);
 }
 
@@ -700,6 +705,11 @@ fn beside(columns: Vec<Vec<Line<'static>>>, widths: &[usize]) -> Vec<Line<'stati
         .collect()
 }
 
+/// A count of lines or columns as a size on the screen, at most `u16::MAX`.
+fn cells(n: usize) -> u16 {
+    u16::try_from(n).unwrap_or(u16::MAX)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -744,17 +754,17 @@ mod tests {
         let keys = crate::bindings::pick_keys(Menu::Session, &[]);
         assert!(keys.len() > 2);
         let first = reversed(120, 40, |f, a| {
-            draw_which_key(f, a, Side::Left, Menu::Session, &[], Some(0))
+            draw_which_key(f, a, Side::Left, Menu::Session, &[], Some(0));
         });
         assert!(first.contains("switch"), "{first}");
         let second = reversed(120, 40, |f, a| {
-            draw_which_key(f, a, Side::Left, Menu::Session, &[], Some(1))
+            draw_which_key(f, a, Side::Left, Menu::Session, &[], Some(1));
         });
         assert!(second.contains("new session"), "{second}");
         // The user's commands come first in their menu.
         let commands = [('g', "lazygit".to_owned())];
         let own = reversed(120, 40, |f, a| {
-            draw_which_key(f, a, Side::Left, Menu::Commands, &commands, Some(0))
+            draw_which_key(f, a, Side::Left, Menu::Commands, &commands, Some(0));
         });
         assert!(own.contains("lazygit"), "{own}");
         // `←↑↓→ pane there` is no one thing: left out of the main menu.
@@ -774,7 +784,7 @@ mod tests {
         assert_eq!(pick_beside(&columns, 0, -1), 5);
         assert_eq!(pick_beside(&[5], 3, 1), 3);
         let none = reversed(120, 40, |f, a| {
-            draw_which_key(f, a, Side::Left, Menu::Root, &[], None)
+            draw_which_key(f, a, Side::Left, Menu::Root, &[], None);
         });
         assert!(none.is_empty(), "{none}");
     }
@@ -793,7 +803,7 @@ mod tests {
         }];
         let keys = [("Enter", "switch"), ("r", "rename"), ("Esc", "cancel")];
         let screen = render(80, 20, |f, a| {
-            draw_choices(f, a, " Sessions ", &items, 0, &keys)
+            draw_choices(f, a, " Sessions ", &items, 0, &keys);
         });
         let footer = screen.split_once("default").expect("item").1;
         assert!(footer.contains("r rename") && footer.contains("Esc cancel"));
@@ -811,7 +821,7 @@ mod tests {
     #[test]
     fn which_key_fits_side_by_side_on_a_wide_screen() {
         let screen = render(120, 30, |f, a| {
-            draw_which_key(f, a, Side::Right, Menu::Root, &[], None)
+            draw_which_key(f, a, Side::Right, Menu::Root, &[], None);
         });
         let row = screen
             .lines()
@@ -827,7 +837,7 @@ mod tests {
     #[test]
     fn which_key_stacks_on_a_narrow_screen() {
         let screen = render(40, 60, |f, a| {
-            draw_which_key(f, a, Side::Left, Menu::Root, &[], None)
+            draw_which_key(f, a, Side::Left, Menu::Root, &[], None);
         });
         let row = screen
             .lines()
@@ -840,10 +850,10 @@ mod tests {
     #[test]
     fn which_key_opens_on_the_chosen_side() {
         let left = render(120, 30, |f, a| {
-            draw_which_key(f, a, Side::Left, Menu::Root, &[], None)
+            draw_which_key(f, a, Side::Left, Menu::Root, &[], None);
         });
         let right = render(120, 30, |f, a| {
-            draw_which_key(f, a, Side::Right, Menu::Root, &[], None)
+            draw_which_key(f, a, Side::Right, Menu::Root, &[], None);
         });
         let corner = |screen: &str| {
             let row = screen.lines().find(|l| l.contains("⬢ Ctrl+B")).unwrap();
@@ -856,7 +866,7 @@ mod tests {
     #[test]
     fn which_key_shows_the_open_submenu() {
         let screen = render(120, 30, |f, a| {
-            draw_which_key(f, a, Side::Left, Menu::Floating, &[], None)
+            draw_which_key(f, a, Side::Left, Menu::Floating, &[], None);
         });
         assert!(screen.contains("next floating pane"));
         assert!(!screen.contains("split side by side"));
@@ -866,7 +876,7 @@ mod tests {
     fn commands_menu_lists_the_users_commands() {
         let commands = [('g', "lazygit".to_owned())];
         let screen = render(80, 20, |f, a| {
-            draw_which_key(f, a, Side::Left, Menu::Commands, &commands, None)
+            draw_which_key(f, a, Side::Left, Menu::Commands, &commands, None);
         });
         assert!(screen.contains("lazygit") && screen.contains("cancel"));
     }
@@ -875,7 +885,7 @@ mod tests {
     fn settings_show_every_setting_with_its_value() {
         let config = Config::default();
         let screen = render(80, 50, |f, a| {
-            draw_settings(f, a, &config, 0, Some("saved"))
+            draw_settings(f, a, &config, 0, Some("saved"));
         });
         for setting in SETTINGS {
             assert!(screen.contains(setting.name), "{} missing", setting.name);

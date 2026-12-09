@@ -225,7 +225,7 @@ pub struct Config {
     pub account_fallback: AccountFallback,
     /// From how many percent used of its week or its five hours a resting
     /// agent moves to the freest account below that, before it runs out
-    /// (#9899); 0 = never. `account_fallback` decides as at the limit:
+    ///; 0 = never. `account_fallback` decides as at the limit:
     /// `auto` moves, `ask` names the account, `off` does neither.
     pub account_switch_at: u8,
     /// The user's own commands, in the `Ctrl+B c` menu.
@@ -299,7 +299,7 @@ pub struct Config {
     pub checkpoints: bool,
     /// A session started for somebody (`imkr spawn`, `new --by`) tells
     /// them by message when its agent stops: done, blocked or failed
-    /// (#1538). A keeper learns that a bee is finished without anybody
+    ///. A keeper learns that a bee is finished without anybody
     /// nudging it.
     pub tell_keeper: bool,
     /// A bee's done or waiting goes into its keeper's conversation as a
@@ -311,10 +311,10 @@ pub struct Config {
     /// A long message a bee writes to its keeper goes into the keeper's
     /// conversation in full, as before. Off (the default), the full text is
     /// kept in the keeper's folder under `berichte/` and the conversation
-    /// gets one line with its beginning and where it lies (#658).
+    /// gets one line with its beginning and where it lies.
     pub keeper_reports_in_chat: bool,
     /// How long, in seconds, a bee may stand done on its resting keeper's
-    /// board before the keeper gets the one line about it (#10254).
+    /// board before the keeper gets the one line about it.
     pub keeper_digest_after: u64,
     /// `imkr` opens the session list when it starts, to pick where to go.
     /// Without it, it goes straight to the session used last.
@@ -333,7 +333,7 @@ pub struct Config {
     pub web: bool,
     /// Puts what agents here do (waiting, done, failed, account used up, a
     /// contact's message) in AI Brain's shared inbox, through the harness
-    /// on this machine (#536). On top of the bell and `[push]`, never
+    /// on this machine. On top of the bell and `[push]`, never
     /// instead; nothing happens without a harness. Ticking a line off
     /// there clears the pane's ✦ here.
     pub brain_inbox: bool,
@@ -353,7 +353,7 @@ pub struct Config {
     /// ssh) or directories, each a `catalog.toml` or directories of plugins.
     pub plugin_catalogs: Vec<String>,
     /// Whether agents may see and drive this machine's screen through
-    /// `imkr screen` (#9074): `off`, `ask` (imkr asks here before the
+    /// `imkr screen`: `off`, `ask` (imkr asks here before the
     /// first action, the answer holds half an hour) or `on`. Off by
     /// default, and a local setting: it never travels with
     /// `settings sync`, so a machine you sit at keeps its own answer.
@@ -426,7 +426,7 @@ pub const DEFAULT_RESUME: &[(&str, &str)] = &[
 impl Config {
     /// The resume command of every agent: the defaults with the user's own
     /// over them, empty ones left out. One that starts with the agent's
-    /// name starts it the way `agent_commands` does instead (#9532): a
+    /// name starts it the way `agent_commands` does instead: a
     /// `codex --yolo` came back as plain `codex resume …` after a restart
     /// and asked for every command again.
     pub fn resume_commands(&self) -> BTreeMap<String, String> {
@@ -455,7 +455,7 @@ impl Config {
             .unwrap_or_else(|| tool.to_owned())
     }
 
-    /// `command` with its agent placeholders filled in (#8565): `<claude>`
+    /// `command` with its agent placeholders filled in: `<claude>`
     /// becomes `agent_command("claude")`, `<agent>` the `default_agent`'s,
     /// and `<claude@work>` that started in the account `claude:work`
     /// through `imkr` (the path to run it by). Placeholders for programs
@@ -582,7 +582,7 @@ impl AccountFallback {
     /// What `imkr account ls` says happens when an account runs out —
     /// for *this* setting, naming it.
     ///
-    /// Until #1305 that line promised the fallback as a plain fact, on a
+    /// That line once promised the fallback as a plain fact, on a
     /// machine where the setting was `ask` and therefore nothing ever
     /// switched by itself. The keeper read it, saw an agent stand at a
     /// full account, and concluded the fallback was broken; it was
@@ -613,7 +613,7 @@ impl AccountFallback {
 }
 
 /// Where a used up account is told, the freest is only a suggestion:
-/// this is the way to the others (#9136). `Ctrl+B s c` lists every account
+/// this is the way to the others. `Ctrl+B s c` lists every account
 /// with what it has used, and Enter restarts the focused agent there in
 /// its own conversation, or says why it cannot.
 pub const CHOOSE_ACCOUNT: &str = "Ctrl+B s c to choose another account";
@@ -635,7 +635,7 @@ pub fn switch_at_word(at: u8) -> String {
     }
 }
 
-/// What `imkr account ls` says about the threshold (#9899): where it is
+/// What `imkr account ls` says about the threshold: where it is
 /// set, what it does, and that `account_fallback` decides here too — the
 /// keeper looked for a 95 % threshold the user knew of and found it
 /// nowhere, because there was none yet. Named with its key, so nobody has
@@ -1316,7 +1316,7 @@ mod tests {
 
     /// `Ctrl+B s e` writes the config file, and `Config::save` writes
     /// the whole config — so the question is whether anything else gets
-    /// lost on the way (#9095). Everything imkr knows survives,
+    /// lost on the way. Everything imkr knows survives,
     /// `computer_use` among the keys that stay on this machine
     /// (`settings::LOCAL_KEYS`): the switch changes one value and
     /// nothing else.
@@ -1373,9 +1373,9 @@ run = \"notify-send blocked\"
     }
 
     /// All three modes, not just the one set here. The line that was
-    /// wrong on 03.11.2026 described `auto` while this machine stood on
+    /// once wrong described `auto` while this machine stood on
     /// `ask` — a test that only checks the current setting is blind to
-    /// exactly that (#1305).
+    /// exactly that.
     #[test]
     fn account_ls_describes_every_fallback_mode_truthfully() {
         for mode in AccountFallback::ALL {
@@ -1405,7 +1405,7 @@ run = \"notify-send blocked\"
                 "{quiet:?} must say what to press instead: {text}"
             );
             // The freest is a suggestion; the way to the others is said
-            // in the same breath (#9136).
+            // in the same breath.
             assert!(
                 text.contains(CHOOSE_ACCOUNT),
                 "{quiet:?} must say how to choose another account: {text}"
@@ -1422,7 +1422,7 @@ run = \"notify-send blocked\"
             );
         }
         // Nothing may promise the fallback as a plain fact any more:
-        // that was the sentence the keeper believed (#1305).
+        // that was the sentence the keeper believed.
         for mode in AccountFallback::ALL {
             assert!(
                 !mode.explained().contains("falls back to the freest"),
@@ -1432,7 +1432,7 @@ run = \"notify-send blocked\"
     }
 
     /// The hotkey `Ctrl+B s U` and the settings menu step the same three
-    /// values in the same order (#9102), and saving from the key keeps the
+    /// values in the same order, and saving from the key keeps the
     /// rest of the config — the key writes the whole file, as every switch
     /// in imkr does.
     #[test]
