@@ -200,7 +200,7 @@ const COMMANDS: &[Command] = &[
         &[sub("sync", Hosts)],
     ),
     with_subs(
-        "web",
+        "remote",
         "sessions and agents on the phone",
         &["--listen"],
         &[
@@ -827,6 +827,8 @@ mod tests {
         "overdue",
         // What imkr's lines in authorized_keys run.
         "gate",
+        // The old name of `remote`, hidden, for one release.
+        "web",
         "--skill",
     ];
 

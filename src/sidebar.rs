@@ -135,7 +135,7 @@ pub struct Data {
     pub changes: Vec<Change>,
     /// The file tree: the root's name and what is shown of it.
     pub files: Option<(String, Vec<Entry>)>,
-    /// Devices with `imkr web` of this machine open, and the pane each
+    /// Devices with `imkr remote` of this machine open, and the pane each
     /// shows as a terminal. Shown only when there are any.
     pub phones: Vec<(String, Option<String>)>,
 }

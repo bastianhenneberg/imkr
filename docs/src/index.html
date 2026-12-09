@@ -201,7 +201,7 @@ sequenceDiagram
 <pre class="mermaid">
 flowchart LR
     A["imkr msg bob:api/claude"] --> Q{contact}
-    Q -->|shared VPN| N[HTTP to bob's imkr web]
+    Q -->|shared VPN| N[HTTP to bob's imkr remote]
     Q -->|no shared network| B[AI Brain]
     B -->|fetched every 30 s| F[bob's imkr]
     N --> I[inbox · Ctrl+B i]
@@ -304,7 +304,7 @@ imkr skill --install</div></div></li>
     <li><div><h3>Add a machine</h3><p>ssh without a password, then it stays in the sidebar.</p>
       <div class="cmd">imkr --host server   <span class="cm"># offers to install imkr there</span></div></div></li>
     <li><div><h3>Take it along</h3><p>In a VPN, every machine's agents on your phone, paired with a QR code.</p>
-      <div class="cmd">imkr web pair</div></div></li>
+      <div class="cmd">imkr remote pair</div></div></li>
   </ol>
 </section>
 
@@ -336,7 +336,7 @@ imkr skill --install</div></div></li>
     <a href="ai-brain.md">imkr and AI Brain<span>CLI mode, contacts</span></a>
     <a href="machines.md">Other machines<span>operator, ssh, settings sync</span></a>
     <a href="hives.md">Hives and templates<span>sessions saved across machines</span></a>
-    <a href="phone.md">On the phone<span>imkr web</span></a>
+    <a href="phone.md">On the phone<span>imkr remote</span></a>
     <a href="keys.md">Keys<span>every one, from the code</span></a>
   </div>
 </section>

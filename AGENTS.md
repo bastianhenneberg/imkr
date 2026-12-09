@@ -2,7 +2,7 @@
 
 imkr is a terminal multiplexer and window manager for coding agents, written in Rust.
 Sessions → windows → panes, like tmux; floating panes, BSP tiling, agent status in a
-sidebar, a server/client split over a Unix socket, and an optional phone view (`imkr web`).
+sidebar, a server/client split over a Unix socket, and an optional phone view (`imkr remote`).
 
 ## Stack
 

@@ -111,7 +111,7 @@ const BRAIN_EVERY: Duration = Duration::from_secs(30);
 /// while the other runs.
 const BRAIN_READ_EVERY: Duration = Duration::from_secs(30);
 
-/// How often a server makes sure `imkr web` runs, if switched on.
+/// How often a server makes sure `imkr remote` runs, if switched on.
 const WEB_EVERY: Duration = Duration::from_secs(60);
 
 /// Lists the other sessions here every `LOCAL_EVERY` and those on the hosts

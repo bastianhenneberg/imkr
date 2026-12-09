@@ -16,7 +16,7 @@ crate-type = ["lib", "cdylib", "staticlib"]
 # mobile/bindgen, and does not need to be built for every Android ABI.
 uniffi = { version = "0.33.0", default-features = false, features = ["macro-scaffolding"] }
 thiserror = "2"
-# Plain HTTP to `imkr web`: the app reaches machines over a VPN or the LAN,
+# Plain HTTP to `imkr remote`: the app reaches machines over a VPN or the LAN,
 # so no TLS stack and no compression.
 ureq = { version = "3.5.0", default-features = false }
 serde = { version = "1.0.229", features = ["derive"] }

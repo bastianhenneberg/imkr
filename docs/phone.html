@@ -194,7 +194,8 @@ main { min-width: 0; }
 <nav class="toc" aria-label="Chapters"><a class="brand" href="index.html">imkr 🐝</a><details open><summary>Chapters</summary><div class="groups"><div class="grp"><span class="eyebrow">Start</span><a class="item" href="index.html">Overview</a><a class="item" href="getting-started.html">Getting started</a><a class="item" href="architecture.html">How imkr works</a></div><div class="grp"><span class="eyebrow">Guides</span><a class="item" href="install.html">Install and update</a><a class="item" href="sessions.html">Sessions, windows and panes</a><a class="item" href="screen.html">Sidebar, popups, mouse and clipboard</a><a class="item" href="agents.html">Agents</a><a class="item" href="computer-use.html">Seeing and driving the screen</a><a class="item" href="ai-brain.html">imkr and AI Brain</a><a class="item" href="machines.html">Other machines</a><a class="item" href="hives.html">Hives and templates</a><a class="item" href="phone.html" aria-current="page">On the phone</a><a class="item" href="plugins.html">Plugins</a><a class="item" href="settings.html">Settings</a></div><div class="grp"><span class="eyebrow">Reference</span><a class="item" href="keys.html">Keys</a><a class="item" href="commands.html">Commands</a><a class="item" href="comparison.html">Compared with herdr and TUIOS</a></div></div></details></nav>
 <main class="">
 <article class="doc"><h1 id="on-the-phone">On the phone</h1>
-<p><code>imkr web</code> shows this machine's sessions in a browser, made for phones: the agents that wait for
+<p><code>imkr remote</code> shows this machine's sessions on a phone, in the Android app (see below) or in
+a browser: the agents that wait for
 you or are done, with their last lines and buttons to answer (<code>1</code>, <code>2</code>, <code>y</code>, Enter, Esc, or a
 line of text), every session with its windows and panes, and any pane as a terminal (xterm.js)
 to watch and type into, with a row of the keys a phone lacks (Esc, Tab, Ctrl, arrows) and
@@ -204,11 +205,11 @@ fit. It works in any browser, Android or iPhone, and nothing is set up besides: 
 part of the imkr binary and is updated with it (<code>imkr update</code> and <code>imkr hosts sync</code>).</p>
 <p>The other machines imkr knows (<code>hosts</code>, and those reached with <code>--host</code>) are on the page too,
 grouped by machine: their agents in the inbox, their sessions and panes, reached through ssh as
-the session list reaches them. So one machine with <code>imkr web</code> is enough; pair the phone with the
+the session list reaches them. So one machine with <code>imkr remote</code> is enough; pair the phone with the
 one that is always on.</p>
 <p>A firewall on the machine must let the port in, on the VPN only. With ufw and NetBird:
-<code>sudo ufw allow in on wt0 to any port 4657 proto tcp</code> (Tailscale: <code>tailscale0</code>). <code>imkr web</code> and
-<code>imkr web pair</code> say so when ufw is on and the port is not let in. What it turns away (wrong
+<code>sudo ufw allow in on wt0 to any port 4657 proto tcp</code> (Tailscale: <code>tailscale0</code>). <code>imkr remote</code> and
+<code>imkr remote pair</code> say so when ufw is on and the port is not let in. What it turns away (wrong
 code, unknown device, another site's page) goes into <code>~/.local/state/imkr/web.log</code> with the time
 and the device's address, as do pairings: if the page never shows and the log has nothing, the
 request did not reach the machine.</p>
@@ -217,10 +218,10 @@ addresses from 100.64.0.0/10), else only on 127.0.0.1, port 4657; <code>--listen
 picks another address. Put it on a VPN, not the open internet: with the phone in the same
 tailnet or NetBird network, <code>http://&lt;address&gt;:4657</code> is all it takes. In the home Wi-Fi,
 <code>--listen 192.168.1.10</code> works too; <code>0.0.0.0</code> (every network) only with care.</p>
-<pre><code class="language-bash">imkr web                 # serve; prints the address, and a code if no device is paired yet
-imkr web pair            # a QR code and code to pair another device, ten minutes, five tries
-imkr web devices         # the paired devices
-imkr web forget phone    # unpair one (or `all`)
+<pre><code class="language-bash">imkr remote                 # serve; prints the address, and a code if no device is paired yet
+imkr remote pair            # a QR code and code to pair another device, ten minutes, five tries
+imkr remote devices         # the paired devices
+imkr remote forget phone    # unpair one (or `all`)
 </code></pre>
 <p><em>Whole session</em>, at the top of an opened session, shows imkr itself in the browser: every
 window, the sidebar, <code>Ctrl+B</code> and its menus, as in a terminal. With a Bluetooth keyboard (and
@@ -231,7 +232,8 @@ set a longer screen timeout on the phone for that.</p>
 <p>While a device has the page open, the sidebar of the sessions here lists it under <em>Phones</em>, with
 the pane or session it shows.</p>
 <p>Pairing gives the device a token in a cookie; only paired devices see anything or type into a
-pane. <em>Web view for phones</em> in the settings (<code>web = true</code>) keeps it running: every imkr server
+pane. <em>Remote control for phones</em> in the settings (<code>web = true</code>; the key and the state files
+keep their names from before the command was renamed) keeps it running: every imkr server
 starts it when nothing answers on its address, after a reboot too, and it moves to a new binary
 by itself after an update.</p>
 <pre><code class="language-toml">web = true
@@ -256,13 +258,13 @@ POST /api/read   {&quot;session&quot;, &quot;pane&quot;, &quot;lines&quot;?, &qu
 user may type (an agent's <code>imkr send --key ctrl-c</code> is refused). <code>/api/read</code> gives a pane's last
 <code>lines</code> lines (at most 2000, history included), or its screen without <code>lines</code>.</p>
 <h3 id="the-same-page-in-ai-brain">The same page in AI Brain</h3>
-<p>AI Brain can show this page for a machine without <code>imkr web</code> running there: ai-brain-harness
+<p>AI Brain can show this page for a machine without <code>imkr remote</code> running there: ai-brain-harness
 asks imkr for it and carries what the page asks for over its own connection, so no address,
 pairing or VPN is needed. Inside a frame the page sends its requests to the page around it
 instead of this server. The harness uses three commands:</p>
-<pre><code class="language-bash">imkr web page            # the page, as imkr web serves it
-imkr web state           # what it shows: the sessions here and on the other machines (JSON)
-imkr web send            # type into a pane: {&quot;session&quot;, &quot;pane&quot;, &quot;text&quot;, &quot;enter&quot;, &quot;host&quot;} on stdin
+<pre><code class="language-bash">imkr remote page            # the page, as imkr remote serves it
+imkr remote state           # what it shows: the sessions here and on the other machines (JSON)
+imkr remote send            # type into a pane: {&quot;session&quot;, &quot;pane&quot;, &quot;text&quot;, &quot;enter&quot;, &quot;host&quot;} on stdin
 </code></pre>
 <p>Terminals go through <code>imkr tap</code> (see <a href="agents.html">Agents</a>).</p>
 <h2 id="push-to-the-phone">Push to the phone</h2>
@@ -274,7 +276,7 @@ ntfy = &quot;https://ntfy.sh/a-topic-only-you-know&quot;   # or your own ntfy se
 webhook = &quot;https://example.org/imkr&quot;             # gets each event as JSON
 on = [&quot;blocked&quot;, &quot;failed&quot;, &quot;account&quot;]            # the default; &quot;done&quot; too if you like
 quiet = 60     # nothing while you typed in that session in the last 60 seconds
-link = &quot;http://100.64.56.232:4657&quot;               # what a tap opens; else imkr web's address
+link = &quot;http://100.64.56.232:4657&quot;               # what a tap opens; else imkr remote's address
 </code></pre>
 <p>A push names machine, session and agent (<code>workstation · php: claude needs you</code>), what the
 agent works on and, for a question or an error, the bottom of its screen. Each machine pushes

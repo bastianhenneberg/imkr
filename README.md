@@ -50,7 +50,7 @@ sessions across machines, is imkr's own.
 - **Nothing restarts.** `imkr update` swaps the binary under running shells and attached
   terminals. Windows move between sessions with their programs running. After a reboot the
   layout comes back and agents resume their conversations.
-- **On the phone.** `imkr web` puts every machine's agents, an inbox and any pane into a browser,
+- **On the phone.** `imkr remote` puts every machine's agents, an inbox and any pane into a browser,
   in your VPN, paired once with a QR code.
 - **A notepad per pane.** `Ctrl+B t` keeps the thoughts you do not want to throw at a working
   agent yet; one key hands a note over later, once it is idle. Saved with the pane.
@@ -125,7 +125,7 @@ The same as a website with diagrams: open `docs/index.html` in a browser, or
 | [imkr and AI Brain](docs/src/ai-brain.md) | CLI mode (an agent per task), messages to colleagues |
 | [Other machines](docs/src/machines.md) | the operator, ssh, pairing, settings sync, hosted windows |
 | [Hives and templates](docs/src/hives.md) | saved groups of sessions, session templates |
-| [On the phone](docs/src/phone.md) | `imkr web`, pairing, firewall |
+| [On the phone](docs/src/phone.md) | `imkr remote`, pairing, firewall |
 | [Plugins](docs/src/plugins.md) | plugin files, repositories, catalogs |
 | [Settings](docs/src/settings.md) | config file, themes, own commands, hooks |
 | [Keys](docs/src/keys.md) · [Commands](docs/src/commands.md) | generated from the code |

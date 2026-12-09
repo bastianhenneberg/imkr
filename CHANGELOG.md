@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `imkr web` is now `imkr remote`: the Android app is native, and the command is named for what
+  it does. `imkr remote pair`, `devices`, `forget`, `page`, `state` and `send` as before. `imkr web`
+  still works for this release and says on stderr that it is now `imkr remote`; ai-brain-harness
+  calls `imkr web page|state|send` and moves to the new name next. The settings keys (`web`,
+  `web_listen`), the paired devices and the log (`web.log`) keep their names, nothing to migrate.
+
 ## 0.21.151 — 2026-12-09
 
 - Release builds use thin LTO, one codegen unit and no symbols: 13.7 MB to 10.5 MB.

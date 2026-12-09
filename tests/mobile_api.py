@@ -1,11 +1,11 @@
-"""End to end for the apps' way into `imkr web`: in a test world, `imkr web` serves on
-loopback, `imkr web pair` opens a code, and the core of the apps (mobile/core, its
+"""End to end for the apps' way into `imkr remote`: in a test world, `imkr remote` serves on
+loopback, `imkr remote pair` opens a code, and the core of the apps (mobile/core, its
 `examples/e2e.rs`) pairs with the link, reads the state, types into a pane; the pane then
 shows the text, the core reads it back, and the user's Ctrl-C (which an agent may not
 type) stops the program in it.
 
 Run: cargo build && cargo build -p imkr-mobile --example e2e && python3 tests/mobile_api.py
-     [OUT_DIR]   (OUT_DIR keeps `imkr web state` of the world, the shape the core reads)
+     [OUT_DIR]   (OUT_DIR keeps `imkr remote state` of the world, the shape the core reads)
 
 Guard (AGENTS.md): notifications off, notify-send and ssh shims first on PATH, buses
 pointed at sockets that do not exist, no DISPLAY/WAYLAND, own HOME/XDG/runtime, no IMKR_*.
@@ -66,7 +66,7 @@ web = None
 try:
     r = cli('-s', 'work', 'new', '--start', '--', 'sh', '-c', 'echo READY; exec cat')
     assert r.returncode == 0, r.stderr
-    web = subprocess.Popen([IMKR, 'web'], env=env, stdin=subprocess.DEVNULL,
+    web = subprocess.Popen([IMKR, 'remote'], env=env, stdin=subprocess.DEVNULL,
                            stdout=subprocess.DEVNULL, stderr=open(root / 'web.log', 'w'))
     for _ in range(50):
         try:
@@ -74,16 +74,16 @@ try:
             break
         except OSError:
             time.sleep(0.1)
-    # `imkr web` with no device paired yet opens a code itself: pair asks anew.
-    r = cli('web', 'pair')
+    # `imkr remote` with no device paired yet opens a code itself: pair asks anew.
+    r = cli('remote', 'pair')
     link = next(l.split('device: ', 1)[1] for l in r.stdout.splitlines() if 'Open on the device' in l)
     check('pairing link on loopback', link.startswith(f'http://127.0.0.1:{PORT}/pair?code='), r.stdout)
     if OUT:
         OUT.mkdir(parents=True, exist_ok=True)
-        (OUT / 'state.json').write_text(cli('web', 'state').stdout)
+        (OUT / 'state.json').write_text(cli('remote', 'state').stdout)
 
     # Ctrl-C is the user's: an agent's `send --key ctrl-c` types nothing.
-    cat_pane = next(p['pane'] for s in json.loads(cli('web', 'state').stdout)['sessions']
+    cat_pane = next(p['pane'] for s in json.loads(cli('remote', 'state').stdout)['sessions']
                     if s['name'] == 'work' for p in s['all_panes'] if p['program'] == 'cat')
     r = cli('-s', 'work', 'send', '--pane', str(cat_pane), '--key', 'ctrl-c')
     check('an agent cannot type ctrl-c', r.returncode != 0 and 'is no key imkr types' in r.stderr,
@@ -97,7 +97,7 @@ try:
     paired = steps.get('paired', {})
     check('paired: token, name, machine', paired.get('token_len') == 64
           and paired.get('name') == 'Pixel e2e' and paired.get('machine') == MACHINE, paired)
-    devices = cli('web', 'devices').stdout
+    devices = cli('remote', 'devices').stdout
     check('the machine lists the device', 'Pixel e2e' in devices, devices)
     again = steps.get('pair again', {})
     check('the code is good once: WrongCode', again.get('wrong_code') is True, again)
@@ -118,7 +118,7 @@ try:
     check('the user\'s ctrl-c was taken', 'ctrl-c' in steps, steps)
     still = True
     for _ in range(30):
-        sessions = json.loads(cli('web', 'state').stdout)['sessions']
+        sessions = json.loads(cli('remote', 'state').stdout)['sessions']
         still = any(p['pane'] == cat_pane for s in sessions if s['name'] == 'work'
                     for p in s.get('all_panes', []))
         if not still:

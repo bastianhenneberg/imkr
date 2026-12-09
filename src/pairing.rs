@@ -463,7 +463,8 @@ fn refused(args: &[String]) -> Option<&'static str> {
         ("hosts", _) => Some("who gets in"),
         ("account", _) => Some("logins"),
         ("connect", _) => Some("contacts"),
-        ("web", "pair" | "devices" | "forget") => Some("devices"),
+        // `web` is the old name of `remote`, still accepted.
+        ("remote" | "web", "pair" | "devices" | "forget") => Some("devices"),
         ("screen", "allow" | "refuse") => Some("the screen permission"),
         _ => None,
     }
@@ -992,7 +993,11 @@ mod tests {
             vec!["hosts", "rm", "laptop"],
             vec!["hosts", "pair"],
             vec!["-s", "x", "account", "login", "claude:a"],
+            vec!["remote", "pair"],
+            vec!["remote", "forget", "all"],
+            vec!["-s", "x", "remote", "devices"],
             vec!["web", "pair"],
+            vec!["web", "forget", "all"],
             vec!["screen", "allow"],
         ] {
             assert!(allowed(&remote_command(&args)).is_err(), "{args:?}");

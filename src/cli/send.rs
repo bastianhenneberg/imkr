@@ -20,12 +20,12 @@ use super::{
 /// input line — by default, because a check one has to
 /// remember is no check. `--append` types after it as before, `--clear`
 /// throws it away first and sends nothing of it (alone: only that).
-/// `--for-the-user` is for the board and `imkr web` reaching another machine
+/// `--for-the-user` is for the board and `imkr remote` reaching another machine
 /// over ssh. From inside a pane it is an agent asking, and an agent does not
 /// answer for the user.
 fn for_the_user_refused(inside_a_pane: bool) -> Option<&'static str> {
     inside_a_pane.then_some(
-        "--for-the-user is how the board and imkr web type the user's own answer \
+        "--for-the-user is how the board and imkr remote type the user's own answer \
          on another machine; from inside a pane it is refused — a question about \
          rights is the user's to answer",
     )
@@ -48,7 +48,7 @@ pub fn send(args: &[String]) -> Result<()> {
     let clear = take_flag(&mut rest, "--clear");
     let stdin = take_flag(&mut rest, "--stdin");
     let given = take_value(&mut rest, "--from")?;
-    // Not in the usage on purpose: the board and `imkr web` pass it when they
+    // Not in the usage on purpose: the board and `imkr remote` pass it when they
     // type the user's answer on another machine over ssh, where the answer
     // would otherwise count as an agent's and be refused at a rights question.
     let for_the_user = take_flag(&mut rest, "--for-the-user");
@@ -209,7 +209,7 @@ fn clear_input(pane: PaneId, from: &str) -> Result<()> {
 mod tests {
     use super::*;
 
-    /// The board and imkr web answer for the user over ssh, where no pane
+    /// The board and imkr remote answer for the user over ssh, where no pane
     /// is set; an agent in a pane gets no such answer through.
     #[test]
     fn only_a_caller_outside_a_pane_answers_for_the_user() {

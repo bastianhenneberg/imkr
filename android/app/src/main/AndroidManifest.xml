@@ -21,7 +21,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- The link `imkr web pair` shows: http://<host>:<port>/pair?code=…
+            <!-- The link `imkr remote pair` shows: http://<host>:<port>/pair?code=…
                  on any host. The core reads it; the app asks before pairing.
                  No App Link: a machine's address can't be verified, so the
                  phone offers the app next to the browser. -->

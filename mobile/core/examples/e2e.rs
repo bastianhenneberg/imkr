@@ -1,4 +1,4 @@
-//! Drives the core against a real `imkr web` as the apps do, for
+//! Drives the core against a real `imkr remote` as the apps do, for
 //! `tests/mobile_api.py`: pairs with the link, reads the state, types into a
 //! pane, reads the pane, stops it with Ctrl-C. Prints one JSON line per step
 //! for the script to check.

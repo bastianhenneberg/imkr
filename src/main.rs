@@ -184,12 +184,13 @@ Commands:
                 settings with the other machines: config (without name,
                 hosts, web), templates, layouts, own plugins; what one
                 side changed since the last sync wins, backed up first
-  web [--listen ADDR[:PORT]]
-                this machine's sessions and agents in a phone's browser,
-                on the VPN address (Tailscale, NetBird) or 127.0.0.1
-  web pair | devices | forget NAME|all
+  remote [--listen ADDR[:PORT]]
+                this machine's sessions and agents on a phone, in the app
+                or a browser, on the VPN address (Tailscale, NetBird) or
+                127.0.0.1
+  remote pair | devices | forget NAME|all
                 pair a phone (a code for ten minutes), list or remove them
-  web page | state | send
+  remote page | state | send
                 the page, what it shows (JSON), type into a pane (JSON on
                 stdin): for ai-brain-harness, which shows it in AI Brain
   rename-session NAME
@@ -408,7 +409,7 @@ For scripts and agents:
                                         started the first time; Ctrl+B Space too
   connect [invite | join URL CODE | brain PERSON | fetch | inbox | accept ID
           | decline ID | trust NAME | untrust NAME | rm NAME]
-                other people's imkrs: pair once with a code (web view in a VPN) or
+                other people's imkrs: pair once with a code (`remote` in a VPN) or
                 through AI Brain (`brain`, needs ai-brain-harness), then
                 `msg NAME:session/pane` both ways; their messages wait for you
   outbox        messages waiting here for machines out of reach (they
@@ -497,14 +498,14 @@ fn main() -> Result<()> {
     // Rust ignores SIGPIPE, so `imkr account | head` died with a panic when
     // head closed the pipe. Commands that print end quietly instead, like
     // other tools; the ones that live on connections (client, proxy, server,
-    // web, hosted windows) keep handling a closed one themselves.
-    // `imkr web page|state|send` only print, for ai-brain-harness.
+    // remote, hosted windows) keep handling a closed one themselves.
+    // `imkr remote page|state|send` only print, for ai-brain-harness.
     let prints = matches!(
         args.get(1).map(String::as_str),
         Some("page" | "state" | "send")
     );
     let lives_on_connections = match args.first().map(String::as_str) {
-        Some("web") => !prints,
+        Some("remote" | "web") => !prints,
         first => matches!(
             first,
             None | Some("attach" | "a" | "proxy" | "server" | "hosted" | "attach-pane" | "tap")
@@ -591,7 +592,14 @@ fn main() -> Result<()> {
         ["hosted", ..] => cli::hosted(&args[1..]),
         ["attach-pane", ..] => cli::attach_pane(&args[1..]),
         ["tap", ..] => cli::tap(&args[1..]),
-        ["web", ..] => web::main(&args[1..]),
+        ["remote", ..] => web::main(&args[1..]),
+        // The old name, for one release: ai-brain-harness runs
+        // `imkr web page|state|send`, and a server or a background
+        // `imkr web` still on the old binary starts or restarts it so.
+        ["web", ..] => {
+            eprintln!("imkr web is now imkr remote");
+            web::main(&args[1..])
+        }
         ["rename", ..] => cli::rename(&args[1..]),
         ["move-window", ..] => cli::move_window(&args[1..]),
         ["popup", ..] => cli::popup(&args[1..]),

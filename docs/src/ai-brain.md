@@ -117,7 +117,7 @@ Colleagues with their own imkr can message your agents, and you theirs. Two ways
 ```mermaid
 flowchart TB
     A["your agent<br/>imkr msg bob:api/claude …"] --> Q{contact bob}
-    Q -->|paired over a VPN| N["HTTP to bob's imkr web<br/>(NetBird, Tailscale)"]
+    Q -->|paired over a VPN| N["HTTP to bob's imkr remote<br/>(NetBird, Tailscale)"]
     Q -->|through AI Brain| B["ai-brain-harness message send<br/>→ AI Brain"]
     B -->|every 30 s| F["bob's imkr fetches<br/>ai-brain-harness message fetch"]
     N --> I

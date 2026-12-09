@@ -105,8 +105,8 @@ More in [machines.md](machines.md) and [agents.md](agents.md).
 In a VPN such as Tailscale or NetBird:
 
 ```bash
-imkr web          # prints the address and a pairing code
-imkr web pair     # a QR code for the phone
+imkr remote          # prints the address and a pairing code
+imkr remote pair     # a QR code for the phone
 ```
 
 Open the address on the phone, enter the code once, and you see every machine's agents, answer

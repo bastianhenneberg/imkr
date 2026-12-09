@@ -1038,7 +1038,7 @@ what to send once you answered, and ends with an error.
 ### Other people's imkrs
 
 Colleagues with their own imkr (their machine, their Claude account) can message your agents,
-and you theirs, without ssh to each other's machines. Pair once, both sides turn on the web view
+and you theirs, without ssh to each other's machines. Pair once, both sides turn on `imkr remote`
 (`web = true`) in a VPN such as NetBird or Tailscale:
 
 ```bash

@@ -1,6 +1,6 @@
 //! Contacts: other people's imkrs that may send messages here. Paired once
 //! with a code, both ways at the same time, over the web server
-//! (`imkr web`) in a VPN such as `NetBird`; no ssh between people. A message
+//! (`imkr remote`) in a VPN such as `NetBird`; no ssh between people. A message
 //! from a contact waits here until it is accepted, unless the contact is
 //! trusted.
 //!
@@ -39,7 +39,7 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 pub struct Contact {
     /// What this side calls them, the machine part of an address.
     pub name: String,
-    /// Their imkr web server, `http://100.64.1.2:4657/`; empty through AI
+    /// Their `imkr remote` server, `http://100.64.1.2:4657/`; empty through AI
     /// Brain.
     #[serde(default)]
     pub url: String,
@@ -168,8 +168,8 @@ fn own_url() -> Result<String> {
     let config = crate::config::Config::load().0;
     if !config.web {
         bail!(
-            "contacts reach you through imkr's web server: turn on \"Web view for \
-             phones\" in the settings or set `web = true` in the config"
+            "contacts reach you through imkr's web server: turn on \"Remote control \
+             for phones\" in the settings or set `web = true` in the config"
         );
     }
     let addr = web::listen_addr(None)?;

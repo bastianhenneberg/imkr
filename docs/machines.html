@@ -297,7 +297,7 @@ again because hosted windows (<code>imkr --host H new</code>) attach with a term
 command only if it is exactly in the form imkr itself sends over ssh (a login shell running
 <code>imkr …</code> with the variables imkr sets), checked by building it again, and refuses the few
 commands that change who gets in or hand out logins (<code>hosts</code> other than <code>add</code>, <code>account</code>,
-<code>connect</code>, <code>web pair|devices|forget</code>, <code>screen allow|refuse</code>, <code>gate</code>). So a paired machine gets no
+<code>connect</code>, <code>remote pair|devices|forget</code>, <code>screen allow|refuse</code>, <code>gate</code>). So a paired machine gets no
 shell, no <code>scp</code>/<code>sftp</code>, no tunnel into your network through this one, and cannot pair further
 machines here. It is <strong>not</strong> a sandbox: <code>imkr send</code>, <code>imkr run</code> and <code>imkr new -- CMD</code> type into
 panes and start programs, which is what imkr is for, so a paired machine can do what you can do

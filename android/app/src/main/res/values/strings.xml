@@ -2,7 +2,7 @@
     <string name="app_name">imkr</string>
 
     <string name="pair_title">Pair with a machine</string>
-    <string name="pair_how">On the machine, run “imkr web pair” and paste the link it shows here, or open the link on this phone.</string>
+    <string name="pair_how">On the machine, run “imkr remote pair” and paste the link it shows here, or open the link on this phone.</string>
     <string name="pair_link">Pairing link</string>
     <string name="pair_continue">Continue</string>
     <string name="pair_not_a_link">This is not an imkr pairing link.</string>
@@ -35,7 +35,7 @@
 
     <string name="unpair">Unpair</string>
     <string name="unpair_title">Unpair from %1$s?</string>
-    <string name="unpair_what">This phone forgets the pairing and its key. The machine keeps listing this device as “%1$s” until you run there: imkr web forget %2$s</string>
+    <string name="unpair_what">This phone forgets the pairing and its key. The machine keeps listing this device as “%1$s” until you run there: imkr remote forget %2$s</string>
     <string name="unpair_cancel">Cancel</string>
 
     <string name="pane_label">%1$s in %2$s</string>
@@ -64,7 +64,7 @@
     <string name="agent_idle">idle</string>
 
     <string name="problem_not_paired">This device is not paired with the machine (any more): pair it again.</string>
-    <string name="problem_wrong_code">The code was not accepted: %1$s. Run imkr web pair again for a new one.</string>
+    <string name="problem_wrong_code">The code was not accepted: %1$s. Run imkr remote pair again for a new one.</string>
     <string name="problem_not_in_vpn">%1$s is neither this phone nor inside a VPN (Tailscale or NetBird). Without one, the app does not connect.</string>
     <string name="problem_unreachable">Cannot reach %1$s, port %2$d: %3$s.</string>
     <string name="problem_server">The machine said: %1$s (HTTP %2$d).</string>

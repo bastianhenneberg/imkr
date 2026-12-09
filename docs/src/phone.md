@@ -1,6 +1,7 @@
 # On the phone
 
-`imkr web` shows this machine's sessions in a browser, made for phones: the agents that wait for
+`imkr remote` shows this machine's sessions on a phone, in the Android app (see below) or in
+a browser: the agents that wait for
 you or are done, with their last lines and buttons to answer (`1`, `2`, `y`, Enter, Esc, or a
 line of text), every session with its windows and panes, and any pane as a terminal (xterm.js)
 to watch and type into, with a row of the keys a phone lacks (Esc, Tab, Ctrl, arrows) and
@@ -11,12 +12,12 @@ part of the imkr binary and is updated with it (`imkr update` and `imkr hosts sy
 
 The other machines imkr knows (`hosts`, and those reached with `--host`) are on the page too,
 grouped by machine: their agents in the inbox, their sessions and panes, reached through ssh as
-the session list reaches them. So one machine with `imkr web` is enough; pair the phone with the
+the session list reaches them. So one machine with `imkr remote` is enough; pair the phone with the
 one that is always on.
 
 A firewall on the machine must let the port in, on the VPN only. With ufw and NetBird:
-`sudo ufw allow in on wt0 to any port 4657 proto tcp` (Tailscale: `tailscale0`). `imkr web` and
-`imkr web pair` say so when ufw is on and the port is not let in. What it turns away (wrong
+`sudo ufw allow in on wt0 to any port 4657 proto tcp` (Tailscale: `tailscale0`). `imkr remote` and
+`imkr remote pair` say so when ufw is on and the port is not let in. What it turns away (wrong
 code, unknown device, another site's page) goes into `~/.local/state/imkr/web.log` with the time
 and the device's address, as do pairings: if the page never shows and the log has nothing, the
 request did not reach the machine.
@@ -28,10 +29,10 @@ tailnet or NetBird network, `http://<address>:4657` is all it takes. In the home
 `--listen 192.168.1.10` works too; `0.0.0.0` (every network) only with care.
 
 ```bash
-imkr web                 # serve; prints the address, and a code if no device is paired yet
-imkr web pair            # a QR code and code to pair another device, ten minutes, five tries
-imkr web devices         # the paired devices
-imkr web forget phone    # unpair one (or `all`)
+imkr remote                 # serve; prints the address, and a code if no device is paired yet
+imkr remote pair            # a QR code and code to pair another device, ten minutes, five tries
+imkr remote devices         # the paired devices
+imkr remote forget phone    # unpair one (or `all`)
 ```
 
 *Whole session*, at the top of an opened session, shows imkr itself in the browser: every
@@ -45,7 +46,8 @@ While a device has the page open, the sidebar of the sessions here lists it unde
 the pane or session it shows.
 
 Pairing gives the device a token in a cookie; only paired devices see anything or type into a
-pane. *Web view for phones* in the settings (`web = true`) keeps it running: every imkr server
+pane. *Remote control for phones* in the settings (`web = true`; the key and the state files
+keep their names from before the command was renamed) keeps it running: every imkr server
 starts it when nothing answers on its address, after a reboot too, and it moves to a new binary
 by itself after an update.
 
@@ -80,15 +82,15 @@ user may type (an agent's `imkr send --key ctrl-c` is refused). `/api/read` give
 
 ### The same page in AI Brain
 
-AI Brain can show this page for a machine without `imkr web` running there: ai-brain-harness
+AI Brain can show this page for a machine without `imkr remote` running there: ai-brain-harness
 asks imkr for it and carries what the page asks for over its own connection, so no address,
 pairing or VPN is needed. Inside a frame the page sends its requests to the page around it
 instead of this server. The harness uses three commands:
 
 ```bash
-imkr web page            # the page, as imkr web serves it
-imkr web state           # what it shows: the sessions here and on the other machines (JSON)
-imkr web send            # type into a pane: {"session", "pane", "text", "enter", "host"} on stdin
+imkr remote page            # the page, as imkr remote serves it
+imkr remote state           # what it shows: the sessions here and on the other machines (JSON)
+imkr remote send            # type into a pane: {"session", "pane", "text", "enter", "host"} on stdin
 ```
 
 Terminals go through `imkr tap` (see [Agents](agents.md)).
@@ -105,7 +107,7 @@ ntfy = "https://ntfy.sh/a-topic-only-you-know"   # or your own ntfy server
 webhook = "https://example.org/imkr"             # gets each event as JSON
 on = ["blocked", "failed", "account"]            # the default; "done" too if you like
 quiet = 60     # nothing while you typed in that session in the last 60 seconds
-link = "http://100.64.56.232:4657"               # what a tap opens; else imkr web's address
+link = "http://100.64.56.232:4657"               # what a tap opens; else imkr remote's address
 ```
 
 A push names machine, session and agent (`workstation · php: claude needs you`), what the

@@ -278,12 +278,13 @@ Commands:
                 settings with the other machines: config (without name,
                 hosts, web), templates, layouts, own plugins; what one
                 side changed since the last sync wins, backed up first
-  web [--listen ADDR[:PORT]]
-                this machine's sessions and agents in a phone's browser,
-                on the VPN address (Tailscale, NetBird) or 127.0.0.1
-  web pair | devices | forget NAME|all
+  remote [--listen ADDR[:PORT]]
+                this machine's sessions and agents on a phone, in the app
+                or a browser, on the VPN address (Tailscale, NetBird) or
+                127.0.0.1
+  remote pair | devices | forget NAME|all
                 pair a phone (a code for ten minutes), list or remove them
-  web page | state | send
+  remote page | state | send
                 the page, what it shows (JSON), type into a pane (JSON on
                 stdin): for ai-brain-harness, which shows it in AI Brain
   rename-session NAME
@@ -502,7 +503,7 @@ For scripts and agents:
                                         started the first time; Ctrl+B Space too
   connect [invite | join URL CODE | brain PERSON | fetch | inbox | accept ID
           | decline ID | trust NAME | untrust NAME | rm NAME]
-                other people's imkrs: pair once with a code (web view in a VPN) or
+                other people's imkrs: pair once with a code (`remote` in a VPN) or
                 through AI Brain (`brain`, needs ai-brain-harness), then
                 `msg NAME:session/pane` both ways; their messages wait for you
   outbox        messages waiting here for machines out of reach (they

@@ -1,4 +1,4 @@
-//! Talking to `imkr web` on a machine: pairing, its sessions, typing into a
+//! Talking to `imkr remote` on a machine: pairing, its sessions, typing into a
 //! pane. Every call blocks; the apps make them off their UI thread.
 //!
 //! The token goes only into the `Authorization` header: never into an
@@ -142,7 +142,7 @@ pub enum PaneKey {
 }
 
 impl PaneKey {
-    /// The name `imkr web` knows it by.
+    /// The name `imkr remote` knows it by.
     fn name(self) -> &'static str {
         match self {
             Self::Esc => "esc",
@@ -434,7 +434,7 @@ fn request(
     if (200..300).contains(&status) {
         return Ok(body);
     }
-    // `imkr web` says why as `{"error": "..."}`.
+    // `imkr remote` says why as `{"error": "..."}`.
     let mut detail: String = serde_json::from_str::<serde_json::Value>(&body)
         .ok()
         .and_then(|v| v["error"].as_str().map(str::to_owned))
@@ -469,7 +469,7 @@ fn reason(error: &ureq::Error) -> String {
     }
 }
 
-/// What `imkr web` sends, read here and turned into the records above: no
+/// What `imkr remote` sends, read here and turned into the records above: no
 /// serde type crosses into the apps.
 mod wire {
     use serde::Deserialize;
@@ -590,7 +590,7 @@ mod tests {
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
 
-    /// What `imkr web state` answered in a test world (`tests/mobile_api.py`),
+    /// What `imkr remote state` answered in a test world (`tests/mobile_api.py`),
     /// with an agent, a stopped session and another machine added.
     const STATE: &str = include_str!("../tests/fixtures/state.json");
     const TOKEN: &str = "5f3a0c9e1b7d4a2f8e6c0b1a9d7f3e5c2b4a6d8f0e1c3b5a7d9f2e4c6b8a0d1f";

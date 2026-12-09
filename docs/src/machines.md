@@ -126,7 +126,7 @@ again because hosted windows (`imkr --host H new`) attach with a terminal. `imkr
 command only if it is exactly in the form imkr itself sends over ssh (a login shell running
 `imkr …` with the variables imkr sets), checked by building it again, and refuses the few
 commands that change who gets in or hand out logins (`hosts` other than `add`, `account`,
-`connect`, `web pair|devices|forget`, `screen allow|refuse`, `gate`). So a paired machine gets no
+`connect`, `remote pair|devices|forget`, `screen allow|refuse`, `gate`). So a paired machine gets no
 shell, no `scp`/`sftp`, no tunnel into your network through this one, and cannot pair further
 machines here. It is **not** a sandbox: `imkr send`, `imkr run` and `imkr new -- CMD` type into
 panes and start programs, which is what imkr is for, so a paired machine can do what you can do

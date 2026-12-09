@@ -10,11 +10,11 @@ mod client;
 
 pub use client::{ClientError, Host, ImkrClient, Paired, Pane, PaneKey, Session, State, pair};
 
-/// A pairing link as `imkr web pair` shows it in its QR code:
+/// A pairing link as `imkr remote pair` shows it in its QR code:
 /// `http://<host>:<port>/pair?code=<code>`.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct PairLink {
-    /// Address of the machine running `imkr web`, without the scheme.
+    /// Address of the machine running `imkr remote`, without the scheme.
     pub host: String,
     pub port: u16,
     /// The one-time pairing code.

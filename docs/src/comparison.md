@@ -25,7 +25,7 @@ coding agents do now. What imkr adds on top, as far as the docs of herdr (0.9.4)
 - **Live update that keeps you connected**: `imkr update` execs the new binary in the running
   server; programs and screens stay, and so do the attached terminals (herdr's experimental
   handoff keeps programs but drops the clients).
-- **Every machine on the phone**: `imkr web` shows the sessions of all your machines on one
+- **Every machine on the phone**: `imkr remote` shows the sessions of all your machines on one
   page, an inbox to answer waiting agents with a tap, any pane as a terminal, and the whole of
   imkr with a keyboard mode for a Bluetooth keyboard; served by one machine in your VPN and
   paired once with a QR code (TUIOS has browser access in a separate binary, its README tells

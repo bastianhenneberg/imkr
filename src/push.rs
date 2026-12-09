@@ -8,7 +8,7 @@
 //! webhook = "https://example.org/imkr"   # gets the event as JSON
 //! on = ["blocked", "failed", "account"]  # also "done"
 //! quiet = 60    # nothing while you typed in this session that recently
-//! link = "http://100.64.56.232:4657"     # opened by a tap; else imkr web's
+//! link = "http://100.64.56.232:4657"     # opened by a tap; else imkr remote's
 //! ```
 
 use std::io::Write;
@@ -31,7 +31,7 @@ pub struct Push {
     /// Seconds after the last key in this session during which nothing is
     /// pushed: the user is at the keyboard and sees it.
     pub quiet: u64,
-    /// What a tap opens; without it imkr web's address when it runs here.
+    /// What a tap opens; without it imkr remote's address when it runs here.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
 }

@@ -31,7 +31,7 @@ pub const NAMED: &[&str] = &[
     "9",
 ];
 
-/// Keys only the user types (`imkr web`, the phone app, the board), never an
+/// Keys only the user types (`imkr remote`, the phone app, the board), never an
 /// agent: Ctrl-C stops what runs in the pane, which is the user's to decide.
 pub const FOR_THE_USER: &[&str] = &["ctrl-c"];
 
@@ -237,7 +237,7 @@ mod tests {
     }
 
     /// Ctrl-C is the user's alone: an agent's `send --key ctrl-c` types
-    /// nothing, the user's (`imkr web`, the app) stops what runs.
+    /// nothing, the user's (`imkr remote`, the app) stops what runs.
     #[test]
     fn ctrl_c_is_for_the_user_only() {
         assert_eq!(named_for("ctrl-c", false, false), None);

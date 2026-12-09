@@ -31,7 +31,7 @@ import dev.imkr.app.ui.problemText
 import uniffi.imkr_mobile.PairLink
 
 /**
- * Pairing: paste the link `imkr web pair` shows (or open it on the phone),
+ * Pairing: paste the link `imkr remote pair` shows (or open it on the phone),
  * then confirm the machine and this device's name.
  */
 @Composable

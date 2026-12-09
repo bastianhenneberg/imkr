@@ -1,4 +1,5 @@
-//! `imkr web`: this machine's sessions in a browser, made for phones. A
+//! `imkr remote`: this machine's sessions on a phone, in the app or a
+//! browser. The module keeps its old name: it is the HTTP server. A
 //! small HTTP server in the binary itself, nothing to set up next to it:
 //! the agents that wait or are done with their last lines and buttons to
 //! answer, every session and pane, and each pane as a terminal (xterm.js,
@@ -6,9 +7,9 @@
 //!
 //! It listens where it is told (`--listen`, `web_listen`), else on this
 //! machine's VPN address (Tailscale and `NetBird` use 100.64.0.0/10), else
-//! on 127.0.0.1. Only paired devices get in: `imkr web pair` makes a code
+//! on 127.0.0.1. Only paired devices get in: `imkr remote pair` makes a code
 //! that is good for ten minutes and five tries, the device keeps a token
-//! in a cookie, `imkr web forget` takes it away again.
+//! in a cookie, `imkr remote forget` takes it away again.
 
 use crate::locks::Recover;
 use std::collections::HashMap;
@@ -39,7 +40,7 @@ const MAX_TOKEN: usize = 128;
 /// What a pairing that has no open code is told, whether the code ran out,
 /// was used, was dropped after wrong tries or never was: no more than that.
 const CODE_EXPIRED: &str =
-    "The code has expired: run `imkr web pair` on the machine for a new one.";
+    "The code has expired: run `imkr remote pair` on the machine for a new one.";
 /// The longest request taken: headers, and a body of text to type.
 const MAX_HEAD: usize = 16 * 1024;
 pub(crate) const MAX_BODY: usize = 256 * 1024;
@@ -107,7 +108,7 @@ pub fn main(args: &[String]) -> Result<()> {
         ["devices"] => {
             let devices = load_devices(&crate::persist::state_dir()?);
             if devices.is_empty() {
-                println!("No paired devices; `imkr web pair` pairs one.");
+                println!("No paired devices; `imkr remote pair` pairs one.");
             }
             for device in devices {
                 let when = protocol::chrono_like(device.paired).unwrap_or_default();
@@ -121,7 +122,7 @@ pub fn main(args: &[String]) -> Result<()> {
             let before = devices.len();
             devices.retain(|d| *name != "all" && d.name != *name);
             if devices.len() == before {
-                bail!("no paired device {name}, see `imkr web devices`");
+                bail!("no paired device {name}, see `imkr remote devices`");
             }
             save_devices(&dir, &devices)?;
             println!("forgot {} device(s)", before - devices.len());
@@ -148,7 +149,7 @@ pub fn main(args: &[String]) -> Result<()> {
             Ok(())
         }
         _ => bail!(
-            "usage: imkr web [--listen ADDR[:PORT]] | imkr web pair | imkr web devices | imkr web forget NAME|all | imkr web page|state|send"
+            "usage: imkr remote [--listen ADDR[:PORT]] | imkr remote pair | imkr remote devices | imkr remote forget NAME|all | imkr remote page|state|send"
         ),
     }
 }
@@ -220,7 +221,7 @@ fn interfaces() -> Vec<(String, IpAddr)> {
 }
 
 /// What to run when ufw is on and keeps phones from `addr`: nothing would
-/// reach `imkr web`, and the browser only says the page is not there.
+/// reach `imkr remote`, and the browser only says the page is not there.
 fn firewall_hint(addr: SocketAddr) -> Option<String> {
     let conf = std::fs::read_to_string("/etc/ufw/ufw.conf").ok()?;
     let rules = std::fs::read_to_string("/etc/ufw/user.rules").ok()?;
@@ -311,7 +312,7 @@ fn cleartext_warning(addr: SocketAddr) -> Option<String> {
     };
     (!inside).then(|| {
         format!(
-            "warning: {addr} is outside loopback and a VPN. imkr web speaks plain HTTP, so the \
+            "warning: {addr} is outside loopback and a VPN. imkr remote speaks plain HTTP, so the \
              device cookie that logs in a phone crosses this network unencrypted. Listen on a \
              Tailscale/NetBird address or 127.0.0.1 behind a TLS proxy."
         )
@@ -338,11 +339,11 @@ fn serve(asked: Option<&str>, background: bool) -> Result<()> {
         }
     }
     if !background {
-        println!("imkr web on {}", url(addr));
+        println!("imkr remote on {}", url(addr));
         if addr.ip().is_loopback() {
             println!(
                 "Only this machine reaches it: on a phone, use a VPN (Tailscale, NetBird) \
-                 or `imkr web --listen ADDR`."
+                 or `imkr remote --listen ADDR`."
             );
         } else if addr.ip().is_unspecified() {
             println!("Warning: every network this machine is on reaches it.");
@@ -357,7 +358,7 @@ fn serve(asked: Option<&str>, background: bool) -> Result<()> {
             print_qr(&url);
             println!("No device paired yet. Code: {code}, or open {url}");
         } else {
-            println!("`imkr web pair` pairs another device.");
+            println!("`imkr remote pair` pairs another device.");
         }
     }
     for stream in listener.incoming() {
@@ -395,14 +396,14 @@ fn restart_when_replaced() {
                     use std::os::unix::process::CommandExt;
                     let args: Vec<String> = std::env::args().skip(1).collect();
                     let e = std::process::Command::new(&path).args(args).exec();
-                    eprintln!("imkr web: could not restart: {e}");
+                    eprintln!("imkr remote: could not restart: {e}");
                     return;
                 }
             }
         });
 }
 
-/// Starts `imkr web --background` if it is switched on and nothing answers
+/// Starts `imkr remote --background` if it is switched on and nothing answers
 /// on its address; called now and then by every server, so it runs after
 /// a reboot and comes back if it ended.
 pub fn keep_running() {
@@ -430,7 +431,7 @@ pub fn keep_running() {
         })
         .map_or_else(std::process::Stdio::null, Into::into);
     let mut cmd = std::process::Command::new(exe);
-    cmd.args(["web", "--background"])
+    cmd.args(["remote", "--background"])
         .env_remove("IMKR_SOCKET")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -530,7 +531,7 @@ fn note_seen(dir: &Path, device: &str, address: &str, viewing: Option<Option<Str
     }
 }
 
-/// The devices that have the page of `imkr web` here open now.
+/// The devices that have the page of `imkr remote` here open now.
 pub fn connected() -> Vec<Seen> {
     let Some(seen) = crate::persist::state_dir()
         .ok()
@@ -1170,7 +1171,7 @@ fn send(body: &[u8]) -> Response {
             // `--append`: typed as on this machine, where the page types
             // keys and does not refuse. An older imkr there
             // takes the two options for text and drops them with `--stdin`.
-            let from = format!("imkr web at {}", crate::protocol::machine_name());
+            let from = format!("imkr remote at {}", crate::protocol::machine_name());
             let mut args = vec![
                 "-s",
                 &send.session,
@@ -1204,7 +1205,7 @@ fn send(body: &[u8]) -> Response {
                 clear: false,
                 // The user types on the page: theirs to answer.
                 no_rights: false,
-                from: Some("imkr web".to_owned()),
+                from: Some("imkr remote".to_owned()),
             },
         )
     });
@@ -1247,7 +1248,7 @@ fn keys(body: &[u8]) -> Response {
         let reply = known_machine(host, &keys.session).and_then(|()| {
             let pane = keys.pane.to_string();
             let names = keys.keys.join(",");
-            let from = format!("imkr web at {}", crate::protocol::machine_name());
+            let from = format!("imkr remote at {}", crate::protocol::machine_name());
             let args = [
                 "-s",
                 &keys.session,
@@ -1273,7 +1274,7 @@ fn keys(body: &[u8]) -> Response {
             Request::Keys {
                 pane: keys.pane,
                 keys: keys.keys,
-                from: Some("imkr web".to_owned()),
+                from: Some("imkr remote".to_owned()),
                 for_the_user: true,
             },
         )

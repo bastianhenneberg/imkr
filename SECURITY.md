@@ -16,7 +16,7 @@ only the latest release is supported.
   that is pinned in `authorized_keys` to `imkr gate`. The gate rebuilds the command it was
   asked to run and runs it only if imkr itself would have written exactly that line, and it
   refuses commands that change who gets in.
-- **`imkr web` (phone view).** Plain HTTP. Listen only on loopback or a VPN address
+- **`imkr remote` (phone view).** Plain HTTP. Listen only on loopback or a VPN address
   (Tailscale/NetBird); imkr warns when it listens anywhere else, because the device cookie
   is a login. A phone is paired once with a short code; the token is compared in constant
   time, at most 64 connections are served and a request head has 20 s to arrive.

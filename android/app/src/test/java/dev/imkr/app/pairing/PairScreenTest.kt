@@ -91,7 +91,7 @@ class PairScreenTest {
         recorder.state = recorder.state.copy(link = LINK, problem = Problem.WrongCode("expired"))
         show()
         compose
-            .onNodeWithText("The code was not accepted: expired. Run imkr web pair again for a new one.")
+            .onNodeWithText("The code was not accepted: expired. Run imkr remote pair again for a new one.")
             .assertExists()
     }
 

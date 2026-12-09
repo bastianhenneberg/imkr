@@ -113,9 +113,9 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
 
-// --- Transport: this machine's imkr web, or AI Brain around the page ---
+// --- Transport: this machine's imkr remote, or AI Brain around the page ---
 
-// Inside a frame the page is AI Brain's view of a machine (imkr web itself
+// Inside a frame the page is AI Brain's view of a machine (imkr remote itself
 // refuses to be framed): state, typing and terminals go to the page around
 // it as messages, which passes them on through ai-brain-harness.
 const embedded = window.parent !== window;
