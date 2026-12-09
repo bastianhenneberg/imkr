@@ -178,53 +178,8 @@ pub fn fleet(args: &[String]) -> Result<()> {
     let here = std::env::current_dir()?;
     let main = crate::worktree::main_root(&here)?;
     let base = format!("refs/imkr/fleets/{name}");
-    let git = |dir: &std::path::Path, args: &[&str]| -> Result<String> {
-        let output = std::process::Command::new("git")
-            .arg("-C")
-            .arg(dir)
-            .args(args)
-            .output()?;
-        if !output.status.success() {
-            bail!("{}", String::from_utf8_lossy(&output.stderr).trim());
-        }
-        Ok(String::from_utf8_lossy(&output.stdout)
-            .trim_end()
-            .to_owned())
-    };
     if diff {
-        let start = git(&main, &["rev-parse", "--verify", &base])
-            .with_context(|| format!("no fleet {name} in this repository"))?;
-        for i in 1.. {
-            let member = format!("{name}-{i}");
-            let Ok(crate::worktree::Info { dir, .. }) = crate::worktree::find(&main, &member)
-            else {
-                break;
-            };
-            println!("== {member}  ({})", dir.display());
-            let commits = git(&dir, &["log", "--oneline", &format!("{start}..HEAD")])?;
-            if !commits.is_empty() {
-                println!("{commits}");
-            }
-            let stat = git(&dir, &["diff", "--stat", &start])?;
-            let new = git(&dir, &["ls-files", "--others", "--exclude-standard"])?;
-            match (stat.is_empty(), new.is_empty()) {
-                (true, true) if commits.is_empty() => println!("  no changes"),
-                _ => {
-                    if !stat.is_empty() {
-                        println!("{stat}");
-                    }
-                    for file in new.lines() {
-                        println!(" {file} (new)");
-                    }
-                }
-            }
-            println!();
-        }
-        println!(
-            "git -C <dir> diff {} shows one in full",
-            &start[..start.len().min(12)]
-        );
-        return Ok(());
+        return fleet_diff(&main, name, &base);
     }
     if prompt.is_empty() {
         bail!(USAGE);
@@ -262,6 +217,58 @@ pub fn fleet(args: &[String]) -> Result<()> {
         );
     }
     println!("compare them with: imkr fleet {name} --diff");
+    Ok(())
+}
+
+/// `git -C DIR ARGS…`: its output, or what it said went wrong.
+fn git(dir: &std::path::Path, args: &[&str]) -> Result<String> {
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()?;
+    if !output.status.success() {
+        bail!("{}", String::from_utf8_lossy(&output.stderr).trim());
+    }
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .trim_end()
+        .to_owned())
+}
+
+/// `imkr fleet NAME --diff`: what each agent of the fleet changed since
+/// it started from `base`.
+fn fleet_diff(main: &std::path::Path, name: &str, base: &str) -> Result<()> {
+    let start = git(main, &["rev-parse", "--verify", base])
+        .with_context(|| format!("no fleet {name} in this repository"))?;
+    for i in 1.. {
+        let member = format!("{name}-{i}");
+        let Ok(crate::worktree::Info { dir, .. }) = crate::worktree::find(main, &member) else {
+            break;
+        };
+        println!("== {member}  ({})", dir.display());
+        let commits = git(&dir, &["log", "--oneline", &format!("{start}..HEAD")])?;
+        if !commits.is_empty() {
+            println!("{commits}");
+        }
+        let stat = git(&dir, &["diff", "--stat", &start])?;
+        let new = git(&dir, &["ls-files", "--others", "--exclude-standard"])?;
+        match (stat.is_empty(), new.is_empty()) {
+            (true, true) if commits.is_empty() => println!("  no changes"),
+            _ => {
+                if !stat.is_empty() {
+                    println!("{stat}");
+                }
+                for file in new.lines() {
+                    println!(" {file} (new)");
+                }
+            }
+        }
+        println!();
+    }
+    println!(
+        "git -C <dir> diff {} shows one in full",
+        &start[..start.len().min(12)]
+    );
     Ok(())
 }
 

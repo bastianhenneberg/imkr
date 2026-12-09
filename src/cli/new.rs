@@ -3,7 +3,7 @@
 use crate::locks::Recover;
 
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
@@ -53,57 +53,7 @@ pub fn new(args: &[String]) -> Result<()> {
         bail!("--new and --resume go with --start");
     }
     let mut socket = protocol::socket_path()?;
-    let mut fresh = false;
-    if start {
-        let mut name = protocol::session_name();
-        let runs = std::os::unix::net::UnixStream::connect(&socket).is_ok();
-        // A session of that name runs: `--new` asks for another, which
-        // gets a number (a test world's own socket has no name to number).
-        if runs && reuse == Some(Reuse::New) && std::env::var_os("IMKR_SOCKET").is_none() {
-            let free = crate::keeper::free_name(&name, |n| {
-                protocol::sessions().iter().any(|s| s == n)
-                    || crate::persist::dormant_sessions(&[])
-                        .iter()
-                        .any(|d| d.name == n)
-            });
-            eprintln!("{name} runs already: the new session is {free}");
-            socket = protocol::session_socket(&free)?;
-            name = free;
-        }
-        if std::os::unix::net::UnixStream::connect(&socket).is_err() {
-            let dormant = crate::persist::dormant_sessions(&[])
-                .into_iter()
-                .find(|d| d.name == name);
-            if let Some(dormant) = &dormant {
-                let reuse = match reuse {
-                    Some(reuse) => reuse,
-                    None => ask_reuse(dormant)?,
-                };
-                match reuse {
-                    Reuse::New => {
-                        crate::persist::set_aside(&name)?;
-                        eprintln!(
-                            "the old {name} is in the archive (`imkr archive`), this one starts empty"
-                        );
-                    }
-                    Reuse::Resume => {
-                        // A closed one comes back from `last`, a stopped one
-                        // by itself when its server starts.
-                        if dormant.closed {
-                            crate::persist::revive(&name)?;
-                        }
-                        eprintln!("{name} comes back with its windows; this runs beside them");
-                    }
-                }
-            } else if reuse == Some(Reuse::Resume) {
-                bail!("no stopped or closed session {name} to resume, leave out --resume");
-            }
-            client::start_server_in(&socket, Some(&name), dir.as_deref())?;
-            // Started for this command: it goes where the empty first
-            // shell is instead of into a window beside it.
-            fresh = true;
-        }
-    }
+    let fresh = start && start_session(&mut socket, reuse, dir.as_deref())?;
     if let Some(unknown) = options.first() {
         bail!("unknown option {unknown:?}, put the command after --");
     }
@@ -154,6 +104,62 @@ pub fn new(args: &[String]) -> Result<()> {
     }
     println!("{}", value["pane"]);
     Ok(())
+}
+
+/// `imkr new --start`: starts the session of `socket` unless it runs, with
+/// `--new` or `--resume` deciding about a stopped one of that name.
+/// `socket` changes when `--new` gives the session another name. Whether
+/// the session was started for this command.
+fn start_session(socket: &mut PathBuf, reuse: Option<Reuse>, dir: Option<&Path>) -> Result<bool> {
+    let mut name = protocol::session_name();
+    let runs = std::os::unix::net::UnixStream::connect(&*socket).is_ok();
+    // A session of that name runs: `--new` asks for another, which
+    // gets a number (a test world's own socket has no name to number).
+    if runs && reuse == Some(Reuse::New) && std::env::var_os("IMKR_SOCKET").is_none() {
+        let free = crate::keeper::free_name(&name, |n| {
+            protocol::sessions().iter().any(|s| s == n)
+                || crate::persist::dormant_sessions(&[])
+                    .iter()
+                    .any(|d| d.name == n)
+        });
+        eprintln!("{name} runs already: the new session is {free}");
+        *socket = protocol::session_socket(&free)?;
+        name = free;
+    }
+    if std::os::unix::net::UnixStream::connect(&*socket).is_err() {
+        let dormant = crate::persist::dormant_sessions(&[])
+            .into_iter()
+            .find(|d| d.name == name);
+        if let Some(dormant) = &dormant {
+            let reuse = match reuse {
+                Some(reuse) => reuse,
+                None => ask_reuse(dormant)?,
+            };
+            match reuse {
+                Reuse::New => {
+                    crate::persist::set_aside(&name)?;
+                    eprintln!(
+                        "the old {name} is in the archive (`imkr archive`), this one starts empty"
+                    );
+                }
+                Reuse::Resume => {
+                    // A closed one comes back from `last`, a stopped one
+                    // by itself when its server starts.
+                    if dormant.closed {
+                        crate::persist::revive(&name)?;
+                    }
+                    eprintln!("{name} comes back with its windows; this runs beside them");
+                }
+            }
+        } else if reuse == Some(Reuse::Resume) {
+            bail!("no stopped or closed session {name} to resume, leave out --resume");
+        }
+        client::start_server_in(socket, Some(&name), dir)?;
+        // Started for this command: it goes where the empty first
+        // shell is instead of into a window beside it.
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 /// What `imkr new --start` does with a session that does not run but has

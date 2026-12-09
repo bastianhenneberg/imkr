@@ -1,8 +1,10 @@
 //! `imkr tap`: a pane's screen and input as a stream of JSON lines.
 
 use crate::locks::Recover;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, bail};
 
@@ -33,8 +35,6 @@ const TAP_MAX: usize = 64 * 1024;
 /// `{"input": base64}` or `{"text": "…"}` are typed into the pane. Watches
 /// only: the pane keeps its size and answers terminal queries itself.
 pub fn tap(args: &[String]) -> Result<()> {
-    use std::sync::mpsc::RecvTimeoutError;
-    use std::sync::{Arc, Mutex};
     let mut rest = args.to_vec();
     let every = take_value(&mut rest, "--every")?
         .map(|ms| ms.parse::<u64>().context("--every takes milliseconds"))
@@ -56,23 +56,7 @@ pub fn tap(args: &[String]) -> Result<()> {
     // Input goes to whichever connection is open, and waits for the next
     // one between two (or before the first).
     let writer = Arc::new(Mutex::new(TapInput::default()));
-    {
-        let writer = Arc::clone(&writer);
-        let tx = tx.clone();
-        std::thread::spawn(move || {
-            for line in std::io::stdin().lines() {
-                let Ok(line) = line else { break };
-                match tap_line(&line) {
-                    Some(TapLine::Input(bytes)) => writer.lock_ok().send(bytes),
-                    Some(TapLine::Screen) => {
-                        let _ = tx.send(TapEvent::Screen);
-                    }
-                    None if line.trim().is_empty() => {}
-                    None => eprintln!("imkr tap: not input: {line}"),
-                }
-            }
-        });
-    }
+    read_tap_input(Arc::clone(&writer), tx.clone());
     let mut stdout = std::io::stdout().lock();
     let mut emit =
         |value: serde_json::Value| writeln!(stdout, "{value}").and_then(|()| stdout.flush());
@@ -95,42 +79,11 @@ pub fn tap(args: &[String]) -> Result<()> {
             cols,
             screen,
         } = opened;
-        // Only a screen without history can still be larger; it goes on
-        // as `out`, as there is nothing left to leave out.
-        let mut chunks = fit_screen(&screen, max).chunks(max);
-        let head = chunks.next().unwrap_or_default();
-        let mut sent = emit(serde_json::json!({
-            "screen": clipboard::base64(head), "rows": rows, "cols": cols,
-        }))
-        .is_ok();
-        for chunk in chunks {
-            sent = sent && emit(serde_json::json!({ "out": clipboard::base64(chunk) })).is_ok();
-        }
-        if !sent {
+        if !emit_screen(&mut emit, &screen, rows, cols, max) {
             return Ok(());
         }
-        let mut reader = std::mem::replace(&mut conn.reader, Box::new(std::io::empty()));
-        {
-            let tx = tx.clone();
-            std::thread::spawn(move || {
-                loop {
-                    let event = match protocol::ServerMsg::read_from(&mut reader) {
-                        Ok(Some(protocol::ServerMsg::Output(bytes))) => {
-                            TapEvent::Out(current, bytes)
-                        }
-                        Ok(Some(protocol::ServerMsg::Exited)) => TapEvent::Exited(current),
-                        Ok(Some(_)) => continue,
-                        // Cut off: the pane's size changed, the server was
-                        // updated or this fell behind.
-                        Ok(None) | Err(_) => TapEvent::Lost(current),
-                    };
-                    let ended = !matches!(event, TapEvent::Out(..));
-                    if tx.send(event).is_err() || ended {
-                        break;
-                    }
-                }
-            });
-        }
+        let reader = std::mem::replace(&mut conn.reader, Box::new(std::io::empty()));
+        read_tap_output(reader, tx.clone(), current);
         writer.lock_ok().connect(std::mem::replace(
             &mut conn.writer,
             Box::new(std::io::sink()),
@@ -138,44 +91,15 @@ pub fn tap(args: &[String]) -> Result<()> {
         // What a connection ends with: the pane, or only this connection
         // (a fresh one follows).
         let mut exited = false;
-        // Waits for output, then gathers what comes within `every`.
-        'connection: loop {
-            let mut pending = Vec::new();
-            let mut until: Option<std::time::Instant> = None;
-            let mut done = false;
-            loop {
-                let event = match until {
-                    None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
-                    Some(until) => {
-                        rx.recv_timeout(until.saturating_duration_since(std::time::Instant::now()))
-                    }
-                };
-                match event {
-                    Ok(TapEvent::Out(from, bytes)) if from == current => {
-                        pending.extend_from_slice(&bytes);
-                        until.get_or_insert_with(|| {
-                            std::time::Instant::now() + std::time::Duration::from_millis(every)
-                        });
-                    }
-                    Ok(TapEvent::Exited(from)) if from == current => {
-                        exited = true;
-                        done = true;
-                    }
-                    Ok(TapEvent::Lost(from)) if from == current => done = true,
-                    Ok(TapEvent::Screen) | Err(RecvTimeoutError::Disconnected) => done = true,
-                    Ok(_) | Err(RecvTimeoutError::Timeout) => {}
-                }
-                if done || until.is_some_and(|until| std::time::Instant::now() >= until) {
-                    break;
-                }
-            }
+        loop {
+            let (pending, done) = gather(&rx, current, every, &mut exited);
             if pending.len() > max {
                 // Rather a gap that shows than a message Reverb drops; the
                 // fresh screen of the next connection covers it.
                 if emit(serde_json::json!({ "gap": pending.len() })).is_err() {
                     return Ok(());
                 }
-                break 'connection;
+                break;
             }
             if !pending.is_empty()
                 && emit(serde_json::json!({ "out": clipboard::base64(&pending) })).is_err()
@@ -183,7 +107,7 @@ pub fn tap(args: &[String]) -> Result<()> {
                 return Ok(());
             }
             if done {
-                break 'connection;
+                break;
             }
         }
         writer.lock_ok().out = None;
@@ -197,6 +121,103 @@ pub fn tap(args: &[String]) -> Result<()> {
         }
         // Not at once: a pane that keeps cutting off would spin.
         std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+/// Reads the JSON lines on stdin in a thread of its own: input goes to
+/// `writer`, a request for a fresh screen to `tx`.
+fn read_tap_input(writer: Arc<Mutex<TapInput>>, tx: Sender<TapEvent>) {
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lines() {
+            let Ok(line) = line else { break };
+            match tap_line(&line) {
+                Some(TapLine::Input(bytes)) => writer.lock_ok().send(bytes),
+                Some(TapLine::Screen) => {
+                    let _ = tx.send(TapEvent::Screen);
+                }
+                None if line.trim().is_empty() => {}
+                None => eprintln!("imkr tap: not input: {line}"),
+            }
+        }
+    });
+}
+
+/// The first line of a connection: its screen, and what of it does not
+/// fit in `max` as `out` lines. Whether all of it went out.
+fn emit_screen(
+    emit: &mut impl FnMut(serde_json::Value) -> std::io::Result<()>,
+    screen: &[u8],
+    rows: u64,
+    cols: u64,
+    max: usize,
+) -> bool {
+    // Only a screen without history can still be larger; it goes on
+    // as `out`, as there is nothing left to leave out.
+    let mut chunks = fit_screen(screen, max).chunks(max);
+    let head = chunks.next().unwrap_or_default();
+    let mut sent = emit(serde_json::json!({
+        "screen": clipboard::base64(head), "rows": rows, "cols": cols,
+    }))
+    .is_ok();
+    for chunk in chunks {
+        sent = sent && emit(serde_json::json!({ "out": clipboard::base64(chunk) })).is_ok();
+    }
+    sent
+}
+
+/// Reads what the server sends for connection `current` in a thread of
+/// its own, until the pane or the connection ends.
+fn read_tap_output(mut reader: Box<dyn Read + Send>, tx: Sender<TapEvent>, current: u64) {
+    std::thread::spawn(move || {
+        loop {
+            let event = match protocol::ServerMsg::read_from(&mut reader) {
+                Ok(Some(protocol::ServerMsg::Output(bytes))) => TapEvent::Out(current, bytes),
+                Ok(Some(protocol::ServerMsg::Exited)) => TapEvent::Exited(current),
+                Ok(Some(_)) => continue,
+                // Cut off: the pane's size changed, the server was
+                // updated or this fell behind.
+                Ok(None) | Err(_) => TapEvent::Lost(current),
+            };
+            let ended = !matches!(event, TapEvent::Out(..));
+            if tx.send(event).is_err() || ended {
+                break;
+            }
+        }
+    });
+}
+
+/// Waits for output of connection `current`, then gathers what comes
+/// within `every` ms. The bytes, and whether the connection is done;
+/// `exited` is set when the pane ended.
+fn gather(rx: &Receiver<TapEvent>, current: u64, every: u64, exited: &mut bool) -> (Vec<u8>, bool) {
+    let mut pending = Vec::new();
+    let mut until: Option<std::time::Instant> = None;
+    let mut done = false;
+    loop {
+        let event = match until {
+            None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            Some(until) => {
+                rx.recv_timeout(until.saturating_duration_since(std::time::Instant::now()))
+            }
+        };
+        match event {
+            Ok(TapEvent::Out(from, bytes)) if from == current => {
+                pending.extend_from_slice(&bytes);
+                until.get_or_insert_with(|| {
+                    std::time::Instant::now() + std::time::Duration::from_millis(every)
+                });
+            }
+            Ok(TapEvent::Exited(from)) if from == current => {
+                *exited = true;
+                done = true;
+            }
+            Ok(TapEvent::Lost(from)) if from == current => done = true,
+            Ok(TapEvent::Screen) | Err(RecvTimeoutError::Disconnected) => done = true,
+            Ok(_) | Err(RecvTimeoutError::Timeout) => {}
+        }
+        if done || until.is_some_and(|until| std::time::Instant::now() >= until) {
+            return (pending, done);
+        }
     }
 }
 

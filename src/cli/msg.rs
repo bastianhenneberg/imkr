@@ -150,42 +150,10 @@ pub fn msg(args: &[String]) -> Result<()> {
         return Ok(());
     }
     if let Some(machine) = machine {
-        let session = session.unwrap_or_else(|| protocol::DEFAULT_SESSION.to_owned());
-        let mut args = vec!["-s", &session, "msg", "--stdin", "--from", &from];
-        if wait {
-            args.push("--wait");
-        }
-        args.push(&who);
         if mine {
             note_sent(to, &text);
         }
-        match client::remote_output(&machine, &args, &text) {
-            Ok(out) => print!("{out}"),
-            Err(e) if e.downcast_ref::<client::RemoteRejected>().is_some() => return Err(e),
-            // Out of reach from here, e.g. a laptop seen from a server: it
-            // picks the message up when it next asks this machine.
-            Err(e) => {
-                client::queue_outbox(&client::OutboxMessage {
-                    machine: machine.clone(),
-                    session: Some(session.clone()),
-                    who: who.clone(),
-                    text,
-                    from,
-                    at: crate::persist::now(),
-                })?;
-                // Said as the success it is: agents read "failed" in an ssh
-                // error first and gave up on a message that did arrive.
-                println!(
-                    "queued for {to}: {machine} picks it up from here within a minute while its \
-                     imkr runs, nothing more to do (no direct way there: {})",
-                    e.to_string().lines().last().unwrap_or("").trim()
-                );
-                if wait {
-                    println!("not waiting for an answer: it comes as a message of its own");
-                }
-            }
-        }
-        return Ok(());
+        return msg_elsewhere(&machine, session, &who, to, text, from, wait);
     }
     let socket = match &session {
         Some(session) => protocol::session_socket(session)?,
@@ -234,6 +202,52 @@ pub fn msg(args: &[String]) -> Result<()> {
     }
     if wait {
         wait_for_answer(&socket, pane)?;
+    }
+    Ok(())
+}
+
+/// `imkr msg` to an agent on another machine: over ssh, or into the outbox
+/// when that machine is out of reach from here.
+fn msg_elsewhere(
+    machine: &str,
+    session: Option<String>,
+    who: &str,
+    to: &str,
+    text: String,
+    from: String,
+    wait: bool,
+) -> Result<()> {
+    let session = session.unwrap_or_else(|| protocol::DEFAULT_SESSION.to_owned());
+    let mut args = vec!["-s", &session, "msg", "--stdin", "--from", &from];
+    if wait {
+        args.push("--wait");
+    }
+    args.push(who);
+    match client::remote_output(machine, &args, &text) {
+        Ok(out) => print!("{out}"),
+        Err(e) if e.downcast_ref::<client::RemoteRejected>().is_some() => return Err(e),
+        // Out of reach from here, e.g. a laptop seen from a server: it
+        // picks the message up when it next asks this machine.
+        Err(e) => {
+            client::queue_outbox(&client::OutboxMessage {
+                machine: machine.to_owned(),
+                session: Some(session.clone()),
+                who: who.to_owned(),
+                text,
+                from,
+                at: crate::persist::now(),
+            })?;
+            // Said as the success it is: agents read "failed" in an ssh
+            // error first and gave up on a message that did arrive.
+            println!(
+                "queued for {to}: {machine} picks it up from here within a minute while its \
+                 imkr runs, nothing more to do (no direct way there: {})",
+                e.to_string().lines().last().unwrap_or("").trim()
+            );
+            if wait {
+                println!("not waiting for an answer: it comes as a message of its own");
+            }
+        }
     }
     Ok(())
 }

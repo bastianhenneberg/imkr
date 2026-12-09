@@ -16,30 +16,7 @@ pub fn connect(args: &[String]) -> Result<()> {
     let alias = take_value(&mut rest, "--name")?;
     let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
     match rest.as_slice() {
-        [] | ["ls" | "list"] => {
-            let contacts = contacts::load();
-            if contacts.is_empty() {
-                println!(
-                    "no contacts yet: `imkr connect invite` here, then `imkr connect join` there"
-                );
-            }
-            for c in &contacts {
-                let trust = if c.trusted {
-                    "trusted, typed right away"
-                } else {
-                    "asks first"
-                };
-                let via = match &c.brain {
-                    Some(person) => format!("AI Brain ({person})"),
-                    None => c.url.clone(),
-                };
-                println!("{:<16} {:<28} {trust}", c.name, via);
-            }
-            let waiting = contacts::waiting().len();
-            if waiting > 0 {
-                println!("{waiting} message(s) wait: `imkr connect inbox`");
-            }
-        }
+        [] | ["ls" | "list"] => list_contacts(),
         ["invite"] => {
             let (code, url) = contacts::invite()?;
             println!("Code {code}, good for 10 minutes. On the other machine:");
@@ -68,26 +45,7 @@ pub fn connect(args: &[String]) -> Result<()> {
             let n = contacts::fetch_brain()?;
             println!("{n} message(s) from AI Brain");
         }
-        ["inbox"] => {
-            let waiting = contacts::waiting();
-            if waiting.is_empty() {
-                println!("no messages wait");
-            }
-            for m in waiting {
-                println!(
-                    "#{} from {} to {} ({}):",
-                    m.id,
-                    m.from,
-                    m.to,
-                    crate::sidebar::age(std::time::Duration::from_secs(
-                        crate::web::now().saturating_sub(m.at)
-                    ))
-                );
-                for line in m.text.lines() {
-                    println!("    {line}");
-                }
-            }
-        }
+        ["inbox"] => show_inbox(),
         ["accept", id] => println!("{}", contacts::accept(message_id(id)?)?),
         ["decline", id] => {
             contacts::decline(message_id(id)?)?;
@@ -108,6 +66,52 @@ pub fn connect(args: &[String]) -> Result<()> {
         _ => bail!(USAGE),
     }
     Ok(())
+}
+
+/// `imkr connect`: the contacts, and how many of their messages wait.
+fn list_contacts() {
+    let contacts = crate::contacts::load();
+    if contacts.is_empty() {
+        println!("no contacts yet: `imkr connect invite` here, then `imkr connect join` there");
+    }
+    for c in &contacts {
+        let trust = if c.trusted {
+            "trusted, typed right away"
+        } else {
+            "asks first"
+        };
+        let via = match &c.brain {
+            Some(person) => format!("AI Brain ({person})"),
+            None => c.url.clone(),
+        };
+        println!("{:<16} {:<28} {trust}", c.name, via);
+    }
+    let waiting = crate::contacts::waiting().len();
+    if waiting > 0 {
+        println!("{waiting} message(s) wait: `imkr connect inbox`");
+    }
+}
+
+/// `imkr connect inbox`: the messages from contacts that wait for a yes.
+fn show_inbox() {
+    let waiting = crate::contacts::waiting();
+    if waiting.is_empty() {
+        println!("no messages wait");
+    }
+    for m in waiting {
+        println!(
+            "#{} from {} to {} ({}):",
+            m.id,
+            m.from,
+            m.to,
+            crate::sidebar::age(std::time::Duration::from_secs(
+                crate::web::now().saturating_sub(m.at)
+            ))
+        );
+        for line in m.text.lines() {
+            println!("    {line}");
+        }
+    }
 }
 
 fn message_id(id: &str) -> Result<u64> {

@@ -90,54 +90,7 @@ pub fn plugin(args: &[String]) -> Result<()> {
             Ok(())
         }
         ["market"] => market(&dir),
-        ["add", given] => {
-            let source = resolve_plugin(&dir, given)?;
-            let name = source.name.clone();
-            if sources.iter().any(|s| s.name == name) {
-                bail!("{name} is added already: `imkr plugin update {name}`");
-            }
-            let git = source.git;
-            let root = source.root(&dir);
-            let clone_dir = source.clone_dir(&dir);
-            if git {
-                let clone = Command::new("git")
-                    .args(["clone", "--quiet", "--depth", "1", "--", &source.from])
-                    .arg(&clone_dir)
-                    .status()
-                    .context("git is needed to add plugins from a repository")?;
-                if !clone.success() {
-                    bail!("could not clone {}", source.from);
-                }
-            }
-            let (found, skipped) = crate::plugin::read_source(&root);
-            for (name, problem) in &skipped {
-                println!("not a plugin: {name}: {problem}");
-            }
-            if found.is_empty() {
-                if git {
-                    let _ = std::fs::remove_dir_all(&clone_dir);
-                }
-                bail!("{given} has no plugin files (*.toml in plugins/ or at its top)");
-            }
-            println!("{} brings, to run on this machine:", source.name);
-            for (plugin, _) in &found {
-                for line in crate::plugin::describe(plugin) {
-                    println!("  {line}");
-                }
-            }
-            if !yes && !ask("Add these plugins?")? {
-                if git {
-                    let _ = std::fs::remove_dir_all(&clone_dir);
-                }
-                bail!("not added");
-            }
-            let linked = crate::plugin::link_source(&dir, &root)?;
-            report_linked(&linked);
-            sources.push(source);
-            crate::plugin::save_sources(&dir, &sources)?;
-            reload_plugins();
-            Ok(())
-        }
+        ["add", given] => add(&dir, &mut sources, given, yes),
         ["update"] | ["update", _] => {
             let only = args.get(1).copied();
             if let Some(only) = only
@@ -177,6 +130,57 @@ pub fn plugin(args: &[String]) -> Result<()> {
         }
         _ => bail!(USAGE),
     }
+}
+
+/// `imkr plugin add SOURCE|NAME [--yes]`: shows what the plugins of a
+/// source run and adds them, asked or with `--yes`.
+fn add(dir: &Path, sources: &mut Vec<crate::plugin::Source>, given: &str, yes: bool) -> Result<()> {
+    let source = resolve_plugin(dir, given)?;
+    let name = source.name.clone();
+    if sources.iter().any(|s| s.name == name) {
+        bail!("{name} is added already: `imkr plugin update {name}`");
+    }
+    let git = source.git;
+    let root = source.root(dir);
+    let clone_dir = source.clone_dir(dir);
+    if git {
+        let clone = Command::new("git")
+            .args(["clone", "--quiet", "--depth", "1", "--", &source.from])
+            .arg(&clone_dir)
+            .status()
+            .context("git is needed to add plugins from a repository")?;
+        if !clone.success() {
+            bail!("could not clone {}", source.from);
+        }
+    }
+    let (found, skipped) = crate::plugin::read_source(&root);
+    for (name, problem) in &skipped {
+        println!("not a plugin: {name}: {problem}");
+    }
+    if found.is_empty() {
+        if git {
+            let _ = std::fs::remove_dir_all(&clone_dir);
+        }
+        bail!("{given} has no plugin files (*.toml in plugins/ or at its top)");
+    }
+    println!("{} brings, to run on this machine:", source.name);
+    for (plugin, _) in &found {
+        for line in crate::plugin::describe(plugin) {
+            println!("  {line}");
+        }
+    }
+    if !yes && !ask("Add these plugins?")? {
+        if git {
+            let _ = std::fs::remove_dir_all(&clone_dir);
+        }
+        bail!("not added");
+    }
+    let linked = crate::plugin::link_source(dir, &root)?;
+    report_linked(&linked);
+    sources.push(source);
+    crate::plugin::save_sources(dir, sources)?;
+    reload_plugins();
+    Ok(())
 }
 
 /// A plugin a catalog offers, with what `imkr plugin add` is given for it.
