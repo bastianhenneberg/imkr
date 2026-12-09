@@ -239,6 +239,15 @@ web_listen = &quot;100.64.56.232:4657&quot;   # optional
 </code></pre>
 <p>Without HTTPS a browser will not install the page as an app; it works as a page all the same. For
 HTTPS put it behind <code>tailscale serve 4657</code> or the reverse proxy of your NetBird or other server.</p>
+<h3 id="for-the-apps">For the apps</h3>
+<p>The native apps pair through the same code, as JSON, and then send their token as
+<code>Authorization: Bearer &lt;token&gt;</code> instead of a cookie. A code is good once and for five wrong tries,
+whether the page or an app tries it.</p>
+<pre><code class="language-text">POST /api/pair   {&quot;code&quot;: &quot;ABCD-EFGH&quot;, &quot;name&quot;: &quot;Pixel&quot;}
+              →  {&quot;token&quot;: &quot;…&quot;, &quot;name&quot;: &quot;Pixel&quot;, &quot;machine&quot;: &quot;laptop&quot;, &quot;version&quot;: &quot;…&quot;}
+GET  /api/state                        Authorization: Bearer &lt;token&gt;
+POST /api/send   {&quot;session&quot;, &quot;pane&quot;, &quot;text&quot;, &quot;enter&quot;, &quot;host&quot;?}   Authorization: Bearer &lt;token&gt;
+</code></pre>
 <h3 id="the-same-page-in-ai-brain">The same page in AI Brain</h3>
 <p>AI Brain can show this page for a machine without <code>imkr web</code> running there: ai-brain-harness
 asks imkr for it and carries what the page asks for over its own connection, so no address,

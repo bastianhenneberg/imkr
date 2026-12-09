@@ -16,7 +16,7 @@ use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -88,7 +88,7 @@ pub fn main(args: &[String]) -> Result<()> {
         ["--background"] => serve(None, true),
         ["pair"] => {
             let addr = listen_addr(None)?;
-            let code = new_code()?;
+            let code = new_code(&crate::persist::state_dir()?)?;
             let url = pair_url(addr, &code);
             print_qr(&url);
             println!("Pairing code: {code} (good for {} minutes)", PAIR_FOR / 60);
@@ -99,7 +99,7 @@ pub fn main(args: &[String]) -> Result<()> {
             Ok(())
         }
         ["devices"] => {
-            let devices = load_devices();
+            let devices = load_devices(&crate::persist::state_dir()?);
             if devices.is_empty() {
                 println!("No paired devices; `imkr web pair` pairs one.");
             }
@@ -110,13 +110,14 @@ pub fn main(args: &[String]) -> Result<()> {
             Ok(())
         }
         ["forget", name] => {
-            let mut devices = load_devices();
+            let dir = crate::persist::state_dir()?;
+            let mut devices = load_devices(&dir);
             let before = devices.len();
             devices.retain(|d| *name != "all" && d.name != *name);
             if devices.len() == before {
                 bail!("no paired device {name}, see `imkr web devices`");
             }
-            save_devices(&devices)?;
+            save_devices(&dir, &devices)?;
             println!("forgot {} device(s)", before - devices.len());
             Ok(())
         }
@@ -343,8 +344,9 @@ fn serve(asked: Option<&str>, background: bool) -> Result<()> {
         if let Some(hint) = firewall_hint(addr) {
             println!("{hint}");
         }
-        if load_devices().is_empty() {
-            let code = new_code()?;
+        let dir = crate::persist::state_dir()?;
+        if load_devices(&dir).is_empty() {
+            let code = new_code(&dir)?;
             let url = pair_url(addr, &code);
             print_qr(&url);
             println!("No device paired yet. Code: {code}, or open {url}");
@@ -460,8 +462,8 @@ struct Pairing {
     tries: u32,
 }
 
-fn devices_path() -> Result<PathBuf> {
-    Ok(crate::persist::state_dir()?.join("web-devices.json"))
+fn devices_path(dir: &Path) -> PathBuf {
+    dir.join("web-devices.json")
 }
 
 // --- Who is connected ---
@@ -487,13 +489,13 @@ const STILL_THERE: Duration = Duration::from_secs(5);
 
 static SEEN: std::sync::Mutex<Vec<Seen>> = std::sync::Mutex::new(Vec::new());
 
-fn seen_path() -> Result<PathBuf> {
-    Ok(crate::persist::state_dir()?.join("web-seen.json"))
+fn seen_path(dir: &Path) -> PathBuf {
+    dir.join("web-seen.json")
 }
 
 /// Notes that `device` asked from `address`, showing `viewing` (or not,
 /// `Some(None)`; `None` keeps what it showed), for `connected`.
-fn note_seen(device: &str, address: &str, viewing: Option<Option<String>>) {
+fn note_seen(dir: &Path, device: &str, address: &str, viewing: Option<Option<String>>) {
     let mut seen = SEEN.lock_ok();
     let now = now();
     seen.retain(|s| s.at + SEEN_FOR > now || s.viewing.is_some());
@@ -517,16 +519,16 @@ fn note_seen(device: &str, address: &str, viewing: Option<Option<String>>) {
     let changed = old.is_none_or(|old| {
         old.viewing != entry.viewing || old.address != entry.address || old.at + 4 <= now
     });
-    if changed && let (Ok(path), Ok(bytes)) = (seen_path(), serde_json::to_vec(&*seen)) {
-        let _ = write_private(&path, &bytes);
+    if changed && let Ok(bytes) = serde_json::to_vec(&*seen) {
+        let _ = write_private(&seen_path(dir), &bytes);
     }
 }
 
 /// The devices that have the page of `imkr web` here open now.
 pub fn connected() -> Vec<Seen> {
-    let Some(seen) = seen_path()
+    let Some(seen) = crate::persist::state_dir()
         .ok()
-        .and_then(|path| std::fs::read(path).ok())
+        .and_then(|dir| std::fs::read(seen_path(&dir)).ok())
         .and_then(|bytes| serde_json::from_slice::<Vec<Seen>>(&bytes).ok())
     else {
         return Vec::new();
@@ -535,20 +537,19 @@ pub fn connected() -> Vec<Seen> {
     seen.into_iter().filter(|s| s.at + SEEN_FOR > now).collect()
 }
 
-fn pairing_path() -> Result<PathBuf> {
-    Ok(crate::persist::state_dir()?.join("web-pairing.json"))
+fn pairing_path(dir: &Path) -> PathBuf {
+    dir.join("web-pairing.json")
 }
 
-fn load_devices() -> Vec<Device> {
-    devices_path()
+fn load_devices(dir: &Path) -> Vec<Device> {
+    std::fs::read_to_string(devices_path(dir))
         .ok()
-        .and_then(|p| std::fs::read_to_string(p).ok())
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or_default()
 }
 
-fn save_devices(devices: &[Device]) -> Result<()> {
-    write_private(&devices_path()?, &serde_json::to_vec_pretty(devices)?)
+fn save_devices(dir: &Path, devices: &[Device]) -> Result<()> {
+    write_private(&devices_path(dir), &serde_json::to_vec_pretty(devices)?)
 }
 
 /// Writes a file only this user reads: tokens let anyone type into panes.
@@ -583,14 +584,14 @@ pub(crate) fn random_bytes<const N: usize>() -> Result<[u8; N]> {
 
 /// A new pairing code, replacing any earlier one: `ABCD-EFGH`, without
 /// letters that look alike.
-fn new_code() -> Result<String> {
+fn new_code(dir: &Path) -> Result<String> {
     let code = random_code()?;
     let pairing = Pairing {
         code: code.clone(),
         until: now() + PAIR_FOR,
         tries: 0,
     };
-    write_private(&pairing_path()?, &serde_json::to_vec(&pairing)?)?;
+    write_private(&pairing_path(dir), &serde_json::to_vec(&pairing)?)?;
     Ok(code)
 }
 
@@ -636,10 +637,11 @@ pub(crate) fn same_code(a: &str, b: &str) -> bool {
     clean(a) == clean(b)
 }
 
-/// Pairs a device if `code` is the current pairing code; returns its token.
-/// Pairs a device with `code`: its token and the name it got.
-fn pair(code: &str, name: &str) -> Result<(String, String), &'static str> {
-    let path = pairing_path().map_err(|_| "no pairing code")?;
+/// Pairs a device with `code`, the current pairing code: its token and the
+/// name it got. The page (`POST /pair`) and the apps (`POST /api/pair`) both
+/// come here, so a code is good once and for `PAIR_TRIES` wrong ones either way.
+fn pair(dir: &Path, code: &str, name: &str) -> Result<(String, String), &'static str> {
+    let path = pairing_path(dir);
     let pairing: Option<Pairing> = std::fs::read_to_string(&path)
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok());
@@ -657,7 +659,7 @@ fn pair(code: &str, name: &str) -> Result<(String, String), &'static str> {
     }
     let _ = std::fs::remove_file(&path);
     let token = random_token().map_err(|_| "no randomness")?;
-    let mut devices = load_devices();
+    let mut devices = load_devices(dir);
     let mut name: String = name
         .chars()
         .filter(|c| !c.is_control())
@@ -679,7 +681,7 @@ fn pair(code: &str, name: &str) -> Result<(String, String), &'static str> {
         token: token.clone(),
         paired: now(),
     });
-    save_devices(&devices).map_err(|_| "could not save the device")?;
+    save_devices(dir, &devices).map_err(|_| "could not save the device")?;
     Ok((token, name))
 }
 
@@ -707,10 +709,15 @@ impl HttpRequest {
         })
     }
 
-    /// The device this request comes from, if it is a paired one.
-    fn device(&self) -> Option<Device> {
-        let token = self.cookie(COOKIE)?;
-        load_devices()
+    /// The device this request comes from, if it is a paired one: by its
+    /// cookie (the page), else by `Authorization: Bearer` (the apps).
+    fn device(&self, dir: &Path) -> Option<Device> {
+        let token = self.cookie(COOKIE).or_else(|| {
+            self.header("authorization")?
+                .strip_prefix("Bearer ")
+                .map(str::trim)
+        })?;
+        load_devices(dir)
             .into_iter()
             .find(|d| same_secret(&d.token, token))
     }
@@ -934,6 +941,14 @@ fn stamp() -> String {
     )
 }
 
+/// What a request is answered from: where the devices, the pairing code and
+/// who is connected are kept, and what `/api/state` shows. The real ones in
+/// `handle`; tests give their own, so they never touch the real machine.
+struct Here {
+    dir: PathBuf,
+    state: fn(Option<String>) -> serde_json::Value,
+}
+
 /// Answers one connection; what goes wrong goes into the log.
 fn handle(stream: TcpStream) {
     let peer = stream
@@ -948,14 +963,18 @@ fn handle(stream: TcpStream) {
         };
         request.peer.clone_from(&peer);
         let mut stream = stream;
+        let here = Here {
+            dir: crate::persist::state_dir()?,
+            state,
+        };
         let response = if request.method == "GET" && request.path == "/ws" {
-            match request.device() {
-                Some(_) if request.same_origin() => return Ok(terminal(stream, &request)?),
+            match request.device(&here.dir) {
+                Some(_) if request.same_origin() => return Ok(terminal(stream, &here, &request)?),
                 Some(_) => Response::error("403 Forbidden", "wrong origin"),
                 None => Response::error("403 Forbidden", "not paired"),
             }
         } else {
-            route(&request)
+            route(&here, &request)
         };
         if let Some(note) = &response.note {
             log(
@@ -974,11 +993,11 @@ fn handle(stream: TcpStream) {
     }
 }
 
-fn route(request: &HttpRequest) -> Response {
+fn route(here: &Here, request: &HttpRequest) -> Response {
     let cached = |kind, body: &[u8]| {
         Response::new("200 OK", kind, body).with("Cache-Control", "public, max-age=86400".into())
     };
-    let device = request.device();
+    let device = request.device(&here.dir);
     match (request.method.as_str(), request.path.as_str()) {
         ("GET", "/xterm.js") => cached("text/javascript", XTERM_JS.as_bytes()),
         ("GET", "/xterm.css") => cached("text/css", XTERM_CSS.as_bytes()),
@@ -1018,7 +1037,7 @@ fn route(request: &HttpRequest) -> Response {
             let form = parse_query(&String::from_utf8_lossy(&request.body));
             let code = form.get("code").map_or("", String::as_str);
             let name = form.get("name").map_or("", String::as_str);
-            match pair(code, name) {
+            match pair(&here.dir, code, name) {
                 Ok((token, name)) => Response::new("303 See Other", "text/plain", "paired")
                     .noted(format!("paired device {name}"))
                     .with("Location", "/".into())
@@ -1033,14 +1052,39 @@ fn route(request: &HttpRequest) -> Response {
         }
         ("GET", "/") if device.is_none() => pair_page("", ""),
         ("GET", "/") => Response::new("200 OK", "text/html; charset=utf-8", page()),
+        // `POST /pair` for the apps: the same pairing, answered in JSON.
+        ("POST", "/api/pair") => {
+            if !request.same_origin() {
+                return Response::error("403 Forbidden", "wrong origin");
+            }
+            #[derive(Deserialize)]
+            struct Asked {
+                code: String,
+                #[serde(default)]
+                name: String,
+            }
+            let Ok(asked) = serde_json::from_slice::<Asked>(&request.body) else {
+                return Response::error("400 Bad Request", "expected code and name");
+            };
+            match pair(&here.dir, &asked.code, &asked.name) {
+                Ok((token, name)) => Response::json(&serde_json::json!({
+                    "token": token,
+                    "name": name,
+                    "machine": protocol::machine_name(),
+                    "version": env!("CARGO_PKG_VERSION"),
+                }))
+                .noted(format!("paired device {name}")),
+                Err(message) => Response::error("403 Forbidden", message),
+            }
+        }
         (_, path) if path.starts_with("/api/") && device.is_none() => {
             Response::error("401 Unauthorized", "not paired")
         }
         ("GET", "/api/state") => {
             if let Some(device) = &device {
-                note_seen(&device.name, &request.peer, None);
+                note_seen(&here.dir, &device.name, &request.peer, None);
             }
-            Response::json(&state(device.map(|d| d.name)))
+            Response::json(&(here.state)(device.map(|d| d.name)))
         }
         ("POST", "/api/send") if request.same_origin() => send(&request.body),
         _ => Response::error("404 Not Found", "nothing here"),
@@ -1270,7 +1314,7 @@ fn session_path(name: &str) -> Result<PathBuf> {
 /// `rows` and `cols` while shown; the page connects again for another.
 /// Without, it only watches: the pane keeps its size, and the server cuts
 /// the tap off when the size changes, so the page connects again.
-fn terminal(mut stream: TcpStream, request: &HttpRequest) -> std::io::Result<()> {
+fn terminal(mut stream: TcpStream, here: &Here, request: &HttpRequest) -> std::io::Result<()> {
     use tungstenite::{Message, protocol::Role};
     let Some(key) = request.header("sec-websocket-key") else {
         return Response::error("400 Bad Request", "not a WebSocket").write_to(&mut stream);
@@ -1283,7 +1327,7 @@ fn terminal(mut stream: TcpStream, request: &HttpRequest) -> std::io::Result<()>
     )?;
     let mut ws = tungstenite::WebSocket::from_raw_socket(stream.try_clone()?, Role::Server, None);
     if request.query.get("attach").is_some_and(|a| a == "1") {
-        return attach(ws, stream, request);
+        return attach(ws, stream, here, request);
     }
     let text = |value: serde_json::Value| Message::text(value.to_string());
     let session = request.query.get("session").cloned().unwrap_or_default();
@@ -1340,12 +1384,12 @@ fn terminal(mut stream: TcpStream, request: &HttpRequest) -> std::io::Result<()>
     {
         return Ok(());
     }
-    let device = request.device().map_or_default(|d| d.name);
+    let device = request.device(&here.dir).map_or_default(|d| d.name);
     let shown = match host {
         Some(host) => format!("{host}:{session} #{}", pane.unwrap_or_default()),
         None => format!("{session} #{}", pane.unwrap_or_default()),
     };
-    note_seen(&device, &request.peer, Some(Some(shown)));
+    note_seen(&here.dir, &device, &request.peer, Some(Some(shown)));
     let mut told = std::time::Instant::now();
     // Output comes in on its own thread; this one waits for input, briefly,
     // and passes on what came meanwhile.
@@ -1412,10 +1456,10 @@ fn terminal(mut stream: TcpStream, request: &HttpRequest) -> std::io::Result<()>
         }
         if told.elapsed() >= STILL_THERE {
             told = std::time::Instant::now();
-            note_seen(&device, &request.peer, None);
+            note_seen(&here.dir, &device, &request.peer, None);
         }
     };
-    note_seen(&device, &request.peer, Some(None));
+    note_seen(&here.dir, &device, &request.peer, Some(None));
     if ended {
         let _ = ws.send(text(serde_json::json!({ "exited": true })));
     }
@@ -1436,6 +1480,7 @@ fn terminal(mut stream: TcpStream, request: &HttpRequest) -> std::io::Result<()>
 fn attach(
     mut ws: tungstenite::WebSocket<TcpStream>,
     stream: TcpStream,
+    here: &Here,
     request: &HttpRequest,
 ) -> std::io::Result<()> {
     use portable_pty::{CommandBuilder, PtySize, native_pty_system};
@@ -1506,12 +1551,12 @@ fn attach(
         let _ = child.kill();
         return Ok(());
     }
-    let device = request.device().map_or_default(|d| d.name);
+    let device = request.device(&here.dir).map_or_default(|d| d.name);
     let shown = match host {
         Some(host) => format!("{host}:{session}"),
         None => session.clone(),
     };
-    note_seen(&device, &request.peer, Some(Some(shown)));
+    note_seen(&here.dir, &device, &request.peer, Some(Some(shown)));
     let mut told = std::time::Instant::now();
     let (tx, rx) = mpsc::channel::<Option<Vec<u8>>>();
     std::thread::Builder::new()
@@ -1578,10 +1623,10 @@ fn attach(
         }
         if told.elapsed() >= STILL_THERE {
             told = std::time::Instant::now();
-            note_seen(&device, &request.peer, None);
+            note_seen(&here.dir, &device, &request.peer, None);
         }
     };
-    note_seen(&device, &request.peer, Some(None));
+    note_seen(&here.dir, &device, &request.peer, Some(None));
     // The client goes, the session stays: as when a terminal is closed.
     let _ = child.kill();
     let _ = child.wait();
@@ -1596,6 +1641,175 @@ fn attach(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A world of its own for a test: devices, pairing code and who is
+    /// connected in a fresh directory, and a state that only says who asked.
+    fn here(test: &str) -> Here {
+        let dir = std::env::temp_dir().join(format!("imkr-web-{test}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Here {
+            dir,
+            state: |device| serde_json::json!({ "machine": "test", "device": device }),
+        }
+    }
+
+    fn ask(
+        here: &Here,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: &str,
+    ) -> Response {
+        let request = HttpRequest {
+            peer: "100.64.0.9".into(),
+            method: method.into(),
+            path: path.into(),
+            query: HashMap::new(),
+            headers: headers
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect(),
+            body: body.as_bytes().to_vec(),
+        };
+        route(here, &request)
+    }
+
+    fn body(response: &Response) -> serde_json::Value {
+        serde_json::from_slice(&response.body).unwrap()
+    }
+
+    fn with_device(here: &Here, name: &str, token: &str) {
+        let device = Device {
+            name: name.into(),
+            token: token.into(),
+            paired: now(),
+        };
+        save_devices(&here.dir, &[device]).unwrap();
+    }
+
+    #[test]
+    fn a_bearer_token_logs_in_like_the_cookie() {
+        let here = here("bearer");
+        let token = "ab".repeat(32);
+        with_device(&here, "phone", &token);
+        let bearer = format!("Bearer {token}");
+        let reply = ask(
+            &here,
+            "GET",
+            "/api/state",
+            &[("authorization", &bearer)],
+            "",
+        );
+        assert_eq!(reply.status, "200 OK");
+        assert_eq!(body(&reply)["device"], "phone");
+        // The page's cookie keeps working.
+        let cookie = format!("{COOKIE}={token}");
+        let reply = ask(&here, "GET", "/api/state", &[("cookie", &cookie)], "");
+        assert_eq!(body(&reply)["device"], "phone");
+        let _ = std::fs::remove_dir_all(&here.dir);
+    }
+
+    #[test]
+    fn a_wrong_bearer_token_is_turned_away() {
+        let here = here("wrong-bearer");
+        let token = "ab".repeat(32);
+        with_device(&here, "phone", &token);
+        // Turned away means something only if the right token gets in.
+        let right = format!("Bearer {token}");
+        let reply = ask(&here, "GET", "/api/state", &[("authorization", &right)], "");
+        assert_eq!(reply.status, "200 OK");
+        let mut wrong = token.clone();
+        wrong.replace_range(63.., "c");
+        for header in [
+            format!("Bearer {wrong}"),
+            format!("Bearer {}", &token[..63]),
+            "Bearer ".to_owned(),
+            format!("Basic {token}"),
+        ] {
+            let reply = ask(
+                &here,
+                "GET",
+                "/api/state",
+                &[("authorization", &header)],
+                "",
+            );
+            assert_eq!(reply.status, "401 Unauthorized", "{header}");
+            assert_eq!(body(&reply)["error"], "not paired");
+        }
+        let _ = std::fs::remove_dir_all(&here.dir);
+    }
+
+    #[test]
+    fn an_app_pairs_in_json_and_its_token_works() {
+        let here = here("api-pair");
+        let code = new_code(&here.dir).unwrap();
+        let json = [("content-type", "application/json")];
+        let asked = serde_json::json!({ "code": code.to_lowercase(), "name": "Pixel" }).to_string();
+        let reply = ask(&here, "POST", "/api/pair", &json, &asked);
+        assert_eq!(reply.status, "200 OK");
+        let paired = body(&reply);
+        assert_eq!(paired["name"], "Pixel");
+        assert_eq!(paired["version"], env!("CARGO_PKG_VERSION"));
+        assert!(paired["machine"].is_string());
+        let token = paired["token"].as_str().unwrap();
+        assert_eq!(token.len(), 64);
+        let bearer = format!("Bearer {token}");
+        let reply = ask(
+            &here,
+            "GET",
+            "/api/state",
+            &[("authorization", &bearer)],
+            "",
+        );
+        assert_eq!(reply.status, "200 OK");
+        assert_eq!(body(&reply)["device"], "Pixel");
+        // The code was good once.
+        let reply = ask(&here, "POST", "/api/pair", &json, &asked);
+        assert_eq!(reply.status, "403 Forbidden");
+        assert!(
+            body(&reply)["error"]
+                .as_str()
+                .unwrap()
+                .contains("No pairing code")
+        );
+        // Not from another site's page, and not without a code.
+        let other = [
+            ("origin", "http://evil.example"),
+            ("host", "100.64.0.1:4657"),
+        ];
+        let reply = ask(&here, "POST", "/api/pair", &other, &asked);
+        assert_eq!(body(&reply)["error"], "wrong origin");
+        let reply = ask(&here, "POST", "/api/pair", &json, "{}");
+        assert_eq!(reply.status, "400 Bad Request");
+        let _ = std::fs::remove_dir_all(&here.dir);
+    }
+
+    #[test]
+    fn wrong_codes_from_the_app_count_towards_the_tries() {
+        let here = here("api-tries");
+        let code = new_code(&here.dir).unwrap();
+        let wrong = serde_json::json!({ "code": "ZZZZ-ZZZZ", "name": "x" }).to_string();
+        for _ in 1..PAIR_TRIES {
+            let reply = ask(&here, "POST", "/api/pair", &[], &wrong);
+            assert_eq!(reply.status, "403 Forbidden");
+            assert_eq!(body(&reply)["error"], "Wrong code.");
+        }
+        // The last try on the page: one count for both.
+        let reply = ask(&here, "POST", "/pair", &[], "code=ZZZZ-ZZZZ&name=x");
+        assert_eq!(reply.status, "403 Forbidden");
+        let right = serde_json::json!({ "code": code, "name": "x" }).to_string();
+        let reply = ask(&here, "POST", "/api/pair", &[], &right);
+        assert_eq!(reply.status, "403 Forbidden");
+        assert!(
+            body(&reply)["error"]
+                .as_str()
+                .unwrap()
+                .contains("No pairing code")
+        );
+        assert!(load_devices(&here.dir).is_empty());
+        let _ = std::fs::remove_dir_all(&here.dir);
+    }
 
     #[test]
     fn plain_http_outside_a_vpn_is_warned_about() {
