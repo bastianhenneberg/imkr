@@ -428,6 +428,7 @@ impl App {
             upgrade_to: None,
             old_sockets: Vec::new(),
             git: None,
+            git_job: super::GitJob::default(),
             files: FileTree::default(),
             sidebar_scroll: 0,
             current_focus: None,
@@ -489,6 +490,26 @@ impl App {
             user_at: None,
             pushed: HashMap::new(),
         }
+    }
+
+    /// An app for a test: no pane, no client, nothing watched, nothing
+    /// saved, no notifications.
+    #[cfg(test)]
+    pub(super) fn for_test() -> (App, Receiver<AppEvent>) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let config = Config {
+            notifications: Notifications::Off,
+            ..Config::default()
+        };
+        let mut app = App::new(
+            tx,
+            PathBuf::from("/nonexistent/imkr-test.sock"),
+            -1,
+            config,
+            None,
+        );
+        app.state_path = None;
+        (app, rx)
     }
 
     /// Starts with one pane and runs until the last pane is closed or the
@@ -1127,6 +1148,7 @@ impl App {
             }
             self.track_focus();
             self.sync_graphics();
+            self.receive_git();
             self.scroll_sidebar_to_selection();
             if self.config.renumber_windows {
                 self.renumber_windows();

@@ -712,9 +712,6 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
-    use crate::config::{Config, Notifications};
     use crate::layout::PaneId;
     use crate::locks::Recover;
     use crate::protocol::{AgentInfo, SessionInfo};
@@ -770,19 +767,7 @@ mod tests {
     }
 
     fn app(places: Places) -> (App, std::sync::mpsc::Receiver<super::super::AppEvent>) {
-        let (tx, rx) = std::sync::mpsc::channel();
-        let config = Config {
-            notifications: Notifications::Off,
-            ..Config::default()
-        };
-        let mut app = App::new(
-            tx,
-            PathBuf::from("/nonexistent/imkr-test.sock"),
-            -1,
-            config,
-            None,
-        );
-        app.state_path = None;
+        let (app, rx) = App::for_test();
         *app.places.lock_ok() = places;
         (app, rx)
     }
