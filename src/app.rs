@@ -4,6 +4,7 @@
 
 use crate::locks::Recover;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt::Write as _;
 use std::io::{self, Write};
 use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd, RawFd};
 use std::os::unix::net::UnixStream;
@@ -53,7 +54,7 @@ const TICK: Duration = Duration::from_millis(500);
 /// How long the session's name shows after a switch, see `draw_banner`.
 const BANNER_FOR: Duration = Duration::from_millis(1200);
 /// What `Ctrl+B S` shows for a machine that runs no session yet, in place
-/// of the stand-in's name (#1362).
+/// of the stand-in's name.
 const NEW_SESSION_ENTRY: &str = "+ new session…";
 /// The shortest time between two frames drawn for program output alone.
 const FRAME: Duration = Duration::from_millis(8);
@@ -216,7 +217,7 @@ enum Spot {
 /// A session in the session list before it becomes a line: where it is,
 /// the hint, its agents by state, what it says when it does not run, how
 /// long its agents are quiet (`App::quiet_for`), and who had it started
-/// (`SessionInfo::by`, #9087).
+/// (`SessionInfo::by`).
 type SessionEntry = (
     Place,
     String,
@@ -254,13 +255,23 @@ struct WindowEntry {
     group: Option<String>,
 }
 
+/// `n` as a `u16` cell count or position, `u16::MAX` past it: text
+/// lengths and screen positions, which a terminal never makes that large.
+fn sat_u16(n: usize) -> u16 {
+    u16::try_from(n).unwrap_or(u16::MAX)
+}
+
+/// The digit `n` as a key, a blank for anything that is not one digit.
+fn digit_char(n: usize) -> char {
+    u32::try_from(n)
+        .ok()
+        .and_then(|d| char::from_digit(d, 10))
+        .unwrap_or(' ')
+}
+
 /// The key of entry `i` in a list: 1 to 9, then none.
 fn list_key_char(i: usize) -> char {
-    if i < 9 {
-        char::from_digit(i as u32 + 1, 10).unwrap_or(' ')
-    } else {
-        ' '
-    }
+    if i < 9 { digit_char(i + 1) } else { ' ' }
 }
 
 /// How many agents are in each state, in `protocol::SESSION_ORDER`: "◆1 ●2".
@@ -311,7 +322,7 @@ enum NewStart {
     /// One shell.
     Shell,
     Template(crate::template::Template),
-    /// An agent with the keeper skill, as `imkr keeper` starts it (#9291).
+    /// An agent with the keeper skill, as `imkr keeper` starts it.
     Keeper,
 }
 
@@ -481,12 +492,12 @@ enum Action {
     /// of a machine that does not answer.
     StartArchivedHere,
     /// A new session was asked for under the name of one that does not run
-    /// (stopped, closed or archived), in `App::reuse` (#10630): Enter, `n`
+    /// (stopped, closed or archived), in `App::reuse`: Enter, `n`
     /// or `y` start it anew (here the old one goes into the archive),
     /// `r` brings the old one back, any other key cancels.
     ReuseName,
     /// Let the agent in `App::screen_ask` see or drive this machine's
-    /// screen for half an hour (#9074). Any key but `y` refuses it, which
+    /// screen for half an hour. Any key but `y` refuses it, which
     /// the waiting command is told right away.
     AllowScreen,
 }
@@ -526,14 +537,14 @@ struct Places {
     /// Whether the thread has filled this in once. Before it has, an
     /// empty `local` means "not asked yet" and not "nothing runs" —
     /// which is the difference between a session whose orchestrator is
-    /// gone and one nobody has looked for yet (#9087).
+    /// gone and one nobody has looked for yet.
     polled: bool,
 }
 
 /// Orders sessions so that each one that was started for another follows
-/// it right away, and says how deep each one sits (#9087).
+/// it right away, and says how deep each one sits.
 ///
-/// Across machines as well (#9621): a worker on another machine than its
+/// Across machines as well: a worker on another machine than its
 /// orchestrator moves out of its own machine's group and under it. The
 /// lists group by machine and a group has to stay in one piece
 /// (`MenuItem::group`), so the callers file every session under the
@@ -592,7 +603,7 @@ fn tree_order<T>(
 }
 
 /// The machine of the root each session of a `tree_order` sits under: the
-/// group it is listed in (#9621). A worker from another machine belongs to
+/// group it is listed in. A worker from another machine belongs to
 /// its orchestrator's group, not to its own.
 fn root_hosts<T>(
     ordered: &[(T, usize)],
@@ -610,8 +621,7 @@ fn root_hosts<T>(
         .collect()
 }
 
-/// The session an address names, as a place in the lists here (#9087,
-/// #9621): which machine (`None` for this one) and which session. `host`
+/// The session an address names, as a place in the lists here: which machine (`None` for this one) and which session. `host`
 /// is the machine of whoever wrote the address — a session on another
 /// machine names its own machine, and an address without one means that
 /// machine, not this. `ours` says whether a machine name is this machine.
@@ -634,7 +644,7 @@ fn by_place_from(by: &str, host: Option<&str>, ours: impl Fn(&str) -> bool) -> O
 }
 
 /// What a session's `by` address points at, as far as this machine can
-/// see (#9087). A machine that does not answer says nothing about its
+/// see. A machine that does not answer says nothing about its
 /// sessions, so "gone" is only ever said about one that does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Boss {
@@ -654,7 +664,7 @@ struct Place {
     host: Option<String>,
     name: String,
     /// An entry of this machine's archive, by its id (`Archived::id`):
-    /// there can be several of one name (#10630).
+    /// there can be several of one name.
     archive: Option<String>,
 }
 
@@ -776,18 +786,18 @@ fn restored_history(text: &str) -> Vec<u8> {
 const MAIL_LOG: usize = 400;
 
 /// How long an agent has to stay done, blocked or failed before its keeper
-/// is told (#1538). A `Stop` that hands the agent its mail by hook
+/// is told. A `Stop` that hands the agent its mail by hook
 /// (`decision: block`) reports idle for a moment, and the agent goes on
 /// working in the same turn: that is no stop.
 const STOP_SETTLES: Duration = Duration::from_secs(10);
 
 /// How long an agent has to work on end for a second stop in the same
-/// state to be told, where it does not say which prompts it took (#1538).
+/// state to be told, where it does not say which prompts it took.
 /// A flicker between idle and working is shorter than that.
 const WORK_COUNTS: Duration = Duration::from_secs(30);
 
 /// What the keeper of a session was last told about one of its panes
-/// (`App::tell_keeper`, #1538), and what has happened since.
+/// (`App::tell_keeper`), and what has happened since.
 struct KeeperTold {
     /// The stop it was told of last (`stop_word`), `None` before any.
     word: Option<&'static str>,
@@ -805,7 +815,7 @@ struct KeeperTold {
     seen_prompts: u64,
 }
 
-/// The word a keeper is told for an agent's state (#1538): `done`,
+/// The word a keeper is told for an agent's state: `done`,
 /// `blocked`, `failed`; `None` while it works. `tell_keeper` makes a
 /// `done` with background jobs still running `waiting`.
 fn stop_word(state: AgentState) -> Option<&'static str> {
@@ -817,7 +827,7 @@ fn stop_word(state: AgentState) -> Option<&'static str> {
     }
 }
 
-/// Whether a keeper is told that its bee stopped with `word` (#1538), the
+/// Whether a keeper is told that its bee stopped with `word`, the
 /// stop having lasted `STOP_SETTLES` (`settled`).
 ///
 /// Once per stop, never again for a flicker: the same word again only
@@ -830,7 +840,7 @@ fn tells_keeper(told: &KeeperTold, word: &'static str, settled: bool, prompts: u
     settled && (told.word != Some(word) || new_work)
 }
 
-/// The message a keeper gets when its bee stops (#1538): who (session and
+/// The message a keeper gets when its bee stops: who (session and
 /// address to answer to), which stop, and what it said last or why. A
 /// `done` the bee has already written to its keeper about this turn
 /// (`wrote`) comes as one line without the screen, so as not to say twice
@@ -854,7 +864,7 @@ fn keeper_note(session: &str, from: &str, word: &str, said: Option<&str>, wrote:
 const DIGEST_FROM: &str = "imkr";
 
 /// What a note `keeper_note` wrote says, when it belongs on the keeper's
-/// board and not into its conversation (#10254): the bee's session and
+/// board and not into its conversation: the bee's session and
 /// `done`, `waiting` or `wrote` (done, and it wrote to the keeper this
 /// turn itself). `None` for blocked, failed and every other message: those
 /// the keeper has to act on.
@@ -878,10 +888,10 @@ fn board_ping(text: &str) -> Option<(String, &'static str)> {
 }
 
 /// Up to how many characters a bee's message goes into its keeper's
-/// conversation in full (#658); a longer one is a report and is filed.
+/// conversation in full; a longer one is a report and is filed.
 const REPORT_IN_FULL: usize = 400;
 
-/// How often a keeper's folder is looked at for its mirror (#583).
+/// How often a keeper's folder is looked at for its mirror.
 const MIRROR_LOOK: Duration = Duration::from_secs(60);
 
 /// How often a keeper's folder is mirrored even when nothing changed: AI
@@ -933,7 +943,7 @@ fn file_report(keeper: &str, from: &str, text: &str) -> std::io::Result<std::pat
     Ok(path)
 }
 
-/// What a keeper's conversation gets of a filed report (#658): its
+/// What a keeper's conversation gets of a filed report: its
 /// beginning, how long it is and the file to read the whole of it in.
 fn report_line(text: &str, path: &std::path::Path) -> String {
     let start: String = text.chars().take(160).collect();
@@ -945,7 +955,7 @@ fn report_line(text: &str, path: &std::path::Path) -> String {
     )
 }
 
-/// The one line a keeper gets about the bees on its board (#10254): name
+/// The one line a keeper gets about the bees on its board: name
 /// and state, never what the bee said last — that stands in the message
 /// pane, and it is what flooded the conversation.
 fn digest_line(pings: &[&protocol::Ping]) -> String {
@@ -961,7 +971,7 @@ fn digest_line(pings: &[&protocol::Ping]) -> String {
 
 /// Sends `text` to the keeper at `to` as pane `from`, the way `imkr msg`
 /// does: into its session here, over ssh to another machine, or into the
-/// outbox when that is out of reach (#1538). In the background, by this
+/// outbox when that is out of reach. In the background, by this
 /// very binary, so that every way `msg` knows is this one too.
 fn send_to_keeper(to: &str, from: &str, text: &str) {
     let Ok(exe) = crate::protocol::own_exe() else {
@@ -994,29 +1004,29 @@ fn send_to_keeper(to: &str, from: &str, text: &str) {
     });
 }
 
-/// A pane Enter was typed into, until the program has taken it (#9379).
+/// A pane Enter was typed into, until the program has taken it.
 struct Entered {
     pane: PaneId,
     /// When Enter last went in.
     at: Instant,
     /// When the message was typed in, which the retries do not move: the
-    /// clock for `MAIL_OVERDUE` (#1307).
+    /// clock for `MAIL_OVERDUE`.
     since: Instant,
     /// The message this was, so that proof and overdue can be noted against
     /// it. 0 for what `type_into` typed, which is nobody's message.
     seq: u64,
-    /// Who sent it, so that they are the ones told it did not arrive
-    /// (#1307). Empty for what `type_into` typed.
+    /// Who sent it, so that they are the ones told it did not arrive.
+    /// Empty for what `type_into` typed.
     from: String,
     /// Whether it has already been said that this one is overdue, so it is
-    /// said once (#1307).
+    /// said once.
     told: bool,
     /// What was typed before it, to find again on the screen.
     text: String,
     /// How often Enter went again.
     tries: u8,
     /// The pane's `prompts` when Enter went in: the agent has taken the
-    /// input line once its own count is higher (#9379).
+    /// input line once its own count is higher.
     prompts: u64,
     /// Whether the agent has said since that it began a turn. Only for
     /// agents that do not count prompts (no hooks), see `enter_again`.
@@ -1024,7 +1034,7 @@ struct Entered {
 }
 
 /// Whether Enter has to go into a pane again, `ENTER_AGAIN` after it was
-/// typed there (#9379).
+/// typed there.
 ///
 /// `took`: the agent itself said it took the input line (`took_input`:
 /// its `UserPromptSubmit` count went up, or, without hooks, it reported a
@@ -1039,7 +1049,7 @@ struct Entered {
 ///
 /// `shown`: the end of what was typed is still on the screen at all. Gone
 /// from there, nothing can be stuck in an input line.
-/// What to say about the agents a restart could not pick up again (#1357),
+/// What to say about the agents a restart could not pick up again,
 /// each as "codex in pane 3", or nothing when there were none. Says how to
 /// do it by hand, because the shell they ran in is all that came back.
 fn not_resumed(lost: &[String]) -> Option<String> {
@@ -1057,26 +1067,8 @@ fn enter_again(took: bool, typed_since: bool, shown: bool) -> bool {
     !took && !typed_since && shown
 }
 
-/// Whether one of the prompts an agent took carries what imkr typed, and
-/// so really went off (#1307).
-///
-/// `submitted` are the prompts it said it took with the count it had at the
-/// time (`Pane::submitted`), `since` the count when the message was typed
-/// in: only prompts after it can be about it.
-///
-/// Counting alone was the mistake. On 03.11.2026 a bee lost a decision this
-/// way: imkr typed it in at 12:18:33, and five seconds later its agent was
-/// restarted by an account switch. Claude Code came back with its resume
-/// prompt — `isMeta` "Continue from where you left off." and a synthetic
-/// 0-token answer — which raised the count while carrying none of the
-/// message. The count said "taken", the agent had never seen a word of it,
-/// and nobody was told.
-///
-/// The restart is what lost the text; the count is what hid it. Any prompt
-/// that is not ours does that, whoever wrote it — so the proof cannot be
-/// that a prompt happened.
 /// Whether a state an agent just reported shows that it survived a
-/// hand-over of its mail, so the copy kept for it can go (#1313).
+/// hand-over of its mail, so the copy kept for it can go.
 ///
 /// Any state at all counts. `Pane::handed` only has to answer one
 /// question: is the agent that was given the mail still there and running
@@ -1102,7 +1094,7 @@ fn handed_done(reported: Option<AgentState>) -> bool {
 }
 
 /// Whether a pane that once fetched its mail by hook (`takes_mail`) still
-/// does, with `front` the command line of what runs in front (#1358).
+/// does, with `front` the command line of what runs in front.
 /// Back at the shell, the agent is gone; a Codex that quits sends no
 /// `SessionEnd` that would say so, and its messages would wait for a hook
 /// that never comes.
@@ -1111,7 +1103,7 @@ fn fetches_mail(takes_mail: bool, front: &[String]) -> bool {
 }
 
 /// Whether a message waits for the agent's own hook rather than being
-/// typed into its input line (#9379, #1307).
+/// typed into its input line.
 ///
 /// `fetches`: the agent has fetched its mail through its own hook before,
 /// so that way exists at all. `busy`: it is working, and the `Stop` at the
@@ -1123,21 +1115,20 @@ fn fetches_mail(takes_mail: bool, front: &[String]) -> bool {
 /// nobody would ever reach it. That typing is not taken on trust — it has
 /// to be confirmed by the agent itself, and is said out loud if it is not.
 ///
-/// Until #1538 a parked agent with **more than one** message pending was
-/// not typed to either, so that all of them went the same way (on
-/// 03.11.2026 a bee read three out of order: the later two arrived in its
-/// `Stop` hook while the first still stood unsent in its input line). But
-/// a parked agent fires no hook, so with two messages pending only a
-/// person could ever free them: measured at one keeper, five messages
-/// from its bees waited 31 minutes until the user wrote to it. The order is kept elsewhere now: the oldest is
-/// typed, the next waits for it to be taken (`unsent_typed`, the
+/// A parked agent with **more than one** message pending is typed to as
+/// well. Holding all of them back for the hook would keep their order
+/// (otherwise the later ones can arrive in its `Stop` hook while the first
+/// still stands unsent in its input line), but a parked agent fires no
+/// hook, so only a person could ever free them: measured at one keeper,
+/// five messages from its bees waited 31 minutes until the user wrote to
+/// it. The order is kept elsewhere: the oldest is typed, the next waits for it to be taken (`unsent_typed`, the
 /// `settling` gap), and `take_mail` hands nothing out while a typed one
 /// stands unconfirmed — so the hook can no longer overtake it.
 fn waits_for_hook(fetches: bool, busy: bool, age: u64) -> bool {
     fetches && (busy || age < HOOK_WITHIN)
 }
 
-/// Whether the user's half-written line holds a message back (#1538):
+/// Whether the user's half-written line holds a message back:
 /// `drafting` is what the keys said (`Pane::drafting`), `standing` what
 /// imkr sees in the input line (`None`: it cannot see one), `lately`
 /// whether keys came in so lately that the screen may not show them yet.
@@ -1148,8 +1139,8 @@ fn waits_for_hook(fetches: bool, busy: bool, age: u64) -> bool {
 /// guess is all there is. Where it can see the line, the screen decides,
 /// as it already did for `imkr send` (`send_hold`): an input line seen
 /// empty, with no key in the last moment, holds no draft, whatever key
-/// came before. On 20.11.2026 one keeper was held "you are
-/// typing" from 11:19 for half an hour (`DRAFT_HOLDS`) on such a guess.
+/// came before. Without this, one keeper was held "you are typing" for
+/// half an hour (`DRAFT_HOLDS`) on such a guess.
 ///
 /// Only the guess is overruled, never what stands there: text seen in the
 /// line keeps holding, and so does a line imkr cannot see.
@@ -1158,7 +1149,7 @@ fn drafting_seen(standing: Option<&str>, drafting: bool, lately: bool) -> bool {
 }
 
 /// Why a message must not be typed into a pane whose foreground program
-/// is `argv`: never into a shell (#1717). A message is for an agent; in a
+/// is `argv`: never into a shell. A message is for an agent; in a
 /// shell it is a command line, and the Enter after it runs it. Seen after an
 /// account switch that gave up: `imkr msg` said "delivered" and typed into
 /// zsh, which only refused it because the text began with `[imkr`. It waits
@@ -1168,7 +1159,7 @@ fn shell_hold(argv: &[String]) -> Option<&'static str> {
 }
 
 /// The session and pane to tell that a message has not arrived, from the
-/// `from` a message carries (#1307): the machine (`None`: this one), the
+/// `from` a message carries: the machine (`None`: this one), the
 /// session, and the pane there.
 ///
 /// `None` where there is nobody to tell. Not every sender is a pane: a
@@ -1186,6 +1177,23 @@ fn sender_place(from: &str) -> Option<(Option<String>, String, PaneId)> {
     ))
 }
 
+/// Whether one of the prompts an agent took carries what imkr typed, and
+/// so really went off.
+///
+/// `submitted` are the prompts it said it took with the count it had at the
+/// time (`Pane::submitted`), `since` the count when the message was typed
+/// in: only prompts after it can be about it.
+///
+/// Counting alone is not enough. If imkr types a message in and the agent
+/// is restarted seconds later (an account switch), Claude Code comes back
+/// with its resume prompt — `isMeta` "Continue from where you left off."
+/// and a synthetic 0-token answer — which raises the count while carrying
+/// none of the message. The count would say "taken" while the agent never
+/// saw a word of it, and nobody would be told.
+///
+/// The restart is what loses the text; the count is what would hide it.
+/// Any prompt that is not ours does that, whoever wrote it — so the proof
+/// cannot be that a prompt happened.
 fn prompt_took(submitted: &[(u64, String)], since: u64, typed: &str) -> bool {
     submitted
         .iter()
@@ -1196,8 +1204,8 @@ fn prompt_took(submitted: &[(u64, String)], since: u64, typed: &str) -> bool {
 ///
 /// `restarting`: its agent was ended to start again in another account and
 /// is not back yet — `switching` while it is being ended, `resumed` from
-/// the moment the restart command is typed until the agent answers
-/// (#1314). **Both halves**, because `finish_switches` takes the pane out
+/// the moment the restart command is typed until the agent answers.
+/// **Both halves**, because `finish_switches` takes the pane out
 /// of `switching` and only then types the command: the second half is the
 /// one where the bare shell really is in front, and guarding only the
 /// first leaves it open.
@@ -1211,7 +1219,7 @@ fn prompt_took(submitted: &[(u64, String)], since: u64, typed: &str) -> bool {
 /// agent's hook fetches it; past `MAIL_OVERDUE` it is said out loud, so
 /// the wait is named rather than silent.
 ///
-/// `drafting`: the user began a line there and has not sent it (#9379).
+/// `drafting`: the user began a line there and has not sent it.
 /// Typing a message into it would land in the middle of what they write,
 /// and the Enter after the message would send the lot — the whole reason
 /// this exists. It beats every agent state: an idle agent is exactly the
@@ -1221,12 +1229,11 @@ fn prompt_took(submitted: &[(u64, String)], since: u64, typed: &str) -> bool {
 /// taken it yet (`unsent_typed`). Typing the next one in would append it to
 /// the first, and the Enter would send both as one prompt with the older
 /// message's header in front — the receiving agent then reads the same
-/// message again and the new one is buried (#9379, found by the bee
-/// event-shop). Waiting is always the better half of that trade.
+/// message again and the new one is buried. Waiting is always the better half of that trade.
 ///
 /// Then the agent: never into a question, which is the user's to answer,
 /// and into work only for agents that queue what is typed meanwhile, so a
-/// long task does not hold a message back (#8800).
+/// long task does not hold a message back.
 fn mail_hold(
     restarting: bool,
     drafting: bool,
@@ -1251,8 +1258,8 @@ fn mail_hold(
     }
 }
 
-/// Who typed with `Request::Send` when the request does not say: an imkr
-/// older than idea #641, or a caller that left it out.
+/// Who typed with `Request::Send` when the request does not say: an older
+/// imkr that did not send it, or a caller that left it out.
 const UNKNOWN_SENDER: &str = "an unknown sender";
 
 /// How much of what stands in an input line a refusal quotes: enough to
@@ -1269,7 +1276,7 @@ fn quoted(text: &str) -> String {
     format!("«{shown}»")
 }
 
-/// Why `imkr send` must not type into a pane (idea #641), `None` when it
+/// Why `imkr send` must not type into a pane, `None` when it
 /// may. `standing` is what imkr sees in its input line (`None`: it cannot
 /// see one), `drafting` whether the user began a line there by hand.
 ///
@@ -1293,23 +1300,23 @@ fn send_hold(standing: Option<&str>, drafting: bool, lately: bool) -> Option<Str
         // imkr cannot see this program's input line, so it cannot know
         // what stands there — and an unknown line is a reason NOT to
         // type, not a reason to. Not because this is common: it is not
-        // (measured on 19.11.2026, which programs land here, see
+        // (measured which programs land here, see
         // `Pane::input_line`: everything but Claude Code and Codex — every
         // shell measured, vim, pi not measured). Because in this case the
         // harm has no bound. In an agent a stale line is a prompt; in a
         // shell — a revived session brings back its windows as shells —
         // it is a command line, and the Enter of `send` runs whatever
-        // stands there, which nothing can take back. This arm let `send`
-        // through until v0.21.113 ("refusing would make `send` useless
-        // for programs imkr does not know"): that weighed the convenience
-        // of the common case against harm that was never measured.
+        // stands there, which nothing can take back. Letting `send` through
+        // here, so that it stays useful for programs imkr does not know,
+        // would weigh the convenience of the common case against harm
+        // that was never measured.
         // `--append` is the deliberate way past it, for whoever knows
         // what stands there.
         None => Some("imkr cannot see its input line and cannot tell what stands there".to_owned()),
     }
 }
 
-/// Whether what stands in a pane's input line is imkr's own (idea #641):
+/// Whether what stands in a pane's input line is imkr's own:
 /// imkr filled it while it was its own (`Pane::filled`), and nobody typed
 /// a key into the pane after that (`Pane::last_typed`: every key from a
 /// client, a paste, a tap's input — Enter included).
@@ -1321,8 +1328,8 @@ fn imkrs_line(filled: Option<Instant>, typed: Option<Instant>) -> bool {
     filled.is_some_and(|filled| typed.is_none_or(|typed| typed < filled))
 }
 
-/// Why `imkr send --clear` must not empty an input line holding `standing`
-/// (idea #641), `None` when it may: only a line imkr filled itself
+/// Why `imkr send --clear` must not empty an input line holding `standing`,
+/// `None` when it may: only a line imkr filled itself
 /// (`imkrs_line`) is cleared.
 ///
 /// What `--clear` throws away may be the half-written line of a person,
@@ -1368,7 +1375,7 @@ fn clear_hold(
 }
 
 /// The keys that empty an input line holding `standing` without sending
-/// anything (idea #641): per row Ctrl+K (to its end), Ctrl+U (to its
+/// anything: per row Ctrl+K (to its end), Ctrl+U (to its
 /// start) and Backspace (into the row above), plus one round more.
 ///
 /// Measured on Claude Code: Ctrl+U alone only deletes back to the start of
@@ -1384,7 +1391,7 @@ fn clearing_keys(standing: &str) -> String {
 /// Types `text` into `p`, then Enter if `enter`: what `type_into` does to
 /// the pane itself.
 fn type_keys(p: &mut Pane, text: &str, enter: bool) -> Result<(), String> {
-    // Whose the line is once this is in (idea #641): still imkr's when it
+    // Whose the line is once this is in: still imkr's when it
     // was seen empty — and nobody began a line by hand that the screen may
     // not show yet — or was imkr's already.
     let program = p.program();
@@ -1399,7 +1406,7 @@ fn type_keys(p: &mut Pane, text: &str, enter: bool) -> Result<(), String> {
     let bracketed = p.screen().screen().bracketed_paste();
     let mut bytes = Vec::new();
     // A single-line burst can leave Codex's [Pasted Content ...] unsent
-    // despite our Enter 20 ms later (#1339, duplicate #1343; real TUI test).
+    // despite our Enter 20 ms later (seen in a real TUI test).
     // Give it an explicit paste boundary before our one Enter instead
     // of relying on a timing gap. Keep shell single-line input as keys.
     if bracketed && (text.contains('\n') || p.program().as_deref() == Some("codex")) {
@@ -1435,15 +1442,14 @@ enum SendDone {
     Cleared(Option<String>),
 }
 
-/// The note `imkr mail` shows for what `send_into` did (idea #641): who
+/// The note `imkr mail` shows for what `send_into` did: who
 /// typed what into the pane, who was refused, who cleared it. `None` for
 /// clearing a line that was empty already — nothing happened to it.
 ///
 /// `from` is what the caller said about itself (`Request::Send::from`):
-/// "from kommt vom Aufrufer selbst, ist also Zuschreibung und kein
-/// Nachweis - wer luegen will, kann luegen. Fuer Verwechslungen taugt es
-/// vollstaendig, und die sind der wahrscheinliche Fall." A note a log
-/// shows looks more certain than it is; this one is attribution only.
+/// attribution, not proof — whoever wants to lie can. It fully serves to
+/// tell mix-ups apart, and those are the likely case. A note a log shows
+/// looks more certain than it is; this one is attribution only.
 fn send_note(done: &SendDone, from: &str, text: &str, enter: bool) -> Option<protocol::MailNote> {
     let (what, text, why) = match done {
         SendDone::Typed => (
@@ -1485,10 +1491,10 @@ fn send_note(done: &SendDone, from: &str, text: &str, enter: bool) -> Option<pro
     })
 }
 
-/// What stands unsent in a pane's input line, for `send_into` (idea #641):
+/// What stands unsent in a pane's input line, for `send_into`:
 /// what the pane reads off itself (`own`, Claude Code and shells with
 /// OSC 133 `B`), else for Codex what `codex_composer` finds — the reader
-/// `deliver_mail` already uses (#1339), not a second one. Its `None` (an
+/// `deliver_mail` already uses, not a second one. Its `None` (an
 /// unfamiliar layout, a dialog) stays `None`: imkr cannot see the line.
 fn input_standing(
     own: Option<String>,
@@ -1507,7 +1513,7 @@ fn input_standing(
     })
 }
 
-/// What `Request::Send` does to the pane itself (idea #641): refuse,
+/// What `Request::Send` does to the pane itself: refuse,
 /// empty its input line, or type. Apart from `App` so that a test can
 /// hand it a real pane and look at what the program in it got.
 fn send_into(
@@ -1537,7 +1543,7 @@ fn send_into(
 }
 
 /// Whether a note is a message between two addresses, which is what the
-/// orchestration view is about: not what became of one (#9379), and not one
+/// orchestration view is about: not what became of one, and not one
 /// a person sent from a plain terminal, which cannot be answered.
 fn exchanged(note: &protocol::MailNote) -> bool {
     matches!(
@@ -1547,7 +1553,7 @@ fn exchanged(note: &protocol::MailNote) -> bool {
 }
 
 /// How long a message for an agent that fetches its own mail waits before
-/// it is typed in after all, in seconds (#9379).
+/// it is typed in after all, in seconds.
 ///
 /// The hooks come at the end of every turn (`Stop`) and with every prompt
 /// the user sends (`UserPromptSubmit`). While the agent works, the end of
@@ -1559,7 +1565,7 @@ fn exchanged(note: &protocol::MailNote) -> bool {
 const HOOK_WITHIN: u64 = 10;
 
 /// How long after Enter was typed into an agent it has to have started
-/// working, before Enter goes again (#9379): a program that was still
+/// working, before Enter goes again: a program that was still
 /// starting swallows it after a paste, and then the text stands in its
 /// input line while the agent sits idle with work it never began.
 const ENTER_AGAIN: Duration = Duration::from_secs(2);
@@ -1587,8 +1593,8 @@ fn codex_composer(screen: &crate::term::Parser) -> Option<String> {
     let cursor = usize::from(cursor);
     let start = rows.iter().rposition(|r| r == "›" || r.starts_with("› "))?;
     // Tooltips are optional. Real Codex 0.166 screens at both 21x48 and
-    // 85x230 have only a blank row and the model status below the composer
-    // (#1339). Keep recognizing the hint layout, but do not require it.
+    // 85x230 have only a blank row and the model status below the composer.
+    // Keep recognizing the hint layout, but do not require it.
     let footer = rows[start + 1..]
         .iter()
         .rposition(|r| r.contains("? for shortcuts"))
@@ -1597,7 +1603,7 @@ fn codex_composer(screen: &crate::term::Parser) -> Option<String> {
     // written, a blank row above it. One row in Codex 0.166; in 0.170 a
     // narrow pane wraps model, folder and session title over several
     // rows and adds "← for agents · ⚠ 1 warning" (measured at 21x48 after
-    // the first turn, idea #641) — with one row only, imkr saw no
+    // the first turn) — with one row only, imkr saw no
     // composer there, held every message and refused every `send`.
     let status_rows = rows
         .iter()
@@ -1628,7 +1634,7 @@ fn codex_composer(screen: &crate::term::Parser) -> Option<String> {
         && (start..end).all(|row| {
             (if row == start { 2 } else { 0 }..cols).all(|col| {
                 screen
-                    .cell(row as u16, col)
+                    .cell(sat_u16(row), col)
                     .is_none_or(|cell| cell.contents().trim().is_empty() || cell.dim())
             })
         });
@@ -1652,18 +1658,18 @@ fn typed_still_shown(pane: &Pane, text: &str) -> bool {
 const ENTER_LINES: usize = 8;
 
 /// The hook event with which an agent says it took an input line, and so
-/// that what was typed there went off (`Pane::prompts`, #9379).
+/// that what was typed there went off (`Pane::prompts`).
 const PROMPT_EVENT: &str = "UserPromptSubmit";
 
 /// How long a pane has to have been quiet before a message is typed into an
-/// agent that fetches its own mail (#9379). Reported idle is not enough: an
+/// agent that fetches its own mail. Reported idle is not enough: an
 /// agent between two turns reports idle for a moment while it is in the
 /// middle of its work, and typing into it then lands in an input line it
 /// has not emptied yet. A parked agent is quiet, a working one never is.
 const QUIET_BEFORE_TYPING: Duration = Duration::from_secs(5);
 
 /// How long a message may wait for its agent before imkr says so, in
-/// seconds (#1307).
+/// seconds.
 ///
 /// Not a new deadline for typing it in after all — typing is what lost a
 /// message in the first place — but the point at which the sender is told
@@ -1672,14 +1678,14 @@ const QUIET_BEFORE_TYPING: Duration = Duration::from_secs(5);
 /// Ten minutes, and the number is the whole point, so here is the
 /// arithmetic. A notice that fires while a message is still on its way
 /// teaches whoever reads it to ignore the next one, and then it is worth
-/// nothing. So it has to sit above a *healthy* wait. Measured on
-/// 03.11.2026 on messages that arrived perfectly well, fetched by the
+/// nothing. So it has to sit above a *healthy* wait. Measured on messages
+/// that arrived perfectly well, fetched by the
 /// agent's own `Stop` hook at the end of a long turn: 6m33s (393s) and
 /// 6m05s (365s). Both are above five minutes — the figure first proposed,
 /// from reading "6m33s" as if it were under 300s — so five minutes would
 /// have cried wolf over the normal case. Ten minutes clears both measured
 /// waits with room for a longer turn, and is still far short of the half
-/// hour a bee sat idle that day on a decision that had been given.
+/// hour a bee once sat idle on a decision that had been given.
 ///
 /// Whoever lowers this: find a healthy turn longer than the number you
 /// pick, or the notice stops meaning anything.
@@ -1701,7 +1707,7 @@ const HIVES_EVERY: Duration = Duration::from_secs(60);
 /// How often messages from contacts through AI Brain are fetched.
 const BRAIN_EVERY: Duration = Duration::from_secs(30);
 /// How often the server asks AI Brain which of its events were ticked off
-/// in the shared inbox (#536). Its own interval and its own lock, next to
+/// in the shared inbox. Its own interval and its own lock, next to
 /// the contacts' fetch: the two ask different things and one may be off
 /// while the other runs.
 const BRAIN_READ_EVERY: Duration = Duration::from_secs(30);
@@ -1734,8 +1740,7 @@ struct Client {
     workspace: u8,
     /// When the user last typed, clicked or pasted here. A resize or focus
     /// change says nothing: every client sends a resize when it attaches,
-    /// so a terminal reconnecting on an idle machine looked like the user
-    /// (#9900).
+    /// so a terminal reconnecting on an idle machine looked like the user.
     typed_at: Option<Instant>,
 }
 
@@ -1846,7 +1851,7 @@ pub struct App {
     told: HashMap<PaneId, Option<(String, AgentState)>>,
     /// `Ctrl+B S` leaves out old sessions, see `is_old_session`; `o` shows them.
     hide_old: bool,
-    /// `Ctrl+B S` also lists the archive, `a` toggles it (#506).
+    /// `Ctrl+B S` also lists the archive, `a` toggles it.
     show_archive: bool,
     next_client_id: ClientId,
     /// The server socket, handed to every pane as `IMKR_SOCKET`.
@@ -1892,18 +1897,18 @@ pub struct App {
     /// say that an agent may use this screen and when one just did.
     screen_use: crate::screen::Grant,
     /// Who had this session started, as an address (`laptop:imker/0`),
-    /// from `imkr new --by` (#9087). An agent that orchestrates others
+    /// from `imkr new --by`. An agent that orchestrates others
     /// opens a session per worker; the mark puts them under it in every
     /// list and survives a restart through `Saved::by`.
     by: Option<String>,
-    /// A keeper's session (`imkr keeper`, #9133): marked ⚑ in every list
+    /// A keeper's session (`imkr keeper`): marked ⚑ in every list
     /// and first among its machine's sessions; kept through `Saved::keeper`.
     keeper: bool,
-    /// This session's id (#10630), kept in its layout: from the layout it
+    /// This session's id, kept in its layout: from the layout it
     /// came back from, else new.
     session_id: String,
     /// The agent session and account last written to `sittings` per pane,
-    /// so a hook's report writes only when one of them changed (#9352).
+    /// so a hook's report writes only when one of them changed.
     noted: HashMap<PaneId, (String, String)>,
     /// The archive entry `Action::ForgetSession` forgets, by id, when it was
     /// picked in the archive: another of the same name stays.
@@ -1930,7 +1935,7 @@ pub struct App {
     /// until their pane is focused.
     unseen: HashSet<PaneId>,
     /// Agents brought back at boot as their shell only, with the line that
-    /// picks each up again: typed when the first client comes (#1357).
+    /// picks each up again: typed when the first client comes.
     resume_later: BTreeMap<PaneId, (String, String)>,
     /// Which agents a restart at boot could not pick up again, said when
     /// the first client comes.
@@ -2003,30 +2008,30 @@ pub struct App {
     mail_sent: HashMap<PaneId, Instant>,
     /// Panes Enter was typed into and the program has yet to take it:
     /// pane, when, the text that went in and how often Enter went again
-    /// (`check_entered`, #9379).
+    /// (`check_entered`).
     entered: Vec<Entered>,
     /// What the session's keeper (`by`) was told about each agent pane
-    /// stopping (`tell_keeper`, #1538).
+    /// stopping (`tell_keeper`).
     keeper_told: HashMap<PaneId, KeeperTold>,
     /// Who messaged whom, newest last, for the orchestration view.
     mail_log: Vec<protocol::MailNote>,
     /// Bees' stops that went to the board instead of into their keeper's
-    /// conversation and that it has not been told of yet (#10254).
+    /// conversation and that it has not been told of yet.
     pings: Vec<protocol::Ping>,
-    /// The keeper folder's mirror in AI Brain (#583): running now, when the
+    /// The keeper folder's mirror in AI Brain: running now, when the
     /// folder was last looked at and last sent, and what it looked like.
     mirror_running: std::sync::Arc<std::sync::atomic::AtomicBool>,
     mirror_checked: Option<Instant>,
     mirror_sent: Option<Instant>,
     mirror_print: u64,
     /// Counts the notes in `mail_log` up, so that `imkr mail --follow`
-    /// knows what it has shown (#9379).
+    /// knows what it has shown.
     mail_seq: u64,
     /// Which messages the log already says wait, by their note, so that
     /// each one is said once and not with every tick.
     mail_held: HashSet<u64>,
     /// Messages it has already been said are overdue, so it is said once
-    /// per message (#1307).
+    /// per message.
     mail_told: HashSet<u64>,
     prompt: Option<Prompt>,
     /// The accounts new shells start with, by agent, see `account`.
@@ -2036,7 +2041,7 @@ pub struct App {
     switching: HashMap<PaneId, Switch>,
     /// Panes whose agent was just restarted in another account, with that
     /// account and when the command was typed: `check_resumed` watches
-    /// them so a failed resume is never silent (#1305).
+    /// them so a failed resume is never silent.
     resumed: HashMap<PaneId, (String, String, Instant)>,
     /// Agents waiting for the account they start in (`Mode::AgentAccount`).
     agent_start: Option<AgentStart>,
@@ -2052,7 +2057,7 @@ pub struct App {
     /// writes `usage::cached`, it does not answer here.
     measuring_usage: Option<Instant>,
     /// When `check_near_limit` last looked, and what it last said per pane
-    /// (account, outcome), so that it says each thing once (#9899).
+    /// (account, outcome), so that it says each thing once.
     near_limit_at: Option<Instant>,
     near_limit_said: HashMap<PaneId, String>,
     /// The directories listed on other machines for the directory prompt,
@@ -2098,7 +2103,7 @@ impl App {
         let body = screen_layout(DEFAULT_SCREEN, &config.bars, &config.spacing).body;
 
         let mut app = App {
-            desktop: Default::default(),
+            desktop: crate::desktop::Queue::default(),
             panes: HashMap::new(),
             ws: Workspace::empty(),
             workspace: 1,
@@ -2136,7 +2141,7 @@ impl App {
             review: None,
             notepad: None,
             context: None,
-            activity: Default::default(),
+            activity: std::collections::VecDeque::default(),
             away_since: None,
             recap_since: None,
             inbox_on: None,
@@ -2204,7 +2209,7 @@ impl App {
             mail_told: HashSet::new(),
             mail_log: Vec::new(),
             pings: Vec::new(),
-            mirror_running: Default::default(),
+            mirror_running: std::sync::Arc::default(),
             mirror_checked: None,
             mirror_sent: None,
             mirror_print: 0,
@@ -2233,7 +2238,7 @@ impl App {
         app.sync_boot();
         app.load_plugins();
         crate::plugin::watch_statuses(Arc::clone(&app.plugins), Arc::clone(&app.plugin_status));
-        *app.watched_hosts.lock_ok() = app.config.hosts.clone();
+        app.watched_hosts.lock_ok().clone_from(&app.config.hosts);
         watch_places(Arc::clone(&app.places), Arc::clone(&app.watched_hosts));
         match handover {
             Some(handover) => app.adopt(handover),
@@ -2323,10 +2328,10 @@ impl App {
         };
         self.carry_idle(&saved);
         self.accounts = saved.accounts.clone();
-        self.by = saved.by.clone();
+        self.by.clone_from(&saved.by);
         self.keeper = saved.keeper;
         if let Some(id) = &saved.id {
-            self.session_id = id.clone();
+            self.session_id.clone_from(id);
         }
 
         let template = saved.template.clone();
@@ -2377,13 +2382,13 @@ impl App {
                 );
                 match spawned {
                     Ok(mut pane) => {
-                        pane.notes = spec.notes.clone();
+                        pane.notes.clone_from(&spec.notes);
                         let resume = match self.config.resume {
                             config::Resume::Off => None,
                             _ => spec.resume_command(&resume_commands),
                         };
                         // An agent that cannot be picked up again is said,
-                        // not dropped without a word (#1357): Codex had no
+                        // not dropped without a word: Codex had no
                         // session id before its hooks, and came back as a
                         // bare shell every time.
                         if resume.is_none()
@@ -2393,8 +2398,8 @@ impl App {
                             lost.push(format!("{agent} in pane {id}"));
                         }
                         // Brought back at boot, nobody is there to watch an
-                        // agent start: shells only (#9619), and the agents
-                        // when the first client comes (#1357). Dropped here,
+                        // agent start: shells only, and the agents
+                        // when the first client comes. Dropped here,
                         // the next save knew only the shell and they were
                         // gone for good.
                         let resume = match (resume, &spec.agent) {
@@ -2421,8 +2426,8 @@ impl App {
                             };
                             let _ = pane.write(line.as_bytes());
                         }
-                        pane.session = spec.session.clone();
-                        pane.name = spec.name.clone();
+                        pane.session.clone_from(&spec.session);
+                        pane.name.clone_from(&spec.name);
                         self.panes.insert(id, pane);
                     }
                     Err(e) => {
@@ -2470,7 +2475,7 @@ impl App {
         self.flash = Some(flash);
     }
 
-    /// Starts the agents that came back at boot without them (#1357), now
+    /// Starts the agents that came back at boot without them, now
     /// that someone is there to see them: only into panes whose shell
     /// still stands in front, and with the user's Enter where `resume` is
     /// `ask`.
@@ -2554,7 +2559,7 @@ impl App {
         self.focus_mode = handover.focus_mode;
         self.unseen.extend(handover.unseen.iter().copied());
         self.resume_later.extend(handover.resume_later.clone());
-        self.resume_note = handover.resume_note.clone();
+        self.resume_note.clone_from(&handover.resume_note);
         self.mail_log.extend(handover.mail_log.iter().cloned());
         self.pings.extend(handover.pings.iter().cloned());
         self.mailbox.extend(handover.mail.iter().cloned());
@@ -2567,7 +2572,7 @@ impl App {
             .unwrap_or(0)
             .max(self.mail_seq);
         // A server from before knew only pane and text; those get a note
-        // and a number here, so the message pane can follow them (#9379).
+        // and a number here, so the message pane can follow them.
         if handover.mail.is_empty() {
             for (pane, text) in &handover.mailbox {
                 self.post_mail(*pane, "", text, text.clone());
@@ -2576,10 +2581,10 @@ impl App {
         let saved = handover.saved;
         self.carry_idle(&saved);
         self.accounts = saved.accounts.clone();
-        self.by = saved.by.clone();
+        self.by.clone_from(&saved.by);
         self.keeper = saved.keeper;
         if let Some(id) = &saved.id {
-            self.session_id = id.clone();
+            self.session_id.clone_from(id);
         }
         let mut handed = handover.panes;
         let mut workspaces = saved.workspaces;
@@ -2759,7 +2764,7 @@ impl App {
             .collect();
         let mut saved = Saved::new(self.workspace, workspaces, panes);
         saved.accounts = self.accounts.clone();
-        saved.by = self.by.clone();
+        saved.by.clone_from(&self.by);
         saved.keeper = self.keeper;
         saved.id = Some(self.session_id.clone());
         saved
@@ -2840,7 +2845,7 @@ impl App {
                 }
                 self.screen_use = crate::screen::grant();
                 if *self.watched_hosts.lock_ok() != self.config.hosts {
-                    *self.watched_hosts.lock_ok() = self.config.hosts.clone();
+                    self.watched_hosts.lock_ok().clone_from(&self.config.hosts);
                 }
                 self.save_state();
                 self.save_scrollback(false);
@@ -2999,6 +3004,10 @@ impl App {
 
     fn handle(&mut self, event: AppEvent) {
         let result = match event {
+            #[expect(
+                clippy::match_same_arms,
+                reason = "the last ClientMsg arm is a catch-all and must stay last"
+            )]
             AppEvent::PtyOutput => Ok(()),
             AppEvent::PtyExited(id) => {
                 self.close(id);
@@ -3605,9 +3614,9 @@ impl App {
                 p.reported = state;
                 p.failure = reason;
                 // The agent took an input line: the only proof that what
-                // was typed there really went off (#9379). What it took is
+                // was typed there really went off. What it took is
                 // kept with it, because the count alone proved to be
-                // forgeable (#1307).
+                // forgeable.
                 if event.as_deref() == Some(PROMPT_EVENT) {
                     p.note_prompt(prompt);
                 }
@@ -3618,8 +3627,8 @@ impl App {
                     p.transcript = transcript;
                 }
                 // It reported after a hand-over: the agent is there and
-                // running its hooks, so the copy kept for it can go
-                // (#1313). The hand-over's own report came before its
+                // running its hooks, so the copy kept for it can go.
+                // The hand-over's own report came before its
                 // `TakeMail`, so this one is a later one.
                 if handed_done(state) {
                     p.handed.clear();
@@ -3629,16 +3638,15 @@ impl App {
                     p.meta = None;
                     // Its session ended (`SessionEnd`): whatever starts here
                     // next has to prove its own hook again, else messages
-                    // would wait for a hook that never comes (#9379).
+                    // would wait for a hook that never comes.
                     p.takes_mail = false;
                     // What the old session took proves nothing about what
-                    // is typed to the new one (#1307).
+                    // is typed to the new one.
                     p.submitted.clear();
                 }
                 if state.is_none() {
                     // Its session ended before it acted on what its hook
-                    // fetched: that mail goes back and is said out loud
-                    // (#1313).
+                    // fetched: that mail goes back and is said out loud.
                     self.give_back_mail(pane, "its agent's session ended first");
                 }
                 self.note_sitting(pane);
@@ -3695,7 +3703,7 @@ impl App {
                     return Err("nobody is attached to this session".into());
                 }
                 // The client the user last typed into, not the active one:
-                // that is also whichever attached or resized last (#9900).
+                // that is also whichever attached or resized last.
                 let typed = self
                     .clients
                     .iter()
@@ -3729,7 +3737,7 @@ impl App {
                 Ok(serde_json::json!({ "pane": pane }))
             }
             Request::Seen { pane } => {
-                // Somebody ticked the line off in AI Brain's inbox (#536).
+                // Somebody ticked the line off in AI Brain's inbox.
                 // `was` so the caller can tell "cleared" from "there was
                 // nothing": only the first says the ✦ really went.
                 let was = self.unseen.remove(&pane);
@@ -3839,7 +3847,7 @@ impl App {
                     format!("[imkr message from {from}]")
                 };
                 // A bee's long report to its keeper: the conversation gets its
-                // beginning and where the rest lies (#658). The user writing
+                // beginning and where the rest lies. The user writing
                 // from a terminal has no address and always goes in full.
                 let body = if self.keeper
                     && from.contains(':')
@@ -3859,8 +3867,8 @@ impl App {
                 let queued = self.mailbox.iter().any(|m| m.pane == pane);
                 let why = queued.then(|| self.mail_why(pane)).flatten();
                 // Typed into an agent is not arrived: only the agent's own
-                // word proves that, and `imkr msg --confirm` waits for it
-                // (#1307). A pane without an agent — a shell — takes its
+                // word proves that, and `imkr msg --confirm` waits for it.
+                // A pane without an agent — a shell — takes its
                 // Enter and needs no proof.
                 let agent = self.agent_now(pane).is_some();
                 Ok(serde_json::json!({
@@ -3908,7 +3916,7 @@ impl App {
             Request::Read { pane, lines } => {
                 let p = self.panes.get(&pane).ok_or(format!("no pane {pane}"))?;
                 // `input`: what stands unsent in its input line, `null`
-                // where imkr cannot see one (idea #641). `imkr send --clear`
+                // where imkr cannot see one. `imkr send --clear`
                 // reads it back to know the line is empty.
                 Ok(serde_json::json!({
                     "pane": pane,
@@ -3938,7 +3946,7 @@ impl App {
                 below,
             } => {
                 // Who asked for the session, not for the pane: given, it
-                // marks this session from now on (#9087).
+                // marks this session from now on.
                 self.take_by(by);
                 let axis = if above || below {
                     Axis::Column
@@ -4039,16 +4047,15 @@ impl App {
     }
 
     /// `Request::Send`: types into pane `pane`, refuses to, or empties its
-    /// input line, and notes which for `imkr mail` (idea #641).
+    /// input line, and notes which for `imkr mail`.
     ///
     /// The refusal is the default of `imkr send` (`guard`), not something
     /// to remember: "look into the pane before you send" is a procedure,
-    /// and a procedure that needs discipline is no lock. On 19.11.2026 a
-    /// sentence nobody owned up to stood unsent in a bee's input line, the
-    /// opposite of what its keeper had decided; the keeper's next `send`
-    /// would have sent it along. It was harmless by luck — had it been
-    /// `/exit` or `git push --force`, the keeper's own message would have
-    /// set it off.
+    /// and a procedure that needs discipline is no lock. A sentence nobody
+    /// owned up to once stood unsent in a bee's input line, the opposite of
+    /// what its keeper had decided; the keeper's next `send` would have sent
+    /// it along. Had it been `/exit` or `git push --force`, the keeper's own
+    /// message would have set it off.
     #[allow(clippy::too_many_arguments)]
     fn send_keys(
         &mut self,
@@ -4118,7 +4125,7 @@ impl App {
         }
     }
 
-    /// Types the named `keys` into `pane` (`imkr send --key`, #648), or
+    /// Types the named `keys` into `pane` (`imkr send --key`), or
     /// none of them: an unknown name, or a pane that asks for rights,
     /// refuses the lot. Logged like `send`, refusals too.
     fn send_named_keys(&mut self, pane: PaneId, keys: &[String], from: Option<String>) -> Reply {
@@ -4184,7 +4191,7 @@ impl App {
     /// Watches whether the Enter just typed into `pane` was taken: a
     /// program that is still starting swallows the Enter after a paste, and
     /// then the text stands in its input line while the agent sits idle
-    /// with work it never began (seen with `imkr spawn`, #9379).
+    /// with work it never began (seen with `imkr spawn`).
     fn watch_enter(&mut self, pane: PaneId, text: &str, seq: u64, from: &str) {
         // Only agents: a shell always takes its Enter, and for it an
         // "it is not working" would mean nothing.
@@ -4264,7 +4271,7 @@ impl App {
             // against 2.1.238: a 4094-character prompt, placeholder
             // nowhere in it). The screen cannot settle this; the agent
             // can. Keep watching those until it says it took it, or until
-            // it is overdue (#1307).
+            // it is overdue.
             if !shown && !proves {
                 return false;
             }
@@ -4323,10 +4330,9 @@ impl App {
     /// Says that a message for pane `pane` has not arrived: a note against
     /// it in the log (so `imkr mail` and `Ctrl+B O` show it), a flash, and
     /// the same notification blocked and done already use — never a message
-    /// of its own, which would queue behind the very message it is about
-    /// (#1307).
+    /// of its own, which would queue behind the very message it is about.
     fn say_overdue(&mut self, pane: PaneId, seq: u64, why: &str, from: &str, text: &str) {
-        // The mail log survives an update; mail_told does not (#1408). A
+        // The mail log survives an update; mail_told does not. A
         // message the log already calls overdue was told about before the
         // update: the note, the flash, the push and the sender's notice
         // would all go out a second time after every `imkr update`.
@@ -4354,11 +4360,11 @@ impl App {
         self.tell_sender(pane, from, text, why);
     }
 
-    /// Tells the session a message came from that it has not arrived
-    /// (#1307), and tells the sender too, and
-    /// over machines is the normal case here, not the exception: three
-    /// keepers on three machines may talk to each other all day, and a notice that only lands locally reaches nobody in
-    /// exactly the situation it is for.
+    /// Tells the session a message came from that it has not arrived, and
+    /// tells the sender too, on whatever machine it is: talking over
+    /// machines is the normal case here, not the exception. Three keepers on
+    /// three machines may talk to each other all day, and a notice that only
+    /// lands locally reaches nobody in exactly the situation it is for.
     ///
     /// It is a `Request`, never a message: a message would queue behind the
     /// one it is about. In a thread, because the far end is ssh — and
@@ -4464,7 +4470,7 @@ impl App {
     }
 
     /// Notes what became of a message for pane `pane` (held, typed in,
-    /// fetched by its hook), for the message pane (`imkr mail`, #9379).
+    /// fetched by its hook), for the message pane (`imkr mail`).
     fn note_became(&mut self, pane: PaneId, what: protocol::MailWhat, why: Option<&str>, seq: u64) {
         self.note_what(pane, "", false, "", what, why);
         // Its own number counts on, so `imkr mail --follow` shows it; the
@@ -4508,7 +4514,7 @@ impl App {
     }
 
     /// Why a message for pane `id` waits: it cannot be typed in
-    /// (`mail_hold`), or its agent's own hook comes for it (#9379).
+    /// (`mail_hold`), or its agent's own hook comes for it.
     fn mail_why(&self, id: PaneId) -> Option<&'static str> {
         self.mail_waits_for(id)
             .or_else(|| self.fetches_mail(id).then_some("its own hook fetches it"))
@@ -4516,7 +4522,7 @@ impl App {
 
     /// Whether pane `id` holds its messages for its own hook (`take_mail`).
     /// Not with the shell back in front: the agent that fetched them is
-    /// gone, and Codex sends no `SessionEnd` to say so (#1358).
+    /// gone, and Codex sends no `SessionEnd` to say so.
     fn fetches_mail(&self, id: PaneId) -> bool {
         self.panes
             .get(&id)
@@ -4524,7 +4530,7 @@ impl App {
     }
 
     /// Whether something imkr typed into pane `id` is still standing in its
-    /// input line, unsent (#9379). Until it is gone, nothing else goes in.
+    /// input line, unsent. Until it is gone, nothing else goes in.
     fn unsent_typed(&self, id: PaneId) -> bool {
         let Some(pane) = self.panes.get(&id) else {
             return false;
@@ -4557,8 +4563,8 @@ impl App {
     /// started working.
     fn took_input(&self, pane: &Pane, entered: &Entered) -> bool {
         // Where the agent hands over what it took, that decides: the count
-        // alone said "taken" for a continuation the agent wrote itself
-        // (#1307). Codex does that through its hooks too (#9532).
+        // alone said "taken" for a continuation the agent wrote itself.
+        // Codex does that through its hooks too.
         if pane.says_prompts() {
             return prompt_took(&pane.submitted, entered.prompts, &entered.text);
         }
@@ -4574,7 +4580,7 @@ impl App {
         let pane = self.panes.get(&id)?;
         let program = pane.program();
         // An agent whose hook fetches its mail gets it at the end of its
-        // turn: working is no reason to hold it (#1358).
+        // turn: working is no reason to hold it.
         let queues = program.as_deref().is_some_and(agent::queues_input) || self.fetches_mail(id);
         // Codex may run without hooks: a redraw can start a turn between
         // ticks. Do not type into it based on the previous tick's cached Idle.
@@ -4606,7 +4612,7 @@ impl App {
     }
 
     /// Hands the messages waiting for pane `pane` to its agent's own hook
-    /// (`Request::TakeMail`, #9379): it puts them in front of the agent
+    /// (`Request::TakeMail`): it puts them in front of the agent
     /// itself, so nothing is typed into its input line. They are gone from
     /// the mailbox after, which is what makes it exactly once, and the pane
     /// counts as one that fetches its mail from now on.
@@ -4615,7 +4621,7 @@ impl App {
             return Err(format!("no pane {pane}"));
         }
         // A message imkr typed in stands unsent: what the hook takes now
-        // would reach the agent before it (#1307, #1538). They wait their
+        // would reach the agent before it. They wait their
         // turn; the agent's `UserPromptSubmit` for the typed one confirms
         // it, and the same hook call fetches them right behind it.
         if self.typed_unconfirmed(pane) {
@@ -4634,7 +4640,7 @@ impl App {
         if let Some(p) = self.panes.get_mut(&pane) {
             p.takes_mail = true;
             // The mailbox is no longer the only copy — this is, until the
-            // agent shows it survived the hand-over (#1313).
+            // agent shows it survived the hand-over.
             p.handed.extend(taken.iter().cloned());
         }
         for mail in &taken {
@@ -4658,7 +4664,7 @@ impl App {
     }
 
     /// Puts a bee's done or waiting on its keeper's board instead of into
-    /// its conversation (#10254): a note in the message pane and a ping
+    /// its conversation: a note in the message pane and a ping
     /// the keeper is told of in one line later. `None` for a message that
     /// goes in as before — blocked, failed, anything a bee writes itself,
     /// or every one with `keeper_pings_in_chat`.
@@ -4699,7 +4705,7 @@ impl App {
         Some(line)
     }
 
-    /// Mirrors this keeper's folder into AI Brain (#583): looked at once a
+    /// Mirrors this keeper's folder into AI Brain: looked at once a
     /// minute, sent when it changed, and every ten minutes regardless, so AI
     /// Brain sees the keeper is alive. Only in a keeper session, only with a
     /// harness; the sending runs in the background.
@@ -4737,8 +4743,8 @@ impl App {
         crate::brain::mirror_keeper(&name, &folder, self.mirror_running.clone());
     }
 
-    /// Tells a resting keeper of the bees that stand done on its board
-    /// (#10254), once `keeper_digest_after` has passed for the oldest: one
+    /// Tells a resting keeper of the bees that stand done on its board,
+    /// once `keeper_digest_after` has passed for the oldest: one
     /// message for all of them, delivered like any other. A keeper at work
     /// hears of them with its next prompt (`take_mail` with `digest`) or
     /// when it rests.
@@ -4772,7 +4778,7 @@ impl App {
     }
 
     /// Puts mail handed to pane `id` back in the mailbox, because whatever
-    /// it was handed to is being ended on purpose (#1313).
+    /// it was handed to is being ended on purpose.
     ///
     /// `take_mail` is exactly-once by design — it takes the message out of
     /// the mailbox. That is right while the agent lives, and wrong the
@@ -4841,7 +4847,7 @@ impl App {
     /// Types waiting messages into their panes: right away into a pane
     /// without an agent, into an agent once it is idle or done. Never while
     /// it works, never into a question, which is the user's to answer, and
-    /// never into a line the user began and has not sent yet (#9379).
+    /// never into a line the user began and has not sent yet.
     fn deliver_mail(&mut self) {
         let mail = std::mem::take(&mut self.mailbox);
         let now = crate::persist::now();
@@ -4865,7 +4871,7 @@ impl App {
             //
             // Reported idle alone is not enough: between two turns an agent
             // reports idle for a moment while it is in the middle of its
-            // work. It has to be quiet as well (#9379).
+            // work. It has to be quiet as well.
             let busy = self.agent_now(id) == Some(AgentState::Working)
                 || self
                     .panes
@@ -4881,7 +4887,7 @@ impl App {
                 }
                 // Waiting is fine, waiting in silence is not: past
                 // `MAIL_OVERDUE` the sender is told rather than left with a
-                // receipt that promised delivery (#1307). It keeps waiting
+                // receipt that promised delivery. It keeps waiting
                 // — the agent's own hook does fetch it, just late — and it
                 // is never typed in after all.
                 let seq = mail.seq;
@@ -4969,13 +4975,15 @@ impl App {
             } else {
                 return Ok(());
             };
-        let width = items
-            .iter()
-            .map(|(_, label, _)| label.chars().count())
-            .max()
-            .unwrap_or(0) as u16
-            + 8;
-        let height = items.len() as u16 + 2;
+        let width = sat_u16(
+            items
+                .iter()
+                .map(|(_, label, _)| label.chars().count())
+                .max()
+                .unwrap_or(0),
+        )
+        .saturating_add(8);
+        let height = sat_u16(items.len()).saturating_add(2);
         let screen = self.screen;
         let area = Rect {
             x: pos.x.min(screen.width.saturating_sub(width)),
@@ -5466,7 +5474,7 @@ impl App {
                 .iter()
                 .map(|n| (n.text.chars().count() + 2).div_ceil(inner).max(1))
                 .sum();
-            (rows + 3).min(usize::from(u16::MAX)) as u16
+            sat_u16(rows.saturating_add(3))
         };
         let rect = match self.config.notes_at {
             // Along the right side, full height: the agent's output stays
@@ -5661,9 +5669,13 @@ impl App {
             started_for,
             (Axis::Row, None, false),
         )?;
-        let n = reply["workspace"].as_u64().map_or(n, |w| w as u8);
+        let n = reply["workspace"]
+            .as_u64()
+            .and_then(|w| u8::try_from(w).ok())
+            .unwrap_or(n);
         if let (Some((tool, name)), Some(pane)) = (account, reply["pane"].as_u64())
-            && let Some(pane) = self.panes.get_mut(&(pane as PaneId))
+            && let Ok(pane) = PaneId::try_from(pane)
+            && let Some(pane) = self.panes.get_mut(&pane)
         {
             set_account(&mut pane.accounts, &tool, &name);
         }
@@ -5731,7 +5743,7 @@ impl App {
     }
 
     /// Writes down under which account the agent session in `pane` runs,
-    /// for the usage ai-brain-harness reports (#9352, `sittings`): when the
+    /// for the usage ai-brain-harness reports (`sittings`): when the
     /// session or its account is new to this pane.
     fn note_sitting(&mut self, pane: PaneId) {
         let Some(p) = self.panes.get(&pane) else {
@@ -5778,7 +5790,7 @@ impl App {
         }
     }
 
-    /// Marks this session as started for `by` (#9087), when given.
+    /// Marks this session as started for `by`, when given.
     fn take_by(&mut self, by: Option<String>) {
         if let Some(by) = by.map(|by| by.trim().to_owned()) {
             self.by = Some(by).filter(|by| !by.is_empty());
@@ -5796,10 +5808,10 @@ impl App {
     ) -> Reply {
         // `imkr new --start --window 0` started this server for this very
         // program: it belongs in the first window, not in a second one
-        // beside the empty shell a new session comes with (#9068). It is
+        // beside the empty shell a new session comes with. It is
         // typed into that shell, so it is pane 0 and a shell waits under
         // it: an agent there can be ended and started again in another
-        // account (`switch_account`, #9291).
+        // account (`switch_account`).
         if let Some(shell) = self
             .first_shell
             .filter(|_| fresh && !float && workspace == Some(0) && self.panes.len() == 1)
@@ -5983,8 +5995,8 @@ impl App {
     /// Says when the login of an account changes under the agents running
     /// in it: every agent of one account reads the same login file, so a
     /// `/login` in one of them moves them all to whoever the browser was
-    /// signed in as (02.12.2026: a `/login` in the keeper turned the
-    /// account acme into department, and every bee in it with it).
+    /// signed in as (a `/login` in a keeper can turn one account into
+    /// another person's, and every bee in it with it).
     /// imkr cannot stop that — Claude Code writes the file — it says it,
     /// with the panes it hits and the way that moves only one.
     fn watch_place_logins(&mut self, store: &crate::account::Store) {
@@ -6225,10 +6237,8 @@ impl App {
     }
 
     /// Tells the keeper of this session (`by`, set by `imkr spawn` and
-    /// `new --by`) when one of its agents stops: done, blocked or failed
-    /// (#1538). Before, a keeper only learned it when somebody nudged it —
-    /// "warum muss ich dich immer erinnern siehst du nicht das die fertig
-    /// sind".
+    /// `new --by`) when one of its agents stops: done, blocked or failed.
+    /// Without this, a keeper only learns it when somebody nudges it.
     ///
     /// Once per stop (`tells_keeper`), after `STOP_SETTLES`, by the same
     /// way as `imkr msg` (`send_to_keeper`), so it reaches a keeper on
@@ -6415,7 +6425,7 @@ impl App {
     }
 
     /// An agent asks to see or drive this machine's screen, with
-    /// `computer_use = "ask"` (#9074). The question goes in front of
+    /// `computer_use = "ask"`. The question goes in front of
     /// whoever is attached, and a notification goes out as well: the
     /// agent waits ninety seconds, and the user may be looking elsewhere.
     ///
@@ -6456,8 +6466,8 @@ impl App {
         });
     }
 
-    /// `Ctrl+B s e`: off → ask → on and back to off, saved right away
-    /// (#9095). The same step the settings menu takes, so there is one
+    /// `Ctrl+B s e`: off → ask → on and back to off, saved right away.
+    /// The same step the settings menu takes, so there is one
     /// order of the three values (`ComputerUse::ALL`).
     ///
     /// **It writes the config file, and the file is the whole config.**
@@ -6525,7 +6535,7 @@ impl App {
     }
 
     /// Pushes what happened in pane `id` to the phone, see `push`, and
-    /// puts it in AI Brain's shared inbox, see `brain` (#536).
+    /// puts it in AI Brain's shared inbox, see `brain`.
     ///
     /// **Two ways out of one gate.** They hold each other's event back
     /// against flicker (`PUSH_AGAIN`), because it is one event. What they
@@ -6829,7 +6839,7 @@ impl App {
             *own.agents.entry(state.name().to_owned()).or_default() += 1;
         }
         here.push(own);
-        // What runs first, keepers on top (#9133), then what can come back.
+        // What runs first, keepers on top, then what can come back.
         here.sort_by(|a, b| {
             (a.dormant.is_some(), !a.keeper, &a.name).cmp(&(
                 b.dormant.is_some(),
@@ -6940,7 +6950,7 @@ impl App {
             .iter_mut()
             .find(|row| row.current && row.host.is_none())
         {
-            mine.by = self.by.clone();
+            mine.by.clone_from(&self.by);
         }
         let bosses = self.boss_map(rows.iter().filter_map(|row| row.by.as_deref()));
         let running = |by: &str| matches!(bosses.get(by), Some(Boss::Running(_)));
@@ -6957,7 +6967,7 @@ impl App {
             },
         );
         // A worker from another machine sits in its orchestrator's group
-        // and names its own machine in the line (#9621).
+        // and names its own machine in the line.
         let roots = root_hosts(&ordered, |row| row.host.clone());
         ordered
             .into_iter()
@@ -7589,7 +7599,7 @@ impl App {
     /// Whether something unsent would be thrown away by restarting the
     /// agent in pane `id`: a message imkr typed in that the agent has not
     /// taken yet, or a line a human began. Neither is kept anywhere — an
-    /// input line lives only in the process (#1305).
+    /// input line lives only in the process.
     fn unsent_here(&self, id: PaneId) -> Option<Unsent> {
         if self.unsent_typed(id) {
             return Some(Unsent::Message);
@@ -7637,9 +7647,9 @@ impl App {
         }
         // A restart empties the input line, and nothing keeps it: not the
         // transcript, not the mailbox (imkr took the message out of it to
-        // type it in). On 03.11.2026 a switch threw away a decision that
-        // had been typed in five seconds earlier — imkr knew both facts
-        // and destroyed the first with the second (#1305).
+        // type it in). A switch seconds after a message was typed in would
+        // throw it away — imkr knows both facts and must not destroy the
+        // first with the second.
         if keep == Throw::Never
             && let Some(unsent) = self.unsent_here(id)
         {
@@ -7654,7 +7664,7 @@ impl App {
         // process cannot be changed from outside. So before the agent is
         // ended, make sure there is a conversation to pick up again —
         // without one it dies for nothing, and takes along whatever it
-        // was told (#1305, the bee `fallback-konto`).
+        // was told.
         let store = crate::account::Store::here()
             .map_err(|e| format!("cannot read the accounts here: {e}"))?;
         if same_tool
@@ -7677,7 +7687,7 @@ impl App {
             crate::handoff::source_session(source_tool, source_session, pane.session.as_deref())
                 .map_err(|e| format!("cannot preserve context; source kept running: {e}"))?;
         // `codex resume --last` takes the newest conversation of all, which
-        // with two Codex at work is another one's (#9532). Without its own
+        // with two Codex at work is another one's. Without its own
         // id there is nothing to restart into.
         if same_tool && source_tool == "codex" && source_session.is_none() {
             return Err(format!(
@@ -7817,7 +7827,7 @@ impl App {
             self.flash = Some(format!("Handoff saved, starting {} …", account.tool));
         }
         // The agent is gone: whatever its hook fetched and it had not acted
-        // on was in no context and in no mailbox. Back it goes (#1313).
+        // on was in no context and in no mailbox. Back it goes.
         self.give_back_mail(id, "its agent was restarted in another account first");
         Ok(
             serde_json::json!({ "pane": id, "tool": account.tool, "account": account.name,
@@ -7851,8 +7861,8 @@ impl App {
                 // The next agent must establish its own session and mail
                 // hook, even when it is the same tool in another account.
                 let pane = self.panes.get_mut(&id).expect("looked up above");
-                // Only now: an agent that never ends keeps its account
-                // (#1717), and the pane must not claim the new one.
+                // Only now: an agent that never ends keeps its account,
+                // and the pane must not claim the new one.
                 set_account(&mut pane.accounts, &tool, &name);
                 pane.session = None;
                 pane.reported = None;
@@ -7869,7 +7879,7 @@ impl App {
                     continue;
                 }
                 // From here the restart is watched: it must not fail
-                // quietly (#1305). The account travels with it, because
+                // quietly. The account travels with it, because
                 // once the agent is gone the pane no longer names it.
                 self.resumed.insert(id, (account, tool, Instant::now()));
             } else if since.elapsed() > SWITCH_GIVE_UP {
@@ -7882,7 +7892,7 @@ impl App {
                 self.flash = Some(what);
             } else if since.elapsed() > SWITCH_WAIT && !told {
                 // Still watched: an agent whose end hook runs long ends
-                // later, and then the restart goes in after all (#1717).
+                // later, and then the restart goes in after all.
                 if let Some(switch) = self.switching.get_mut(&id) {
                     switch.told = true;
                 }
@@ -7896,7 +7906,7 @@ impl App {
 
     /// Watches a restarted agent until it is back, and says so when it is
     /// not: picking the conversation up again can fail even where one was
-    /// saved, and a session that dies must never die quietly (#1305).
+    /// saved, and a session that dies must never die quietly.
     fn check_resumed(&mut self) {
         let ids: Vec<PaneId> = self.resumed.keys().copied().collect();
         for id in ids {
@@ -7999,7 +8009,7 @@ impl App {
 
     /// Moves a resting agent whose account has reached
     /// `account_switch_at` percent of its week or five hours to the
-    /// freest account below that, before it runs out (#9899). Until then
+    /// freest account below that, before it runs out. Until then
     /// imkr only switched at the limit message, after the agent had
     /// stopped mid-work.
     ///
@@ -8170,7 +8180,7 @@ impl App {
         for mut choice in decide {
             let id = choice.pane;
             // Something unsent in the pane holds the switch back rather
-            // than being thrown away with the process (#1305). Only the
+            // than being thrown away with the process. Only the
             // automatic way waits: a switch asked for by hand is refused
             // in `switch_account`, so the user can decide. After
             // `UNSENT_WAIT` it goes ahead — the agent sits at its limit
@@ -8570,6 +8580,10 @@ impl App {
             }
             Command::ScrollBack => {
                 self.enter_copy();
+                #[expect(
+                    clippy::cast_possible_wrap,
+                    reason = "isize is at least 32 bits wherever imkr builds"
+                )]
                 let page = self.focused_inner().map_or(1, |r| r.height as isize);
                 self.copy_scroll(page);
             }
@@ -8753,7 +8767,7 @@ impl App {
             return -1;
         };
         let top = pane.history_len() - pane.scroll_offset();
-        abs as i64 - top as i64
+        i64::try_from(abs).unwrap_or(i64::MAX) - i64::try_from(top).unwrap_or(i64::MAX)
     }
 
     /// Copies the selection to the client's clipboard.
@@ -8811,8 +8825,13 @@ impl App {
         };
         let last_row = pane.history_len() + usize::from(inner.height).saturating_sub(1);
         copy.pos.0 = copy.pos.0.saturating_add_signed(rows).min(last_row);
+        #[expect(
+            clippy::cast_possible_wrap,
+            reason = "isize is at least 32 bits wherever imkr builds"
+        )]
         let col = (copy.pos.1 as isize + cols).clamp(0, inner.width.saturating_sub(1) as isize);
-        copy.pos.1 = col as u16;
+        // Clamped to 0..inner.width above, so it always fits.
+        copy.pos.1 = u16::try_from(col).unwrap_or(0);
         self.copy = Some(copy);
         self.copy_show(copy);
     }
@@ -8826,6 +8845,10 @@ impl App {
         };
         let before = pane.scroll_offset();
         pane.scroll(lines);
+        #[expect(
+            clippy::cast_possible_wrap,
+            reason = "scroll offsets are bounded by the scrollback, far below isize::MAX"
+        )]
         let moved = pane.scroll_offset() as isize - before as isize;
         copy.pos.0 = copy.pos.0.saturating_add_signed(-moved);
         self.copy = Some(copy);
@@ -8876,8 +8899,8 @@ impl App {
                     }
                     targets.push(JumpTarget {
                         pane: id,
-                        pos: (top + row, col as u16),
-                        row: row as u16,
+                        pos: (top + row, sat_u16(col)),
+                        row: sat_u16(row),
                         label: None,
                     });
                 }
@@ -8915,9 +8938,8 @@ impl App {
             }
             // The marked one, nearest the cursor. Space too, as in the
             // which-key pick: a leading one would match every gap.
-            KeyCode::Enter => jump.targets.first().copied(),
             KeyCode::Char(' ') if jump.query.is_empty() => None,
-            KeyCode::Char(' ') => jump.targets.first().copied(),
+            KeyCode::Enter | KeyCode::Char(' ') => jump.targets.first().copied(),
             KeyCode::Backspace => {
                 jump.query.pop();
                 None
@@ -8977,7 +8999,7 @@ impl App {
             .fg(t.on_accent)
             .bg(t.warning)
             .add_modifier(Modifier::BOLD);
-        let width = jump.query.chars().count() as u16;
+        let width = sat_u16(jump.query.chars().count());
         for (i, target) in jump.targets.iter().enumerate() {
             let Some(inner) = rects.get(&target.pane) else {
                 continue;
@@ -9021,7 +9043,7 @@ impl App {
         };
         let copy = CopyCursor {
             pane: copy.pane,
-            pos: (first + row, col as u16),
+            pos: (first + row, sat_u16(col)),
         };
         self.copy = Some(copy);
         self.copy_show(copy);
@@ -9060,9 +9082,9 @@ impl App {
             return;
         };
         if view < 0 {
-            pane.scroll(-view as isize);
+            pane.scroll(isize::try_from(-view).unwrap_or(isize::MAX));
         } else if view >= i64::from(inner.height) {
-            pane.scroll(-((view - i64::from(inner.height) + 1) as isize));
+            pane.scroll(-isize::try_from(view - i64::from(inner.height) + 1).unwrap_or(isize::MAX));
         }
         if let Some(sel) = &mut self.selection {
             sel.head = copy.pos;
@@ -9076,6 +9098,10 @@ impl App {
             self.mode = Mode::Normal;
             return;
         };
+        #[expect(
+            clippy::cast_possible_wrap,
+            reason = "isize is at least 32 bits wherever imkr builds"
+        )]
         let half = self
             .inner_of(copy.pane)
             .map_or(1, |r| (r.height / 2).max(1) as isize);
@@ -9412,8 +9438,8 @@ impl App {
         };
         self.selection = Some(Selection {
             pane: id,
-            anchor: (at.0, start as u16),
-            head: (at.0, end as u16),
+            anchor: (at.0, sat_u16(start)),
+            head: (at.0, sat_u16(end)),
         });
         self.copy_selection();
     }
@@ -9471,7 +9497,7 @@ impl App {
             return None;
         }
         let mut x = if bars.control() == side {
-            badge_text(self.keeper).chars().count() as u16 + 1
+            sat_u16(badge_text(self.keeper).chars().count()).saturating_add(1)
         } else {
             0
         };
@@ -9479,13 +9505,13 @@ impl App {
             let Some(ws) = self.workspace_ref(n) else {
                 continue;
             };
-            let width = tab_label(n, ws).chars().count() as u16;
+            let width = sat_u16(tab_label(n, ws).chars().count());
             if (x..x + width).contains(&pos.x) {
                 return Some(n);
             }
             x += width;
         }
-        (self.free_workspace().is_some() && (x..x + NEW_TAB.len() as u16).contains(&pos.x))
+        (self.free_workspace().is_some() && (x..x + sat_u16(NEW_TAB.len())).contains(&pos.x))
             .then_some(0)
     }
 
@@ -9552,7 +9578,7 @@ impl App {
             .collect()
     }
 
-    /// The keepers' sessions (#9133), here and on every machine known.
+    /// The keepers' sessions, here and on every machine known.
     fn keeper_places(&self, places: &Places) -> Vec<Place> {
         let mut found = Vec::new();
         if self.keeper {
@@ -9626,7 +9652,7 @@ impl App {
                 .find(|s| s.name == name)
                 .and_then(protocol::SessionInfo::quiet_for)
         };
-        // Who had it started, as the address stands (#9087).
+        // Who had it started, as the address stands.
         let by_of = |infos: &[protocol::SessionInfo], name: &str| {
             infos
                 .iter()
@@ -9755,10 +9781,10 @@ impl App {
             entries.retain(|(place, ..)| !old.contains(place));
         }
         // The archive of this machine: the active hive's first, then the
-        // other hives', then those ended outside a hive (#506). One entry
+        // other hives', then those ended outside a hive. One entry
         // per name, the one `persist::revive` would bring back.
         // The archive of every machine of the hives: this one's, and the
-        // others' as last fetched, so a machine that is off shows too (#506).
+        // others' as last fetched, so a machine that is off shows too.
         // The active hive first, then the other hives, then sessions ended
         // outside a hive; this machine first in each.
         let replicas = persist::replicas();
@@ -9783,7 +9809,7 @@ impl App {
             )
         });
         // Keyed by machine, name and, here, the entry's id: one of this
-        // machine's name can be there several times (#10630). The other
+        // machine's name can be there several times. The other
         // machines' go by name, as their `imkr revive NAME` does.
         type ArchiveKey = (Option<String>, String, Option<String>);
         let mut archive_of: BTreeMap<ArchiveKey, String> = BTreeMap::new();
@@ -9829,11 +9855,11 @@ impl App {
         }
         // Every session that was started for another goes right under it,
         // as long as both are the same machine's: the groups below are
-        // per machine and have to stay in one piece (#9087).
+        // per machine and have to stay in one piece.
         // What does not run orchestrates nobody and sits under nobody: the
         // marker in the key makes a dormant session unmatchable, and the
         // sort below moves it into the group of its own either way.
-        // Keepers first on their machine (#9133); the machines keep their
+        // Keepers first on their machine; the machines keep their
         // order, so each group stays in one piece.
         let keepers = self.keeper_places(&places);
         let mut machines: Vec<Option<String>> = Vec::new();
@@ -9866,7 +9892,7 @@ impl App {
             },
         );
         // A worker from another machine is listed in its orchestrator's
-        // group and names its own machine after its name (#9621).
+        // group and names its own machine after its name.
         let groups = root_hosts(&entries, |(place, ..)| place.host.clone());
         let (places, items): (Vec<Place>, Vec<menu::MenuItem>) = entries
             .into_iter()
@@ -9951,18 +9977,14 @@ impl App {
                     };
                     // A machine that runs nothing has no session to name: the
                     // entry is the way to start one there, not a "default"
-                    // that looks as if it had been made already (#1362).
+                    // that looks as if it had been made already.
                     let shown = if empty.contains(&place) {
                         NEW_SESSION_ENTRY.to_owned()
                     } else {
                         place.name.clone()
                     };
                     let item = menu::MenuItem {
-                        key: if i < 9 {
-                            char::from_digit(i as u32 + 1, 10).unwrap_or(' ')
-                        } else {
-                            ' '
-                        },
+                        key: if i < 9 { digit_char(i + 1) } else { ' ' },
                         title: match urgent {
                             Some(state) => {
                                 format!("{} {under}{arrow}{shown}{elsewhere}", state.symbol())
@@ -10008,15 +10030,14 @@ impl App {
                     item.group = Some("◌ not running".into());
                 } else if let Some(machine) = machine {
                     // Its own machine as well: a worker from another one
-                    // names it in the title already (#9621).
+                    // names it in the title already.
                     let own = self.machine_label(place.host.as_deref());
                     for label in std::iter::once(&machine).chain(own.as_ref()) {
-                        item.hint = item
-                            .hint
+                        item.hint
                             .replace(&format!(" · {label}"), "")
                             .replace(label.as_str(), "")
                             .trim_start_matches(" · ")
-                            .to_owned();
+                            .clone_into(&mut item.hint);
                     }
                     item.group = Some(machine);
                 }
@@ -10177,7 +10198,7 @@ impl App {
         let first_suggested = machines.len();
         machines.extend(suggested.into_iter().map(Some));
         // No NetBird peers: that network is shared with other people's
-        // machines, and nobody installing imkr may see them all (#9648).
+        // machines, and nobody installing imkr may see them all.
         let items = machines
             .iter()
             .enumerate()
@@ -10186,7 +10207,7 @@ impl App {
                     .machine_label(host.as_deref())
                     .unwrap_or_else(|| format!("⌂ {}", protocol::machine_name()));
                 menu::MenuItem {
-                    key: char::from_digit((i as u32 + 1) % 10, 10).unwrap_or(' '),
+                    key: digit_char((i + 1) % 10),
                     title: label,
                     hint: if host.is_none() {
                         "this machine".into()
@@ -10279,7 +10300,7 @@ impl App {
             .iter()
             .enumerate()
             .map(|(i, start)| menu::MenuItem {
-                key: char::from_digit((i as u32 + 1) % 10, 10).unwrap_or(' '),
+                key: digit_char((i + 1) % 10),
                 title: match start {
                     NewStart::Shell => "empty".into(),
                     NewStart::Template(t) => t.title().to_owned(),
@@ -10303,7 +10324,7 @@ impl App {
     /// Asks for the template of the new session `place` when there are
     /// any, else goes there right away.
     fn choose_template(&mut self, mut place: Place) {
-        // A name is a label (#10630): a new session never opens another one
+        // A name is a label: a new session never opens another one
         // that had the name. One running under it gives the new one a
         // number; one that does not run is asked about.
         if self.session_runs(&place) {
@@ -10322,7 +10343,7 @@ impl App {
     }
 
     /// Whether session `place` runs, not only is known: stopped, closed and
-    /// archived ones do not hold their name (#10630).
+    /// archived ones do not hold their name.
     fn session_runs(&self, place: &Place) -> bool {
         let runs = |infos: &[protocol::SessionInfo]| {
             infos
@@ -10878,7 +10899,7 @@ impl App {
                         )
                     });
                 menu::MenuItem {
-                    key: char::from_digit(i as u32 + 1, 10).unwrap_or(' '),
+                    key: digit_char(i + 1),
                     title: format!("{window} › {}", mark.label),
                     hint: format!("Alt+{} · {machine}{}", i + 1, mark.session),
                     danger: false,
@@ -11020,11 +11041,7 @@ impl App {
             .enumerate()
             .map(|(i, (state, since, at, program, place, group))| {
                 let item = menu::MenuItem {
-                    key: if i < 9 {
-                        char::from_digit(i as u32 + 1, 10).unwrap_or(' ')
-                    } else {
-                        ' '
-                    },
+                    key: if i < 9 { digit_char(i + 1) } else { ' ' },
                     title: format!("{} {program}", state.symbol()),
                     hint: match (state, &at) {
                         (AgentState::Failed, AgentAt::Here(id)) => format!(
@@ -11222,7 +11239,7 @@ impl App {
     /// newest exchange first. The orchestrators (panes that sent) lead.
     fn crew_rows(&self) -> Vec<CrewRow> {
         let others = self.other_agents();
-        // The worker sessions, by the pane here they work for (#9087).
+        // The worker sessions, by the pane here they work for.
         let commissioned = self.commissioned();
         let mut mine: Vec<(PaneId, usize)> = Vec::new();
         let mut elsewhere: Vec<usize> = Vec::new();
@@ -11337,7 +11354,7 @@ impl App {
             for i in sessions {
                 let (_, place, info) = &commissioned[i];
                 let mut row = self.crew_session(place, info, &others);
-                row.item.group = group.clone();
+                row.item.group.clone_from(&group);
                 rows.push(row);
             }
         }
@@ -11371,7 +11388,7 @@ impl App {
             for i in found {
                 let (_, place, info) = &commissioned[i];
                 let mut row = self.crew_session(place, info, &others);
-                row.item.group = group.clone();
+                row.item.group.clone_from(&group);
                 rows.push(row);
             }
         }
@@ -11398,8 +11415,8 @@ impl App {
     }
 
     /// Every session, here and elsewhere, that was started for a pane
-    /// (`imkr new --by`): the address it works for and where it is
-    /// (#9087). This session with its own mark among them.
+    /// (`imkr new --by`): the address it works for and where it is.
+    /// This session with its own mark among them.
     fn commissioned(&self) -> Vec<(String, Place, protocol::SessionInfo)> {
         let places = self.places.lock_ok().clone();
         let mut out: Vec<(String, Place, protocol::SessionInfo)> = Vec::new();
@@ -11673,7 +11690,7 @@ impl App {
                 Some(host) => {
                     let pane = pane.to_string();
                     // `--append` as above, for an answer the user wrote in
-                    // the inbox (idea #641).
+                    // the inbox.
                     let from = format!("the user at {}", protocol::machine_name());
                     let mut args = vec![
                         "-s",
@@ -12007,7 +12024,7 @@ impl App {
             .iter()
             .enumerate()
             .map(|(i, name)| menu::MenuItem {
-                key: char::from_digit((i as u32 + 1) % 10, 10).unwrap_or(' '),
+                key: digit_char((i + 1) % 10),
                 title: name.clone(),
                 hint: String::new(),
                 danger: false,
@@ -12106,7 +12123,7 @@ impl App {
                     info.name.clone()
                 };
                 menu::MenuItem {
-                    key: char::from_digit((i as u32 + 1) % 10, 10).unwrap_or(' '),
+                    key: digit_char((i + 1) % 10),
                     title,
                     hint: format!("{} · {age} ago{auto}", sessions.join(", ")),
                     danger: false,
@@ -12204,7 +12221,7 @@ impl App {
                 self.mode = Mode::Hives(0);
                 return;
             }
-            // The flag ⚑ on or off, the list stays open (#9291).
+            // The flag ⚑ on or off, the list stays open.
             KeyCode::Char('f') if !self.show_archive => {
                 if let Some(place) = places.get(selected).cloned() {
                     self.toggle_keeper(&place);
@@ -12242,7 +12259,7 @@ impl App {
             Some(place) if in_archive && place.host.is_some() => self.revive_elsewhere(place),
             Some(place) if place.host.is_none() && place.name == protocol::session_name() => {}
             // Nothing runs there: ask for a name, as `n` does, instead of
-            // starting the stand-in's "default" (#1362).
+            // starting the stand-in's "default".
             Some(place)
                 if place.name == protocol::DEFAULT_SESSION
                     && self
@@ -12552,7 +12569,7 @@ impl App {
     }
 
     /// Brings back `place`, archived on another machine: there if it
-    /// answers, else it asks whether to start it here (#506).
+    /// answers, else it asks whether to start it here.
     fn revive_elsewhere(&mut self, place: &Place) {
         let Some(host) = place.host.clone() else {
             return;
@@ -12758,7 +12775,7 @@ impl App {
 
     /// Brings the entry `id` of this machine's archive back and goes there:
     /// under its name, or with a number when a session has that name now —
-    /// it never takes another's place (#10630).
+    /// it never takes another's place.
     fn revive_archived(&mut self, place: &Place, id: &str) {
         let wanted = Place {
             archive: None,
@@ -12799,7 +12816,7 @@ impl App {
     }
 
     /// The session an address names, as a place in the lists here, also on
-    /// another machine (#9621); see `by_place_from`.
+    /// another machine; see `by_place_from`.
     fn by_place(&self, by: &str, host: Option<&str>) -> Option<Place> {
         let own = self.own_name();
         by_place_from(by, host, |m| {
@@ -12815,7 +12832,7 @@ impl App {
 
     /// `by laptop:imker/0`, without this machine's name when it is this
     /// one, and said to be gone when the orchestrator is not there any
-    /// more (#9087).
+    /// more.
     fn by_label(by: &str, boss: &Boss) -> String {
         let short = by
             .strip_prefix(&format!("{}:", protocol::machine_name()))
@@ -12838,8 +12855,8 @@ impl App {
         map
     }
 
-    /// Whether the session that had `by` started it is still there
-    /// (#9087). A session is never ended over this — the mark only says
+    /// Whether the session that had `by` started it is still there.
+    /// A session is never ended over this — the mark only says
     /// that nobody is waiting for its work any more.
     fn boss(&self, by: &str) -> Boss {
         let Ok((machine, session, who)) = crate::cli::parse_address(by) else {
@@ -13189,7 +13206,7 @@ impl App {
             dim,
         ));
 
-        let popup = centered(area, width, lines.len() as u16 + 2);
+        let popup = centered(area, width, sat_u16(lines.len()).saturating_add(2));
         let block = Block::bordered()
             .border_type(BorderType::Rounded)
             .border_style(Style::new().fg(accent))
@@ -13205,7 +13222,7 @@ impl App {
         let inner = block.inner(popup);
         frame.render_widget(Clear, popup);
         frame.render_widget(Paragraph::new(lines).block(block), popup);
-        let x = inner.x + 2 + picker.query.chars().count() as u16;
+        let x = (inner.x + 2).saturating_add(sat_u16(picker.query.chars().count()));
         frame.set_cursor_position(Position::new(
             x.min(inner.right().saturating_sub(1)),
             inner.y,
@@ -13492,8 +13509,7 @@ impl App {
             {
                 prompt.text.push(c);
             }
-            KeyCode::Backspace if ctrl => prompt.text.clear(),
-            KeyCode::Char('u' | 'w') if ctrl => prompt.text.clear(),
+            KeyCode::Backspace | KeyCode::Char('u' | 'w') if ctrl => prompt.text.clear(),
             KeyCode::Backspace => {
                 prompt.text.pop();
             }
@@ -13518,7 +13534,7 @@ impl App {
         match target {
             RenameTarget::Pane(id) => {
                 let pane = self.panes.get_mut(&id).ok_or(format!("no pane {id}"))?;
-                pane.name = name.clone();
+                pane.name.clone_from(&name);
             }
             RenameTarget::Workspace(n) => {
                 let ws = if n == self.workspace {
@@ -13526,7 +13542,7 @@ impl App {
                 } else {
                     self.hidden.get_mut(&n).ok_or(format!("no window {n}"))?
                 };
-                ws.name = name.clone();
+                ws.name.clone_from(&name);
             }
         }
         Ok(serde_json::json!({ "name": name }))
@@ -13604,14 +13620,20 @@ impl App {
                     continue;
                 };
                 let inner = pane_inner(rect);
-                let top = (pane.history_len() - pane.scroll_offset()) as i64;
+                let top =
+                    i64::try_from(pane.history_len() - pane.scroll_offset()).unwrap_or(i64::MAX);
                 let placements = pane.graphics.lock_ok().placements.clone();
                 for p in placements {
-                    let row = p.row as i64 - top;
+                    let row = i64::try_from(p.row).unwrap_or(i64::MAX) - top;
                     let fits = row >= 0
                         && row + i64::from(p.rows) <= i64::from(inner.height)
                         && p.col + p.cols <= inner.width;
                     if fits {
+                        #[expect(
+                            clippy::cast_possible_truncation,
+                            clippy::cast_sign_loss,
+                            reason = "fits: 0 <= row < inner.height"
+                        )]
                         let at = (inner.x + p.col, inner.y + row as u16, p.cols, p.rows);
                         wanted.insert((p.image, p.id), at);
                     }
@@ -13633,7 +13655,7 @@ impl App {
             .and_then(|p| p.name.clone().or_else(|| p.program()))
             .unwrap_or_default();
         if self.keeper {
-            // Which terminal window is the one to talk to (#9133).
+            // Which terminal window is the one to talk to.
             return format!(
                 "imkr {} {} · {ws} · {pane}",
                 crate::keeper::MARK,
@@ -14726,7 +14748,7 @@ impl App {
     }
 
     /// An image from the clipboard of the machine the terminal is on,
-    /// pasted into the focused pane as a file here (#8581): an agent takes
+    /// pasted into the focused pane as a file here: an agent takes
     /// a pasted image path as the image. Files older than three days go.
     fn paste_image(&mut self, data: &str, ending: &str) -> Reply {
         if !matches!(ending, "png" | "jpg" | "webp" | "gif") {
@@ -15321,7 +15343,9 @@ impl App {
         let t = theme::current();
         let area = frame.area();
         let label = format!("⬢ {text}");
-        let width = (label.chars().count() as u16 + 8).min(area.width);
+        let width = sat_u16(label.chars().count())
+            .saturating_add(8)
+            .min(area.width);
         let height = 3.min(area.height);
         // The middle of the screen, or of its top or bottom third.
         let third = area.height / 3;
@@ -15406,15 +15430,15 @@ impl App {
                 }
                 if let Some(ends) = crate::login::login_ends_soon(&store, &account) {
                     let when = crate::usage::reset_label(ends, crate::persist::now());
-                    hint.push_str(&format!(" · login ends {when}"));
+                    let _ = write!(hint, " · login ends {when}");
                 }
                 if let Some(window) = crate::usage::numbers_for(&numbers, tool, &account.name)
                     .and_then(crate::usage::deciding)
                 {
-                    hint.push_str(&format!(" · {}", crate::usage::window_label(window)));
+                    let _ = write!(hint, " · {}", crate::usage::window_label(window));
                 }
                 if let Some(until) = store.used_up_until(&account) {
-                    hint.push_str(&format!(" · used up until {until}"));
+                    let _ = write!(hint, " · used up until {until}");
                 }
                 let marks = format!(
                     "{}{}",
@@ -15422,7 +15446,7 @@ impl App {
                     if session { "●" } else { " " }
                 );
                 items.push(menu::MenuItem {
-                    key: char::from_digit((items.len() as u32 + 1) % 10, 10).unwrap_or(' '),
+                    key: digit_char((items.len() + 1) % 10),
                     title: format!(
                         "{marks} {}{}",
                         store.label(&account),
@@ -15592,14 +15616,14 @@ impl App {
                 }
                 if let Some(ends) = crate::login::login_ends_soon(&store, &account) {
                     let when = crate::usage::reset_label(ends, crate::persist::now());
-                    hint.push_str(&format!(" · login ends {when}"));
+                    let _ = write!(hint, " · login ends {when}");
                 }
                 if let Some(until) = store.used_up_until(&account) {
-                    hint.push_str(&format!(" · used up until {until}"));
+                    let _ = write!(hint, " · used up until {until}");
                 }
                 let name = store.label(&account);
                 items.push(menu::MenuItem {
-                    key: char::from_digit((items.len() as u32 + 1) % 10, 10).unwrap_or(' '),
+                    key: digit_char((items.len() + 1) % 10),
                     title: format!(
                         "{name}{}",
                         if account.name == default {
@@ -15729,7 +15753,7 @@ impl App {
         }
     }
 
-    /// Starts keeper session `place` in `dir` (#9291): on this machine in
+    /// Starts keeper session `place` in `dir`: on this machine in
     /// the account chosen like for `Ctrl+B k` when more than one is logged
     /// in, elsewhere in the default one there.
     fn start_keeper(&mut self, place: Place, dir: &str) {
@@ -15951,7 +15975,7 @@ impl App {
         let tail = targets
             .get(selected)
             .map_or_default(|(_, tail, _)| tail.as_str());
-        let lines = tail.lines().count() as u16;
+        let lines = sat_u16(tail.lines().count());
         let ask = if targets.is_empty() { 0 } else { lines + 3 };
         let ask = ask.min(body.height / 2);
         let list = Rect {
@@ -16017,7 +16041,7 @@ impl App {
             Span::styled("› ", Style::new().fg(t.accent)),
             answer,
         ]));
-        let skip = (text.len() as u16).saturating_sub(ask.saturating_sub(2));
+        let skip = sat_u16(text.len()).saturating_sub(ask.saturating_sub(2));
         frame.render_widget(Clear, area);
         frame.render_widget(Paragraph::new(text).block(block).scroll((skip, 0)), area);
     }
@@ -16041,7 +16065,7 @@ impl App {
         let preview = rows
             .get(selected)
             .map_or_default(|row| row.preview.as_str());
-        let lines = preview.lines().count() as u16;
+        let lines = sat_u16(preview.lines().count());
         let shown = if preview.is_empty() {
             0
         } else {
@@ -16087,7 +16111,7 @@ impl App {
             .lines()
             .map(|line| Line::from(line.to_owned()))
             .collect();
-        let skip = (text.len() as u16).saturating_sub(shown.saturating_sub(2));
+        let skip = sat_u16(text.len()).saturating_sub(shown.saturating_sub(2));
         frame.render_widget(Clear, area);
         frame.render_widget(Paragraph::new(text).block(block).scroll((skip, 0)), area);
     }
@@ -16207,7 +16231,7 @@ impl App {
         };
         let accent = theme::current().accent;
         let hint = Style::new().add_modifier(Modifier::DIM);
-        let width = (MAX_NAME as u16 + 8).max(72);
+        let width = (sat_u16(MAX_NAME) + 8).max(72);
         // A long directory shows its end, where the typing is.
         let room = usize::from(width.saturating_sub(9));
         let count = prompt.text.chars().count();
@@ -16233,9 +16257,10 @@ impl App {
                         "Enter start · Tab completes · ↑↓ choose · Ctrl+W up · Esc cancel"
                     }
                     PromptFor::MoveWindow(_) => "Enter move · a new name starts it · Esc cancel",
-                    PromptFor::RenameSession(_) => "Enter rename · letters, digits, - and _",
+                    PromptFor::RenameSession(_) | PromptFor::RenameHive(_) => {
+                        "Enter rename · letters, digits, - and _"
+                    }
                     PromptFor::SaveHive => "Enter save · letters, digits, - and _ · Esc cancel",
-                    PromptFor::RenameHive(_) => "Enter rename · letters, digits, - and _",
                     PromptFor::Worktree => {
                         "Enter open · new branch from here, or the one of that name · Esc cancel"
                     }
@@ -16275,7 +16300,7 @@ impl App {
                 lines.splice(2..2, listed);
             }
         }
-        let popup = centered(area, width, lines.len() as u16 + 2);
+        let popup = centered(area, width, sat_u16(lines.len()).saturating_add(2));
         let block = Block::bordered()
             .border_type(BorderType::Rounded)
             .border_style(Style::new().fg(accent))
@@ -16287,7 +16312,7 @@ impl App {
         let inner = block.inner(popup);
         frame.render_widget(Clear, popup);
         frame.render_widget(Paragraph::new(lines).block(block), popup);
-        let x = inner.x + 2 + shown.chars().count() as u16;
+        let x = (inner.x + 2).saturating_add(sat_u16(shown.chars().count()));
         frame.set_cursor_position(Position::new(
             x.min(inner.right().saturating_sub(1)),
             inner.y,
@@ -16387,7 +16412,7 @@ impl App {
                     }
                     lines
                 };
-                // The hive left behind is saved as it is now (#507).
+                // The hive left behind is saved as it is now.
                 if let Some(active) = persist::active_hive()
                     .filter(|a| Some(a.as_str()) != self.confirm_target.as_deref())
                 {
@@ -16525,8 +16550,8 @@ impl App {
             ]));
         }
 
-        let width = text.iter().map(Line::width).max().unwrap_or(0) as u16 + 6;
-        let height = text.len() as u16 + 2;
+        let width = sat_u16(text.iter().map(Line::width).max().unwrap_or(0)).saturating_add(6);
+        let height = sat_u16(text.len()).saturating_add(2);
         let popup = centered(area, width, height);
 
         let block = Block::bordered()
@@ -16565,7 +16590,7 @@ impl App {
             .count();
         if waiting > 0 {
             let text = format!(" {} {waiting} waiting ", AgentState::Blocked.symbol());
-            let width = (text.chars().count() as u16).min(screen.width);
+            let width = sat_u16(text.chars().count()).min(screen.width);
             let area = Rect {
                 x: screen.right() - width,
                 y: screen.y,
@@ -16621,7 +16646,7 @@ impl App {
                 ));
             }
             // While an agent may use this screen, the bar says so — and
-            // says it louder while one is actually doing it (#9074). An
+            // says it louder while one is actually doing it. An
             // agent that sees and drives the desktop is not something the
             // user should have to go looking for.
             spans.extend(self.screen_spans());
@@ -16730,9 +16755,9 @@ impl App {
         if grant.busy() {
             // What just happened, so a click nobody asked for is visible
             // at the moment it lands.
-            text.push_str(&format!(" {}", grant.action));
+            let _ = write!(text, " {}", grant.action);
         } else if let Some(left) = left {
-            text.push_str(&format!(" {}m", (left.as_secs() / 60).max(1)));
+            let _ = write!(text, " {}m", (left.as_secs() / 60).max(1));
         }
         let style = if grant.busy() {
             Style::new().fg(t.on_accent).bg(t.accent).bold()
@@ -17201,7 +17226,7 @@ fn watch_places(places: Arc<Mutex<Places>>, hosts: Arc<Mutex<Vec<String>>>) {
                 brain_at = Some(Instant::now());
                 let _ = crate::contacts::fetch_brain();
             }
-            // What was ticked off in AI Brain's inbox (#536), so the ✦ goes
+            // What was ticked off in AI Brain's inbox, so the ✦ goes
             // here too. `brain::read` leaves test worlds and machines
             // without a harness alone by itself.
             if seen_at.is_none_or(|at| at.elapsed() >= BRAIN_READ_EVERY) {
@@ -17240,7 +17265,7 @@ fn watch_places(places: Arc<Mutex<Places>>, hosts: Arc<Mutex<Vec<String>>>) {
                 let mut seen = HashSet::new();
                 all.retain(|h| *h != here && seen.insert(h.clone()));
                 // Once a minute with the machines each one knows, which
-                // become candidates here (#9648).
+                // become candidates here.
                 let learn = hives_at.is_none_or(|at| at.elapsed() >= HIVES_EVERY);
                 let found: Vec<_> = all
                     .into_iter()
@@ -17440,7 +17465,7 @@ fn placements(out: &mut Vec<u8>, shown: &Placements, wanted: &Placements) {
     }
 }
 
-/// The bar's badge: the session's name, a keeper's with its mark (#9133).
+/// The bar's badge: the session's name, a keeper's with its mark.
 fn badge_text(keeper: bool) -> String {
     let name = protocol::session_name();
     let symbol = if keeper { crate::keeper::MARK } else { "⬢" };
@@ -17589,7 +17614,7 @@ fn find_in_rows(
             (_, false) => cols.into_iter().next_back(),
         };
         if let Some(col) = hit {
-            return Some((row, col as u16));
+            return Some((row, sat_u16(col)));
         }
     }
     None
@@ -17599,7 +17624,7 @@ fn find_in_rows(
 const MAX_NAME: usize = 32;
 /// Whether `Ctrl+B S` hides a session as old until `o`: only one that is
 /// not running. Every running session stays, however long its agents have
-/// been quiet, as in the sidebar (#7921): one that vanished after 12 quiet
+/// been quiet, as in the sidebar: one that vanished after 12 quiet
 /// hours looked gone while it ran.
 fn is_old_session(current: bool, stand_in: bool, dormant: bool) -> bool {
     !current && !stand_in && dormant
@@ -17644,9 +17669,9 @@ const USED_UP_QUIET: Duration = Duration::from_secs(600);
 /// How long `switch_account` waits for an agent to end before it says so.
 const SWITCH_WAIT: Duration = Duration::from_secs(15);
 
-/// How long it keeps waiting after that (#1717): an end hook that took more
-/// than five minutes was measured on 08.12.2026, and giving up after 15 s
-/// left the pane in a shell with nothing started.
+/// How long it keeps waiting after that: an end hook that took more
+/// than five minutes was measured, and giving up after 15 s left the pane
+/// in a shell with nothing started.
 const SWITCH_GIVE_UP: Duration = Duration::from_mins(10);
 
 /// An agent being ended to start again in another account
@@ -17680,8 +17705,7 @@ enum Wait {
 /// Whether a switch waits for something unsent, as a decision of its own
 /// so it can be read and tested without a running pane — like
 /// `mail_hold`. Waiting for ever would be a standstill nobody sees, and
-/// an agent at its limit never takes the line, so the wait has a cap
-/// (#1305).
+/// an agent at its limit never takes the line, so the wait has a cap.
 fn switch_waits_for(unsent: Option<Unsent>, waited: Duration) -> Wait {
     match unsent {
         None => Wait::No,
@@ -17860,7 +17884,7 @@ const NEAR_LIMIT_EVERY: Duration = Duration::from_secs(10);
 const NEAR_LIMIT_MEASURED: u64 = 300;
 
 /// Whether an agent in `state` may be moved to another account ahead of
-/// its limit (#9899): only one that rests. Working would lose its turn,
+/// its limit: only one that rests. Working would lose its turn,
 /// blocked the question it asks, and a failed one is the limit's case
 /// (`check_used_up`); without a known state nothing is moved.
 fn switches_ahead(state: Option<AgentState>) -> bool {
@@ -17920,7 +17944,7 @@ impl Unsent {
 struct AgentStart {
     tools: Vec<String>,
     panes: Vec<(PaneId, String)>,
-    /// A keeper's session and directory to start it in (#9291), instead
+    /// A keeper's session and directory to start it in, instead
     /// of panes.
     keeper: Option<(Place, String)>,
 }
@@ -17979,7 +18003,7 @@ fn set_account(accounts: &mut BTreeMap<String, String>, tool: &str, name: &str) 
 /// The program of the usage popup (Ctrl+B s u): this very binary, never
 /// `imkr` looked up in the PATH. A server started from a login without
 /// `~/.cargo/bin` found no `imkr`, the popup ended at once with 127 and
-/// was gone before it could be read (#1624).
+/// was gone before it could be read.
 fn usage_popup(imkr: &str) -> Vec<String> {
     [imkr, "account", "usage", "--wait"]
         .map(str::to_owned)
@@ -18012,7 +18036,7 @@ struct Button {
 /// Puts `items` side by side in the one-row `row`, from its right end with
 /// `right`, leaving all out if they do not fit.
 fn place_buttons(row: Rect, items: &[(&'static str, Command, Color)], right: bool) -> Vec<Button> {
-    let width: u16 = items.iter().map(|(l, ..)| l.chars().count() as u16).sum();
+    let width: u16 = items.iter().map(|(l, ..)| sat_u16(l.chars().count())).sum();
     if width > row.width {
         return Vec::new();
     }
@@ -18020,7 +18044,7 @@ fn place_buttons(row: Rect, items: &[(&'static str, Command, Color)], right: boo
     items
         .iter()
         .map(|&(label, command, color)| {
-            let w = label.chars().count() as u16;
+            let w = sat_u16(label.chars().count());
             let area = Rect::new(x, row.y, w, 1);
             x += w;
             Button {
@@ -18312,8 +18336,8 @@ fn account_dialog_text(dialog: &str, id: PaneId, account: &str) -> String {
 #[cfg(test)]
 mod tests {
 
-    /// 02.12.2026: a /login in the keeper made the account acme
-    /// department; every bee in it went with it, unsaid. A change of
+    /// A /login in a keeper can move its account to another person; every
+    /// bee in it goes with it, unsaid. A change of
     /// person is said, logging out or in again is not.
     #[test]
     fn a_login_that_changes_person_under_an_account_is_noticed() {
@@ -18358,7 +18382,7 @@ mod tests {
 
     #[test]
     fn the_usage_popup_runs_this_binary_not_the_one_in_the_path() {
-        // #1624: `sh -c "imkr …"` in a server without ~/.cargo/bin in its
+        // `sh -c "imkr …"` in a server without ~/.cargo/bin in its
         // PATH ended with 127 and the popup was gone at once.
         let argv = usage_popup("/opt/imkr-test/imkr");
         assert_eq!(argv, ["/opt/imkr-test/imkr", "account", "usage", "--wait"]);
@@ -18416,9 +18440,9 @@ mod tests {
     }
 
     /// Codex 0.170 in a 21x48 pane after its first turn, as
-    /// `tests/codex_submit.py` saw it (idea #641): the status under the
+    /// `tests/codex_submit.py` saw it: the status under the
     /// composer wraps over four rows. With one status row recognised only,
-    /// imkr saw no composer here — on 7f3a41e it held a message to it for
+    /// imkr saw no composer here — it held a message to it for
     /// good ("what was typed in before is still in its input line"), and
     /// with `send` refusing where it cannot see, every `send` failed.
     #[test]
@@ -18471,8 +18495,8 @@ mod tests {
         screen
     }
 
-    /// Codex's composer counts for `send` too (idea #641), read by the same
-    /// `codex_composer` that holds mail back (#1339): a draft refuses, the
+    /// Codex's composer counts for `send` too, read by the same
+    /// `codex_composer` that holds mail back: a draft refuses, the
     /// dim suggestion of an empty one does not, an unfamiliar layout is
     /// "cannot see". Only for Codex: the same rows in another program
     /// are not its input line.
@@ -18506,7 +18530,7 @@ mod tests {
             "\x1b[2mAsk Codex to do anything\x1b[0m",
             &format!("› {text}"),
         );
-        // This is precisely the false hold from #1339, with no Working
+        // This is precisely the false hold seen in a real TUI, with no Working
         // sample between submission and the fast completed answer.
         assert!(crate::pane::shows_text(
             &crate::agent::tail(&screen, 8),
@@ -18523,7 +18547,7 @@ mod tests {
         let input = super::codex_composer(&screen).unwrap();
         assert!(crate::pane::shows_text(&input, &text));
         let pasted = codex_screen("[Pasted Content 17321 chars]", "earlier answer");
-        assert!(!super::codex_composer(&pasted).unwrap().is_empty());
+        assert_ne!(super::codex_composer(&pasted).unwrap(), "");
         let draft = codex_screen("a real draft", "earlier answer");
         assert!(
             super::codex_composer(&draft)
@@ -18597,9 +18621,9 @@ mod tests {
 
     /// A pane running `script`, once it shows an input line and `log` is there.
     fn running(script: String, log: &std::path::Path) -> crate::pane::Pane {
-        let (events, _rx) = std::sync::mpsc::channel();
+        let (events, rx) = std::sync::mpsc::channel();
         // Kept alive by the reader thread for as long as the pane reads.
-        std::mem::forget(_rx);
+        std::mem::forget(rx);
         let command = ["sh".to_owned(), "-c".to_owned(), script];
         let pane = crate::pane::Pane::spawn(
             crate::pane::Spawn {
@@ -18609,7 +18633,7 @@ mod tests {
                 cwd: None,
                 command: &command,
                 socket: std::path::Path::new("/nonexistent/imkr-test.sock"),
-                accounts: &Default::default(),
+                accounts: &std::collections::BTreeMap::default(),
             },
             events,
         )
@@ -18638,8 +18662,7 @@ mod tests {
         dir.join("got")
     }
 
-    /// The incident behind idea #641, on 19.11.2026: "Variante B, bau es im
-    /// Paket" stood unsent in a bee's input line, the opposite of what its
+    /// The incident behind this: "Variante B, bau es im Paket" stood unsent in a bee's input line, the opposite of what its
     /// keeper had decided — and the keeper's next `imkr send` would have
     /// sent it along with its own Enter. Had it been `/exit`, the keeper's
     /// message would have set it off.
@@ -18748,8 +18771,8 @@ while True:
 
     /// `--clear` sends keys that delete, and nothing that sends: no Enter,
     /// no Esc (stops a working agent), no Ctrl+C (ends an idle Claude).
-    /// Here on a line imkr filled itself — the only one it clears (idea
-    /// #641, see `clear_leaves_what_imkr_did_not_type_alone`).
+    /// Here on a line imkr filled itself — the only one it clears (see
+    /// `clear_leaves_what_imkr_did_not_type_alone`).
     #[test]
     fn clearing_the_input_line_sends_nothing() {
         let log = log_in("clear");
@@ -18779,7 +18802,7 @@ while True:
         assert!(!received(&log).contains("neu"));
     }
 
-    /// Rank 1 of idea #641: `--clear` used to empty any line it could see,
+    /// `--clear` must not empty any line it could see,
     /// and what it throws away can be the half-written line of a person —
     /// never stored anywhere. It clears only a line imkr filled itself.
     ///
@@ -18829,7 +18852,7 @@ while True:
         assert_eq!(received(&log), "Kirsche Pflaume", "deleting keys went in");
     }
 
-    /// Who the line belongs to, as `--clear` decides it (idea #641).
+    /// Who the line belongs to, as `--clear` decides it.
     #[test]
     fn a_line_is_imkrs_only_while_nobody_typed_after_it() {
         use std::time::{Duration, Instant};
@@ -18855,17 +18878,16 @@ while True:
         assert!(updated.contains("imkr update") && updated.contains("Not an error"));
     }
 
-    /// Rank 2 of idea #641: where imkr cannot see the input line — every
-    /// shell measured, vim, a program it does not know — `send` used to
-    /// type as always. Unknown is a reason not to: in that case the harm
+    /// Where imkr cannot see the input line — every shell measured, vim, a
+    /// program it does not know — `send` does not type. Unknown is a reason not to: in that case the harm
     /// has no bound (in a shell the Enter runs what stands there).
     ///
     /// Not "there is a message": the program in the pane gets NOTHING.
     #[test]
     fn send_types_nothing_where_it_cannot_see_the_input_line() {
         let log = log_in("unseen");
-        let (events, _rx) = std::sync::mpsc::channel();
-        std::mem::forget(_rx);
+        let (events, rx) = std::sync::mpsc::channel();
+        std::mem::forget(rx);
         // A shell-like line with no marks: imkr cannot tell where it is.
         let command = [
             "sh".to_owned(),
@@ -18883,7 +18905,7 @@ while True:
                 cwd: None,
                 command: &command,
                 socket: std::path::Path::new("/nonexistent/imkr-test.sock"),
-                accounts: &Default::default(),
+                accounts: &std::collections::BTreeMap::default(),
             },
             events,
         )
@@ -18928,7 +18950,7 @@ while True:
         assert_eq!(received(&log), "");
     }
 
-    /// Why `send` must not type, from what imkr sees (idea #641).
+    /// Why `send` must not type, from what imkr sees.
     #[test]
     fn send_holds_only_for_something_unsent() {
         let hold = |standing, drafting| super::send_hold(standing, drafting, false);
@@ -18954,16 +18976,15 @@ while True:
         assert!(!why.contains('\n'));
         // Where it sees no line, a line begun by hand still holds.
         assert!(hold(None, true).is_some());
-        // And so does a line nobody touched (rank 2 of idea #641). Until
-        // v0.21.113 this was `None`: "refusing every pane imkr cannot read
-        // would make `send` useless for programs it does not know". That
-        // weighed convenience against harm that has no bound — in a shell
-        // the Enter runs whatever stands there. Unknown is a reason not to
+        // And so does a line nobody touched. Returning `None` here, so that
+        // `send` stays useful for programs imkr does not know, would weigh
+        // convenience against harm that has no bound — in a shell the Enter
+        // runs whatever stands there. Unknown is a reason not to
         // type; `--append` types anyway.
         assert!(hold(None, false).unwrap().contains("cannot see"));
     }
 
-    /// "Who typed that into this window?" is one call (idea #641): every
+    /// "Who typed that into this window?" is one call: every
     /// `send` leaves its sender in the log `imkr mail` reads — typed,
     /// refused or cleared.
     #[test]
@@ -19011,7 +19032,7 @@ while True:
 
     /// Enter goes again only where something is really stuck — never into a
     /// pane somebody has touched since, where it would send what they are
-    /// writing (the keeper's warning, #9379).
+    /// writing (the keeper's warning).
     #[test]
     fn enter_goes_again_only_where_something_is_stuck() {
         // (began a turn, the user typed since, the text is still shown)
@@ -19034,13 +19055,12 @@ while True:
         }
     }
 
-    /// What the bee `mailbox-freelancer` lost on 03.11.2026 (#1307): imkr
-    /// typed a decision of the user's into it at 12:18:33, and at 12:18:38
-    /// its agent was restarted by an account switch, which emptied the
-    /// input line. Claude Code 2.1.238 came back with its resume prompt —
-    /// an `isMeta` "Continue from where you left off." with a synthetic
-    /// 0-token answer — and that raised `Pane::prompts`, the whole proof
-    /// v0.21.93 went by. So imkr wrote the message off as taken and told
+    /// What a bee once lost: imkr typed a decision of the user's into it,
+    /// and five seconds later its agent was restarted by an account switch,
+    /// which emptied the input line. Claude Code 2.1.238 came back with its
+    /// resume prompt — an `isMeta` "Continue from where you left off." with
+    /// a synthetic 0-token answer — and that raised `Pane::prompts`, then
+    /// the whole proof. So imkr wrote the message off as taken and told
     /// nobody. The agent had never seen a word of it: 0 occurrences in its
     /// transcript, against 3 for every message its hook fetched.
     ///
@@ -19077,7 +19097,7 @@ while True:
     }
 
     /// Mail its hook fetched is kept until the agent shows it survived the
-    /// hand-over, and ANY state it reports shows that (#1313).
+    /// hand-over, and ANY state it reports shows that.
     ///
     /// `Working` alone was the obvious candidate and does not work: after a
     /// `Stop` with `decision: block` the agent carries on in the same run
@@ -19107,7 +19127,7 @@ while True:
     /// A pane whose agent was ended to start again in another account has
     /// no agent at all: the bare shell is in front, and what is typed
     /// there the shell eats — a note without imkr's header even runs as a
-    /// command (#1314). So that state holds a message back ahead of
+    /// command. So that state holds a message back ahead of
     /// everything else, and says why.
     ///
     /// The flag is **both** halves of the window, `switching` and
@@ -19147,7 +19167,7 @@ while True:
     }
 
     /// Not every sender of a message is a pane that can be told it did not
-    /// arrive (#1307): a person typing `imkr msg` in a terminal, and the
+    /// arrive: a person typing `imkr msg` in a terminal, and the
     /// review and notepad, all put messages in the mailbox. A notice sent
     /// to an address guessed out of those would look like one that went
     /// out, which is the kind of lie this whole change is about.
@@ -19158,8 +19178,7 @@ while True:
         assert_eq!(place("claude@imker/0"), Some((None, "imker".into(), 0)));
         assert_eq!(place("3"), Some((None, "default".into(), 3)));
         // A pane on another machine: the notice goes there over ssh. Not
-        // `laptop`: run on the laptop, that is this machine and rightly None
-        // (#1371).
+        // `laptop`: run on the laptop, that is this machine and rightly None.
         assert_eq!(
             place("claude@elsewhere:imker/7"),
             Some((Some("elsewhere".into()), "imker".into(), 7))
@@ -19174,11 +19193,10 @@ while True:
         assert_eq!(place("imker/claude"), None);
     }
 
-    /// A parked agent is typed to however many messages wait for it
-    /// (#1538). Until then two pending messages sent all of them to the
-    /// hook, and a parked agent fires none: five messages waited 31
-    /// minutes at one keeper on 20.11.2026, until a person
-    /// wrote to it. The order the old rule kept (#1307) is now kept by
+    /// A parked agent is typed to however many messages wait for it.
+    /// Sending all of them to the hook instead fails: a parked agent fires
+    /// none, and five messages waited 31 minutes at one keeper until a
+    /// person wrote to it. The order that rule would keep is kept by
     /// `take_mail`, which hands nothing out while a typed message stands
     /// unconfirmed.
     #[test]
@@ -19202,9 +19220,8 @@ while True:
     }
 
     /// The keys only guess at a draft; where imkr sees the input line, the
-    /// screen decides (#1538). Measured at one keeper on
-    /// 20.11.2026: held "you are typing" for half an hour after a key that
-    /// left nothing in its line.
+    /// screen decides. Measured at one keeper: held "you are typing" for
+    /// half an hour after a key that left nothing in its line.
     #[test]
     fn a_draft_the_screen_shows_empty_holds_nothing() {
         // (what stands in the input line, keys said drafting, keys lately)
@@ -19224,7 +19241,7 @@ while True:
     }
 
     /// A keeper is told once per stop of its bee, and a flicker between
-    /// idle and working tells it nothing more (#1538).
+    /// idle and working tells it nothing more.
     #[test]
     fn a_keeper_is_told_once_per_stop() {
         let told = |word, prompts, worked| super::KeeperTold {
@@ -19268,7 +19285,7 @@ while True:
     }
 
     /// Done and waiting go to the keeper's board, blocked, failed and what
-    /// a bee writes itself into its conversation (#10254) — read from what
+    /// a bee writes itself into its conversation — read from what
     /// `keeper_note` writes, through the folding `Request::Message` does.
     #[test]
     fn only_done_and_waiting_go_to_the_board() {
@@ -19302,7 +19319,7 @@ while True:
     }
 
     /// The one line a keeper gets: names and states, never what a bee
-    /// said last (#10254, the keeper's own words: "nur Name + Zustand").
+    /// said last ("name and state only", as the keeper asked).
     #[test]
     fn the_digest_names_bees_and_states_only() {
         let ping = |bee: &str, word: &str| protocol::Ping {
@@ -19325,7 +19342,7 @@ while True:
         );
     }
 
-    /// What the keeper reads (#1538): who, which stop, what it said last
+    /// What the keeper reads: who, which stop, what it said last
     /// or why. A done the bee wrote about itself comes as one line.
     #[test]
     fn a_keeper_reads_who_stopped_and_why() {
@@ -19377,7 +19394,7 @@ while True:
 
     /// A pane whose agent fetched its mail by hook stops counting as one
     /// once the shell is back in front: Codex sends no `SessionEnd`, and
-    /// messages would wait for a hook that never comes (#1358).
+    /// messages would wait for a hook that never comes.
     #[test]
     fn a_quit_agent_no_longer_fetches_its_mail() {
         let argv = |line: &str| line.split(' ').map(str::to_owned).collect::<Vec<_>>();
@@ -19391,7 +19408,7 @@ while True:
     }
 
     /// A Codex whose hook fetches its mail is not held while it works: the
-    /// `Stop` at the end of its turn takes the message (#1358). Measured at
+    /// `Stop` at the end of its turn takes the message. Measured at
     /// Codex 0.163 — before, four messages waited "(working)" at a Codex
     /// that was hardly ever idle.
     #[test]
@@ -19413,7 +19430,7 @@ while True:
     /// The point of `MAIL_OVERDUE` is that it sits above a *healthy* wait:
     /// a notice that fires while the message is still on its way teaches
     /// whoever reads it to ignore the next one. The two waits measured on
-    /// 03.11.2026 on messages that arrived perfectly well are the floor,
+    /// messages that arrived perfectly well are the floor,
     /// and five minutes — the figure first proposed for it — is under both.
     #[test]
     fn saying_a_message_is_overdue_waits_longer_than_a_healthy_turn() {
@@ -19431,10 +19448,10 @@ while True:
         assert!(super::MAIL_OVERDUE.as_secs() < 30 * 60);
     }
 
-    /// A message is never typed into a shell (#1717).
+    /// A message is never typed into a shell.
     #[test]
     fn mail_waits_while_a_shell_is_in_front() {
-        let argv = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let argv = |a: &[&str]| a.iter().map(ToString::to_string).collect::<Vec<_>>();
         assert!(super::shell_hold(&argv(&["-zsh"])).is_some());
         assert!(super::shell_hold(&argv(&["/bin/bash", "-l"])).is_some());
         assert_eq!(super::shell_hold(&argv(&["claude", "--resume", "x"])), None);
@@ -19443,13 +19460,13 @@ while True:
 
     /// The user writing in a pane holds a message back, whatever its agent
     /// does — an idle agent is exactly the one whose input line somebody
-    /// is using (#9379).
+    /// is using.
     #[test]
     fn mail_waits_while_the_user_writes() {
         // (switching accounts, the user is writing, imkr's last message is
         // unsent, state, queues)
         let hold = super::mail_hold;
-        // Nothing in the way: as before (#8800).
+        // Nothing in the way: as before.
         assert_eq!(hold(false, false, false, None, false), None);
         assert_eq!(
             hold(false, false, false, Some(AgentState::Idle), false),
@@ -19491,7 +19508,7 @@ while True:
         }
     }
 
-    /// What the bee event-shop ran into (#9379): a message was typed into an
+    /// What the bee event-shop ran into: a message was typed into an
     /// agent and stood unsent in its input line, the next one was typed on
     /// top of it, and the Enter sent both as one prompt — with the older
     /// message's header in front, so the agent read the same message again
@@ -19528,7 +19545,7 @@ while True:
 
     /// The orchestration view is about messages between addresses: not
     /// about what became of one, and not about what a person sent from a
-    /// plain terminal, which cannot be answered (#9379).
+    /// plain terminal, which cannot be answered.
     #[test]
     fn the_orchestration_view_only_counts_exchanges() {
         use crate::protocol::{MailNote, MailWhat};
@@ -19551,7 +19568,7 @@ while True:
         assert!(!super::exchanged(&note("laptop:imker/0", MailWhat::Taken)));
     }
 
-    /// A keeper or bee started in an account notes it on its pane (#9291).
+    /// A keeper or bee started in an account notes it on its pane.
     #[test]
     fn a_placeholder_names_its_account() {
         let words = |w: &[&str]| w.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
@@ -19568,7 +19585,7 @@ while True:
     }
 
     /// Sessions started for another sit under it, in the order they came,
-    /// also when the orchestrator runs on another machine (#9087, #9621).
+    /// also when the orchestrator runs on another machine.
     #[test]
     fn worker_sessions_come_under_their_orchestrator() {
         // (machine, name, who it works for)
@@ -19636,7 +19653,7 @@ while True:
 
     /// Which session a `by` address means depends on who wrote it: an
     /// address without a machine is the writer's, one naming this machine
-    /// is a session here (#9621).
+    /// is a session here.
     #[test]
     fn by_addresses_are_read_as_their_writer_meant_them() {
         let ours = |m: &str| m == "laptop";
@@ -19717,7 +19734,7 @@ while True:
 
     #[test]
     fn only_sessions_not_running_are_old() {
-        // Running, its agents quiet for days: stays (#7921).
+        // Running, its agents quiet for days: stays.
         assert!(!is_old_session(false, false, false));
         // Not running: hidden until `o`.
         assert!(is_old_session(false, false, true));
@@ -19766,8 +19783,7 @@ while True:
     use super::*;
 
     /// A bee's long report reaches its keeper as its beginning and the file
-    /// with the whole of it, never cut off without saying where the rest is
-    /// (#658).
+    /// with the whole of it, never cut off without saying where the rest is.
     #[test]
     fn a_long_report_becomes_its_beginning_and_its_file() {
         let text = format!("Suite grün. {}Ende des Berichts", "Befund ".repeat(80));
@@ -19849,8 +19865,8 @@ while True:
     }
 
     /// A switch of account restarts the agent, and a restart empties its
-    /// input line — the line lives nowhere else. On 03.11.2026 that threw
-    /// away a decision typed in five seconds earlier (#1305). So the
+    /// input line — the line lives nowhere else. That can throw away a
+    /// decision typed in five seconds earlier. So the
     /// automatic way waits for it; a switch asked for by hand is refused
     /// in `switch_account`, so the person can decide.
     #[test]
@@ -19883,7 +19899,10 @@ while True:
                 Wait::Yes(what)
             );
             assert_eq!(
-                switch_waits_for(Some(what), UNSENT_WAIT - Duration::from_secs(1)),
+                switch_waits_for(
+                    Some(what),
+                    UNSENT_WAIT.saturating_sub(Duration::from_secs(1))
+                ),
                 Wait::Yes(what)
             );
             // But not for ever: an agent at its limit never takes it, and
@@ -20059,8 +20078,14 @@ while True:
         let spans = bar_plugin_spans(&plugins, &statuses, 35);
         let text: String = spans.iter().map(|s| s.content.as_ref()).collect();
         assert_eq!(text, "AI Brain ● connected");
-        assert!(bar_plugin_spans(&plugins, &statuses, 14).is_empty());
-        assert!(bar_plugin_spans(&plugins, &HashMap::new(), 60).is_empty());
+        assert_eq!(
+            bar_plugin_spans(&plugins, &statuses, 14),
+            Vec::<Span>::new()
+        );
+        assert_eq!(
+            bar_plugin_spans(&plugins, &HashMap::new(), 60),
+            Vec::<Span>::new()
+        );
     }
 
     #[test]
