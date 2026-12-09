@@ -7,7 +7,8 @@ import json, os, shutil, subprocess, sys, tempfile, time, tomllib
 from pathlib import Path
 
 # Usage: cargo build && python3 -I tests/account_ahead.py "$PWD/target/debug/imkr"
-BIN = sys.argv[1]
+# Absolute: the fake agent's `imkr` links to it.
+BIN = str(Path(sys.argv[1]).resolve())
 FAKE = r'''#!/usr/bin/env python3
 import json, os, sys, select, subprocess, time, uuid
 sock = os.path.basename(os.environ.get("IMKR_SOCKET", "x"))
@@ -84,8 +85,30 @@ def usage(numbers):
                 for n, (w, h) in numbers.items()]
     (acc / 'usage.json').write_text(json.dumps({"at": int(time.time()), "report": {"accounts": acc_list, "tokens": []}}))
 
+# `imkr spawn` without --account runs the agent of whoever calls it, found
+# among the processes above it, and its account while that has room. Run
+# from an agent's shell, every bee would inherit that agent's account and
+# never be placed by usage. So each command runs detached: double-forked,
+# its parent chain ends at init/systemd, as when a person types it.
+DETACH = r'''
+import os, subprocess, sys
+r, w = os.pipe()
+middle = os.fork()
+if middle == 0:
+    if os.fork() == 0:
+        os.close(r)
+        rc = subprocess.call(sys.argv[1:])
+        os.write(w, str(rc).encode()); os._exit(0)
+    os._exit(0)
+os.close(w); os.waitpid(middle, 0)
+data = b''
+while chunk := os.read(r, 64): data += chunk
+sys.exit(int(data or b'1'))
+'''
+
 def cli(*a, inp=None):
-    return subprocess.run([BIN, *a], env=env, text=True, capture_output=True, timeout=120, input=inp)
+    return subprocess.run([sys.executable, '-I', '-c', DETACH, BIN, *a], env=env, text=True,
+                          capture_output=True, timeout=120, input=inp)
 
 def screen(addr):
     return cli('read', addr).stdout
