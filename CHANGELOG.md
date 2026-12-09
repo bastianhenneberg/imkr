@@ -1,12 +1,22 @@
 # Changelog
 
-## Unreleased
+## 0.21.152 — 2026-12-10
 
 - `imkr web` is now `imkr remote`: the Android app is native, and the command is named for what
   it does. `imkr remote pair`, `devices`, `forget`, `page`, `state` and `send` as before. `imkr web`
   still works for this release and says on stderr that it is now `imkr remote`; ai-brain-harness
   calls `imkr web page|state|send` and moves to the new name next. The settings keys (`web`,
   `web_listen`), the paired devices and the log (`web.log`) keep their names, nothing to migrate.
+- For the native apps, `imkr remote` also takes a paired device's token as
+  `Authorization: Bearer <token>` (exactly that form, bounded length), pairs over
+  `POST /api/pair` with JSON, reads a pane over `POST /api/read` and types named keys over
+  `POST /api/keys`. An expired, used or unknown pairing code gets one and the same answer.
+- Ctrl-C is a key only the user may send (`imkr remote`, the app, `send --for-the-user`); an
+  agent's `send --key ctrl-c` is still refused.
+- New: the Android app (`android/`), a native Kotlin/Compose view over a shared Rust core
+  (`mobile/core`, UniFFI): pair by link, sessions and agent states of every machine, read a
+  pane, type into it with a key bar, unpair. Not published yet. The core refuses plain HTTP
+  outside this device and a VPN (100.64.0.0/10) and keeps the token out of every log and error.
 
 ## 0.21.151 — 2026-12-09
 
