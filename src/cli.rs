@@ -435,7 +435,7 @@ fn send_needs_a_pane(own: Option<&str>) -> String {
     format!(
         "which pane? use --pane N{own}. imkr send no longer falls back to $IMKR_PANE: \
          up to v0.21.114 a missing --pane meant your own pane, so a forgotten --pane \
-         typed the text into it with Enter — removed on purpose (bug #1526)"
+         typed the text into it with Enter — removed on purpose"
     )
 }
 

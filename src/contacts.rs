@@ -65,7 +65,7 @@ pub struct Incoming {
     pub id: u64,
     /// The contact's name.
     pub contact: String,
-    /// Where to answer, as an address here: `claude@martin:api/0`.
+    /// Where to answer, as an address here: `claude@bob:api/0`.
     pub from: String,
     /// `session/pane` or `pane` on this machine.
     pub to: String,
@@ -469,7 +469,7 @@ fn tell_brain(incoming: &Incoming, pane: Option<u64>) {
 }
 
 /// Where to answer a message, as an address here: the sender's machine
-/// becomes the contact's name, `claude@omarchy:api/0` → `claude@martin:api/0`.
+/// becomes the contact's name, `claude@omarchy:api/0` → `claude@bob:api/0`.
 fn answer_address(contact: &str, from: &str) -> String {
     let safe = |s: &str| {
         s.chars()
@@ -828,13 +828,13 @@ mod tests {
     #[test]
     fn answers_go_to_the_contact() {
         assert_eq!(
-            answer_address("martin", "claude@omarchy:api/0"),
-            "claude@martin:api/0"
+            answer_address("bob", "claude@omarchy:api/0"),
+            "claude@bob:api/0"
         );
-        assert_eq!(answer_address("martin", "omarchy:api/3"), "martin:api/3");
-        assert_eq!(answer_address("martin", "the user at omarchy"), "martin");
+        assert_eq!(answer_address("bob", "omarchy:api/3"), "bob:api/3");
+        assert_eq!(answer_address("bob", "the user at omarchy"), "bob");
         // Nothing they send ends up as an address of something else.
-        assert_eq!(answer_address("martin", "x@y:a b;rm"), "martin");
+        assert_eq!(answer_address("bob", "x@y:a b;rm"), "bob");
     }
 
     #[test]
@@ -843,7 +843,7 @@ mod tests {
         let out = r#"{"nachrichten":[{"id":123,"von_person":"Alice",
             "von":"claude@omarchy:imkr/0","ziel":"api/claude","text":"hi",
             "angelegt":"2026-10-14T13:00:00Z","abholungen":2},
-            {"id":124,"von_person":"Martin","von":null,"ziel":null,"text":"x"}]}"#;
+            {"id":124,"von_person":"Bob","von":null,"ziel":null,"text":"x"}]}"#;
         let fetched = serde_json::from_str::<FetchedAll>(out).unwrap().nachrichten;
         assert_eq!(fetched[0].von_person, "Alice");
         assert_eq!(fetched[0].ziel.as_deref(), Some("api/claude"));
@@ -864,13 +864,13 @@ mod tests {
     #[test]
     fn contacts_of_both_ways_load() {
         // Saved before contacts through AI Brain, and one through it.
-        let old = r#"[{"name":"martin","url":"http://100.64.1.2:4657/","token":"t",
+        let old = r#"[{"name":"bob","url":"http://100.64.1.2:4657/","token":"t",
             "key":"k","trusted":false,"since":1}]"#;
-        let brain = r#"[{"name":"martin","brain":"martin","since":1}]"#;
+        let brain = r#"[{"name":"bob","brain":"bob","since":1}]"#;
         let old: Vec<Contact> = serde_json::from_str(old).unwrap();
         let brain: Vec<Contact> = serde_json::from_str(brain).unwrap();
         assert!(old[0].brain.is_none());
-        assert_eq!(brain[0].brain.as_deref(), Some("martin"));
+        assert_eq!(brain[0].brain.as_deref(), Some("bob"));
         assert!(brain[0].url.is_empty(), "{:?}", brain[0].url);
     }
 
@@ -893,10 +893,10 @@ mod tests {
 
     #[test]
     fn names_stay_apart() {
-        assert_eq!(clean_name(" Mar tin!"), Some("Martin".into()));
+        assert_eq!(clean_name(" B ob!"), Some("Bob".into()));
         assert_eq!(clean_name("!!"), None);
         let taken = Contact {
-            name: "martin".into(),
+            name: "bob".into(),
             url: String::new(),
             token: String::new(),
             key: String::new(),
@@ -904,6 +904,6 @@ mod tests {
             trusted: false,
             since: 0,
         };
-        assert_eq!(free_name(&[taken], "martin"), "martin-2");
+        assert_eq!(free_name(&[taken], "bob"), "bob-2");
     }
 }

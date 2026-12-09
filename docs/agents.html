@@ -1337,13 +1337,13 @@ and you theirs, without ssh to each other's machines. Pair once, both sides turn
 (<code>web = true</code>) in a VPN such as NetBird or Tailscale:</p>
 <pre><code class="language-bash">imkr connect invite                                 # you: prints a code, good for 10 minutes
 imkr connect join http://100.64.1.2:4657/ ABCD-EFGH # they: what invite printed
-imkr msg martin:api/claude &quot;Can you look at the login bug?&quot;
+imkr msg bob:api/claude &quot;Can you look at the login bug?&quot;
 </code></pre>
 <p>Without a common network, AI Brain carries the messages: it knows the people and who may write
 to whom, imkr goes through <code>ai-brain-harness</code> (connected with <code>ai-brain-harness connect</code>) and signs in
 nowhere itself.</p>
-<pre><code class="language-bash">imkr connect brain martin                           # both sides, each with the other's name
-imkr msg martin:api/claude &quot;Can you look at the login bug?&quot;
+<pre><code class="language-bash">imkr connect brain bob                           # both sides, each with the other's name
+imkr msg bob:api/claude &quot;Can you look at the login bug?&quot;
 </code></pre>
 <p>Every imkr with such a contact asks AI Brain every 30 seconds while it runs (<code>imkr connect fetch</code>
 does it now).</p>

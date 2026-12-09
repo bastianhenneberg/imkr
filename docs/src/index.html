@@ -200,10 +200,10 @@ sequenceDiagram
   <div class="figure">
 <pre class="mermaid">
 flowchart LR
-    A["imkr msg martin:api/claude"] --> Q{contact}
-    Q -->|shared VPN| N[HTTP to martin's imkr web]
+    A["imkr msg bob:api/claude"] --> Q{contact}
+    Q -->|shared VPN| N[HTTP to bob's imkr web]
     Q -->|no shared network| B[AI Brain]
-    B -->|fetched every 30 s| F[martin's imkr]
+    B -->|fetched every 30 s| F[bob's imkr]
     N --> I[inbox · Ctrl+B i]
     F --> I
     I -->|Enter| P[typed in once idle]

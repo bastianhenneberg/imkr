@@ -1044,7 +1044,7 @@ and you theirs, without ssh to each other's machines. Pair once, both sides turn
 ```bash
 imkr connect invite                                 # you: prints a code, good for 10 minutes
 imkr connect join http://100.64.1.2:4657/ ABCD-EFGH # they: what invite printed
-imkr msg martin:api/claude "Can you look at the login bug?"
+imkr msg bob:api/claude "Can you look at the login bug?"
 ```
 
 Without a common network, AI Brain carries the messages: it knows the people and who may write
@@ -1052,8 +1052,8 @@ to whom, imkr goes through `ai-brain-harness` (connected with `ai-brain-harness 
 nowhere itself.
 
 ```bash
-imkr connect brain martin                           # both sides, each with the other's name
-imkr msg martin:api/claude "Can you look at the login bug?"
+imkr connect brain bob                           # both sides, each with the other's name
+imkr msg bob:api/claude "Can you look at the login bug?"
 ```
 
 Every imkr with such a contact asks AI Brain every 30 seconds while it runs (`imkr connect fetch`

@@ -116,12 +116,12 @@ Colleagues with their own imkr can message your agents, and you theirs. Two ways
 
 ```mermaid
 flowchart TB
-    A["your agent<br/>imkr msg martin:api/claude …"] --> Q{contact martin}
-    Q -->|paired over a VPN| N["HTTP to martin's imkr web<br/>(NetBird, Tailscale)"]
+    A["your agent<br/>imkr msg bob:api/claude …"] --> Q{contact bob}
+    Q -->|paired over a VPN| N["HTTP to bob's imkr web<br/>(NetBird, Tailscale)"]
     Q -->|through AI Brain| B["ai-brain-harness message send<br/>→ AI Brain"]
-    B -->|every 30 s| F["martin's imkr fetches<br/>ai-brain-harness message fetch"]
+    B -->|every 30 s| F["bob's imkr fetches<br/>ai-brain-harness message fetch"]
     N --> I
-    F --> I["martin's inbox<br/>Ctrl+B i"]
+    F --> I["bob's inbox<br/>Ctrl+B i"]
     I -->|Enter accepts| P[typed into his pane once idle]
     I -->|x declines| X[gone]
 ```
@@ -129,8 +129,8 @@ flowchart TB
 Through AI Brain:
 
 ```bash
-imkr connect brain martin                         # both sides, each with the other's name
-imkr msg martin:api/claude "Can you look at the login bug?"
+imkr connect brain bob                         # both sides, each with the other's name
+imkr msg bob:api/claude "Can you look at the login bug?"
 ```
 
 Over a VPN, where both can reach each other:
@@ -141,7 +141,7 @@ imkr connect join http://100.64.1.2:4657/ ABCD-EFGH # they
 ```
 
 Messages from a contact wait until accepted, in `Ctrl+B i` or `imkr connect inbox`.
-`imkr connect trust martin` types them in right away. A contact sends text only: no screens, no
+`imkr connect trust bob` types them in right away. A contact sends text only: no screens, no
 keys, no shell.
 
 ### Delivered once, even when two imkr servers fetch
