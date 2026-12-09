@@ -188,7 +188,7 @@ def scenario(binary, source_tool, failure=None, provider=False, resume=False, br
                 assert not (root/'stopped').exists(),failure
                 if failure=='dir-missing':assert not targetdir.exists(),'switch must not create directories'
                 os.kill(int((root/'source-ready').read_text()),0)
-                if mapping=='none':assert '/status' in r.stderr and '--source-session UUID' in r.stderr,r.stderr
+                if mapping=='none':assert '/status' in r.stderr and '--source-session' in r.stderr,r.stderr
                 print('PASS',source_tool,mapping or failure,'refuses with source alive',flush=True)
                 return
             assert r.returncode==0,(r.stdout,r.stderr)
@@ -253,7 +253,11 @@ if __name__=='__main__':
     for fail in ('missing','write','draft'):scenario(binary,'claude',fail)
     scenario(binary,'codex','missing')
 
-    for tool in ('claude','codex'):scenario(binary,tool,resume=True)
+    # Codex resumes only into its own id (from its hooks or --source-session),
+    # never `resume --last`; without one the switch refuses, source alive.
+    scenario(binary,'claude',resume=True)
+    scenario(binary,'codex',resume=True,mapping='explicit')
+    scenario(binary,'codex',resume=True,mapping='none')
 
     for tool in ('claude','codex'):
         scenario(binary,tool,'cwd-missing')
@@ -262,7 +266,7 @@ if __name__=='__main__':
     for tool in ('claude','codex'):
         scenario(binary,tool,brief=True)
         scenario(binary,tool,'brief-missing',brief=True)
-        scenario(binary,tool,resume=True,brief=True)
+        scenario(binary,tool,resume=True,brief=True,mapping='explicit' if tool=='codex' else None)
 
     if len(sys.argv)>2:
         old=str(Path(sys.argv[2]).resolve())
@@ -273,7 +277,7 @@ if __name__=='__main__':
     for tool in ('claude','codex'):
         scenario(binary,tool,explicit_dir=True,brief=True)
         scenario(binary,tool,explicit_dir=True)
-        scenario(binary,tool,resume=True,explicit_dir=True)
+        scenario(binary,tool,resume=True,explicit_dir=True,mapping='explicit' if tool=='codex' else None)
         for fail in ('dir-missing','dir-notdirectory','dir-race'):scenario(binary,tool,fail,brief=True,explicit_dir=True)
 
     if os.geteuid()!=0:
