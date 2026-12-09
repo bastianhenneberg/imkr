@@ -21,16 +21,22 @@ sealed interface Route {
     /** While the stored pairing is read. */
     data object Starting : Route
 
-    /**
-     * Pairing. [link] is a link the app was opened with; [lost] says a stored
-     * pairing could not be read any more.
-     */
+    /** Pairing. [link] is a link the app was opened with; [reason] why pairing is asked again. */
     data class Pair(
         val link: String? = null,
-        val lost: Boolean = false,
+        val reason: PairAgain? = null,
     ) : Route
 
     data object Sessions : Route
+}
+
+/** Why the app asks to pair again. */
+enum class PairAgain {
+    /** The stored pairing could not be read any more. */
+    Lost,
+
+    /** The machine does not know this device any more. */
+    Revoked,
 }
 
 /**
@@ -40,7 +46,7 @@ sealed interface Route {
  */
 class AppViewModel(
     private val store: PairingStore,
-    io: CoroutineDispatcher,
+    private val io: CoroutineDispatcher,
 ) : ViewModel() {
     val backStack = mutableStateListOf<Route>(Route.Starting)
 
@@ -65,7 +71,7 @@ class AppViewModel(
                 }
 
                 Stored.Lost -> {
-                    showOnly(Route.Pair(lost = true))
+                    showOnly(Route.Pair(reason = PairAgain.Lost))
                 }
             }
             openedEarly?.let(::openLink)
@@ -86,6 +92,13 @@ class AppViewModel(
     fun onPaired(now: Paired) {
         paired = now
         showOnly(Route.Sessions)
+    }
+
+    /** Drops the pairing, its key included, and asks to pair again. */
+    fun forget(reason: PairAgain?) {
+        paired = null
+        showOnly(Route.Pair(reason = reason))
+        viewModelScope.launch { withContext(io) { store.clear() } }
     }
 
     /** Back. With one screen left, Navigation 3 lets the system close the app instead. */

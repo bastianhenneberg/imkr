@@ -4,9 +4,12 @@ import dev.imkr.app.core.Client
 import dev.imkr.app.core.Core
 import dev.imkr.app.pairing.PairingStore
 import dev.imkr.app.pairing.Stored
+import uniffi.imkr_mobile.Host
 import uniffi.imkr_mobile.PairLink
 import uniffi.imkr_mobile.PairLinkException
 import uniffi.imkr_mobile.Paired
+import uniffi.imkr_mobile.Pane
+import uniffi.imkr_mobile.Session
 import uniffi.imkr_mobile.State
 
 const val GOOD_LINK = "http://100.64.1.2:7681/pair?code=abc123"
@@ -45,8 +48,37 @@ class FakeCore : Core {
     }
 }
 
+val CODEX = Pane(4u, "codex", "notes", "working", 7u, "", "")
+
+/** A machine with an agent waiting, a shell, a stopped session, and another machine. */
+val STATE =
+    State(
+        machine = "proofbox",
+        version = "0.21.151",
+        sessions =
+            listOf(
+                Session(
+                    name = "work",
+                    dormant = null,
+                    panes =
+                        listOf(
+                            Pane(1u, "claude", "imkr", "blocked", 125u, "Reviewing the diff", "Allow? (y/n)"),
+                            Pane(2u, "zsh", "imkr", "", 0u, "", ""),
+                        ),
+                ),
+                Session(name = "old", dormant = "stopped", panes = emptyList()),
+            ),
+        hosts =
+            listOf(
+                Host(
+                    host = "laptop",
+                    sessions = listOf(Session("notes", null, listOf(CODEX))),
+                ),
+            ),
+    )
+
 class FakeClient : Client {
-    var answer: () -> State = { State("proofbox", "0.21", sessions = emptyList(), hosts = emptyList()) }
+    var answer: () -> State = { STATE }
     var calls = 0
     var closed = false
     val sent = mutableListOf<List<Any?>>()

@@ -1,0 +1,58 @@
+package dev.imkr.app.sessions
+
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import dev.imkr.app.STATE
+import dev.imkr.app.core.Problem
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+@RunWith(RobolectricTestRunner::class)
+class SessionsScreenTest {
+    @get:Rule val compose = createComposeRule()
+
+    private var refreshed = 0
+
+    private fun show(state: SessionsUiState) {
+        compose.setContent { SessionsScreen("proofbox", state, onRefresh = { refreshed++ }) }
+    }
+
+    @Test
+    fun `sessions of every machine with their panes and agent states`() {
+        show(SessionsUiState.Shown(STATE))
+        compose.onNodeWithText("work").assertExists()
+        compose.onNodeWithText("claude · imkr").assertExists()
+        compose.onNodeWithText("Reviewing the diff").assertExists()
+        // imkr's "blocked" reads as waiting, with how long.
+        compose.onNodeWithText("waiting").assertExists()
+        compose.onNodeWithText("for 2 minutes").assertExists()
+        compose.onNodeWithText("zsh · imkr").assertExists()
+        compose.onNodeWithText("(stopped)").assertExists()
+        compose.onNodeWithText("laptop").assertExists()
+        // Below the fold: scrolled to, as a person would.
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("codex · notes"))
+        compose.onNodeWithText("working").assertExists()
+    }
+
+    @Test
+    fun `an unreachable machine can be retried`() {
+        show(SessionsUiState.Failed(Problem.Unreachable("100.64.1.2", 7681, "nothing listens there")))
+        compose.onNodeWithText("Cannot reach 100.64.1.2, port 7681: nothing listens there.").assertExists()
+        compose.onNodeWithText("Try again").performClick()
+        assertEquals(1, refreshed)
+    }
+
+    @Test
+    fun `stale sessions say why`() {
+        show(SessionsUiState.Shown(STATE, problem = Problem.Server(500, "broken")))
+        compose.onNodeWithText("Not up to date: The machine said: broken (HTTP 500).").assertExists()
+        compose.onNodeWithText("work").assertExists()
+    }
+}

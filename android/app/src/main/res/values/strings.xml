@@ -12,7 +12,32 @@
     <string name="pair_device_name_hint">The machine lists the device under this name.</string>
     <string name="pair_other_link">Other link</string>
     <string name="pair_confirm">Pair</string>
+    <string name="pair_revoked">The machine does not know this device any more: pair it again.</string>
     <string name="pair_lost">The pairing stored on this phone cannot be read any more (a restore or a new screen lock): pair again.</string>
+
+    <string name="sessions_retry">Try again</string>
+    <string name="sessions_stale">Not up to date: %1$s</string>
+    <string name="sessions_none">No sessions.</string>
+    <string name="sessions_dormant">(%1$s)</string>
+    <string name="sessions_pane">%1$s · %2$s</string>
+    <plurals name="since_seconds">
+        <item quantity="one">for %d second</item>
+        <item quantity="other">for %d seconds</item>
+    </plurals>
+    <plurals name="since_minutes">
+        <item quantity="one">for %d minute</item>
+        <item quantity="other">for %d minutes</item>
+    </plurals>
+    <plurals name="since_hours">
+        <item quantity="one">for %d hour</item>
+        <item quantity="other">for %d hours</item>
+    </plurals>
+
+    <string name="agent_working">working</string>
+    <string name="agent_waiting">waiting</string>
+    <string name="agent_done">done</string>
+    <string name="agent_failed">failed</string>
+    <string name="agent_idle">idle</string>
 
     <string name="problem_not_paired">This device is not paired with the machine (any more): pair it again.</string>
     <string name="problem_wrong_code">The code was not accepted: %1$s. Run imkr web pair again for a new one.</string>

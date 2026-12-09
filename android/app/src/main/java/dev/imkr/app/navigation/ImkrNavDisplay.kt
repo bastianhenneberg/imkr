@@ -1,7 +1,6 @@
 package dev.imkr.app.navigation
 
 import android.os.Build
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -16,6 +15,9 @@ import androidx.navigation3.ui.NavDisplay
 import dev.imkr.app.AppGraph
 import dev.imkr.app.pairing.PairScreen
 import dev.imkr.app.pairing.PairViewModel
+import dev.imkr.app.sessions.SessionsScreen
+import dev.imkr.app.sessions.SessionsUiState
+import dev.imkr.app.sessions.SessionsViewModel
 import dev.imkr.app.ui.SecureWindow
 
 /** The app's screens, by [AppViewModel.backStack]. */
@@ -45,10 +47,17 @@ fun ImkrNavDisplay(
                     val state by pairing.state.collectAsStateWithLifecycle()
                     state.paired?.let { paired -> LaunchedEffect(paired) { navigation.onPaired(paired) } }
                     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { pairing.forgetCode() }
-                    PairScreen(state, route.lost, pairing)
+                    PairScreen(state, route.reason, pairing)
                 }
                 entry<Route.Sessions> {
-                    Text(navigation.paired?.machine.orEmpty())
+                    val paired = navigation.paired ?: return@entry
+                    val sessions = viewModel { SessionsViewModel(graph.core.connect(paired), graph.io) }
+                    // Collected only while the app is in the foreground: the polling stops behind it.
+                    val state by sessions.state.collectAsStateWithLifecycle()
+                    if (state == SessionsUiState.Unpaired) {
+                        LaunchedEffect(Unit) { navigation.forget(PairAgain.Revoked) }
+                    }
+                    SessionsScreen(paired.machine, state, sessions::refresh)
                 }
             },
     )

@@ -26,6 +26,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.imkr.app.R
+import dev.imkr.app.navigation.PairAgain
 import dev.imkr.app.ui.problemText
 import uniffi.imkr_mobile.PairLink
 
@@ -36,7 +37,7 @@ import uniffi.imkr_mobile.PairLink
 @Composable
 fun PairScreen(
     state: PairUiState,
-    lost: Boolean,
+    reason: PairAgain?,
     actions: PairActions,
     modifier: Modifier = Modifier,
 ) {
@@ -52,8 +53,13 @@ fun PairScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text(stringResource(R.string.pair_title), style = MaterialTheme.typography.headlineMedium)
-            if (lost) {
-                Text(stringResource(R.string.pair_lost), color = MaterialTheme.colorScheme.error)
+            reason?.let {
+                val text =
+                    when (it) {
+                        PairAgain.Lost -> R.string.pair_lost
+                        PairAgain.Revoked -> R.string.pair_revoked
+                    }
+                Text(stringResource(text), color = MaterialTheme.colorScheme.error)
             }
             val link = state.link
             if (link == null) {

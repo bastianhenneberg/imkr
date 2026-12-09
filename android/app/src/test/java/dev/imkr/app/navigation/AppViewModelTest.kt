@@ -45,7 +45,7 @@ class AppViewModelTest {
             val store = FakeStore(Stored.Lost)
             val vm = started(store)
             advanceUntilIdle()
-            assertEquals(listOf(Route.Pair(lost = true)), vm.backStack)
+            assertEquals(listOf(Route.Pair(reason = PairAgain.Lost)), vm.backStack)
             assertEquals(1, store.cleared)
         }
 
@@ -80,5 +80,19 @@ class AppViewModelTest {
             vm.onPaired(paired("other"))
             assertEquals(listOf(Route.Sessions), vm.backStack)
             assertEquals("other", vm.paired?.machine)
+        }
+
+    @Test
+    fun `forgetting drops the pairing and its key`() =
+        runTest(main.dispatcher) {
+            val store = FakeStore(Stored.Found(paired()))
+            val vm = started(store)
+            advanceUntilIdle()
+            vm.forget(PairAgain.Revoked)
+            advanceUntilIdle()
+            assertEquals(listOf(Route.Pair(reason = PairAgain.Revoked)), vm.backStack)
+            assertNull(vm.paired)
+            assertEquals(Stored.Nothing, store.stored)
+            assertEquals(1, store.cleared)
         }
 }

@@ -11,6 +11,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import dev.imkr.app.LINK
 import dev.imkr.app.core.Problem
+import dev.imkr.app.navigation.PairAgain
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -49,7 +50,7 @@ class PairScreenTest {
 
     private val recorder = Recorder()
 
-    private fun show(lost: Boolean = false) = compose.setContent { PairScreen(recorder.state, lost, recorder) }
+    private fun show(reason: PairAgain? = null) = compose.setContent { PairScreen(recorder.state, reason, recorder) }
 
     @Test
     fun `a link is pasted and read`() {
@@ -96,7 +97,13 @@ class PairScreenTest {
 
     @Test
     fun `a lost pairing asks to pair again`() {
-        show(lost = true)
-        compose.onNodeWithText("pair again", substring = true).assertExists()
+        show(PairAgain.Lost)
+        compose.onNodeWithText("cannot be read any more", substring = true).assertExists()
+    }
+
+    @Test
+    fun `a revoked pairing says the machine forgot the device`() {
+        show(PairAgain.Revoked)
+        compose.onNodeWithText("does not know this device any more", substring = true).assertExists()
     }
 }
