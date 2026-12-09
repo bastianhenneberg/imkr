@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.21.149 — 2026-12-09
+
+- Code structure: `app.rs` is now `src/app/` (one file per theme), `cli.rs` is `src/cli/` (one file
+  per command); the longest functions are split into named steps. No change in behaviour.
+
 ## 0.21.148 — 2026-12-09
 
 - Code: clippy::pedantic is on; comments carry no ticket numbers, dates or names.
