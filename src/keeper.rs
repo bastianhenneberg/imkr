@@ -1,0 +1,1672 @@
+//! Keepers and their bees (#9133): a session whose agent only steers
+//! (`imkr keeper`), and the work sessions it starts, one per task, each
+//! with a fresh context and a briefing (`imkr spawn`).
+//!
+//! imkr brings the craft only: what a keeper does with it is the `keeper`
+//! skill, which comes from AI Brain.
+
+use std::io::{IsTerminal, Read};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
+
+use crate::client;
+use crate::layout::PaneId;
+use crate::protocol::{self, Request};
+
+/// What marks a keeper's session in every list, in the theme's accent.
+pub const MARK: &str = "⚑";
+
+/// The skill a keeper's agent is started with.
+pub const SKILL: &str = "keeper";
+
+/// How long an agent may take to start before `keeper` and `spawn` give up.
+const READY_WITHIN: Duration = Duration::from_secs(120);
+
+/// A bee as its keeper remembers it, in `bees.json`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Bee {
+    /// Its session's name.
+    pub name: String,
+    /// Where `imkr msg` reaches it: `machine:session/pane`.
+    pub address: String,
+    #[serde(default)]
+    pub host: Option<String>,
+    #[serde(default)]
+    pub dir: Option<String>,
+    #[serde(default)]
+    pub worktree: bool,
+    /// The AI Brain task it works on.
+    #[serde(default)]
+    pub task: Option<u64>,
+    /// The briefing, as a path on the bee's machine.
+    pub brief: String,
+    /// When it was started, seconds since 1970.
+    pub at: u64,
+}
+
+/// The folder of keeper `name`: `<state>/keeper/<name>/`.
+pub fn dir(name: &str) -> Result<PathBuf> {
+    Ok(crate::persist::state_dir()?.join("keeper").join(name))
+}
+
+/// Creates a keeper's folder with `briefings/`, `befehle/` and
+/// `keeper-stand.md`, leaving what is there.
+///
+/// `befehle/` holds what passes between bee and keeper only: a command a
+/// bee may not run itself and its result. They landed loose in the
+/// shared folder for people (`codingshare`), 500 of them in a month —
+/// no one had said where they go.
+pub fn prepare(dir: &Path) -> Result<()> {
+    for sub in ["briefings", BEFEHLE] {
+        std::fs::create_dir_all(dir.join(sub))
+            .with_context(|| format!("cannot create {}", dir.display()))?;
+    }
+    let notes = dir.join("keeper-stand.md");
+    if !notes.exists() {
+        std::fs::write(
+            &notes,
+            "# Keeper\n\nPer bee: address, task, briefing, last message, open approvals.\n",
+        )?;
+    }
+    Ok(())
+}
+
+/// Below a keeper's folder: commands bees hand over and their results.
+pub const BEFEHLE: &str = "befehle";
+
+/// `base`, or `base-2`, `base-3` … the first that is not `taken`.
+pub fn free_name(base: &str, taken: impl Fn(&str) -> bool) -> String {
+    if !taken(base) {
+        return base.to_owned();
+    }
+    (2..)
+        .map(|n| format!("{base}-{n}"))
+        .find(|name| !taken(name))
+        .expect("an unbounded range ends only with a free name")
+}
+
+/// Whether session `name` runs here or comes back by itself (stopped by a
+/// reboot or crash). One ended on purpose frees its name: a keeper started
+/// again under it finds its folder and notes where it left them.
+pub fn session_taken(name: &str) -> bool {
+    protocol::sessions().iter().any(|s| s == name)
+        || crate::persist::dormant_sessions(&[])
+            .iter()
+            .any(|d| d.name == name && !d.closed)
+}
+
+/// Where `tool` looks for skills: its own folder, a config folder set in
+/// the environment, and those of the accounts imkr keeps. Empty for an
+/// agent whose skills imkr does not know.
+pub fn skill_dirs(tool: &str, home: &Path, state: &Path, env: &[Option<PathBuf>]) -> Vec<PathBuf> {
+    let own: &[&str] = match tool {
+        "claude" => &[".claude/skills"],
+        "codex" => &[".codex/skills", ".agents/skills"],
+        _ => return Vec::new(),
+    };
+    let mut dirs: Vec<PathBuf> = own.iter().map(|d| home.join(d)).collect();
+    dirs.extend(env.iter().flatten().map(|d| d.join("skills")));
+    if let Ok(accounts) = std::fs::read_dir(state.join("accounts").join(tool)) {
+        let mut found: Vec<PathBuf> = accounts
+            .flatten()
+            .map(|a| a.path().join("skills"))
+            .collect();
+        found.sort();
+        dirs.extend(found);
+    }
+    dirs
+}
+
+/// Whether one of `dirs` has the skill `name`.
+pub fn has_skill(dirs: &[PathBuf], name: &str) -> bool {
+    dirs.iter().any(|d| d.join(name).join("SKILL.md").is_file())
+}
+
+/// Whether `tool` can be a keeper on this machine: it has the skill, or
+/// imkr does not know where its skills are.
+pub fn has_skill_here(tool: &str) -> bool {
+    check_skill(tool).is_ok()
+}
+
+/// Says how to get the keeper skill when `tool` has none here, or nothing
+/// when it has (or its skills are unknown to imkr).
+fn check_skill(tool: &str) -> Result<()> {
+    let home = PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?);
+    let env = match tool {
+        "claude" => vec![std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from)],
+        "codex" => vec![std::env::var_os("CODEX_HOME").map(PathBuf::from)],
+        _ => Vec::new(),
+    };
+    let dirs = skill_dirs(tool, &home, &crate::persist::state_dir()?, &env);
+    if dirs.is_empty() || has_skill(&dirs, SKILL) {
+        return Ok(());
+    }
+    bail!("{}", missing_skill(tool, &dirs))
+}
+
+/// The message for a missing keeper skill.
+pub fn missing_skill(tool: &str, looked: &[PathBuf]) -> String {
+    let looked: Vec<String> = looked.iter().map(|d| d.display().to_string()).collect();
+    format!(
+        "no `{SKILL}` skill for {tool} on this machine (looked in {}).\n\
+         imkr brings the commands, the skill comes from AI Brain:\n  \
+         ai-brain-harness select --dazu skill/{SKILL}\n  \
+         ai-brain-harness sync --apply\n\
+         then run this again",
+        looked.join(", ")
+    )
+}
+
+/// What a keeper's agent gets typed in first: its skill, and where it
+/// keeps its briefings and notes.
+pub fn first_input(tool: &str, dir: &Path) -> String {
+    let folder = format!(
+        "Keeper folder: {} (briefings/ for the briefings, befehle/ for commands and results between bees and you, keeper-stand.md for your notes)",
+        dir.display()
+    );
+    match tool {
+        "claude" => format!("/{SKILL} {folder}"),
+        "codex" => format!("${SKILL} {folder}"),
+        _ => format!("Use the skill {SKILL}. {folder}"),
+    }
+}
+
+/// The message that hands a bee its briefing.
+pub fn brief_message(brief: &str, task: Option<u64>) -> String {
+    match task {
+        Some(task) => format!("Read your briefing and work through it (task #{task}): {brief}"),
+        None => format!("Read your briefing and work through it: {brief}"),
+    }
+}
+
+fn lock(dir: &Path) -> Result<std::fs::File> {
+    use std::os::fd::AsRawFd;
+    std::fs::create_dir_all(dir)?;
+    let path = dir.join("bees.lock");
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)?;
+    // SAFETY: flock on a descriptor we own; released when `file` closes.
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
+        bail!("cannot lock {}", path.display());
+    }
+    Ok(file)
+}
+
+/// The bees of the keeper in `dir`, oldest first.
+pub fn bees(dir: &Path) -> Vec<Bee> {
+    std::fs::read_to_string(dir.join("bees.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+/// Adds `bee` to the keeper in `dir`, in place of one of the same name.
+pub fn record(dir: &Path, bee: Bee) -> Result<()> {
+    let _lock = lock(dir)?;
+    let mut all = bees(dir);
+    all.retain(|b| b.name != bee.name);
+    all.push(bee);
+    let path = dir.join("bees.json");
+    let new = dir.join("bees.json.new");
+    std::fs::write(&new, serde_json::to_string_pretty(&all)?)?;
+    std::fs::rename(&new, &path)?;
+    Ok(())
+}
+
+/// The bee of the keeper in `dir` that `address` (as `imkr msg` takes
+/// it, or as a bee signs its messages) is: the session tells.
+pub fn bee_at<'a>(bees: &'a [Bee], address: &str) -> Option<&'a Bee> {
+    let (_, session, _) = crate::cli::parse_address(address).ok()?;
+    let session = session?;
+    bees.iter().rev().find(|b| b.name == session)
+}
+
+/// Where a briefing given on stdin is kept on the bee's machine, readable
+/// by its owner only: it may tell internals.
+fn keep_brief(state: &Path, name: &str, text: &str) -> Result<PathBuf> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let dir = state.join("bees");
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join(format!("{name}.md"));
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&path)?;
+    std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+    file.write_all(text.as_bytes())?;
+    Ok(path)
+}
+
+/// How a started agent came up.
+#[derive(Debug, PartialEq)]
+enum Ready {
+    Idle,
+    /// It asks something first, e.g. whether to trust a new folder: that
+    /// is the user's to answer.
+    Asking,
+}
+
+/// The agent a keeper or bee starts and the placeholder that starts it
+/// (`Config::expand_agents`): the default agent, or with `account`
+/// (`NAME` or `TOOL:NAME`) that account's agent in it, which must be
+/// logged in (#9291).
+///
+/// Without one it takes the freest account of the default agent
+/// (`start_in`, #9899) and says which in the third value; before, every
+/// bee started in the default account, also when that one was nearly
+/// used up and another nearly whole.
+pub fn agent_for(
+    account: Option<&str>,
+    config: &crate::config::Config,
+) -> Result<(String, String, Option<String>)> {
+    let default = config.default_agent.as_str();
+    let Some(given) = account else {
+        return Ok(start_in(default, config));
+    };
+    let store = crate::account::Store::here()?;
+    // A bare agent (`--account codex`, also what a bee inherits, #9514):
+    // that agent in its freest account, unless an account is named so.
+    // Never another agent: its `standard` account is always there, and
+    // one that is not logged in starts at its own login. Any agent imkr
+    // knows or the config starts (`[agent_commands] ollama = …`, #9293).
+    if starts_agent(given, config)
+        && crate::account::TOOLS
+            .iter()
+            .all(|t| store.named(t, given).is_none())
+    {
+        return Ok(start_in(given, config));
+    }
+    let (tool, name) = match given.split_once(':') {
+        Some((tool, name)) => (Some(tool), name),
+        None => (None, given),
+    };
+    let found = match tool {
+        Some(tool) => store.named(tool, name),
+        // The default agent's first, as it would start without one.
+        None => store.named(default, name).or_else(|| {
+            let all: Vec<_> = crate::account::TOOLS
+                .iter()
+                .filter_map(|t| store.named(t, name))
+                .collect();
+            (all.len() == 1).then(|| all[0].clone())
+        }),
+    };
+    let account = found.with_context(|| format!("no account {given}, see `imkr account`"))?;
+    if !store.logged_in(&account) {
+        bail!(
+            "account {given} is not logged in: `imkr account login {}:{}`",
+            account.tool,
+            account.name
+        );
+    }
+    Ok((
+        account.tool.clone(),
+        format!("<{}@{}>", account.tool, account.name),
+        None,
+    ))
+}
+
+/// What starts `tool` in its default account (`Config::expand_agents`):
+/// `<codex>`, `<pi>`, `<ollama>`, never `<agent>`, which is the *default*
+/// agent and would start claude for a codex bee (#9514) and, until #9293,
+/// for every pi or opencode bee.
+fn placeholder(tool: &str) -> String {
+    format!("<{tool}>")
+}
+
+/// Whether `name` is an agent a placeholder starts: one imkr knows, one of
+/// the config's `extra_agents`, or one of its `agent_commands`.
+fn starts_agent(name: &str, config: &crate::config::Config) -> bool {
+    crate::agent::is_agent(name) || config.agent_commands.contains_key(name)
+}
+
+/// The agent that runs for `name`: the program its command starts when
+/// imkr knows that one (`ollama = "codex --oss …"` runs codex, whose skill,
+/// hooks and screens count), else `name`.
+fn runs_as(name: &str, config: &crate::config::Config) -> String {
+    let command = config.agent_command(name);
+    command
+        .split_whitespace()
+        .next()
+        .map(|first| first.rsplit('/').next().unwrap_or(first))
+        .filter(|program| crate::agent::is_agent(program))
+        .unwrap_or(name)
+        .to_owned()
+}
+
+/// The agent among `chain` (the names of the processes from the caller up,
+/// nearest first) that runs this command: a keeper's `imkr spawn` runs in
+/// a shell of its agent (#9514).
+fn agent_in(chain: &[String]) -> Option<String> {
+    chain
+        .iter()
+        .find(|name| crate::agent::is_agent(name))
+        .cloned()
+}
+
+/// The agent this command was called from, by the process names above
+/// it (`/proc`), or none when a person typed it in a shell.
+fn calling_agent() -> Option<String> {
+    let mut chain = Vec::new();
+    let mut pid = std::os::unix::process::parent_id();
+    while pid > 1 && chain.len() < 64 {
+        let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+            break;
+        };
+        // `pid (comm) state ppid …`; comm may hold spaces and brackets.
+        let Some((head, tail)) = stat.rsplit_once(')') else {
+            break;
+        };
+        let comm = head.split_once('(').map_or("", |(_, c)| c);
+        chain.push(comm.to_owned());
+        pid = tail
+            .split_whitespace()
+            .nth(1)
+            .and_then(|p| p.parse().ok())
+            .unwrap_or(0);
+    }
+    agent_in(&chain)
+}
+
+/// Up to how full, in percent of any window, the account of whoever starts
+/// a bee is inherited along with its agent: the
+/// starter's account, unless it is over 90 % full, then the emptiest.
+/// Beyond it the bee goes to the freest account (`start_in`).
+const INHERIT_UNTIL: f64 = 90.0;
+
+/// `tool:name` of the account the calling agent runs in, for a bee to
+/// start in the same one, or `None` to leave the choice to `start_in`:
+/// the caller's account is not to be told, not logged in, or measured at
+/// `INHERIT_UNTIL` or above in one of its windows.
+fn callers_account(tool: &str) -> Option<String> {
+    if !crate::account::TOOLS.contains(&tool) {
+        return None;
+    }
+    let store = crate::account::Store::here().ok()?;
+    let variable = crate::account::variables(tool).first()?;
+    let dir = std::env::var_os(variable).map(std::path::PathBuf::from);
+    let account = account_in(&store, tool, dir.as_deref())?;
+    if !store.logged_in(&account) {
+        return None;
+    }
+    let numbers = crate::usage::cached(START_MEASURED)
+        .or_else(|| crate::usage::limits().ok())
+        .unwrap_or_default();
+    let usage = crate::usage::numbers_for(&numbers, tool, &account.name);
+    inherits(usage).then(|| format!("{tool}:{}", account.name))
+}
+
+/// The account of `tool` whose directory is `dir`, `standard` without one.
+fn account_in(
+    store: &crate::account::Store,
+    tool: &str,
+    dir: Option<&std::path::Path>,
+) -> Option<crate::account::Account> {
+    let all = store.of_tool(tool);
+    match dir {
+        None => all.into_iter().find(|a| a.is_standard()),
+        Some(dir) => all
+            .into_iter()
+            .find(|a| store.dir_of(a).is_some_and(|own| own == dir)),
+    }
+}
+
+/// Whether an account measured at `usage` is still inherited: without
+/// numbers yes, there is nothing that says it is full.
+fn inherits(usage: Option<&crate::usage::AccountUsage>) -> bool {
+    usage.is_none_or(|usage| !crate::usage::reaches(usage, INHERIT_UNTIL))
+}
+
+/// The account an agent placeholder (see `agent_for`) starts in:
+/// `<tool@name>` that one, `<tool>` the default of `tool`.
+fn placeholder_account(
+    store: &crate::account::Store,
+    agent: &str,
+) -> Option<crate::account::Account> {
+    let inner = agent.strip_prefix('<')?.strip_suffix('>')?;
+    match inner.split_once('@') {
+        Some((tool, name)) => store.find(tool, name),
+        None => store.find(inner, &store.default_of(inner)),
+    }
+}
+
+/// Carries the trust in the folders a bee starts in from the account of
+/// whoever starts it into the bee's own (#649): each Claude account keeps
+/// its own trust list, and a bee started in another account than its
+/// keeper's stopped at the question whether to trust a folder its keeper
+/// trusts. Only what the starter's account trusts already, nothing is
+/// answered on anyone's behalf: a bee never answers
+/// a trust question. `from_dir` is the starter's `CLAUDE_CONFIG_DIR`.
+fn carry_starters_trust(
+    store: &crate::account::Store,
+    from_dir: Option<&Path>,
+    agent: &str,
+    dirs: &[PathBuf],
+) -> usize {
+    let Some(into) = placeholder_account(store, agent).filter(|a| a.tool == "claude") else {
+        return 0;
+    };
+    let Some(from) = account_in(store, "claude", from_dir) else {
+        return 0;
+    };
+    if from.name == into.name {
+        return 0;
+    }
+    dirs.iter()
+        .filter(|dir| store.carry_trust(&from, &into, dir).unwrap_or(false))
+        .count()
+}
+
+/// The folders whose trust a bee starting in `cwd` needs: `cwd`, and for
+/// a worktree the main checkout, from which Claude Code lets a worktree
+/// inherit its trust (#9784).
+fn trust_dirs(cwd: &Path, worktree: bool) -> Vec<PathBuf> {
+    let mut dirs = vec![cwd.to_path_buf()];
+    if worktree
+        && let Ok(main) = crate::worktree::main_root(cwd)
+        && main != cwd
+    {
+        dirs.push(main);
+    }
+    dirs
+}
+
+/// How old the measured usage may be to choose the account of a new agent
+/// by. Older numbers are measured again first (`usage::limits`, some
+/// seconds), and the threshold (`Config::account_switch_at`) corrects a
+/// choice that turns out wrong once the agent rests.
+const START_MEASURED: u64 = 600;
+
+/// The agent of `tool` (the default agent) in its freest account, with a
+/// line that says which and why (#9899). Just `<agent>` where there is
+/// nothing to choose: another agent than claude and codex, a single
+/// account, none logged in, or the accounts not readable.
+fn start_in(tool: &str, config: &crate::config::Config) -> (String, String, Option<String>) {
+    let plain = (runs_as(tool, config), placeholder(tool), None);
+    if !crate::account::TOOLS.contains(&tool) {
+        return plain;
+    }
+    let Ok(store) = crate::account::Store::here() else {
+        return plain;
+    };
+    let logged_in = store
+        .of_tool(tool)
+        .iter()
+        .filter(|a| store.logged_in(a))
+        .count();
+    if logged_in < 2 {
+        return plain;
+    }
+    let numbers = crate::usage::cached(START_MEASURED)
+        .or_else(|| crate::usage::limits().ok())
+        .unwrap_or_default();
+    let at = config.account_switch_at;
+    let threshold = (at > 0).then_some(f64::from(at));
+    let Some(((account, _), below)) = store.freest_to_start(tool, &numbers, threshold) else {
+        let note = format!("every {tool} account is used up: starting in the default one");
+        return (tool.to_owned(), placeholder(tool), Some(note));
+    };
+    let default = store.default_of(tool);
+    let label = |name: &str| {
+        let shown = store
+            .find(tool, name)
+            .map(|a| crate::account::shown(&store, &a))
+            .unwrap_or_else(|| name.to_owned());
+        // The window that matters: the one at the threshold, else the week.
+        let window = crate::usage::numbers_for(&numbers, tool, name).and_then(|usage| {
+            match threshold.filter(|at| crate::usage::reaches(usage, *at)) {
+                Some(_) => crate::usage::fullest(usage),
+                None => crate::usage::deciding(usage),
+            }
+        });
+        match window {
+            Some(window) => format!("{shown} ({})", crate::usage::window_label(window)),
+            None => shown,
+        }
+    };
+    let why = if numbers.is_empty() {
+        "no usage measured, so by the list order".to_owned()
+    } else if !below {
+        format!(
+            "every account is at {} or more (account_switch_at), this is the freest of them",
+            crate::config::switch_at_word(at)
+        )
+    } else if account.name == default {
+        "the default account, and none is freer".to_owned()
+    } else {
+        format!("freer than the default {}", label(&default))
+    };
+    let note = format!("{tool} starts in {}: {why}", label(&account.name));
+    (
+        tool.to_owned(),
+        format!("<{}@{}>", account.tool, account.name),
+        Some(note),
+    )
+}
+
+/// Starts session `name` here with `agent` (a placeholder, see
+/// `agent_for`) in `dir`, in a new git worktree `name` of the repository
+/// there with `worktree`, and waits until the agent is ready. Returns its
+/// pane.
+fn start(
+    name: &str,
+    dir: &Path,
+    worktree: bool,
+    by: Option<String>,
+    agent: &str,
+) -> Result<(PathBuf, PaneId, PathBuf, Ready)> {
+    existing_dir(dir)?;
+    let socket = protocol::session_socket(name)?;
+    if std::os::unix::net::UnixStream::connect(&socket).is_ok() {
+        bail!("session {name} runs already");
+    }
+    client::start_server_in(&socket, Some(name), Some(dir))?;
+    let agent = vec![agent.to_owned()];
+    let reply = if worktree {
+        client::request_at(
+            &socket,
+            Request::Worktree {
+                name: name.to_owned(),
+                command: agent,
+                cwd: Some(dir.to_owned()),
+                fresh: true,
+                by: by.clone(),
+            },
+        )
+    } else {
+        client::request_at(
+            &socket,
+            Request::New {
+                command: agent,
+                float: false,
+                workspace: Some(0),
+                cwd: Some(dir.to_owned()),
+                fresh: true,
+                by: by.clone(),
+                ratio: None,
+                above: false,
+                below: false,
+            },
+        )
+    }
+    .with_context(|| format!("session {name} started, but no agent in it"))?;
+    let pane = reply["pane"].as_u64().context("no pane for the agent")? as PaneId;
+    let dir = reply["dir"]
+        .as_str()
+        .map_or_else(|| dir.to_owned(), PathBuf::from);
+    let ready = wait_ready(&socket, pane, name)?;
+    Ok((socket, pane, dir, ready))
+}
+
+/// A folder to start in that is not there is an error, said before
+/// anything starts: else the agent comes up somewhere else and works there
+/// (#9138, `--dir '~/…'` with `--host`).
+fn existing_dir(dir: &Path) -> Result<()> {
+    if !dir.is_dir() {
+        bail!(
+            "there is no folder {} on {}, nothing was started",
+            dir.display(),
+            protocol::machine_name()
+        );
+    }
+    Ok(())
+}
+
+/// Waits until the agent in `pane` is idle twice in a row (a program that
+/// is still drawing its first screen can look quiet for a moment), or
+/// asks something.
+fn wait_ready(socket: &Path, pane: PaneId, name: &str) -> Result<Ready> {
+    let start = Instant::now();
+    let mut quiet = 0;
+    loop {
+        let panes = client::request_at(socket, Request::List)?;
+        let entry = panes
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|p| p["pane"].as_u64() == Some(pane as u64))
+            .with_context(|| format!("the agent in {name} ended right away"))?;
+        let state = entry["state"].as_str().unwrap_or("no agent yet");
+        match state {
+            "idle" | "done" => {
+                quiet += 1;
+                if quiet >= 2 {
+                    return Ok(Ready::Idle);
+                }
+            }
+            "blocked" => return Ok(Ready::Asking),
+            "failed" => bail!(
+                "the agent in {name} failed while starting, see `imkr -s {name} read --pane {pane}`"
+            ),
+            _ => quiet = 0,
+        }
+        if start.elapsed() > READY_WITHIN {
+            bail!(
+                "the agent in {name} was not ready in {} s ({state}), see `imkr -s {name} read --pane {pane}`",
+                READY_WITHIN.as_secs()
+            );
+        }
+        std::thread::sleep(Duration::from_millis(700));
+    }
+}
+
+/// The address of `pane` in session `session` on this machine.
+fn address(session: &str, pane: PaneId) -> String {
+    format!("{}:{session}/{pane}", protocol::machine_name())
+}
+
+/// An agent asking something before it starts (e.g. whether to trust a
+/// new folder) is the user's to answer: said with where it is and what
+/// to send afterwards.
+fn waits_for_answer(address: &str, then: &str) -> anyhow::Error {
+    anyhow::anyhow!(
+        "{address} is waiting for an answer before it starts (e.g. whether to trust the \
+         folder), nothing was answered for you.\n\
+         see it:  imkr read {address}\n\
+         then:    {then}"
+    )
+}
+
+/// `imkr keeper [NAME] [--host H] [--dir DIR]`: a session whose agent
+/// starts with the keeper skill and its folder.
+pub fn keeper(args: &[String], host: Option<String>) -> Result<()> {
+    use crate::cli::{take_flag, take_value};
+    const USAGE: &str = "usage: imkr keeper [NAME] [--host H] [--dir DIR] [--account A] \
+                         | --mark [SESSION] | --unmark [SESSION]";
+    if crate::cli::wants_help(args) {
+        println!("{USAGE}");
+        return Ok(());
+    }
+    let mut rest = args.to_vec();
+    let mark = take_flag(&mut rest, "--mark");
+    let unmark = take_flag(&mut rest, "--unmark");
+    if mark || unmark {
+        if mark && unmark {
+            bail!(USAGE);
+        }
+        let session = match rest.as_slice() {
+            [] => None,
+            [name] => Some(name.clone()),
+            _ => bail!(USAGE),
+        };
+        return set_mark(session, mark, host.as_deref());
+    }
+    let dir = take_value(&mut rest, "--dir")?;
+    let account = take_value(&mut rest, "--account")?;
+    // Passed on from another machine: answer in JSON, attach to nothing.
+    let json = take_flag(&mut rest, "--json");
+    let given = match rest.as_slice() {
+        [] => None,
+        [name] if !name.starts_with('-') => Some(name.clone()),
+        _ => bail!(USAGE),
+    };
+    if let Some(name) = &given
+        && !protocol::valid_session_name(name)
+    {
+        bail!("{name:?} is no session name: letters, digits, - and _");
+    }
+    if let Some(host) = host {
+        let mut there = vec!["keeper".to_owned(), "--json".to_owned()];
+        there.extend(given);
+        if let Some(dir) = dir {
+            there.extend(["--dir".to_owned(), dir]);
+        }
+        if let Some(account) = account {
+            there.extend(["--account".to_owned(), account]);
+        }
+        let words: Vec<&str> = there.iter().map(String::as_str).collect();
+        let out = client::remote_output(&host, &words, "")?;
+        let value: serde_json::Value = serde_json::from_str(out.trim())
+            .with_context(|| format!("{host} answered {:?}", out.trim()))?;
+        let name = value["name"].as_str().unwrap_or_default().to_owned();
+        let pane = value["pane"].as_u64().unwrap_or_default();
+        client::remember_host(&host);
+        if let Some(chosen) = value["account"].as_str() {
+            println!("{host}: {chosen}");
+        }
+        println!(
+            "keeper {host}:{name}/{pane} in {}",
+            value["dir"].as_str().unwrap_or_default()
+        );
+        return show(Some(&host), &name);
+    }
+    let (config, _) = crate::config::Config::load();
+    let (tool, agent, chosen) = agent_for(account.as_deref(), &config)?;
+    check_skill(&tool)?;
+    let name = match given {
+        Some(name) if session_taken(&name) => bail!("there is a session {name} already"),
+        Some(name) => name,
+        None => free_name("keeper", session_taken),
+    };
+    let folder = self::dir(&name)?;
+    // A keeper whose folder is gone here — a new machine, one after a
+    // crash — gets it back from AI Brain first (#583).
+    if !folder.exists() {
+        match crate::brain::restore_keeper(&name, &folder) {
+            Ok(true) if folder.exists() && !json => {
+                println!("brought keeper {name}'s folder back from AI Brain");
+            }
+            Err(e) if !json => {
+                eprintln!("imkr: could not bring the folder back from AI Brain: {e:#}")
+            }
+            _ => {}
+        }
+    }
+    prepare(&folder)?;
+    let cwd = match dir {
+        Some(dir) => crate::template::home_dir(std::path::Path::new(&dir)),
+        None => std::env::current_dir()?,
+    };
+    if let Some(chosen) = &chosen
+        && !json
+    {
+        println!("{chosen}");
+    }
+    let (socket, pane, _, ready) = start(&name, &cwd, false, None, &agent)?;
+    client::request_at(&socket, Request::Keeper { mark: true })?;
+    mail_pane(&socket, pane);
+    let at = address(&name, pane);
+    if ready == Ready::Asking {
+        let then = format!(
+            "imkr send --pane {pane} -s {name} {}",
+            crate::client::sh_quote(&first_input(&tool, &folder))
+        );
+        return Err(waits_for_answer(&at, &then));
+    }
+    client::request_at(
+        &socket,
+        Request::Send {
+            pane,
+            text: first_input(&tool, &folder),
+            enter: true,
+            // A fresh agent, just seen idle: nobody can have written in it.
+            guard: false,
+            clear: false,
+            no_rights: true,
+            from: Some(format!("imkr keeper ({})", crate::cli::own_address())),
+        },
+    )?;
+    if json {
+        println!(
+            "{}",
+            serde_json::json!({ "name": name, "pane": pane, "address": at, "dir": folder, "account": chosen })
+        );
+        return Ok(());
+    }
+    println!("keeper {at} in {}", folder.display());
+    show(None, &name)
+}
+
+/// How much of the window the keeper's agent keeps when the message pane
+/// is split off it: the messages only have to be readable.
+const MAIL_SHARE: f32 = 0.74;
+
+/// Puts a narrow message pane beside the keeper's agent (#9379): what
+/// comes in for it, what waits and what reached it, live. The keeper
+/// writes in its agent undisturbed and reads the mail here. Only said
+/// when it fails: a keeper without it still works.
+fn mail_pane(socket: &Path, agent: PaneId) {
+    let imkr = crate::protocol::own_exe()
+        .map(|exe| exe.display().to_string())
+        .unwrap_or_else(|_| "imkr".to_owned());
+    let reply = client::request_at(
+        socket,
+        Request::New {
+            command: vec![
+                imkr,
+                "mail".to_owned(),
+                "--follow".to_owned(),
+                agent.to_string(),
+            ],
+            float: false,
+            workspace: None,
+            cwd: None,
+            fresh: false,
+            by: None,
+            ratio: Some(MAIL_SHARE),
+            above: false,
+            below: false,
+        },
+    );
+    let reply = match reply {
+        Ok(reply) => reply,
+        Err(e) => {
+            eprintln!("no message pane: {e:#}");
+            return;
+        }
+    };
+    if let Some(pane) = reply["pane"].as_u64() {
+        let _ = client::request_at(
+            socket,
+            Request::Rename {
+                target: protocol::RenameTarget::Pane(pane as PaneId),
+                name: Some("mail".to_owned()),
+            },
+        );
+        // The questions the keeper still has to ask the user, above it
+        // (#10254): always in sight, not up in the conversation.
+        if let Err(e) = crate::question::board_pane(socket, Some(pane as PaneId)) {
+            eprintln!("no question pane: {e:#}");
+        }
+    }
+    // Back to the agent: the keeper types there, not in the message pane.
+    let _ = client::request_at(socket, Request::Reveal { pane: agent });
+}
+
+/// `imkr keeper --mark|--unmark [SESSION]`: marks a session as a keeper's
+/// afterwards, or takes the mark off; without a name the one this runs in.
+fn set_mark(session: Option<String>, mark: bool, host: Option<&str>) -> Result<()> {
+    let flag = if mark { "--mark" } else { "--unmark" };
+    if let Some(host) = host {
+        let mut there = vec!["keeper", flag];
+        there.extend(session.as_deref());
+        print!("{}", client::remote_output(host, &there, "")?);
+        return Ok(());
+    }
+    let (socket, name) = match session {
+        Some(name) => (protocol::session_socket(&name)?, name),
+        None => (protocol::socket_path()?, protocol::session_name()),
+    };
+    client::request_at(&socket, Request::Keeper { mark })
+        .with_context(|| format!("no session {name} running here"))?;
+    if mark {
+        println!("{name} is marked as a keeper");
+    } else {
+        println!("{name} is no keeper any more");
+    }
+    Ok(())
+}
+
+/// Goes to the new session when a person typed the command: the client of
+/// the pane it ran in switches, a plain terminal attaches.
+fn show(host: Option<&str>, name: &str) -> Result<()> {
+    if !std::io::stdout().is_terminal() {
+        return Ok(());
+    }
+    let target = match host {
+        Some(host) => format!("{host}:{name}"),
+        None => name.to_owned(),
+    };
+    if std::env::var_os("IMKR_PANE").is_some() {
+        client::request(Request::Go { target })?;
+        return Ok(());
+    }
+    let remote = host.map(|host| client::Remote {
+        host: host.to_owned(),
+        session: Some(name.to_owned()),
+    });
+    if remote.is_none() {
+        // SAFETY: no other thread runs; the client reads them next.
+        unsafe {
+            std::env::set_var("IMKR_SESSION", name);
+            std::env::remove_var("IMKR_SOCKET");
+        }
+    }
+    client::run(false, false, remote, false)
+}
+
+/// A review bee's own options (#10628): `--role reviewer --commits A..B
+/// [--level kurz|voll] [--print]`.
+struct Review {
+    commits: String,
+    level: crate::reviewer::Level,
+    print: bool,
+}
+
+/// `imkr spawn NAME --brief FILE [--host H] [--dir REPO] [--worktree]
+/// [--task N] [--keeper K] [--json]`: a bee, its own session with the
+/// default agent, that gets its briefing as the first message. With
+/// `--role reviewer` imkr writes the briefing (`--brief` adds to it).
+pub fn spawn(args: &[String], host: Option<String>) -> Result<()> {
+    use crate::cli::{take_flag, take_value};
+    const USAGE: &str = "usage: imkr spawn NAME --brief FILE|- [--host H] [--dir REPO] \
+                         [--worktree] [--task N] [--keeper K] [--account A] [--json]\n       \
+                         imkr spawn NAME --role reviewer --commits A..B [--level kurz|voll] \
+                         [--dir REPO] [--brief FILE|-] [--print] [same options]";
+    if crate::cli::wants_help(args) {
+        println!("{USAGE}");
+        return Ok(());
+    }
+    let mut rest = args.to_vec();
+    let role = take_value(&mut rest, "--role")?
+        .map(|r| crate::reviewer::Role::parse(&r))
+        .transpose()?;
+    let commits = take_value(&mut rest, "--commits")?;
+    let level = take_value(&mut rest, "--level")?
+        .map(|l| crate::reviewer::Level::parse(&l))
+        .transpose()?;
+    let print = take_flag(&mut rest, "--print");
+    let review = match role {
+        Some(crate::reviewer::Role::Reviewer) => Some(Review {
+            commits: commits.context("a reviewer needs --commits A..B (or one commit)")?,
+            level: level.unwrap_or(crate::reviewer::Level::Full),
+            print,
+        }),
+        None if commits.is_some() || level.is_some() || print => {
+            bail!("--commits, --level and --print are for --role reviewer")
+        }
+        None => None,
+    };
+    let brief = match take_value(&mut rest, "--brief")? {
+        Some(brief) => Some(brief),
+        None if review.is_some() => None,
+        None => bail!(USAGE),
+    };
+    let dir = take_value(&mut rest, "--dir")?;
+    let worktree = take_flag(&mut rest, "--worktree");
+    let task = take_value(&mut rest, "--task")?
+        .map(|n| n.trim_start_matches('#').parse::<u64>())
+        .transpose()
+        .context("--task wants a number")?;
+    let keeper = take_value(&mut rest, "--keeper")?;
+    let account = take_value(&mut rest, "--account")?;
+    let json = take_flag(&mut rest, "--json");
+    // Passed on from the keeper's machine: it keeps the record.
+    let given = take_value(&mut rest, "--from")?;
+    // Without --account a bee runs the agent of whoever starts it: a codex
+    // keeper's bees are codex, a claude keeper's claude (#9514). Passed on,
+    // the keeper's machine has decided this already.
+    let inherited = (account.is_none() && given.is_none())
+        .then(calling_agent)
+        .flatten();
+    let agent_from = match (&account, &inherited) {
+        (Some(_), _) => "given",
+        (None, Some(_)) => "inherited",
+        (None, None) => "default",
+    };
+    // And its account, while that has room.
+    let inherited = inherited.map(|agent| callers_account(&agent).unwrap_or(agent));
+    let account = account.or_else(|| inherited.clone());
+    // The keeper's pane, so lists show the bee under it (#9087).
+    let by = take_value(&mut rest, "--by")?.or_else(protocol::caller);
+    let [name] = rest.as_slice() else {
+        bail!(USAGE);
+    };
+    if !protocol::valid_session_name(name) {
+        bail!("{name:?} is no session name: letters, digits, - and _");
+    }
+    let text = match brief.as_deref() {
+        Some("-") => {
+            let mut text = String::new();
+            std::io::stdin().read_to_string(&mut text)?;
+            text
+        }
+        Some(brief) => {
+            std::fs::read_to_string(brief).with_context(|| format!("cannot read {brief}"))?
+        }
+        None => String::new(),
+    };
+    if text.trim().is_empty() && review.is_none() {
+        bail!("the briefing is empty");
+    }
+    if review.is_some() && worktree {
+        bail!("a reviewer gets a review tree of its own: no --worktree with --role");
+    }
+    let mine = given.is_none();
+    let from = given.unwrap_or_else(crate::cli::own_address);
+    // Only the briefing: nothing started, nothing recorded.
+    if let Some(review) = review.as_ref().filter(|r| r.print) {
+        if let Some(host) = &host {
+            let mut there = vec![
+                "spawn",
+                name.as_str(),
+                "--brief",
+                "-",
+                "--from",
+                from.as_str(),
+            ];
+            let task_text = task.map(|t| t.to_string());
+            review_args(
+                &mut there,
+                review,
+                dir.as_deref(),
+                account.as_deref(),
+                task_text.as_deref(),
+            );
+            let out = client::remote_output(host, &there, &text).map_err(|e| too_old(host, e))?;
+            print!("{out}");
+            return Ok(());
+        }
+        let (config, _) = crate::config::Config::load();
+        // Without --account no usage is measured for a mere look: the
+        // skills are those of the default account then.
+        let (tool, agent) = match account.as_deref() {
+            Some(_) => {
+                let (tool, agent, _) = agent_for(account.as_deref(), &config)?;
+                (tool, agent)
+            }
+            None => (config.default_agent.clone(), "<agent>".to_owned()),
+        };
+        let made = review_brief(
+            name,
+            &from,
+            task,
+            review,
+            dir.as_deref(),
+            &tool,
+            &agent,
+            &text,
+            false,
+        )?;
+        for warning in &made.warnings {
+            eprintln!("{warning}");
+        }
+        print!("{}", made.text);
+        return Ok(());
+    }
+
+    let bee = match &host {
+        Some(host) => {
+            let mut there = vec![
+                "spawn",
+                name.as_str(),
+                "--brief",
+                "-",
+                "--from",
+                from.as_str(),
+                "--json",
+            ];
+            let task_text = task.map(|t| t.to_string());
+            if let Some(by) = &by {
+                there.extend(["--by", by]);
+            }
+            match &review {
+                Some(review) => review_args(
+                    &mut there,
+                    review,
+                    dir.as_deref(),
+                    account.as_deref(),
+                    task_text.as_deref(),
+                ),
+                None => {
+                    if let Some(dir) = &dir {
+                        there.extend(["--dir", dir]);
+                    }
+                    if worktree {
+                        there.push("--worktree");
+                    }
+                    if let Some(task) = &task_text {
+                        there.extend(["--task", task]);
+                    }
+                    if let Some(account) = &account {
+                        there.extend(["--account", account]);
+                    }
+                }
+            }
+            let out = client::remote_output(host, &there, &text).map_err(|e| {
+                if review.is_some() {
+                    too_old(host, e)
+                } else {
+                    e
+                }
+            })?;
+            let value: serde_json::Value = serde_json::from_str(out.trim())
+                .with_context(|| format!("{host} answered {:?}", out.trim()))?;
+            client::remember_host(host);
+            let pane = value["pane"].as_u64().unwrap_or_default();
+            let bee = Bee {
+                name: name.clone(),
+                // The name this machine reaches it by.
+                address: format!("{host}:{name}/{pane}"),
+                host: Some(host.clone()),
+                dir: value["dir"].as_str().map(str::to_owned),
+                worktree,
+                task,
+                brief: value["brief"].as_str().unwrap_or_default().to_owned(),
+                at: crate::persist::now(),
+            };
+            let chosen = value["account"].as_str().map(|a| format!("{host}: {a}"));
+            (bee, value["asking"].as_bool() == Some(true), chosen)
+        }
+        None => {
+            if session_taken(name) {
+                bail!("there is a session {name} already");
+            }
+            let (config, _) = crate::config::Config::load();
+            let (tool, agent, chosen) = agent_for(account.as_deref(), &config)?;
+            let (brief, cwd) = match &review {
+                Some(review) => {
+                    let made = review_brief(
+                        name,
+                        &from,
+                        task,
+                        review,
+                        dir.as_deref(),
+                        &tool,
+                        &agent,
+                        &text,
+                        true,
+                    )?;
+                    for warning in &made.warnings {
+                        eprintln!("{warning}");
+                    }
+                    if let Some(target) = &made.target {
+                        // The server, and with it the bee's shell, inherits it.
+                        // SAFETY: no other thread runs yet.
+                        unsafe { std::env::set_var("CARGO_TARGET_DIR", target) };
+                    }
+                    let path = keep_brief(&crate::persist::state_dir()?, name, &made.text)?;
+                    (path, made.tree)
+                }
+                None => {
+                    let brief = brief.as_deref().unwrap_or("-");
+                    let path = if brief == "-" {
+                        keep_brief(&crate::persist::state_dir()?, name, &text)?
+                    } else {
+                        std::fs::canonicalize(brief)?
+                    };
+                    let cwd = match &dir {
+                        Some(dir) => crate::template::home_dir(std::path::Path::new(dir)),
+                        None => std::env::current_dir()?,
+                    };
+                    (path, cwd)
+                }
+            };
+            if let Ok(store) = crate::account::Store::here() {
+                let from = crate::account::variables("claude")
+                    .first()
+                    .and_then(std::env::var_os)
+                    .map(PathBuf::from);
+                carry_starters_trust(&store, from.as_deref(), &agent, &trust_dirs(&cwd, worktree));
+            }
+            let (socket, pane, dir, ready) = start(name, &cwd, worktree, by.clone(), &agent)?;
+            let brief = brief.display().to_string();
+            let asking = ready == Ready::Asking;
+            if !asking {
+                client::request_at(
+                    &socket,
+                    Request::Message {
+                        to: pane.to_string(),
+                        text: brief_message(&brief, task),
+                        from: from.clone(),
+                    },
+                )?;
+            }
+            let bee = Bee {
+                name: name.clone(),
+                address: address(name, pane),
+                host: None,
+                dir: Some(dir.display().to_string()),
+                worktree,
+                task,
+                brief,
+                at: crate::persist::now(),
+            };
+            (bee, asking, chosen)
+        }
+    };
+    let (bee, asking, chosen) = bee;
+    if mine {
+        let keeper = keeper.unwrap_or_else(protocol::session_name);
+        record(&self::dir(&keeper)?, bee.clone())?;
+        if !asking {
+            crate::cli::note_sent(&bee.address, &brief_message(&bee.brief, task));
+        }
+    }
+    if json || !mine {
+        let mut value = serde_json::to_value(&bee)?;
+        value["pane"] = bee
+            .address
+            .rsplit('/')
+            .next()
+            .and_then(|p| p.parse::<u64>().ok())
+            .into();
+        value["asking"] = asking.into();
+        if mine {
+            value["agent_from"] = agent_from.into();
+        }
+        if let Some(chosen) = &chosen {
+            value["account"] = chosen.as_str().into();
+        }
+        println!("{value}");
+        // Passed on: the keeper's side says it, with the name it knows.
+        if !mine {
+            return Ok(());
+        }
+    }
+    if asking {
+        let then = format!(
+            "imkr msg {} {}",
+            bee.address,
+            crate::client::sh_quote(&brief_message(&bee.brief, task))
+        );
+        return Err(waits_for_answer(&bee.address, &then));
+    }
+    if !json {
+        // On stderr: the address on stdout is what scripts read.
+        if let Some(tool) = &inherited {
+            eprintln!(
+                "{tool}, as the agent that starts it (--account TOOL[:NAME] chooses another)"
+            );
+        }
+        if let Some(chosen) = &chosen {
+            eprintln!("{chosen}");
+        }
+        println!("{}", bee.address);
+    }
+    Ok(())
+}
+
+/// The options a review bee is passed on to another machine with.
+fn review_args<'a>(
+    there: &mut Vec<&'a str>,
+    review: &'a Review,
+    dir: Option<&'a str>,
+    account: Option<&'a str>,
+    task: Option<&'a str>,
+) {
+    there.extend(["--role", "reviewer", "--commits", &review.commits]);
+    there.extend(["--level", review.level.word()]);
+    if review.print {
+        there.push("--print");
+    }
+    for (option, value) in [("--dir", dir), ("--account", account), ("--task", task)] {
+        if let Some(value) = value {
+            there.extend([option, value]);
+        }
+    }
+}
+
+/// An error from imkr on `host` that may not know `--role` yet.
+fn too_old(host: &str, error: anyhow::Error) -> anyhow::Error {
+    error.context(format!(
+        "imkr on {host} may be too old for --role: `imkr hosts sync` updates it"
+    ))
+}
+
+/// A review bee's briefing as made.
+struct Made {
+    text: String,
+    warnings: Vec<String>,
+    /// Where it works (planned only, with nothing made).
+    tree: PathBuf,
+    /// Its Rust build folder.
+    target: Option<PathBuf>,
+}
+
+/// Fixes the range, makes the review tree and the build folder (with
+/// `make`; else only says where they would be) and writes the briefing.
+#[allow(clippy::too_many_arguments)]
+fn review_brief(
+    name: &str,
+    keeper: &str,
+    task: Option<u64>,
+    review: &Review,
+    dir: Option<&str>,
+    tool: &str,
+    agent: &str,
+    extra: &str,
+    make: bool,
+) -> Result<Made> {
+    use crate::reviewer;
+    let from = match dir {
+        Some(dir) => crate::template::home_dir(Path::new(dir)),
+        None => std::env::current_dir()?,
+    };
+    let main = crate::worktree::main_root(&from)?;
+    let range = reviewer::resolve(&main, &review.commits)?;
+    let mut build = Vec::new();
+    let (config, _) = crate::config::Config::load();
+    let tree = if make {
+        let (tree, notes) = reviewer::make_tree(&main, name, &range.to, &config.worktree)?;
+        build.extend(notes);
+        tree
+    } else {
+        let setup = reviewer::setup_at(&main, &range.to, &config.worktree)?;
+        reviewer::tree_dir(&main, name, &setup)?
+    };
+    // The project as of the reviewed commit, not the shared checkout.
+    let files = if make {
+        reviewer::Files::Tree(tree.clone())
+    } else {
+        reviewer::Files::Commit {
+            repo: main.clone(),
+            rev: range.to.clone(),
+            shown: tree.clone(),
+        }
+    };
+    let rust = files.exists("Cargo.toml");
+    let target = reviewer::build_dir(&main, &tree, rust, make).map(|(dir, lines)| {
+        build.splice(0..0, lines);
+        dir
+    });
+    let places = reviewer::skill_places(tool, agent);
+    let (text, warnings) = reviewer::build(&reviewer::Input {
+        name,
+        keeper,
+        task,
+        level: review.level,
+        repo: &main,
+        tree: &tree,
+        files: &files,
+        range: &range,
+        places: &places,
+        build,
+        extra: Some(extra),
+    })?;
+    Ok(Made {
+        text,
+        warnings,
+        tree,
+        target,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("imkr-keeper-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_taken_name_gets_the_next_number() {
+        assert_eq!(free_name("keeper", |_| false), "keeper");
+        let taken = ["keeper", "keeper-2"];
+        assert_eq!(free_name("keeper", |n| taken.contains(&n)), "keeper-3");
+        // A gap is used.
+        let taken = ["keeper", "keeper-3"];
+        assert_eq!(free_name("keeper", |n| taken.contains(&n)), "keeper-2");
+    }
+
+    #[test]
+    fn bees_are_recorded_and_replaced_by_name() {
+        let dir = temp("bees");
+        let bee = |name: &str, task| Bee {
+            name: name.into(),
+            address: format!("laptop:{name}/1"),
+            host: None,
+            dir: None,
+            worktree: false,
+            task,
+            brief: format!("/b/{name}.md"),
+            at: 1,
+        };
+        record(&dir, bee("api-fix", Some(1))).unwrap();
+        record(&dir, bee("docs", None)).unwrap();
+        record(&dir, bee("api-fix", Some(2))).unwrap();
+        let all = bees(&dir);
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[1].name, "api-fix");
+        assert_eq!(all[1].task, Some(2));
+        // Found by how a bee signs its messages, too.
+        assert_eq!(
+            bee_at(&all, "claude@laptop:docs/1").map(|b| &b.name[..]),
+            Some("docs")
+        );
+        assert_eq!(bee_at(&all, "server:other/1"), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_missing_skill_says_how_to_get_it() {
+        let home = temp("skill");
+        let state = home.join("state");
+        let dirs = skill_dirs("claude", &home, &state, &[None]);
+        assert!(!has_skill(&dirs, SKILL));
+        let message = missing_skill("claude", &dirs);
+        assert!(message.contains("ai-brain-harness select --dazu skill/keeper"));
+        assert!(message.contains("sync --apply"));
+        // In an account's folder counts as much as in ~/.claude.
+        let account = state.join("accounts/claude/work/skills/keeper");
+        std::fs::create_dir_all(&account).unwrap();
+        std::fs::write(account.join("SKILL.md"), "---\nname: keeper\n---\n").unwrap();
+        let dirs = skill_dirs("claude", &home, &state, &[None]);
+        assert!(has_skill(&dirs, SKILL));
+        // Agents whose skills imkr does not know are not held up.
+        assert!(skill_dirs("pi", &home, &state, &[None]).is_empty());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_bee_runs_the_agent_that_starts_it() {
+        let chain = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+        // imkr ← zsh ← codex ← zsh ← imkr server: the keeper is codex.
+        assert_eq!(
+            agent_in(&chain(&["zsh", "codex", "zsh", "imkr"])),
+            Some("codex".to_owned())
+        );
+        assert_eq!(
+            agent_in(&chain(&["bash", "claude", "zsh"])).as_deref(),
+            Some("claude")
+        );
+        // Any agent imkr knows, not only those with accounts (#9293).
+        assert_eq!(
+            agent_in(&chain(&["zsh", "pi", "zsh"])).as_deref(),
+            Some("pi")
+        );
+        // The nearest counts: a claude started from inside codex is claude.
+        assert_eq!(
+            agent_in(&chain(&["zsh", "claude", "codex"])).as_deref(),
+            Some("claude")
+        );
+        // Typed in a shell: nothing to inherit, the default agent starts.
+        assert_eq!(agent_in(&chain(&["zsh", "imkr", "systemd"])), None);
+        assert_eq!(agent_in(&chain(&["claude-helper", "codexx"])), None);
+    }
+
+    #[test]
+    fn a_codex_bee_is_started_as_codex_not_as_the_default_agent() {
+        assert_eq!(placeholder("codex"), "<codex>");
+        assert_eq!(placeholder("claude"), "<claude>");
+        let config = crate::config::Config::parse("default_agent = \"claude\"\n").unwrap();
+        let started = config.expand_agents(&placeholder("codex"), "/bin/imkr");
+        assert!(started.starts_with("codex"), "{started}");
+    }
+
+    /// #649: a bee in another Claude account than its starter's gets the
+    /// trust its starter has in its folder — and nothing its starter has
+    /// not answered itself.
+    #[test]
+    fn a_bee_gets_the_trust_its_starter_has_and_no_more() {
+        use crate::account::{Account, Store};
+        let base = std::env::temp_dir().join(format!("imkr-beetrust-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let store = Store {
+            root: base.join("state/accounts"),
+            home: base.join("home"),
+        };
+        std::fs::create_dir_all(&store.home).unwrap();
+        for name in ["keeper", "bee"] {
+            store
+                .add(Account {
+                    name: name.into(),
+                    tool: "claude".into(),
+                    ..Account::default()
+                })
+                .unwrap();
+        }
+        let json = |name: &str| store.root.join(format!("claude/{name}/.claude.json"));
+        std::fs::write(
+            json("keeper"),
+            r#"{"projects":{"/dev":{"hasTrustDialogAccepted":true}}}"#,
+        )
+        .unwrap();
+        std::fs::write(json("bee"), "{}").unwrap();
+        let keeper_dir = store.root.join("claude/keeper");
+        let bee = store.find("claude", "bee").unwrap();
+        let app = PathBuf::from("/dev/app");
+        let elsewhere = PathBuf::from("/elsewhere");
+        assert!(!store.trusts(&bee, &app));
+        assert_eq!(
+            super::carry_starters_trust(
+                &store,
+                Some(&keeper_dir),
+                "<claude@bee>",
+                &[app.clone(), elsewhere.clone()]
+            ),
+            1,
+            "only the folder the keeper trusts"
+        );
+        assert!(store.trusts(&bee, &app));
+        assert!(!store.trusts(&bee, &elsewhere));
+        // Another agent, or the same account: nothing to carry.
+        assert_eq!(
+            super::carry_starters_trust(
+                &store,
+                Some(&keeper_dir),
+                "<codex>",
+                std::slice::from_ref(&app)
+            ),
+            0
+        );
+        assert_eq!(
+            super::carry_starters_trust(&store, Some(&keeper_dir), "<claude@keeper>", &[elsewhere]),
+            0
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A bee starts in its caller's account until that is 90 % full in
+    /// one of its windows.
+    #[test]
+    fn a_bee_inherits_the_callers_account_until_it_is_nearly_full() {
+        let usage = |used: f64| crate::usage::AccountUsage {
+            tool: "claude".into(),
+            name: "x".into(),
+            names: vec!["x".into()],
+            default: false,
+            plan: None,
+            note: None,
+            windows: vec![
+                crate::usage::Window {
+                    label: "week".into(),
+                    used: 20.0,
+                    resets_at: None,
+                },
+                crate::usage::Window {
+                    label: "5h".into(),
+                    used,
+                    resets_at: None,
+                },
+            ],
+        };
+        assert!(super::inherits(None), "unmeasured: inherited");
+        assert!(super::inherits(Some(&usage(89.9))));
+        assert!(!super::inherits(Some(&usage(90.0))));
+        assert!(!super::inherits(Some(&usage(97.0))));
+
+        let base = std::env::temp_dir().join(format!("imkr-inherit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let store = crate::account::Store {
+            root: base.join("accounts"),
+            home: base.join("home"),
+        };
+        std::fs::create_dir_all(store.usual_dir("claude")).unwrap();
+        store
+            .add(crate::account::Account {
+                name: "zweit".into(),
+                tool: "claude".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let named = |dir: Option<&std::path::Path>| {
+            super::account_in(&store, "claude", dir).map(|a| a.name)
+        };
+        assert_eq!(named(None).as_deref(), Some("standard"));
+        let own = store.root.join("claude").join("zweit");
+        assert_eq!(named(Some(&own)).as_deref(), Some("zweit"));
+        assert_eq!(named(Some(std::path::Path::new("/elsewhere"))), None);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_bee_of_any_agent_starts_that_agent_not_the_default_one() {
+        let config = crate::config::Config::parse(
+            "default_agent = \"claude\"\n[agent_commands]\n\
+             ollama = \"codex --oss --local-provider ollama -m gpt-oss:20b\"\n",
+        )
+        .unwrap();
+        // pi has no accounts: before #9293 its bee got `<agent>`, claude.
+        assert_eq!(start_in("pi", &config), ("pi".into(), "<pi>".into(), None));
+        assert_eq!(config.expand_agents("<pi>", "/bin/imkr"), "pi");
+        // An agent of the config's own runs as the program it starts.
+        assert!(starts_agent("ollama", &config));
+        assert!(!starts_agent("ls", &config));
+        let (tool, agent, _) = start_in("ollama", &config);
+        assert_eq!((tool.as_str(), agent.as_str()), ("codex", "<ollama>"));
+        assert_eq!(
+            config.expand_agents(&agent, "/bin/imkr"),
+            "codex --oss --local-provider ollama -m gpt-oss:20b"
+        );
+    }
+
+    #[test]
+    fn a_folder_that_is_not_there_starts_nothing() {
+        let here = std::env::temp_dir().join(format!("imkr-keeper-dir-{}", std::process::id()));
+        std::fs::create_dir_all(&here).unwrap();
+        assert!(existing_dir(&here).is_ok());
+        let gone = here.join("not-there");
+        let error = existing_dir(&gone).unwrap_err().to_string();
+        assert!(error.contains("no folder"), "{error}");
+        assert!(error.contains("not-there"), "{error}");
+        let file = here.join("a-file");
+        std::fs::write(&file, "").unwrap();
+        assert!(existing_dir(&file).is_err());
+        let _ = std::fs::remove_dir_all(&here);
+    }
+
+    #[test]
+    fn a_keeper_folder_has_a_place_for_commands() {
+        let dir = std::env::temp_dir().join(format!("imkr-keeper-befehle-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        prepare(&dir).unwrap();
+        assert!(dir.join("briefings").is_dir());
+        assert!(dir.join(BEFEHLE).is_dir());
+        assert!(dir.join("keeper-stand.md").is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_first_input_names_the_skill_the_agent_way() {
+        let dir = Path::new("/s/keeper/keeper");
+        assert!(first_input("claude", dir).starts_with("/keeper Keeper folder: /s/keeper/keeper"));
+        assert!(first_input("claude", dir).contains("befehle/"));
+        assert!(first_input("codex", dir).starts_with("$keeper "));
+        assert!(first_input("pi", dir).contains("skill keeper"));
+    }
+
+    #[test]
+    fn the_keeper_mark_is_kept_and_old_saves_have_none() {
+        let mut saved = crate::persist::Saved::new(1, Default::default(), Default::default());
+        assert!(!serde_json::to_string(&saved).unwrap().contains("keeper"));
+        saved.keeper = true;
+        let back: crate::persist::Saved =
+            serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
+        assert!(back.keeper);
+        // What older versions send has no mark.
+        let mut old = serde_json::to_value(protocol::SessionInfo {
+            name: "imker".into(),
+            keeper: true,
+            ..Default::default()
+        })
+        .unwrap();
+        old.as_object_mut().unwrap().remove("keeper");
+        let info: protocol::SessionInfo = serde_json::from_value(old).unwrap();
+        assert!(!info.keeper);
+    }
+
+    #[test]
+    fn a_kept_briefing_is_for_its_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let state = temp("brief");
+        let path = keep_brief(&state, "bee", "secret").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "secret");
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        let _ = std::fs::remove_dir_all(&state);
+    }
+}

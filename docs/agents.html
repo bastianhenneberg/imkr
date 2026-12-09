@@ -1,0 +1,1436 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Agents · imkr</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Layout: a field guide. A rail of chapters on the left, one column of reading width; wide figures and code scroll in their own frame. */
+:root {
+  --bg: #f6f5f1;
+  --surface: #ffffff;
+  --ink: #1d1f24;
+  --muted: #5d616b;
+  --line: #dddad1;
+  --honey: #c9861a;
+  --honey-soft: #f6e6c7;
+  --term-bg: #16181d;
+  --term-fg: #d7d9de;
+  --term-dim: #7c818c;
+  --work: #3a8fd6;
+  --block: #d9534f;
+  --done: #c9861a;
+  --idle: #4f9d69;
+  --display: "Bricolage Grotesque", "Avenir Next", "Segoe UI", sans-serif;
+  --body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #121317; --surface: #1a1c21; --ink: #ecebe6; --muted: #a2a6af; --line: #2c2f36;
+    --honey: #e9a83a; --honey-soft: #3a2d15; --term-bg: #0b0c0f; --term-fg: #d7d9de; --term-dim: #737884;
+    --work: #5aa9ec; --block: #ef6b66; --done: #e9a83a; --idle: #6dbb86;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #121317; --surface: #1a1c21; --ink: #ecebe6; --muted: #a2a6af; --line: #2c2f36;
+  --honey: #e9a83a; --honey-soft: #3a2d15; --term-bg: #0b0c0f; --term-fg: #d7d9de; --term-dim: #737884;
+  --work: #5aa9ec; --block: #ef6b66; --done: #e9a83a; --idle: #6dbb86;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--ink); font: 400 16px/1.6 var(--body); }
+.page { max-width: 1080px; padding-block: 8px 40px; }
+.read { max-width: 68ch; }
+h1, h2, h3 { font-family: var(--display); text-wrap: balance; line-height: 1.1; margin: 0; }
+h1 { font-size: clamp(2.6rem, 7vw, 4.6rem); font-weight: 800; letter-spacing: -0.02em; }
+h2 { font-size: clamp(1.7rem, 3.6vw, 2.3rem); font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.15rem; font-weight: 700; }
+p { margin: 0; }
+a { color: var(--honey); text-underline-offset: 3px; }
+a:focus-visible, button:focus-visible { outline: 2px solid var(--honey); outline-offset: 2px; }
+code, kbd { font-family: var(--mono); font-size: 0.86em; }
+code { background: var(--honey-soft); padding: 0.1em 0.35em; border-radius: 4px; }
+kbd { border: 1px solid var(--line); border-bottom-width: 2px; background: var(--surface); padding: 0.05em 0.4em; border-radius: 5px; white-space: nowrap; }
+.eyebrow { font: 600 0.72rem/1 var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+
+/* hero */
+.hero { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; padding-block: 24px 40px; }
+.hero .lede { font-size: 1.2rem; color: var(--muted); max-width: 52ch; }
+.hero .say { font-family: var(--mono); font-size: 0.9rem; color: var(--muted); }
+.hero .say b { color: var(--honey); font-weight: 600; }
+.cta { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.install { font-family: var(--mono); font-size: 0.85rem; background: var(--term-bg); color: var(--term-fg); padding: 12px 14px; border-radius: 8px; overflow-x: auto; white-space: nowrap; max-width: 100%; }
+.install span { color: var(--term-dim); }
+
+/* the fake imkr screen */
+.screen-wrap { overflow-x: auto; border-radius: 12px; }
+.screen { min-width: 720px; background: var(--term-bg); color: var(--term-fg); font: 400 12.5px/1.5 var(--mono); border-radius: 12px; padding: 10px; display: grid; grid-template-columns: 1fr 1fr 230px; grid-template-rows: auto 1fr auto; gap: 8px; height: 360px; }
+.pane { border: 1px solid #343842; border-radius: 6px; padding: 8px 10px; overflow: hidden; position: relative; }
+.pane.focus { border-color: #e9a83a; }
+.pane .ttl { display: block; margin-bottom: 4px; color: #9aa0ab; font-size: 11px; border-bottom: 1px solid #2b2e36; padding-bottom: 2px; }
+.pane.focus .ttl { color: #e9a83a; }
+.tabs { grid-column: 1 / -1; display: flex; gap: 6px; font-size: 11.5px; }
+.tab { padding: 2px 10px; border-radius: 4px; background: #23262e; color: #9aa0ab; }
+.tab.on { background: #e9a83a; color: #16181d; font-weight: 600; }
+.tab.alert { background: #5a2524; color: #ffb3b0; }
+.side { grid-row: 2 / 3; grid-column: 3; border-left: 1px solid #2b2e36; padding-left: 10px; font-size: 11.5px; display: flex; flex-direction: column; gap: 3px; }
+.side .h { color: #e9a83a; margin-top: 6px; }
+.bar { grid-column: 1 / -1; display: flex; justify-content: space-between; font-size: 11px; color: #9aa0ab; }
+.bar .badge { background: #e9a83a; color: #16181d; padding: 0 8px; border-radius: 3px; font-weight: 600; }
+.c-work { color: #5aa9ec; } .c-block { color: #ef6b66; } .c-done { color: #e9a83a; } .c-idle { color: #6dbb86; } .c-dim { color: #737884; }
+.q { background: #2a1d1d; border-left: 2px solid #ef6b66; padding: 4px 8px; margin-top: 6px; }
+
+/* chapters */
+section.ch { padding-block: 56px 8px; border-top: 1px solid var(--line); display: grid; gap: 22px; }
+.ch-head { display: flex; gap: 14px; align-items: baseline; flex-wrap: wrap; }
+.hex { width: 30px; height: 34px; flex: none; background: var(--honey); clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); align-self: center; }
+.figure { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 18px; overflow-x: auto; }
+.figure .cap { font-size: 0.88rem; color: var(--muted); margin-top: 10px; }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 18px; }
+.grid2 > * { min-width: 0; }
+
+/* hierarchy */
+.nest { font-family: var(--mono); font-size: 0.85rem; display: grid; gap: 10px; }
+.box { border: 1.5px solid var(--line); border-radius: 10px; padding: 10px 12px 12px; display: grid; gap: 8px; min-width: 0; }
+.box > .k { font: 600 0.7rem/1 var(--mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.box.hive { border-color: var(--honey); border-style: dashed; }
+.box.machine { background: color-mix(in srgb, var(--honey-soft) 45%, transparent); }
+.box.session { background: var(--surface); }
+.row { display: flex; flex-wrap: wrap; gap: 10px; }
+.row > .box { flex: 1 1 200px; }
+.pn { border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; flex: 1 1 80px; background: var(--bg); }
+
+/* states */
+.states { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 12px; }
+.state { border: 1px solid var(--line); border-radius: 10px; padding: 14px; background: var(--surface); display: grid; gap: 6px; border-top: 4px solid var(--c); }
+.state .sym { font: 600 1.05rem var(--mono); color: var(--c); }
+.state p { font-size: 0.92rem; color: var(--muted); }
+
+/* steps */
+.steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; counter-reset: s; }
+.steps li { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 14px; align-items: start; }
+.steps li::before { counter-increment: s; content: counter(s); font: 800 1.3rem/44px var(--display); text-align: center; width: 44px; height: 50px; background: var(--honey); color: var(--bg); clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); }
+.steps h3 { margin-bottom: 4px; }
+.cmd { font-family: var(--mono); font-size: 0.82rem; background: var(--term-bg); color: var(--term-fg); padding: 10px 12px; border-radius: 8px; overflow-x: auto; margin-top: 8px; white-space: pre; }
+.cmd .cm { color: var(--term-dim); }
+
+/* tables */
+.tbl-wrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 0.92rem; }
+th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font: 600 0.72rem/1.2 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.keys { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 8px 22px; }
+.keys div { display: flex; gap: 10px; align-items: baseline; padding: 6px 0; border-bottom: 1px dashed var(--line); }
+.keys div span:first-child { flex: none; min-width: 96px; }
+
+.note { border-left: 3px solid var(--honey); padding: 10px 14px; background: var(--surface); border-radius: 0 8px 8px 0; font-size: 0.95rem; }
+.docs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 10px; }
+.docs a { display: grid; gap: 2px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; text-decoration: none; color: var(--ink); background: var(--surface); }
+.docs a:hover { border-color: var(--honey); }
+.docs a span { color: var(--muted); font-size: 0.85rem; }
+footer { margin-top: 64px; color: var(--muted); font-size: 0.85rem; }
+@media (prefers-reduced-motion: no-preference) {
+  .pane.blink .c-block { animation: pulse 1.6s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: 0.45; } }
+}
+.figure .diagram { border: 0; padding: 0; background: none; }
+
+.shell { display: grid; grid-template-columns: minmax(0, 230px) minmax(0, 1fr); gap: 40px;
+  max-width: 1240px; margin: 0 auto; padding-inline: 20px; padding-block: 28px 80px; }
+.toc { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 20px); align-self: start;
+  max-height: calc(100vh - 40px); overflow-y: auto; display: grid; gap: 18px; font-size: 0.92rem; }
+.toc .brand { font: 800 1.3rem var(--display); color: var(--ink); text-decoration: none; }
+.toc .grp { display: grid; gap: 2px; }
+.toc .grp > span { margin-bottom: 4px; }
+.toc a.item { color: var(--ink); text-decoration: none; padding: 3px 10px; border-radius: 6px;
+  border-left: 2px solid transparent; }
+.toc a.item:hover { background: var(--surface); }
+.toc a.item[aria-current] { border-left-color: var(--honey); background: var(--surface); font-weight: 600; }
+.toc .groups { display: grid; gap: 18px; }
+.toc details > summary { display: none; }
+main { min-width: 0; }
+.doc { max-width: 78ch; display: grid; gap: 16px; }
+.doc h1 { margin-bottom: 8px; }
+.doc h2 { margin-top: 28px; padding-top: 24px; border-top: 1px solid var(--line); }
+.doc h3 { margin-top: 12px; }
+.doc ul, .doc ol { margin: 0; padding-left: 1.3em; display: grid; gap: 6px; }
+.doc pre { margin: 0; background: var(--term-bg); color: var(--term-fg); border-radius: 8px;
+  padding: 12px 14px; overflow-x: auto; font: 400 0.84rem/1.55 var(--mono); }
+.doc pre code { background: none; padding: 0; font-size: inherit; color: inherit; }
+.doc blockquote { margin: 0; border-left: 3px solid var(--honey); padding: 8px 14px;
+  background: var(--surface); border-radius: 0 8px 8px 0; }
+.doc table { display: block; overflow-x: auto; }
+.doc td code, .doc th code { white-space: nowrap; }
+.diagram { margin: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+  padding: 18px; overflow-x: auto; text-align: center; }
+.diagram svg { max-width: 100%; height: auto; }
+.d-dark { display: none; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .d-light { display: none; }
+  :root:not([data-theme="light"]) .d-dark { display: block; }
+}
+:root[data-theme="dark"] .d-light { display: none; }
+:root[data-theme="dark"] .d-dark { display: block; }
+.pager { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  margin-top: 48px; padding-top: 20px; border-top: 1px solid var(--line); }
+.pager a { display: grid; gap: 2px; padding: 10px 14px; border: 1px solid var(--line);
+  border-radius: 10px; text-decoration: none; color: var(--ink); background: var(--surface); min-width: 0; }
+.pager a span { font-size: 0.8rem; color: var(--muted); }
+.pager a:hover { border-color: var(--honey); }
+.edit { font-size: 0.85rem; color: var(--muted); margin-top: 16px; }
+@media (max-width: 860px) {
+  .shell { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .toc { position: static; max-height: none; }
+  .toc details > summary { display: block; cursor: pointer; font-weight: 600; padding: 8px 0; }
+  .toc details:not([open]) .groups { display: none; }
+}
+</style>
+</head>
+<body>
+<div class="shell">
+<nav class="toc" aria-label="Chapters"><a class="brand" href="index.html">imkr 🐝</a><details open><summary>Chapters</summary><div class="groups"><div class="grp"><span class="eyebrow">Start</span><a class="item" href="index.html">Overview</a><a class="item" href="getting-started.html">Getting started</a><a class="item" href="architecture.html">How imkr works</a></div><div class="grp"><span class="eyebrow">Guides</span><a class="item" href="install.html">Install and update</a><a class="item" href="sessions.html">Sessions, windows and panes</a><a class="item" href="screen.html">Sidebar, popups, mouse and clipboard</a><a class="item" href="agents.html" aria-current="page">Agents</a><a class="item" href="computer-use.html">Seeing and driving the screen</a><a class="item" href="ai-brain.html">imkr and AI Brain</a><a class="item" href="machines.html">Other machines</a><a class="item" href="hives.html">Hives and templates</a><a class="item" href="phone.html">On the phone</a><a class="item" href="plugins.html">Plugins</a><a class="item" href="settings.html">Settings</a></div><div class="grp"><span class="eyebrow">Reference</span><a class="item" href="keys.html">Keys</a><a class="item" href="commands.html">Commands</a><a class="item" href="comparison.html">Compared with herdr and TUIOS</a></div></div></details></nav>
+<main class="">
+<article class="doc"><h1 id="agents">Agents</h1>
+<p>Every pane running a coding agent shows what it is doing: <code>● working</code>, <code>◆ blocked</code> (it waits
+for you), <code>✦ done</code> (finished while you were elsewhere), <code>✓ idle</code> or <code>✗ failed</code> (its turn ended
+in an error: a used up limit, a refused login, an API error; magenta, with the reason). A window
+tab turns red when an agent there waits or failed, the bell rings, and <code>Ctrl+B a</code> takes you to it.
+An agent counts as failed when its <code>StopFailure</code> hook says so, or, without hooks (Codex, or a
+Claude Code before 2.1.78, which <code>imkr hooks --install</code> leaves the hook out for), when it
+is quiet for 5 seconds with an error like „usage limit“ or „API Error“ at the bottom of its screen. You also get a desktop notification when an agent waits or finishes
+while you look elsewhere or are detached: through <code>notify-send</code>, or as OSC 9 for terminals like
+Ghostty and WezTerm, or not at all (setting <code>notifications = "system" | "terminal" | "off"</code>).</p>
+<p>A desktop notification says what happened and to whom: the tool in the title (<em>Codex · finished
+its turn</em>, <em>Claude · is waiting for your answer</em>, <em>Agent</em> when imkr does not know which), the
+project, window and bee in the text — never the terminal title or a piece of the screen. Events
+that come within a second for the same session and kind become one notification (<em>15 bees need
+your attention</em>, each bee named in the text), questions and errors first. Agents on other
+machines are announced by one imkr on this machine, not once per session you have open here.
+A message that did not arrive in ten minutes gives one <em>message delivery delayed</em>, and an
+<code>imkr update</code> does not repeat it.</p>
+<p>imkr recognises claude, codex, opencode, aider, gemini, crush, goose, amp, cursor-agent, qwen,
+kilo and pi. It guesses from their output and from questions on the screen. Other agents and
+their questions go into the config (<code>extra_agents = ["my-agent"]</code>,
+<code>question_phrases = ["Proceed now?"]</code>), and <code>imkr explain --pane N</code> says why a pane counts as
+the agent it is, in its state, or as none. For exact states, let the agent report them with
+hooks. For Claude Code:</p>
+<pre><code class="language-bash">imkr hooks --install    # puts them into ~/.claude, on every machine you run agents on
+imkr hooks              # or just prints them for ~/.claude/settings.json
+</code></pre>
+<p><code>--install</code> writes <code>~/.claude/hooks/imkr-agent-state.sh</code>, adds its hooks to
+<code>~/.claude/settings.json</code> next to your other hooks (backed up as <code>settings.json.bak-imkr</code>, imkr's
+own from before replaced), and works where <code>~/.cargo/bin</code> is only on interactive shells' PATH.
+Waiting is reported both by permission requests and, for agents running with permissions
+skipped, by the notification that a question waits. Agents started after it report their state.
+Where pi is set up (<code>~/.pi/agent</code>), <code>--install</code> also puts an extension into its extensions that
+reports pi's state the same way: working while it runs, done after its turn, waiting when an
+error stays after pi's own retries.</p>
+<p>Where Codex is set up (<code>$CODEX_HOME</code>, else <code>~/.codex</code>), <code>--install</code> also puts its hooks into
+Codex's <code>hooks.json</code>, after the ones already there (backed up as <code>hooks.json.bak-imkr</code>). Codex
+asks once to trust them („Hooks need review“, <code>t</code> trusts all). From then on Codex tells imkr its
+state, its session — so a restart or an account switch picks up exactly this conversation, not
+the newest one — and the prompts it took, so a message typed into it is confirmed, not only
+typed. Its hooks also fetch the messages waiting for it, as Claude Code's do (see <a href="#how-a-message-reaches-an-agent">How a message
+reaches an agent</a>), so a Codex that is hardly ever idle still gets
+them at the end of its turn. A Codex whose hooks were not trusted runs none of them and gets its
+messages typed in once it is idle.
+Codex starts its session with the first prompt, so a Codex that was never asked anything has
+none to resume.</p>
+<p>Codex command/MCP approval dialogs and structured questions (<code>request_user_input</code>, including notes)
+count as blocked while their live confirmation or submission controls are visible. This
+also applies while Codex redraws a spinner, after navigating the dialog, or when an older
+hook report still says working or idle. Old dialog text above the normal composer does
+not count. This screen detection was checked with Codex 0.163.0, including narrow panes;
+plain questions in an assistant's prose and other dialog layouts are not inferred from
+question marks. Codex uses the same blocked styling and inbox entry as other agents.</p>
+<p>The hooks call <code>imkr status working|blocked|idle|clear</code>, which knows its pane from
+<code>$IMKR_PANE</code> and does nothing outside imkr. It reads the hook's JSON from stdin: a subagent
+finishing does not mark the agent done, and the session id is kept to resume the agent later. The
+transcript's path comes along too: imkr reads the model and context of the agent's last answer
+from its end and shows them as <code>opus 5.5 · 300k</code> in <code>Ctrl+B A</code>, the inbox, <code>imkr agents</code> and,
+for the focused agent, in the sidebar.</p>
+<p>What an agent says it is doing shows under it in the sidebar, after it in <code>Ctrl+B A</code> and in
+<code>imkr agents</code>, on every machine: the title it gives its terminal. Claude Code keeps a short
+summary of its task there; spinners in front are cut off, and a title that only names the
+program is left out.</p>
+<p>Scripts and agents can drive imkr too:</p>
+<pre><code class="language-bash">imkr list [--json]                        # panes with program, state and directory
+imkr send --pane 3 &quot;run the tests&quot;        # type into a pane, then Enter
+imkr new --window 2 -- claude --resume    # start a command in a new pane
+imkr new --float                          # a floating shell
+imkr -s api new --start --window 0 -- claude
+                                          # a session of its own for an agent
+imkr rename &quot;tests&quot;                       # name the pane this runs in
+imkr wait --pane 3 --until ready          # wait until an agent is idle or done
+imkr read --pane 3 --lines 20             # what it wrote last
+imkr rename --window 2 api                # name a window
+imkr notify &quot;tests are green&quot;             # a notification, titled after this pane
+imkr notify --title build &quot;done in 42 s&quot;  # with a title of its own
+</code></pre>
+<p><code>send</code> refuses, typing nothing, when something unsent already stands in the pane's input
+line, and quotes the start of it: its Enter would send that text along. Imagine an <code>/exit</code>
+or a <code>git push --force</code> somebody left in an agent's line, set off by the next instruction
+sent to it. For two seconds after keys went in without Enter it refuses as well: the
+program may not have drawn them yet. <code>send --append</code> types after it as <code>send</code> used to.</p>
+<p><code>send --clear</code> throws the line away without sending anything (with text: then sends it) —
+but only a line imkr typed in itself, with nobody typing into the pane after it: a message
+whose Enter was swallowed, say. A line written by hand, or one imkr cannot show it filled
+(it knows only while it runs, not over a restart or <code>imkr update</code>), stays where it is and
+<code>send</code> says what stands there: it may be a person's work, which was never stored anywhere.
+Whoever typed it deletes it in the pane.</p>
+<p>imkr can see the input line of Claude Code and Codex, and of a shell that marks the end of
+its prompt (OSC 133 <code>B</code>, which imkr's own shell integration sends since 0.21.140). Where it
+cannot — pi, vim, a shell without such marks — <code>send</code> refuses as well: it cannot know what
+stands there, and in a shell its Enter would run it. <code>--append</code> types anyway.</p>
+<p>A menu or a dialog takes keys, not text: <code>send --key</code> types named ones, one after the other
+(<code>imkr send --pane 3 --key down,down,enter</code>): <code>up down left right enter esc tab shift-tab
+space home end pageup pagedown</code> and the digits.</p>
+<p>What asks for rights — whether to trust a folder (Claude Code, Codex), a conversation of
+another login, a command or tool to allow — is the user's to answer, never an agent's. While
+a pane shows one, <code>send</code> types nothing, not with <code>--append</code> and not with <code>--key</code>, and says
+so; the same goes for <code>imkr run</code>, the tmux shim and <code>imkr spawn</code>'s first message. Only the
+user's own ways in type there: the pane itself, the web page and an answer on the board.
+That holds on another machine too: there the board and the web page reach the pane over
+ssh with <code>send --for-the-user</code>, an option refused from inside a pane.
+<code>imkr spawn</code> carries the trust its starter's account has in the folder over to the bee's
+account before the bee starts, so a bee in another account than its keeper's does not stop
+at the question; a folder its starter never trusted it leaves to the user.</p>
+<p>Every <code>send</code> is listed in <code>imkr mail</code> with who typed it, also the refused and cleared ones.
+The sender is what the sender says about itself: attribution, not proof. It tells a mix-up
+apart, not a lie.</p>
+<p><code>notify</code> goes out the way the settings say (a desktop notification through <code>notify-send</code>,
+OSC 9 to the terminal, or none) and shows up in the control bar as well.</p>
+<p><code>--start</code> starts the session first if it does not run yet, which is how an agent gives another
+one a session of its own. Together with <code>--window 0</code> the command then takes the place of the
+empty shell a new session starts with: one window, one pane, the agent in it, reachable as
+<code>session/1</code>. In a session that already runs, <code>--window 0</code> opens a window of its own as before.</p>
+<h3 id="sessions-started-for-an-agent">Sessions started for an agent</h3>
+<p>An agent that opens a session for each of its workers leaves a mark on them, so that a list of
+twelve sessions still says which belongs to whom:</p>
+<pre><code class="language-bash">imkr -s api new --start --window 0 --by laptop:imker/0 -- claude
+imkr agents --all --by laptop:imker/0     # only the agents in sessions started for that pane
+</code></pre>
+<p>Typed <strong>in</strong> a pane, <code>--start</code> sets it by itself: the session is marked as started for the pane
+the command ran in (<code>machine:session/pane</code>), and <code>--by</code> is only needed to name another one. A
+<code>new</code> in a session that already runs marks nothing — the session somebody works in is not its
+own agent's errand.</p>
+<p>The mark belongs to the session and lives in its saved layout: it survives a restart, a crash,
+<code>imkr revive</code> and <code>imkr update</code>. Everywhere sessions are listed — the sidebar, <code>Ctrl+B S</code>,
+<code>imkr ls</code>, <code>imkr ls --json</code> (<code>by</code>) — a session started for another sits under it with an arrow:</p>
+<pre><code class="language-text">Sessions
+  imker
+  ↳ api                 ❶
+  ↳ web                 ❷
+  nightly
+    by laptop:imker/0 — gone
+</code></pre>
+<p>Across machines as well: a worker on another machine than its orchestrator leaves its own
+machine's group and sits under the orchestrator, with its machine after its name, its state
+and its dots as anywhere else. It is listed there only, not a second time in its own group;
+Enter or a click goes there as before.</p>
+<pre><code class="language-text">⌂ laptop
+  ▸ ⚑ imker
+    ↳ brain-waechter · workstation  ❶
+      ↳ enkel · workstation         ❶
+⇄ workstation
+    solo
+</code></pre>
+<p>When the orchestrator cannot be seen — gone, or its machine does not answer — the worker stays
+in its own machine's group and names it underneath. <code>Ctrl+B O</code> shows the same tree with the
+messages between them.</p>
+<p><strong>When the orchestrator is gone</strong> — its pane closed, its session ended — the session says
+<code>— gone</code> and goes back to the top level. It keeps running: the mark says who asked for the
+work, not who is allowed to live. A machine that cannot be reached says nothing either way,
+so a laptop that is off does not make its workers look orphaned.</p>
+<h3 id="several-accounts-and-the-freest-one-when-one-is-used-up">Several accounts, and the freest one when one is used up</h3>
+<p>One machine, several Claude Code and Codex subscriptions, and providers Claude Code reaches by
+address and key (OpenRouter, a local Ollama). Each account is an environment the agent starts
+with: a subscription gets a directory of its own (<code>CLAUDE_CONFIG_DIR</code>, <code>CODEX_HOME</code>) holding only
+its login, and everything else links to <code>~/.claude</code> or <code>~/.codex</code>, settings, hooks, skills, MCP
+servers and the conversations. So a conversation goes on in another account where it stopped.
+<code>~/.claude</code> itself is what they all share; with a login of its own it shows as <code>~/.claude</code> too.</p>
+<pre><code class="language-bash">imkr account add claude privat          # logs it in: Claude Code starts in it, /login, /exit
+imkr account add codex work             # `codex login` in it
+echo &quot;$KEY&quot; | imkr account add claude router --url https://openrouter.ai/api \
+                                             --model qwen/qwen3-coder --token-stdin
+imkr account add claude local --url http://localhost:11434 --token ollama --model qwen3-coder
+imkr account                            # every account, in the order to fall back in
+imkr account use privat                 # new shells of this session start in it
+imkr account switch privat --pane 3     # restarts the agent in pane 3 in it, same conversation
+imkr account run privat -- claude       # one command in it
+imkr account sync                       # share what is new in ~/.claude, MCP servers again
+imkr account default alice          # marks it as the standard: new shells start in it
+imkr account rename acme info        # running agents go on: the old directory links to the new
+imkr account rename info acme        # and back: an old link there gives way
+</code></pre>
+<p>Every account has the name you gave it, whoever is logged in to it: the list shows the name
+first and the login beside it, also when it is logged out (<em>logged out (was bob@…)</em>, with the
+<code>imkr account login</code> that logs it in again). Commands take that name only; a login name that is
+no account's says which account it is in (<em>info is logged in to account acme</em>).
+<code>(standard)</code> is a mark you set with <code>imkr account default NAME</code> on any account, logged in or
+not; it stays there while its login is gone, and the list says where new agents start
+meanwhile. Without a mark, <code>~/.claude</code> is the standard. A pane keeps the account
+it started in, also when the default changes later. <code>imkr settings sync</code> brings the list of accounts to the other
+machines, without logins: log in there once with <code>imkr account login NAME</code>.</p>
+<p>Every agent's frame says what it runs on, after its state: <code>claude ● working · alice · opus 5.5</code>
+(the subscription by its address before the @, then the model), or <code>· Ollama · qwen3-coder</code> for a
+provider.</p>
+<p><code>Ctrl+B k</code> starts an agent and asks which account it runs in: every account of Claude Code and
+Codex (those installed), logged out ones marked, the default selected; Enter or its number starts
+it. With only one account logged in, it starts right away. It starts in the focused pane, or in a
+new pane beside it when a program runs there; <code>p</code> in the list switches to a new window instead
+(until imkr ends). <code>new_agent_in = "window"</code> in the config makes the new window the default. What it starts
+is <code>[agent_commands]</code> in the config, else the agent's name:</p>
+<pre><code class="language-toml">[agent_commands]
+claude = &quot;claude --dangerously-skip-permissions --chrome&quot;
+</code></pre>
+<p>The same command starts wherever an agent is written as a placeholder: <code>&lt;claude&gt;</code> in a session
+template, in <code>imkr new -- '&lt;claude&gt;' …</code> and <code>imkr worktree NAME -- '&lt;codex&gt;'</code>, and in
+<code>imkr fleet --agent claude</code>. <code>&lt;agent&gt;</code> stands for <code>default_agent</code> (<code>claude</code> unless the config
+says otherwise), and <code>&lt;claude@work&gt;</code> starts it in the account <code>claude:work</code> right away instead of
+asking. Each machine fills in its own <code>[agent_commands]</code>, and a template saved from a running
+session writes its agents this way.</p>
+<p><code>Ctrl+B s c</code> lists them: Enter puts the focused agent into the chosen account, <code>u</code> new shells of
+this session, <code>d</code> makes it the standard of this machine (like <code>imkr account default</code>), handy
+when an account is used up for the week: new shells in every session start in the other one.
+Each account also shows how full its week is where that was measured in the last ten minutes,
+so the list says what it costs to pick one. Switching ends the focused agent. Choosing another
+account of the same agent resumes its conversation; choosing another agent (Claude ↔ Codex)
+saves a local handoff before ending the source, then starts the target with its configured
+<code>[agent_commands]</code> command and a short instruction to read it. A conversation ID is never
+passed between agents. In a shell, Enter chooses the account for new shells.
+A same-agent restart is typed into
+its shell as <code>imkr account run claude:privat -- claude --resume &lt;id&gt;</code>, so no key shows on the
+screen; the session id comes from the hooks.</p>
+<p>The handoff lives in <code>&lt;state&gt;/handoffs/&lt;id&gt;/</code> (<code>~/.local/state/imkr/handoffs/</code> by default):
+<code>source.jsonl</code> is the complete local transcript snapshot; <code>handoff.md</code> contains a bounded
+extraction of the first user message, recent compaction summaries and the last 24 readable
+messages, plus identity, working directory, branch/HEAD/status references, keeper status and directory,
+notes and pending mail. Directories are private (0700), files 0600. imkr writes and syncs
+the package before stopping the source. It needs no source-model call, available tokens or
+summary request. Both handoff starts and native resumes explicitly enter the source
+process's captured working directory, even when its waiting shell stayed elsewhere.
+An unavailable directory refuses the switch before termination; if it disappears during
+the restart, the target refuses to launch and prints an error instead of using the shell's directory. The target can read the full snapshot when the extraction is insufficient.
+It follows current permission rules: historical transcript and tool text grant no approvals.</p>
+<p>For Codex without hooks, imkr looks for an open transcript in the foreground process tree,
+checks its session metadata and working directory, and uses the source process's <code>CODEX_HOME</code>.
+An exact hook/session identity can also locate the file. For an existing managed
+Codex with no mapped rollout FD, read its local <code>/status</code> (no model turn or tokens),
+then pass that full UUID explicitly with <code>account switch ... --source-session UUID</code>.
+It must agree with any recorded hook ID and identify exactly one readable source
+transcript with matching metadata and source CWD. Wrong IDs, missing saved history
+(including fresh zero-turn sessions), mismatches and ambiguity refuse before SIGTERM.
+imkr never types <code>/status</code> automatically and never searches by newest file/CWD alone. A matching working directory alone,
+the newest unrelated session and an ambiguous <code>--last</code> are insufficient. If the transcript
+cannot be identified or read, or persistence fails, the switch refuses and keeps the source
+running. A draft or an unsent message still holds a requested switch back; pending mailbox
+messages keep their existing delivery guards. Same-agent account changes keep native resume;
+Codex without an exact resume identity refuses instead of guessing. Both native resume
+and cross-agent starts retain the configured <code>[agent_commands]</code> flags, including policy
+flags such as Codex <code>--yolo</code> or Claude <code>--dangerously-skip-permissions</code>; changing the
+configuration alone does not restart running agents.</p>
+<p>Work-managed/shared-daemon Codex can hold its rollout outside the foreground process tree.
+Without an exact hook/session identity or an explicitly supplied <code>/status</code> UUID this
+case is deliberately blocked. <code>/status</code> is a local UI identity source, not a machine
+protocol implemented by imkr. <code>--no-daemon</code> is optional launch configuration, never
+globally forced; a zero-turn session still may have no JSONL to hand off. Local Codex
+CLI/PTY probes do not establish a full paid-model managed 0.166 round trip.</p>
+<p>For a reviewed current briefing, use <code>imkr account switch codex:work --pane 3 --brief
+/absolute/path/SUMMARY.md</code>. The CLI resolves relative paths on the host where it runs;
+the target-host server reads the selected UTF-8 text and copies it as private <code>brief.md</code>
+inside the same durable package <strong>before ending the source</strong>. Missing, unreadable or
+empty briefs refuse the switch. The first target prompt says to read this saved brief
+first and reconcile it with the historical handoff before any task actions; superseded
+historical tasks must not be resumed. The original brief can disappear after saving. Relative references inside it keep their
+original reference directory (the canonical selected file's parent, including for symlinks).
+The first prompt names that directory and grants target access to it separately from the
+new snapshot; it must be treated as read-only evidence. References such as
+<code>source/transcript.jsonl</code> are never reinterpreted as the new snapshot's <code>source.jsonl</code>.
+If cited sources are unavailable, the target must stop and report the missing evidence.
+The selected brief supplies current context, while historical tool text still grants no
+permissions. The public <code>91fd2ca</code> server rejects the new switch request entirely; there is no
+legacy fallback that drops handoff options. No wire compatibility with unreleased
+handoff prototypes is promised.</p>
+<p>With the same agent, <code>--brief</code> preserves native resume and adds the brief-first prompt.
+Without <code>--brief</code>, UI and CLI switches retain their usual automatic behavior. There is no
+automatic discovery of recovery summaries. A brief can require a known worktree for
+subsequent actions: the startup CWD remains the captured source-process directory, not
+a guessed directory from historical tool calls. Override it explicitly with
+<code>--dir /absolute/proven/worktree</code> when the source process stayed in a main tree. Both
+options can be combined, and <code>--dir</code> also works without a brief. The selected existing
+directory must be searchable before termination; imkr creates no directories. A startup
+race refuses the target instead of falling back to the shell directory. Source and target
+CWDs remain distinct in the package metadata; Codex also receives <code>--cd</code> so native resume
+uses the selected workspace. A real recovery must select its checked summary explicitly
+and retain its restrictions on production changes.</p>
+<p>The confirmation is short: <em>Handoff saved, starting codex …</em>. Scripts can use
+<code>imkr account switch codex:work --pane 3 --json</code> to receive the durable <code>handoff</code> path
+(<code>null</code> for native resume without a selected brief); <code>brief</code> is the saved brief path or <code>null</code>. This is a partial local extraction, not a promise of identical
+model context. Only Claude and Codex transcript formats are supported; Ollama or OpenRouter
+remain backends of their configured agent, and do not determine its type.</p>
+<p>When an agent says its account is used up ("5-hour limit reached ∙ resets 7pm", "You've hit your
+weekly limit ∙ resets Nov 5, 4am", Codex: "You've hit your usage limit"), imkr notes that account as used up until then and, as <em>Account used up</em>
+in the settings says, tells you which account to go on in (<code>ask</code>, the default), moves the agent
+there by itself (<code>auto</code>), or does nothing (<code>off</code>). <code>Ctrl+B s U</code> steps those three without the
+settings menu. Accounts and keys live in <code>~/.local/state/imkr/accounts/</code> (0600).</p>
+<p>Which account that is, it measures: of those logged in and not used up, the one with most of
+its <strong>week</strong> left. The week is the scarce window — it comes back in days, the five hours in
+hours — so the week decides and the five hours only break a tie. An account that has actually
+hit a limit is no candidate at all, it is noted as used up until it resets; so a half-spent
+five-hour window says nothing worse than <em>this one may stop again later today</em>.</p>
+<p>The numbers are the ones below, asked of Anthropic per account and kept for two minutes, so a
+decision is quick without being stale. Asking takes a moment, and an agent at its limit has
+stopped anyway; after 25 seconds without an answer — a machine offline, say — the next account
+in the list takes over, as it always did, and so it does when there are no numbers at all. The
+message names both accounts: <em>account bob (88 % week) used up until today 19:00: restarts
+claude in department (12 % week), same conversation</em>.</p>
+<p>A switch is a <strong>restart</strong>: the environment of a running process cannot be changed from outside,
+so the agent is ended and started again with the other account's environment, picking its
+conversation up again. That is why imkr looks first whether there is a conversation to pick up:
+an agent that has not saved one yet — a session that just started — is <strong>left alone</strong> instead,
+with a message saying so, because restarting it would end it for nothing. And when picking it
+up fails even though one was saved, imkr says that too (<em>the restart in department found no
+conversation — the agent is gone</em>) instead of leaving a quiet, empty pane behind.</p>
+<p>A restart also empties the input line, and that line lives nowhere else — not in the transcript,
+not in the mailbox, which imkr took the message out of in order to type it in. So a switch asked
+for by hand is refused while something unsent stands there, whether it is a message the agent has
+not taken yet or a line somebody began: <em>a message is typed in pane 0 and not taken yet: a switch
+restarts claude and would throw it away</em>. The automatic fallback waits for it instead, and after a
+minute switches anyway and says to send the message again — the agent sits at its limit and will
+never take it, and a standstill nobody sees is no better than the loss.</p>
+<p><code>Ctrl+B s C</code> does the same on demand: the agent in the focused pane moves to the freest account
+right away, in the same conversation, whether or not anything is used up. It is the key the
+<code>ask</code> message points at — in <em>that</em> pane, which the message names in front, since the key goes
+by the focus — and the one to press when an account is nearly full and you would rather not
+wait for the limit.</p>
+<p>The freest account is only a suggestion. The <code>ask</code> message says the way to the others in the same
+line, <em>Ctrl+B s c to choose another account</em> (#9136): that list shows every account with what it
+has used, and Enter restarts the focused agent there, in its own conversation. If that cannot be
+done (nothing saved yet, an unsent line), the list says why instead of doing nothing.</p>
+<h4 id="before-the-limit-not-at-it">Before the limit, not at it</h4>
+<p>Waiting for the limit message means the agent has already stopped mid-work. So imkr also looks
+ahead, from a <strong>threshold</strong>: <code>account_switch_at = 95</code> in <code>~/.config/imkr/config.toml</code>, in the
+settings (<code>Ctrl+B ,</code>) <em>Account nearly used up: switch before, from</em>, 95 % unless set, 0 switches
+it off. <code>imkr account ls</code> names the value and what it does on this machine in its last line.
+When the account of a <strong>resting</strong> agent (idle or done) has used that much of its week or of its
+five hours, the agent moves to the
+freest account that is below that in every window. The numbers are measured every five minutes
+while an agent of Claude or Codex rests, for all sessions of the machine together, and only the
+limits are asked (not the tokens). It goes the same way as the switch at the limit, a restart in
+the same conversation, with the same checks: an agent that is working or asking something is not
+moved, one with nothing saved yet is left alone <em>before</em> anything is ended, and an unsent line
+holds the switch back. <em>Account used up</em> decides here too: <code>auto</code> moves, <code>ask</code> names the account
+for <code>Ctrl+B s C</code>, <code>off</code> does neither. When no other account is below the threshold, the agent
+stays where it is and imkr says so once: <em>claude in bob is at 96 % 5h, and no other account
+is below 95 % — it stays there</em>. The setting steps through 80, 90, 95, 98 % and off
+(<code>account_switch_at = 95</code> in the config, 0 = off).</p>
+<p>New agents start where there is room: <code>imkr spawn</code> and <code>imkr keeper</code> without <code>--account</code> take
+the freest logged-in account of the default agent that is <strong>below the threshold in every
+window</strong> (by the measured numbers, at most ten minutes old, otherwise measured first), the
+default on a tie or without numbers, and say which and why: <em>claude starts in department (12 %
+week): freer than the default bob (88 % week)</em>. An account freest by its week but at 97 % of
+its five hours is passed over — the bee would be moved again after its first turn. Only when
+every account has reached the threshold does the bee start in the freest of them anyway, and the
+line says so.</p>
+<p>Limits belong to the subscription, not to the account's name. <code>imkr account</code> shows who each one
+is logged in as, and <code>add</code> and <code>login</code> warn when an account is logged in to a subscription that
+has one already; nothing is removed for it. One used up counts for every account of the same
+subscription, so falling back never lands in the same limit.</p>
+<p>A login Claude Code has emptied, because the server refused its refresh token, shows as
+<em>logged out</em>. Such an account is no subscription: it is not counted twice and not fallen back
+to. A pane whose account is logged out starts in the default when it comes back. <code>~/.claude</code>
+without a login of its own is not listed.</p>
+<p>Logging in changes exactly the account named, never another one. Who logs in is decided by the
+browser: Claude Code's <code>/login</code> signs in whoever claude.ai is signed in as there. So
+<code>imkr account login</code> says beforehand who the account was, and afterwards when it is someone
+else now, or when another account has the same login (two places with one login can log each
+other out).</p>
+<p>All agents of one account read the same login file. A <code>/login</code> inside one of them changes the
+account of all of them, to whoever the browser was signed in as, and Claude Code then stops in
+each with <em>This session belongs to another account</em>. imkr cannot prevent that, but it notices:
+when the login of an account changes to another person, it says so with the panes it hit. To move
+one agent to another account, use <code>Ctrl+B s c</code> or <code>imkr account switch</code>: that restarts only this
+agent in the other account. Each account keeps its own list of trusted folders: a switch carries
+the trust in exactly the agent's folder over from the account it comes from, when that one trusts
+it, so the restarted agent does not stop at Claude Code's trust question. Where it still asks
+(a folder the old account did not trust either), imkr says why.</p>
+<p>A conversation resumed in another account stopped at Claude Code's „This session belongs to another
+account“ (#11110), at every switch and in every bee. Before Claude Code starts in an account, imkr
+answers it ahead for all your own Claude accounts — Claude Code's own „Continue, and don't ask again“,
+stored in the account's <code>.claude.json</code> as <code>approvedAccountMoves</code>. Nothing else of the file changes.</p>
+<p>A limit reset more than a week ahead is no reset (an old line read after its day), and is not
+noted.</p>
+<p>A Claude login lasts about 30 days from <code>/login</code>; Claude Code renewing its key does not move
+that end. So imkr says it ahead: three days before, <code>imkr account</code> and the account lists show
+<em>login ends …</em>, and one imkr on the machine sends a notification once, as it does when a login
+is logged out, each with the <code>imkr account login</code> that logs it in again.</p>
+<h4 id="how-much-each-account-has-used">How much each account has used</h4>
+<p><code>Ctrl+B s u</code> shows every account with its plan and limit windows, a bar each, yellow from 80 %
+and red from 95 %, with when each resets; <code>imkr account usage</code> prints the same, <code>--json</code> too.
+Every such overview also keeps its numbers for the account list and for falling back, where
+they are what decides which account is freest.</p>
+<pre><code class="language-text">Claude
+  alice (standard)  Max 20x   5h          █░░░░░░░░░  14 %  resets today 21:00
+                                  week        ████░░░░░░  40 %  resets 22.10. 05:00
+  department            Max 20x   5h          ░░░░░░░░░░   0 %  resets today 21:59
+Codex
+  alice (standard)            week        ░░░░░░░░░░   0 %  resets 21.10. 13:19
+Tokens
+  Claude   5h    1.8 M   7 days   21.7 M
+</code></pre>
+<p>Claude's numbers are those of Claude Code's <code>/usage</code>, asked of Anthropic with the account's
+login. Its access key lasts some hours and Claude Code renews it with the login (which lasts
+weeks) when it runs. For an account not used for a while, the overview has Claude Code renew it:
+one word from Haiku, without history, tools or MCP servers, a tiny request. imkr never renews it
+itself, as that replaces the login, and does not while a Claude runs in that account. Codex notes its limits in its own logs
+with every answer: they are as of its last run. Tokens count per agent, not per account, as all
+accounts share the conversations; cache reads are left out. A local Ollama has no limit.</p>
+<h3 id="agents-talking-to-each-other">Agents talking to each other</h3>
+<p>Agents in imkr can find, read and message each other, on this machine and on the others:</p>
+<pre><code class="language-bash">imkr agents --all                                  # every agent with its address
+imkr msg server:api/claude &quot;The API returns 409 on duplicates now, please update the client.&quot;
+imkr msg --wait api/3 &quot;Which port does the dev server use?&quot;   # waits, prints its screen
+imkr msg server:api/claude &lt; handover.md                       # a long text from stdin
+</code></pre>
+<p>An address is <code>machine:session/pane</code>; in the own session a pane number, name or program is
+enough. Each message says who sent it and how to answer. <code>imkr skill</code> prints the guide for
+agents, <code>imkr skill --install</code> puts it into Claude Code's skills, so the agents use it on their
+own. <code>imkr read server:api/3</code> shows another agent's screen, on any machine.</p>
+<h3 id="how-a-message-reaches-an-agent">How a message reaches an agent</h3>
+<p><strong>Claude Code and Codex with imkr's hooks get it without anything being typed.</strong> The hooks
+<code>imkr hooks --install</code> puts in fetch the waiting messages: at the end of a turn (<code>Stop</code>) they go
+to the agent as the reason not to stop yet, so it works on them straight away, in the same turn,
+and with every prompt you send (<code>UserPromptSubmit</code>) they ride along beside it. Several messages
+go together, in the order they were sent. Codex shows it as „Blocked by hook“ with the messages
+below; that is the hand-over, not an error. Its input line stays yours — you can
+write there in peace while messages come in. Nothing is typed twice: what a hook has fetched is
+out of the mailbox.</p>
+<p><strong>Every other agent gets it typed in</strong>, once it is idle, one at a time, and never into a
+question it asks, which stays yours. Claude Code without the hooks gets it while it works too:
+it shows it as a queued message and reads it at its next step, so a long task does not hold it
+back.</p>
+<p><strong>Either way, nothing is typed into a line you began.</strong> While a line stands unsent in a pane,
+every message for it waits: typing one in would land in the middle of what you write, and the
+Enter after it would send the lot. Your Enter, Esc or Ctrl+C releases them.</p>
+<p><strong>And imkr makes sure the Enter arrived.</strong> A program that is still starting up can swallow the
+Enter after a paste; the text then stands in its input line and the agent sits idle with work it
+never began. If the agent has not said it took the line within two seconds and what was typed is
+still on the screen, Enter goes once more. Never into a pane you have touched since — there it
+would send what you are writing.</p>
+<p><strong>And what a hook already fetched is not lost when its agent is ended.</strong> Fetching takes the
+message out of the mailbox — that is what makes delivery exactly once — so for a moment the
+agent is the only place it exists. If somebody ends that agent before it has acted on it (an
+account switch, a session that ends), the message goes back and is delivered again, in order,
+and says so rather than reappearing quietly:</p>
+<pre><code>10:31  ↻ pane 0 gets it again: its agent was restarted in another account first
+</code></pre>
+<p>Once the agent has reported anything at all after the hand-over, it is on its own and nothing
+goes back — so a normal restart does not deliver anything twice.</p>
+<p><strong>And nothing goes into a pane whose agent is restarting.</strong> From the moment an agent is ended
+to start again in another account until the new one answers, the pane has no agent at all —
+the bare shell is in front, and a message typed there is eaten by the shell. Messages wait for
+the new agent instead, and say so: <code>waits: its agent is restarting in another account</code>.</p>
+<p><strong>And nothing is ever typed on top of it.</strong> While a message imkr typed is still standing in an
+agent's input line unsent, the next one waits. Otherwise it would be appended to the first and
+the Enter would send both as a single prompt, headed by the older message — the agent then reads
+that one again and the new one is buried. What counts as sent is the agent's own word (its
+<code>UserPromptSubmit</code> hook), not what the screen looks like: an agent redraws its input line either
+way, and once it has sent the text it stands in the transcript, which looks the same from
+outside. A message held this way says so, in <code>imkr msg</code>'s answer and in the message pane.</p>
+<p><strong>Typed in is not arrived, and imkr no longer pretends it is.</strong> A message is only confirmed when
+the agent itself submits a prompt that <em>carries</em> it. That the agent submitted <em>something</em> proves
+nothing: any other prompt counts too. Claude Code resumes after a restart with "Continue from
+where you left off.", which says "a prompt went off" while carrying none of your message — and a
+restart is exactly when a message typed into the input line is lost, because the line goes with
+the old process. So imkr compares what the agent took against what it typed, and until that
+matches, the message counts as typed in and not confirmed:</p>
+<pre><code>10:14  ← claude@workstation:ai-brain/0 (for pane 0)  Take route (b), not (a). This is binding.
+10:14  ⤸ pane 0: typed in, not confirmed yet
+10:15  ✓ pane 0 took it, by its own word
+</code></pre>
+<p><strong>And a message that does not arrive says so.</strong> Waiting is fine — an agent's own <code>Stop</code> hook may
+take minutes to come, and that is normal. Waiting in silence is not. After ten minutes without
+arriving, imkr says so: a line in the message pane and in <code>Ctrl+B O</code>, and the same notification
+a waiting question sends. It is never typed in after all — typing is what loses a message.</p>
+<pre><code>10:24  ⚠ pane 0 has NOT got it: it was typed in but its agent never took it
+</code></pre>
+<p><strong>The sender is told, wherever they are.</strong> The notice also goes to the session the message
+came from — on this machine over its socket, on another over ssh — so it reaches the keeper
+who is waiting for an answer and not only the session that did not get it:</p>
+<pre><code>10:24  ⚠ your message from pane 0 to workstation:bee/0 has NOT arrived: it was typed in
+          but its agent never took it
+</code></pre>
+<p>It is a notice, never a message: a message would queue behind the very one it is about. And
+if the sender cannot be reached, the note on the receiving side still stands — <code>imkr mail
+ADDRESS</code> and <code>imkr msg --confirm</code> read that one.</p>
+<p>Scripts can ask for the proof instead of reading for it:</p>
+<pre><code class="language-bash">imkr msg api/claude --confirm &quot;Take route (b).&quot;   # waits for the agent's own word,
+                                                  # exits non-zero if it never comes
+</code></pre>
+<p>Why this matters: a receipt that promises a delivery which never happened is worse than one that
+fails. On 3 November 2026 two decisions of the user's vanished on their way to a bee. One was
+typed into its input line and thrown away five seconds later, when an account switch restarted
+the agent. The bee waited instead of asking, because nothing told it anything was missing — and
+the sender had been told the message was on its way.</p>
+<p>That restart was only found <em>after</em> this check was built, and it is the argument for asking the
+agent rather than reasoning about it: the check does not need to know what can go wrong. A
+resume prompt carries none of your message, so nothing is confirmed, so the notice goes out —
+the same as for a swallowed Enter, a crash, or whatever comes next.</p>
+<h3 id="the-message-pane">The message pane</h3>
+<p><code>imkr mail</code> shows what a session's messages did: what came in and went out, what still waits and
+why, and what reached its agent — typed into it, or fetched by its own hook.</p>
+<pre><code class="language-bash">imkr mail                        # the messages of this session
+imkr mail --follow               # and keep showing them, live
+imkr mail --follow 0             # only pane 0
+imkr mail --json server:api/3    # for programs, on any machine
+</code></pre>
+<pre><code>messages of laptop:keeper
+17:55  ← laptop:imker/0 (for pane 0)  look at the login bug please
+17:55  ⏳ pane 0 waits: you are typing
+          ⏳ pane 0 waits (you are typing): look at the login bug please
+17:56  ✓ pane 0 got it through its own hook
+          nothing waiting
+</code></pre>
+<p>A keeper starts one beside its agent (<code>imkr keeper</code>), so the agent's input line is yours alone
+and the messages have a place of their own.</p>
+<p><code>you are typing</code> is said when a key went into the pane and was not followed by Enter. Where imkr
+can read the agent's input line (Claude Code, Codex), the screen has the last word: a line seen
+empty holds nothing back, whatever key came before, and only text standing there does. An agent
+that sits idle fires no hook of its own, so its messages are typed in, the oldest first and the
+next only once it took that one, however many wait.</p>
+<p>Answers find their way back without every machine reaching every other: a server needs no ssh
+to your laptop. A message for a machine out of reach waits in the sender's outbox (<code>imkr
+outbox</code>), and the machine it is for picks it up when it next asks that one, every 5 seconds
+while its imkr runs, so a laptop that was offline gets it later.</p>
+<h3 id="who-works-for-whom">Who works for whom</h3>
+<p>When an agent hands work to others with <code>imkr msg</code>, <code>Ctrl+B O</code> shows it: each pane that sent
+messages leads as an orchestrator, its workers below, on any machine, with their state, the last
+message each way and how long ago. The box below shows the selected worker's screen and the
+latest messages; Enter goes there. A pane that only got messages shows who it works for.</p>
+<p>imkr learns this from the messages themselves: the session that delivers one notes the sender,
+and <code>imkr msg</code> tells its own session where it sent one. The newest 400 are kept, also across
+<code>imkr update</code>; <code>imkr mail</code> shows the same log as lines. Sessions started with <code>--by</code> show there as well, under the pane they work for,
+even before a single message has gone out.</p>
+<h3 id="a-keeper-and-its-bees">A keeper and its bees</h3>
+<p>A long session that has been compressed three times works worse than a fresh one with a good
+briefing. So one session only steers — the <strong>keeper</strong> — and every task gets a session of its
+own — a <strong>bee</strong> — that starts with a fresh context and its briefing.</p>
+<pre><code class="language-bash">imkr keeper                      # session `keeper` (`keeper-2` … when taken), goes there
+imkr keeper --host server        # the same on another machine
+imkr keeper --account work       # its agent in account `work` (or claude:work)
+</code></pre>
+<p>Without <code>--account</code>, the keeper starts in the freest account (see <em>Before the limit, not at it</em>).
+A bee runs the <strong>agent of whoever starts it</strong> (#9514): <code>imkr spawn</code> from a codex keeper starts
+codex, from a claude keeper claude, whatever <code>default_agent</code> says; typed in a plain shell it is the
+default agent. It runs in <strong>its caller's account</strong> too, as long as no window of that account is
+measured at 90 % or more; then it starts in the freest one. An account without numbers is
+inherited: nothing says it is full. <code>--account codex</code> chooses the agent alone (its freest account), <code>--account
+codex:NAME</code> the account too. spawn says where it comes from (<em>codex, as the agent that starts it</em>,
+<code>agent_from</code> in <code>--json</code>: <code>inherited</code>, <code>given</code> or <code>default</code>). It never falls back to another agent:
+one that is not logged in comes up at its own login.</p>
+<p>Bees of other agents work the same way (#9293): <code>--account pi</code> or <code>--account opencode</code> starts that
+agent, and a pi keeper's bees are pi. An agent of your own is an entry in <code>[agent_commands]</code>, so a
+bee on a local model through Ollama is</p>
+<pre><code class="language-toml">[agent_commands]
+ollama = &quot;codex --oss --local-provider ollama -m gpt-oss:20b&quot;
+</code></pre>
+<p>and <code>imkr spawn NAME --account ollama</code>. It runs as codex: codex's skill, hooks and screens count,
+and <code>imkr msg</code> reaches it like any codex pane. The model must be pulled (<code>ollama pull</code>) and good at
+tool calls; a small chat model answers but does not work.</p>
+<p>Without a terminal at hand: start a new session (<code>n</code> in <code>Ctrl+B S</code>), and after its name the list
+of what it starts with offers <strong>⚑ keeper</strong> below <code>empty</code> and your templates. Then comes the
+directory, as for every new session, and — on this machine, with more than one account logged
+in — the account, as for <code>Ctrl+B k</code>. imkr waits in the background until the agent is ready and
+then takes you there. The entry is there where the <code>keeper</code> skill is; without it and without
+templates, a new session still asks for its directory right away.</p>
+<p>Beside the agent, <code>imkr keeper</code> opens a narrow second pane with <code>imkr mail --follow</code>: what comes
+in for the agent, what waits and what reached it. That way the agent's input line belongs to you
+alone — you write there, and read the mail next to it.</p>
+<p>The keeper's agent (<code>default_agent</code>) starts with the skill <code>keeper</code> and its folder,
+<code>~/.local/state/imkr/keeper/NAME/</code> with <code>briefings/</code>, <code>befehle/</code> and <code>keeper-stand.md</code> for its notes.
+<code>befehle/</code> is for what passes between bees and the keeper only — a command a bee may not run
+itself, and its result. The shared folder (<code>imkr share</code>) is for what a person looks at. What a
+keeper does is the skill's business, not imkr's: it comes from AI Brain
+(<code>ai-brain-harness select --dazu skill/keeper</code>, then <code>ai-brain-harness sync --apply</code>), and
+<code>imkr keeper</code> says so instead of starting a keeper that does not know its job.</p>
+<p>With a harness connected (<code>ai-brain-harness connect</code>), the keeper's folder is mirrored into AI
+Brain: looked at once a minute, sent when something changed — text as text, proofs such as
+screenshots as files, up to 10 MB each — and what is deleted here goes there too. AI Brain shows
+it on its page <em>Imker</em>: each person their own keepers, admins everybody's, with the bees, their
+briefings and tasks, the reports and the proofs. It never writes back. A keeper started where
+its folder is missing — a new machine, one after a crash — gets it back from there first; a
+folder that is here always wins. Unmarking a keeper leaves it there as an archive.</p>
+<p>A keeper's session is marked ⚑ (in the theme's accent) wherever sessions and agents are listed —
+the sidebar, <code>Ctrl+B S</code>, <code>Ctrl+B A</code>, <code>imkr ls</code>, <code>imkr agents</code>, the phone page — and comes first on
+its machine; its own bar and terminal title carry the mark too, so you know which window you talk
+to. The mark is kept with the session, through restarts, <code>imkr update</code> and <code>imkr revive</code>.
+<code>imkr keeper --mark [SESSION]</code> marks one afterwards (this one without a name), <code>--unmark</code> takes
+it off; in <code>Ctrl+B S</code>, <code>f</code> does both for the selected session, on other machines too. Bees need no mark of their own: they sit under their keeper, as every session started
+for another does.</p>
+<p>From the keeper, one command starts a bee:</p>
+<pre><code class="language-bash">imkr spawn api-fix --brief briefings/api-fix.md --dir ~/src/api --worktree --task 9133
+imkr spawn api-fix --brief briefings/api-fix.md --host server --dir ~/src/api
+</code></pre>
+<p>It starts session <code>api-fix</code> with the default agent (with <code>--worktree</code> in a new git worktree
+<code>api-fix</code> of the repository, as <code>imkr worktree</code> makes them), waits until the agent is ready and
+sends it the briefing as its first message, from the pane it was called in, so answers come
+back with <code>imkr msg</code>. <code>--account NAME</code> starts the bee in that account — a used-up default
+account does not stop the keeper from starting the next bee.</p>
+<p>Keeper and bee are pane 0 of window 1: the agent is typed into the session's first shell, which
+waits under it. So its address is <code>machine:NAME/0</code>, and it can move to another account like any
+agent started by hand (<code>Ctrl+B s c</code>, or when its account is used up). The same holds for
+<code>imkr new --start --window 0 -- PROGRAM</code>. A session of that name that stopped (crash, reboot)
+or was closed never comes back on its own (#10630): <code>--new</code> starts it empty (the old one goes
+into the archive, a running one of the name gives the new one a number), <code>--resume</code> brings the
+old one back with its windows; without either, <code>imkr new</code> asks at a terminal and stops with that
+hint in a script. On another machine the briefing travels along on stdin and is kept there,
+readable only by you. It prints the bee's address (<code>--json</code> for scripts) and notes the bee in
+the keeper's <code>bees.json</code>: <code>Ctrl+B O</code> shows each bee's task, and its briefing above its screen.</p>
+<h3 id="review-bees">Review bees</h3>
+<p>A bee that checks what another built gets its briefing from imkr itself:</p>
+<pre><code class="language-bash">imkr spawn check-login --role reviewer --commits a1b2c3..HEAD --dir ~/src/api --task 9133
+imkr spawn check-fix --role pruefer --commits 4d5e6f --level kurz --print
+</code></pre>
+<p>imkr fixes the range to commit ids at once (other bees commit on; the range does not move with
+them; one commit alone is just that one), makes a review tree — a detached git worktree
+<code>.worktrees/&lt;repo&gt;/review-NAME</code> on the range's last commit, with <code>[worktree]</code> copy, symlink and
+<code>post_create</code> as the reviewed commit's <code>.imkr.toml</code> has them — and starts the bee there, so open changes of other bees in the shared tree are
+not what it checks. What the briefing says about the project is read from that commit too (the
+review tree, or with <code>--print</code> the commit itself), never from the shared checkout. It names:</p>
+<ul>
+<li>the range, with <code>git log</code> and <code>git diff --stat</code>;</li>
+<li>the project's rules: <code>AGENTS.md</code> and <code>CLAUDE.md</code> with their sections and lines, to be read,
+  not copied;</li>
+<li>the skills those name, and where each is — the repository (<code>.claude/skills</code>; one only in
+  <code>.agents/skills</code> is not loaded by Claude Code and is named with its path), the account the bee
+  starts in, or a plugin installed there. A named skill found nowhere is said in the briefing and
+  on stderr: skills of an account are not there under another account or on another machine,
+  which is why a project's rules belong in its repository. Checking skills found anywhere
+  (testing, review, e2e, and for a web app browser and DevStack) come with them;</li>
+<li>the commands that check the project, each with where it came from. <code>[review] commands</code> in
+  <code>.imkr.toml</code> is all there is when given; else the command sections of <code>AGENTS.md</code>/<code>CLAUDE.md</code>
+  (code in them that starts with a known tool), then the manifests (<code>Cargo.toml</code>, <code>deny.toml</code>,
+  <code>package.json</code> scripts, <code>composer.json</code>) for what the docs leave out.
+  What would change things is put in the form that only checks (<code>cargo fmt --check</code>,
+  <code>pint --test</code>, <code>ruff format --check</code>, prettier with <code>--check</code>, <code>php-cs-fixer</code> and <code>rector</code>
+  with <code>--dry-run</code>). Then the table of fixed forms below decides, and what is not one of them is
+  left out — one check too few costs less than a <code>deploy</code> run by a review. A form is a fixed
+  start, such as <code>cargo test</code>, <code>go test ./...</code>, <code>npm test</code>, <code>npm run NAME</code>, <code>vitest run</code>,
+  <code>jest --ci</code>, <code>tsc --noEmit</code>, <code>php artisan test</code>, <code>composer test</code>, <code>pint --test</code>, <code>pytest</code> or
+  one of the audits, which only read the advisory database; after it come at most the switches
+  without a value from that form's own list, in any order, each once, and <code>cargo clippy</code> may end
+  in <code>-- -D warnings</code>. Nothing else: no value (<code>--filter=X</code>, <code>--memory-limit=2G</code>,
+  <code>-p tsconfig.json</code>), no path or test name, no bundled short options (<code>-tu</code>), no words handed
+  on to a script after <code>--</code>, no pipe, no <code>&amp;</code> into the background (the gate and the verdict
+  could come before the check ends). <code>NAME</code> is a script the project has, named like a check
+  (<code>test</code>, <code>lint:js</code>, <code>types:check</code>, <code>format:check</code>; never <code>deploy</code>, <code>release</code>, <code>ci</code>, <code>fix</code>,
+  <code>watch</code>), and what it runs, with npm's <code>pre…</code>/<code>post…</code> scripts and the scripts it calls, must
+  be fixed forms too: a <code>lint</code> that runs <code>eslint --fix</code> is no check, and a missing script is
+  none either (<code>pnpm tsc</code> without a script <code>tsc</code> runs the program). A form may start with a few
+  fixed variables (<code>CI=1</code>, <code>APP_ENV=testing</code>, <code>NODE_ENV</code>, <code>RUST_BACKTRACE</code>, <code>XDEBUG_MODE</code>,
+  colours), <code>npx --no</code>, <code>pnpm exec</code> or <code>vendor/bin/…</code>; <code>npx</code> without <code>--no</code> and <code>bunx</code> would
+  fetch a missing package from the network. Shell syntax is out (groups, <code>!</code>, <code>$</code>, backticks,
+  output into a file; only <code>2&gt;&amp;1</code> and <code>/dev/null</code> pass), and a line of several commands (<code>&amp;&amp;</code>,
+  <code>||</code>, <code>;</code>) counts only when each is a fixed form as written.
+  What a line forbids is left out as well. A project whose checks are no fixed form (a filter,
+  its own script, a <code>cd</code> into a subfolder, a config) names them in <code>.imkr.toml</code>; those are taken
+  as written, and they are all there is, for example <code>[review]</code> with
+  <code>commands = ["php artisan test --compact --filter=Orders", "cd web &amp;&amp; npm test"]</code>.
+  Because no such table is complete, the bee runs <code>git status --short</code> after every command: a
+  command that changed the tree fails its gate. Warnings count as findings too;</li>
+<li>the steps of the level, <code>voll</code> (suite, gates, coverage per endpoint, code review, browser) or
+  <code>kurz</code> (suite, gates, the fix), the browser part only for a web app (<code>[review] web</code> decides
+  where imkr guesses wrong), with the warning that a DevStack serves the shared tree, not the
+  review tree;</li>
+<li>the limits: tests only, on a branch <code>review/NAME</code> of the review tree, committed with
+  <code>git commit --only</code>; no product code, no push, no release.</li>
+</ul>
+<pre><code class="language-toml"># .imkr.toml
+[review]
+commands = [&quot;cargo test --workspace&quot;, &quot;cargo clippy --workspace --all-targets&quot;, &quot;npm run check&quot;]
+web = true
+notes = &quot;Log in as admin@example.test in the DevStack.&quot;
+</code></pre>
+<p>A Rust repository builds in <code>.worktrees/&lt;repo&gt;/.review-target</code> (<code>CARGO_TARGET_DIR</code> in the bee's
+session), shared by its review bees — not the main checkout's <code>target</code>, where a build of another
+commit would replace the binary a running server uses (a <code>CARGO_TARGET_DIR</code> of the caller's is
+kept, unless it is that <code>target</code> or relative). On btrfs or xfs the first one is filled from the main <code>target</code>
+without taking room (<code>cp --reflink</code>), else it starts cold; two builds at once wait for each other
+on cargo's lock. The folder grows with every review and is never cleared by imkr — keeping it
+warm is its point: remove it (<code>rm -rf .worktrees/&lt;repo&gt;/.review-target</code>) while no review runs,
+and the next build is cold. <code>--brief</code> adds the keeper's own notes, <code>--print</code> only
+shows the briefing. Its text is <code>roles/reviewer.md</code> next to the config if you put one there
+(<code>{{range}}</code>, <code>{{rules}}</code>, <code>{{skills}}</code>, <code>{{commands}}</code> and the others; one it lacks is added at
+its end). Afterwards <code>imkr worktree merge review/NAME</code> takes the bee's tests over and removes the
+tree with them; without tests <code>imkr worktree rm review-NAME --force</code> removes it.</p>
+<h4 id="the-fixed-check-forms">The fixed check forms</h4>
+<p>Every command imkr takes from a project's files is one of these, generated from <code>FORMS</code> in
+<code>src/reviewer.rs</code>. <code>NAME</code> is a checking script the project has. Left out on purpose:
+<code>cargo +toolchain</code> (rustup takes a path there), <code>go build</code> (on a main package it writes the
+binary; <code>go vet</code> checks the same code), <code>ruff check</code> without <code>--no-fix</code> or <code>--diff</code> (<code>fix = true</code>
+in <code>pyproject.toml</code> would make it fix), bare <code>vitest</code> (with <code>watch: true</code> in its config it keeps
+watching, with <code>CI=1</code> too), <code>jest</code> without <code>--ci</code> (it writes new snapshots), and <code>make</code>/<code>just</code>
+(imkr does not read what a target runs). Not every form is harmless with every config: <code>vitest
+run</code> without <code>CI</code> writes new snapshots, and with <code>update: true</code> in its config even with <code>CI</code> —
+which is why the bee's gate after every command is <code>git status --short</code>. So every command taken
+from the project's files is given to the bee with <code>CI=1</code> in front (each command of a line, unless
+it sets <code>CI</code> itself): <code>vitest run</code> and <code>jest</code> then write no new snapshots, and tools leave watch
+modes and prompts. <code>[review] commands</code> from <code>.imkr.toml</code> are the project's own choice and are
+given as written.</p>
+<!-- forms -->
+<table>
+<thead>
+<tr>
+<th>Form</th>
+<th>Switches (no value, any order, each once)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>cargo test</code></td>
+<td><code>--workspace</code> <code>--all</code> <code>--all-targets</code> <code>--all-features</code> <code>--locked</code> <code>--frozen</code> <code>--offline</code> <code>--release</code> <code>-q</code></td>
+</tr>
+<tr>
+<td><code>cargo check</code></td>
+<td><code>--workspace</code> <code>--all</code> <code>--all-targets</code> <code>--all-features</code> <code>--locked</code> <code>--frozen</code> <code>--offline</code> <code>--release</code> <code>-q</code></td>
+</tr>
+<tr>
+<td><code>cargo build</code></td>
+<td><code>--workspace</code> <code>--all</code> <code>--all-targets</code> <code>--all-features</code> <code>--locked</code> <code>--frozen</code> <code>--offline</code> <code>--release</code> <code>-q</code></td>
+</tr>
+<tr>
+<td><code>cargo doc</code></td>
+<td><code>--workspace</code> <code>--all</code> <code>--all-targets</code> <code>--all-features</code> <code>--locked</code> <code>--frozen</code> <code>--offline</code> <code>--release</code> <code>-q</code></td>
+</tr>
+<tr>
+<td><code>cargo clippy</code></td>
+<td><code>--workspace</code> <code>--all</code> <code>--all-targets</code> <code>--all-features</code> <code>--locked</code> <code>--frozen</code> <code>--offline</code> <code>--release</code> <code>-q</code>; may end in <code>-- -D warnings</code></td>
+</tr>
+<tr>
+<td><code>cargo fmt --check</code></td>
+<td><code>--all</code></td>
+</tr>
+<tr>
+<td><code>cargo nextest run</code></td>
+<td><code>--workspace</code> <code>--all</code> <code>--all-targets</code> <code>--all-features</code> <code>--locked</code> <code>--frozen</code> <code>--offline</code> <code>--release</code> <code>-q</code></td>
+</tr>
+<tr>
+<td><code>cargo deny check</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>cargo audit</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>cargo machete</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>go test ./...</code></td>
+<td><code>-race</code> <code>-short</code> <code>-v</code></td>
+</tr>
+<tr>
+<td><code>go vet ./...</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>npm test</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>npm run NAME</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>npm run-script NAME</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>pnpm test</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>pnpm run NAME</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>pnpm NAME</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>yarn test</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>yarn run NAME</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>yarn NAME</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>bun run NAME</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>npm audit</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>pnpm audit</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>yarn audit</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>vitest run</code></td>
+<td><code>--coverage</code> <code>--passWithNoTests</code> <code>--silent</code> <code>--changed</code> <code>--typecheck</code></td>
+</tr>
+<tr>
+<td><code>vitest --run</code></td>
+<td><code>--coverage</code> <code>--passWithNoTests</code> <code>--silent</code> <code>--changed</code> <code>--typecheck</code></td>
+</tr>
+<tr>
+<td><code>jest --ci</code></td>
+<td><code>--coverage</code> <code>--passWithNoTests</code> <code>--silent</code> <code>--runInBand</code></td>
+</tr>
+<tr>
+<td><code>tsc --noEmit</code></td>
+<td><code>--pretty</code> <code>--strict</code> <code>--skipLibCheck</code></td>
+</tr>
+<tr>
+<td><code>vue-tsc --noEmit</code></td>
+<td><code>--pretty</code> <code>--strict</code> <code>--skipLibCheck</code></td>
+</tr>
+<tr>
+<td><code>eslint</code></td>
+<td><code>.</code> <code>--quiet</code></td>
+</tr>
+<tr>
+<td><code>oxlint</code></td>
+<td><code>.</code></td>
+</tr>
+<tr>
+<td><code>prettier --check</code></td>
+<td><code>.</code> <code>-u</code> <code>--ignore-unknown</code></td>
+</tr>
+<tr>
+<td><code>biome check</code></td>
+<td><code>.</code></td>
+</tr>
+<tr>
+<td><code>biome lint</code></td>
+<td><code>.</code></td>
+</tr>
+<tr>
+<td><code>biome ci</code></td>
+<td><code>.</code></td>
+</tr>
+<tr>
+<td><code>svelte-check</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>astro check</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>nuxi typecheck</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>nuxt typecheck</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>next lint</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>vite build</code></td>
+<td><code>--ssr</code></td>
+</tr>
+<tr>
+<td><code>next build</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>nuxt build</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>nuxi build</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>astro build</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>playwright test</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>node --test</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>php artisan test</code></td>
+<td><code>--compact</code> <code>--parallel</code> <code>--stop-on-failure</code> <code>--coverage</code></td>
+</tr>
+<tr>
+<td><code>pest</code></td>
+<td><code>--compact</code> <code>--parallel</code> <code>--stop-on-failure</code></td>
+</tr>
+<tr>
+<td><code>phpunit</code></td>
+<td><code>--compact</code> <code>--parallel</code> <code>--stop-on-failure</code></td>
+</tr>
+<tr>
+<td><code>paratest</code></td>
+<td><code>--compact</code> <code>--parallel</code> <code>--stop-on-failure</code></td>
+</tr>
+<tr>
+<td><code>pint --test</code></td>
+<td><code>-v</code></td>
+</tr>
+<tr>
+<td><code>phpstan analyse</code></td>
+<td><code>--no-progress</code></td>
+</tr>
+<tr>
+<td><code>phpstan analyze</code></td>
+<td><code>--no-progress</code></td>
+</tr>
+<tr>
+<td><code>larastan analyse</code></td>
+<td><code>--no-progress</code></td>
+</tr>
+<tr>
+<td><code>php-cs-fixer fix --dry-run</code></td>
+<td><code>--diff</code></td>
+</tr>
+<tr>
+<td><code>php-cs-fixer --dry-run</code></td>
+<td><code>--diff</code></td>
+</tr>
+<tr>
+<td><code>php-cs-fixer check</code></td>
+<td><code>--diff</code></td>
+</tr>
+<tr>
+<td><code>php-cs-fixer list-files</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>rector process --dry-run</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>rector --dry-run</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>rector list</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>phpcs</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>psalm</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>composer run NAME</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>composer run-script NAME</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>composer NAME</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>composer audit</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>composer validate</code></td>
+<td><code>--strict</code></td>
+</tr>
+<tr>
+<td><code>pytest</code></td>
+<td><code>-q</code> <code>-x</code> <code>--lf</code></td>
+</tr>
+<tr>
+<td><code>python -m pytest</code></td>
+<td><code>-q</code> <code>-x</code> <code>--lf</code></td>
+</tr>
+<tr>
+<td><code>python3 -m pytest</code></td>
+<td><code>-q</code> <code>-x</code> <code>--lf</code></td>
+</tr>
+<tr>
+<td><code>mypy .</code></td>
+<td><code>--strict</code></td>
+</tr>
+<tr>
+<td><code>python -m mypy .</code></td>
+<td><code>--strict</code></td>
+</tr>
+<tr>
+<td><code>python3 -m mypy .</code></td>
+<td><code>--strict</code></td>
+</tr>
+<tr>
+<td><code>ruff check --no-fix</code></td>
+<td><code>.</code></td>
+</tr>
+<tr>
+<td><code>ruff check --diff</code></td>
+<td><code>.</code></td>
+</tr>
+<tr>
+<td><code>ruff format --check</code></td>
+<td><code>.</code></td>
+</tr>
+<tr>
+<td><code>black --check .</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>deno test</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>deno lint</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>deno check</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>deno fmt --check</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>git diff --exit-code</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>git diff --check</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>git status --short</code></td>
+<td>—</td>
+</tr>
+</tbody>
+</table>
+<!-- /forms -->
+
+<p>When a bee stops, its keeper hears it without asking: a session started for somebody
+(<code>imkr spawn</code>, <code>imkr new --by ADDRESS</code>) sends them a message when its agent is done, blocked or
+failed and has stayed so for ten seconds:</p>
+<pre><code>[imkr] bee api-fix (claude@server:api-fix/0) is done: FERTIG. Commit 40ece9c7, 12 tests green.
+[imkr] bee api-fix (claude@server:api-fix/0) is blocked and asks: Push to main?
+[imkr] bee api-fix (claude@server:api-fix/0) failed: rate limit
+[imkr] bee api-fix (claude@server:api-fix/0) is done; it wrote to you this turn
+[imkr] bee api-fix (claude@server:api-fix/0) is not done yet, it waits for its background jobs: 1 shell
+</code></pre>
+<p>Once per stop: the same state is told again only after the bee took a new prompt (or worked for
+half a minute on end, for an agent that does not report its prompts), so a flicker between idle
+and working says nothing. What it said last comes from above its input line, not Claude Code's
+footer, and not its status row (<code>✻ Crunched for 1m 32s · done …</code>), however narrow the pane
+wraps it. A bee that stopped with background jobs still running (a shell, a monitor) is not
+done: it goes on by itself when they end, so its keeper hears that it waits, and <em>done</em> comes
+when it really stops. While its spinner shows it at work, it is not told stopped at all. A bee that already wrote to its keeper in that turn gets the short last line, so the
+keeper does not read its words twice; blocked and failed always come whole. It travels like
+<code>imkr msg</code>, to keepers on other machines too. The setting <em>Tell the keeper when a bee stops</em>
+turns it off.</p>
+<p><em>Done</em> and <em>waiting</em> do not go into the keeper's conversation: there they pushed the questions
+you still had to answer up and out of sight. They stand in its message pane (<code>● bee api-fix …
+is done: …</code>), and the keeper gets one line for all bees that stopped — names and states, not
+what they said:</p>
+<pre><code>[imkr] bees that stopped and have not written to you: api-fix done, docs waiting (what they said: imkr mail)
+</code></pre>
+<p>It rides along with your next prompt to the keeper, unseen in the conversation, or, when the
+keeper rests, comes by itself after ten minutes (<code>keeper_digest_after</code>, in seconds), once. A bee
+that wrote to its keeper in that turn is not in it: the keeper has its word. <em>Blocked</em> and
+<em>failed</em> come in whole as before — the keeper has to act on them. This happens at the keeper's
+end, so bees with an older imkr and on other machines are covered too. The setting <em>Bee
+done/waiting into the keeper's chat</em> (<code>keeper_pings_in_chat</code>) brings back the old way.</p>
+<p>What a bee writes to its keeper itself goes in whole while it is short. A longer one, over 400
+characters, is a report: its full text, line breaks and all, is kept in the keeper's folder
+under <code>berichte/</code> for two weeks, and the conversation gets its beginning, its length and the
+file, with the word to read it whole before acting on it. Nothing is cut away, it only no
+longer fills the keeper's window. What the user writes from a terminal always goes in whole.
+The setting <em>Bee reports in full into the keeper's chat</em> (<code>keeper_reports_in_chat</code>) brings
+back the old way.</p>
+<p>What reaches the conversation and how differs by agent: Claude Code and Codex (with its hooks
+trusted) get blocked, failed and the line through their hooks, nothing typed; an agent without
+hooks (pi, one started on Ollama without them) gets them typed in when it rests.</p>
+<h3 id="the-question-board">The question board</h3>
+<p>What a keeper still has to ask you gets a number and a place of its own, so it does not go
+under in the conversation:</p>
+<pre><code class="language-bash">imkr question add --from &quot;bee api-fix&quot; --recommend &quot;keep it&quot; &quot;Delete the old branch?&quot;   # F1
+imkr question add --ref F1 --stdin &lt; question.txt                                       # F2
+imkr question answer F1 &quot;Keep it, delete after the release.&quot;     # your answer, word for word
+imkr question drop F2 --by F1                                     # taken over, or not needed
+imkr question ls [--all] [--json]
+imkr question ls --answers [--last 10] [--json]   # the answered ones, the latest first
+imkr question pane                # board and answers above the message pane, for a running keeper
+</code></pre>
+<p><code>imkr keeper</code> opens the board above the message pane: the open questions with where they come
+from, the recommendation and which questions they refer to, live. Answered and dropped ones leave
+it (<code>ls --all</code> keeps them, with the answer and its time). Under it, the <strong>answers</strong> pane shows the
+last ten answered questions, the latest first: number and time, the question cut to one line,
+your answer word for word. <code>a</code> there shows all of them and back; ↑↓ (<code>j</code>/<code>k</code>, PgUp/PgDn, <code>g</code>/<code>G</code>)
+scroll both panes. A keeper window from before gets the current answers pane with <code>imkr
+question pane</code> (or <code>imkr -s SESSION question pane</code> from elsewhere): it adds what is missing and
+opens the answers pane anew — it only shows, nothing is lost — and changes nothing else. Nothing is ever deleted from the board. Numbers count on per session and are
+never given twice. The sidebar shows <code>?2</code> before a session with two open questions, <code>imkr ls
+--json</code> as <code>questions</code>. <code>frage</code> works as well as <code>question</code>, <code>-s</code> names another session.</p>
+<p>The board is a file per session, <code>~/.local/state/imkr/questions/SESSION.json</code>, written under a
+lock: it does not care which agent the keeper runs — Claude, Codex or one on Ollama write it with
+the same command.</p>
+<h3 id="the-keepers-answers">The keeper's answers</h3>
+<p>The other way round: you ask the keeper something in the conversation — <em>can Volker export
+now?</em>, <em>how far are we?</em> — and its answer scrolls away there. So the keeper puts the gist on a
+board of its own as well, A1, A2 … per session:</p>
+<pre><code class="language-bash">imkr answer add --q &quot;Can Volker export now?&quot; &quot;Yes, on staging since v0.21.120; live after your go.&quot;
+imkr answer add --stdin &lt;&lt;'EOF'
+how far are we with &quot;connect&quot;?
+Three of five bees done, F4 still open.
+EOF                                  # first line the question, the rest the answer
+imkr answer drop A2                  # mistyped or no longer true; kept for ls --all
+imkr answer ls [--all] [--json]
+</code></pre>
+<p>The bottom pane of the keeper window (named <em>answers</em>) shows them, the latest first: number,
+time, your question on one line, the answer under it, at most five rows of it in the pane (<code>imkr
+answer ls</code> shows it whole). <code>a</code> shows all of them and back. <strong>Tab</strong> switches the same pane to
+<em>your</em> answers to the keeper's questions, as described above, and back; the top row says which
+one shows (<code>[keeper's] yours · Tab</code>). <code>imkr question ls --answers</code> keeps listing yours. The
+answers are a file of their own, <code>~/.local/state/imkr/answers/SESSION.json</code>, under a lock like
+the board. <code>antwort</code> works as well as <code>answer</code>, <code>-s</code> names another session.</p>
+<p>An agent that asks something before it starts — Claude Code's "trust this folder?" in a new
+worktree — is left asking: nothing is answered for you. <code>imkr spawn</code> says where it waits and
+what to send once you answered, and ends with an error.</p>
+<h3 id="other-peoples-imkrs">Other people's imkrs</h3>
+<p>Colleagues with their own imkr (their machine, their Claude account) can message your agents,
+and you theirs, without ssh to each other's machines. Pair once, both sides turn on the web view
+(<code>web = true</code>) in a VPN such as NetBird or Tailscale:</p>
+<pre><code class="language-bash">imkr connect invite                                 # you: prints a code, good for 10 minutes
+imkr connect join http://100.64.1.2:4657/ ABCD-EFGH # they: what invite printed
+imkr msg martin:api/claude &quot;Can you look at the login bug?&quot;
+</code></pre>
+<p>Without a common network, AI Brain carries the messages: it knows the people and who may write
+to whom, imkr goes through <code>ai-brain-harness</code> (connected with <code>ai-brain-harness connect</code>) and signs in
+nowhere itself.</p>
+<pre><code class="language-bash">imkr connect brain martin                           # both sides, each with the other's name
+imkr msg martin:api/claude &quot;Can you look at the login bug?&quot;
+</code></pre>
+<p>Every imkr with such a contact asks AI Brain every 30 seconds while it runs (<code>imkr connect fetch</code>
+does it now).</p>
+<p>A contact's name is the machine part of an address. Their messages wait until you accept them:
+<code>imkr connect inbox</code>, <code>accept ID</code>, <code>decline ID</code>, or <code>Ctrl+B i</code>. <code>imkr connect trust NAME</code> types
+them in right away like your own, <code>untrust</code> asks again, <code>rm NAME</code> ends it. A contact can only
+send messages: no screens, no keys, no shell. Answers go back the same way, the message says
+how.</p>
+<h3 id="mcp">MCP</h3>
+<p><code>imkr mcp</code> serves the same as tools over MCP on stdin/stdout: <code>imkr_agents</code>, <code>imkr_panes</code>,
+<code>imkr_read</code>, <code>imkr_send</code>, <code>imkr_message</code>, <code>imkr_run</code>, <code>imkr_wait</code> and <code>imkr_new_pane</code>. Each runs
+imkr's own command, so addresses on other machines work as on the command line, and text never
+goes through a shell. For Claude Code:</p>
+<pre><code class="language-bash">claude mcp add imkr -- imkr mcp
+</code></pre>
+<p>Started in an imkr pane, the server knows its session and pane by itself.</p>
+<h3 id="tmux-for-agent-teams">tmux for agent teams</h3>
+<p>Programs that drive tmux, like Claude Code's agent teams, can open imkr panes instead. Turn on
+<em>tmux for agent teams</em> in the settings: panes started after that find imkr as <code>tmux</code> on their
+PATH, with <code>$TMUX</code> and <code>$TMUX_PANE</code> set, and <code>split-window</code>, <code>new-window</code>, <code>send-keys</code>,
+<code>capture-pane</code>, <code>kill-pane</code>, <code>display-message</code>, <code>list-panes</code>, <code>list-windows</code>, <code>select-pane</code>
+and <code>rename-window</code> work on imkr panes (<code>%3</code> is pane 3); layout and option commands are
+accepted and do nothing, <code>kill-session</code> and <code>kill-server</code> are refused. It is off by default,
+since programs that see <code>$TMUX</code> act as if inside tmux. Tested with scripts that use these
+commands, not yet with every program that drives tmux.</p>
+<h3 id="running-commands-in-a-pane">Running commands in a pane</h3>
+<p>With shell integration (OSC 133), imkr knows where a command's output starts and ends and how it
+ended. Many prompts send it already; otherwise add one line to the shell's rc file:</p>
+<pre><code class="language-bash">eval &quot;$(imkr shell-integration zsh)&quot;   # or bash; does nothing outside imkr
+</code></pre>
+<p>Then a script or an agent can use a shell in another pane like its own:</p>
+<pre><code class="language-bash">imkr run --pane 3 -- cargo test   # types it in, waits, prints the output, exits with its code
+imkr wait --pane 3                # waits for the command running there (--timeout S)
+</code></pre>
+<p>One word after <code>--</code> is typed as the command line it is (<code>imkr run --pane 3 -- 'make &amp;&amp; make
+test'</code>); several are the words of one command and each is quoted, as a program would get them:
+<code>-- echo "a b;c"</code> prints <code>a b;c</code>.</p>
+<h3 id="showing-a-pane-to-a-program">Showing a pane to a program</h3>
+<p><code>imkr tap</code> shows a pane to a program instead of a terminal, for example to bring it into a web
+page (AI Brain's harness uses it). It takes an address as <code>imkr read</code> does and speaks JSON lines,
+bytes as base64:</p>
+<pre><code class="language-bash">imkr tap api/claude
+# out: {&quot;screen&quot;: &quot;…&quot;, &quot;rows&quot;: 40, &quot;cols&quot;: 120}   what draws the pane now, first
+#      {&quot;out&quot;: &quot;…&quot;}                               what it printed within 150 ms (--every MS)
+#      {&quot;gap&quot;: 412000}                            more than 64 KB came at once (--max BYTES):
+#                                                 left out, a fresh &quot;screen&quot; follows
+#      {&quot;exit&quot;: true}                             the pane ended
+# in:  {&quot;text&quot;: &quot;ls\r&quot;} or {&quot;input&quot;: &quot;G1tB&quot;}      typed into the pane
+#      {&quot;screen&quot;: true}                           a fresh &quot;screen&quot;, e.g. after a page reload
+</code></pre>
+<p>What comes in on <code>input</code> is typed as it is, rights questions included: <code>tap</code> is a terminal
+for a person, the web page's. An agent that wants to type somewhere uses <code>send</code>.</p>
+<p>It only watches: the pane keeps its size. When that changes, a fresh <code>screen</code> comes with the new
+size. A <code>screen</code> stays within <code>--max</code> too, by leaving out the oldest history; only a screen
+without history that is still larger goes on as <code>out</code>.</p>
+<h3 id="where-the-user-sits">Where the user sits</h3>
+<p>An agent on another machine sometimes wants to show you something on your own screen, a browser
+for example. <code>imkr operator</code> says which machine you sit at: where you last typed, clicked or
+pasted into an imkr terminal.</p>
+<pre><code class="language-bash">imkr operator          # laptop
+imkr operator --json   # {&quot;machine&quot;: &quot;laptop&quot;, &quot;via&quot;: &quot;workstation&quot;, &quot;here&quot;: false, &quot;idle&quot;: 4, &quot;unanswered&quot;: []}
+</code></pre>
+<p>It asks every session on this machine and, only then, each machine imkr knows, with one ssh call
+each and at most four seconds in all: your terminal may show a session elsewhere while the agent
+runs here. The answer with the most recent input wins. A terminal that just attached or changed
+its size does not count as you — every terminal does that when it reconnects, also on a machine
+nobody sits at. <code>idle</code> is how many seconds ago you typed (<code>null</code>: in no terminal yet).</p>
+<p><code>via</code> is the name your machine reaches this one by, e.g. for a tunnel back; it is left out when
+the answer came from another machine. Machines that did not answer are named in <code>unanswered</code> and
+on stderr, never left out silently. <code>--here</code> asks only the sessions on this machine. With nobody
+attached anywhere it fails. AI Brain's <code>agent-tunnel</code> uses it to open its browser where you are;
+when you tell an agent where you sit, that comes first.</p>
+<h3 id="copying-files">Copying files</h3>
+<p><code>imkr cp</code> copies like scp, and also to and from the directory a pane works in, here or in
+another session or on another machine:</p>
+<pre><code class="language-bash">imkr cp notes.md @3                     # into pane 3's directory
+imkr cp report.pdf @server:api/claude   # into the directory of claude in session api on server
+imkr cp @api/claude::target/out.log .   # a file below that pane's directory, here
+</code></pre>
+<h3 id="events">Events</h3>
+<p><code>imkr subscribe</code> prints what changes in the sessions on this machine, one JSON object per line,
+for scripts, status bars and agents that wait for each other (<code>-s NAME</code> watches one session,
+<code>--snapshot</code> lists every pane first):</p>
+<pre><code class="language-json">{&quot;event&quot;:&quot;state&quot;,&quot;session&quot;:&quot;api&quot;,&quot;pane&quot;:1,&quot;program&quot;:&quot;claude&quot;,&quot;window&quot;:2,&quot;from&quot;:&quot;working&quot;,&quot;state&quot;:&quot;blocked&quot;,&quot;time&quot;:1791843836}
+</code></pre>
+<p>Events are <code>state</code> (an agent's state changed, <code>null</code> without one), <code>pane-opened</code>, <code>pane-closed</code>
+and <code>pane-moved</code> (to another window, with <code>from_window</code>).</p></article>
+<div class="pager"><a href="screen.html"><span>← Back</span>Sidebar, popups, mouse and clipboard</a><a href="computer-use.html" style="text-align:right"><span>Next →</span>Seeing and driving the screen</a></div><p class="edit">Source: <a href="https://github.com/bastianhenneberg/imkr/blob/main/docs/src/agents.md">docs/src/agents.md</a></p>
+</main>
+</div>
+</body>
+</html>

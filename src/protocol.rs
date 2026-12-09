@@ -1,0 +1,1336 @@
+//! The wire protocol between client and server, spoken over a Unix socket.
+//!
+//! Every message is one frame: a tag byte, the payload length as a 4 byte
+//! big-endian integer, then the payload.
+
+use crate::locks::Recover;
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{self, Read, Write};
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::path::PathBuf;
+
+use anyhow::{Context, Result, bail};
+use crossterm::event::Event;
+use serde::{Deserialize, Serialize};
+
+use crate::agent::AgentState;
+use crate::layout::PaneId;
+
+/// Frames larger than this are treated as a broken stream.
+const MAX_FRAME: usize = 16 * 1024 * 1024;
+
+/// Client to server.
+#[derive(Debug, PartialEq)]
+pub enum ClientMsg {
+    /// A terminal event: key, paste, resize, ...
+    Event(Event),
+    /// Shut the server down, killing all panes.
+    KillServer,
+    /// Become an attached client, showing the session. A connection that
+    /// does not send this only makes requests. With `alone`, the other
+    /// attached clients are detached, as `tmux attach -d` does.
+    Attach { alone: bool },
+    /// A command from the CLI or an agent, answered with `ServerMsg::Reply`.
+    Request(Request),
+    /// What the client's terminal can do, sent after attaching and after
+    /// every resize.
+    Caps(Caps),
+    /// A window from another session, `upgrade::MovedWindow` as JSON. The
+    /// ptys follow right after as descriptors, see `fdpass`; the answer is
+    /// a `ServerMsg::Reply`.
+    Move(Vec<u8>),
+    /// Typed into the pane this connection taps, see `Request::Tap`.
+    Input(Vec<u8>),
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Caps {
+    /// Shows images sent with the kitty graphics protocol.
+    pub graphics: bool,
+    /// The size of a cell in pixels, for sizing images.
+    pub cell_width: u16,
+    pub cell_height: u16,
+    /// Follows `ServerMsg::Switch` to `host:session`, i.e. to other
+    /// machines. Clients from before do not, they are not sent there.
+    #[serde(default)]
+    pub hosts: bool,
+    /// Follows `ServerMsg::Switch` to `…#pane`, showing that pane there.
+    #[serde(default)]
+    pub panes: bool,
+    /// Follows `ServerMsg::Switch` to `…#new`, opening a window there.
+    #[serde(default)]
+    pub windows: bool,
+    /// Opens URLs it is sent with `ServerMsg::Open`.
+    #[serde(default)]
+    pub open: bool,
+    /// The machine the client runs on, when that is not the server's: where
+    /// it can switch back to, with the sessions running there.
+    #[serde(default)]
+    pub origin: Option<Origin>,
+    /// Shown in the middle of the screen for a moment: the session's name,
+    /// in the first caps after a switch. A field rather than a request, so
+    /// older servers skip it instead of dropping the client.
+    #[serde(default)]
+    pub banner: Option<String>,
+    /// Where `banner` shows, as the client's machine is set up. A field of
+    /// its own: servers of v0.21.8 read `banner` as a string.
+    #[serde(default)]
+    pub banner_at: crate::config::BannerAt,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Origin {
+    pub host: String,
+    pub sessions: Vec<String>,
+    /// The same sessions with their agents, sent again every few seconds,
+    /// so the sidebar there shows this machine as this one shows it.
+    #[serde(default)]
+    pub infos: Vec<SessionInfo>,
+    /// The other machines the client's own imkr knows, with their
+    /// sessions, so every machine shows them all and the client can be
+    /// sent there (it connects from its own machine, with its own keys).
+    #[serde(default)]
+    pub hosts: Vec<HostInfo>,
+    /// The name the client reached this server by, e.g. its ssh alias: how
+    /// the user calls this machine, which may not be its hostname.
+    #[serde(default)]
+    pub via: Option<String>,
+    /// The plugins of the client's machine, so they are at hand wherever
+    /// the user works; they run where they are opened.
+    #[serde(default)]
+    pub plugins: Vec<crate::plugin::Plugin>,
+    /// The session templates of the client's machine, for new sessions
+    /// started from wherever the user works.
+    #[serde(default)]
+    pub templates: Vec<crate::template::Template>,
+}
+
+/// A machine with its sessions.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostInfo {
+    pub host: String,
+    pub sessions: Vec<SessionInfo>,
+}
+
+/// A session as `imkr ls --json` lists it, for the session list and the
+/// sidebar, here and from other machines.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionInfo {
+    pub name: String,
+    pub panes: usize,
+    pub windows: usize,
+    /// How many agents are in each state, by state name.
+    #[serde(default)]
+    pub agents: BTreeMap<String, usize>,
+    /// Every agent, for the sidebar of another session.
+    #[serde(default)]
+    pub agent_panes: Vec<AgentInfo>,
+    /// Every pane, agents and shells, for the lists of every window and
+    /// pane (`Ctrl+B W`, `Ctrl+B P`); `state` is empty without an agent.
+    /// Empty from versions before.
+    #[serde(default)]
+    pub all_panes: Vec<AgentInfo>,
+    /// Not running: `stopped` with the machine or a crash, `closed` on
+    /// purpose. Going there brings it back. Versions before list neither.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dormant: Option<String>,
+    /// When it stopped or was closed, seconds since 1970.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub dormant_since: u64,
+    /// Who had this session started, as an address (`laptop:imker/0`):
+    /// an agent that orchestrates others opens sessions for them, and
+    /// they belong under it in every list (#9087). Empty for a session
+    /// the user started, and from versions before.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub by: String,
+    /// A keeper's session (#9133). False from versions before.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keeper: bool,
+    /// Its open questions to the user (`imkr question`, #10254): a keeper
+    /// that waits for an answer shows it in every list. 0 from versions
+    /// before.
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub questions: usize,
+    /// The name and id of the machine, and its register of the user's
+    /// machines: only on the first entry of `imkr ls --json` asked with
+    /// `machines::HOSTS_ENV` (#9648). Empty from versions before.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub machine: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub machine_id: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub machines: Vec<crate::machines::Entry>,
+}
+
+fn is_zero_usize(n: &usize) -> bool {
+    *n == 0
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
+impl SessionInfo {
+    /// The default session `client::remote_sessions` names for a machine
+    /// that runs none: a place to go, started when switched to, but no
+    /// session yet. A running server always has a pane.
+    pub fn is_stand_in(&self) -> bool {
+        self.panes == 0 && self.dormant.is_none()
+    }
+
+    /// Whether it is a session that runs: neither the stand-in nor a
+    /// stopped or closed one.
+    pub fn runs(&self) -> bool {
+        !self.is_stand_in() && self.dormant.is_none()
+    }
+
+    /// What a dormant session shows instead of its agents: "stopped 21:57"
+    /// or "closed 12.10.".
+    pub fn dormant_label(&self) -> Option<String> {
+        let kind = self.dormant.as_deref()?;
+        let when = chrono_like(self.dormant_since);
+        Some(match when {
+            Some(when) => format!("{kind} {when}"),
+            None => kind.to_owned(),
+        })
+    }
+}
+
+/// `since` (seconds since 1970) as local time: `21:57` today, `12.10.`
+/// before. `None` when unknown.
+pub fn chrono_like(since: u64) -> Option<String> {
+    if since == 0 {
+        return None;
+    }
+    let local = |secs: i64| {
+        let t = secs as libc::time_t;
+        // SAFETY: localtime_r only writes the `tm` it is given.
+        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+        // SAFETY: localtime_r only writes the `tm` it is given.
+        let ok = !unsafe { libc::localtime_r(&t, &mut tm) }.is_null();
+        ok.then_some(tm)
+    };
+    let then = local(since as i64)?;
+    let now = local(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_secs() as i64,
+    )?;
+    if (then.tm_year, then.tm_yday) == (now.tm_year, now.tm_yday) {
+        Some(format!("{:02}:{:02}", then.tm_hour, then.tm_min))
+    } else {
+        Some(format!("{:02}.{:02}.", then.tm_mday, then.tm_mon + 1))
+    }
+}
+
+/// An agent of a session, as another session's sidebar lists it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentInfo {
+    pub pane: PaneId,
+    pub program: String,
+    pub workspace: u8,
+    /// Its window's name, else the name of its directory: what tells
+    /// agents apart that are all called `claude`.
+    pub dir: String,
+    pub state: String,
+    /// Seconds in this state.
+    #[serde(default)]
+    pub since: u64,
+    /// Its model and context, e.g. `opus 5.5 · 300k`, if its transcript
+    /// is known.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub meta: String,
+    /// For a waiting or finished agent, the bottom of its screen: its
+    /// question, or what it said last (`agent::tail`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub tail: String,
+    /// What it says it does, from its terminal title (`Pane::title`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
+}
+
+impl SessionInfo {
+    /// How long its agents have been quiet, in seconds: 0 while one works
+    /// or waits, `None` without agents.
+    pub fn quiet_for(&self) -> Option<u64> {
+        if self
+            .agent_panes
+            .iter()
+            .any(|a| a.state == "working" || a.state == "blocked")
+        {
+            return Some(0);
+        }
+        self.agent_panes.iter().map(|a| a.since).min()
+    }
+
+    /// The state the session shows, and how many agents there are: one
+    /// waiting for you first, then one still working, then a finished one,
+    /// see `SESSION_ORDER`.
+    pub fn urgent(&self) -> Option<(AgentState, usize)> {
+        let total = self.agents.values().sum();
+        SESSION_ORDER
+            .into_iter()
+            .find(|state| self.agents.get(state.name()).is_some_and(|&n| n > 0))
+            .map(|state| (state, total))
+    }
+
+    /// A dot per agent: its state and its window, in `SESSION_ORDER`, then
+    /// by window. From a server too old to list its agents, the states only.
+    pub fn dots(&self) -> Vec<(AgentState, Option<u8>)> {
+        if self.agent_panes.is_empty() {
+            return self
+                .counts()
+                .into_iter()
+                .flat_map(|(state, n)| std::iter::repeat_n((state, None), n))
+                .collect();
+        }
+        let mut dots: Vec<(AgentState, Option<u8>)> = self
+            .agent_panes
+            .iter()
+            .filter_map(|a| Some((AgentState::from_name(&a.state)?, Some(a.workspace))))
+            .collect();
+        sort_dots(&mut dots);
+        dots
+    }
+
+    /// How many agents are in each state, in `SESSION_ORDER`, leaving out
+    /// the states nobody is in.
+    pub fn counts(&self) -> Vec<(AgentState, usize)> {
+        SESSION_ORDER
+            .into_iter()
+            .filter_map(|state| {
+                let n = *self.agents.get(state.name())?;
+                (n > 0).then_some((state, n))
+            })
+            .collect()
+    }
+}
+
+/// Agent dots in `SESSION_ORDER`, then by window.
+pub fn sort_dots(dots: &mut [(AgentState, Option<u8>)]) {
+    let rank = |state: &AgentState| SESSION_ORDER.iter().position(|s| s == state);
+    dots.sort_by_key(|(state, window)| (rank(state), *window));
+}
+
+/// The order a session's agents count in: waiting for you, then still
+/// working, then finished. A session in which one agent still works is not
+/// finished because another is (it showed green while the other worked).
+pub const SESSION_ORDER: [AgentState; 5] = [
+    AgentState::Blocked,
+    AgentState::Failed,
+    AgentState::Working,
+    AgentState::Done,
+    AgentState::Idle,
+];
+
+/// This machine's name, as `hostname` prints it, or `$IMKR_HOSTNAME`,
+/// which tests use to play several machines on one.
+pub fn hostname() -> String {
+    if let Ok(name) = std::env::var("IMKR_HOSTNAME")
+        && !name.is_empty()
+    {
+        return name;
+    }
+    fs::read_to_string("/proc/sys/kernel/hostname")
+        .map(|name| name.trim().to_owned())
+        .unwrap_or_else(|_| "here".into())
+}
+
+/// This machine's name for the user and the other machines: `name` from
+/// the settings, e.g. its ssh alias, else its hostname. Two machines can
+/// share a hostname (`omarchy` on both), so it only names, `machine_id`
+/// tells them apart.
+pub fn machine_name() -> String {
+    static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| {
+        if std::env::var_os("IMKR_HOSTNAME").is_some() {
+            return hostname();
+        }
+        crate::config::Config::load()
+            .0
+            .name
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(hostname)
+    })
+    .clone()
+}
+
+/// The binary to start for another imkr process: this one's path. Once an
+/// install replaced the file, `/proc/self/exe` reads `… (deleted)`, a path
+/// that names nothing — a long-running server then failed to start every
+/// new session with "No such file or directory". The new binary lies where
+/// the old one did.
+pub fn own_exe() -> std::io::Result<PathBuf> {
+    Ok(without_deleted(std::env::current_exe()?))
+}
+
+/// `path` without the ` (deleted)` Linux adds to a link in `/proc` whose
+/// target was removed or replaced.
+pub fn without_deleted(path: PathBuf) -> PathBuf {
+    match path.to_str().and_then(|p| p.strip_suffix(" (deleted)")) {
+        Some(stripped) => PathBuf::from(stripped),
+        None => path,
+    }
+}
+
+/// What tells this machine apart from every other: `/etc/machine-id`, or
+/// `$IMKR_HOSTNAME` where tests play several machines on one
+/// (`$IMKR_MACHINE_ID` keeps it while a test renames the machine).
+pub fn machine_id() -> String {
+    if let Ok(id) = std::env::var("IMKR_MACHINE_ID")
+        && !id.is_empty()
+    {
+        return id;
+    }
+    if let Ok(name) = std::env::var("IMKR_HOSTNAME")
+        && !name.is_empty()
+    {
+        return name;
+    }
+    fs::read_to_string("/etc/machine-id")
+        .map(|id| id.trim().to_owned())
+        .ok()
+        .filter(|id| !id.is_empty())
+        .unwrap_or_else(hostname)
+}
+
+/// `host:session` for a session on another machine, as `ServerMsg::Switch`
+/// carries it; a plain name is a session on the same machine. Either may
+/// end in `#pane`, the pane to show there.
+pub fn split_target(target: &str) -> (Option<&str>, &str) {
+    let target = target.split_once('#').map_or(target, |(place, _)| place);
+    match target.split_once(':') {
+        Some((host, name)) => (Some(host), name),
+        None => (None, target),
+    }
+}
+
+/// The pane a switch target names after `#`, if any.
+pub fn target_pane(target: &str) -> Option<PaneId> {
+    target.split_once('#')?.1.parse().ok()
+}
+
+/// Whether a switch target ends in `#new`: a new window there.
+pub fn target_wants_window(target: &str) -> bool {
+    target
+        .split_once('#')
+        .is_some_and(|(_, what)| what == "new")
+}
+
+/// Commands for scripts and agents, sent by `imkr status`, `list`,
+/// `send` and `new`.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "cmd", rename_all = "kebab-case")]
+pub enum Request {
+    /// Set a pane's agent state, or clear it with `None`.
+    Status {
+        pane: PaneId,
+        state: Option<AgentState>,
+        /// The agent's own session id, to resume it after a restart.
+        #[serde(default)]
+        session: Option<String>,
+        /// Its transcript, for the model and context shown.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        transcript: Option<PathBuf>,
+        /// Why the agent failed, with `state` failed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+        /// The hook event this came from, as the agent named it
+        /// (`UserPromptSubmit`, `Stop`, …). `UserPromptSubmit` is the
+        /// agent's own word that it took an input line — the only proof
+        /// that what imkr typed there was really sent (#9379). `None` from
+        /// an agent that does not say, and from an older imkr.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        event: Option<String>,
+        /// The prompt the agent just took, as its `UserPromptSubmit` hook
+        /// hands it over. The count alone is no proof that *this* message
+        /// went off: any other prompt raises it too. Measured in Claude
+        /// Code 2.1.238 (#1307): after a restart it resumes with an
+        /// `isMeta` "Continue from where you left off." and a synthetic
+        /// 0-token answer, which raised the count over a message that had
+        /// just been typed in and was thrown away with the old process.
+        /// `None` from an agent that does not say, and from an older imkr.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prompt: Option<String>,
+    },
+    /// All panes.
+    List,
+    /// Type `text` into a pane, followed by Enter if `enter`.
+    /// Named keys typed into a pane (`imkr send --key`, #648), one of
+    /// `keys::NAMED` each: for menus and dialogs, which text cannot
+    /// answer. Refused, typing nothing, while the pane asks for rights
+    /// (`agent::asks_for_rights`). An older server does not know it and
+    /// answers with an error, so nothing is typed unchecked.
+    Keys {
+        pane: PaneId,
+        keys: Vec<String>,
+        /// Who types, as with `Send`: an attribution, not a proof.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<String>,
+    },
+    Send {
+        pane: PaneId,
+        text: String,
+        enter: bool,
+        /// Refuse, and type nothing, when something unsent already stands
+        /// in the pane's input line (idea #641): the Enter would send it
+        /// along. `imkr send` asks for it unless told `--append`; the
+        /// tmux shim, `imkr run` and the web page type keys as before. An
+        /// older server ignores it and types — the reply then lacks
+        /// `guarded`, and `imkr send` says so.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        guard: bool,
+        /// Throw away what stands in the input line instead, typing
+        /// nothing and sending nothing (`imkr send --clear`). `text` and
+        /// `enter` are not used.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        clear: bool,
+        /// Refuse, typing nothing, while the pane asks for rights (trust,
+        /// owner, a permission, `agent::asks_for_rights`), also with
+        /// `--append`: those are the user's to answer (#648). `imkr send`
+        /// asks for it always; the web page, where the user types, and
+        /// the tmux shim do not.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        no_rights: bool,
+        /// Who types, as an address (`claude@laptop:imkr/2`) or a
+        /// description, for the log `imkr mail` shows (idea #641): `send`
+        /// was the one way into a pane that left no trace.
+        ///
+        /// NOT A PROOF. In the keeper's words, kept as they were given:
+        /// "from kommt vom Aufrufer selbst, ist also Zuschreibung und kein
+        /// Nachweis - wer luegen will, kann luegen. Fuer Verwechslungen
+        /// taugt es vollstaendig, und die sind der wahrscheinliche Fall."
+        /// The caller names itself; nothing here checks it. Do not read
+        /// the log as evidence against somebody who meant to deceive.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<String>,
+    },
+    /// A message for the agent in pane `to` (its number, name or program),
+    /// typed in once it is idle, never into a question. `from` is the
+    /// sender's address, for the answer.
+    Message {
+        to: String,
+        text: String,
+        from: String,
+    },
+    /// That the agent in pane `pane` sent `to` a message (`imkr msg`), for
+    /// the orchestration view: who hands work to whom.
+    Sent {
+        pane: PaneId,
+        to: String,
+        text: String,
+    },
+    /// Hands the messages waiting for pane `pane` over to its agent's own
+    /// hook, which puts them in front of it without anything being typed
+    /// into its input line (#9379). They are gone from the mailbox after,
+    /// so `deliver_mail` never types them in too, and the pane counts as
+    /// one that fetches its mail itself from now on.
+    TakeMail {
+        pane: PaneId,
+        /// Also the one line about bees that stopped and went to the
+        /// board instead of the conversation (`App::pings`): asked for by
+        /// `UserPromptSubmit`, where it rides along with the user's prompt.
+        #[serde(default)]
+        digest: bool,
+    },
+    /// Tells the session of a message's **sender** that it has not arrived
+    /// (#1307): `pane` is the sender's pane here, `to` the address it was
+    /// sent to, `why` what is known. Not a message — a message would queue
+    /// behind the very one it is about.
+    Overdue {
+        pane: PaneId,
+        to: String,
+        text: String,
+        why: String,
+    },
+    /// The message log of this session (`Ctrl+B O`, `imkr mail`): what came
+    /// and went, what waits and what reached its agent. Only one pane with
+    /// `who` given, its number, name or program as `Message` takes it.
+    Mail {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        who: Option<String>,
+    },
+    /// The text on a pane's screen, or its last `lines` lines including the
+    /// history.
+    Read { pane: PaneId, lines: Option<usize> },
+    /// Name a pane or a workspace, or clear its name with `None`.
+    Rename {
+        target: RenameTarget,
+        name: Option<String>,
+    },
+    /// Puts `text` on a pane's notepad (the focused one without `pane`),
+    /// or with `None` only lists it.
+    Note {
+        pane: Option<PaneId>,
+        text: Option<String>,
+    },
+    /// Rename the session.
+    RenameSession { name: String },
+    /// Show `text` as a notification, the way the settings say, titled
+    /// `title` or else after `pane`.
+    Notify {
+        text: String,
+        #[serde(default)]
+        title: Option<String>,
+        #[serde(default)]
+        pane: Option<PaneId>,
+    },
+    /// Show `text` in the control bar, e.g. why a switch failed.
+    Flash { text: String },
+    /// An image from the clipboard of the client's machine, base64, to
+    /// paste into the focused pane as a file on this one (#8581).
+    PasteImage { data: String, ending: String },
+    /// Read the plugin files again, after `imkr plugin add` and the like.
+    ReloadPlugins,
+    /// Read the config and plugins again, after `imkr settings sync`.
+    ReloadConfig,
+    /// Use account `name` of agent `tool` (see `account`): for the shells
+    /// this session starts from now on, or, with `pane`, for the agent in
+    /// that pane right away, picking its conversation up again there.
+    UseAccount {
+        tool: String,
+        name: String,
+        #[serde(default)]
+        pane: Option<PaneId>,
+    },
+    /// Final switch request; public 91fd2ca rejects this unknown variant entirely.
+    SwitchAccount {
+        tool: String,
+        name: String,
+        pane: PaneId,
+        brief: Option<PathBuf>,
+        dir: Option<PathBuf>,
+        source_session: Option<String>,
+    },
+    /// Marks this session as a keeper's, or takes the mark off (#9133).
+    Keeper { mark: bool },
+    /// Send the active client to `target` (`host:session`), e.g. once a
+    /// session started from a template on another machine runs.
+    Go { target: String },
+    /// Show pane `pane` and focus it, e.g. after switching to its session.
+    Reveal { pane: PaneId },
+    /// That pane `pane` has been seen elsewhere, so its ✦ can go: somebody
+    /// ticked its line off in AI Brain's inbox (#536).
+    Seen { pane: PaneId },
+    /// Open a new window and ask for its name, as `Ctrl+B n` does, e.g.
+    /// after switching to the session it is for.
+    NewWindow,
+    /// The other machines this server knows, with their sessions, as
+    /// `Vec<HostInfo>`.
+    Places,
+    /// Open the session list, e.g. when `imkr` starts and the settings of
+    /// the machine it runs on say so.
+    OpenSessions,
+    /// Where the user sits who is attached to this session: `machine`,
+    /// `via` (the name that machine reaches this one by, if it is another)
+    /// and `here`. An error while nobody is attached.
+    Operator,
+    /// The session's layout as `persist` saves it, for save files.
+    Snapshot,
+    /// Replace the server with the binary at `exe`, keeping the session,
+    /// see `upgrade`.
+    Upgrade { exe: PathBuf },
+    /// Show or hide the popup `name`, starting `command` (the shell if
+    /// empty) in it the first time, titled `title`.
+    Popup {
+        name: String,
+        title: Option<String>,
+        command: Vec<String>,
+        cwd: Option<PathBuf>,
+    },
+    /// Move a workspace, the active one without a number, with its running
+    /// panes to session `to`, started if needed.
+    MoveWindow { workspace: Option<u8>, to: String },
+    /// A new window named `name` in git worktree `name` of the repository
+    /// `cwd` is in, running `command` (the shell if empty). `fresh`: the
+    /// session was started for it, it takes the empty first shell's place.
+    Worktree {
+        name: String,
+        command: Vec<String>,
+        cwd: Option<PathBuf>,
+        #[serde(default)]
+        fresh: bool,
+        /// Who asked for the session, as for `New` (#9087).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<String>,
+    },
+    /// Gives the active window the layout `name` (a preset or a saved
+    /// one), or saves its layout as `name` with `save`.
+    Layout { name: String, save: bool },
+    /// What the shell in pane `pane` told of its commands (OSC 133): how
+    /// many finished, whether one runs, the last one's output and exit.
+    LastCommand { pane: PaneId },
+    /// Why pane `pane` counts as the agent it is, in its state, or as none.
+    Explain { pane: PaneId },
+    /// Close pane `pane`, ending its program, as `Ctrl+B x` does. Not the
+    /// last one: that would end the session.
+    Kill { pane: PaneId },
+    /// Start `command` (the shell if empty) in a new pane.
+    New {
+        command: Vec<String>,
+        float: bool,
+        workspace: Option<u8>,
+        cwd: Option<PathBuf>,
+        /// `imkr new --start` started this server for this very command:
+        /// with window 0 it takes the place of the empty first shell
+        /// instead of opening a second window beside it (#9068). Older
+        /// servers do not know the field and behave as before.
+        #[serde(default)]
+        fresh: bool,
+        /// Who asked for this session, as an address: `imkr new --by
+        /// laptop:imker/0`, or the pane the command was typed in when
+        /// `--start` started the server right here (#9087). `None`
+        /// leaves the session's own mark alone.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<String>,
+        /// The share of the space the pane it splits keeps, so the new one
+        /// can be a narrow side pane (`imkr keeper`'s message pane, #9379).
+        /// `None` halves it, as a split does.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ratio: Option<f32>,
+        /// The new pane goes on top of the one it splits instead of beside
+        /// it, `ratio` being its own share then: the question board above
+        /// the keeper's message pane (#10254). Older servers do not know
+        /// it and put it beside.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        above: bool,
+        /// The new pane goes under the one it splits instead of beside it,
+        /// that one keeping `ratio`: the answers under the question board.
+        /// Older servers do not know it and put it beside.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        below: bool,
+    },
+    /// Shows pane `pane` on this connection from now on: after the reply,
+    /// its history and screen and then its output come as
+    /// `ServerMsg::Output`, `ServerMsg::Exited` when it ends. Input goes
+    /// back as `ClientMsg::Input`, the size as a resize event.
+    /// With `watch` the pane keeps its size and answers its program
+    /// itself: it is still shown here (the web view); the connection is
+    /// cut off when its size changes, to connect again for a fresh screen.
+    Tap {
+        pane: PaneId,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        watch: bool,
+        /// Rows and columns to give the pane first, so its screen comes
+        /// at the size it is shown at (not when watching).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        size: Option<(u16, u16)>,
+    },
+    /// An agent asks to see or drive this machine's screen, with
+    /// `computer_use = "ask"` (#9074): the session puts the question in
+    /// front of whoever is attached here, and its answer goes into
+    /// `screen::Grant`, which the asking command reads. `what` is `see`
+    /// or `drive`.
+    ScreenAsk { who: String, what: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RenameTarget {
+    Pane(PaneId),
+    Workspace(u8),
+}
+
+/// The answer to a request: JSON on success, a message on failure.
+pub type Reply = std::result::Result<serde_json::Value, String>;
+
+/// Server to client.
+#[derive(Debug, PartialEq)]
+pub enum ServerMsg {
+    /// Bytes to write to the client's terminal as they are.
+    Output(Vec<u8>),
+    /// The client was detached, the server keeps running.
+    Detached,
+    /// The server is shutting down.
+    Exited,
+    /// The answer to a `ClientMsg::Request`.
+    Reply(Reply),
+    /// Leave this server and attach to the session with this name instead,
+    /// starting it if needed.
+    Switch(String),
+    /// Open this URL on the client's machine, e.g. after a `Ctrl`+click on
+    /// a link. Only to clients with `Caps::open`.
+    Open(String),
+}
+
+impl ClientMsg {
+    pub fn write_to(&self, w: &mut impl Write) -> io::Result<()> {
+        match self {
+            ClientMsg::Event(event) => write_frame(w, 1, &serde_json::to_vec(event)?),
+            ClientMsg::KillServer => write_frame(w, 2, &[]),
+            // The flag rides in the payload, which servers from before it
+            // ignore.
+            ClientMsg::Attach { alone } => write_frame(w, 3, if *alone { &[1] } else { &[] }),
+            ClientMsg::Request(request) => write_frame(w, 4, &serde_json::to_vec(request)?),
+            ClientMsg::Caps(caps) => write_frame(w, 6, &serde_json::to_vec(caps)?),
+            ClientMsg::Move(json) => write_frame(w, 7, json),
+            ClientMsg::Input(bytes) => write_frame(w, 8, bytes),
+        }
+    }
+
+    /// Reads the next message, `None` at the end of the stream.
+    pub fn read_from(r: &mut impl Read) -> io::Result<Option<Self>> {
+        let Some((tag, payload)) = read_frame(r)? else {
+            return Ok(None);
+        };
+        match tag {
+            1 => Ok(Some(ClientMsg::Event(serde_json::from_slice(&payload)?))),
+            2 => Ok(Some(ClientMsg::KillServer)),
+            3 => Ok(Some(ClientMsg::Attach {
+                alone: payload.first() == Some(&1),
+            })),
+            4 => Ok(Some(ClientMsg::Request(serde_json::from_slice(&payload)?))),
+            6 => Ok(Some(ClientMsg::Caps(serde_json::from_slice(&payload)?))),
+            7 => Ok(Some(ClientMsg::Move(payload))),
+            8 => Ok(Some(ClientMsg::Input(payload))),
+            _ => Err(invalid(format!("unknown client message {tag}"))),
+        }
+    }
+}
+
+impl ServerMsg {
+    pub fn write_to(&self, w: &mut impl Write) -> io::Result<()> {
+        match self {
+            ServerMsg::Output(bytes) => write_frame(w, 1, bytes),
+            ServerMsg::Detached => write_frame(w, 2, &[]),
+            ServerMsg::Exited => write_frame(w, 3, &[]),
+            ServerMsg::Reply(reply) => write_frame(w, 4, &serde_json::to_vec(reply)?),
+            ServerMsg::Switch(name) => write_frame(w, 5, name.as_bytes()),
+            ServerMsg::Open(url) => write_frame(w, 6, url.as_bytes()),
+        }
+    }
+
+    /// Reads the next message, `None` at the end of the stream.
+    pub fn read_from(r: &mut impl Read) -> io::Result<Option<Self>> {
+        let Some((tag, payload)) = read_frame(r)? else {
+            return Ok(None);
+        };
+        match tag {
+            1 => Ok(Some(ServerMsg::Output(payload))),
+            2 => Ok(Some(ServerMsg::Detached)),
+            3 => Ok(Some(ServerMsg::Exited)),
+            4 => Ok(Some(ServerMsg::Reply(serde_json::from_slice(&payload)?))),
+            5 => Ok(Some(ServerMsg::Switch(
+                String::from_utf8(payload).map_err(|e| invalid(e.to_string()))?,
+            ))),
+            6 => Ok(Some(ServerMsg::Open(
+                String::from_utf8(payload).map_err(|e| invalid(e.to_string()))?,
+            ))),
+            _ => Err(invalid(format!("unknown server message {tag}"))),
+        }
+    }
+}
+
+fn write_frame(w: &mut impl Write, tag: u8, payload: &[u8]) -> io::Result<()> {
+    let len = u32::try_from(payload.len()).map_err(|_| invalid("frame too large".into()))?;
+    let mut frame = Vec::with_capacity(5 + payload.len());
+    frame.push(tag);
+    frame.extend_from_slice(&len.to_be_bytes());
+    frame.extend_from_slice(payload);
+    w.write_all(&frame)?;
+    w.flush()
+}
+
+fn read_frame(r: &mut impl Read) -> io::Result<Option<(u8, Vec<u8>)>> {
+    let mut header = [0u8; 5];
+    match r.read_exact(&mut header) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
+        Err(e) => return Err(e),
+    }
+    let len = u32::from_be_bytes([header[1], header[2], header[3], header[4]]) as usize;
+    if len > MAX_FRAME {
+        return Err(invalid(format!("frame of {len} bytes is too large")));
+    }
+    let mut payload = vec![0u8; len];
+    r.read_exact(&mut payload)?;
+    Ok(Some((header[0], payload)))
+}
+
+fn invalid(msg: String) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, msg)
+}
+
+/// The session this process belongs to: `$IMKR_SESSION`, set by
+/// `imkr -s NAME`, or `default`.
+/// `IMKR_SOCKET` when it names a socket of its own outside the runtime
+/// directory: a test world, with its state and saves next to it. Inside an
+/// imkr pane it names the pane's own session in the runtime directory, and
+/// that one keeps its files where every session does.
+pub fn test_socket() -> Option<PathBuf> {
+    std::env::var_os("IMKR_SOCKET")
+        .map(PathBuf::from)
+        .filter(|path| path.parent() != runtime_dir().ok().as_deref())
+}
+
+/// The pane this command was typed in, as an address
+/// (`machine:session/pane`), or `None` outside an imkr pane.
+///
+/// Remembered once, in `main`, **before `-s NAME` overwrites
+/// `IMKR_SESSION`**: `imkr -s other new --start` would otherwise read the
+/// session it is about to start as the one that asked for it.
+static CALLER: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+
+/// Remembers it. Called once in `main`, before `-s` is taken out.
+pub fn remember_caller() {
+    let caller = std::env::var("IMKR_PANE")
+        .ok()
+        .filter(|pane| pane.parse::<PaneId>().is_ok())
+        .map(|pane| format!("{}:{}/{pane}", machine_name(), session_name()));
+    let _ = CALLER.set(caller);
+}
+
+pub fn caller() -> Option<String> {
+    CALLER.get().cloned().flatten()
+}
+
+pub fn session_name() -> String {
+    if let Some(name) = RENAMED.lock_ok().clone() {
+        return name;
+    }
+    std::env::var("IMKR_SESSION")
+        .ok()
+        .filter(|name| valid_session_name(name))
+        .unwrap_or_else(|| DEFAULT_SESSION.to_owned())
+}
+
+pub const DEFAULT_SESSION: &str = "default";
+
+/// The session's name after the server was renamed, which the environment
+/// it started with does not know.
+static RENAMED: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Renames this process's session, see `App::rename_session`.
+pub fn set_session_name(name: &str) {
+    *RENAMED.lock_ok() = Some(name.to_owned());
+}
+
+/// Session names become file names: letters, digits, `-` and `_`.
+pub fn valid_session_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 32
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// Where the sockets live: `$XDG_RUNTIME_DIR/imkr`, falling back to
+/// `/tmp/imkr-<uid>`. Created readable only by the current user.
+pub fn runtime_dir() -> Result<PathBuf> {
+    let dir = match std::env::var_os("XDG_RUNTIME_DIR") {
+        Some(runtime) => PathBuf::from(runtime).join("imkr"),
+        None => PathBuf::from(format!("/tmp/imkr-{}", unsafe_getuid())),
+    };
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)
+        .with_context(|| format!("failed to create {}", dir.display()))?;
+    check_own_dir(&dir, unsafe_getuid())?;
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+    Ok(dir)
+}
+
+fn unsafe_getuid() -> u32 {
+    // SAFETY: getuid has no preconditions and cannot fail.
+    unsafe { libc::getuid() }
+}
+
+/// The sockets' directory has to be a real directory of this user. In `/tmp`
+/// anyone can create `/tmp/imkr-<uid>` first — as a link to a directory of
+/// theirs, where they could read and replace the sockets — and
+/// `set_permissions` follows the link. Asked of the entry itself, as tmux
+/// does.
+fn check_own_dir(dir: &std::path::Path, uid: u32) -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = fs::symlink_metadata(dir)?;
+    if !meta.file_type().is_dir() {
+        bail!(
+            "{} is not a directory (a link?); refusing to put sockets there",
+            dir.display()
+        );
+    }
+    if meta.uid() != uid {
+        bail!(
+            "{} belongs to user {}, not to you ({uid}); refusing to put sockets there",
+            dir.display(),
+            meta.uid()
+        );
+    }
+    Ok(())
+}
+
+/// The longest socket path, in bytes: `sun_path` holds 108 on Linux and
+/// 104 on macOS, the closing null byte included.
+#[cfg(target_os = "macos")]
+pub const MAX_SOCKET_PATH: usize = 103;
+#[cfg(not(target_os = "macos"))]
+pub const MAX_SOCKET_PATH: usize = 107;
+
+/// `path` if a socket can live there, else an error that says why and how
+/// to get round it, instead of the system's "shorter than SUN_LEN".
+pub fn fits_socket(path: PathBuf) -> Result<PathBuf> {
+    let len = path.as_os_str().len();
+    if len > MAX_SOCKET_PATH {
+        bail!(
+            "socket path is {len} bytes, the limit is {MAX_SOCKET_PATH}: {}\n\
+             set IMKR_SOCKET (or XDG_RUNTIME_DIR) to something shorter, e.g. /tmp/imkr.sock",
+            path.display()
+        );
+    }
+    Ok(path)
+}
+
+/// The socket of session `name`.
+pub fn session_socket(name: &str) -> Result<PathBuf> {
+    fits_socket(runtime_dir()?.join(format!("{name}.sock")))
+}
+
+/// The server socket: `$IMKR_SOCKET` if set, otherwise the socket of this
+/// process's session in the runtime directory.
+pub fn socket_path() -> Result<PathBuf> {
+    if let Some(path) = std::env::var_os("IMKR_SOCKET") {
+        return fits_socket(PathBuf::from(path));
+    }
+    session_socket(&session_name())
+}
+
+/// The sessions with a server running, by name, sorted.
+pub fn sessions() -> Vec<String> {
+    let Ok(dir) = runtime_dir() else {
+        return Vec::new();
+    };
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .flatten()
+        // Links are old names of renamed sessions.
+        .filter(|entry| entry.file_type().is_ok_and(|t| !t.is_symlink()))
+        .filter_map(|entry| {
+            let path = entry.path();
+            let name = path
+                .file_name()?
+                .to_str()?
+                .strip_suffix(".sock")?
+                .to_owned();
+            // A socket without a server behind it is left over from a crash.
+            std::os::unix::net::UnixStream::connect(&path).ok()?;
+            Some(name)
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+/// A message waiting for a pane (`imkr msg`): `App::deliver_mail` types it
+/// in, or the agent's own hook fetches it (`Request::TakeMail`, #9379).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Mail {
+    /// The `MailNote` it arrived as, so that holding it back and handing it
+    /// over can be told about this very message.
+    #[serde(default)]
+    pub seq: u64,
+    /// The pane it is for.
+    pub pane: PaneId,
+    /// The sender's address, as `imkr msg` takes it.
+    #[serde(default)]
+    pub from: String,
+    /// The message with its header, as the agent gets it.
+    pub text: String,
+    /// When it arrived, seconds since 1970.
+    #[serde(default)]
+    pub at: u64,
+}
+
+/// What a `MailNote` tells about a message.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MailWhat {
+    /// It came or went (`sent` says which): what the orchestration view
+    /// shows, and all an older imkr ever wrote.
+    #[default]
+    Message,
+    /// It waits, nothing was typed in: the user is writing in that pane, or
+    /// its agent is busy (#9379).
+    Held,
+    /// It was typed into the pane.
+    Typed,
+    /// The agent's own hook fetched it, so nothing was typed (#9379).
+    Taken,
+    /// The agent itself said it took what was typed in, and the prompt it
+    /// took carried the message: the only proof a typed message arrived
+    /// (#1307).
+    Confirmed,
+    /// It has waited longer than `MAIL_OVERDUE` without arriving. Said out
+    /// loud rather than typed in after all: typing is what lost a message
+    /// in the first place (#1307).
+    Overdue,
+    /// It was handed to an agent that was then ended on purpose before it
+    /// had shown it acted on it, so it goes again (#1313). Said out loud
+    /// rather than quietly re-delivered: otherwise a keeper sees the same
+    /// message twice at a bee and cannot tell whether they sent it twice.
+    Again,
+    /// Typed into the pane with `imkr send` (or the tmux shim, the web
+    /// page), not a message: `peer` says who, `text` what (idea #641).
+    Send,
+    /// An `imkr send` refused because something unsent stood in the
+    /// input line: `why` is what stood there, `text` what was not typed.
+    Refused,
+    /// The input line was emptied with `imkr send --clear`, nothing sent:
+    /// `why` is what stood there.
+    Cleared,
+    /// A bee said it stopped (`tell_keeper`): done, or waiting for its
+    /// background jobs. Noted for the message pane, not put into the
+    /// keeper's conversation — there the pings buried the questions the
+    /// user still had to answer (25.11.2026).
+    Status,
+}
+
+/// A bee's stop that went to its keeper's board instead of into its
+/// conversation (`MailWhat::Status`), until the keeper is told of it in one
+/// line with the others (`App::digest_pings`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Ping {
+    /// The keeper's pane here.
+    pub pane: PaneId,
+    /// The bee's address, as it signed.
+    pub from: String,
+    /// The bee's session, which is what the keeper calls it.
+    pub bee: String,
+    /// `done` or `waiting`.
+    pub word: String,
+    /// Seconds since 1970.
+    pub at: u64,
+}
+
+/// A message an agent here sent or got (`imkr msg`), kept for the
+/// orchestration view (`Ctrl+B O`) and the message pane (`imkr mail`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MailNote {
+    /// Seconds since 1970.
+    pub at: u64,
+    /// Counts up per session, so that `imkr mail --follow` can tell what it
+    /// has not shown yet. 0 in notes an older imkr wrote.
+    #[serde(default)]
+    pub seq: u64,
+    /// The pane here that sent or got it.
+    pub pane: PaneId,
+    /// The other side's address, as `imkr msg` takes it; empty for what
+    /// became of a message (held, typed, taken).
+    pub peer: String,
+    /// Sent by the pane here, else got.
+    pub sent: bool,
+    /// Its start, on one line.
+    pub text: String,
+    /// What this note tells: a message, or what became of it (#9379).
+    #[serde(default)]
+    pub what: MailWhat,
+    /// The note of the message this one is about, with `what` not a
+    /// message: held, typed in, taken by its hook.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<u64>,
+    /// Why it waits, with `what` held: `you are typing`, `working`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_frame_larger_than_the_limit_is_refused_before_it_is_read() {
+        let mut header = vec![1u8];
+        header.extend_from_slice(&u32::try_from(MAX_FRAME + 1).unwrap().to_be_bytes());
+        let err = read_frame(&mut header.as_slice()).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn a_socket_directory_must_be_a_real_own_directory() {
+        let base = std::env::temp_dir().join(format!("imkr-own-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(base.join("real")).unwrap();
+        std::os::unix::fs::symlink(base.join("real"), base.join("link")).unwrap();
+        let uid = unsafe_getuid();
+        assert!(check_own_dir(&base.join("real"), uid).is_ok());
+        assert!(check_own_dir(&base.join("link"), uid).is_err());
+        assert!(check_own_dir(&base.join("real"), uid + 1).is_err());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_session_with_one_agent_working_is_not_finished() {
+        let mut info = SessionInfo::default();
+        info.agents.insert("done".into(), 1);
+        info.agents.insert("working".into(), 1);
+        assert_eq!(info.urgent(), Some((AgentState::Working, 2)));
+        assert_eq!(
+            info.counts(),
+            [(AgentState::Working, 1), (AgentState::Done, 1)]
+        );
+        info.agents.insert("blocked".into(), 1);
+        assert_eq!(info.urgent(), Some((AgentState::Blocked, 3)));
+    }
+
+    use super::*;
+
+    #[test]
+    fn long_socket_paths_say_how_long() {
+        let short = PathBuf::from("/tmp/imkr.sock");
+        assert_eq!(fits_socket(short.clone()).unwrap(), short);
+        let edge = PathBuf::from(format!("/{}", "a".repeat(MAX_SOCKET_PATH - 1)));
+        assert!(fits_socket(edge).is_ok());
+        let long = PathBuf::from(format!("/{}", "a".repeat(MAX_SOCKET_PATH)));
+        let error = fits_socket(long).unwrap_err().to_string();
+        assert!(
+            error.contains(&format!("{} bytes", MAX_SOCKET_PATH + 1)),
+            "{error}"
+        );
+        assert!(error.contains("IMKR_SOCKET"), "{error}");
+    }
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    #[test]
+    fn client_messages_round_trip() {
+        let msgs = [
+            ClientMsg::Event(Event::Key(KeyEvent::new(
+                KeyCode::Char('b'),
+                KeyModifiers::CONTROL,
+            ))),
+            ClientMsg::Event(Event::Resize(120, 40)),
+            ClientMsg::Event(Event::Paste("hallo\nwelt".into())),
+            ClientMsg::KillServer,
+            ClientMsg::Attach { alone: false },
+            ClientMsg::Attach { alone: true },
+            ClientMsg::Caps(Caps {
+                graphics: true,
+                cell_width: 9,
+                cell_height: 19,
+                hosts: true,
+                panes: true,
+                windows: true,
+                open: true,
+                origin: Some(Origin {
+                    host: "omarchy".into(),
+                    sessions: vec!["default".into()],
+                    infos: Vec::new(),
+                    hosts: Vec::new(),
+                    via: Some("workstation".into()),
+                    plugins: Vec::new(),
+                    templates: Vec::new(),
+                }),
+                banner: Some("work".into()),
+                banner_at: crate::config::BannerAt::Top,
+            }),
+            ClientMsg::Request(Request::Status {
+                pane: 3,
+                state: Some(AgentState::Blocked),
+                session: Some("abc".into()),
+                transcript: Some("/tmp/t.jsonl".into()),
+                reason: None,
+                event: Some("Notification".into()),
+                prompt: None,
+            }),
+            ClientMsg::Request(Request::Status {
+                pane: 4,
+                state: Some(AgentState::Failed),
+                session: None,
+                transcript: None,
+                reason: Some("limit reached".into()),
+                event: None,
+                prompt: Some("do the thing".into()),
+            }),
+            ClientMsg::Request(Request::Notify {
+                text: "build finished".into(),
+                title: None,
+                pane: Some(2),
+            }),
+            ClientMsg::Request(Request::New {
+                command: vec!["claude".into(), "--resume".into()],
+                float: true,
+                workspace: Some(2),
+                cwd: None,
+                fresh: false,
+                by: Some("laptop:imker/0".into()),
+                ratio: None,
+                above: false,
+                below: false,
+            }),
+            ClientMsg::Request(Request::Tap {
+                pane: 4,
+                watch: false,
+                size: None,
+            }),
+            ClientMsg::Request(Request::Tap {
+                pane: 4,
+                watch: false,
+                size: Some((40, 50)),
+            }),
+            ClientMsg::Request(Request::Tap {
+                pane: 4,
+                watch: true,
+                size: None,
+            }),
+            ClientMsg::Input(b"\x1b[A\r".to_vec()),
+        ];
+        let mut wire = Vec::new();
+        for msg in &msgs {
+            msg.write_to(&mut wire).unwrap();
+        }
+        let mut r = wire.as_slice();
+        for msg in msgs {
+            assert_eq!(ClientMsg::read_from(&mut r).unwrap(), Some(msg));
+        }
+        assert_eq!(ClientMsg::read_from(&mut r).unwrap(), None);
+    }
+
+    #[test]
+    fn server_messages_round_trip() {
+        let msgs = [
+            ServerMsg::Output(b"\x1b[2J\x1b[Hhi".to_vec()),
+            ServerMsg::Output(Vec::new()),
+            ServerMsg::Detached,
+            ServerMsg::Exited,
+            ServerMsg::Reply(Ok(serde_json::json!({"pane": 4}))),
+            ServerMsg::Reply(Err("no pane 9".into())),
+            ServerMsg::Switch("work".into()),
+            ServerMsg::Open("https://example.com".into()),
+        ];
+        let mut wire = Vec::new();
+        for msg in &msgs {
+            msg.write_to(&mut wire).unwrap();
+        }
+        let mut r = wire.as_slice();
+        for msg in msgs {
+            assert_eq!(ServerMsg::read_from(&mut r).unwrap(), Some(msg));
+        }
+        assert_eq!(ServerMsg::read_from(&mut r).unwrap(), None);
+    }
+
+    #[test]
+    fn session_names_are_safe_file_names() {
+        assert!(valid_session_name("work"));
+        assert!(valid_session_name("side-project_2"));
+        assert!(!valid_session_name(""));
+        assert!(!valid_session_name("../x"));
+        assert!(!valid_session_name("a b"));
+    }
+
+    #[test]
+    fn truncated_frame_is_an_error_not_a_clean_end() {
+        let mut wire = Vec::new();
+        ServerMsg::Output(b"hello".to_vec())
+            .write_to(&mut wire)
+            .unwrap();
+        wire.truncate(7);
+        assert!(ServerMsg::read_from(&mut wire.as_slice()).is_err());
+    }
+
+    #[test]
+    fn oversized_frame_is_rejected() {
+        let wire = [1u8, 0xff, 0xff, 0xff, 0xff];
+        assert!(ServerMsg::read_from(&mut wire.as_slice()).is_err());
+    }
+}

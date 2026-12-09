@@ -1,0 +1,41 @@
+name: ci
+
+# Every push and pull request: format, lints, tests, dependency audit and
+# unused dependencies. Actions are pinned to a commit, the toolchain to a
+# version, so a green run means the same thing next month.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_VERSION: "1.100.1"
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: toolchain
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt,clippy --no-self-update
+          rustup default "$RUST_VERSION"
+      - name: format
+        run: cargo fmt --all --check
+      - name: clippy
+        run: cargo clippy  --all-targets --locked -- -D warnings
+      - name: tests
+        run: cargo test  --locked --no-fail-fast
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2
+        with:
+          tool: cargo-deny,cargo-shear
+      - name: cargo deny
+        run: cargo deny check
+      - name: unused dependencies
+        run: cargo shear
