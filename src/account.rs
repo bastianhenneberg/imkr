@@ -87,8 +87,8 @@ impl File {
 
 /// How far ahead a limit can reset: the longest window is a week. A reset
 /// read further ahead is an old line read after its day had passed, taken
-/// for the same day next year (department was "used up until 09.11." for
-/// a year).
+/// for the same day next year (an account showed "used up until 09.11." for
+/// a whole year).
 pub const MAX_RESET_AHEAD: u64 = 8 * 24 * 3600;
 
 /// Where the accounts are kept, and the user's home with the agents'
@@ -267,7 +267,7 @@ impl Store {
         }
         let old = file.accounts[at].clone();
         let mut new = old.clone();
-        new.name = to.to_owned();
+        to.clone_into(&mut new.name);
         if let (Some(old_dir), Some(new_dir)) = (self.dir_of(&old), self.dir_of(&new)) {
             move_dir(&old_dir, &new_dir)?;
         }
@@ -279,7 +279,7 @@ impl Store {
         let of_tool = format!("{tool}:");
         for (key, target) in &mut file.renamed {
             if key.starts_with(&of_tool) && target == from {
-                *target = to.to_owned();
+                to.clone_into(target);
             }
         }
         file.renamed.insert(format!("{tool}:{from}"), to.to_owned());
@@ -681,8 +681,8 @@ impl Store {
         Self::freest_of(self.free_after(tool, current), tool, numbers)
     }
 
-    /// The account to move `current` of `tool` to before it runs out
-    /// (#9899): as `freest`, but only one the numbers show below `at`
+    /// The account to move `current` of `tool` to before it runs out:
+    /// as `freest`, but only one the numbers show below `at`
     /// percent in every window. An account without numbers is no
     /// candidate here — moving a working agent on a guess could move it
     /// into a fuller account than the one it leaves.
@@ -706,7 +706,7 @@ impl Store {
     }
 
     /// The account a new agent of `tool` starts in when none is given
-    /// (#9899, `imkr spawn` and `imkr keeper`): of those logged in and not
+    /// (`imkr spawn` and `imkr keeper`): of those logged in and not
     /// used up, the freest by `numbers` — the default first, so that
     /// without numbers, or on a tie, nothing changes.
     ///
@@ -1226,6 +1226,10 @@ fn base64url(text: &str) -> Option<Vec<u8>> {
         count += 6;
         if count >= 8 {
             count -= 8;
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "bits keeps only its low count + 8 bits, so bits >> count < 256"
+            )]
             out.push((bits >> count) as u8);
             bits &= (1 << count) - 1;
         }
@@ -1286,7 +1290,7 @@ pub fn variables(tool: &str) -> &'static [&'static str] {
 /// process cannot be changed from outside — and `claude --resume <id>`
 /// ends with “No conversation found with session ID” when the id has
 /// nothing saved behind it. The agent is then gone, and with it whatever
-/// it was told (#1305).
+/// it was told.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Conversation {
     /// Saved and ready to be picked up again.
@@ -1354,7 +1358,7 @@ impl Store {
 }
 
 /// What an agent prints when picking a conversation up again failed, so
-/// that a session which dies on a restart is never lost quietly (#1305).
+/// that a session which dies on a restart is never lost quietly.
 const RESUME_FAILED: &[&str] = &["no conversation found", "no conversation to resume"];
 
 /// Whether `tail`, the end of a pane's screen, says the restart could not
@@ -1396,7 +1400,7 @@ pub fn used_up_in(tail: &str, now: u64) -> Option<u64> {
     // only gate to the automatic switch, through `App::check_used_up`.
     // They ran apart once already: `FAILURES` matched “weekly limit” as a
     // substring while this list wanted “weekly limit reached”, so the
-    // agent showed ✗ and nothing moved (#1305). A wording added to one
+    // agent showed ✗ and nothing moved. A wording added to one
     // belongs in the other.
     let hit = [
         "usage limit reached",
@@ -1416,8 +1420,8 @@ pub fn used_up_in(tail: &str, now: u64) -> Option<u64> {
 /// “hit your … limit”, whatever names the limit in between: Claude Code
 /// says “You've hit your weekly limit”, “… your 5-hour limit”, “… your
 /// opus weekly limit”. A fixed phrase misses every new wording, and
-/// missing it is what left a bee standing in front of a full account
-/// (#1305) — this is the one gate to the automatic switch.
+/// missing it is what left a bee standing in front of a full account:
+/// this is the one gate to the automatic switch.
 ///
 /// Only the next few words count, so a sentence that merely mentions a
 /// limit somewhere later does not.
@@ -1439,7 +1443,7 @@ const MONTHS: [&str; 12] = [
 /// A reset that names a day as well — “resets Nov 5, 4am” — is read as
 /// that day, not as the hour `5`: a day too early puts a still full
 /// account back in the pool, and the fallback then moves an agent onto
-/// it (#1305).
+/// it.
 fn reset_time(text: &str, now: u64) -> Option<u64> {
     let at = text.find("reset")?;
     let rest = &text[at..];
@@ -1478,7 +1482,7 @@ fn reset_time(text: &str, now: u64) -> Option<u64> {
     if unsafe { libc::localtime_r(&raw const t, &raw mut tm) }.is_null() {
         return None;
     }
-    let since_midnight = (tm.tm_hour * 3600 + tm.tm_min * 60 + tm.tm_sec) as u64;
+    let since_midnight = u64::try_from(tm.tm_hour * 3600 + tm.tm_min * 60 + tm.tm_sec).ok()?;
     let midnight = now - since_midnight;
     let target = midnight + u64::from(hour * 3600 + minute * 60);
     Some(if target > now {
@@ -1555,15 +1559,18 @@ fn reset_date(rest: &str, now: u64) -> Option<u64> {
         // SAFETY: mktime only reads and normalises the `tm` it is given.
         let mut want: libc::tm = unsafe { std::mem::zeroed() };
         want.tm_year = year;
-        want.tm_mon = mon as i32;
-        want.tm_mday = day as i32;
-        want.tm_hour = hour as i32;
-        want.tm_min = minute as i32;
+        want.tm_mon = i32::try_from(mon).ok()?;
+        want.tm_mday = i32::try_from(day).ok()?;
+        want.tm_hour = i32::try_from(hour).ok()?;
+        want.tm_min = i32::try_from(minute).ok()?;
         want.tm_isdst = -1;
         // SAFETY: mktime only reads and normalises the `tm` it is given.
         let stamp = unsafe { libc::mktime(&raw mut want) };
-        if stamp > 0 && stamp as u64 > now && stamp as u64 <= now + MAX_RESET_AHEAD {
-            return Some(stamp as u64);
+        if let Ok(stamp) = u64::try_from(stamp)
+            && stamp > now
+            && stamp <= now + MAX_RESET_AHEAD
+        {
+            return Some(stamp);
         }
     }
     None
@@ -1638,7 +1645,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// The numbers decide, not the list order (#9102): a real case was
+    /// The numbers decide, not the list order: a real case was
     /// `bob` at 88 % of its week and `department` at 12 %, with a
     /// third account standing between them in the list.
     #[test]
@@ -1743,7 +1750,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// Ahead of the limit (#9899): a new agent starts in the freest account,
+    /// Ahead of the limit: a new agent starts in the freest account,
     /// the default on a tie or without numbers; a resting one moves only to
     /// an account the numbers show below the threshold in every window.
     #[test]
@@ -1838,7 +1845,7 @@ mod tests {
     /// `~/.claude` logged out by Claude Code (refresh token emptied) while
     /// `.claude.json` still names the address: no second subscription to
     /// `bob`, not a default to start in, and not shown by the address
-    /// (2026-10-20: `account add` removed the fresh `bob` for it).
+    /// (otherwise `account add` removes the fresh `bob` for it).
     #[test]
     fn a_spent_login_is_no_subscription() {
         let base = std::env::temp_dir().join(format!("imkr-spent-login-{}", std::process::id()));
@@ -2026,7 +2033,7 @@ mod tests {
         let added = store
             .merge_in("[[account]]\nname = \"acme\"\ntool = \"claude\"\n")
             .unwrap();
-        assert!(added.is_empty());
+        assert_eq!(added, Vec::<String>::new());
         assert_eq!(store.load().len(), 1);
         // Removing it takes the link along.
         store.remove("claude", "info").unwrap();
@@ -2310,7 +2317,7 @@ mod tests {
         }
     }
 
-    /// #11110: every own Claude account's move into this one is answered
+    /// Every own Claude account's move into this one is answered
     /// ahead, in Claude Code's own key, and nothing else is touched;
     /// accounts without a login and providers name no side.
     #[test]
@@ -2331,7 +2338,7 @@ mod tests {
                 })
                 .unwrap()
         };
-        let (a, b, _empty) = (add("alice"), add("info"), add("leer"));
+        let (a, b, empty) = (add("alice"), add("info"), add("leer"));
         let file = |name: &str| store.root.join(format!("claude/{name}/.claude.json"));
         let login = |acc: &str, org: &str| {
             format!(
@@ -2352,7 +2359,7 @@ mod tests {
         assert!(config["mcpServers"]["brain"].is_object());
         // Again: nothing to write. An account without a login: nothing.
         assert!(!store.approve_moves(&b).unwrap());
-        assert!(!store.approve_moves(&_empty).unwrap());
+        assert!(!store.approve_moves(&empty).unwrap());
         assert!(store.approve_moves(&a).unwrap());
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -2412,7 +2419,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// department stood “used up until 09.11.” for a year: an old line
+    /// An account stood “used up until 09.11.” for a year: an old line
     /// read after the 9th was taken for the 9th of next year. No limit
     /// resets further ahead than a week.
     #[test]
@@ -2721,10 +2728,10 @@ model = "qwen3-coder"
         assert!(usual.join(".credentials.json").exists());
         let _ = std::fs::remove_dir_all(&base);
     }
-    /// The wording Claude Code shows today. Bug #1305: the bee
-    /// `mailbox-freelancer` stood in front of exactly these two lines and
-    /// did not move to the free account, because this is the one gate to
-    /// the automatic way (`App::check_used_up`, the only caller) — and it
+    /// The wording Claude Code shows today. An agent stood in front of
+    /// exactly these two lines and did not move to the free account,
+    /// because this is the one gate to the automatic way
+    /// (`App::check_used_up`, the only caller) — and it
     /// knew only “weekly limit *reached*”, never “*hit your* weekly limit”.
     /// `agent::FAILURES` matches the same screen on the substring “weekly
     /// limit”, so the agent did show ✗ limit reached: the display saw it,
@@ -2763,14 +2770,10 @@ model = "qwen3-coder"
         }
     }
 
-    /// A reset that names a date, not just a time: “resets Nov 5, 4am”.
-    /// The digit right behind “resets” is the *day* there, and reading it
-    /// as the hour puts the account back in the pool a day early — so the
-    /// fallback would move an agent onto an account that is still full.
     /// The guard in front of the SIGTERM: a switch of account restarts
     /// the agent, so without a saved conversation it dies for nothing.
-    /// That is how the bee `fallback-konto` was lost on 03.11.2026
-    /// (“No conversation found with session ID”, #1305).
+    /// That is how an agent was lost once (“No conversation found with
+    /// session ID”).
     #[test]
     fn a_conversation_that_was_never_saved_is_seen_as_missing() {
         let base = std::env::temp_dir().join(format!("imkr-resume-{}", std::process::id()));
@@ -2842,7 +2845,7 @@ model = "qwen3-coder"
 
     /// A restart that fails anyway must be seen, not stay quiet: the
     /// keeper switched seven sessions and could not tell what had
-    /// happened to them (#1305).
+    /// happened to them.
     #[test]
     fn a_resume_that_found_nothing_is_recognised_on_the_screen() {
         assert!(resume_failed(
@@ -2876,6 +2879,10 @@ model = "qwen3-coder"
         );
     }
 
+    /// A reset that names a date, not just a time: “resets Nov 5, 4am”.
+    /// The digit right behind “resets” is the *day* there, and reading it
+    /// as the hour puts the account back in the pool a day early — so the
+    /// fallback would move an agent onto an account that is still full.
     #[test]
     fn a_reset_with_a_date_is_not_read_as_an_hour() {
         // 2026-11-03 11:20:00 +01:00

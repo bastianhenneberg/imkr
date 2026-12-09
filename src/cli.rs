@@ -3,6 +3,7 @@
 
 use crate::locks::Recover;
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::io::{IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -57,13 +58,13 @@ pub fn status(args: &[String]) -> Result<()> {
             .then(|| crate::agent::failure_reason(&field("error").unwrap_or_default()).to_owned()),
         event: field("hook_event_name"),
         // What the agent took, so a typed message can be proven to have
-        // gone off instead of merely counted (#1307).
+        // gone off instead of merely counted.
         prompt: field("prompt"),
     });
     // The same call fetches the messages waiting for this pane and puts
     // them in front of the agent itself, so nothing is typed into the line
-    // the user writes in (#9379). Measured for Claude Code and Codex 0.163
-    // (#1358); pi's extension sends no `hook_event_name`.
+    // the user writes in. Measured for Claude Code and Codex 0.163;
+    // pi's extension sends no `hook_event_name`.
     if hook_takes_mail(from.as_deref())
         && let Some(hook) = &hook
         && let Some(json) = mail_for_hook(hook, pane)
@@ -74,16 +75,16 @@ pub fn status(args: &[String]) -> Result<()> {
 }
 
 /// The hook events that fetch waiting messages, and so hand them to the
-/// agent without typing (#9379). `Stop` blocks the end of the turn, which
+/// agent without typing. `Stop` blocks the end of the turn, which
 /// sends the agent straight back into its loop with the messages as the
 /// reason; `UserPromptSubmit` puts them beside what the user just sent.
-/// Both measured against Claude Code 2.1.238 and Codex 0.163 (#1358).
+/// Both measured against Claude Code 2.1.238 and Codex 0.163.
 /// pi sends no `hook_event_name`.
 const MAIL_EVENTS: &[&str] = &["Stop", "UserPromptSubmit"];
 
 /// The agents whose hooks fetch their mail (`--agent`; none = Claude Code).
 ///
-/// Codex measured at 0.163 with its real frontend (#1358): `Stop` with
+/// Codex measured at 0.163 with its real frontend: `Stop` with
 /// `decision: block` keeps it in the same turn (same `turn_id`, the next
 /// `Stop` says `stop_hook_active`) and hands the model `reason` as a
 /// `<hook_prompt>` user message; `UserPromptSubmit`'s `additionalContext`
@@ -204,7 +205,7 @@ pub fn ls(args: &[String]) -> Result<()> {
         return Ok(());
     }
     let current = protocol::session_name();
-    // Keepers on top of what runs (#9133).
+    // Keepers on top of what runs.
     sessions.sort_by_key(|info| (info.dormant.is_some(), !info.keeper));
     for info in sessions {
         let name = if info.keeper {
@@ -234,16 +235,16 @@ pub fn ls(args: &[String]) -> Result<()> {
             AgentState::Idle,
         ] {
             if let Some(count) = info.agents.get(state.name()).filter(|&&n| n > 0) {
-                agents.push_str(&format!("  {} {count} {}", state.symbol(), state.name()));
+                let _ = write!(agents, "  {} {count} {}", state.symbol(), state.name());
             }
         }
         if let Some(quiet) = info.quiet_for().filter(|&q| q >= 60) {
             let ago = crate::sidebar::age(std::time::Duration::from_secs(quiet));
-            agents.push_str(&format!(" · {ago} ago"));
+            let _ = write!(agents, " · {ago} ago");
         }
-        // Who it was started for (`imkr new --by`, #9087).
+        // Who it was started for (`imkr new --by`).
         if !info.by.is_empty() {
-            agents.push_str(&format!(" · by {}", info.by));
+            let _ = write!(agents, " · by {}", info.by);
         }
         println!(
             "{marker} {name:<16} {} panes in {} windows{agents}",
@@ -294,12 +295,12 @@ pub fn list(args: &[String]) -> Result<()> {
 /// an answer sent through ssh.
 ///
 /// Refuses, typing nothing, when something unsent stands in the pane's
-/// input line (idea #641) — by default, because a check one has to
+/// input line — by default, because a check one has to
 /// remember is no check. `--append` types after it as before, `--clear`
 /// throws it away first and sends nothing of it (alone: only that).
 /// `--for-the-user` is for the board and `imkr web` reaching another machine
 /// over ssh. From inside a pane it is an agent asking, and an agent does not
-/// answer for the user (#648).
+/// answer for the user.
 fn for_the_user_refused(inside_a_pane: bool) -> Option<&'static str> {
     inside_a_pane.then_some(
         "--for-the-user is how the board and imkr web type the user's own answer \
@@ -312,13 +313,13 @@ pub fn send(args: &[String]) -> Result<()> {
     const USAGE: &str = "usage: imkr send --pane N [--no-enter] [--stdin] \
                          [--append | --clear] [--from ADDRESS] [--] <text>...\n       \
                          imkr send --pane N --key NAME[,NAME...] [--from ADDRESS]";
-    // Before anything else: `--help` was typed into the own pane (#1526).
+    // Before anything else: `--help` was typed into the own pane.
     if wants_help(args) {
         println!("{USAGE}");
         return Ok(());
     }
     let (mut rest, after) = split_text(args);
-    // Only `--pane`, never `$IMKR_PANE` (#1526): see `send_needs_a_pane`.
+    // Only `--pane`, never `$IMKR_PANE`: see `send_needs_a_pane`.
     let pane = take_value(&mut rest, "--pane")?;
     let enter = !take_flag(&mut rest, "--no-enter");
     let append = take_flag(&mut rest, "--append");
@@ -329,7 +330,7 @@ pub fn send(args: &[String]) -> Result<()> {
     // type the user's answer on another machine over ssh, where the answer
     // would otherwise count as an agent's and be refused at a rights question.
     let for_the_user = take_flag(&mut rest, "--for-the-user");
-    // Named keys for a menu or dialog (#648); several as `--key a,b` or
+    // Named keys for a menu or dialog; several as `--key a,b` or
     // `--key a --key b`.
     let mut keys = Vec::new();
     while let Some(named) = take_value(&mut rest, "--key")? {
@@ -424,7 +425,7 @@ fn older_without_keys(error: &str) -> String {
 /// to v0.21.114 it filled a missing `--pane` from `$IMKR_PANE`, which
 /// every pane has — so a forgotten `--pane` (or `imkr send --help`)
 /// typed the text into the caller's own pane and pressed Enter, where
-/// an agent reads it as the user's message (#1526). Counted before
+/// an agent reads it as the user's message. Counted before
 /// removing it: no caller used that on purpose. `own` is `$IMKR_PANE`.
 fn send_needs_a_pane(own: Option<&str>) -> String {
     let own = match own {
@@ -441,7 +442,7 @@ fn send_needs_a_pane(own: Option<&str>) -> String {
 /// How long `imkr send --clear` waits for the input line to be empty.
 const CLEAR_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// Empties the input line of `pane` without sending anything (idea #641),
+/// Empties the input line of `pane` without sending anything,
 /// and reads it back until it is seen empty: the keys are only keys, and
 /// a program that takes them differently must not leave the caller
 /// believing the line is empty.
@@ -630,7 +631,7 @@ pub(crate) fn parse_address(to: &str) -> Result<(Option<String>, Option<String>,
 /// The same, with the machine **as written** — this machine's name is not
 /// taken out. Which machine a name means depends on who reads it: an
 /// address another machine wrote names its own machine, and that is not
-/// ours (#9087).
+/// ours.
 pub(crate) fn address_parts(to: &str) -> Result<(Option<String>, Option<String>, String)> {
     let to = to.rsplit_once('@').map_or(to, |(_, at)| at);
     let (machine, rest) = match to.split_once(':') {
@@ -650,7 +651,7 @@ pub(crate) fn address_parts(to: &str) -> Result<(Option<String>, Option<String>,
 
 /// Whether two addresses name the same pane. `laptop:imker/0` and
 /// `imker/0` are the same pane when read on laptop, and a machine named
-/// in one and left out in the other is this one (#9087).
+/// in one and left out in the other is this one.
 pub(crate) fn same_address(a: &str, b: &str) -> bool {
     match (parse_address(a), parse_address(b)) {
         (Ok(a), Ok(b)) => {
@@ -850,14 +851,14 @@ pub fn msg(args: &[String]) -> Result<()> {
             from,
         },
     )?;
-    let pane = reply["pane"].as_u64().unwrap_or_default() as PaneId;
+    let pane = PaneId::try_from(reply["pane"].as_u64().unwrap_or_default()).unwrap_or_default();
     let seq = reply["seq"].as_u64().unwrap_or_default();
     // Never say "delivered" for something that has only been written: a
     // receipt that promised a delivery which never happened is what made
-    // two of the user's decisions vanish on 03.11.2026 (#1307).
+    // two of the user's decisions vanish once.
     if reply["board"].as_bool() == Some(true) {
         // A bee's done: the keeper's message pane shows it, its
-        // conversation gets one line for all of them later (#10254).
+        // conversation gets one line for all of them later.
         println!("noted on the board of pane {pane}, not put into its conversation");
         return Ok(());
     }
@@ -889,7 +890,7 @@ pub fn msg(args: &[String]) -> Result<()> {
 /// `imkr overdue <pane> --to ADDRESS --why TEXT` (message text on stdin)
 ///
 /// Says in this session that a message its pane `pane` sent has not
-/// arrived (#1307). The far end of `App::tell_sender` over ssh — not a
+/// arrived. The far end of `App::tell_sender` over ssh — not a
 /// command to use by hand, and quiet like the other hook-side commands: a
 /// notice must never be the thing that breaks.
 pub fn overdue(args: &[String]) -> Result<()> {
@@ -938,7 +939,7 @@ pub(crate) fn note_sent(to: &str, text: &str) {
 const CONFIRM_WITHIN: u64 = 630;
 
 /// Waits until the message `seq` for `pane` has provably arrived, and fails
-/// if it has not (#1307).
+/// if it has not.
 ///
 /// Arrived means the agent's own word: its hook fetched the message
 /// (`taken`), or it submitted a prompt carrying what was typed in
@@ -1035,7 +1036,7 @@ pub fn agents(args: &[String]) -> Result<()> {
     let json = take_flag(&mut rest, "--json");
     let all = take_flag(&mut rest, "--all");
     // `--by ADDRESS`: only the agents of sessions started for that pane
-    // (`imkr new --by`, #9087) — an orchestrator asking after its own.
+    // (`imkr new --by`) — an orchestrator asking after its own.
     let by = take_value(&mut rest, "--by")?;
     if let Some(by) = &by {
         parse_address(by).with_context(|| format!("--by {by}"))?;
@@ -1143,7 +1144,7 @@ fn snapshot(sessions: &[String]) -> Snapshot {
             continue;
         };
         for pane in reply.as_array().into_iter().flatten() {
-            let Some(id) = pane["pane"].as_u64() else {
+            let Some(id) = pane["pane"].as_u64().and_then(|p| PaneId::try_from(p).ok()) else {
                 continue;
             };
             let program = pane["name"]
@@ -1151,7 +1152,7 @@ fn snapshot(sessions: &[String]) -> Snapshot {
                 .or(pane["program"].as_str())
                 .unwrap_or_default();
             out.insert(
-                (name.clone(), id as PaneId),
+                (name.clone(), id),
                 (
                     pane["state"].as_str().unwrap_or_default().to_owned(),
                     program.to_owned(),
@@ -1244,7 +1245,7 @@ pub fn subscribe(args: &[String], only: Option<String>) -> Result<()> {
 
 /// `imkr mail [--follow] [--json] [ADDRESS]`
 ///
-/// The message pane (#9379): what came in for the panes of a session, what
+/// The message pane: what came in for the panes of a session, what
 /// still waits and why, and what reached its agent — typed into it, or
 /// fetched by its own hook. Without an address every pane of the session,
 /// with one only that pane, on another machine too.
@@ -1387,11 +1388,11 @@ pub(crate) fn mail_line(note: &serde_json::Value) -> String {
             "{at}  ⏳ pane {pane} waits: {}",
             note["why"].as_str().unwrap_or("busy")
         ),
-        // No tick here: typing it in is not the same as arriving. On
-        // 03.11.2026 a message typed into a bee was thrown away five
+        // No tick here: typing it in is not the same as arriving. A
+        // message typed into a bee was once thrown away five
         // seconds later with the agent's process — an account switch
         // restarted it and emptied the input line — while the log said it
-        // had arrived (#1307).
+        // had arrived.
         "typed" => format!("{at}  ⤸ pane {pane}: typed in, not confirmed yet"),
         "taken" => format!("{at}  ✓ pane {pane} got it through its own hook"),
         "confirmed" => format!("{at}  ✓ pane {pane} took it, by its own word"),
@@ -1417,7 +1418,7 @@ pub(crate) fn mail_line(note: &serde_json::Value) -> String {
             "{at}  ⚠ pane {pane} has NOT got it: {}",
             note["why"].as_str().unwrap_or("it is overdue")
         ),
-        // Not messages, keys (idea #641): who typed into which pane, so
+        // Not messages, keys: who typed into which pane, so
         // "who wrote that in there?" is one call and not four questions.
         "send" => format!("{at}  ⌨ {peer} typed into pane {pane}  {text}"),
         "refused" => format!(
@@ -1546,7 +1547,7 @@ pub fn notify(args: &[String]) -> Result<()> {
 /// last N lines with the history.
 pub fn read(args: &[String]) -> Result<()> {
     const USAGE: &str = "usage: imkr read [--pane N | ADDRESS] [--lines N]";
-    // Without this, `--help` read the own pane (#1526).
+    // Without this, `--help` read the own pane.
     if wants_help(args) {
         println!("{USAGE}");
         return Ok(());
@@ -1601,7 +1602,7 @@ fn find_pane(panes: &serde_json::Value, who: &str) -> Option<PaneId> {
                 || p["program"].as_str().map(str::to_lowercase).as_deref() == Some(wanted.as_str())
         })
         .and_then(|p| p["pane"].as_u64())
-        .map(|n| n as PaneId)
+        .and_then(|n| PaneId::try_from(n).ok())
 }
 
 /// `imkr wait [--pane N] --until <working|blocked|idle|done|ready> [--timeout S]`
@@ -1763,7 +1764,7 @@ pub fn move_window(args: &[String]) -> Result<()> {
 ///
 /// `B` ends the prompt, where the input line begins: without it imkr
 /// cannot see what stands typed in a shell, and `imkr send` typed into
-/// it unchecked (#642). Added to the end of `PS1` on every prompt, last
+/// it unchecked. Added to the end of `PS1` on every prompt, last
 /// of the precmd functions, so a theme that builds its prompt anew each
 /// time keeps it too.
 const ZSH_INTEGRATION: &str = r#"# imkr shell integration: `eval "$(imkr shell-integration zsh)"` in ~/.zshrc
@@ -1842,6 +1843,10 @@ fn finish(pane: PaneId, finished: u64, timeout: Option<std::time::Duration>) -> 
             if !output.is_empty() {
                 println!("{output}");
             }
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "an exit status is a small number"
+            )]
             std::process::exit(last["exit"].as_i64().unwrap_or(0) as i32);
         }
         if timeout.is_some_and(|t| started.elapsed() > t) {
@@ -1879,7 +1884,8 @@ pub fn run(args: &[String]) -> Result<()> {
     if before["running"] == serde_json::json!(true) {
         bail!("a command runs in pane {pane} already; `imkr wait --pane {pane}` waits for it");
     }
-    // Typed as it always was, unguarded: idea #641 is about `send`. A
+    // Typed as it always was, unguarded: the input-line guard is about
+    // `send`. A
     // shell line somebody began would go along here too — not changed yet.
     client::request(Request::Send {
         pane,
@@ -1928,7 +1934,6 @@ fn wait_command(args: &[String]) -> Result<()> {
 /// saving or giving one to the active window.
 pub fn layout(args: &[String]) -> Result<()> {
     match args {
-        [] => bail!("usage: imkr layout ls | save NAME | NAME"),
         [ls] if ls == "ls" => {
             for (name, what) in crate::shapes::PRESETS {
                 println!("{name:<20} {what}");
@@ -1961,7 +1966,7 @@ pub fn layout(args: &[String]) -> Result<()> {
 /// `imkr operator [--json] [--here]`: the machine the user sits at, as
 /// the client they last typed into tells. Asks every session here and,
 /// without `--here`, the other machines too: the user may sit here while
-/// their terminal shows a session elsewhere (#9900). For agents that want
+/// their terminal shows a session elsewhere. For agents that want
 /// to show something on the user's screen, e.g. a browser.
 pub fn operator(args: &[String]) -> Result<()> {
     let mut rest = args.to_vec();
@@ -2310,7 +2315,7 @@ pub fn new(args: &[String]) -> Result<()> {
     // for plugins that open a program to work in, like a conversation.
     let focus = take_flag(&mut options, "--focus");
     let name = take_value(&mut options, "--name")?;
-    // `--by ADDRESS`: who this session works for (#9087).
+    // `--by ADDRESS`: who this session works for.
     let by = take_value(&mut options, "--by")?;
     if let Some(by) = &by {
         // It is an address others answer to: say so now, not when a list
@@ -2319,7 +2324,7 @@ pub fn new(args: &[String]) -> Result<()> {
     }
     // `--start`: the session is started first if it does not run.
     // `--new` / `--resume` say what happens when a session that does not
-    // run has the name (#10630): never silently the old one.
+    // run has the name: never silently the old one.
     let start = take_flag(&mut options, "--start");
     let reuse = match (
         take_flag(&mut options, "--new"),
@@ -2381,7 +2386,7 @@ pub fn new(args: &[String]) -> Result<()> {
             }
             client::start_server_in(&socket, Some(&name), dir.as_deref())?;
             // Started for this command: it goes where the empty first
-            // shell is instead of into a window beside it (#9068).
+            // shell is instead of into a window beside it.
             fresh = true;
         }
     }
@@ -2412,29 +2417,33 @@ pub fn new(args: &[String]) -> Result<()> {
             below: false,
         },
     )?;
-    if let (Some(name), Some(window)) = (name, value["workspace"].as_u64()) {
+    if let (Some(name), Some(window)) = (
+        name,
+        value["workspace"]
+            .as_u64()
+            .and_then(|w| u8::try_from(w).ok()),
+    ) {
         client::request_at(
             &socket,
             Request::Rename {
-                target: RenameTarget::Workspace(window as u8),
+                target: RenameTarget::Workspace(window),
                 name: Some(name),
             },
         )?;
     }
-    if focus && let Some(pane) = value["pane"].as_u64() {
-        client::request_at(
-            &socket,
-            Request::Reveal {
-                pane: pane as PaneId,
-            },
-        )?;
+    if focus
+        && let Some(pane) = value["pane"]
+            .as_u64()
+            .and_then(|p| PaneId::try_from(p).ok())
+    {
+        client::request_at(&socket, Request::Reveal { pane })?;
     }
     println!("{}", value["pane"]);
     Ok(())
 }
 
 /// What `imkr new --start` does with a session that does not run but has
-/// the name (#10630).
+/// the name.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Reuse {
     /// `--new`: it goes into the archive, the session starts empty.
@@ -2537,14 +2546,13 @@ pub fn new_hosted(here: &std::path::Path, remote: &client::Remote, args: &[Strin
             below: false,
         },
     )?;
-    let window = value["workspace"].as_u64().unwrap_or_default() as u8;
-    if focus && let Some(shown) = value["pane"].as_u64() {
-        let _ = client::request_at(
-            here,
-            Request::Reveal {
-                pane: shown as PaneId,
-            },
-        );
+    let window = u8::try_from(value["workspace"].as_u64().unwrap_or_default()).unwrap_or_default();
+    if focus
+        && let Some(shown) = value["pane"]
+            .as_u64()
+            .and_then(|p| PaneId::try_from(p).ok())
+    {
+        let _ = client::request_at(here, Request::Reveal { pane: shown });
     }
     // A window of its own is named after where it runs.
     if workspace.is_none() {
@@ -2844,10 +2852,8 @@ pub fn tap(args: &[String]) -> Result<()> {
                         done = true;
                     }
                     Ok(TapEvent::Lost(from)) if from == current => done = true,
-                    Ok(TapEvent::Screen) => done = true,
-                    Ok(_) => {}
-                    Err(RecvTimeoutError::Timeout) => {}
-                    Err(RecvTimeoutError::Disconnected) => done = true,
+                    Ok(TapEvent::Screen) | Err(RecvTimeoutError::Disconnected) => done = true,
+                    Ok(_) | Err(RecvTimeoutError::Timeout) => {}
                 }
                 if done || until.is_some_and(|until| std::time::Instant::now() >= until) {
                     break;
@@ -3083,8 +3089,8 @@ const HOOKS: &[(&str, &str, &str)] = &[
     ("SessionEnd", "*", "clear"),
 ];
 
-/// The Codex events that report its state, as `HOOKS` for Claude Code
-/// (#9532). Measured against Codex 0.163: its hooks run in the pane's
+/// The Codex events that report its state, as `HOOKS` for Claude Code.
+/// Measured against Codex 0.163: its hooks run in the pane's
 /// environment and pass the same JSON as Claude Code's (`session_id`,
 /// `transcript_path`, `hook_event_name`, `prompt`), so imkr learns the
 /// session `codex resume` needs. `SessionStart` comes with the first
@@ -3098,7 +3104,7 @@ const CODEX_HOOKS: &[(&str, &str)] = &[
 ];
 
 /// The first Claude Code that knows `StopFailure`; older ones reject the
-/// whole settings.json over the unknown key (#8751).
+/// whole settings.json over the unknown key.
 const STOP_FAILURE_SINCE: (u32, u32, u32) = (2, 1, 78);
 
 /// The version in `claude --version` output, e.g. "2.1.20 (Claude Code)".
@@ -3354,7 +3360,7 @@ fn take_pane(args: &mut Vec<String>) -> Result<Option<PaneId>> {
 /// `-h` or `--help` among the options, i.e. before a `--`: the caller
 /// wants the usage, not the command. Checked before a command reads its
 /// options — `imkr send --help` typed `--help` into the own pane and
-/// pressed Enter, because `--pane` falls back to `$IMKR_PANE` (#1526).
+/// pressed Enter, because `--pane` falls back to `$IMKR_PANE`.
 pub(crate) fn wants_help(args: &[String]) -> bool {
     args.iter()
         .take_while(|a| *a != "--")
@@ -3383,7 +3389,7 @@ fn looks_like_option(word: &str) -> bool {
 }
 
 /// Refuses a word left over after the known options that looks like an
-/// option itself (#1526): such a word is almost always a typo and almost
+/// option itself: such a word is almost always a typo and almost
 /// never the message, and typing it would send it with Enter.
 fn refuse_unknown_options(words: &[String], usage: &str) -> Result<()> {
     if let Some(word) = words.iter().find(|w| looks_like_option(w)) {
@@ -3570,7 +3576,7 @@ pub fn archive(args: &[String]) -> Result<()> {
         }
         [] | [_] if args.first().is_none_or(|a| a == "ls") => {
             // The id picks one entry, `imkr revive ID` / `imkr forget ID`:
-            // there can be several of one name (#10630).
+            // there can be several of one name.
             let line = |machine: &str, entry: &crate::persist::Archived| {
                 let when = crate::protocol::chrono_like(entry.saved_at).unwrap_or_default();
                 let hive = entry.hive.as_deref().unwrap_or("no hive");
@@ -3602,7 +3608,6 @@ pub fn hive(args: &[String]) -> Result<()> {
     const USAGE: &str = "usage: imkr hive <ls | save [NAME] | restore [NAME] | switch NAME [--yes] \
                          | rm NAME | rename OLD NEW>";
     match args {
-        [] => bail!(USAGE),
         [cmd] if cmd == "ls" => restore(&["--list".to_owned()]),
         [cmd, rest @ ..] if cmd == "save" => save(rest),
         // Hives between machines: all shared ones out as JSON, and in from
@@ -3705,7 +3710,7 @@ pub fn account(args: &[String]) -> Result<()> {
         let report = match crate::usage::report() {
             Ok(report) => report,
             // In the popup the error has to stay readable: without the
-            // wait it was gone before anyone saw it (#1624).
+            // wait it was gone before anyone saw it.
             Err(e) if wait => {
                 print!("\x1b[1A\x1b[2K");
                 println!("imkr account usage: {e:#}");
@@ -3848,63 +3853,68 @@ pub fn account(args: &[String]) -> Result<()> {
                     }
                     let mut note = String::new();
                     if account.url.is_some() {
-                        note.push_str(&format!("  {}", account.kind()));
+                        let _ = write!(note, "  {}", account.kind());
                     }
                     if let Some(who) = store.identity(&account) {
-                        note.push_str(&format!("  {}", who.shown));
+                        let _ = write!(note, "  {}", who.shown);
                     }
                     let was = store
                         .last_identity(&account)
                         .map_or_default(|who| format!(" (was {})", who.shown));
                     if store.login_dead(&account) {
-                        note.push_str(&format!(
+                        let _ = write!(
+                            note,
                             "  logged out{was}: `imkr account login {}:{}`",
                             account.tool, account.name
-                        ));
+                        );
                     } else if !store.logged_in(&account) {
-                        note.push_str(&format!(
+                        let _ = write!(
+                            note,
                             "  not logged in{was}: `imkr account login {}:{}`",
                             account.tool, account.name
-                        ));
+                        );
                     }
                     if is_marked && account.name != default {
-                        note.push_str(&format!(
+                        let _ = write!(
+                            note,
                             "; new agents start in {} meanwhile",
                             store
                                 .find(tool, &default)
                                 .map(|a| store.label(&a))
                                 .unwrap_or(default.clone())
-                        ));
+                        );
                     }
                     if let Some(ends) = crate::login::login_ends_soon(&store, &account) {
-                        note.push_str(&format!(
+                        let _ = write!(
+                            note,
                             "  login ends {}: `imkr account login {}:{}`",
                             crate::usage::reset_label(ends, crate::persist::now()),
                             account.tool,
                             account.name
-                        ));
+                        );
                     }
                     if let Some(window) =
                         crate::usage::numbers_for(&numbers, account.tool.as_str(), &account.name)
                             .and_then(crate::usage::deciding)
                     {
-                        note.push_str(&format!("  {}", crate::usage::window_label(window)));
+                        let _ = write!(note, "  {}", crate::usage::window_label(window));
                     }
                     if let Some(until) = store.used_up_until(&account) {
-                        note.push_str(&format!("  used up until {until}"));
+                        let _ = write!(note, "  used up until {until}");
                     }
                     if let Some(other) = store.same_login(&account) {
-                        note.push_str(&format!(
+                        let _ = write!(
+                            note,
                             "  SAME LOGIN as {}: logging in one of them can log the other out",
                             store.label(&other)
-                        ));
+                        );
                     }
                     println!("  {name:<24}{note}");
                 }
             }
             // What really happens, for the setting this machine has:
             // the old line described the fallback as a fact and was read
-            // on a machine where it was switched off (#1305).
+            // on a machine where it was switched off.
             let config = crate::config::Config::load().0;
             println!("{}", config.account_fallback.explained());
             println!(
@@ -3917,7 +3927,7 @@ pub fn account(args: &[String]) -> Result<()> {
             Ok(())
         }
         // Again for an account there is: logged in anew, in that place and
-        // no other (#8577 moved logins between places; never again).
+        // no other; logins are never moved between places.
         ["add", tool, name] if url.is_none() && token.is_none() && !token_stdin => {
             // By this very name: an old one of another account is free.
             if let Some(there) = store.find(tool, name).filter(|a| a.name == *name) {
@@ -4069,7 +4079,7 @@ pub fn account(args: &[String]) -> Result<()> {
             } else if now {
                 // It restarts the agent — the environment of a running
                 // process cannot be changed. Saying “goes on” read as
-                // harmless and cost a session (#1305).
+                // harmless and cost a session.
                 println!(
                     "pane {}: starts {} in account {} ({} conversation)",
                     reply["pane"],
@@ -4123,7 +4133,7 @@ pub fn account(args: &[String]) -> Result<()> {
             let account = pick(given)?;
             store.link_shared(&account)?;
             // A conversation of another own account resumed here would
-            // stop at Claude Code's account question (#11110); a failure
+            // stop at Claude Code's account question; a failure
             // costs the question, not the start.
             let _ = store.approve_moves(&account);
             let mut run = Command::new(command[0]);
@@ -4295,6 +4305,10 @@ pub fn outbox(args: &[String]) -> Result<()> {
 }
 
 /// `imkr plugins`: the plugins and what is wrong with broken files.
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "main.rs runs every subcommand as one that can fail"
+)]
 pub fn plugins() -> Result<()> {
     let (plugins, broken) = crate::plugin::load();
     let dir = crate::plugin::dir();
@@ -4605,10 +4619,10 @@ fn update_clone(source: &crate::plugin::Source, root: &Path, yes: bool) -> Resul
     let tree = String::from_utf8_lossy(&tree).into_owned();
     let in_plugins = tree
         .lines()
-        .any(|f| f.starts_with("plugins/") && f.ends_with(".toml"));
+        .any(|f| f.starts_with("plugins/") && is_toml(f));
     println!("{} has a new version; its plugins run:", source.name);
     for file in tree.lines().filter(|f| {
-        f.ends_with(".toml")
+        is_toml(f)
             && if in_plugins {
                 f.starts_with("plugins/") && f.matches('/').count() == 1
             } else {
@@ -4674,6 +4688,11 @@ fn ask(question: &str) -> Result<bool> {
     Ok(matches!(answer.trim(), "y" | "Y" | "yes" | "j" | "ja"))
 }
 
+/// Whether `file` is a plugin file: compared the way `plugin::load` does.
+fn is_toml(file: &str) -> bool {
+    Path::new(file).extension().is_some_and(|e| e == "toml")
+}
+
 /// Tells every session here to read the plugin files again.
 fn reload_plugins() {
     for name in protocol::sessions() {
@@ -4686,7 +4705,7 @@ fn reload_plugins() {
 /// `imkr revive NAME|ID`: starts a session that stopped with the machine or
 /// was closed, from its saved layout, without attaching to it. An id from
 /// `imkr archive` picks one archived entry, also one of several of a name;
-/// it comes back with a number when its name is taken (#10630).
+/// it comes back with a number when its name is taken.
 pub fn revive(name: &str) -> Result<()> {
     if let Some(entry) = crate::persist::archived_by_id(name) {
         let taken = |n: &str| {
@@ -4735,7 +4754,6 @@ pub fn forget(name: &str) -> Result<()> {
 pub fn template(args: &[String]) -> Result<()> {
     const USAGE: &str = "usage: imkr template <ls | save NAME | start NAME [SESSION]>";
     match args {
-        [] => bail!(USAGE),
         [ls] if ls == "ls" => {
             let (templates, broken) = crate::template::load();
             if let Some(dir) = crate::template::dir() {
@@ -4790,7 +4808,7 @@ pub fn template(args: &[String]) -> Result<()> {
 
 /// `imkr hosts [add NAME [ADDRESS] [--user USER] | rm NAME]`: the other
 /// machines this one shows, from the settings and remembered, with the
-/// address imkr reaches each by where ssh does not know the name (#9648).
+/// address imkr reaches each by where ssh does not know the name.
 pub fn hosts(args: &[String]) -> Result<()> {
     match args {
         [] => {
@@ -4799,7 +4817,7 @@ pub fn hosts(args: &[String]) -> Result<()> {
             let register = crate::machines::register();
             let ids = crate::machines::host_ids();
             let access = crate::pairing::access();
-            // Whether imkr lets the machine in here (#605).
+            // Whether imkr lets the machine in here.
             let lets_in = |host: &str| {
                 let id = ids.get(host).map_or("", |h| h.id.as_str());
                 let key = register
@@ -4880,7 +4898,7 @@ pub fn hosts(args: &[String]) -> Result<()> {
                 match word.as_str() {
                     "--user" => route.user = words.next().cloned().unwrap_or_default(),
                     address if route.address.is_empty() && !address.starts_with('-') => {
-                        route.address = address.to_owned();
+                        address.clone_into(&mut route.address);
                     }
                     _ => bail!("usage: imkr hosts add NAME [ADDRESS] [--user USER]"),
                 }
@@ -5268,8 +5286,8 @@ fn panes_in(dir: &std::path::Path) -> Vec<(PathBuf, crate::layout::PaneId)> {
             let inside = pane["cwd"]
                 .as_str()
                 .is_some_and(|cwd| std::path::Path::new(cwd).starts_with(dir));
-            if let (true, Some(id)) = (inside, id) {
-                found.push((socket.clone(), id as crate::layout::PaneId));
+            if let (true, Some(id)) = (inside, id.and_then(|i| PaneId::try_from(i).ok())) {
+                found.push((socket.clone(), id));
             }
         }
     }
@@ -5295,7 +5313,7 @@ fn account_in_use(tool: &str, name: &str) -> bool {
     })
 }
 
-/// `imkr screen …` (#9074): seeing and driving the machine's screen.
+/// `imkr screen …`: seeing and driving the machine's screen.
 ///
 /// Every action asks `screen::desktop()` for the backend of this system,
 /// `probe()` whether it may happen at all, and the permission on this
@@ -5351,7 +5369,7 @@ pub fn screen(args: &[String], host: Option<&str>) -> Result<()> {
             host,
             &what,
             &rest,
-            &monitor,
+            monitor.as_ref(),
             width,
             out,
             button,
@@ -5572,7 +5590,7 @@ pub fn screen(args: &[String], host: Option<&str>) -> Result<()> {
                 answer["png"] = clipboard::base64(&bytes).into();
             }
             // For a person to look at: into the shared folder, named the
-            // way their own machine sees it (#9082).
+            // way their own machine sees it.
             let placed = if save {
                 Some(crate::share::put(&shot.path, crate::share::SHOTS)?)
             } else {
@@ -5784,7 +5802,7 @@ fn screen_on(
     host: &str,
     what: &str,
     rest: &[String],
-    monitor: &Option<String>,
+    monitor: Option<&String>,
     width: u32,
     out: Option<PathBuf>,
     button: crate::screen::Button,
@@ -5878,7 +5896,7 @@ fn screen_on(
     shot["machine"] = host.into();
     // The picture came over as bytes, so it is a file on THIS machine —
     // and the shared folder that matters is the one of the machine the
-    // user sits at, not the one whose screen was photographed (#9082).
+    // user sits at, not the one whose screen was photographed.
     let placed = if save {
         Some(crate::share::put(&path, crate::share::SHOTS)?)
     } else {
@@ -5934,7 +5952,7 @@ mod tests {
     use super::*;
 
     /// The board and imkr web answer for the user over ssh, where no pane
-    /// is set; an agent in a pane gets no such answer through (#648).
+    /// is set; an agent in a pane gets no such answer through.
     #[test]
     fn only_a_caller_outside_a_pane_answers_for_the_user() {
         assert!(for_the_user_refused(false).is_none());
@@ -5942,7 +5960,7 @@ mod tests {
     }
 
     /// The user sits where they last typed, not where a terminal last
-    /// attached; whoever never typed counts only when nobody did (#9900).
+    /// attached; whoever never typed counts only when nobody did.
     #[test]
     fn the_operator_is_where_the_user_last_typed() {
         let answer = |machine: &str, idle: Option<u64>| serde_json::json!({ "machine": machine, "via": null, "here": false, "idle": idle });
@@ -5982,7 +6000,7 @@ mod tests {
     }
 
     /// Codex's hooks go in beside the ones already there (herdr's here),
-    /// which keep their place: Codex trusts hooks by position (#9532).
+    /// which keep their place: Codex trusts hooks by position.
     #[test]
     fn codex_hooks_join_the_ones_there() {
         let dir = std::env::temp_dir().join(format!("imkr-codex-hooks-{}", std::process::id()));
@@ -6021,7 +6039,7 @@ mod tests {
     }
 
     /// What the hooks print so an agent gets its messages without anything
-    /// being typed into its input line (#9379). Measured against Claude
+    /// being typed into its input line. Measured against Claude
     /// Code 2.1.238, see `hook_mail_json`.
     #[test]
     fn the_hooks_hand_messages_over_without_typing() {
@@ -6062,7 +6080,7 @@ mod tests {
         assert_eq!(hook_mail_json("", &one), None);
     }
 
-    /// Codex's hooks fetch its mail like Claude Code's (#1358, measured at
+    /// Codex's hooks fetch its mail like Claude Code's (measured at
     /// Codex 0.163); pi's extension sends no `hook_event_name`, its mail
     /// stays typed.
     #[test]
@@ -6074,7 +6092,7 @@ mod tests {
     }
 
     /// The message pane shows every note once, and says anew what waits
-    /// whenever that changed (#9379).
+    /// whenever that changed.
     #[test]
     fn the_message_pane_shows_each_note_once() {
         let state = |notes: serde_json::Value, waiting: serde_json::Value| {
@@ -6109,7 +6127,10 @@ mod tests {
             serde_json::json!([note(1, "message")]),
             serde_json::json!([wait(1, "you are typing")]),
         );
-        assert!(mail_lines(&same, &mut seen, &mut waiting, false).is_empty());
+        assert_eq!(
+            mail_lines(&same, &mut seen, &mut waiting, false),
+            Vec::<String>::new()
+        );
         // It was handed over: the new note, and nothing waiting any more.
         let after = state(
             serde_json::json!([note(1, "message"), note(2, "taken")]),
@@ -6125,7 +6146,10 @@ mod tests {
             serde_json::json!([note(1, "message")]),
             serde_json::json!([]),
         );
-        assert!(!mail_lines(&restarted, &mut seen, &mut waiting, false).is_empty());
+        assert_ne!(
+            mail_lines(&restarted, &mut seen, &mut waiting, false),
+            Vec::<String>::new()
+        );
     }
 
     #[test]
@@ -6140,7 +6164,7 @@ mod tests {
 
     #[test]
     fn run_quotes_several_words_but_not_one_line() {
-        let words = |w: &[&str]| w.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        let words = |w: &[&str]| w.iter().map(ToString::to_string).collect::<Vec<_>>();
         assert_eq!(command_line(&words(&["cargo", "test"])), "cargo test");
         assert_eq!(
             command_line(&words(&["echo", "a b;echo ZWEI"])),
@@ -6204,11 +6228,11 @@ mod tests {
         let state = &changes(&old, &new)[0];
         assert_eq!(state["from"], "working");
         assert_eq!(state["state"], "blocked");
-        assert!(changes(&new, &new).is_empty());
+        assert_eq!(changes(&new, &new), Vec::<serde_json::Value>::new());
     }
 
     fn args(list: &[&str]) -> Vec<String> {
-        list.iter().map(|s| s.to_string()).collect()
+        list.iter().map(ToString::to_string).collect()
     }
 
     #[test]
@@ -6258,7 +6282,7 @@ mod tests {
         assert!(parse_address("server:api").is_err());
         assert!(parse_address("api/").is_err());
         // The machine as written, for a list that reads addresses other
-        // machines wrote (#9087).
+        // machines wrote.
         assert_eq!(
             address_parts(&format!("{here}:api/3")).unwrap(),
             (Some(here.clone()), Some("api".into()), "3".into())
@@ -6266,7 +6290,7 @@ mod tests {
     }
 
     /// `imkr agents --by` is given an address by hand: the same pane
-    /// written in another way is the same pane (#9087).
+    /// written in another way is the same pane.
     #[test]
     fn the_same_pane_written_two_ways_is_the_same_orchestrator() {
         let here = protocol::machine_name();
