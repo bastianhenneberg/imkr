@@ -11,13 +11,10 @@ publish = false
 # `cdylib` for Android (loaded by JNA), `staticlib` for the Apple app later.
 crate-type = ["lib", "cdylib", "staticlib"]
 
-[[bin]]
-# Generates the Kotlin (and later Swift) bindings from the built library.
-name = "uniffi-bindgen"
-path = "src/bin/uniffi-bindgen.rs"
-
 [dependencies]
-uniffi = { version = "0.33.0", features = ["cli"] }
+# Only the scaffolding: the bindings generator (`cli`, `cargo-metadata`) is
+# mobile/bindgen, and does not need to be built for every Android ABI.
+uniffi = { version = "0.33.0", default-features = false, features = ["macro-scaffolding"] }
 thiserror = "2"
 # Plain HTTP to `imkr web`: the app reaches machines over a VPN or the LAN,
 # so no TLS stack and no compression.

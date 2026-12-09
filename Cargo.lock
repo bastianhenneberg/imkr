@@ -907,6 +907,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "imkr-mobile-bindgen"
+version = "0.1.0"
+dependencies = [
+ "uniffi",
+]
+
+[[package]]
 name = "indexmap"
 version = "2.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"

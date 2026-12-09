@@ -10,8 +10,9 @@ keywords = ["terminal", "multiplexer", "tui", "tmux", "agents"]
 categories = ["command-line-utilities"]
 
 [workspace]
-# The shared core of the native apps (Kotlin on Android, Swift on Apple).
-members = ["mobile/core"]
+# The shared core of the native apps (Kotlin on Android, Swift on Apple),
+# and the generator of its bindings.
+members = ["mobile/core", "mobile/bindgen"]
 
 [dependencies]
 alacritty_terminal = "0.26.0"

@@ -1,0 +1,18 @@
+[package]
+name = "imkr-mobile-bindgen"
+version = "0.1.0"
+edition = "2024"
+description = "Generates the Kotlin (and later Swift) bindings of imkr-mobile from its built library"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/bastianhenneberg/imkr"
+publish = false
+
+# Its own crate, so the library built for every Android ABI does not compile
+# the bindings generator (uniffi's `cli` feature) along with it. Its uniffi
+# is the library's: one version in Cargo.lock, as the checksums require.
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/main.rs"
+
+[dependencies]
+uniffi = { version = "0.33.0", features = ["cli"] }

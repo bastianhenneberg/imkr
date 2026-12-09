@@ -25,7 +25,7 @@ cargo ndk -t arm64-v8a -t x86_64 -o "$gen/jniLibs" build --release -p imkr-mobil
 # The bindings are read from a host debug build: the release profile strips
 # symbols, and with them the metadata UniFFI reads.
 cargo build -q -p imkr-mobile --lib
-cargo run -q -p imkr-mobile --bin uniffi-bindgen -- generate \
+cargo run -q -p imkr-mobile-bindgen --bin uniffi-bindgen -- generate \
     --library "$CARGO_TARGET_DIR/debug/libimkr_mobile.so" \
     --language kotlin --out-dir "$gen/uniffi" --no-format
 
