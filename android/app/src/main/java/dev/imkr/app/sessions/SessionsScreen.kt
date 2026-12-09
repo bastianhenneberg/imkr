@@ -102,7 +102,7 @@ private fun Unpair(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.unpair_title, machine)) },
-        text = { Text(stringResource(R.string.unpair_what, device)) },
+        text = { Text(stringResource(R.string.unpair_what, device, shellQuoted(device))) },
         confirmButton = { TextButton(onClick = onConfirm) { Text(stringResource(R.string.unpair)) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.unpair_cancel)) } },
     )

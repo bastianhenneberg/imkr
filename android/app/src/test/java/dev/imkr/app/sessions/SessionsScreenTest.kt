@@ -101,7 +101,7 @@ class SessionsScreenTest {
         compose
             .onNodeWithText(
                 "This phone forgets the pairing and its key. The machine keeps listing this device as " +
-                    "“Pixel 8” until you run there: imkr web forget Pixel 8",
+                    "“Pixel 8” until you run there: imkr web forget 'Pixel 8'",
             ).assertExists()
         compose.onNodeWithText("Cancel").performClick()
         compose.onNodeWithText("Unpair from proofbox?").assertDoesNotExist()
