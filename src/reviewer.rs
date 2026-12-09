@@ -130,16 +130,13 @@ pub fn resolve(repo: &Path, spec: &str) -> Result<Range> {
     if spec.contains("...") {
         bail!("{spec:?}: give A..B, not A...B");
     }
-    let (from, to) = match spec.split_once("..") {
-        Some((a, b)) => {
-            let to = commit(repo, if b.is_empty() { "HEAD" } else { b })?;
-            (Some(commit(repo, a)?), to)
-        }
-        None => {
-            let to = commit(repo, spec)?;
-            // The root commit has nothing before it.
-            (commit(repo, &format!("{to}^")).ok(), to)
-        }
+    let (from, to) = if let Some((a, b)) = spec.split_once("..") {
+        let to = commit(repo, if b.is_empty() { "HEAD" } else { b })?;
+        (Some(commit(repo, a)?), to)
+    } else {
+        let to = commit(repo, spec)?;
+        // The root commit has nothing before it.
+        (commit(repo, &format!("{to}^")).ok(), to)
     };
     if let Some(from) = &from {
         let count = git(repo, &["rev-list", "--count", &format!("{from}..{to}")])?;
@@ -253,8 +250,7 @@ impl Files {
                 .collect(),
             Self::Commit { repo, rev, .. } => {
                 git(repo, &["ls-tree", "--name-only", &format!("{rev}:{rel}")])
-                    .map(|t| t.lines().map(str::to_owned).collect())
-                    .unwrap_or_default()
+                    .map_or_default(|t| t.lines().map(str::to_owned).collect())
             }
         };
         out.sort();
@@ -857,7 +853,7 @@ pub fn commands_in(line: &str) -> Vec<String> {
             }
             // `2>&1`, `>&2`, `&>out`, `|&`.
             '&' if before == Some('>') || next == Some('>') || before == Some('|') => {
-                current.push(c)
+                current.push(c);
             }
             '&' | '|' => end(&mut current, &mut out),
             _ => current.push(c),
@@ -906,7 +902,7 @@ fn script_body(files: &Files, command: &str) -> Option<Vec<String>> {
         match &json["scripts"][name.as_str()] {
             serde_json::Value::String(one) => lines.push(one.clone()),
             serde_json::Value::Array(many) => {
-                lines.extend(many.iter().filter_map(|v| v.as_str().map(str::to_owned)))
+                lines.extend(many.iter().filter_map(|v| v.as_str().map(str::to_owned)));
             }
             _ => {}
         }
@@ -1294,8 +1290,8 @@ fn add_doc_check(out: &mut Vec<Check>, line: String, changed: Option<String>, so
         return;
     }
     out.push(Check {
-        kind,
         line,
+        kind,
         source,
         changed,
     });
@@ -1593,8 +1589,7 @@ pub fn named_skills(files: &Files, known: impl Fn(&str) -> bool) -> Vec<Named> {
                     }
                     let after = line
                         .split_once(&format!("`{span}`"))
-                        .map(|(_, rest)| rest.trim_start().to_lowercase())
-                        .unwrap_or_default();
+                        .map_or_default(|(_, rest)| rest.trim_start().to_lowercase());
                     let said = (skills_section && item && i == 0)
                         || after.starts_with("skill")
                         || known(span);
@@ -1672,7 +1667,7 @@ fn skills_in(dir: &Path) -> Vec<String> {
     out
 }
 
-/// Skills that check: testing, review, end-to-end; browser and DevStack
+/// Skills that check: testing, review, end-to-end; browser and `DevStack`
 /// only for a web app.
 fn reviews(name: &str, web: bool) -> bool {
     let name = name.rsplit(':').next().unwrap_or(name);
@@ -1693,18 +1688,17 @@ pub fn skills_text(files: &Files, places: &SkillPlaces, web: bool) -> (String, V
         lines.push("- Die Regeln nennen keine Skills.".to_owned());
     }
     for skill in &named {
-        match found_in(places, files, &skill.name) {
-            Some(place) => lines.push(format!(
+        if let Some(place) = found_in(places, files, &skill.name) {
+            lines.push(format!(
                 "- `{}` — genannt in {}; da: {place}",
                 skill.name, skill.at
-            )),
-            None => {
-                lines.push(format!(
-                    "- `{}` — genannt in {}; **fehlt** für dieses Konto/diesen Rechner",
-                    skill.name, skill.at
-                ));
-                missing.push(skill.name.clone());
-            }
+            ));
+        } else {
+            lines.push(format!(
+                "- `{}` — genannt in {}; **fehlt** für dieses Konto/diesen Rechner",
+                skill.name, skill.at
+            ));
+            missing.push(skill.name.clone());
         }
     }
     let mut checking: Vec<String> = Vec::new();
@@ -1755,9 +1749,7 @@ pub fn skills_text(files: &Files, places: &SkillPlaces, web: bool) -> (String, V
 pub fn skill_places(tool: &str, agent: &str) -> SkillPlaces {
     let codex = tool == "codex";
     let repo_dirs = vec![(".claude/skills", !codex), (".agents/skills", codex)];
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_default();
+    let home = std::env::var_os("HOME").map_or_default(PathBuf::from);
     let account = agent
         .strip_prefix('<')
         .and_then(|a| a.strip_suffix('>'))
@@ -1789,7 +1781,7 @@ pub fn skill_places(tool: &str, agent: &str) -> SkillPlaces {
                 .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
         })
         .and_then(|v| v["plugins"].as_object().cloned())
-        .map(|all| {
+        .map_or_default(|all| {
             all.iter()
                 .filter_map(|(key, installs)| {
                     let name = key.split('@').next().unwrap_or(key).to_owned();
@@ -1797,8 +1789,7 @@ pub fn skill_places(tool: &str, agent: &str) -> SkillPlaces {
                     Some((name, PathBuf::from(path)))
                 })
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     SkillPlaces {
         repo: repo_dirs,
         account: account.map(|(root, label)| (root.join("skills"), label)),
@@ -1992,10 +1983,7 @@ pub fn build(input: &Input) -> Result<(String, Vec<String>)> {
         ("keeper", keeper),
         (
             "task",
-            input
-                .task
-                .map(|t| format!(", Task #{t}"))
-                .unwrap_or_default(),
+            input.task.map_or_default(|t| format!(", Task #{t}")),
         ),
         ("level", input.level.word().to_owned()),
         ("repo", input.repo.display().to_string()),

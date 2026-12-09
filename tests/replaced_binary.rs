@@ -26,7 +26,9 @@ static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 impl World {
     fn new(name: &str) -> World {
         // A test that failed holding the lock poisons it; the next goes on.
-        let serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let serial = SERIAL
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let id = std::process::id();
         let root = std::env::temp_dir().join(format!("imkr-{name}-{id}"));
         // Socket paths are short: no deep temp directory for the runtime.

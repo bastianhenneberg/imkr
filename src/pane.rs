@@ -72,7 +72,7 @@ pub fn draft_length(before: Option<usize>, bytes: &[u8]) -> Option<usize> {
 /// (#9379). Half an hour is far longer than anybody writes a sentence, and
 /// short enough that a stray key does not cut a pane off from its mail for
 /// the rest of the day.
-const DRAFT_HOLDS: Duration = Duration::from_secs(30 * 60);
+const DRAFT_HOLDS: Duration = Duration::from_mins(30);
 
 /// How long after a key the screen of a pane is not taken at its word
 /// about its input line (idea #641): the program has not drawn it yet.
@@ -1062,14 +1062,12 @@ impl Pane {
         let Some(pid) = self.foreground_pid() else {
             return Vec::new();
         };
-        std::fs::read(format!("/proc/{pid}/cmdline"))
-            .map(|raw| {
-                raw.split(|b| *b == 0)
-                    .filter(|arg| !arg.is_empty())
-                    .map(|arg| String::from_utf8_lossy(arg).into_owned())
-                    .collect()
-            })
-            .unwrap_or_default()
+        std::fs::read(format!("/proc/{pid}/cmdline")).map_or_default(|raw| {
+            raw.split(|b| *b == 0)
+                .filter(|arg| !arg.is_empty())
+                .map(|arg| String::from_utf8_lossy(arg).into_owned())
+                .collect()
+        })
     }
 
     /// What the agent in this pane is doing, `None` without an agent.
@@ -1473,8 +1471,7 @@ impl Pane {
             .map(|abs| {
                 parser
                     .abs_row(abs, 0, cols)
-                    .map(|(text, _)| text.trim_end().to_owned())
-                    .unwrap_or_default()
+                    .map_or_default(|(text, _)| text.trim_end().to_owned())
             })
             .collect()
     }
@@ -1488,8 +1485,7 @@ impl Pane {
             .map(|abs| {
                 parser
                     .abs_row(abs, 0, cols)
-                    .map(|(text, _)| text.trim_end().to_owned())
-                    .unwrap_or_default()
+                    .map_or_default(|(text, _)| text.trim_end().to_owned())
             })
             .collect()
     }

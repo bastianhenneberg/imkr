@@ -1,5 +1,5 @@
 //! Passing open file descriptors to another process over a Unix socket
-//! (SCM_RIGHTS), for moving a window's ptys to another session.
+//! (`SCM_RIGHTS`), for moving a window's ptys to another session.
 
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
@@ -27,21 +27,21 @@ pub fn send(stream: &UnixStream, fds: &[RawFd]) -> io::Result<()> {
     let mut control = vec![0u8; space(fds.len())];
     // SAFETY: msghdr is plain data, zeroed is a valid empty header.
     let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
-    msg.msg_iov = &mut iov;
+    msg.msg_iov = &raw mut iov;
     msg.msg_iovlen = 1;
     msg.msg_control = control.as_mut_ptr().cast();
     msg.msg_controllen = control.len() as _;
     // SAFETY: the buffer is sized by CMSG_SPACE for exactly these
     // descriptors, so the first header and its data fit.
     unsafe {
-        let cmsg = libc::CMSG_FIRSTHDR(&msg);
+        let cmsg = libc::CMSG_FIRSTHDR(&raw const msg);
         (*cmsg).cmsg_level = libc::SOL_SOCKET;
         (*cmsg).cmsg_type = libc::SCM_RIGHTS;
         (*cmsg).cmsg_len = libc::CMSG_LEN(size_of_val(fds) as u32) as _;
         std::ptr::copy_nonoverlapping(fds.as_ptr(), libc::CMSG_DATA(cmsg).cast(), fds.len());
     }
     // SAFETY: msg points at live buffers for the whole call.
-    let sent = unsafe { libc::sendmsg(stream.as_raw_fd(), &msg, 0) };
+    let sent = unsafe { libc::sendmsg(stream.as_raw_fd(), &raw const msg, 0) };
     if sent < 0 {
         return Err(io::Error::last_os_error());
     }
@@ -59,13 +59,13 @@ pub fn recv(stream: &UnixStream, count: usize) -> io::Result<Vec<OwnedFd>> {
     let mut control = vec![0u8; space(count.max(1))];
     // SAFETY: as in `send`.
     let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
-    msg.msg_iov = &mut iov;
+    msg.msg_iov = &raw mut iov;
     msg.msg_iovlen = 1;
     msg.msg_control = control.as_mut_ptr().cast();
     msg.msg_controllen = control.len() as _;
     // Received descriptors are closed on exec like everything else here.
     // SAFETY: msg points at live buffers for the whole call.
-    let got = unsafe { libc::recvmsg(stream.as_raw_fd(), &mut msg, libc::MSG_CMSG_CLOEXEC) };
+    let got = unsafe { libc::recvmsg(stream.as_raw_fd(), &raw mut msg, libc::MSG_CMSG_CLOEXEC) };
     if got < 0 {
         return Err(io::Error::last_os_error());
     }
@@ -76,7 +76,7 @@ pub fn recv(stream: &UnixStream, count: usize) -> io::Result<Vec<OwnedFd>> {
     // SAFETY: walking the control messages the kernel filled in, each
     // SCM_RIGHTS one holding descriptors that are now ours.
     unsafe {
-        let mut cmsg = libc::CMSG_FIRSTHDR(&msg);
+        let mut cmsg = libc::CMSG_FIRSTHDR(&raw const msg);
         while !cmsg.is_null() {
             if (*cmsg).cmsg_level == libc::SOL_SOCKET && (*cmsg).cmsg_type == libc::SCM_RIGHTS {
                 let data = libc::CMSG_DATA(cmsg).cast::<RawFd>();
@@ -85,7 +85,7 @@ pub fn recv(stream: &UnixStream, count: usize) -> io::Result<Vec<OwnedFd>> {
                     fds.push(OwnedFd::from_raw_fd(data.add(i).read_unaligned()));
                 }
             }
-            cmsg = libc::CMSG_NXTHDR(&msg, cmsg);
+            cmsg = libc::CMSG_NXTHDR(&raw const msg, cmsg);
         }
     }
     if msg.msg_flags & libc::MSG_CTRUNC != 0 {

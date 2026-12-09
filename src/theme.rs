@@ -201,9 +201,7 @@ fn hex(text: &str) -> Option<Color> {
 }
 
 fn home() -> PathBuf {
-    std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_default()
+    std::env::var_os("HOME").map_or_default(PathBuf::from)
 }
 
 fn omarchy_state() -> PathBuf {

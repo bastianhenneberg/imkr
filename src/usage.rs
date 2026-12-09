@@ -283,23 +283,22 @@ fn usage_of(store: &Store, account: &Account, default: bool, now: u64) -> Accoun
     let dir = store
         .dir_of(account)
         .unwrap_or_else(|| store.usual_dir(&account.tool));
-    let found = match account.tool.as_str() {
-        "codex" => codex_limits(&store.usual_dir("codex").join("sessions")).map(|(windows, at)| {
+    let found = if account.tool.as_str() == "codex" {
+        codex_limits(&store.usual_dir("codex").join("sessions")).map(|(windows, at)| {
             usage.note = Some(format!(
                 "as of the last Codex run, {}",
                 crate::protocol::chrono_like(at).unwrap_or_default()
             ));
             (None, windows)
-        }),
-        _ => {
-            // The plan is in the login, also when the windows are not known.
-            usage.plan = claude_plan(&dir);
-            // An old key is renewed by Claude Code, see `login::renew`.
-            crate::login::renew(store, account, |login, now| {
-                !crate::account::login_spent(login, now) && crate::login::key_expired(login, now)
-            });
-            claude_limits(&dir, now).map(|(plan, windows)| (plan.or(usage.plan.clone()), windows))
-        }
+        })
+    } else {
+        // The plan is in the login, also when the windows are not known.
+        usage.plan = claude_plan(&dir);
+        // An old key is renewed by Claude Code, see `login::renew`.
+        crate::login::renew(store, account, |login, now| {
+            !crate::account::login_spent(login, now) && crate::login::key_expired(login, now)
+        });
+        claude_limits(&dir, now).map(|(plan, windows)| (plan.or(usage.plan.clone()), windows))
     };
     match found {
         Ok((plan, windows)) => {
@@ -425,7 +424,7 @@ fn parse_time(text: &str) -> Option<u64> {
     tm.tm_min = num(14..16)?;
     tm.tm_sec = num(17..19)?;
     // SAFETY: timegm only reads and normalises the `tm` it is given.
-    let utc = unsafe { libc::timegm(&mut tm) };
+    let utc = unsafe { libc::timegm(&raw mut tm) };
     // The offset after the seconds, `+02:00`; `Z` and `+00:00` are none.
     let rest = &text[19..];
     let offset = rest
@@ -606,7 +605,7 @@ pub fn reset_label(at: u64, now: u64) -> String {
         // SAFETY: localtime_r only writes the `tm` it is given.
         let mut tm: libc::tm = unsafe { std::mem::zeroed() };
         // SAFETY: localtime_r only writes the `tm` it is given.
-        unsafe { libc::localtime_r(&t, &mut tm) };
+        unsafe { libc::localtime_r(&raw const t, &raw mut tm) };
         tm
     };
     let (then, today, tomorrow) = (local(at), local(now), local(now + DAY));
@@ -694,8 +693,7 @@ pub fn print(report: &Report, colour: bool) -> String {
                 let resets = window
                     .resets_at
                     .map(|at| reset_label(at, crate::persist::now()))
-                    .map(|at| format!("  resets {at}"))
-                    .unwrap_or_default();
+                    .map_or_default(|at| format!("  resets {at}"));
                 out.push_str(&format!(
                     "{lead}  {:<11} {} {:>3.0} %{}\n",
                     window.label,

@@ -329,7 +329,7 @@ pub fn complete_with(text: &str, names: &[String]) -> String {
         [] => text.to_owned(),
         [one] => format!("{parent}{one}/"),
         [first, rest @ ..] => {
-            let mut shared = first.to_string();
+            let mut shared = (*first).clone();
             for name in rest {
                 let len = shared
                     .chars()
@@ -408,8 +408,7 @@ pub fn load_from(dir: &Path) -> (Vec<Template>, Vec<Broken>) {
     for path in paths {
         let name = path
             .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_default();
+            .map_or_default(|s| s.to_string_lossy().into_owned());
         let parsed = std::fs::read_to_string(&path)
             .map_err(|e| e.to_string())
             .and_then(|text| toml::from_str::<Template>(&text).map_err(|e| e.message().to_owned()));

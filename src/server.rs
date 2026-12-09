@@ -44,22 +44,19 @@ pub fn run() -> Result<()> {
     // After `imkr update` the socket is open already.
     let handover = upgrade::take();
     crate::boot::take_env();
-    let listener = match &handover {
-        Some(handover) => {
-            upgrade::set_cloexec(handover.listener, true)?;
-            // SAFETY: the server before handed its listener over.
-            unsafe { UnixListener::from_raw_fd(handover.listener) }
+    let listener = if let Some(handover) = &handover {
+        upgrade::set_cloexec(handover.listener, true)?;
+        // SAFETY: the server before handed its listener over.
+        unsafe { UnixListener::from_raw_fd(handover.listener) }
+    } else {
+        if UnixStream::connect(&path).is_ok() {
+            bail!("a imkr server is already running on {}", path.display());
         }
-        None => {
-            if UnixStream::connect(&path).is_ok() {
-                bail!("a imkr server is already running on {}", path.display());
-            }
-            let _ = fs::remove_file(&path);
-            let listener = UnixListener::bind(&path)
-                .with_context(|| format!("failed to listen on {}", path.display()))?;
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
-            listener
-        }
+        let _ = fs::remove_file(&path);
+        let listener = UnixListener::bind(&path)
+            .with_context(|| format!("failed to listen on {}", path.display()))?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+        listener
     };
     let listener_fd = listener.as_raw_fd();
 

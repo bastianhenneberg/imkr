@@ -162,8 +162,7 @@ pub fn load_from(dir: &Path) -> (Vec<Plugin>, Vec<Broken>) {
     for path in paths {
         let name = path
             .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_default();
+            .map_or_default(|s| s.to_string_lossy().into_owned());
         match parse(&path) {
             Ok(plugin) if !plugin.enabled => {}
             Ok(plugin) => plugins.push(Plugin { name, ..plugin }),
@@ -253,8 +252,7 @@ pub fn parse_source(given: &str) -> Result<Source, String> {
         let real = std::fs::canonicalize(path).map_err(|e| e.to_string())?;
         let name = real
             .file_stem()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
+            .map_or_default(|n| n.to_string_lossy().into_owned());
         return Ok(Source {
             name,
             from: real.to_string_lossy().into_owned(),
@@ -495,8 +493,7 @@ pub fn read_source(root: &Path) -> Found {
     for file in source_files(root) {
         let name = file
             .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_default();
+            .map_or_default(|s| s.to_string_lossy().into_owned());
         match parse(&file) {
             Ok(plugin) => plugins.push((Plugin { name, ..plugin }, file)),
             Err(problem) => skipped.push((name, problem)),
@@ -542,8 +539,7 @@ pub fn link_source(plugins: &Path, root: &Path) -> std::io::Result<Linked> {
             std::fs::remove_file(&path)?;
             linked.gone.push(
                 path.file_stem()
-                    .map(|s| s.to_string_lossy().into_owned())
-                    .unwrap_or_default(),
+                    .map_or_default(|s| s.to_string_lossy().into_owned()),
             );
         }
     }

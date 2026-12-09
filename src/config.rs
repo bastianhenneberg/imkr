@@ -470,15 +470,12 @@ impl Config {
                 let filled = self.placeholder(&after[..end], imkr)?;
                 Some((filled, end))
             });
-            match filled {
-                Some((filled, end)) => {
-                    out.push_str(&filled);
-                    rest = &after[end + 1..];
-                }
-                None => {
-                    out.push('<');
-                    rest = after;
-                }
+            if let Some((filled, end)) = filled {
+                out.push_str(&filled);
+                rest = &after[end + 1..];
+            } else {
+                out.push('<');
+                rest = after;
             }
         }
         out.push_str(rest);
@@ -665,7 +662,7 @@ pub enum Notifications {
     /// A desktop notification through `notify-send`.
     #[default]
     System,
-    /// OSC 9, which terminals like Ghostty and WezTerm turn into one.
+    /// OSC 9, which terminals like Ghostty and `WezTerm` turn into one.
     Terminal,
     Off,
 }
@@ -866,21 +863,21 @@ pub const SETTINGS: &[Setting] = &[
         name: "Agents may use this screen",
         value: |c| c.computer_use.word().to_owned(),
         step: |c, forward| {
-            c.computer_use = step_in(&crate::screen::ComputerUse::ALL, &c.computer_use, forward)
+            c.computer_use = step_in(&crate::screen::ComputerUse::ALL, &c.computer_use, forward);
         },
     },
     Setting {
         name: "Account used up: switch to the freest",
         value: |c| c.account_fallback.word().to_owned(),
         step: |c, forward| {
-            c.account_fallback = step_in(&AccountFallback::ALL, &c.account_fallback, forward)
+            c.account_fallback = step_in(&AccountFallback::ALL, &c.account_fallback, forward);
         },
     },
     Setting {
         name: "Account nearly used up: switch before, from",
         value: |c| switch_at_word(c.account_switch_at),
         step: |c, forward| {
-            c.account_switch_at = step_in(&SWITCH_AT_STEPS, &c.account_switch_at, forward)
+            c.account_switch_at = step_in(&SWITCH_AT_STEPS, &c.account_switch_at, forward);
         },
     },
     Setting {
@@ -902,7 +899,7 @@ pub const SETTINGS: &[Setting] = &[
                 ],
                 &c.notifications,
                 forward,
-            )
+            );
         },
     },
     Setting {
@@ -920,7 +917,7 @@ pub const SETTINGS: &[Setting] = &[
                 &[Resume::Auto, Resume::Ask, Resume::Off],
                 &c.resume,
                 forward,
-            )
+            );
         },
     },
     Setting {

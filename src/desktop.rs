@@ -47,10 +47,10 @@ pub fn event(
         _ => what,
     };
     let title = format!("{agent} · {}", label(action, "needs attention"));
-    let identity = name
-        .filter(|n| !n.trim().is_empty())
-        .map(|n| label(n, "bee"))
-        .unwrap_or_else(|| format!("{} / bee {pane}", label(session, "imkr")));
+    let identity = name.filter(|n| !n.trim().is_empty()).map_or_else(
+        || format!("{} / bee {pane}", label(session, "imkr")),
+        |n| label(n, "bee"),
+    );
     let mut body = format!("{} · {identity}", label(project.unwrap_or(""), "imkr"));
     if matches!(kind, "failed" | "delivery") && what != "stopped with an error" {
         body.push_str(&format!(" · {}", label(what, "error")));

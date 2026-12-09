@@ -1,6 +1,6 @@
 //! Contacts: other people's imkrs that may send messages here. Paired once
 //! with a code, both ways at the same time, over the web server
-//! (`imkr web`) in a VPN such as NetBird; no ssh between people. A message
+//! (`imkr web`) in a VPN such as `NetBird`; no ssh between people. A message
 //! from a contact waits here until it is accepted, unless the contact is
 //! trusted.
 //!
@@ -721,11 +721,13 @@ pub fn fetch_brain() -> Result<usize> {
         let (name, trusted) = contacts
             .iter()
             .find(|c| c.brain.as_deref() == Some(m.von_person.as_str()))
-            .map(|c| (c.name.clone(), c.trusted))
-            .unwrap_or_else(|| {
-                let name = clean_name(&m.von_person.to_lowercase());
-                (name.unwrap_or("someone".into()), false)
-            });
+            .map_or_else(
+                || {
+                    let name = clean_name(&m.von_person.to_lowercase());
+                    (name.unwrap_or("someone".into()), false)
+                },
+                |c| (c.name.clone(), c.trusted),
+            );
         // Without a pane to go to it cannot be taken; said in the log.
         let message = Message {
             to: m.ziel.unwrap_or_default(),

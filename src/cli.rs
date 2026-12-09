@@ -180,13 +180,12 @@ fn ignore_hook(hook: &serde_json::Value, state: Option<AgentState>) -> bool {
 /// here), or in the one on stdin, as a JSON list, for another machine
 /// completing a session's directory. Nothing when it cannot be read.
 pub fn dirs(parent: Option<&str>) -> Result<()> {
-    let parent = match parent {
-        Some(parent) => parent.to_owned(),
-        None => {
-            let mut text = String::new();
-            std::io::stdin().read_to_string(&mut text)?;
-            text.trim_end_matches('\n').to_owned()
-        }
+    let parent = if let Some(parent) = parent {
+        parent.to_owned()
+    } else {
+        let mut text = String::new();
+        std::io::stdin().read_to_string(&mut text)?;
+        text.trim_end_matches('\n').to_owned()
     };
     let names = crate::template::subdirs(&parent).unwrap_or_default();
     println!("{}", serde_json::to_string(&names)?);
@@ -1012,7 +1011,7 @@ fn wait_for_answer(socket: &std::path::Path, pane: PaneId) -> Result<()> {
             Some("idle" | "done") if started => break,
             _ => {}
         }
-        if start.elapsed() > std::time::Duration::from_secs(30 * 60) {
+        if start.elapsed() > std::time::Duration::from_mins(30) {
             bail!("pane {pane} did not finish in 30 minutes");
         }
         std::thread::sleep(std::time::Duration::from_millis(500));
@@ -1227,8 +1226,7 @@ pub fn subscribe(args: &[String], only: Option<String>) -> Result<()> {
         let now = snapshot(&sessions);
         let time = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+            .map_or(0, |d| d.as_secs());
         for mut change in changes(&last, &now) {
             change["time"] = serde_json::json!(time);
             // The reader is gone: done.
@@ -1367,8 +1365,7 @@ fn mail_lines(
                 item["pane"].as_u64().unwrap_or(0),
                 item["why"]
                     .as_str()
-                    .map(|why| format!(" ({why})"))
-                    .unwrap_or_default(),
+                    .map_or_default(|why| format!(" ({why})")),
                 short(without_header(item["text"].as_str().unwrap_or("")), 55),
             ));
         }
@@ -2263,9 +2260,8 @@ pub fn worktree(args: &[String]) -> Result<()> {
         }
         ["rm", name] | ["rm", name, "--force"] | ["rm", "--force", name] => {
             let force = args.iter().any(|a| a == "--force");
-            let panes = crate::worktree::find(&here, name)
-                .map(|info| panes_in(&info.dir))
-                .unwrap_or_default();
+            let panes =
+                crate::worktree::find(&here, name).map_or_default(|info| panes_in(&info.dir));
             crate::worktree::remove(&here, name, &setup()?, force)?;
             println!("removed {name}: worktree, window and branch");
             end_panes(panes);
@@ -3011,22 +3007,21 @@ impl TapTarget {
     }
 
     fn open(&self) -> Result<OpenTap> {
-        let (mut conn, socket) = match &self.machine {
-            Some(host) => (
+        let (mut conn, socket) = if let Some(host) = &self.machine {
+            (
                 client::Conn::remote(
                     host,
                     Some(self.session.as_deref().unwrap_or(protocol::DEFAULT_SESSION)),
                     false,
                 )?,
                 None,
-            ),
-            None => {
-                let unix =
-                    std::os::unix::net::UnixStream::connect(tap_socket(self.session.as_deref())?)
-                        .context("the session does not run")?;
-                let socket = unix.try_clone()?;
-                (client::Conn::local(unix)?, Some(socket))
-            }
+            )
+        } else {
+            let unix =
+                std::os::unix::net::UnixStream::connect(tap_socket(self.session.as_deref())?)
+                    .context("the session does not run")?;
+            let socket = unix.try_clone()?;
+            (client::Conn::local(unix)?, Some(socket))
         };
         protocol::ClientMsg::Request(Request::Tap {
             pane: self.pane,
@@ -3250,9 +3245,7 @@ fn install_hooks() -> Result<()> {
             extension.display()
         );
     }
-    let codex = std::env::var_os("CODEX_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".codex"));
+    let codex = std::env::var_os("CODEX_HOME").map_or_else(|| home.join(".codex"), PathBuf::from);
     if let Some(path) = install_codex_hooks(&codex)? {
         println!(
             "Codex hooks installed: {} (backup: hooks.json.bak-imkr). Codex asks once to \
@@ -3790,7 +3783,7 @@ pub fn account(args: &[String]) -> Result<()> {
     let dir = take_value(&mut rest, "--dir")?.map(absolute).transpose()?;
     let source_session = take_value(&mut rest, "--source-session")?;
     if (brief.is_some() || dir.is_some() || source_session.is_some())
-        && !rest.first().is_some_and(|arg| arg == "switch")
+        && rest.first().is_none_or(|arg| arg != "switch")
     {
         bail!("--brief, --dir and --source-session are only for account switch");
     }
@@ -3862,8 +3855,7 @@ pub fn account(args: &[String]) -> Result<()> {
                     }
                     let was = store
                         .last_identity(&account)
-                        .map(|who| format!(" (was {})", who.shown))
-                        .unwrap_or_default();
+                        .map_or_default(|who| format!(" (was {})", who.shown));
                     if store.login_dead(&account) {
                         note.push_str(&format!(
                             "  logged out{was}: `imkr account login {}:{}`",
@@ -3980,8 +3972,7 @@ pub fn account(args: &[String]) -> Result<()> {
                 let label = |name: &str| {
                     store
                         .find(tool, name)
-                        .map(|a| store.label(&a))
-                        .unwrap_or_else(|| name.to_owned())
+                        .map_or_else(|| name.to_owned(), |a| store.label(&a))
                 };
                 match store.default_set(tool) {
                     Some(marked) if marked != now => println!(
@@ -4044,7 +4035,7 @@ pub fn account(args: &[String]) -> Result<()> {
         }
         // In the session this runs in: for new shells, or the agent of a
         // pane right away.
-        ["use", given] | ["switch", given] => {
+        ["use" | "switch", given] => {
             let account = pick(given)?;
             let now = rest[0] == "switch";
             if now && pane.is_none() {
@@ -4203,8 +4194,7 @@ fn login(store: &crate::account::Store, account: &crate::account::Account) -> Re
             account.tool,
             store.label(account),
             now.as_ref()
-                .map(|who| format!(" as {}", who.shown))
-                .unwrap_or_default()
+                .map_or_default(|who| format!(" as {}", who.shown))
         );
         for line in login_warnings(store, account, before.as_ref(), now.as_ref()) {
             println!("{line}");
@@ -4258,8 +4248,7 @@ fn login_warnings(
         said.push(format!(
             "careful: {} is logged in to account {} as well. Two places with one login can log \
              each other out; log one of them in as someone else, or `imkr account rm {}:{}`.",
-            now.map(|who| who.shown.as_str())
-                .unwrap_or("the same login"),
+            now.map_or("the same login", |who| who.shown.as_str()),
             store.label(&other),
             account.tool,
             account.name
@@ -4315,13 +4304,12 @@ pub fn plugins() -> Result<()> {
     if plugins.is_empty() && broken.is_empty() {
         println!("none yet");
     }
-    let sources = dir.as_deref().map(plugin_sources).unwrap_or_default();
+    let sources = dir.as_deref().map_or_default(plugin_sources);
     for plugin in &plugins {
-        let key = plugin.key.map(|k| format!("^B p {k}")).unwrap_or_default();
+        let key = plugin.key.map_or_default(|k| format!("^B p {k}"));
         let from = sources
             .get(&plugin.name)
-            .map(|s| format!("  (from {s})"))
-            .unwrap_or_default();
+            .map_or_default(|s| format!("  (from {s})"));
         println!("  {:<16} {:<10} {}{from}", plugin.name, key, plugin.command);
     }
     for file in &broken {
@@ -4656,10 +4644,7 @@ fn update_clone(source: &crate::plugin::Source, root: &Path, yes: bool) -> Resul
 
 fn report_linked(linked: &crate::plugin::Linked) {
     for (plugin, _) in &linked.plugins {
-        let key = plugin
-            .key
-            .map(|k| format!(" (Ctrl+B p {k})"))
-            .unwrap_or_default();
+        let key = plugin.key.map_or_default(|k| format!(" (Ctrl+B p {k})"));
         let missing = if plugin.installed() {
             ""
         } else {
@@ -4854,7 +4839,7 @@ pub fn hosts(args: &[String]) -> Result<()> {
                         h.id == id && (config.contains(name) || remembered.contains(name))
                     })
             };
-            for entry in register.iter() {
+            for entry in &register {
                 if entry.id == here
                     || shown(&entry.id)
                     || config.contains(&entry.name)
@@ -4895,7 +4880,7 @@ pub fn hosts(args: &[String]) -> Result<()> {
                 match word.as_str() {
                     "--user" => route.user = words.next().cloned().unwrap_or_default(),
                     address if route.address.is_empty() && !address.starts_with('-') => {
-                        route.address = address.to_owned()
+                        route.address = address.to_owned();
                     }
                     _ => bail!("usage: imkr hosts add NAME [ADDRESS] [--user USER]"),
                 }
@@ -4923,13 +4908,11 @@ pub fn hosts(args: &[String]) -> Result<()> {
             if crate::pairing::access()(
                 &crate::machines::host_ids()
                     .get(name.as_str())
-                    .map(|h| h.id.clone())
-                    .unwrap_or_default(),
+                    .map_or_default(|h| h.id.clone()),
                 &crate::machines::register()
                     .iter()
                     .find(|e| e.name == *name)
-                    .map(|e| e.key.clone())
-                    .unwrap_or_default(),
+                    .map_or_default(|e| e.key.clone()),
             ) == crate::pairing::Access::ByHand
             {
                 println!(
@@ -5590,9 +5573,10 @@ pub fn screen(args: &[String], host: Option<&str>) -> Result<()> {
             }
             // For a person to look at: into the shared folder, named the
             // way their own machine sees it (#9082).
-            let placed = match save {
-                true => Some(crate::share::put(&shot.path, crate::share::SHOTS)?),
-                false => None,
+            let placed = if save {
+                Some(crate::share::put(&shot.path, crate::share::SHOTS)?)
+            } else {
+                None
             };
             if let Some(placed) = &placed {
                 answer["path"] = placed.path.display().to_string().into();
@@ -5638,13 +5622,12 @@ pub fn screen(args: &[String], host: Option<&str>) -> Result<()> {
             // Without coordinates it clicks where the pointer is; with
             // them it moves first and makes sure it got there, so a click
             // never lands somewhere else than it was asked to.
-            let at = match rest.is_empty() {
-                true => desk.cursor()?,
-                false => {
-                    let (x, y) = coordinates(&rest)?;
-                    let (x, y) = screen::place(&monitors, monitor.as_deref(), x, y)?;
-                    screen::move_to(desk.as_ref(), x, y)?
-                }
+            let at = if rest.is_empty() {
+                desk.cursor()?
+            } else {
+                let (x, y) = coordinates(&rest)?;
+                let (x, y) = screen::place(&monitors, monitor.as_deref(), x, y)?;
+                screen::move_to(desk.as_ref(), x, y)?
             };
             desk.click(button)?;
             let which = match button {
@@ -5663,13 +5646,12 @@ pub fn screen(args: &[String], host: Option<&str>) -> Result<()> {
             }
         }
         "type" => {
-            let text = match stdin_text {
-                true => {
-                    let mut text = String::new();
-                    std::io::stdin().read_to_string(&mut text)?;
-                    text
-                }
-                false => rest.join(" "),
+            let text = if stdin_text {
+                let mut text = String::new();
+                std::io::stdin().read_to_string(&mut text)?;
+                text
+            } else {
+                rest.join(" ")
             };
             if text.is_empty() {
                 bail!("nothing to type: `imkr screen type TEXT` or --stdin");
@@ -5830,13 +5812,12 @@ fn screen_on(
             // The text goes over on stdin, not in the command line of an
             // ssh call: a password typed into a prompt would otherwise sit
             // in the process list of two machines.
-            input = match rest.is_empty() {
-                true => {
-                    let mut text = String::new();
-                    std::io::stdin().read_to_string(&mut text)?;
-                    text
-                }
-                false => rest.join(" "),
+            input = if rest.is_empty() {
+                let mut text = String::new();
+                std::io::stdin().read_to_string(&mut text)?;
+                text
+            } else {
+                rest.join(" ")
             };
             line = vec!["screen".into(), "type".into(), "--stdin".into()];
         }
@@ -5878,19 +5859,18 @@ fn screen_on(
         .as_str()
         .context("the screenshot came back without its picture")?;
     let bytes = clipboard::unbase64(png).context("the picture is not base64")?;
-    let path = match out {
-        Some(path) => path,
-        None => {
-            let dir = crate::persist::state_dir()?.join("screenshots");
-            std::fs::create_dir_all(&dir)?;
-            dir.join(format!(
-                "shot-{host}-{}.png",
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_secs()
-            ))
-        }
+    let path = if let Some(path) = out {
+        path
+    } else {
+        let dir = crate::persist::state_dir()?.join("screenshots");
+        std::fs::create_dir_all(&dir)?;
+        dir.join(format!(
+            "shot-{host}-{}.png",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs()
+        ))
     };
     std::fs::write(&path, &bytes)?;
     shot["png"] = serde_json::Value::Null;
@@ -5899,9 +5879,10 @@ fn screen_on(
     // The picture came over as bytes, so it is a file on THIS machine —
     // and the shared folder that matters is the one of the machine the
     // user sits at, not the one whose screen was photographed (#9082).
-    let placed = match save {
-        true => Some(crate::share::put(&path, crate::share::SHOTS)?),
-        false => None,
+    let placed = if save {
+        Some(crate::share::put(&path, crate::share::SHOTS)?)
+    } else {
+        None
     };
     if let Some(placed) = &placed {
         shot["path"] = placed.path.display().to_string().into();

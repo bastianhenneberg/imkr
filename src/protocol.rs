@@ -208,7 +208,7 @@ pub fn chrono_like(since: u64) -> Option<String> {
         // SAFETY: localtime_r only writes the `tm` it is given.
         let mut tm: libc::tm = unsafe { std::mem::zeroed() };
         // SAFETY: localtime_r only writes the `tm` it is given.
-        let ok = !unsafe { libc::localtime_r(&t, &mut tm) }.is_null();
+        let ok = !unsafe { libc::localtime_r(&raw const t, &raw mut tm) }.is_null();
         ok.then_some(tm)
     };
     let then = local(since as i64)?;
@@ -334,8 +334,7 @@ pub fn hostname() -> String {
         return name;
     }
     fs::read_to_string("/proc/sys/kernel/hostname")
-        .map(|name| name.trim().to_owned())
-        .unwrap_or_else(|_| "here".into())
+        .map_or_else(|_| "here".into(), |name| name.trim().to_owned())
 }
 
 /// This machine's name for the user and the other machines: `name` from
@@ -970,7 +969,7 @@ pub const MAX_SOCKET_PATH: usize = 103;
 pub const MAX_SOCKET_PATH: usize = 107;
 
 /// `path` if a socket can live there, else an error that says why and how
-/// to get round it, instead of the system's "shorter than SUN_LEN".
+/// to get round it, instead of the system's "shorter than `SUN_LEN`".
 pub fn fits_socket(path: PathBuf) -> Result<PathBuf> {
     let len = path.as_os_str().len();
     if len > MAX_SOCKET_PATH {

@@ -27,7 +27,7 @@ pub fn run(args: &[String]) -> i32 {
             }
             "-L" | "-S" | "-f" | "-T" => rest = rest.get(2..).unwrap_or_default(),
             flag if flag.starts_with('-') && flag.len() > 1 && !flag.starts_with("--") => {
-                rest = &rest[1..]
+                rest = &rest[1..];
             }
             _ => break,
         }
@@ -84,9 +84,10 @@ fn target_pane(target: Option<&str>, all: &[PaneInfo]) -> Result<PaneInfo> {
     };
     let id = match target {
         None | Some("") => own(),
-        Some(t) => match t.rsplit_once('%') {
-            Some((_, id)) => id.parse().ok(),
-            None => {
+        Some(t) => {
+            if let Some((_, id)) = t.rsplit_once('%') {
+                id.parse().ok()
+            } else {
                 // `session:window.pane` or `:window`: the window counts.
                 let window = t
                     .split_once(':')
@@ -99,7 +100,7 @@ fn target_pane(target: Option<&str>, all: &[PaneInfo]) -> Result<PaneInfo> {
                     None => own(),
                 }
             }
-        },
+        }
     };
     let id = id.context("no target pane: give -t %N")?;
     all.iter()
@@ -132,15 +133,12 @@ fn expand(format: &str, pane: &PaneInfo) -> String {
     let mut rest = format;
     while let Some(start) = rest.find("#{") {
         out.push_str(&rest[..start]);
-        match rest[start..].find('}') {
-            Some(end) => {
-                out.push_str(&value(&rest[start + 2..start + end]));
-                rest = &rest[start + end + 1..];
-            }
-            None => {
-                out.push_str(&rest[start..]);
-                rest = "";
-            }
+        if let Some(end) = rest[start..].find('}') {
+            out.push_str(&value(&rest[start + 2..start + end]));
+            rest = &rest[start + end + 1..];
+        } else {
+            out.push_str(&rest[start..]);
+            rest = "";
         }
     }
     out.push_str(rest);

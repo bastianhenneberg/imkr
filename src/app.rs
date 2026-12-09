@@ -64,8 +64,7 @@ const UPKEEP: Duration = Duration::from_millis(100);
 fn unix_now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+        .map_or(0, |d| d.as_secs())
 }
 
 /// Whether `event` comes from the user or a client, to be drawn at once.
@@ -1578,7 +1577,7 @@ const ENTER_TRIES: u8 = 1;
 const CODEX_STATUS_ROWS: usize = 4;
 
 /// Codex redraws the submitted prompt in its conversation, often inside
-/// ENTER_LINES. Only the composer at the cursor can hold unsent input.
+/// `ENTER_LINES`. Only the composer at the cursor can hold unsent input.
 /// Return None for an unfamiliar layout (including approval dialogs): it
 /// must keep the conservative hold, and must never cause an extra Enter.
 fn codex_composer(screen: &crate::term::Parser) -> Option<String> {
@@ -1696,7 +1695,7 @@ const HOSTS_EVERY: Duration = Duration::from_secs(5);
 const ACCOUNTS_EVERY: Duration = Duration::from_secs(10);
 
 /// How often the logins are looked at, see `watch_logins`.
-const LOGINS_EVERY: Duration = Duration::from_secs(30 * 60);
+const LOGINS_EVERY: Duration = Duration::from_mins(30);
 /// How often hives saved on other machines are fetched.
 const HIVES_EVERY: Duration = Duration::from_secs(60);
 /// How often messages from contacts through AI Brain are fetched.
@@ -2362,8 +2361,7 @@ impl App {
                 let inner = pane_inner(rect);
                 let before = persist::read_scrollback(&path, id)
                     .filter(|text| !text.trim().is_empty())
-                    .map(|text| restored_history(&text))
-                    .unwrap_or_default();
+                    .map_or_default(|text| restored_history(&text));
                 let spawned = Pane::spawn_after(
                     Spawn {
                         id,
@@ -2700,7 +2698,7 @@ impl App {
             listener: self.listener,
             client: clients.first().map(|c| c.fd),
             screen: (self.screen.width, self.screen.height),
-            caps: clients.first().map(|c| c.caps.clone()).unwrap_or_default(),
+            caps: clients.first().map_or_default(|c| c.caps.clone()),
             clients,
             popups: self
                 .popups
@@ -3283,7 +3281,7 @@ impl App {
             .iter()
             .filter(|(id, _)| !popups.contains(id))
             .map(|(&id, pane)| {
-                let state = self.shown_state(id).map(AgentState::name).unwrap_or("");
+                let state = self.shown_state(id).map_or("", AgentState::name);
                 let program = pane
                     .name
                     .clone()
@@ -4437,7 +4435,7 @@ impl App {
                 "{} panes are {to} ({}), name one with its number",
                 many.len(),
                 many.iter()
-                    .map(|id| id.to_string())
+                    .map(std::string::ToString::to_string)
                     .collect::<Vec<_>>()
                     .join(", ")
             )),
@@ -4604,7 +4602,7 @@ impl App {
     /// question waiting there.
     fn agent_now(&self, id: PaneId) -> Option<AgentState> {
         self.shown_state(id)
-            .or_else(|| self.panes.get(&id).and_then(|pane| pane.agent_state()))
+            .or_else(|| self.panes.get(&id).and_then(super::pane::Pane::agent_state))
     }
 
     /// Hands the messages waiting for pane `pane` to its agent's own hook
@@ -4895,8 +4893,7 @@ impl App {
                         .mailbox
                         .iter()
                         .find(|m| m.seq == seq)
-                        .map(|m| (m.from.clone(), m.text.clone()))
-                        .unwrap_or_default();
+                        .map_or_default(|m| (m.from.clone(), m.text.clone()));
                     self.say_overdue(id, seq, why, &from, &text);
                 }
                 continue;
@@ -5016,10 +5013,10 @@ impl App {
                 self.mode = Mode::Normal;
             }
             KeyCode::Up | KeyCode::Char('k') => {
-                self.mode = Mode::Context((selected + count - 1) % count)
+                self.mode = Mode::Context((selected + count - 1) % count);
             }
             KeyCode::Down | KeyCode::Char('j') | KeyCode::Tab => {
-                self.mode = Mode::Context((selected + 1) % count)
+                self.mode = Mode::Context((selected + 1) % count);
             }
             KeyCode::Enter => return self.run_context(selected),
             KeyCode::Char(c) => {
@@ -5286,7 +5283,7 @@ impl App {
             KeyCode::Down | KeyCode::Char('j') => review.cursor = (review.cursor + 1).min(last),
             KeyCode::Up | KeyCode::Char('k') => review.cursor = review.cursor.saturating_sub(1),
             KeyCode::PageDown | KeyCode::Char(' ') => {
-                review.cursor = (review.cursor + page).min(last)
+                review.cursor = (review.cursor + page).min(last);
             }
             KeyCode::PageUp => review.cursor = review.cursor.saturating_sub(page),
             KeyCode::Char('g') | KeyCode::Home => review.cursor = 0,
@@ -5310,8 +5307,7 @@ impl App {
                     .lines
                     .get(review.cursor)
                     .and_then(|line| review.notes.iter().find(|n| n.is_on(line)))
-                    .map(|n| n.text.clone())
-                    .unwrap_or_default();
+                    .map_or_default(|n| n.text.clone());
                 self.prompt = Some(Prompt {
                     purpose: PromptFor::ReviewNote,
                     text,
@@ -5568,8 +5564,7 @@ impl App {
         let name = review
             .root
             .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
+            .map_or_default(|n| n.to_string_lossy().into_owned());
         let notes = review.notes.len();
         let block = Block::bordered()
             .border_type(BorderType::Rounded)
@@ -6030,7 +6025,7 @@ impl App {
                     _ => format!(
                         "every agent in it changed with it, here panes {}",
                         hit.iter()
-                            .map(|id| id.to_string())
+                            .map(std::string::ToString::to_string)
                             .collect::<Vec<_>>()
                             .join(", ")
                     ),
@@ -6338,7 +6333,7 @@ impl App {
     /// Takes a checkpoint of the repository the agent in pane `id` works
     /// in, in the background; outside a repository nothing happens.
     fn checkpoint(&self, id: PaneId) {
-        let Some(cwd) = self.panes.get(&id).and_then(|pane| pane.cwd()) else {
+        let Some(cwd) = self.panes.get(&id).and_then(super::pane::Pane::cwd) else {
             return;
         };
         let name = format!("{}-{id}", protocol::session_name());
@@ -6371,7 +6366,7 @@ impl App {
             return;
         };
         self.push(id, kind, &who, what);
-        let cwd = self.panes.get(&id).and_then(|pane| pane.cwd());
+        let cwd = self.panes.get(&id).and_then(super::pane::Pane::cwd);
         let place = match (self.workspace_of(id), cwd) {
             (Some(n), Some(cwd)) => format!("window {n} · {}", tilde(&cwd)),
             (Some(n), None) => format!("window {n}"),
@@ -6448,11 +6443,7 @@ impl App {
 
     /// `y` on that question: half an hour for whoever asked.
     fn allow_screen(&mut self) {
-        let who = self
-            .screen_ask
-            .take()
-            .map(|(who, _)| who)
-            .unwrap_or_default();
+        let who = self.screen_ask.take().map_or_default(|(who, _)| who);
         self.flash = Some(match crate::screen::allow(&who) {
             Ok(grant) => {
                 self.screen_use = grant;
@@ -6527,11 +6518,7 @@ impl App {
 
     /// Any other key: a no, said right away so nobody waits for it.
     fn refuse_screen(&mut self) {
-        let who = self
-            .screen_ask
-            .take()
-            .map(|(who, _)| who)
-            .unwrap_or_default();
+        let who = self.screen_ask.take().map_or_default(|(who, _)| who);
         let _ = crate::screen::refuse(&who);
         self.screen_use = crate::screen::grant();
         self.flash = Some("the screen stays yours".to_owned());
@@ -6816,11 +6803,7 @@ impl App {
             popups: self.popup_rows(),
             agents,
             branch,
-            changes: self
-                .git
-                .as_ref()
-                .map(|g| g.changes.clone())
-                .unwrap_or_default(),
+            changes: self.git.as_ref().map_or_default(|g| g.changes.clone()),
             files: self.file_rows(),
         }
     }
@@ -7234,8 +7217,7 @@ impl App {
         let changed: HashSet<PathBuf> = self
             .git
             .as_ref()
-            .map(|g| g.changes.iter().map(|c| g.root.join(&c.path)).collect())
-            .unwrap_or_default();
+            .map_or_default(|g| g.changes.iter().map(|c| g.root.join(&c.path)).collect());
         let mut entries = self.files.entries.clone();
         for entry in &mut entries {
             entry.changed = !entry.dir && changed.contains(&entry.path);
@@ -7612,7 +7594,7 @@ impl App {
         if self.unsent_typed(id) {
             return Some(Unsent::Message);
         }
-        let drafting = self.panes.get(&id).is_some_and(|p| p.drafting());
+        let drafting = self.panes.get(&id).is_some_and(super::pane::Pane::drafting);
         drafting.then_some(Unsent::Line)
     }
 
@@ -7733,8 +7715,7 @@ impl App {
                 source_tool,
                 pane.accounts
                     .get(source_tool)
-                    .map(String::as_str)
-                    .unwrap_or(crate::account::STANDARD),
+                    .map_or(crate::account::STANDARD, String::as_str),
             )
         {
             let _ = store.carry_trust(&from, account, target_cwd);
@@ -7744,8 +7725,7 @@ impl App {
             let source_account = pane
                 .accounts
                 .get(source_tool)
-                .map(String::as_str)
-                .unwrap_or(crate::account::STANDARD);
+                .map_or(crate::account::STANDARD, String::as_str);
             let root = store
                 .find(source_tool, source_account)
                 .and_then(|a| store.dir_of(&a))
@@ -8081,8 +8061,7 @@ impl App {
         let name = |account: &str, tool: &str| {
             store
                 .find(tool, account)
-                .map(|a| crate::account::shown(&store, &a))
-                .unwrap_or_else(|| account.to_owned())
+                .map_or_else(|| account.to_owned(), |a| crate::account::shown(&store, &a))
         };
         for (id, tool, current) in resting {
             let Some(usage) = crate::usage::numbers_for(&numbers, &tool, &current) else {
@@ -8092,9 +8071,7 @@ impl App {
                 self.near_limit_said.remove(&id);
                 continue;
             }
-            let full = crate::usage::fullest(usage)
-                .map(crate::usage::window_label)
-                .unwrap_or_default();
+            let full = crate::usage::fullest(usage).map_or_default(crate::usage::window_label);
             let here = name(&current, &tool);
             let lead = format!("{tool} in {here} is at {full}");
             let next = store.freest_below(&tool, &current, &numbers, f64::from(at));
@@ -8104,19 +8081,10 @@ impl App {
                     format!("{lead}, and no other account is below {at} % — it stays there"),
                 ),
                 Some((next, window)) => {
-                    let free = window
-                        .map(|w| format!(" ({})", crate::usage::window_label(&w)))
-                        .unwrap_or_default();
+                    let free =
+                        window.map_or_default(|w| format!(" ({})", crate::usage::window_label(&w)));
                     let there = crate::account::shown(&store, &next);
-                    if !auto {
-                        (
-                            format!("{current}:ask:{}", next.name),
-                            format!(
-                                "{lead}: Ctrl+B s C restarts it in {there}{free} before it runs out, {}",
-                                crate::config::CHOOSE_ACCOUNT
-                            ),
-                        )
-                    } else {
+                    if auto {
                         match self.switch_account(id, &next, Throw::Never, None, None, None) {
                             Ok(_) => (
                                 format!("{current}:moved:{}", next.name),
@@ -8129,6 +8097,14 @@ impl App {
                                 format!("{lead}, not moved to {there}: {e}"),
                             ),
                         }
+                    } else {
+                        (
+                            format!("{current}:ask:{}", next.name),
+                            format!(
+                                "{lead}: Ctrl+B s C restarts it in {there}{free} before it runs out, {}",
+                                crate::config::CHOOSE_ACCOUNT
+                            ),
+                        )
                     }
                 }
             };
@@ -8254,15 +8230,14 @@ impl App {
         // How full the account it leaves is, where that is known.
         let full = crate::usage::numbers_for(numbers, tool, current)
             .and_then(crate::usage::deciding)
-            .map(|w| format!(" ({})", crate::usage::window_label(w)))
-            .unwrap_or_default();
+            .map_or_default(|w| format!(" ({})", crate::usage::window_label(w)));
         // By the subscription, as the frame and the lists name it: that
         // is the name the user reads everywhere else, and the commands
         // take it too.
-        let here = store
-            .find(tool, current)
-            .map(|account| crate::account::shown(store, &account))
-            .unwrap_or_else(|| current.clone());
+        let here = store.find(tool, current).map_or_else(
+            || current.clone(),
+            |account| crate::account::shown(store, &account),
+        );
         let lead = match choice.until {
             Some(until) => {
                 let when = crate::protocol::chrono_like(until).unwrap_or_default();
@@ -8276,9 +8251,7 @@ impl App {
                 None => format!("{lead}, no other free account"),
             };
         };
-        let free = window
-            .map(|w| format!(" ({})", crate::usage::window_label(&w)))
-            .unwrap_or_default();
+        let free = window.map_or_default(|w| format!(" ({})", crate::usage::window_label(&w)));
         let there = crate::account::shown(store, &next);
         if !choice.switch {
             // "there": the key moves the agent in the *focused* pane, and
@@ -8445,7 +8418,7 @@ impl App {
             // From full size, ! is the way back to the popup: what fills the
             // screen already looks like the window it would become.
             Command::BreakPopup if self.shown_popup().is_some() && self.popup_full => {
-                self.popup_full = false
+                self.popup_full = false;
             }
             Command::BreakPopup if self.shown_popup().is_some() => self.break_popup(),
             Command::BreakPopup => self.pane_to_popup(),
@@ -8577,7 +8550,7 @@ impl App {
                 Some(_) => self.popup_shown = !self.popup_shown,
                 None => {
                     self.flash =
-                        Some("no popup open yet: plugins and `imkr popup` open them".into())
+                        Some("no popup open yet: plugins and `imkr popup` open them".into());
                 }
             },
             Command::RenumberWorkspaces => {
@@ -8950,12 +8923,11 @@ impl App {
                 None
             }
             KeyCode::Char(c) if key.modifiers.difference(KeyModifiers::SHIFT).is_empty() => {
-                match jump.targets.iter().find(|t| t.label == Some(c)) {
-                    Some(target) => Some(*target),
-                    None => {
-                        jump.query.push(c);
-                        None
-                    }
+                if let Some(target) = jump.targets.iter().find(|t| t.label == Some(c)) {
+                    Some(*target)
+                } else {
+                    jump.query.push(c);
+                    None
                 }
             }
             _ => None,
@@ -9555,7 +9527,7 @@ impl App {
                     Some(name) => format!("{name} ({program})"),
                     None => program,
                 };
-                let dir = pane.cwd().map(|c| tilde(&c)).unwrap_or_default();
+                let dir = pane.cwd().map_or_default(|c| tilde(&c));
                 let state = self.shown_state(id);
                 let ws_name = self
                     .workspace_ref(n)
@@ -9563,7 +9535,7 @@ impl App {
                     .unwrap_or_default();
                 let haystack = format!(
                     "{n} {ws_name} {id} {label} {} {dir}",
-                    state.map(AgentState::name).unwrap_or_default()
+                    state.map_or_default(AgentState::name)
                 )
                 .to_lowercase();
                 words
@@ -9646,8 +9618,7 @@ impl App {
             infos
                 .iter()
                 .find(|s| s.name == name)
-                .map(|s| s.agents.clone())
-                .unwrap_or_default()
+                .map_or_default(|s| s.agents.clone())
         };
         let quiet_of = |infos: &[protocol::SessionInfo], name: &str| {
             infos
@@ -10400,8 +10371,8 @@ impl App {
             self.go_to(&place);
             return;
         }
-        match place.host {
-            None => match persist::set_aside(&place.name) {
+        if place.host.is_none() {
+            match persist::set_aside(&place.name) {
                 Ok(moved) => {
                     if !moved.is_empty() {
                         self.flash = Some(format!(
@@ -10414,15 +10385,14 @@ impl App {
                     self.flash = Some(format!("{} cannot be set aside: {e:#}", place.name));
                     return;
                 }
-            },
-            Some(_) => {
-                let free = self.free_session_name(&place);
-                self.flash = Some(format!(
-                    "{} stays as it was there: the new session is {free}",
-                    place.name
-                ));
-                place.name = free;
             }
+        } else {
+            let free = self.free_session_name(&place);
+            self.flash = Some(format!(
+                "{} stays as it was there: the new session is {free}",
+                place.name
+            ));
+            place.name = free;
         }
         self.choose_template_for(place);
     }
@@ -10499,7 +10469,7 @@ impl App {
             (None, None) => self
                 .panes
                 .get(&self.ws.focus)
-                .and_then(|p| p.cwd())
+                .and_then(super::pane::Pane::cwd)
                 .map_or("~".into(), |cwd| crate::template::with_tilde(&cwd)),
             (None, Some(_)) => "~".into(),
         };
@@ -10595,7 +10565,7 @@ impl App {
                     match (picked, names) {
                         (Some(name), _) => prompt.text = format!("{parent}{name}/"),
                         (None, Some(names)) => {
-                            prompt.text = crate::template::complete_with(&prompt.text, &names)
+                            prompt.text = crate::template::complete_with(&prompt.text, &names);
                         }
                         (None, None) => {}
                     }
@@ -10629,7 +10599,10 @@ impl App {
         // Without a root of its own it starts where the user is, on this
         // machine; elsewhere that directory means nothing.
         let here = match place.host {
-            None => self.panes.get(&self.ws.focus).and_then(|p| p.cwd()),
+            None => self
+                .panes
+                .get(&self.ws.focus)
+                .and_then(super::pane::Pane::cwd),
             Some(_) => None,
         };
         let saved = template.to_saved(&place.name, here.as_deref());
@@ -11135,10 +11108,9 @@ impl App {
             .map(|(_, at, mut item)| {
                 let (tail, id) = match at {
                     AgentAt::Here(id) => (
-                        self.panes
-                            .get(&id)
-                            .map(|pane| agent::tail(pane.screen().screen(), INBOX_LINES))
-                            .unwrap_or_default(),
+                        self.panes.get(&id).map_or_default(|pane| {
+                            agent::tail(pane.screen().screen(), INBOX_LINES)
+                        }),
                         InboxId::Agent(None, protocol::session_name(), id),
                     ),
                     AgentAt::Other(i) => match others.get(i) {
@@ -11262,8 +11234,7 @@ impl App {
         }
         // The bees this session keeps (`imkr spawn`): their task and briefing.
         let bees = crate::keeper::dir(&protocol::session_name())
-            .map(|dir| crate::keeper::bees(&dir))
-            .unwrap_or_default();
+            .map_or_default(|dir| crate::keeper::bees(&dir));
         let mut panes: Vec<(bool, u64, PaneId)> = Vec::new();
         for note in self.mail_log.iter().rev().filter(|n| exchanged(n)) {
             if !self.panes.contains_key(&note.pane) {
@@ -11350,10 +11321,7 @@ impl App {
                     format!("{tail}\n\n{}", talk.join("\n"))
                 };
                 if let Some(bee) = crate::keeper::bee_at(&bees, peer) {
-                    let task = bee
-                        .task
-                        .map(|t| format!("task #{t} · "))
-                        .unwrap_or_default();
+                    let task = bee.task.map_or_default(|t| format!("task #{t} · "));
                     preview = format!("{task}briefing {}\n\n{preview}", bee.brief);
                     if let Some(t) = bee.task {
                         hint.insert(0, format!("#{t}"));
@@ -11548,10 +11516,7 @@ impl App {
             .clone()
             .or_else(|| pane.program())
             .unwrap_or_default();
-        let window = self
-            .workspace_of(id)
-            .map(|n| n.to_string())
-            .unwrap_or_default();
+        let window = self.workspace_of(id).map_or_default(|n| n.to_string());
         let label = with_title(
             format!(
                 "{} › {} › {window} {program}",
@@ -11900,7 +11865,7 @@ impl App {
                     .or_else(|| pane.program())
                     .unwrap_or_default();
                 let window = self.window_name_of(id).unwrap_or_default();
-                let dir = pane.cwd().map(|c| tilde(&c)).unwrap_or_default();
+                let dir = pane.cwd().map_or_default(|c| tilde(&c));
                 entries.push((
                     Spot::Pane(id),
                     format!("{n} {window} › {program}"),
@@ -12092,19 +12057,16 @@ impl App {
             _ => return,
         };
         self.mode = Mode::Normal;
-        match names.get(pick) {
-            Some(name) => {
-                if let Err(e) = self.move_window(window, &name.clone()) {
-                    self.flash = Some(e);
-                }
+        if let Some(name) = names.get(pick) {
+            if let Err(e) = self.move_window(window, &name.clone()) {
+                self.flash = Some(e);
             }
-            None => {
-                self.prompt = Some(Prompt {
-                    purpose: PromptFor::MoveWindow(window),
-                    text: String::new(),
-                });
-                self.mode = Mode::Prompt;
-            }
+        } else {
+            self.prompt = Some(Prompt {
+                purpose: PromptFor::MoveWindow(window),
+                text: String::new(),
+            });
+            self.mode = Mode::Prompt;
         }
     }
 
@@ -12695,9 +12657,12 @@ impl App {
     fn toggle_keeper(&mut self, place: &Place) {
         let places = self.places.lock_ok().clone();
         let mark = !self.keeper_places(&places).contains(place);
-        let said = move |name: &str| match mark {
-            true => format!("{} {name} is marked as a keeper", crate::keeper::MARK),
-            false => format!("{name} is no keeper any more"),
+        let said = move |name: &str| {
+            if mark {
+                format!("{} {name} is marked as a keeper", crate::keeper::MARK)
+            } else {
+                format!("{name} is no keeper any more")
+            }
         };
         if self.dormant_of(place).is_some() {
             self.flash = Some(format!("{} does not run", place.name));
@@ -13016,8 +12981,7 @@ impl App {
         let panes = self.picker_entries(&picker.query).into_iter().map(|entry| {
             let state = entry
                 .state
-                .map(|s| format!("  {} {}", s.symbol(), s.name()))
-                .unwrap_or_default();
+                .map_or_default(|s| format!("  {} {}", s.symbol(), s.name()));
             Found {
                 kind: if picker.global { "pane" } else { "" },
                 label: format!(
@@ -13027,7 +12991,7 @@ impl App {
                     entry.label
                 ),
                 hint: format!("pane {} · {}", entry.pane, entry.dir),
-                style: entry.state.map(state_style).unwrap_or_default(),
+                style: entry.state.map_or_default(state_style),
                 go: Go::Pane(entry.pane),
             }
         });
@@ -13067,7 +13031,7 @@ impl App {
                     kind: "agent",
                     label: item.title,
                     hint: item.hint,
-                    style: item.color.map(|c| Style::new().fg(c)).unwrap_or_default(),
+                    style: item.color.map_or_default(|c| Style::new().fg(c)),
                     go: Go::Agent(i),
                 });
             }
@@ -13076,7 +13040,7 @@ impl App {
             all.push(Found {
                 kind: "plugin",
                 label: plugin.title().to_owned(),
-                hint: plugin.key.map(|k| format!("^B p {k}")).unwrap_or_default(),
+                hint: plugin.key.map_or_default(|k| format!("^B p {k}")),
                 style: Style::new().fg(theme::current().magenta),
                 go: Go::Plugin(plugin.name.clone()),
             });
@@ -13730,14 +13694,11 @@ impl App {
                     notes: pane.notes.clone(),
                 })
             });
-            match handed {
-                Some(handed) => {
-                    panes.insert(*id, handed);
-                }
-                None => {
-                    self.read_on(&ids);
-                    return Err(format!("pane {id} cannot be moved"));
-                }
+            if let Some(handed) = handed {
+                panes.insert(*id, handed);
+            } else {
+                self.read_on(&ids);
+                return Err(format!("pane {id} cannot be moved"));
             }
         }
         let window = upgrade::MovedWindow {
@@ -13993,7 +13954,7 @@ impl App {
             "{script}\nstatus=$?\nif [ $status -ne 0 ]; then printf '\\n[exited with %s, Enter closes]' $status; read _; fi"
         );
         let mut command = vec!["sh".to_owned(), "-c".to_owned(), wrapped, "sh".to_owned()];
-        command.extend(args.iter().map(|a| a.to_string()));
+        command.extend(args.iter().map(std::string::ToString::to_string));
         let id = self.next_id;
         self.next_id += 1;
         self.ws.add_float(id, self.body);
@@ -14052,8 +14013,7 @@ impl App {
         let dir = self
             .socket
             .parent()
-            .map(PathBuf::from)
-            .unwrap_or_else(std::env::temp_dir);
+            .map_or_else(std::env::temp_dir, PathBuf::from);
         let file = dir.join(format!("scrollback-{id}.txt"));
         if let Err(e) = std::fs::write(&file, text + "\n") {
             self.flash = Some(format!("cannot write the scrollback: {e}"));
@@ -14782,7 +14742,7 @@ impl App {
                     .and_then(|m| m.modified())
                     .ok()
                     .and_then(|t| t.elapsed().ok())
-                    .is_some_and(|age| age > Duration::from_secs(3 * 24 * 3600));
+                    .is_some_and(|age| age > Duration::from_hours(72));
                 if old {
                     let _ = std::fs::remove_file(entry.path());
                 }
@@ -14790,8 +14750,7 @@ impl App {
         }
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis())
-            .unwrap_or(0);
+            .map_or(0, |d| d.as_millis());
         let path = dir.join(format!("{stamp}.{ending}"));
         {
             use std::io::Write;
@@ -15115,7 +15074,7 @@ impl App {
                 {
                     self.draw_review(frame, body);
                 }
-                self.draw_prompt(frame, body)
+                self.draw_prompt(frame, body);
             }
             Mode::Picker => self.draw_picker(frame, body),
             Mode::Sessions(selected) => {
@@ -15759,9 +15718,10 @@ impl App {
         }
         self.flash = Some(format!(
             "{tool} starts in account {}",
-            crate::account::Store::here()
-                .map(|store| crate::account::shown(&store, account))
-                .unwrap_or_else(|_| account.name.clone())
+            crate::account::Store::here().map_or_else(
+                |_| account.name.clone(),
+                |store| crate::account::shown(&store, account)
+            )
         ));
         // A template with another agent waiting: its account next.
         if let Some(rest) = self.waiting_agents.take() {
@@ -15990,8 +15950,7 @@ impl App {
             .min(items.len() - 1);
         let tail = targets
             .get(selected)
-            .map(|(_, tail, _)| tail.as_str())
-            .unwrap_or_default();
+            .map_or_default(|(_, tail, _)| tail.as_str());
         let lines = tail.lines().count() as u16;
         let ask = if targets.is_empty() { 0 } else { lines + 3 };
         let ask = ask.min(body.height / 2);
@@ -16081,8 +16040,7 @@ impl App {
         let selected = selected.min(items.len() - 1);
         let preview = rows
             .get(selected)
-            .map(|row| row.preview.as_str())
-            .unwrap_or_default();
+            .map_or_default(|row| row.preview.as_str());
         let lines = preview.lines().count() as u16;
         let shown = if preview.is_empty() {
             0
@@ -16352,8 +16310,7 @@ impl App {
                 let count = ws.map_or(0, |ws| ws.panes().len());
                 let name = ws
                     .and_then(|ws| ws.name.clone())
-                    .map(|name| format!(" ({name})"))
-                    .unwrap_or_default();
+                    .map_or_default(|name| format!(" ({name})"));
                 (
                     " Close window ",
                     vec![Line::from(format!(
@@ -16706,9 +16663,10 @@ impl App {
             };
             // The status and its separator come off the top: they were
             // measured first, and the path is the one that can shorten.
-            let taken = match status.is_empty() {
-                true => 0,
-                false => Line::from(status.clone()).width() + SEPARATOR.chars().count(),
+            let taken = if status.is_empty() {
+                0
+            } else {
+                Line::from(status.clone()).width() + SEPARATOR.chars().count()
             };
             let room = usize::from(area.width)
                 .saturating_sub(left.width() + taken + 8 + machine.chars().count());
@@ -17689,7 +17647,7 @@ const SWITCH_WAIT: Duration = Duration::from_secs(15);
 /// How long it keeps waiting after that (#1717): an end hook that took more
 /// than five minutes was measured on 08.12.2026, and giving up after 15 s
 /// left the pane in a shell with nothing started.
-const SWITCH_GIVE_UP: Duration = Duration::from_secs(10 * 60);
+const SWITCH_GIVE_UP: Duration = Duration::from_mins(10);
 
 /// An agent being ended to start again in another account
 /// (`finish_switches`).

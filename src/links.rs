@@ -101,7 +101,7 @@ impl LinkScanner {
                     state: field("state"),
                 }
             } else if *kind == b"8;" {
-                let uri = body.split_once(';').map(|(_, uri)| uri).unwrap_or("");
+                let uri = body.split_once(';').map_or("", |(_, uri)| uri);
                 if uri.is_empty() {
                     Piece::End
                 } else {

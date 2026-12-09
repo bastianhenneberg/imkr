@@ -91,7 +91,10 @@ const fn with_subs(
     }
 }
 
-use Words::*;
+use Words::{
+    Accounts, Addresses, Contacts, Files, Hives, Hosts, Inbox, Layouts, Nothing, Plugins, Sessions,
+    Shells, Templates, Tools,
+};
 
 /// Every command a person types, in the order of `imkr help`. The ones only
 /// imkr itself calls (proxy, server, hosted, attach-pane, dirs, complete,
@@ -565,16 +568,14 @@ pub fn complete(args: &[String]) -> Result<()> {
             .into_iter()
             .map(|t| t.name)
             .collect(),
-        Some("accounts") => crate::account::Store::here()
-            .map(|store| {
-                crate::account::TOOLS
-                    .iter()
-                    .flat_map(|tool| store.of_tool(tool))
-                    // By name only: that is what `pick` takes.
-                    .map(|a| a.name)
-                    .collect()
-            })
-            .unwrap_or_default(),
+        Some("accounts") => crate::account::Store::here().map_or_default(|store| {
+            crate::account::TOOLS
+                .iter()
+                .flat_map(|tool| store.of_tool(tool))
+                // By name only: that is what `pick` takes.
+                .map(|a| a.name)
+                .collect()
+        }),
         Some("plugins") => crate::plugin::load()
             .0
             .into_iter()

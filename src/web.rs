@@ -5,7 +5,7 @@
 //! embedded) over a WebSocket that taps the pane (`Request::Tap`).
 //!
 //! It listens where it is told (`--listen`, `web_listen`), else on this
-//! machine's VPN address (Tailscale and NetBird use 100.64.0.0/10), else
+//! machine's VPN address (Tailscale and `NetBird` use 100.64.0.0/10), else
 //! on 127.0.0.1. Only paired devices get in: `imkr web pair` makes a code
 //! that is good for ten minutes and five tries, the device keeps a token
 //! in a cookie, `imkr web forget` takes it away again.
@@ -164,7 +164,7 @@ pub fn listen_addr(asked: Option<&str>) -> Result<SocketAddr> {
     Ok(SocketAddr::new(ip, PORT))
 }
 
-/// This machine's address in a Tailscale or NetBird network: both hand out
+/// This machine's address in a Tailscale or `NetBird` network: both hand out
 /// addresses from 100.64.0.0/10, which nothing else on a LAN uses.
 pub fn vpn_address() -> Option<IpAddr> {
     interfaces()
@@ -186,7 +186,7 @@ fn interfaces() -> Vec<(String, IpAddr)> {
     // read in between.
     unsafe {
         let mut list: *mut libc::ifaddrs = std::ptr::null_mut();
-        if libc::getifaddrs(&mut list) != 0 {
+        if libc::getifaddrs(&raw mut list) != 0 {
             return found;
         }
         let mut at = list;
@@ -288,7 +288,7 @@ fn pair_url(addr: SocketAddr, code: &str) -> String {
 /// Said when the server listens where its plain HTTP leaves the machine
 /// unencrypted: the device cookie is a login, and over a LAN or the internet
 /// anyone on the way can read it. Loopback stays on the machine, and a
-/// Tailscale or NetBird address (100.64.0.0/10) is inside WireGuard.
+/// Tailscale or `NetBird` address (100.64.0.0/10) is inside `WireGuard`.
 fn cleartext_warning(addr: SocketAddr) -> Option<String> {
     let inside = match addr.ip() {
         IpAddr::V4(v4) => {
@@ -494,15 +494,14 @@ fn note_seen(device: &str, address: &str, viewing: Option<Option<String>>) {
     seen.retain(|s| s.at + SEEN_FOR > now || s.viewing.is_some());
     let at = seen.iter().position(|s| s.device == device);
     let old = at.map(|i| seen[i].clone());
-    let entry = match at {
-        Some(i) => &mut seen[i],
-        None => {
-            seen.push(Seen {
-                device: device.to_owned(),
-                ..Seen::default()
-            });
-            seen.last_mut().expect("pushed")
-        }
+    let entry = if let Some(i) = at {
+        &mut seen[i]
+    } else {
+        seen.push(Seen {
+            device: device.to_owned(),
+            ..Seen::default()
+        });
+        seen.last_mut().expect("pushed")
     };
     entry.address = address.to_owned();
     entry.at = now;
@@ -914,7 +913,7 @@ fn stamp() -> String {
     // SAFETY: localtime_r only writes the `tm` it is given.
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     // SAFETY: localtime_r only writes the `tm` it is given.
-    if unsafe { libc::localtime_r(&t, &mut tm) }.is_null() {
+    if unsafe { libc::localtime_r(&raw const t, &raw mut tm) }.is_null() {
         return t.to_string();
     }
     format!(
@@ -1337,7 +1336,7 @@ fn terminal(mut stream: TcpStream, request: &HttpRequest) -> std::io::Result<()>
     {
         return Ok(());
     }
-    let device = request.device().map(|d| d.name).unwrap_or_default();
+    let device = request.device().map_or_default(|d| d.name);
     let shown = match host {
         Some(host) => format!("{host}:{session} #{}", pane.unwrap_or_default()),
         None => format!("{session} #{}", pane.unwrap_or_default()),
@@ -1503,7 +1502,7 @@ fn attach(
         let _ = child.kill();
         return Ok(());
     }
-    let device = request.device().map(|d| d.name).unwrap_or_default();
+    let device = request.device().map_or_default(|d| d.name);
     let shown = match host {
         Some(host) => format!("{host}:{session}"),
         None => session.clone(),

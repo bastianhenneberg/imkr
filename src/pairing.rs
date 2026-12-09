@@ -303,7 +303,7 @@ pub fn apply(text: &str, gate: &str, wanted: &[Wanted], removed: &[&str]) -> (St
             // second line of the same machine.
             Some(w) => changes.removed.push(w.name.to_owned()),
             None if removed.contains(&id.as_str()) || wanted.iter().any(|w| w.id == id) => {
-                changes.removed.push(id.clone())
+                changes.removed.push(id.clone());
             }
             // A machine imkr does not know of now: not imkr's to judge.
             None => out.push(line.to_owned()),
@@ -337,9 +337,7 @@ fn gate_program() -> String {
             return path.display().to_string();
         }
     }
-    crate::protocol::own_exe()
-        .map(|p| p.display().to_string())
-        .unwrap_or_else(|_| "imkr".to_owned())
+    crate::protocol::own_exe().map_or_else(|_| "imkr".to_owned(), |p| p.display().to_string())
 }
 
 /// Who `authorized_keys` is to let in, and whose lines go: taken out,

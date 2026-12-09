@@ -61,7 +61,7 @@ pub fn encode(
                 code = (code & !3) | 3;
             }
             let mut out = b"\x1b[M".to_vec();
-            for value in [code as u32, x, y] {
+            for value in [u32::from(code), x, y] {
                 let value = value + 32;
                 if encoding == MouseProtocolEncoding::Utf8 {
                     let c = char::from_u32(value)?;

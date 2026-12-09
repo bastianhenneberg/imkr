@@ -102,16 +102,13 @@ fn run_for(argv: &[&str]) -> Option<Vec<u8>> {
         let _ = std::io::Read::read_to_end(&mut stdout, &mut out);
         let _ = tx.send(out);
     });
-    match rx.recv_timeout(std::time::Duration::from_secs(2)) {
-        Ok(out) => {
-            let status = child.wait().ok()?;
-            status.success().then_some(out)
-        }
-        Err(_) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            None
-        }
+    if let Ok(out) = rx.recv_timeout(std::time::Duration::from_secs(2)) {
+        let status = child.wait().ok()?;
+        status.success().then_some(out)
+    } else {
+        let _ = child.kill();
+        let _ = child.wait();
+        None
     }
 }
 
@@ -150,48 +147,42 @@ impl Osc52Scanner {
                     0x1b if rest.get(j + 1) == Some(&b'\\') => Some((j, 2)),
                     _ => None,
                 });
-                match end {
-                    Some((j, len)) => {
-                        current.extend_from_slice(&rest[..j]);
-                        let mut sequence = self.current.take().expect("inside one");
-                        if keep(&sequence) {
-                            sequence.push(0x07);
-                            found.push(sequence);
-                        }
-                        i += j + len;
+                if let Some((j, len)) = end {
+                    current.extend_from_slice(&rest[..j]);
+                    let mut sequence = self.current.take().expect("inside one");
+                    if keep(&sequence) {
+                        sequence.push(0x07);
+                        found.push(sequence);
                     }
-                    None => {
-                        // A lone ESC at the end may start ST.
-                        let cut = if rest.ends_with(b"\x1b") {
-                            rest.len() - 1
-                        } else {
-                            rest.len()
-                        };
-                        current.extend_from_slice(&rest[..cut]);
-                        self.tail = rest[cut..].to_vec();
-                        if current.len() > MAX_SEQUENCE {
-                            self.current = None;
-                        }
-                        break;
+                    i += j + len;
+                } else {
+                    // A lone ESC at the end may start ST.
+                    let cut = if rest.ends_with(b"\x1b") {
+                        rest.len() - 1
+                    } else {
+                        rest.len()
+                    };
+                    current.extend_from_slice(&rest[..cut]);
+                    self.tail = rest[cut..].to_vec();
+                    if current.len() > MAX_SEQUENCE {
+                        self.current = None;
                     }
+                    break;
                 }
                 continue;
             }
-            match find(&data[i..], START) {
-                Some(at) => {
-                    self.current = Some(START.to_vec());
-                    i += at + START.len();
-                }
-                None => {
-                    // Hold back an end that may be the start of one.
-                    let rest = &data[i..];
-                    let keep = (1..START.len())
-                        .rev()
-                        .find(|&n| rest.ends_with(&START[..n]))
-                        .unwrap_or(0);
-                    self.tail = rest[rest.len() - keep..].to_vec();
-                    break;
-                }
+            if let Some(at) = find(&data[i..], START) {
+                self.current = Some(START.to_vec());
+                i += at + START.len();
+            } else {
+                // Hold back an end that may be the start of one.
+                let rest = &data[i..];
+                let keep = (1..START.len())
+                    .rev()
+                    .find(|&n| rest.ends_with(&START[..n]))
+                    .unwrap_or(0);
+                self.tail = rest[rest.len() - keep..].to_vec();
+                break;
             }
         }
         found

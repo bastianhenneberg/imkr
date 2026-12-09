@@ -1,6 +1,6 @@
 //! Several accounts of a coding agent on one machine: Claude Code and Codex
 //! subscriptions, each logged in on its own, and providers such as
-//! OpenRouter or a local Ollama that Claude Code reaches by address and key.
+//! `OpenRouter` or a local Ollama that Claude Code reaches by address and key.
 //!
 //! An account is a set of environment variables an agent starts with. A
 //! subscription gets a directory of its own (`CLAUDE_CONFIG_DIR`,
@@ -141,8 +141,7 @@ impl Store {
         self.listed(tool)
             .into_iter()
             .find(|a| self.logged_in(a))
-            .map(|a| a.name)
-            .unwrap_or_else(|| STANDARD.to_owned())
+            .map_or_else(|| STANDARD.to_owned(), |a| a.name)
     }
 
     /// The list of accounts as a file, for `imkr settings sync`: names,
@@ -799,41 +798,38 @@ impl Store {
         if account.url.is_some() {
             return None;
         }
-        match account.tool.as_str() {
-            "codex" => {
-                let file = match self.dir_of(account) {
-                    Some(dir) => dir.join("auth.json"),
-                    None => self.usual_dir("codex").join("auth.json"),
-                };
-                let auth: serde_json::Value =
-                    serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
-                let token = auth["tokens"]["id_token"].as_str()?;
-                let claims: serde_json::Value =
-                    serde_json::from_slice(&base64url(token.split('.').nth(1)?)?).ok()?;
-                let email = claims["email"].as_str()?.to_owned();
-                let id = claims["https://api.openai.com/auth"]["chatgpt_account_id"]
-                    .as_str()
-                    .unwrap_or_default();
-                Some(Identity {
-                    key: format!("{email}|{id}"),
-                    shown: email,
-                })
-            }
-            _ => {
-                let file = match self.dir_of(account) {
-                    Some(dir) => dir.join(".claude.json"),
-                    None => self.home.join(".claude.json"),
-                };
-                let config: serde_json::Value =
-                    serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
-                let login = &config["oauthAccount"];
-                let email = login["emailAddress"].as_str()?.to_owned();
-                let org = login["organizationUuid"].as_str().unwrap_or_default();
-                Some(Identity {
-                    key: format!("{email}|{org}"),
-                    shown: email,
-                })
-            }
+        if account.tool.as_str() == "codex" {
+            let file = match self.dir_of(account) {
+                Some(dir) => dir.join("auth.json"),
+                None => self.usual_dir("codex").join("auth.json"),
+            };
+            let auth: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
+            let token = auth["tokens"]["id_token"].as_str()?;
+            let claims: serde_json::Value =
+                serde_json::from_slice(&base64url(token.split('.').nth(1)?)?).ok()?;
+            let email = claims["email"].as_str()?.to_owned();
+            let id = claims["https://api.openai.com/auth"]["chatgpt_account_id"]
+                .as_str()
+                .unwrap_or_default();
+            Some(Identity {
+                key: format!("{email}|{id}"),
+                shown: email,
+            })
+        } else {
+            let file = match self.dir_of(account) {
+                Some(dir) => dir.join(".claude.json"),
+                None => self.home.join(".claude.json"),
+            };
+            let config: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
+            let login = &config["oauthAccount"];
+            let email = login["emailAddress"].as_str()?.to_owned();
+            let org = login["organizationUuid"].as_str().unwrap_or_default();
+            Some(Identity {
+                key: format!("{email}|{org}"),
+                shown: email,
+            })
         }
     }
 
@@ -1012,7 +1008,7 @@ impl Store {
         };
         let mut wrote = false;
         for key in moves {
-            if approved.get(&key).and_then(|v| v.as_bool()) != Some(true) {
+            if approved.get(&key).and_then(serde_json::Value::as_bool) != Some(true) {
                 approved.insert(key, serde_json::Value::Bool(true));
                 wrote = true;
             }
@@ -1047,8 +1043,7 @@ impl Store {
         };
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+            .map_or(0, |d| d.as_secs());
         login_spent(&login, now)
     }
 
@@ -1183,8 +1178,7 @@ pub fn provider_name(url: &str) -> String {
     known
         .iter()
         .find(|(part, _)| host.contains(part))
-        .map(|(_, name)| (*name).to_owned())
-        .unwrap_or_else(|| host.to_owned())
+        .map_or_else(|| host.to_owned(), |(_, name)| (*name).to_owned())
 }
 
 /// Writes Claude Code's `.claude.json` next to it and renames it over
@@ -1458,12 +1452,12 @@ fn reset_time(text: &str, now: u64) -> Option<u64> {
         return None;
     }
     let rest = &rest[start..];
-    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
     let mut hour: u32 = digits.parse().ok()?;
     let mut minute = 0;
     let mut after = &rest[digits.len()..];
     if let Some(m) = after.strip_prefix(':') {
-        let digits: String = m.chars().take_while(|c| c.is_ascii_digit()).collect();
+        let digits: String = m.chars().take_while(char::is_ascii_digit).collect();
         minute = digits.parse().ok()?;
         after = &m[digits.len()..];
     }
@@ -1481,7 +1475,7 @@ fn reset_time(text: &str, now: u64) -> Option<u64> {
     // SAFETY: localtime_r only writes the `tm` it is given.
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     // SAFETY: localtime_r only writes the `tm` it is given.
-    if unsafe { libc::localtime_r(&t, &mut tm) }.is_null() {
+    if unsafe { libc::localtime_r(&raw const t, &raw mut tm) }.is_null() {
         return None;
     }
     let since_midnight = (tm.tm_hour * 3600 + tm.tm_min * 60 + tm.tm_sec) as u64;
@@ -1513,7 +1507,7 @@ fn reset_date(rest: &str, now: u64) -> Option<u64> {
         let start = s.find(|c: char| c.is_ascii_digit())?;
         let text: String = s[start..]
             .chars()
-            .take_while(|c| c.is_ascii_digit())
+            .take_while(char::is_ascii_digit)
             .collect();
         Some((text.parse().ok()?, start + text.len()))
     };
@@ -1554,7 +1548,7 @@ fn reset_date(rest: &str, now: u64) -> Option<u64> {
     // SAFETY: localtime_r only writes the `tm` it is given.
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     // SAFETY: localtime_r only writes the `tm` it is given.
-    if unsafe { libc::localtime_r(&t, &mut tm) }.is_null() {
+    if unsafe { libc::localtime_r(&raw const t, &raw mut tm) }.is_null() {
         return None;
     }
     for year in [tm.tm_year, tm.tm_year + 1] {
@@ -1567,7 +1561,7 @@ fn reset_date(rest: &str, now: u64) -> Option<u64> {
         want.tm_min = minute as i32;
         want.tm_isdst = -1;
         // SAFETY: mktime only reads and normalises the `tm` it is given.
-        let stamp = unsafe { libc::mktime(&mut want) };
+        let stamp = unsafe { libc::mktime(&raw mut want) };
         if stamp > 0 && stamp as u64 > now && stamp as u64 <= now + MAX_RESET_AHEAD {
             return Some(stamp as u64);
         }

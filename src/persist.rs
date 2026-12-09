@@ -198,13 +198,12 @@ pub fn note_running(names: &[String]) -> Result<()> {
 pub fn were_running() -> Vec<String> {
     running_file()
         .and_then(|path| Ok(fs::read_to_string(path)?))
-        .map(|text| {
+        .map_or_default(|text| {
             text.lines()
                 .filter(|n| crate::protocol::valid_session_name(n))
                 .map(str::to_owned)
                 .collect()
         })
-        .unwrap_or_default()
 }
 
 pub fn state_dir() -> Result<PathBuf> {
@@ -275,8 +274,7 @@ pub fn dormant_sessions(running: &[String]) -> Vec<Dormant> {
     let mut closed: Vec<Dormant> = load_hive(LAST)
         .ok()
         .flatten()
-        .map(|hive| hive.sessions)
-        .unwrap_or_default()
+        .map_or_default(|hive| hive.sessions)
         .into_iter()
         .filter(|(name, _)| !running.contains(name) && !stopped.iter().any(|d| d.name == *name))
         .map(|(name, session)| Dormant {

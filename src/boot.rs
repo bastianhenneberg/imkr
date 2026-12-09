@@ -249,7 +249,7 @@ fn status() -> Result<()> {
             println!(
                 "unit: {} is not imkr's, left alone",
                 crate::app::tilde(&path)
-            )
+            );
         }
         (Some(_), _) => println!("unit: {}", crate::app::tilde(&path)),
         (None, true) => println!(

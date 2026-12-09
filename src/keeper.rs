@@ -415,7 +415,7 @@ fn account_in(
 ) -> Option<crate::account::Account> {
     let all = store.of_tool(tool);
     match dir {
-        None => all.into_iter().find(|a| a.is_standard()),
+        None => all.into_iter().find(super::account::Account::is_standard),
         Some(dir) => all
             .into_iter()
             .find(|a| store.dir_of(a).is_some_and(|own| own == dir)),
@@ -521,8 +521,7 @@ fn start_in(tool: &str, config: &crate::config::Config) -> (String, String, Opti
     let label = |name: &str| {
         let shown = store
             .find(tool, name)
-            .map(|a| crate::account::shown(&store, &a))
-            .unwrap_or_else(|| name.to_owned());
+            .map_or_else(|| name.to_owned(), |a| crate::account::shown(&store, &a));
         // The window that matters: the one at the threshold, else the week.
         let window = crate::usage::numbers_for(&numbers, tool, name).and_then(|usage| {
             match threshold.filter(|at| crate::usage::reaches(usage, *at)) {
@@ -758,7 +757,7 @@ pub fn keeper(args: &[String], host: Option<String>) -> Result<()> {
                 println!("brought keeper {name}'s folder back from AI Brain");
             }
             Err(e) if !json => {
-                eprintln!("imkr: could not bring the folder back from AI Brain: {e:#}")
+                eprintln!("imkr: could not bring the folder back from AI Brain: {e:#}");
             }
             _ => {}
         }
@@ -818,8 +817,7 @@ const MAIL_SHARE: f32 = 0.74;
 /// when it fails: a keeper without it still works.
 fn mail_pane(socket: &Path, agent: PaneId) {
     let imkr = crate::protocol::own_exe()
-        .map(|exe| exe.display().to_string())
-        .unwrap_or_else(|_| "imkr".to_owned());
+        .map_or_else(|_| "imkr".to_owned(), |exe| exe.display().to_string());
     let reply = client::request_at(
         socket,
         Request::New {
@@ -1066,145 +1064,138 @@ pub fn spawn(args: &[String], host: Option<String>) -> Result<()> {
         return Ok(());
     }
 
-    let bee = match &host {
-        Some(host) => {
-            let mut there = vec![
-                "spawn",
-                name.as_str(),
-                "--brief",
-                "-",
-                "--from",
-                from.as_str(),
-                "--json",
-            ];
-            let task_text = task.map(|t| t.to_string());
-            if let Some(by) = &by {
-                there.extend(["--by", by]);
-            }
-            match &review {
-                Some(review) => review_args(
-                    &mut there,
-                    review,
-                    dir.as_deref(),
-                    account.as_deref(),
-                    task_text.as_deref(),
-                ),
-                None => {
-                    if let Some(dir) = &dir {
-                        there.extend(["--dir", dir]);
-                    }
-                    if worktree {
-                        there.push("--worktree");
-                    }
-                    if let Some(task) = &task_text {
-                        there.extend(["--task", task]);
-                    }
-                    if let Some(account) = &account {
-                        there.extend(["--account", account]);
-                    }
-                }
-            }
-            let out = client::remote_output(host, &there, &text).map_err(|e| {
-                if review.is_some() {
-                    too_old(host, e)
-                } else {
-                    e
-                }
-            })?;
-            let value: serde_json::Value = serde_json::from_str(out.trim())
-                .with_context(|| format!("{host} answered {:?}", out.trim()))?;
-            client::remember_host(host);
-            let pane = value["pane"].as_u64().unwrap_or_default();
-            let bee = Bee {
-                name: name.clone(),
-                // The name this machine reaches it by.
-                address: format!("{host}:{name}/{pane}"),
-                host: Some(host.clone()),
-                dir: value["dir"].as_str().map(str::to_owned),
-                worktree,
-                task,
-                brief: value["brief"].as_str().unwrap_or_default().to_owned(),
-                at: crate::persist::now(),
-            };
-            let chosen = value["account"].as_str().map(|a| format!("{host}: {a}"));
-            (bee, value["asking"].as_bool() == Some(true), chosen)
+    let bee = if let Some(host) = &host {
+        let mut there = vec![
+            "spawn",
+            name.as_str(),
+            "--brief",
+            "-",
+            "--from",
+            from.as_str(),
+            "--json",
+        ];
+        let task_text = task.map(|t| t.to_string());
+        if let Some(by) = &by {
+            there.extend(["--by", by]);
         }
-        None => {
-            if session_taken(name) {
-                bail!("there is a session {name} already");
+        if let Some(review) = &review {
+            review_args(
+                &mut there,
+                review,
+                dir.as_deref(),
+                account.as_deref(),
+                task_text.as_deref(),
+            );
+        } else {
+            if let Some(dir) = &dir {
+                there.extend(["--dir", dir]);
             }
-            let (config, _) = crate::config::Config::load();
-            let (tool, agent, chosen) = agent_for(account.as_deref(), &config)?;
-            let (brief, cwd) = match &review {
-                Some(review) => {
-                    let made = review_brief(
-                        name,
-                        &from,
-                        task,
-                        review,
-                        dir.as_deref(),
-                        &tool,
-                        &agent,
-                        &text,
-                        true,
-                    )?;
-                    for warning in &made.warnings {
-                        eprintln!("{warning}");
-                    }
-                    if let Some(target) = &made.target {
-                        // The server, and with it the bee's shell, inherits it.
-                        // SAFETY: no other thread runs yet.
-                        unsafe { std::env::set_var("CARGO_TARGET_DIR", target) };
-                    }
-                    let path = keep_brief(&crate::persist::state_dir()?, name, &made.text)?;
-                    (path, made.tree)
-                }
-                None => {
-                    let brief = brief.as_deref().unwrap_or("-");
-                    let path = if brief == "-" {
-                        keep_brief(&crate::persist::state_dir()?, name, &text)?
-                    } else {
-                        std::fs::canonicalize(brief)?
-                    };
-                    let cwd = match &dir {
-                        Some(dir) => crate::template::home_dir(std::path::Path::new(dir)),
-                        None => std::env::current_dir()?,
-                    };
-                    (path, cwd)
-                }
-            };
-            if let Ok(store) = crate::account::Store::here() {
-                let from = crate::account::variables("claude")
-                    .first()
-                    .and_then(std::env::var_os)
-                    .map(PathBuf::from);
-                carry_starters_trust(&store, from.as_deref(), &agent, &trust_dirs(&cwd, worktree));
+            if worktree {
+                there.push("--worktree");
             }
-            let (socket, pane, dir, ready) = start(name, &cwd, worktree, by.clone(), &agent)?;
-            let brief = brief.display().to_string();
-            let asking = ready == Ready::Asking;
-            if !asking {
-                client::request_at(
-                    &socket,
-                    Request::Message {
-                        to: pane.to_string(),
-                        text: brief_message(&brief, task),
-                        from: from.clone(),
-                    },
-                )?;
+            if let Some(task) = &task_text {
+                there.extend(["--task", task]);
             }
-            let bee = Bee {
-                name: name.clone(),
-                address: address(name, pane),
-                host: None,
-                dir: Some(dir.display().to_string()),
-                worktree,
-                task,
-                brief,
-                at: crate::persist::now(),
-            };
-            (bee, asking, chosen)
+            if let Some(account) = &account {
+                there.extend(["--account", account]);
+            }
         }
+        let out = client::remote_output(host, &there, &text).map_err(|e| {
+            if review.is_some() {
+                too_old(host, e)
+            } else {
+                e
+            }
+        })?;
+        let value: serde_json::Value = serde_json::from_str(out.trim())
+            .with_context(|| format!("{host} answered {:?}", out.trim()))?;
+        client::remember_host(host);
+        let pane = value["pane"].as_u64().unwrap_or_default();
+        let bee = Bee {
+            name: name.clone(),
+            // The name this machine reaches it by.
+            address: format!("{host}:{name}/{pane}"),
+            host: Some(host.clone()),
+            dir: value["dir"].as_str().map(str::to_owned),
+            worktree,
+            task,
+            brief: value["brief"].as_str().unwrap_or_default().to_owned(),
+            at: crate::persist::now(),
+        };
+        let chosen = value["account"].as_str().map(|a| format!("{host}: {a}"));
+        (bee, value["asking"].as_bool() == Some(true), chosen)
+    } else {
+        if session_taken(name) {
+            bail!("there is a session {name} already");
+        }
+        let (config, _) = crate::config::Config::load();
+        let (tool, agent, chosen) = agent_for(account.as_deref(), &config)?;
+        let (brief, cwd) = if let Some(review) = &review {
+            let made = review_brief(
+                name,
+                &from,
+                task,
+                review,
+                dir.as_deref(),
+                &tool,
+                &agent,
+                &text,
+                true,
+            )?;
+            for warning in &made.warnings {
+                eprintln!("{warning}");
+            }
+            if let Some(target) = &made.target {
+                // The server, and with it the bee's shell, inherits it.
+                // SAFETY: no other thread runs yet.
+                unsafe { std::env::set_var("CARGO_TARGET_DIR", target) };
+            }
+            let path = keep_brief(&crate::persist::state_dir()?, name, &made.text)?;
+            (path, made.tree)
+        } else {
+            let brief = brief.as_deref().unwrap_or("-");
+            let path = if brief == "-" {
+                keep_brief(&crate::persist::state_dir()?, name, &text)?
+            } else {
+                std::fs::canonicalize(brief)?
+            };
+            let cwd = match &dir {
+                Some(dir) => crate::template::home_dir(std::path::Path::new(dir)),
+                None => std::env::current_dir()?,
+            };
+            (path, cwd)
+        };
+        if let Ok(store) = crate::account::Store::here() {
+            let from = crate::account::variables("claude")
+                .first()
+                .and_then(std::env::var_os)
+                .map(PathBuf::from);
+            carry_starters_trust(&store, from.as_deref(), &agent, &trust_dirs(&cwd, worktree));
+        }
+        let (socket, pane, dir, ready) = start(name, &cwd, worktree, by.clone(), &agent)?;
+        let brief = brief.display().to_string();
+        let asking = ready == Ready::Asking;
+        if !asking {
+            client::request_at(
+                &socket,
+                Request::Message {
+                    to: pane.to_string(),
+                    text: brief_message(&brief, task),
+                    from: from.clone(),
+                },
+            )?;
+        }
+        let bee = Bee {
+            name: name.clone(),
+            address: address(name, pane),
+            host: None,
+            dir: Some(dir.display().to_string()),
+            worktree,
+            task,
+            brief,
+            at: crate::persist::now(),
+        };
+        (bee, asking, chosen)
     };
     let (bee, asking, chosen) = bee;
     if mine {

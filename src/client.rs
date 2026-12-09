@@ -124,7 +124,7 @@ impl Drop for Conn {
 /// A machine in the user's Tailscale network.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TailnetPeer {
-    /// Its MagicDNS name, which ssh reaches it by.
+    /// Its `MagicDNS` name, which ssh reaches it by.
     pub name: String,
     pub online: bool,
     pub os: String,
@@ -333,16 +333,15 @@ pub fn reexec_target() -> Option<Remote> {
     // SAFETY: called first in main, before any thread starts.
     unsafe { std::env::remove_var(REEXEC) };
     let (host, name) = crate::protocol::split_target(&target);
-    match host {
-        Some(host) => Some(Remote {
+    if let Some(host) = host {
+        Some(Remote {
             host: host.to_owned(),
             session: Some(name.to_owned()),
-        }),
-        None => {
-            // SAFETY: as above.
-            unsafe { std::env::set_var("IMKR_SESSION", name) };
-            None
-        }
+        })
+    } else {
+        // SAFETY: as above.
+        unsafe { std::env::set_var("IMKR_SESSION", name) };
+        None
     }
 }
 
@@ -406,10 +405,7 @@ fn ask_session_name(host: Option<&str>) -> Result<String> {
     if !io::stdin().is_terminal() {
         return offer.with_context(|| format!("no session runs on {place}: name one with -s NAME"));
     }
-    let shown = offer
-        .as_ref()
-        .map(|o| format!(" [{o}]"))
-        .unwrap_or_default();
+    let shown = offer.as_ref().map_or_default(|o| format!(" [{o}]"));
     loop {
         eprint!("No session runs on {place} yet. Name for a new one{shown}: ");
         let mut line = String::new();
@@ -550,14 +546,13 @@ pub fn forget_host(host: &str) -> bool {
 pub fn remembered_hosts() -> Vec<String> {
     hosts_file()
         .and_then(|path| Ok(std::fs::read_to_string(path)?))
-        .map(|text| {
+        .map_or_default(|text| {
             text.lines()
                 .map(str::trim)
                 .filter(|l| !l.is_empty())
                 .map(str::to_owned)
                 .collect()
         })
-        .unwrap_or_default()
 }
 
 /// The sessions on this machine: those running, then those stopped or
@@ -720,7 +715,7 @@ pub fn run(start: bool, alone: bool, remote: Option<Remote>, last: bool) -> Resu
                 remote = Some(Remote {
                     host,
                     session: Some(last_name),
-                })
+                });
             }
             // SAFETY: nothing else runs yet, no thread reads the environment.
             None => unsafe { std::env::set_var("IMKR_SESSION", last_name) },
@@ -755,8 +750,8 @@ pub fn run(start: bool, alone: bool, remote: Option<Remote>, last: bool) -> Resu
     *SHOWN_HOST.lock_ok() = host.clone();
     *SHOWN_SESSION.lock_ok() = name.clone();
     let exe = std::env::current_exe().ok();
-    let conn = match &remote {
-        Some(r) => match Conn::remote(&r.host, r.session.as_deref(), start).or_else(|e| {
+    let conn = if let Some(r) = &remote {
+        match Conn::remote(&r.host, r.session.as_deref(), start).or_else(|e| {
             offer_install(&r.host, e)?;
             Conn::remote(&r.host, r.session.as_deref(), start)
         }) {
@@ -772,16 +767,15 @@ pub fn run(start: bool, alone: bool, remote: Option<Remote>, last: bool) -> Resu
                 connect(None, &name)?
             }
             Err(e) => return Err(e),
-        },
-        None => {
-            let path = socket_path()?;
-            let stream = match UnixStream::connect(&path) {
-                Ok(stream) => stream,
-                Err(_) if start => start_server(&path, None)?,
-                Err(_) => bail!("no imkr server running"),
-            };
-            Conn::local(stream)?
         }
+    } else {
+        let path = socket_path()?;
+        let stream = match UnixStream::connect(&path) {
+            Ok(stream) => stream,
+            Err(_) if start => start_server(&path, None)?,
+            Err(_) => bail!("no imkr server running"),
+        };
+        Conn::local(stream)?
     };
     remember_place(host.as_deref(), &name);
 
@@ -972,7 +966,7 @@ pub fn run(start: bool, alone: bool, remote: Option<Remote>, last: bool) -> Resu
 }
 
 /// What this terminal can do. Images only where the kitty graphics protocol
-/// is known to work: kitty, Ghostty and WezTerm, and never inside tmux,
+/// is known to work: kitty, Ghostty and `WezTerm`, and never inside tmux,
 /// which does not pass it on. `IMKR_GRAPHICS=1` or `0` decides instead.
 fn caps() -> Caps {
     let env = |name: &str| std::env::var(name).unwrap_or_default();
@@ -1114,16 +1108,15 @@ pub fn request_at(path: &Path, request: Request) -> Result<serde_json::Value> {
 
 /// The session `name` on `host` (`None`: this machine), started if needed.
 fn connect(host: Option<&str>, name: &str) -> Result<Conn> {
-    match host {
-        Some(host) => Conn::remote(host, Some(name), true),
-        None => {
-            let path = session_socket(name)?;
-            let stream = match UnixStream::connect(&path) {
-                Ok(stream) => stream,
-                Err(_) => start_server(&path, Some(name))?,
-            };
-            Conn::local(stream)
-        }
+    if let Some(host) = host {
+        Conn::remote(host, Some(name), true)
+    } else {
+        let path = session_socket(name)?;
+        let stream = match UnixStream::connect(&path) {
+            Ok(stream) => stream,
+            Err(_) => start_server(&path, Some(name))?,
+        };
+        Conn::local(stream)
     }
 }
 
@@ -1255,18 +1248,17 @@ pub fn snapshot_everywhere(
 ) -> Result<crate::persist::Hive> {
     let mut hive = snapshot_all_but(own)?;
     for host in known_hosts() {
-        match remote_snapshot(&host) {
-            Ok(there) => hive.machines.push(crate::persist::HiveMachine {
+        if let Ok(there) = remote_snapshot(&host) {
+            hive.machines.push(crate::persist::HiveMachine {
                 name: host,
                 hostname: there.machine,
                 id: there.machine_id,
                 sessions: there.sessions,
-            }),
-            Err(_) => {
-                let before = previous.and_then(|p| p.machines.iter().find(|m| m.name == host));
-                if let Some(before) = before {
-                    hive.machines.push(before.clone());
-                }
+            });
+        } else {
+            let before = previous.and_then(|p| p.machines.iter().find(|m| m.name == host));
+            if let Some(before) = before {
+                hive.machines.push(before.clone());
             }
         }
     }
@@ -1769,7 +1761,8 @@ impl std::fmt::Display for NoAnswer {
 impl std::error::Error for NoAnswer {}
 
 fn never_started(e: &anyhow::Error) -> bool {
-    e.chain().any(|cause| cause.is::<NotSpawned>())
+    e.chain()
+        .any(<dyn std::error::Error + 'static>::is::<NotSpawned>)
 }
 
 /// Starts session `name` here with `layout`, unless it runs. True when

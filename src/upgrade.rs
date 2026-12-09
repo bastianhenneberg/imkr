@@ -325,7 +325,7 @@ impl AdoptedChild {
     fn wait_pid(&self, flags: libc::c_int) -> io::Result<Option<ExitStatus>> {
         let mut status = 0;
         // SAFETY: waitpid on our own child.
-        match unsafe { libc::waitpid(self.pid as libc::pid_t, &mut status, flags) } {
+        match unsafe { libc::waitpid(self.pid as libc::pid_t, &raw mut status, flags) } {
             0 => Ok(None),
             -1 => {
                 let e = io::Error::last_os_error();
@@ -422,7 +422,7 @@ impl ForeignChild {
         };
         loop {
             // SAFETY: one valid pollfd.
-            match unsafe { libc::poll(&mut poll, 1, timeout) } {
+            match unsafe { libc::poll(&raw mut poll, 1, timeout) } {
                 -1 if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted => {}
                 -1 => return true,
                 n => return n > 0,

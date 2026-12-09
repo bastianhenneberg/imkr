@@ -53,7 +53,7 @@ pub const HOSTS_ENV: &str = "IMKR_HOSTS_TOO";
 /// notes the address that machine came from.
 pub const CALLER_ENV: &str = "IMKR_CALLER";
 
-/// Whether `address` is in 100.64.0.0/10, where Tailscale and NetBird
+/// Whether `address` is in 100.64.0.0/10, where Tailscale and `NetBird`
 /// hand out theirs: a machine of the user's own VPN.
 pub fn in_vpn(address: &str) -> bool {
     match address.parse::<IpAddr>() {
@@ -225,7 +225,7 @@ const SSH_KNOWS_FOR: Duration = Duration::from_secs(300);
 static SSH_KNOWS: Mutex<BTreeMap<String, (Instant, bool)>> = Mutex::new(BTreeMap::new());
 
 /// Whether ssh reaches `host` by its name: `~/.ssh/config` gives it
-/// another host name. A name that only resolves (NetBird's DNS does that
+/// another host name. A name that only resolves (`NetBird`'s DNS does that
 /// for every peer) is not enough: ssh would log in as the user here, with
 /// no key for that machine, where the register knows user and address.
 fn ssh_knows(host: &str) -> bool {
@@ -492,10 +492,7 @@ pub fn register_to_send() -> String {
 /// What `imkr hosts add NAME` does to the register: the machine is in
 /// again, newer than its removal, at `route` if one is given.
 pub fn register_add(name: &str, route: &Route) {
-    let id = host_ids()
-        .get(name)
-        .map(|h| h.id.clone())
-        .unwrap_or_default();
+    let id = host_ids().get(name).map_or_default(|h| h.id.clone());
     change_register(|entries| {
         let now = crate::persist::now();
         let mut found = false;
@@ -532,10 +529,7 @@ pub fn register_add(name: &str, route: &Route) {
 /// time, which travels to the other machines. False if the register did
 /// not know `name`.
 pub fn register_remove(name: &str) -> (bool, crate::pairing::Changes) {
-    let id = host_ids()
-        .get(name)
-        .map(|h| h.id.clone())
-        .unwrap_or_default();
+    let id = host_ids().get(name).map_or_default(|h| h.id.clone());
     let mut found = false;
     let (_, changes) = change_register_noting(|entries| {
         let now = crate::persist::now();
@@ -960,7 +954,7 @@ fn reach(entry: &Entry) -> Option<Vec<crate::protocol::SessionInfo>> {
 }
 
 /// `imkr hosts vpn`: the machines of the Tailscale network, the user's
-/// own, and what imkr knows of each. None of them is tried. NetBird's
+/// own, and what imkr knows of each. None of them is tried. `NetBird`'s
 /// peers are not listed: its network is shared with other people.
 pub fn print_vpn() -> Result<()> {
     let tailnet = crate::client::tailnet_peers();

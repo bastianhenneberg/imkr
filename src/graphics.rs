@@ -39,49 +39,43 @@ impl Scanner {
         while i < data.len() {
             if self.in_command {
                 // The body runs to the string terminator `ESC \`.
-                match find(&data[i..], b"\x1b\\") {
-                    Some(end) => {
-                        let body = data[i..i + end].to_vec();
-                        if body.len() <= MAX_COMMAND {
-                            out.push(Chunk::Graphics(body));
-                        }
+                if let Some(end) = find(&data[i..], b"\x1b\\") {
+                    let body = data[i..i + end].to_vec();
+                    if body.len() <= MAX_COMMAND {
+                        out.push(Chunk::Graphics(body));
+                    }
+                    self.in_command = false;
+                    i += end + 2;
+                } else {
+                    // Keep the rest for the next read, including a lone
+                    // ESC at the end that may start the terminator.
+                    if data.len() - i <= MAX_COMMAND {
+                        self.pending = data[i..].to_vec();
+                    } else {
                         self.in_command = false;
-                        i += end + 2;
                     }
-                    None => {
-                        // Keep the rest for the next read, including a lone
-                        // ESC at the end that may start the terminator.
-                        if data.len() - i <= MAX_COMMAND {
-                            self.pending = data[i..].to_vec();
-                        } else {
-                            self.in_command = false;
-                        }
-                        break;
-                    }
+                    break;
                 }
                 continue;
             }
-            match find(&data[i..], b"\x1b_G") {
-                Some(start) => {
-                    text.extend_from_slice(&data[i..i + start]);
-                    if !text.is_empty() {
-                        out.push(Chunk::Text(std::mem::take(&mut text)));
-                    }
-                    self.in_command = true;
-                    i += start + 3;
+            if let Some(start) = find(&data[i..], b"\x1b_G") {
+                text.extend_from_slice(&data[i..i + start]);
+                if !text.is_empty() {
+                    out.push(Chunk::Text(std::mem::take(&mut text)));
                 }
-                None => {
-                    // A command may start across the read boundary: hold
-                    // back a trailing `ESC` or `ESC _`.
-                    let rest = &data[i..];
-                    let keep = [b"\x1b_".as_slice(), b"\x1b"]
-                        .iter()
-                        .find(|p| rest.ends_with(p))
-                        .map_or(0, |p| p.len());
-                    text.extend_from_slice(&rest[..rest.len() - keep]);
-                    self.pending = rest[rest.len() - keep..].to_vec();
-                    break;
-                }
+                self.in_command = true;
+                i += start + 3;
+            } else {
+                // A command may start across the read boundary: hold
+                // back a trailing `ESC` or `ESC _`.
+                let rest = &data[i..];
+                let keep = [b"\x1b_".as_slice(), b"\x1b"]
+                    .iter()
+                    .find(|p| rest.ends_with(p))
+                    .map_or(0, |p| p.len());
+                text.extend_from_slice(&rest[..rest.len() - keep]);
+                self.pending = rest[rest.len() - keep..].to_vec();
+                break;
             }
         }
         if !text.is_empty() {
@@ -224,14 +218,14 @@ pub fn cell_size(
 
 fn decode_base64(text: &[u8]) -> Option<Vec<u8>> {
     let value = |c: u8| -> Option<u32> {
-        Some(match c {
+        Some(u32::from(match c {
             b'A'..=b'Z' => c - b'A',
             b'a'..=b'z' => c - b'a' + 26,
             b'0'..=b'9' => c - b'0' + 52,
             b'+' => 62,
             b'/' => 63,
             _ => return None,
-        } as u32)
+        }))
     };
     let mut out = Vec::new();
     for chunk in text.chunks(4) {

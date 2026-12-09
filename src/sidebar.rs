@@ -365,16 +365,12 @@ pub fn lines(data: &Data, width: u16) -> Vec<(Line<'static>, Option<Target>)> {
                 right.chars().count() + 1 + lead.chars().count() + mark.chars().count(),
             );
             let name = fit(&session.name, room);
-            let place = session
-                .elsewhere
-                .as_ref()
-                .map(|m| {
-                    fit(
-                        &format!(" · {m}"),
-                        room.saturating_sub(name.chars().count()),
-                    )
-                })
-                .unwrap_or_default();
+            let place = session.elsewhere.as_ref().map_or_default(|m| {
+                fit(
+                    &format!(" · {m}"),
+                    room.saturating_sub(name.chars().count()),
+                )
+            });
             let pad = width.saturating_sub(
                 lead.chars().count()
                     + mark.chars().count()
@@ -563,7 +559,7 @@ pub fn lines(data: &Data, width: u16) -> Vec<(Line<'static>, Option<Target>)> {
                 }),
             }
         }
-        let rank = |m: Option<&str>| !(m.is_none() || m.is_some_and(|m| m.starts_with('⌂')));
+        let rank = |m: Option<&str>| !m.is_none_or(|m| m.starts_with('⌂'));
         groups.sort_by(|a, b| {
             (rank(a.machine), a.machine, !a.keeper, a.session).cmp(&(
                 rank(b.machine),

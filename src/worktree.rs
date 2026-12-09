@@ -259,7 +259,7 @@ pub fn expand(base: &Path, pattern: &str) -> Vec<PathBuf> {
                 continue;
             };
             let mut names: Vec<String> = entries
-                .filter_map(|e| e.ok())
+                .filter_map(std::result::Result::ok)
                 .map(|e| e.file_name().to_string_lossy().into_owned())
                 .collect();
             names.sort();
@@ -356,9 +356,7 @@ pub fn list(from: &Path) -> Result<Vec<Info>> {
         if same_dir(&dir, &main) {
             continue;
         }
-        let changed = git(&dir, &["status", "--porcelain"])
-            .map(|s| s.lines().count())
-            .unwrap_or(0);
+        let changed = git(&dir, &["status", "--porcelain"]).map_or(0, |s| s.lines().count());
         let (ahead, merged) = if branch.is_empty() {
             (0, false)
         } else {
@@ -371,8 +369,7 @@ pub fn list(from: &Path) -> Result<Vec<Info>> {
         let name = dir
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
-            .map(|n| old_name(&main, &n).map(str::to_owned).unwrap_or(n))
-            .unwrap_or_default();
+            .map_or_default(|n| old_name(&main, &n).map(str::to_owned).unwrap_or(n));
         out.push(Info {
             name: if branch.is_empty() {
                 name

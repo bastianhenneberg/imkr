@@ -555,7 +555,7 @@ fn main() -> Result<()> {
         ["hosts", ..] => cli::hosts(&args[1..]),
         ["gate", ..] => pairing::gate(&args[1..]),
         ["settings", ..] => cli::settings(&args[1..]),
-        ["plugins"] | ["plugin"] | ["plugin", "ls"] => cli::plugins(),
+        ["plugins" | "plugin"] | ["plugin", "ls"] => cli::plugins(),
         ["plugin", ..] => cli::plugin(&args[1..]),
         ["account" | "accounts", ..] => cli::account(&args[1..]),
         ["outbox", ..] => cli::outbox(&args[1..]),

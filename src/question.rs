@@ -772,8 +772,7 @@ fn follow_pane(
 ) -> Result<u64> {
     use crate::protocol::Request;
     let imkr = crate::protocol::own_exe()
-        .map(|exe| exe.display().to_string())
-        .unwrap_or_else(|_| "imkr".to_owned());
+        .map_or_else(|_| "imkr".to_owned(), |exe| exe.display().to_string());
     if let Some(beside) = beside {
         crate::client::request_at(socket, Request::Reveal { pane: beside })?;
     }

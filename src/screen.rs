@@ -28,7 +28,7 @@ use serde_json::{Value, json};
 pub const SHOT_WIDTH: u32 = 1280;
 
 /// How long a permission given with `ask` lasts.
-pub const GRANT_FOR: Duration = Duration::from_secs(30 * 60);
+pub const GRANT_FOR: Duration = Duration::from_mins(30);
 
 /// How long `imkr screen` waits for an answer to its request.
 pub const ASK_FOR: Duration = Duration::from_secs(90);
@@ -38,7 +38,7 @@ pub const BUSY_FOR: Duration = Duration::from_secs(5);
 
 /// An input daemon older than this is worth a word: `ydotoold` has been
 /// seen to deliver pointer motion but no clicks or keys after weeks.
-const DAEMON_OLD: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+const DAEMON_OLD: Duration = Duration::from_hours(168);
 
 // ---------------------------------------------------------------------------
 // What a backend answers with
@@ -515,8 +515,7 @@ impl Hyprland {
             .tool("locale")
             .arg("charmap")
             .output()
-            .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
-            .unwrap_or_default();
+            .map_or_default(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned());
         // No `locale` command at all: let the text through rather than
         // refuse on every system that does not ship one.
         if charmap.is_empty() || charmap.eq_ignore_ascii_case("UTF-8") {
@@ -795,28 +794,23 @@ impl Desktop for Hyprland {
 /// and a screenshot would be the lock screen with whatever was typed
 /// into it. So: locked means nothing happens.
 fn session_locked(monitors: &Value) -> bool {
-    monitors
-        .as_array()
-        .map(|ms| {
-            ms.iter().any(|m| {
-                m["solitaryBlockedBy"]
-                    .as_array()
-                    .is_some_and(|why| why.iter().any(|w| w == "LOCK"))
-            })
+    monitors.as_array().is_some_and(|ms| {
+        ms.iter().any(|m| {
+            m["solitaryBlockedBy"]
+                .as_array()
+                .is_some_and(|why| why.iter().any(|w| w == "LOCK"))
         })
-        .unwrap_or(false)
+    })
 }
 
 /// Whether `program` is in the PATH.
 fn which(program: &str) -> bool {
-    std::env::var_os("PATH")
-        .map(|path| {
-            std::env::split_paths(&path).any(|dir| {
-                let file = dir.join(program);
-                file.is_file() && std::fs::metadata(&file).is_ok()
-            })
+    std::env::var_os("PATH").is_some_and(|path| {
+        std::env::split_paths(&path).any(|dir| {
+            let file = dir.join(program);
+            file.is_file() && std::fs::metadata(&file).is_ok()
         })
-        .unwrap_or(false)
+    })
 }
 
 /// The pid of a process named exactly `name`, as `pgrep -x` finds it, read
@@ -848,7 +842,7 @@ fn running_for(pid: u32) -> Option<Duration> {
     let hz = 100; // CLOCK_TCK is 100 on every Linux imkr runs on.
     let uptime = std::fs::read_to_string("/proc/uptime").ok()?;
     let up: f64 = uptime.split_whitespace().next()?.parse().ok()?;
-    let started = ticks as f64 / hz as f64;
+    let started = ticks as f64 / f64::from(hz);
     Some(Duration::from_secs_f64((up - started).max(0.0)))
 }
 
@@ -954,21 +948,20 @@ pub fn shot(
                 .unwrap_or(0),
         ),
     };
-    let whole = (right - left).max(1) as f64;
+    let whole = f64::from((right - left).max(1));
     let scale = (f64::from(width.max(16)) / whole).min(1.0);
-    let path = match to {
-        Some(path) => path,
-        None => {
-            let dir = shot_dir()?;
-            std::fs::create_dir_all(&dir)?;
-            prune(&dir);
-            dir.join(format!("shot-{}.png", now()))
-        }
+    let path = if let Some(path) = to {
+        path
+    } else {
+        let dir = shot_dir()?;
+        std::fs::create_dir_all(&dir)?;
+        prune(&dir);
+        dir.join(format!("shot-{}.png", now()))
     };
     desk.shot(monitor, region, scale, &path)?;
     let (image_width, image_height) = png_size(&path).unwrap_or((
         (whole * scale).round() as u32,
-        ((bottom - top).max(1) as f64 * scale).round() as u32,
+        (f64::from((bottom - top).max(1)) * scale).round() as u32,
     ));
     Ok(Shot {
         path,
@@ -1125,8 +1118,7 @@ fn prune(dir: &Path) {
         let old = entry
             .metadata()
             .and_then(|m| m.modified())
-            .map(|m| m.elapsed().unwrap_or_default() > Duration::from_secs(24 * 3600))
-            .unwrap_or(false);
+            .is_ok_and(|m| m.elapsed().unwrap_or_default() > Duration::from_hours(24));
         if old {
             let _ = std::fs::remove_file(entry.path());
         }
@@ -1300,7 +1292,7 @@ fn stamp() -> String {
     // SAFETY: localtime_r only writes the `tm` it is given.
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     // SAFETY: localtime_r only writes the `tm` it is given.
-    if unsafe { libc::localtime_r(&t, &mut tm) }.is_null() {
+    if unsafe { libc::localtime_r(&raw const t, &raw mut tm) }.is_null() {
         return now().to_string();
     }
     format!(
