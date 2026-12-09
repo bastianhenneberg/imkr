@@ -6,7 +6,7 @@
 //!
 //! The other way needs no common network: through AI Brain, which knows the
 //! people and who may write to whom. imkr does not sign in there itself, it
-//! goes through `ai-brain-harness nachricht` (kontakte, senden, abholen).
+//! goes through `ai-brain-harness message` (contacts, send, fetch).
 
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
@@ -336,7 +336,7 @@ pub fn send(contact: &Contact, to: &str, text: &str, from: &str) -> Result<Strin
         }
         // The text on stdin, not in argv: every account on the machine can
         // read a command line with `ps`.
-        brain_cli(&["senden", person, "-", "--von", from, "--ziel", to], text)
+        brain_cli(&["send", person, "-", "--from", from, "--to", to], text)
             .with_context(|| format!("not sent to {} through AI Brain", contact.name))?;
         return Ok(format!(
             "{} gets it through AI Brain once their imkr asks there, within a minute while \
@@ -592,12 +592,12 @@ pub fn brain_program() -> &'static str {
     }
 }
 
-/// Runs `ai-brain-harness nachricht ARGS` with `input` on stdin; its output.
+/// Runs `ai-brain-harness message ARGS` with `input` on stdin; its output.
 /// The harness holds the sign-in to AI Brain, imkr none.
 fn brain_cli(args: &[&str], input: &str) -> Result<String> {
     let program = brain_program();
     let mut child = std::process::Command::new("timeout")
-        .args(["30", program, "nachricht"])
+        .args(["30", program, "message"])
         .args(args)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -622,7 +622,7 @@ fn brain_cli(args: &[&str], input: &str) -> Result<String> {
 /// Makes `person` from AI Brain a contact, called `alias` here: only those
 /// AI Brain lets this user write to.
 pub fn add_brain(person: &str, alias: Option<&str>) -> Result<Contact> {
-    let answer: serde_json::Value = serde_json::from_str(&brain_cli(&["kontakte", "--json"], "")?)
+    let answer: serde_json::Value = serde_json::from_str(&brain_cli(&["contacts", "--json"], "")?)
         .context("ai-brain-harness answered no list of contacts")?;
     let known = answer["kontakte"].as_array().cloned().unwrap_or_default();
     // By name or e-mail, exactly; kept under the name AI Brain says they
@@ -661,14 +661,14 @@ pub fn add_brain(person: &str, alias: Option<&str>) -> Result<Contact> {
     })?
 }
 
-/// What `ai-brain-harness nachricht abholen --json` answers.
+/// What `ai-brain-harness message fetch --json` answers.
 #[derive(Debug, Deserialize)]
 struct FetchedAll {
     #[serde(default)]
     nachrichten: Vec<Fetched>,
 }
 
-/// One message as `ai-brain-harness nachricht abholen` hands it over: given to
+/// One message as `ai-brain-harness message fetch` hands it over: given to
 /// this machine at the first fetch, again until it is confirmed.
 #[derive(Debug, Deserialize)]
 struct Fetched {
@@ -704,7 +704,7 @@ pub fn fetch_brain() -> Result<usize> {
     if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
         return Ok(0);
     }
-    let out = brain_cli(&["abholen", "--json"], "")?;
+    let out = brain_cli(&["fetch", "--json"], "")?;
     let fetched = serde_json::from_str::<FetchedAll>(&out)
         .context("ai-brain-harness answered no list of messages")?
         .nachrichten;
@@ -715,7 +715,7 @@ pub fn fetch_brain() -> Result<usize> {
     for m in fetched {
         let id = m.id;
         if seen.contains(&id) {
-            let _ = brain_cli(&["bestaetigen", &id.to_string()], "");
+            let _ = brain_cli(&["confirm", &id.to_string()], "");
             continue;
         }
         let (name, trusted) = contacts
@@ -742,7 +742,7 @@ pub fn fetch_brain() -> Result<usize> {
             seen.remove(0);
         }
         let _ = write("contact-brain-seen.json", &seen);
-        let _ = brain_cli(&["bestaetigen", &id.to_string()], "");
+        let _ = brain_cli(&["confirm", &id.to_string()], "");
     }
     Ok(count)
 }
@@ -836,7 +836,7 @@ mod tests {
 
     #[test]
     fn what_ai_brain_hands_over() {
-        // As `ai-brain-harness nachricht abholen --json` answers (#495).
+        // As `ai-brain-harness message fetch --json` answers (#495).
         let out = r#"{"nachrichten":[{"id":123,"von_person":"Alice",
             "von":"claude@omarchy:imkr/0","ziel":"api/claude","text":"hi",
             "angelegt":"2026-10-14T13:00:00Z","abholungen":2},

@@ -118,8 +118,8 @@ Colleagues with their own imkr can message your agents, and you theirs. Two ways
 flowchart TB
     A["your agent<br/>imkr msg martin:api/claude …"] --> Q{contact martin}
     Q -->|paired over a VPN| N["HTTP to martin's imkr web<br/>(NetBird, Tailscale)"]
-    Q -->|through AI Brain| B["ai-brain-harness nachricht senden<br/>→ AI Brain"]
-    B -->|every 30 s| F["martin's imkr fetches<br/>ai-brain-harness nachricht abholen"]
+    Q -->|through AI Brain| B["ai-brain-harness message send<br/>→ AI Brain"]
+    B -->|every 30 s| F["martin's imkr fetches<br/>ai-brain-harness message fetch"]
     N --> I
     F --> I["martin's inbox<br/>Ctrl+B i"]
     I -->|Enter accepts| P[typed into his pane once idle]
@@ -180,9 +180,9 @@ systems.
 flowchart LR
     E["agent waits · is done ·<br/>fails · account used up"] --> P["App::push"]
     P --> N["bell, ntfy, webhook"]
-    P --> H["ai-brain-harness meldung senden"]
+    P --> H["ai-brain-harness notice send"]
     H --> I[("AI Brain inbox<br/>kind 'imkr'")]
-    I -->|somebody ticks it off| R["ai-brain-harness meldung gelesen<br/>every 30 s"]
+    I -->|somebody ticks it off| R["ai-brain-harness notice read<br/>every 30 s"]
     R --> S["✦ of that pane goes"]
 ```
 

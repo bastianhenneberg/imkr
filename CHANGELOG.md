@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.21.147 — 2026-12-09
+
+- imkr calls `ai-brain-harness` by its English names (`message`, `notice`, `keepers`, `--from`,
+  `--machine` …). This needs ai-brain-harness 0.11.0 or newer.
+
 ## 0.21.146 — 2026-12-09
 
 - imkr brings a plain `keeper` skill: `imkr skill keeper --install`, and `imkr skill --install`

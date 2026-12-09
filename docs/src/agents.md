@@ -690,7 +690,7 @@ The keeper's agent (`default_agent`) starts with the skill `keeper` and its fold
 itself, and its result. The shared folder (`imkr share`) is for what a person looks at. What a
 keeper does is the skill's business, not imkr's. imkr brings a plain one —
 `imkr skill keeper --install` (and `imkr skill --install` adds it where none is yet) — and AI
-Brain has a fuller one (`ai-brain-harness select --dazu skill/keeper`, then
+Brain has a fuller one (`ai-brain-harness select --add skill/keeper`, then
 `ai-brain-harness sync --apply`). Without either, `imkr keeper` says so instead of starting a
 keeper that does not know its job.
 

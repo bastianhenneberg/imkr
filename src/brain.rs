@@ -106,11 +106,11 @@ fn connection() -> Option<PathBuf> {
     file.is_file().then_some(file)
 }
 
-/// Runs `ai-brain-harness meldung ARGS` with `input` on stdin; its output.
+/// Runs `ai-brain-harness notice ARGS` with `input` on stdin; its output.
 fn cli(args: &[&str], input: &str) -> Result<String> {
     let program = crate::contacts::brain_program();
     let mut child = std::process::Command::new("timeout")
-        .args([TIMEOUT, program, "meldung"])
+        .args([TIMEOUT, program, "notice"])
         .args(args)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -132,12 +132,12 @@ fn cli(args: &[&str], input: &str) -> Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// Runs `ai-brain-harness imker ARGS` (#583), giving up after `secs`.
+/// Runs `ai-brain-harness keepers ARGS` (#583), giving up after `secs`.
 fn imker(args: &[&str], secs: u32) -> Result<String> {
     let program = crate::contacts::brain_program();
     let out = std::process::Command::new("timeout")
         .arg(secs.to_string())
-        .args([program, "imker"])
+        .args([program, "keepers"])
         .args(args)
         .stdin(std::process::Stdio::null())
         .output()
@@ -206,12 +206,12 @@ pub fn mirror_keeper(
         let machine = protocol::machine_name();
         let folder_arg = folder.to_string_lossy();
         let args = [
-            "abgleichen",
-            "--rechner",
+            "sync",
+            "--machine",
             &machine,
             "--name",
             &name,
-            "--ordner",
+            "--folder",
             &folder_arg,
             "--json",
         ];
@@ -231,7 +231,7 @@ pub fn keeper_ended(name: &str) {
     let name = name.to_owned();
     std::thread::spawn(move || {
         let machine = protocol::machine_name();
-        if let Err(e) = imker(&["beendet", "--rechner", &machine, "--name", &name], 60) {
+        if let Err(e) = imker(&["ended", "--machine", &machine, "--name", &name], 60) {
             eprintln!("imkr keeper end to AI Brain: {e:#}");
         }
     });
@@ -249,12 +249,12 @@ pub fn restore_keeper(name: &str, folder: &Path) -> Result<bool> {
     let folder_arg = folder.to_string_lossy();
     imker(
         &[
-            "holen",
-            "--rechner",
+            "fetch",
+            "--machine",
             &machine,
             "--name",
             name,
-            "--ordner",
+            "--folder",
             &folder_arg,
             "--json",
         ],
@@ -284,23 +284,23 @@ fn send(note: &Note) -> Result<String> {
     cli(&args, &cut(&note.text, MAX_TEXT))
 }
 
-/// What `meldung senden` is called with.
+/// What `notice send` is called with.
 ///
 /// Its own function because the order matters and nothing else shows it:
 /// everything that is not a flag or a flag's value is the title, so the
 /// title goes **last** — a flag put after it would be read as part of it.
 fn args_for(note: &Note) -> Vec<String> {
     let mut args = vec![
-        "senden".to_owned(),
-        "--art".to_owned(),
+        "send".to_owned(),
+        "--kind".to_owned(),
         note.kind.clone(),
-        "--rechner".to_owned(),
+        "--machine".to_owned(),
         note.machine.clone(),
-        "--sitzung".to_owned(),
+        "--session".to_owned(),
         note.session.clone(),
         "--pane".to_owned(),
         note.pane.to_string(),
-        "--fenster".to_owned(),
+        "--window".to_owned(),
         note.window.to_string(),
     ];
     if !note.agent.is_empty() {
@@ -351,7 +351,7 @@ pub fn read() -> Result<usize> {
     if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
         return Ok(0);
     }
-    let out = cli(&["gelesen", "--json"], "")?;
+    let out = cli(&["read", "--json"], "")?;
     let fetched = serde_json::from_str::<Fetched>(&out)
         .context("ai-brain-harness answered no list of ticked-off events")?
         .gelesen;
@@ -373,7 +373,7 @@ pub fn read() -> Result<usize> {
             seen.remove(0);
         }
         let _ = write_file("imkr-brain-seen.json", &seen);
-        let _ = cli(&["bestaetigen", &id.to_string()], "");
+        let _ = cli(&["confirm", &id.to_string()], "");
     }
     Ok(count)
 }
@@ -429,16 +429,16 @@ mod tests {
         assert_eq!(
             args,
             [
-                "senden",
-                "--art",
+                "send",
+                "--kind",
                 "blocked",
-                "--rechner",
+                "--machine",
                 "workstation",
-                "--sitzung",
+                "--session",
                 "imkr",
                 "--pane",
                 "3",
-                "--fenster",
+                "--window",
                 "1",
                 "claude needs you",
             ]
