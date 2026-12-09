@@ -16,6 +16,30 @@ use super::{Action, App, DIR_ROWS, Mode, NewStart, Place, Prompt, PromptFor, cen
 const MAX_NAME: usize = 32;
 const MAX_PATH: usize = 400;
 
+/// The keys under a confirmation: `y` or, for a name in use, only how to
+/// cancel.
+fn confirm_keys(action: Action) -> Line<'static> {
+    if action == Action::ReuseName {
+        Line::from(vec![
+            Span::styled("any other key", Style::new().add_modifier(Modifier::BOLD)),
+            Span::raw(" cancel"),
+        ])
+    } else {
+        Line::from(vec![
+            Span::styled(
+                " y ",
+                Style::new()
+                    .fg(theme::current().on_accent)
+                    .bg(theme::current().danger)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::raw(" yes    "),
+            Span::styled("any other key", Style::new().add_modifier(Modifier::BOLD)),
+            Span::raw(" cancel"),
+        ])
+    }
+}
+
 impl App {
     /// Opens the name prompt for `target`, filled with its current name.
     pub(super) fn start_prompt(&mut self, target: RenameTarget) {
@@ -348,9 +372,33 @@ impl App {
 
     /// A warning box in the middle of the screen, asking to confirm `action`.
     pub(super) fn draw_confirm(&self, frame: &mut Frame, area: Rect, action: Action) {
+        let (title, lines) = self.confirm_text(action);
+
+        let warning = Style::new()
+            .fg(theme::current().danger)
+            .add_modifier(Modifier::BOLD);
+        let mut text = lines;
+        text.push(Line::default());
+        text.push(confirm_keys(action));
+
+        let width = sat_u16(text.iter().map(Line::width).max().unwrap_or(0)).saturating_add(6);
+        let height = sat_u16(text.len()).saturating_add(2);
+        let popup = centered(area, width, height);
+
+        let block = Block::bordered()
+            .border_type(BorderType::Rounded)
+            .border_style(warning)
+            .title(Span::styled(format!(" ⚠{title}"), warning))
+            .padding(Padding::horizontal(2));
+        frame.render_widget(Clear, popup);
+        frame.render_widget(Paragraph::new(text).block(block), popup);
+    }
+
+    /// The title and question of the confirmation for `action`.
+    fn confirm_text(&self, action: Action) -> (&'static str, Vec<Line<'static>>) {
         let shells = self.panes.len();
         let target = || self.confirm_target.clone().unwrap_or_default();
-        let (title, lines) = match action {
+        match action {
             Action::ClosePane(id) => (
                 " Close pane ",
                 vec![Line::from(format!(
@@ -417,39 +465,7 @@ impl App {
                     target()
                 ))],
             ),
-            Action::SwitchHive => (" Switch hive ", {
-                let mut lines = if self.confirm_list.is_empty() {
-                    vec![Line::from(format!(
-                        "Switch to the hive {}? Nothing else runs, nothing ends.",
-                        target()
-                    ))]
-                } else {
-                    let mut lines = vec![Line::from(format!(
-                        "Switch to the hive {}? These sessions end, into the hive `last`:",
-                        target()
-                    ))];
-                    for name in self.confirm_list.iter().take(8) {
-                        lines.push(Line::from(format!("  {name}")));
-                    }
-                    if self.confirm_list.len() > 8 {
-                        lines.push(Line::from(format!(
-                            "  … {} more",
-                            self.confirm_list.len() - 8
-                        )));
-                    }
-                    lines
-                };
-                // The hive left behind is saved as it is now.
-                if let Some(active) = persist::active_hive()
-                    .filter(|a| Some(a.as_str()) != self.confirm_target.as_deref())
-                {
-                    lines.insert(
-                        0,
-                        Line::from(format!("The hive {active} is saved first, as it is now.")),
-                    );
-                }
-                lines
-            }),
+            Action::SwitchHive => (" Switch hive ", self.switch_hive_lines(&target())),
             Action::StartArchivedHere => {
                 let (host, name) = target().split_once(':').map_or_else(
                     || (String::new(), target()),
@@ -468,54 +484,7 @@ impl App {
                     ],
                 )
             }
-            Action::ReuseName => {
-                let place = self.reuse.clone().unwrap_or(Place {
-                    host: None,
-                    name: String::new(),
-                    ..Default::default()
-                });
-                let name = &place.name;
-                let was = match self.session_info(&place) {
-                    Some(info) if info.dormant.is_some() => format!(
-                        "{name} {} · {} windows",
-                        info.dormant_label().unwrap_or_default(),
-                        info.windows
-                    ),
-                    _ => {
-                        let when = persist::archived()
-                            .iter()
-                            .find(|a| a.name == *name)
-                            .and_then(|a| protocol::chrono_like(a.saved_at))
-                            .unwrap_or_default();
-                        format!("{name} is in the archive, ended {when}")
-                            .trim_end()
-                            .to_owned()
-                    }
-                };
-                let fresh = match place.host {
-                    None => format!("start a new, empty {name}; the old one goes into the archive"),
-                    Some(_) => format!(
-                        "start a new, empty session; {name} stays as it is there, the new one gets a number"
-                    ),
-                };
-                (
-                    " Name in use ",
-                    vec![
-                        Line::from(format!("A session that does not run has this name: {was}.")),
-                        Line::default(),
-                        Line::from(vec![
-                            Span::styled(" Enter ", Style::new().add_modifier(Modifier::BOLD)),
-                            Span::raw(format!(" or n  {fresh}")),
-                        ]),
-                        Line::from(vec![
-                            Span::styled(" r ", Style::new().add_modifier(Modifier::BOLD)),
-                            Span::raw(format!(
-                                "        bring the old {name} back, with its windows"
-                            )),
-                        ]),
-                    ],
-                )
-            }
+            Action::ReuseName => (" Name in use ", self.reuse_name_lines()),
             Action::OverwriteHive => (
                 " Update hive ",
                 vec![Line::from(format!(
@@ -523,70 +492,114 @@ impl App {
                     target()
                 ))],
             ),
-            Action::AllowScreen => {
-                let (who, what) = self.screen_ask.clone().unwrap_or_default();
-                let doing = if what == "drive" {
-                    "see this screen and drive it: move the pointer, click and type"
-                } else {
-                    "see this screen: take screenshots of it"
-                };
-                (
-                    " Let an agent use this screen ",
-                    vec![
-                        Line::from(Span::styled(
-                            who,
-                            Style::new().fg(theme::current().accent).bold(),
-                        )),
-                        Line::from(format!("wants to {doing}.")),
-                        Line::from(format!(
-                            "Allowing it holds for {} minutes, for this machine only.",
-                            crate::screen::GRANT_FOR.as_secs() / 60
-                        )),
-                        Line::from(Span::styled(
-                            "Every action goes into screen.log. imkr never unlocks a \
-                             locked session and never fills in a password.",
-                            Style::new().add_modifier(Modifier::DIM),
-                        )),
-                    ],
-                )
+            Action::AllowScreen => (" Let an agent use this screen ", self.allow_screen_lines()),
+        }
+    }
+
+    /// What switching to the hive `target` ends and saves.
+    fn switch_hive_lines(&self, target: &str) -> Vec<Line<'static>> {
+        let mut lines = if self.confirm_list.is_empty() {
+            vec![Line::from(format!(
+                "Switch to the hive {target}? Nothing else runs, nothing ends."
+            ))]
+        } else {
+            let mut lines = vec![Line::from(format!(
+                "Switch to the hive {target}? These sessions end, into the hive `last`:"
+            ))];
+            for name in self.confirm_list.iter().take(8) {
+                lines.push(Line::from(format!("  {name}")));
+            }
+            if self.confirm_list.len() > 8 {
+                lines.push(Line::from(format!(
+                    "  … {} more",
+                    self.confirm_list.len() - 8
+                )));
+            }
+            lines
+        };
+        // The hive left behind is saved as it is now.
+        if let Some(active) =
+            persist::active_hive().filter(|a| Some(a.as_str()) != self.confirm_target.as_deref())
+        {
+            lines.insert(
+                0,
+                Line::from(format!("The hive {active} is saved first, as it is now.")),
+            );
+        }
+        lines
+    }
+
+    /// The choice for a name that a session that does not run has: what it
+    /// was, a new one, or the old one back.
+    fn reuse_name_lines(&self) -> Vec<Line<'static>> {
+        let place = self.reuse.clone().unwrap_or(Place {
+            host: None,
+            name: String::new(),
+            ..Default::default()
+        });
+        let name = &place.name;
+        let was = match self.session_info(&place) {
+            Some(info) if info.dormant.is_some() => format!(
+                "{name} {} · {} windows",
+                info.dormant_label().unwrap_or_default(),
+                info.windows
+            ),
+            _ => {
+                let when = persist::archived()
+                    .iter()
+                    .find(|a| a.name == *name)
+                    .and_then(|a| protocol::chrono_like(a.saved_at))
+                    .unwrap_or_default();
+                format!("{name} is in the archive, ended {when}")
+                    .trim_end()
+                    .to_owned()
             }
         };
+        let fresh = match place.host {
+            None => format!("start a new, empty {name}; the old one goes into the archive"),
+            Some(_) => format!(
+                "start a new, empty session; {name} stays as it is there, the new one gets a number"
+            ),
+        };
+        vec![
+            Line::from(format!("A session that does not run has this name: {was}.")),
+            Line::default(),
+            Line::from(vec![
+                Span::styled(" Enter ", Style::new().add_modifier(Modifier::BOLD)),
+                Span::raw(format!(" or n  {fresh}")),
+            ]),
+            Line::from(vec![
+                Span::styled(" r ", Style::new().add_modifier(Modifier::BOLD)),
+                Span::raw(format!(
+                    "        bring the old {name} back, with its windows"
+                )),
+            ]),
+        ]
+    }
 
-        let warning = Style::new()
-            .fg(theme::current().danger)
-            .add_modifier(Modifier::BOLD);
-        let mut text = lines;
-        text.push(Line::default());
-        if action == Action::ReuseName {
-            text.push(Line::from(vec![
-                Span::styled("any other key", Style::new().add_modifier(Modifier::BOLD)),
-                Span::raw(" cancel"),
-            ]));
+    /// Who wants to use the screen, how, and for how long it is allowed.
+    fn allow_screen_lines(&self) -> Vec<Line<'static>> {
+        let (who, what) = self.screen_ask.clone().unwrap_or_default();
+        let doing = if what == "drive" {
+            "see this screen and drive it: move the pointer, click and type"
         } else {
-            text.push(Line::from(vec![
-                Span::styled(
-                    " y ",
-                    Style::new()
-                        .fg(theme::current().on_accent)
-                        .bg(theme::current().danger)
-                        .add_modifier(Modifier::BOLD),
-                ),
-                Span::raw(" yes    "),
-                Span::styled("any other key", Style::new().add_modifier(Modifier::BOLD)),
-                Span::raw(" cancel"),
-            ]));
-        }
-
-        let width = sat_u16(text.iter().map(Line::width).max().unwrap_or(0)).saturating_add(6);
-        let height = sat_u16(text.len()).saturating_add(2);
-        let popup = centered(area, width, height);
-
-        let block = Block::bordered()
-            .border_type(BorderType::Rounded)
-            .border_style(warning)
-            .title(Span::styled(format!(" ⚠{title}"), warning))
-            .padding(Padding::horizontal(2));
-        frame.render_widget(Clear, popup);
-        frame.render_widget(Paragraph::new(text).block(block), popup);
+            "see this screen: take screenshots of it"
+        };
+        vec![
+            Line::from(Span::styled(
+                who,
+                Style::new().fg(theme::current().accent).bold(),
+            )),
+            Line::from(format!("wants to {doing}.")),
+            Line::from(format!(
+                "Allowing it holds for {} minutes, for this machine only.",
+                crate::screen::GRANT_FOR.as_secs() / 60
+            )),
+            Line::from(Span::styled(
+                "Every action goes into screen.log. imkr never unlocks a \
+                 locked session and never fills in a password.",
+                Style::new().add_modifier(Modifier::DIM),
+            )),
+        ]
     }
 }

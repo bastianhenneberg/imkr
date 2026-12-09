@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::os::unix::net::UnixStream;
 use std::thread;
 use std::time::Duration;
@@ -15,8 +15,8 @@ use crate::sidebar;
 use crate::theme;
 
 use super::{
-    Action, App, Boss, Mode, PickerEntry, Place, Prompt, PromptFor, SessionEntry, digit_char,
-    list_key_char, root_hosts, tilde, tree_order,
+    Action, App, Boss, Mode, PickerEntry, Place, Places, Prompt, PromptFor, SessionEntry,
+    digit_char, list_key_char, root_hosts, tilde, tree_order,
 };
 
 /// What `Ctrl+B S` shows for a machine that runs no session yet, in place
@@ -29,6 +29,221 @@ const NEW_SESSION_ENTRY: &str = "+ new session…";
 /// hours looked gone while it ran.
 pub(super) fn is_old_session(current: bool, stand_in: bool, dormant: bool) -> bool {
     !current && !stand_in && dormant
+}
+
+/// Keyed by machine, name and, here, the entry's id: one of this
+/// machine's name can be there several times. The other
+/// machines' go by name, as their `imkr revive NAME` does.
+type ArchiveKey = (Option<String>, String, Option<String>);
+
+/// What a session's line needs besides its entry, see `App::session_item`.
+struct SessionLook<'a> {
+    bosses: &'a HashMap<String, Boss>,
+    keepers: &'a [Place],
+    empty: &'a [Place],
+}
+
+/// The entry of a session another server listed in `infos`: its agents,
+/// whether it sleeps, how long its agents are quiet and who had it
+/// started, as the address stands.
+fn listed_entry(infos: &[protocol::SessionInfo], place: Place, hint: String) -> SessionEntry {
+    let info = infos.iter().find(|s| s.name == place.name);
+    let agents = info.map_or_default(|s| s.agents.clone());
+    // "stopped 21:57 · 2 windows" for a session that does not run.
+    let dormant = info.and_then(|info| {
+        let label = info.dormant_label()?;
+        Some(format!("{label} · {} windows", info.windows))
+    });
+    let quiet = info.and_then(protocol::SessionInfo::quiet_for);
+    let by = info.map(|s| s.by.clone()).filter(|by| !by.is_empty());
+    (place, hint, agents, dormant, quiet, by)
+}
+
+/// The archive of every machine of the hives: this one's, and the
+/// others' as last fetched, so a machine that is off shows too.
+/// The active hive first, then the other hives, then sessions ended
+/// outside a hive; this machine first in each.
+fn archived_sessions() -> Vec<(Option<String>, persist::Archived)> {
+    let replicas = persist::replicas();
+    let mut archived: Vec<(Option<String>, persist::Archived)> = persist::archived()
+        .into_iter()
+        .map(|a| (None, a))
+        .chain(replicas.into_iter().flat_map(|r| {
+            r.sessions
+                .into_iter()
+                .map(move |a| (Some(r.host.clone()), a))
+        }))
+        .collect();
+    let active = persist::active_hive();
+    archived.sort_by_key(|(host, a)| {
+        (
+            a.hive != active,
+            a.hive.is_none(),
+            a.hive.clone(),
+            host.is_some(),
+            host.clone(),
+        )
+    });
+    archived
+}
+
+/// The entries of the archive view: one per name, the one
+/// `persist::revive` would bring back. `archive_of` gets the group of each.
+fn archive_entries(
+    places: &Places,
+    archived: Vec<(Option<String>, persist::Archived)>,
+    archive_of: &mut BTreeMap<ArchiveKey, String>,
+) -> Vec<SessionEntry> {
+    let mut entries = Vec::new();
+    let runs = |host: &Option<String>, name: &str| match host {
+        None => places.local.iter().any(|s| s.name == name),
+        Some(host) => places.hosts.iter().any(|(h, sessions)| {
+            h == host
+                && sessions
+                    .as_ref()
+                    .is_ok_and(|s| s.iter().any(|s| s.name == name && s.dormant.is_none()))
+        }),
+    };
+    let here = protocol::machine_name();
+    for (host, entry) in archived {
+        let id = host.is_none().then(|| entry.id());
+        let key = (host.clone(), entry.name.clone(), id.clone());
+        // Here one of a running session's name is still a session
+        // of its own; it comes back under another name.
+        if archive_of.contains_key(&key) || (host.is_some() && runs(&host, &entry.name)) {
+            continue;
+        }
+        let day = protocol::chrono_like(entry.saved_at).unwrap_or_default();
+        let hive = entry.hive.as_deref().unwrap_or("no hive");
+        let machine = host.clone().unwrap_or_else(|| here.clone());
+        archive_of.insert(key, format!("▣ {hive} · {machine}"));
+        entries.push((
+            Place {
+                host,
+                name: entry.name,
+                archive: id,
+            },
+            String::new(),
+            BTreeMap::new(),
+            Some(format!("archived {day}").trim_end().to_owned()),
+            None,
+            None,
+        ));
+    }
+    entries
+}
+
+/// The `i`th line of the session list for a session that does not run.
+fn dormant_session_item(
+    i: usize,
+    place: Place,
+    hint: String,
+    dormant: &str,
+    by: Option<String>,
+    depth: usize,
+) -> (Place, menu::MenuItem) {
+    let hint = if hint.is_empty() {
+        format!("{dormant} · Enter brings it back")
+    } else {
+        format!("{dormant} · {hint}")
+    };
+    // Who it was started for, also while it is asleep.
+    let hint = match by {
+        Some(by) => format!("{hint} · by {by}"),
+        None => hint,
+    };
+    let item = menu::MenuItem {
+        key: list_key_char(i),
+        title: format!("◌ {}{}", "  ".repeat(depth), place.name),
+        hint,
+        danger: false,
+        apart: false,
+        color: Some(theme::current().muted),
+        group: None,
+        marks: Vec::new(),
+    };
+    (place, item)
+}
+
+/// The session list from its grouped lines: running, then not running,
+/// then the archive, keyed anew, and the entries that close it.
+fn session_list(
+    mut grouped: Vec<(Place, menu::MenuItem)>,
+    hidden: usize,
+    archive_view: bool,
+    archived_count: usize,
+) -> (Vec<Place>, Vec<menu::MenuItem>) {
+    // Running, then not running, then the archive, which keeps its order.
+    grouped.sort_by_key(|(_, item)| {
+        let archived = item.group.as_deref().is_some_and(|g| g.starts_with('▣'));
+        (item.title.starts_with('◌'), archived)
+    });
+    let (places, mut items): (Vec<Place>, Vec<menu::MenuItem>) = grouped
+        .into_iter()
+        .enumerate()
+        .map(|(i, (place, mut item))| {
+            item.key = list_key_char(i);
+            (place, item)
+        })
+        .unzip();
+    if hidden > 0 {
+        items.push(menu::MenuItem {
+            key: 'o',
+            title: format!("{hidden} old hidden"),
+            hint: "not running, Enter on one brings it back".into(),
+            danger: false,
+            apart: true,
+            color: Some(theme::current().muted),
+            group: None,
+            marks: Vec::new(),
+        });
+    }
+    if archive_view {
+        if places.is_empty() {
+            items.push(menu::MenuItem {
+                key: ' ',
+                title: "the archive is empty".into(),
+                hint: "sessions come here once more than ten have ended".into(),
+                danger: false,
+                apart: true,
+                color: Some(theme::current().muted),
+                group: None,
+                marks: Vec::new(),
+            });
+        }
+        items.push(menu::MenuItem {
+            key: 'a',
+            title: "back to the sessions".into(),
+            hint: String::new(),
+            danger: false,
+            apart: true,
+            color: Some(theme::current().muted),
+            group: None,
+            marks: Vec::new(),
+        });
+        return (places, items);
+    }
+    items.push(menu::MenuItem {
+        key: 'a',
+        title: format!("archive ({archived_count})"),
+        hint: "ended before the ten in `last`, by hive".into(),
+        danger: false,
+        apart: true,
+        color: Some(theme::current().muted),
+        group: None,
+        marks: Vec::new(),
+    });
+    items.push(menu::MenuItem {
+        key: 'n',
+        title: "new session…".into(),
+        hint: "`imkr -s NAME` does the same".into(),
+        danger: false,
+        apart: true,
+        color: None,
+        group: None,
+        marks: Vec::new(),
+    });
+    (places, items)
 }
 
 impl App {
@@ -81,9 +296,45 @@ impl App {
     pub(super) fn session_items(&self) -> (Vec<Place>, Vec<menu::MenuItem>) {
         let current = protocol::session_name();
         let places = self.places.lock_ok().clone();
+        let mut entries = self.running_sessions(&places, &current);
+        let empty = self.empty_machines(&mut entries);
+        let hidden = self.hide_old_sessions(&mut entries, &current, &empty);
+        let archived = archived_sessions();
+        let archived_count = archived.len();
+        let mut archive_of: BTreeMap<ArchiveKey, String> = BTreeMap::new();
+        // The archive is a view of its own, only in the session list.
+        let archive_view = self.show_archive && matches!(self.mode, Mode::Sessions(_));
+        if archive_view {
+            entries = archive_entries(&places, archived, &mut archive_of);
+        }
+        let keepers = self.keeper_places(&places);
+        let (entries, bosses) = self.session_tree(entries, &keepers);
+        // A worker from another machine is listed in its orchestrator's
+        // group and names its own machine after its name.
+        let groups = root_hosts(&entries, |(place, ..)| place.host.clone());
+        let look = SessionLook {
+            bosses: &bosses,
+            keepers: &keepers,
+            empty: &empty,
+        };
+        let (places, items): (Vec<Place>, Vec<menu::MenuItem>) = entries
+            .into_iter()
+            .zip(groups.iter())
+            .enumerate()
+            .map(|(i, (entry, group))| self.session_item(i, entry, group.as_ref(), &look))
+            .unzip();
+        let grouped =
+            self.group_sessions(places, items, groups, archive_view.then_some(&archive_of));
+        session_list(grouped, hidden, archive_view, archived_count)
+    }
+
+    /// The sessions that run or sleep: this machine's, the running first,
+    /// those of the machine the active client sits at, and those of every
+    /// other machine known.
+    fn running_sessions(&self, places: &Places, current: &str) -> Vec<SessionEntry> {
         let mut entries: Vec<SessionEntry> = Vec::new();
         let mut here: Vec<String> = places.local.iter().map(|s| s.name.clone()).collect();
-        here.push(current.clone());
+        here.push(current.to_owned());
         // What runs first, then what can come back.
         let asleep = |name: &str| {
             places
@@ -92,32 +343,6 @@ impl App {
                 .any(|s| s.name == name && s.dormant.is_some())
         };
         here.sort_by(|a, b| (asleep(a), a).cmp(&(asleep(b), b)));
-        // "stopped 21:57 · 2 windows" for a session that does not run.
-        let dormant_of = |infos: &[protocol::SessionInfo], name: &str| {
-            let info = infos.iter().find(|s| s.name == name)?;
-            let label = info.dormant_label()?;
-            Some(format!("{label} · {} windows", info.windows))
-        };
-        let agents_of = |infos: &[protocol::SessionInfo], name: &str| {
-            infos
-                .iter()
-                .find(|s| s.name == name)
-                .map_or_default(|s| s.agents.clone())
-        };
-        let quiet_of = |infos: &[protocol::SessionInfo], name: &str| {
-            infos
-                .iter()
-                .find(|s| s.name == name)
-                .and_then(protocol::SessionInfo::quiet_for)
-        };
-        // Who had it started, as the address stands.
-        let by_of = |infos: &[protocol::SessionInfo], name: &str| {
-            infos
-                .iter()
-                .find(|s| s.name == name)
-                .map(|s| s.by.clone())
-                .filter(|by| !by.is_empty())
-        };
         let mut own = BTreeMap::new();
         for &id in self.panes.keys() {
             if let Some(state) = self.shown_state(id) {
@@ -134,35 +359,26 @@ impl App {
                 (Some(machine), false) => machine.clone(),
                 (None, false) => String::new(),
             };
-            let agents = if name == current {
-                own.clone()
-            } else {
-                agents_of(&places.local, &name)
+            let place = Place {
+                host: None,
+                name,
+                ..Default::default()
             };
-            let dormant = dormant_of(&places.local, &name);
-            let quiet = if name == current {
-                own_quiet
+            let entry = listed_entry(&places.local, place, hint);
+            entries.push(if entry.0.name == current {
+                // This server knows its own mark; the poll leaves it out.
+                let (place, hint, _, dormant, _, _) = entry;
+                (
+                    place,
+                    hint,
+                    own.clone(),
+                    dormant,
+                    own_quiet,
+                    self.by.clone(),
+                )
             } else {
-                quiet_of(&places.local, &name)
-            };
-            // This server knows its own mark; the poll leaves it out.
-            let by = if name == current {
-                self.by.clone()
-            } else {
-                by_of(&places.local, &name)
-            };
-            entries.push((
-                Place {
-                    host: None,
-                    name,
-                    ..Default::default()
-                },
-                hint,
-                agents,
-                dormant,
-                quiet,
-                by,
-            ));
+                entry
+            });
         }
         // The machine the active client sits at, to go back to.
         if let Some(origin) = self.origin.clone() {
@@ -172,18 +388,8 @@ impl App {
                     name,
                     ..Default::default()
                 };
-                let agents = agents_of(&origin.infos, &place.name);
-                let dormant = dormant_of(&origin.infos, &place.name);
-                let quiet = quiet_of(&origin.infos, &place.name);
-                let by = by_of(&origin.infos, &place.name);
-                entries.push((
-                    place,
-                    format!("⌂ {}", origin.host),
-                    agents,
-                    dormant,
-                    quiet,
-                    by,
-                ));
+                let hint = format!("⌂ {}", origin.host);
+                entries.push(listed_entry(&origin.infos, place, hint));
             }
         }
         for (host, sessions) in &self.known_hosts() {
@@ -193,21 +399,18 @@ impl App {
                     name: session.name.clone(),
                     ..Default::default()
                 };
-                let dormant = dormant_of(std::slice::from_ref(session), &session.name);
                 let hint = format!("⇄ {host}");
-                entries.push((
-                    place,
-                    hint,
-                    session.agents.clone(),
-                    dormant,
-                    session.quiet_for(),
-                    Some(session.by.clone()).filter(|by| !by.is_empty()),
-                ));
+                entries.push(listed_entry(std::slice::from_ref(session), place, hint));
             }
         }
-        // Machines that run nothing, do not answer or were not reached yet:
-        // one entry each to start a session there, with why, never hidden
-        // as old. A machine with only closed sessions vanished otherwise.
+        entries
+    }
+
+    /// Machines that run nothing, do not answer or were not reached yet:
+    /// one entry each to start a session there, with why, never hidden
+    /// as old. A machine with only closed sessions vanished otherwise.
+    /// Returns the places of these entries.
+    fn empty_machines(&self, entries: &mut Vec<SessionEntry>) -> Vec<Place> {
         let mut empty = Vec::new();
         for (host, why) in self.empty_hosts() {
             let place = Place {
@@ -221,6 +424,17 @@ impl App {
                 entries.push((place, hint, BTreeMap::new(), None, None, None));
             }
         }
+        empty
+    }
+
+    /// Takes the old sessions out of `entries` if they are hidden, and
+    /// returns how many the list says are hidden.
+    fn hide_old_sessions(
+        &self,
+        entries: &mut Vec<SessionEntry>,
+        current: &str,
+        empty: &[Place],
+    ) -> usize {
         let old: Vec<Place> = entries
             .iter()
             .filter(|(place, _, _, dormant, ..)| {
@@ -238,79 +452,17 @@ impl App {
         if self.hide_old {
             entries.retain(|(place, ..)| !old.contains(place));
         }
-        // The archive of this machine: the active hive's first, then the
-        // other hives', then those ended outside a hive. One entry
-        // per name, the one `persist::revive` would bring back.
-        // The archive of every machine of the hives: this one's, and the
-        // others' as last fetched, so a machine that is off shows too.
-        // The active hive first, then the other hives, then sessions ended
-        // outside a hive; this machine first in each.
-        let replicas = persist::replicas();
-        let mut archived: Vec<(Option<String>, persist::Archived)> = persist::archived()
-            .into_iter()
-            .map(|a| (None, a))
-            .chain(replicas.into_iter().flat_map(|r| {
-                r.sessions
-                    .into_iter()
-                    .map(move |a| (Some(r.host.clone()), a))
-            }))
-            .collect();
-        let archived_count = archived.len();
-        let active = persist::active_hive();
-        archived.sort_by_key(|(host, a)| {
-            (
-                a.hive != active,
-                a.hive.is_none(),
-                a.hive.clone(),
-                host.is_some(),
-                host.clone(),
-            )
-        });
-        // Keyed by machine, name and, here, the entry's id: one of this
-        // machine's name can be there several times. The other
-        // machines' go by name, as their `imkr revive NAME` does.
-        type ArchiveKey = (Option<String>, String, Option<String>);
-        let mut archive_of: BTreeMap<ArchiveKey, String> = BTreeMap::new();
-        // The archive is a view of its own, only in the session list.
-        let archive_view = self.show_archive && matches!(self.mode, Mode::Sessions(_));
-        if archive_view {
-            entries.clear();
-            let runs = |host: &Option<String>, name: &str| match host {
-                None => places.local.iter().any(|s| s.name == name),
-                Some(host) => places.hosts.iter().any(|(h, sessions)| {
-                    h == host
-                        && sessions
-                            .as_ref()
-                            .is_ok_and(|s| s.iter().any(|s| s.name == name && s.dormant.is_none()))
-                }),
-            };
-            let here = protocol::machine_name();
-            for (host, entry) in archived {
-                let id = host.is_none().then(|| entry.id());
-                let key = (host.clone(), entry.name.clone(), id.clone());
-                // Here one of a running session's name is still a session
-                // of its own; it comes back under another name.
-                if archive_of.contains_key(&key) || (host.is_some() && runs(&host, &entry.name)) {
-                    continue;
-                }
-                let day = protocol::chrono_like(entry.saved_at).unwrap_or_default();
-                let hive = entry.hive.as_deref().unwrap_or("no hive");
-                let machine = host.clone().unwrap_or_else(|| here.clone());
-                archive_of.insert(key, format!("▣ {hive} · {machine}"));
-                entries.push((
-                    Place {
-                        host,
-                        name: entry.name,
-                        archive: id,
-                    },
-                    String::new(),
-                    BTreeMap::new(),
-                    Some(format!("archived {day}").trim_end().to_owned()),
-                    None,
-                    None,
-                ));
-            }
-        }
+        hidden
+    }
+
+    /// The entries in the order of the list, each with its depth: every
+    /// session that was started for another goes right under it, and the
+    /// bosses the entries name.
+    fn session_tree(
+        &self,
+        mut entries: Vec<SessionEntry>,
+        keepers: &[Place],
+    ) -> (Vec<(SessionEntry, usize)>, HashMap<String, Boss>) {
         // Every session that was started for another goes right under it,
         // as long as both are the same machine's: the groups below are
         // per machine and have to stay in one piece.
@@ -319,7 +471,6 @@ impl App {
         // sort below moves it into the group of its own either way.
         // Keepers first on their machine; the machines keep their
         // order, so each group stays in one piece.
-        let keepers = self.keeper_places(&places);
         let mut machines: Vec<Option<String>> = Vec::new();
         for (place, ..) in &entries {
             if !machines.contains(&place.host) {
@@ -349,139 +500,127 @@ impl App {
                 Some((found.host, found.name))
             },
         );
-        // A worker from another machine is listed in its orchestrator's
-        // group and names its own machine after its name.
-        let groups = root_hosts(&entries, |(place, ..)| place.host.clone());
-        let (places, items): (Vec<Place>, Vec<menu::MenuItem>) = entries
+        (entries, bosses)
+    }
+
+    /// The `i`th line of the session list, for an entry at its depth in
+    /// the group of machine `group`.
+    fn session_item(
+        &self,
+        i: usize,
+        ((place, hint, agents, dormant, quiet, by), depth): (SessionEntry, usize),
+        group: Option<&String>,
+        look: &SessionLook,
+    ) -> (Place, menu::MenuItem) {
+        if let Some(dormant) = dormant {
+            return dormant_session_item(i, place, hint, &dormant, by, depth);
+        }
+        // What its agents do, as the sidebar marks them: a dot per
+        // agent in its state's colour.
+        let info = protocol::SessionInfo {
+            agents,
+            ..Default::default()
+        };
+        let urgent = info.urgent().map(|(state, _)| state);
+        let dots = if place.host.is_none() && place.name == protocol::session_name() {
+            self.own_dots()
+        } else {
+            self.session_info(&place)
+                .map_or_else(|| info.dots(), |found| found.dots())
+        };
+        let marks: Vec<(ratatui::style::Color, String)> = sidebar::agent_dots(&dots)
             .into_iter()
-            .zip(groups.iter())
-            .enumerate()
-            .map(
-                |(i, (((place, hint, agents, dormant, quiet, by), depth), group))| {
-                    if let Some(dormant) = dormant {
-                        let hint = if hint.is_empty() {
-                            format!("{dormant} · Enter brings it back")
-                        } else {
-                            format!("{dormant} · {hint}")
-                        };
-                        // Who it was started for, also while it is asleep.
-                        let hint = match by {
-                            Some(by) => format!("{hint} · by {by}"),
-                            None => hint,
-                        };
-                        let item = menu::MenuItem {
-                            key: list_key_char(i),
-                            title: format!("◌ {}{}", "  ".repeat(depth), place.name),
-                            hint,
-                            danger: false,
-                            apart: false,
-                            color: Some(theme::current().muted),
-                            group: None,
-                            marks: Vec::new(),
-                        };
-                        return (place, item);
-                    }
-                    // What its agents do, as the sidebar marks them: a dot per
-                    // agent in its state's colour.
-                    let info = protocol::SessionInfo {
-                        agents,
-                        ..Default::default()
-                    };
-                    let urgent = info.urgent().map(|(state, _)| state);
-                    let dots = if place.host.is_none() && place.name == protocol::session_name() {
-                        self.own_dots()
-                    } else {
-                        self.session_info(&place)
-                            .map_or_else(|| info.dots(), |found| found.dots())
-                    };
-                    let marks: Vec<(ratatui::style::Color, String)> = sidebar::agent_dots(&dots)
-                        .into_iter()
-                        .filter_map(|(style, dot)| Some((style.fg?, dot)))
-                        .collect();
-                    // How long its agents have been quiet: "2h ago".
-                    let mut counts = String::new();
-                    if let Some(quiet) = quiet.filter(|&q| q >= 60) {
-                        let ago = sidebar::age(Duration::from_secs(quiet));
-                        counts = format!("{ago} ago");
-                    }
-                    let hint = match (counts.is_empty(), hint.is_empty()) {
-                        (true, _) => hint,
-                        (false, true) => counts,
-                        (false, false) => format!("{counts} · {hint}"),
-                    };
-                    // Under its orchestrator the arrow says it; a session
-                    // whose orchestrator sits elsewhere or is gone says so.
-                    let by = by.filter(|_| depth == 0).map(|by| {
-                        let boss = bosses.get(&by).cloned().unwrap_or(Boss::Unknown);
-                        Self::by_label(&by, &boss)
-                    });
-                    let hint = match (by, hint.is_empty()) {
-                        (None, _) => hint,
-                        (Some(by), true) => by,
-                        (Some(by), false) => format!("{hint} · {by}"),
-                    };
-                    let under = "  ".repeat(depth);
-                    let arrow = if depth > 0 { "↳ " } else { "" };
-                    let elsewhere = if place.host == *group {
-                        String::new()
-                    } else {
-                        format!(" · {}", self.machine_word(place.host.as_deref()))
-                    };
-                    let keeper = keepers.contains(&place);
-                    let arrow = if keeper {
-                        format!("{arrow}{} ", crate::keeper::MARK)
-                    } else {
-                        arrow.to_owned()
-                    };
-                    // A machine that runs nothing has no session to name: the
-                    // entry is the way to start one there, not a "default"
-                    // that looks as if it had been made already.
-                    let shown = if empty.contains(&place) {
-                        NEW_SESSION_ENTRY.to_owned()
-                    } else {
-                        place.name.clone()
-                    };
-                    let item = menu::MenuItem {
-                        key: if i < 9 { digit_char(i + 1) } else { ' ' },
-                        title: match urgent {
-                            Some(state) => {
-                                format!("{} {under}{arrow}{shown}{elsewhere}", state.symbol())
-                            }
-                            None => format!("  {under}{arrow}{shown}{elsewhere}"),
-                        },
-                        hint,
-                        danger: false,
-                        apart: false,
-                        color: urgent
-                            .and_then(|state| sidebar::state_style(state).fg)
-                            .or_else(|| keeper.then(|| theme::current().accent)),
-                        group: None,
-                        marks,
-                    };
-                    (place, item)
-                },
-            )
-            .unzip();
-        // Grouped by machine under its name, which leaves the hints; what
-        // does not run is a group of its own at the end.
-        let mut grouped: Vec<(Place, menu::MenuItem)> = places
+            .filter_map(|(style, dot)| Some((style.fg?, dot)))
+            .collect();
+        // How long its agents have been quiet: "2h ago".
+        let mut counts = String::new();
+        if let Some(quiet) = quiet.filter(|&q| q >= 60) {
+            let ago = sidebar::age(Duration::from_secs(quiet));
+            counts = format!("{ago} ago");
+        }
+        let hint = match (counts.is_empty(), hint.is_empty()) {
+            (true, _) => hint,
+            (false, true) => counts,
+            (false, false) => format!("{counts} · {hint}"),
+        };
+        // Under its orchestrator the arrow says it; a session
+        // whose orchestrator sits elsewhere or is gone says so.
+        let by = by.filter(|_| depth == 0).map(|by| {
+            let boss = look.bosses.get(&by).cloned().unwrap_or(Boss::Unknown);
+            Self::by_label(&by, &boss)
+        });
+        let hint = match (by, hint.is_empty()) {
+            (None, _) => hint,
+            (Some(by), true) => by,
+            (Some(by), false) => format!("{hint} · {by}"),
+        };
+        let under = "  ".repeat(depth);
+        let arrow = if depth > 0 { "↳ " } else { "" };
+        let elsewhere = if place.host.as_ref() == group {
+            String::new()
+        } else {
+            format!(" · {}", self.machine_word(place.host.as_deref()))
+        };
+        let keeper = look.keepers.contains(&place);
+        let arrow = if keeper {
+            format!("{arrow}{} ", crate::keeper::MARK)
+        } else {
+            arrow.to_owned()
+        };
+        // A machine that runs nothing has no session to name: the
+        // entry is the way to start one there, not a "default"
+        // that looks as if it had been made already.
+        let shown = if look.empty.contains(&place) {
+            NEW_SESSION_ENTRY.to_owned()
+        } else {
+            place.name.clone()
+        };
+        let item = menu::MenuItem {
+            key: if i < 9 { digit_char(i + 1) } else { ' ' },
+            title: match urgent {
+                Some(state) => {
+                    format!("{} {under}{arrow}{shown}{elsewhere}", state.symbol())
+                }
+                None => format!("  {under}{arrow}{shown}{elsewhere}"),
+            },
+            hint,
+            danger: false,
+            apart: false,
+            color: urgent
+                .and_then(|state| sidebar::state_style(state).fg)
+                .or_else(|| keeper.then(|| theme::current().accent)),
+            group: None,
+            marks,
+        };
+        (place, item)
+    }
+
+    /// Grouped by machine under its name, which leaves the hints; what
+    /// does not run is a group of its own at the end. In the archive view
+    /// each entry goes in the group `archive_of` names for it.
+    fn group_sessions(
+        &self,
+        places: Vec<Place>,
+        items: Vec<menu::MenuItem>,
+        groups: Vec<Option<String>>,
+        archive_of: Option<&BTreeMap<ArchiveKey, String>>,
+    ) -> Vec<(Place, menu::MenuItem)> {
+        places
             .into_iter()
             .zip(items)
             .zip(groups)
             .map(|((place, mut item), group)| {
                 let asleep = item.title.starts_with('◌');
                 let machine = self.machine_label(group.as_deref());
-                let archive = archive_view
-                    .then(|| {
-                        archive_of
-                            .get(&(
-                                place.host.clone(),
-                                place.name.clone(),
-                                place.archive.clone(),
-                            ))
-                            .cloned()
-                    })
-                    .flatten();
+                let archive = archive_of.and_then(|archive_of| {
+                    archive_of
+                        .get(&(
+                            place.host.clone(),
+                            place.name.clone(),
+                            place.archive.clone(),
+                        ))
+                        .cloned()
+                });
                 if let Some(group) = archive {
                     item.group = Some(group);
                 } else if asleep {
@@ -501,78 +640,7 @@ impl App {
                 }
                 (place, item)
             })
-            .collect();
-        // Running, then not running, then the archive, which keeps its order.
-        grouped.sort_by_key(|(_, item)| {
-            let archived = item.group.as_deref().is_some_and(|g| g.starts_with('▣'));
-            (item.title.starts_with('◌'), archived)
-        });
-        let (places, mut items): (Vec<Place>, Vec<menu::MenuItem>) = grouped
-            .into_iter()
-            .enumerate()
-            .map(|(i, (place, mut item))| {
-                item.key = list_key_char(i);
-                (place, item)
-            })
-            .unzip();
-        if hidden > 0 {
-            items.push(menu::MenuItem {
-                key: 'o',
-                title: format!("{hidden} old hidden"),
-                hint: "not running, Enter on one brings it back".into(),
-                danger: false,
-                apart: true,
-                color: Some(theme::current().muted),
-                group: None,
-                marks: Vec::new(),
-            });
-        }
-        if archive_view {
-            if places.is_empty() {
-                items.push(menu::MenuItem {
-                    key: ' ',
-                    title: "the archive is empty".into(),
-                    hint: "sessions come here once more than ten have ended".into(),
-                    danger: false,
-                    apart: true,
-                    color: Some(theme::current().muted),
-                    group: None,
-                    marks: Vec::new(),
-                });
-            }
-            items.push(menu::MenuItem {
-                key: 'a',
-                title: "back to the sessions".into(),
-                hint: String::new(),
-                danger: false,
-                apart: true,
-                color: Some(theme::current().muted),
-                group: None,
-                marks: Vec::new(),
-            });
-            return (places, items);
-        }
-        items.push(menu::MenuItem {
-            key: 'a',
-            title: format!("archive ({archived_count})"),
-            hint: "ended before the ten in `last`, by hive".into(),
-            danger: false,
-            apart: true,
-            color: Some(theme::current().muted),
-            group: None,
-            marks: Vec::new(),
-        });
-        items.push(menu::MenuItem {
-            key: 'n',
-            title: "new session…".into(),
-            hint: "`imkr -s NAME` does the same".into(),
-            danger: false,
-            apart: true,
-            color: None,
-            group: None,
-            marks: Vec::new(),
-        });
-        (places, items)
+            .collect()
     }
 
     /// Where the user sits, as their client says: the active client's, if

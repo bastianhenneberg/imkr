@@ -300,6 +300,24 @@ pub(super) fn send_into(
 /// that what was typed there went off (`Pane::prompts`).
 const PROMPT_EVENT: &str = "UserPromptSubmit";
 
+/// The account `tool:name` of this machine's store with the store, if
+/// it is logged in.
+fn logged_in_account(
+    tool: &str,
+    name: &str,
+) -> Result<(crate::account::Store, crate::account::Account), String> {
+    let store = crate::account::Store::here().map_err(|e| format!("{e:#}"))?;
+    let account = store
+        .find(tool, name)
+        .ok_or(format!("no {tool} account {name}, see `imkr account`"))?;
+    if !store.logged_in(&account) {
+        return Err(format!(
+            "{tool} account {name} is not logged in: `imkr account login {tool}:{name}`"
+        ));
+    }
+    Ok((store, account))
+}
+
 impl App {
     /// Answers a request from `imkr status`, `list`, `send` or `new`.
     pub(super) fn request(&mut self, request: Request) -> Reply {
@@ -345,52 +363,16 @@ impl App {
                 if transcript.is_some() {
                     p.transcript = transcript;
                 }
-                // It reported after a hand-over: the agent is there and
-                // running its hooks, so the copy kept for it can go.
-                // The hand-over's own report came before its
-                // `TakeMail`, so this one is a later one.
-                if handed_done(state) {
-                    p.handed.clear();
-                }
-                if state.is_none() {
-                    p.transcript = None;
-                    p.meta = None;
-                    // Its session ended (`SessionEnd`): whatever starts here
-                    // next has to prove its own hook again, else messages
-                    // would wait for a hook that never comes.
-                    p.takes_mail = false;
-                    // What the old session took proves nothing about what
-                    // is typed to the new one.
-                    p.submitted.clear();
-                }
-                if state.is_none() {
-                    // Its session ended before it acted on what its hook
-                    // fetched: that mail goes back and is said out loud.
-                    self.give_back_mail(pane, "its agent's session ended first");
-                }
-                self.note_sitting(pane);
+                self.status_taken(pane, state);
                 Ok(serde_json::json!({ "pane": pane }))
             }
             Request::Notify { text, title, pane } => {
-                let title = match (title, pane) {
-                    (Some(title), _) => title,
-                    (None, Some(id)) => self.pane_who(id).unwrap_or_else(|| "imkr".into()),
-                    (None, None) => "imkr".into(),
-                };
-                self.flash = Some(format!("{title}: {text}"));
-                self.send_notification(&title, &text);
+                self.notify_request(text, title, pane);
                 Ok(serde_json::json!({ "notified": true }))
             }
             Request::List => Ok(self.list()),
             Request::Rename { target, name } => self.rename(target, name),
-            Request::Note { pane, text } => {
-                let id = pane.unwrap_or(self.ws.focus);
-                let pane = self.panes.get_mut(&id).ok_or(format!("no pane {id}"))?;
-                if let Some(text) = text.map(|t| t.trim().to_owned()).filter(|t| !t.is_empty()) {
-                    pane.notes.push(crate::persist::Note { text, sent: false });
-                }
-                Ok(serde_json::json!({ "pane": id, "notes": pane.notes }))
-            }
+            Request::Note { pane, text } => self.note(pane, text),
             Request::Popup {
                 name,
                 title,
@@ -401,47 +383,8 @@ impl App {
                     .map_err(|e| format!("{e:#}"))?;
                 Ok(serde_json::json!({ "popup": name, "shown": self.popup_shown }))
             }
-            Request::Places => {
-                let hosts: Vec<protocol::HostInfo> = self
-                    .places
-                    .lock()
-                    .unwrap()
-                    .hosts
-                    .iter()
-                    .filter_map(|(host, sessions)| {
-                        Some(protocol::HostInfo {
-                            host: host.clone(),
-                            sessions: sessions.as_ref().ok()?.clone(),
-                        })
-                    })
-                    .collect();
-                serde_json::to_value(hosts).map_err(|e| e.to_string())
-            }
-            Request::Operator => {
-                if self.clients.is_empty() {
-                    return Err("nobody is attached to this session".into());
-                }
-                // The client the user last typed into, not the active one:
-                // that is also whichever attached or resized last.
-                let typed = self
-                    .clients
-                    .iter()
-                    .filter_map(|c| Some((c.typed_at?, c)))
-                    .max_by_key(|&(at, _)| at);
-                let (origin, idle) = match typed {
-                    Some((at, c)) => (c.caps.origin.clone(), Some(at.elapsed().as_secs())),
-                    None => (self.newest_origin(), None),
-                };
-                // A client on this machine tells no origin: the user sits here.
-                Ok(serde_json::json!({
-                    "machine": origin
-                        .as_ref()
-                        .map_or_else(protocol::machine_name, |o| o.host.clone()),
-                    "via": origin.as_ref().and_then(|o| o.via.clone()),
-                    "here": origin.is_none(),
-                    "idle": idle,
-                }))
-            }
+            Request::Places => self.places_reply(),
+            Request::Operator => self.operator(),
             Request::OpenSessions => {
                 self.open_sessions();
                 Ok(serde_json::json!({}))
@@ -468,30 +411,7 @@ impl App {
             }
             Request::ScreenAsk { who, what } => Ok(self.screen_ask(&who, &what)),
             Request::PasteImage { data, ending } => self.paste_image(&data, &ending),
-            Request::UseAccount { tool, name, pane } => {
-                let store = crate::account::Store::here().map_err(|e| format!("{e:#}"))?;
-                let account = store
-                    .find(&tool, &name)
-                    .ok_or(format!("no {tool} account {name}, see `imkr account`"))?;
-                if !store.logged_in(&account) {
-                    return Err(format!(
-                        "{tool} account {name} is not logged in: `imkr account login {tool}:{name}`"
-                    ));
-                }
-                match pane {
-                    // For the session no entry means the default, so
-                    // `standard` is kept when another one is the default.
-                    None if name == store.default_of(&tool) => {
-                        self.accounts.remove(&tool);
-                        Ok(serde_json::json!({ "tool": tool, "account": name }))
-                    }
-                    None => {
-                        self.accounts.insert(tool.clone(), name.clone());
-                        Ok(serde_json::json!({ "tool": tool, "account": name }))
-                    }
-                    Some(id) => self.switch_account(id, &account, Throw::Never, None, None, None),
-                }
-            }
+            Request::UseAccount { tool, name, pane } => self.use_account(tool, name, pane),
             Request::SwitchAccount {
                 tool,
                 name,
@@ -500,15 +420,7 @@ impl App {
                 dir,
                 source_session,
             } => {
-                let store = crate::account::Store::here().map_err(|e| format!("{e:#}"))?;
-                let account = store
-                    .find(&tool, &name)
-                    .ok_or(format!("no {tool} account {name}, see `imkr account`"))?;
-                if !store.logged_in(&account) {
-                    return Err(format!(
-                        "{tool} account {name} is not logged in: `imkr account login {tool}:{name}`"
-                    ));
-                }
+                let (_, account) = logged_in_account(&tool, &name)?;
                 self.switch_account(
                     pane,
                     &account,
@@ -540,64 +452,7 @@ impl App {
             Request::MoveWindow { workspace, to } => {
                 self.move_window(workspace.unwrap_or(self.workspace), &to)
             }
-            Request::Message { to, text, from } => {
-                let pane = self.addressee(&to)?;
-                // As written, line breaks and all, for a report that is filed.
-                let written = text.clone();
-                let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-                if let Some(seq) = self.board_message(pane, &from, &text) {
-                    return Ok(serde_json::json!({
-                        "pane": pane,
-                        "queued": false,
-                        "why": null,
-                        "seq": seq,
-                        "agent": self.agent_now(pane).is_some(),
-                        "board": true,
-                    }));
-                }
-                // Anything else from a bee is news of its own: what it said
-                // before is no longer what it waits with.
-                self.pings
-                    .retain(|p| !crate::cli::same_address(&p.from, &from));
-                // An address can be answered; the user in a terminal is no pane.
-                let header = if from.contains(':') {
-                    format!("[imkr message from {from}, answer with: imkr msg {from} <text>]")
-                } else {
-                    format!("[imkr message from {from}]")
-                };
-                // A bee's long report to its keeper: the conversation gets its
-                // beginning and where the rest lies. The user writing
-                // from a terminal has no address and always goes in full.
-                let body = if self.keeper
-                    && from.contains(':')
-                    && !self.config.keeper_reports_in_chat
-                    && text.chars().count() > REPORT_IN_FULL
-                {
-                    match file_report(&protocol::session_name(), &from, &written) {
-                        Ok(path) => report_line(&text, &path),
-                        Err(_) => text.clone(),
-                    }
-                } else {
-                    text.clone()
-                };
-                self.post_mail(pane, &from, &text, format!("{header} {body}"));
-                let seq = self.mail_seq;
-                self.deliver_mail();
-                let queued = self.mailbox.iter().any(|m| m.pane == pane);
-                let why = queued.then(|| self.mail_why(pane)).flatten();
-                // Typed into an agent is not arrived: only the agent's own
-                // word proves that, and `imkr msg --confirm` waits for it.
-                // A pane without an agent — a shell — takes its
-                // Enter and needs no proof.
-                let agent = self.agent_now(pane).is_some();
-                Ok(serde_json::json!({
-                    "pane": pane,
-                    "queued": queued,
-                    "why": why,
-                    "seq": seq,
-                    "agent": agent,
-                }))
-            }
+            Request::Message { to, text, from } => self.message(&to, text, &from),
             Request::Sent { pane, to, text } => {
                 if !self.panes.contains_key(&pane) {
                     return Err(format!("no pane {pane}"));
@@ -611,23 +466,7 @@ impl App {
                 to,
                 text,
                 why,
-            } => {
-                if !self.panes.contains_key(&pane) {
-                    return Err(format!("no pane {pane}"));
-                }
-                self.note_what(
-                    pane,
-                    &to,
-                    true,
-                    &text,
-                    protocol::MailWhat::Overdue,
-                    Some(&why),
-                );
-                let what = format!("your message to {to} has not arrived: {why}");
-                self.flash = Some(format!("✉ {what}"));
-                self.notify(pane, "blocked", &what);
-                Ok(serde_json::json!({ "pane": pane }))
-            }
+            } => self.overdue(pane, &to, &text, &why),
             Request::Mail { who } => {
                 let pane = who.as_deref().map(|who| self.addressee(who)).transpose()?;
                 self.mail_state(pane)
@@ -697,17 +536,7 @@ impl App {
                 .get(&pane)
                 .map(Pane::explain)
                 .ok_or(format!("no pane {pane}")),
-            Request::Kill { pane } => {
-                if !self.panes.contains_key(&pane) {
-                    return Err(format!("no pane {pane}"));
-                }
-                let popups: HashSet<PaneId> = self.popups.values().map(|p| p.pane).collect();
-                if self.panes.keys().filter(|id| !popups.contains(id)).count() < 2 {
-                    return Err("the last pane is not closed this way".into());
-                }
-                self.close(pane);
-                Ok(serde_json::json!({ "pane": pane, "closed": true }))
-            }
+            Request::Kill { pane } => self.kill(pane),
             Request::Snapshot => serde_json::to_value(self.saved()).map_err(|e| e.to_string()),
             Request::RenameSession { name } => {
                 self.rename_session(&name)?;
@@ -721,6 +550,211 @@ impl App {
                 Ok(serde_json::json!({ "panes": self.panes.len() }))
             }
         }
+    }
+
+    /// `imkr note`: adds `text` to the notepad of pane `pane`, the
+    /// focused one if none, and says what is on it.
+    fn note(&mut self, pane: Option<PaneId>, text: Option<String>) -> Reply {
+        let id = pane.unwrap_or(self.ws.focus);
+        let pane = self.panes.get_mut(&id).ok_or(format!("no pane {id}"))?;
+        if let Some(text) = text.map(|t| t.trim().to_owned()).filter(|t| !t.is_empty()) {
+            pane.notes.push(crate::persist::Note { text, sent: false });
+        }
+        Ok(serde_json::json!({ "pane": id, "notes": pane.notes }))
+    }
+
+    /// `imkr kill`: closes pane `pane`, never the last one.
+    fn kill(&mut self, pane: PaneId) -> Reply {
+        if !self.panes.contains_key(&pane) {
+            return Err(format!("no pane {pane}"));
+        }
+        let popups: HashSet<PaneId> = self.popups.values().map(|p| p.pane).collect();
+        if self.panes.keys().filter(|id| !popups.contains(id)).count() < 2 {
+            return Err("the last pane is not closed this way".into());
+        }
+        self.close(pane);
+        Ok(serde_json::json!({ "pane": pane, "closed": true }))
+    }
+
+    /// What follows an agent's status report in pane `pane`, after the
+    /// pane took what it said.
+    fn status_taken(&mut self, pane: PaneId, state: Option<AgentState>) {
+        if let Some(p) = self.panes.get_mut(&pane) {
+            // It reported after a hand-over: the agent is there and
+            // running its hooks, so the copy kept for it can go.
+            // The hand-over's own report came before its
+            // `TakeMail`, so this one is a later one.
+            if handed_done(state) {
+                p.handed.clear();
+            }
+            if state.is_none() {
+                p.transcript = None;
+                p.meta = None;
+                // Its session ended (`SessionEnd`): whatever starts here
+                // next has to prove its own hook again, else messages
+                // would wait for a hook that never comes.
+                p.takes_mail = false;
+                // What the old session took proves nothing about what
+                // is typed to the new one.
+                p.submitted.clear();
+            }
+        }
+        if state.is_none() {
+            // Its session ended before it acted on what its hook
+            // fetched: that mail goes back and is said out loud.
+            self.give_back_mail(pane, "its agent's session ended first");
+        }
+        self.note_sitting(pane);
+    }
+
+    /// `imkr notify`: flashes `text` and sends it as a notification, under
+    /// `title` or the name of pane `pane`.
+    fn notify_request(&mut self, text: String, title: Option<String>, pane: Option<PaneId>) {
+        let title = match (title, pane) {
+            (Some(title), _) => title,
+            (None, Some(id)) => self.pane_who(id).unwrap_or_else(|| "imkr".into()),
+            (None, None) => "imkr".into(),
+        };
+        self.flash = Some(format!("{title}: {text}"));
+        self.send_notification(&title, &text);
+    }
+
+    /// The sessions of every other machine known, as last listed.
+    fn places_reply(&self) -> Reply {
+        let hosts: Vec<protocol::HostInfo> = self
+            .places
+            .lock()
+            .unwrap()
+            .hosts
+            .iter()
+            .filter_map(|(host, sessions)| {
+                Some(protocol::HostInfo {
+                    host: host.clone(),
+                    sessions: sessions.as_ref().ok()?.clone(),
+                })
+            })
+            .collect();
+        serde_json::to_value(hosts).map_err(|e| e.to_string())
+    }
+
+    /// Where the user sits and how long since they typed, as the
+    /// client they last typed into tells.
+    fn operator(&self) -> Reply {
+        if self.clients.is_empty() {
+            return Err("nobody is attached to this session".into());
+        }
+        // The client the user last typed into, not the active one:
+        // that is also whichever attached or resized last.
+        let typed = self
+            .clients
+            .iter()
+            .filter_map(|c| Some((c.typed_at?, c)))
+            .max_by_key(|&(at, _)| at);
+        let (origin, idle) = match typed {
+            Some((at, c)) => (c.caps.origin.clone(), Some(at.elapsed().as_secs())),
+            None => (self.newest_origin(), None),
+        };
+        // A client on this machine tells no origin: the user sits here.
+        Ok(serde_json::json!({
+            "machine": origin
+                .as_ref()
+                .map_or_else(protocol::machine_name, |o| o.host.clone()),
+            "via": origin.as_ref().and_then(|o| o.via.clone()),
+            "here": origin.is_none(),
+            "idle": idle,
+        }))
+    }
+
+    /// `imkr account use`: the account `tool:name` for this session's
+    /// new agents, or switched to in pane `pane`.
+    fn use_account(&mut self, tool: String, name: String, pane: Option<PaneId>) -> Reply {
+        let (store, account) = logged_in_account(&tool, &name)?;
+        match pane {
+            // For the session no entry means the default, so
+            // `standard` is kept when another one is the default.
+            None if name == store.default_of(&tool) => {
+                self.accounts.remove(&tool);
+                Ok(serde_json::json!({ "tool": tool, "account": name }))
+            }
+            None => {
+                self.accounts.insert(tool.clone(), name.clone());
+                Ok(serde_json::json!({ "tool": tool, "account": name }))
+            }
+            Some(id) => self.switch_account(id, &account, Throw::Never, None, None, None),
+        }
+    }
+
+    /// `imkr msg`: posts `text` from `from` to the agent at `to` and
+    /// delivers it if it can be.
+    fn message(&mut self, to: &str, text: String, from: &str) -> Reply {
+        let pane = self.addressee(to)?;
+        // As written, line breaks and all, for a report that is filed.
+        let written = text.clone();
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        if let Some(seq) = self.board_message(pane, from, &text) {
+            return Ok(serde_json::json!({
+                "pane": pane,
+                "queued": false,
+                "why": null,
+                "seq": seq,
+                "agent": self.agent_now(pane).is_some(),
+                "board": true,
+            }));
+        }
+        // Anything else from a bee is news of its own: what it said
+        // before is no longer what it waits with.
+        self.pings
+            .retain(|p| !crate::cli::same_address(&p.from, from));
+        // An address can be answered; the user in a terminal is no pane.
+        let header = if from.contains(':') {
+            format!("[imkr message from {from}, answer with: imkr msg {from} <text>]")
+        } else {
+            format!("[imkr message from {from}]")
+        };
+        // A bee's long report to its keeper: the conversation gets its
+        // beginning and where the rest lies. The user writing
+        // from a terminal has no address and always goes in full.
+        let body = if self.keeper
+            && from.contains(':')
+            && !self.config.keeper_reports_in_chat
+            && text.chars().count() > REPORT_IN_FULL
+        {
+            match file_report(&protocol::session_name(), from, &written) {
+                Ok(path) => report_line(&text, &path),
+                Err(_) => text.clone(),
+            }
+        } else {
+            text.clone()
+        };
+        self.post_mail(pane, from, &text, format!("{header} {body}"));
+        let seq = self.mail_seq;
+        self.deliver_mail();
+        let queued = self.mailbox.iter().any(|m| m.pane == pane);
+        let why = queued.then(|| self.mail_why(pane)).flatten();
+        // Typed into an agent is not arrived: only the agent's own
+        // word proves that, and `imkr msg --confirm` waits for it.
+        // A pane without an agent — a shell — takes its
+        // Enter and needs no proof.
+        let agent = self.agent_now(pane).is_some();
+        Ok(serde_json::json!({
+            "pane": pane,
+            "queued": queued,
+            "why": why,
+            "seq": seq,
+            "agent": agent,
+        }))
+    }
+
+    /// A message pane `pane` sent to `to` has not arrived, for `why`.
+    fn overdue(&mut self, pane: PaneId, to: &str, text: &str, why: &str) -> Reply {
+        if !self.panes.contains_key(&pane) {
+            return Err(format!("no pane {pane}"));
+        }
+        self.note_what(pane, to, true, text, protocol::MailWhat::Overdue, Some(why));
+        let what = format!("your message to {to} has not arrived: {why}");
+        self.flash = Some(format!("✉ {what}"));
+        self.notify(pane, "blocked", &what);
+        Ok(serde_json::json!({ "pane": pane }))
     }
 
     /// Every pane with its workspace, program, state and directory.

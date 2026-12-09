@@ -183,179 +183,11 @@ impl App {
         let pos = Position::new(event.column, event.row);
         // A popup takes the mouse inside it; a click outside hides it.
         if let Some(popup) = self.shown_popup() {
-            let inner = pane_inner(self.popup_rect());
-            if inner.contains(pos) {
-                self.forward_mouse(popup, event, inner)?;
-            } else if matches!(event.kind, MouseEventKind::Down(_)) {
-                // A popup's row in the sidebar switches to it, or hides it.
-                let row = self
-                    .sidebar
-                    .filter(|area| area.contains(pos))
-                    .and_then(|area| {
-                        sidebar::target_at(&self.sidebar_data(), area, pos, self.sidebar_scroll)
-                    });
-                match row {
-                    Some(sidebar::Target::Popup(i)) => self.toggle_popup_at(i),
-                    _ => self.popup_shown = false,
-                }
-            }
-            return Ok(());
+            return self.popup_mouse(popup, event, pos);
         }
         match event.kind {
-            MouseEventKind::Down(MouseButton::Left) => {
-                self.selection = None;
-                self.flash = None;
-                // 0 is the + after the tabs.
-                if let Some(n) = self.tab_at(pos) {
-                    if n == 0 {
-                        self.run_command(Command::NewWorkspace)?;
-                    } else {
-                        self.switch_workspace(n);
-                    }
-                    return Ok(());
-                }
-                if let Some(area) = self.sidebar
-                    && let Some(button) = sidebar_buttons(area)
-                        .into_iter()
-                        .find(|b| b.area.contains(pos))
-                {
-                    return self.run_command(button.command);
-                }
-                if let Some(area) = self.sidebar.filter(|area| area.contains(pos)) {
-                    let data = self.sidebar_data();
-                    match sidebar::target_at(&data, area, pos, self.sidebar_scroll) {
-                        Some(sidebar::Target::Workspace(n)) => self.switch_workspace(n),
-                        Some(sidebar::Target::Session(i)) => self.go_to_row(i),
-                        Some(sidebar::Target::Popup(i)) => self.toggle_popup_at(i),
-                        Some(sidebar::Target::OtherAgent(i)) => self.go_to_other_agent(i),
-                        Some(sidebar::Target::Pane(id)) => self.reveal(id),
-                        Some(sidebar::Target::Change(i)) => self.open_change(i, false),
-                        Some(sidebar::Target::File(i)) => {
-                            self.open_file(i);
-                        }
-                        None => {}
-                    }
-                    return Ok(());
-                }
-                let Some((id, rect)) = self.pane_at(pos) else {
-                    return Ok(());
-                };
-                if !self.focus_mode
-                    && let Some(button) = pane_buttons(rect, self.ws.is_floating(id))
-                        .into_iter()
-                        .find(|b| b.area.contains(pos))
-                {
-                    self.ws.focus(id);
-                    return self.run_command(button.command);
-                }
-                // A border where two tiled panes meet moves when dragged.
-                if !self.ws.is_floating(id)
-                    && self.ws.zoomed.is_none()
-                    && !self.focus_mode
-                    && let Some(path) = self.ws.layout.divider_at(pos, self.body)
-                {
-                    self.divider = path;
-                    self.drag = Some(Drag::Divider);
-                    return Ok(());
-                }
-                if self.copy.is_some_and(|c| c.pane != id) {
-                    self.leave_copy();
-                }
-                self.ws.focus(id);
-                if self.ws.is_floating(id) && !self.focus_mode {
-                    if pos.y == rect.y {
-                        self.drag = Some(Drag::Move {
-                            id,
-                            dx: pos.x - rect.x,
-                        });
-                        return Ok(());
-                    }
-                    if pos.x == rect.right() - 1 && pos.y == rect.bottom() - 1 {
-                        self.drag = Some(Drag::Resize { id });
-                        return Ok(());
-                    }
-                }
-                let inner = self.inner(rect);
-                // Ctrl+click opens a link, before the program sees the click.
-                if event.modifiers.contains(KeyModifiers::CONTROL) && inner.contains(pos) {
-                    let at = self.to_abs(id, pos.y - inner.y, pos.x - inner.x);
-                    if let Some(url) = self.panes.get(&id).and_then(|pane| pane.link_at(at)) {
-                        self.open_link(url);
-                        return Ok(());
-                    }
-                }
-                if !inner.contains(pos) || self.forward_mouse(id, event, inner)? {
-                    return Ok(());
-                }
-                let at = self.to_abs(id, pos.y - inner.y, pos.x - inner.x);
-                let double = self
-                    .last_click
-                    .is_some_and(|(when, at)| at == pos && when.elapsed() < DOUBLE_CLICK);
-                self.last_click = Some((Instant::now(), pos));
-                if double {
-                    self.select_word(id, at);
-                    return Ok(());
-                }
-                self.selection = Some(Selection {
-                    pane: id,
-                    anchor: at,
-                    head: at,
-                });
-                self.drag = Some(Drag::Select);
-            }
-            MouseEventKind::Drag(MouseButton::Left) => match self.drag {
-                Some(Drag::Move { id, dx }) => {
-                    if let Some((_, rect)) =
-                        self.ws.rects(self.body).into_iter().find(|(p, _)| *p == id)
-                    {
-                        let moved = Rect {
-                            x: pos.x.saturating_sub(dx),
-                            y: pos.y,
-                            ..rect
-                        };
-                        self.ws.set_float_rect(id, moved, self.body);
-                    }
-                }
-                Some(Drag::Resize { id }) => {
-                    if let Some((_, rect)) =
-                        self.ws.rects(self.body).into_iter().find(|(p, _)| *p == id)
-                    {
-                        let resized = Rect {
-                            width: (pos.x + 1).saturating_sub(rect.x),
-                            height: (pos.y + 1).saturating_sub(rect.y),
-                            ..rect
-                        };
-                        self.ws.set_float_rect(id, resized, self.body);
-                    }
-                }
-                Some(Drag::Divider) => {
-                    let path = self.divider.clone();
-                    self.ws.layout.move_divider(&path, pos, self.body);
-                }
-                Some(Drag::Select) => {
-                    let Some(sel) = self.selection else {
-                        return Ok(());
-                    };
-                    let Some(inner) = self.inner_of(sel.pane) else {
-                        return Ok(());
-                    };
-                    // Dragging past the top or bottom edge scrolls.
-                    if let Some(pane) = self.panes.get_mut(&sel.pane) {
-                        if pos.y < inner.y {
-                            pane.scroll(1);
-                        } else if pos.y >= inner.bottom() {
-                            pane.scroll(-1);
-                        }
-                    }
-                    let row = pos.y.clamp(inner.y, inner.bottom() - 1) - inner.y;
-                    let col = pos.x.clamp(inner.x, inner.right() - 1) - inner.x;
-                    let head = self.to_abs(sel.pane, row, col);
-                    if let Some(sel) = &mut self.selection {
-                        sel.head = head;
-                    }
-                }
-                None => self.forward_to_focused(event)?,
-            },
+            MouseEventKind::Down(MouseButton::Left) => self.left_down(event, pos)?,
+            MouseEventKind::Drag(MouseButton::Left) => self.left_drag(event, pos)?,
             MouseEventKind::Up(MouseButton::Left) => match self.drag.take() {
                 Some(Drag::Select) => {
                     if self.selection.is_some_and(|s| s.anchor != s.head) {
@@ -368,50 +200,259 @@ impl App {
                 None => self.forward_to_focused(event)?,
             },
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
-                if let Some(area) = self.sidebar.filter(|area| area.contains(pos)) {
-                    let max = sidebar::max_scroll(&self.sidebar_data(), area.height - 2);
-                    self.sidebar_scroll = if event.kind == MouseEventKind::ScrollUp {
-                        self.sidebar_scroll.saturating_sub(3)
-                    } else {
-                        (self.sidebar_scroll + 3).min(max)
-                    };
-                    return Ok(());
-                }
-                let Some((id, rect)) = self.pane_at(pos) else {
-                    return Ok(());
-                };
-                let inner = self.inner(rect);
-                if self.forward_mouse(id, event, inner)? {
-                    return Ok(());
-                }
-                let up = event.kind == MouseEventKind::ScrollUp;
-                let Some(pane) = self.panes.get_mut(&id) else {
-                    return Ok(());
-                };
-                let (alternate, app_cursor) = {
-                    let parser = pane.screen();
-                    (
-                        parser.screen().alternate_screen(),
-                        parser.screen().application_cursor(),
-                    )
-                };
-                if alternate {
-                    // Full screen programs without mouse support, like less,
-                    // get arrow keys, as most terminals do.
-                    let code = if up { KeyCode::Up } else { KeyCode::Down };
-                    if let Some(bytes) =
-                        keys::encode(KeyEvent::new(code, KeyModifiers::NONE), app_cursor)
-                    {
-                        for _ in 0..3 {
-                            pane.write(&bytes)?;
-                        }
-                    }
-                } else {
-                    pane.scroll(if up { 3 } else { -3 });
-                }
+                self.mouse_scroll(event, pos)?;
             }
             MouseEventKind::Down(MouseButton::Right) => self.open_context(event)?,
             _ => self.forward_to_focused(event)?,
+        }
+        Ok(())
+    }
+
+    /// The mouse while a popup is shown: inside it the popup's program
+    /// gets it, a click outside hides it or switches to another popup.
+    fn popup_mouse(&mut self, popup: PaneId, event: MouseEvent, pos: Position) -> Result<()> {
+        let inner = pane_inner(self.popup_rect());
+        if inner.contains(pos) {
+            self.forward_mouse(popup, event, inner)?;
+        } else if matches!(event.kind, MouseEventKind::Down(_)) {
+            // A popup's row in the sidebar switches to it, or hides it.
+            let row = self
+                .sidebar
+                .filter(|area| area.contains(pos))
+                .and_then(|area| {
+                    sidebar::target_at(&self.sidebar_data(), area, pos, self.sidebar_scroll)
+                });
+            match row {
+                Some(sidebar::Target::Popup(i)) => self.toggle_popup_at(i),
+                _ => self.popup_shown = false,
+            }
+        }
+        Ok(())
+    }
+
+    /// A left click: on a tab, a button, the sidebar, a divider or a
+    /// floating pane's edge, else into a pane.
+    fn left_down(&mut self, event: MouseEvent, pos: Position) -> Result<()> {
+        self.selection = None;
+        self.flash = None;
+        // 0 is the + after the tabs.
+        if let Some(n) = self.tab_at(pos) {
+            if n == 0 {
+                self.run_command(Command::NewWorkspace)?;
+            } else {
+                self.switch_workspace(n);
+            }
+            return Ok(());
+        }
+        if let Some(area) = self.sidebar
+            && let Some(button) = sidebar_buttons(area)
+                .into_iter()
+                .find(|b| b.area.contains(pos))
+        {
+            return self.run_command(button.command);
+        }
+        if let Some(area) = self.sidebar.filter(|area| area.contains(pos)) {
+            self.sidebar_click(area, pos);
+            return Ok(());
+        }
+        let Some((id, rect)) = self.pane_at(pos) else {
+            return Ok(());
+        };
+        if !self.focus_mode
+            && let Some(button) = pane_buttons(rect, self.ws.is_floating(id))
+                .into_iter()
+                .find(|b| b.area.contains(pos))
+        {
+            self.ws.focus(id);
+            return self.run_command(button.command);
+        }
+        // A border where two tiled panes meet moves when dragged.
+        if !self.ws.is_floating(id)
+            && self.ws.zoomed.is_none()
+            && !self.focus_mode
+            && let Some(path) = self.ws.layout.divider_at(pos, self.body)
+        {
+            self.divider = path;
+            self.drag = Some(Drag::Divider);
+            return Ok(());
+        }
+        self.click_into_pane(event, pos, id, rect)
+    }
+
+    /// A left click at `pos` into pane `id`, there at `rect`: focuses it,
+    /// grabs a floating pane's edge, opens a link with Ctrl, or goes to its
+    /// program, else starts a selection or selects a word.
+    fn click_into_pane(
+        &mut self,
+        event: MouseEvent,
+        pos: Position,
+        id: PaneId,
+        rect: Rect,
+    ) -> Result<()> {
+        if self.copy.is_some_and(|c| c.pane != id) {
+            self.leave_copy();
+        }
+        self.ws.focus(id);
+        if self.ws.is_floating(id) && !self.focus_mode {
+            if pos.y == rect.y {
+                self.drag = Some(Drag::Move {
+                    id,
+                    dx: pos.x - rect.x,
+                });
+                return Ok(());
+            }
+            if pos.x == rect.right() - 1 && pos.y == rect.bottom() - 1 {
+                self.drag = Some(Drag::Resize { id });
+                return Ok(());
+            }
+        }
+        let inner = self.inner(rect);
+        // Ctrl+click opens a link, before the program sees the click.
+        if event.modifiers.contains(KeyModifiers::CONTROL) && inner.contains(pos) {
+            let at = self.to_abs(id, pos.y - inner.y, pos.x - inner.x);
+            if let Some(url) = self.panes.get(&id).and_then(|pane| pane.link_at(at)) {
+                self.open_link(url);
+                return Ok(());
+            }
+        }
+        if !inner.contains(pos) || self.forward_mouse(id, event, inner)? {
+            return Ok(());
+        }
+        let at = self.to_abs(id, pos.y - inner.y, pos.x - inner.x);
+        let double = self
+            .last_click
+            .is_some_and(|(when, at)| at == pos && when.elapsed() < DOUBLE_CLICK);
+        self.last_click = Some((Instant::now(), pos));
+        if double {
+            self.select_word(id, at);
+            return Ok(());
+        }
+        self.selection = Some(Selection {
+            pane: id,
+            anchor: at,
+            head: at,
+        });
+        self.drag = Some(Drag::Select);
+        Ok(())
+    }
+
+    /// A left click into the sidebar at `pos`.
+    fn sidebar_click(&mut self, area: Rect, pos: Position) {
+        let data = self.sidebar_data();
+        match sidebar::target_at(&data, area, pos, self.sidebar_scroll) {
+            Some(sidebar::Target::Workspace(n)) => self.switch_workspace(n),
+            Some(sidebar::Target::Session(i)) => self.go_to_row(i),
+            Some(sidebar::Target::Popup(i)) => self.toggle_popup_at(i),
+            Some(sidebar::Target::OtherAgent(i)) => self.go_to_other_agent(i),
+            Some(sidebar::Target::Pane(id)) => self.reveal(id),
+            Some(sidebar::Target::Change(i)) => self.open_change(i, false),
+            Some(sidebar::Target::File(i)) => {
+                self.open_file(i);
+            }
+            None => {}
+        }
+    }
+
+    /// Dragging with the left button: a floating pane, its size, a divider
+    /// or the selection.
+    fn left_drag(&mut self, event: MouseEvent, pos: Position) -> Result<()> {
+        match self.drag {
+            Some(Drag::Move { id, dx }) => {
+                if let Some((_, rect)) =
+                    self.ws.rects(self.body).into_iter().find(|(p, _)| *p == id)
+                {
+                    let moved = Rect {
+                        x: pos.x.saturating_sub(dx),
+                        y: pos.y,
+                        ..rect
+                    };
+                    self.ws.set_float_rect(id, moved, self.body);
+                }
+            }
+            Some(Drag::Resize { id }) => {
+                if let Some((_, rect)) =
+                    self.ws.rects(self.body).into_iter().find(|(p, _)| *p == id)
+                {
+                    let resized = Rect {
+                        width: (pos.x + 1).saturating_sub(rect.x),
+                        height: (pos.y + 1).saturating_sub(rect.y),
+                        ..rect
+                    };
+                    self.ws.set_float_rect(id, resized, self.body);
+                }
+            }
+            Some(Drag::Divider) => {
+                let path = self.divider.clone();
+                self.ws.layout.move_divider(&path, pos, self.body);
+            }
+            Some(Drag::Select) => {
+                let Some(sel) = self.selection else {
+                    return Ok(());
+                };
+                let Some(inner) = self.inner_of(sel.pane) else {
+                    return Ok(());
+                };
+                // Dragging past the top or bottom edge scrolls.
+                if let Some(pane) = self.panes.get_mut(&sel.pane) {
+                    if pos.y < inner.y {
+                        pane.scroll(1);
+                    } else if pos.y >= inner.bottom() {
+                        pane.scroll(-1);
+                    }
+                }
+                let row = pos.y.clamp(inner.y, inner.bottom() - 1) - inner.y;
+                let col = pos.x.clamp(inner.x, inner.right() - 1) - inner.x;
+                let head = self.to_abs(sel.pane, row, col);
+                if let Some(sel) = &mut self.selection {
+                    sel.head = head;
+                }
+            }
+            None => self.forward_to_focused(event)?,
+        }
+        Ok(())
+    }
+
+    /// The wheel: scrolls the sidebar, or the pane under the pointer if
+    /// its program does not take the mouse.
+    fn mouse_scroll(&mut self, event: MouseEvent, pos: Position) -> Result<()> {
+        if let Some(area) = self.sidebar.filter(|area| area.contains(pos)) {
+            let max = sidebar::max_scroll(&self.sidebar_data(), area.height - 2);
+            self.sidebar_scroll = if event.kind == MouseEventKind::ScrollUp {
+                self.sidebar_scroll.saturating_sub(3)
+            } else {
+                (self.sidebar_scroll + 3).min(max)
+            };
+            return Ok(());
+        }
+        let Some((id, rect)) = self.pane_at(pos) else {
+            return Ok(());
+        };
+        let inner = self.inner(rect);
+        if self.forward_mouse(id, event, inner)? {
+            return Ok(());
+        }
+        let up = event.kind == MouseEventKind::ScrollUp;
+        let Some(pane) = self.panes.get_mut(&id) else {
+            return Ok(());
+        };
+        let (alternate, app_cursor) = {
+            let parser = pane.screen();
+            (
+                parser.screen().alternate_screen(),
+                parser.screen().application_cursor(),
+            )
+        };
+        if alternate {
+            // Full screen programs without mouse support, like less,
+            // get arrow keys, as most terminals do.
+            let code = if up { KeyCode::Up } else { KeyCode::Down };
+            if let Some(bytes) = keys::encode(KeyEvent::new(code, KeyModifiers::NONE), app_cursor) {
+                for _ in 0..3 {
+                    pane.write(&bytes)?;
+                }
+            }
+        } else {
+            pane.scroll(if up { 3 } else { -3 });
         }
         Ok(())
     }

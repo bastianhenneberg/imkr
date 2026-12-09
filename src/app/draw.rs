@@ -4,15 +4,17 @@ use std::time::Duration;
 
 use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph};
 
 use crate::agent::AgentState;
 use crate::bindings;
 use crate::config::Placement;
+use crate::layout::PaneId;
 use crate::locks::Recover;
 use crate::menu;
+use crate::pane::Pane;
 use crate::protocol;
 use crate::render::ScreenView;
 use crate::sidebar::{self, state_style};
@@ -25,6 +27,28 @@ use super::{
 
 /// How long the session's name shows after a switch, see `draw_banner`.
 const BANNER_FOR: Duration = Duration::from_millis(1200);
+
+/// A list mode's list as `draw_list` shows it, see `App::mode_list`.
+struct ModeList {
+    title: String,
+    items: Vec<menu::MenuItem>,
+    selected: usize,
+    keys: &'static [bindings::KeyHint],
+}
+
+/// The one entry of an empty list, saying why it is empty.
+fn placeholder(title: &str, hint: &str) -> menu::MenuItem {
+    menu::MenuItem {
+        key: ' ',
+        title: title.into(),
+        hint: hint.into(),
+        danger: false,
+        apart: false,
+        color: None,
+        group: None,
+        marks: Vec::new(),
+    }
+}
 
 fn draw_buttons(frame: &mut Frame, buttons: &[Button]) {
     for button in buttons {
@@ -125,7 +149,27 @@ fn clip(text: &str, room: usize) -> String {
 impl App {
     pub(super) fn draw(&self, frame: &mut Frame) {
         let (screen, body, sidebar_area) = self.areas(frame.area());
+        self.draw_panes(frame, body);
+        if let Some(area) = sidebar_area {
+            self.draw_sidebar(frame, area);
+        }
+        if let Some(area) = screen.top {
+            self.draw_bar(frame, area, Placement::Top);
+        }
+        if let Some(area) = screen.bottom {
+            self.draw_bar(frame, area, Placement::Bottom);
+        }
+        self.draw_popup(frame);
+        if self.focus_mode {
+            self.draw_focus_overlay(frame, frame.area());
+        }
+        self.draw_mode(frame, body);
+        self.draw_banner(frame);
+    }
 
+    /// The panes of this window with their borders, the focused one last
+    /// where borders are shared.
+    fn draw_panes(&self, frame: &mut Frame, body: Rect) {
         let mut rects = self.rects_of(&self.ws);
         let shared = self.config.shared_borders && self.ws.zoomed.is_none();
         if shared {
@@ -151,173 +195,191 @@ impl App {
             })
             .collect();
         for (id, rect) in rects {
-            let Some(pane) = self.panes.get(&id) else {
-                continue;
-            };
-            let focused = id == self.ws.focus;
-            let floating = self.ws.is_floating(id);
-            let state = self.shown_state(id);
-            let t = theme::current();
-            // Floating panes get their own colour, so they stand apart from
-            // the tiling even without focus.
-            let border = match (focused, state) {
-                (_, Some(AgentState::Blocked)) => Style::new().fg(t.danger),
-                (_, Some(AgentState::Failed)) => Style::new().fg(t.magenta),
-                (true, _) => Style::new().fg(t.accent),
-                (false, _) if floating => Style::new().fg(t.cyan),
-                (false, _) => Style::new().fg(t.subtle),
-            };
-            let label = pane
-                .name
-                .clone()
-                .or_else(|| pane.program())
-                .unwrap_or_else(|| self.title.clone());
-            let label_style = if focused {
-                Style::new().add_modifier(Modifier::BOLD)
-            } else {
-                Style::new()
-            };
-            let mut title = vec![
-                Span::styled(format!(" {id} "), Style::new().fg(t.muted)),
-                Span::styled(format!("{label} "), label_style),
-            ];
-            if let Some(state) = state {
-                title.push(Span::styled(
-                    format!("{} {} ", state.symbol(), state.name()),
-                    state_style(state),
-                ));
-                // Which subscription and model it runs on: limits and
-                // costs are theirs.
-                let account = pane.shown_account.clone();
-                let model = pane
-                    .meta()
-                    .map(|m| crate::agent::short_model(&m.model))
-                    // A provider's account names its model already.
-                    .filter(|m| !account.as_deref().is_some_and(|a| a.contains(m.as_str())));
-                let about: Vec<String> = account.into_iter().chain(model).collect();
-                if !about.is_empty() {
-                    title.push(Span::styled(
-                        format!("· {} ", about.join(" · ")),
-                        Style::new().fg(t.muted),
-                    ));
-                }
-            }
-            // Thoughts waiting on its notepad (Ctrl+B t).
-            let open_notes = pane.notes.iter().filter(|n| !n.sent).count();
-            if open_notes > 0 {
-                title.push(Span::styled(
-                    format!("✎{open_notes} "),
-                    Style::new().fg(t.warning),
-                ));
-            }
-            if floating {
-                title.push(Span::styled("⧉ ", Style::new().fg(t.cyan)));
-            }
-            if self.ws.zoomed == Some(id) {
-                title.push(Span::styled(
-                    "⤢ zoom ",
-                    Style::new()
-                        .fg(theme::current().accent)
-                        .add_modifier(Modifier::BOLD),
-                ));
-            }
-            let offset = pane.scroll_offset();
-            if offset > 0 {
-                title.push(Span::styled(
-                    format!("⇡{offset}/{} ", pane.history_len()),
-                    Style::new().fg(t.magenta),
-                ));
-            }
-            let inner = self.inner(rect);
-            if floating {
-                frame.render_widget(Clear, rect);
-            }
-            if !self.focus_mode {
-                let block = Block::bordered()
-                    .border_type(BorderType::Rounded)
-                    .border_style(border)
-                    .title(Line::from(title));
-                frame.render_widget(block, rect);
-                draw_buttons(frame, &pane_buttons(rect, floating));
-            }
-
-            let selection = self.selection.filter(|s| s.pane == id).map(|s| {
-                (
-                    (self.to_view(id, s.anchor.0), s.anchor.1),
-                    (self.to_view(id, s.head.0), s.head.1),
-                )
-            });
-            let copy_cursor = self.copy.filter(|c| c.pane == id).and_then(|c| {
-                let row = u16::try_from(self.to_view(id, c.pos.0)).ok()?;
-                Some(Position::new(inner.x + c.pos.1, inner.y + row))
-            });
-            let parser = pane.screen();
-            let view = ScreenView::new(parser.screen()).selection(selection);
-            let cursor = copy_cursor.or_else(|| view.cursor(inner));
-            frame.render_widget(view, inner);
-            if focused
-                && !matches!(
-                    self.mode,
-                    Mode::Confirm(_)
-                        | Mode::Help(_)
-                        | Mode::Menu(_)
-                        | Mode::Settings(_)
-                        | Mode::Prompt
-                        | Mode::Sidebar(_)
-                        | Mode::Picker
-                        | Mode::Sessions(_)
-                        | Mode::Hives(_)
-                        | Mode::MoveTo(..)
-                        | Mode::Agents(_)
-                        | Mode::Inbox(_)
-                        | Mode::Crew(_)
-                        | Mode::Review
-                        | Mode::Notes
-                        | Mode::Layouts(_)
-                        | Mode::Context(_)
-                        | Mode::Recap(..)
-                        | Mode::Windows(_)
-                        | Mode::Panes(_)
-                        | Mode::NewSessionWhere(_)
-                        | Mode::NewSessionTemplate(_)
-                        | Mode::NewWindowWhere(_)
-                        | Mode::Marks(_)
-                )
-                && (self.mode != Mode::Copy || copy_cursor.is_some())
-                && let Some(position) = cursor
-            {
-                frame.set_cursor_position(position);
-            }
+            self.draw_pane(frame, id, rect);
         }
         if shared {
             crate::render::join_borders(frame.buffer_mut(), body, &keep_out);
         }
+    }
 
-        if let Some(area) = sidebar_area {
-            let selected = match self.mode {
-                Mode::Sidebar(i) => Some(i),
-                _ => None,
-            };
-            sidebar::draw(
-                frame,
-                area,
-                &self.sidebar_data(),
-                selected,
-                self.sidebar_scroll,
-            );
-            draw_buttons(frame, &sidebar_buttons(area));
+    /// One pane: its border and title, its screen, and the cursor if it
+    /// has the focus.
+    fn draw_pane(&self, frame: &mut Frame, id: PaneId, rect: Rect) {
+        let Some(pane) = self.panes.get(&id) else {
+            return;
+        };
+        let focused = id == self.ws.focus;
+        let floating = self.ws.is_floating(id);
+        let state = self.shown_state(id);
+        let t = theme::current();
+        // Floating panes get their own colour, so they stand apart from
+        // the tiling even without focus.
+        let border = match (focused, state) {
+            (_, Some(AgentState::Blocked)) => Style::new().fg(t.danger),
+            (_, Some(AgentState::Failed)) => Style::new().fg(t.magenta),
+            (true, _) => Style::new().fg(t.accent),
+            (false, _) if floating => Style::new().fg(t.cyan),
+            (false, _) => Style::new().fg(t.subtle),
+        };
+        let title = self.pane_title(id, pane, state);
+        let inner = self.inner(rect);
+        if floating {
+            frame.render_widget(Clear, rect);
         }
-        if let Some(area) = screen.top {
-            self.draw_bar(frame, area, Placement::Top);
-        }
-        if let Some(area) = screen.bottom {
-            self.draw_bar(frame, area, Placement::Bottom);
-        }
-        self.draw_popup(frame);
-        if self.focus_mode {
-            self.draw_focus_overlay(frame, frame.area());
+        if !self.focus_mode {
+            let block = Block::bordered()
+                .border_type(BorderType::Rounded)
+                .border_style(border)
+                .title(Line::from(title));
+            frame.render_widget(block, rect);
+            draw_buttons(frame, &pane_buttons(rect, floating));
         }
 
+        let selection = self.selection.filter(|s| s.pane == id).map(|s| {
+            (
+                (self.to_view(id, s.anchor.0), s.anchor.1),
+                (self.to_view(id, s.head.0), s.head.1),
+            )
+        });
+        let copy_cursor = self.copy.filter(|c| c.pane == id).and_then(|c| {
+            let row = u16::try_from(self.to_view(id, c.pos.0)).ok()?;
+            Some(Position::new(inner.x + c.pos.1, inner.y + row))
+        });
+        let parser = pane.screen();
+        let view = ScreenView::new(parser.screen()).selection(selection);
+        let cursor = copy_cursor.or_else(|| view.cursor(inner));
+        frame.render_widget(view, inner);
+        if focused
+            && !self.mode_hides_cursor()
+            && (self.mode != Mode::Copy || copy_cursor.is_some())
+            && let Some(position) = cursor
+        {
+            frame.set_cursor_position(position);
+        }
+    }
+
+    /// A pane's border title: its number and name, the agent's state with
+    /// its account and model, open notes, and whether it floats, is zoomed
+    /// or scrolled back.
+    fn pane_title(&self, id: PaneId, pane: &Pane, state: Option<AgentState>) -> Vec<Span<'static>> {
+        let t = theme::current();
+        let focused = id == self.ws.focus;
+        let floating = self.ws.is_floating(id);
+        let label = pane
+            .name
+            .clone()
+            .or_else(|| pane.program())
+            .unwrap_or_else(|| self.title.clone());
+        let label_style = if focused {
+            Style::new().add_modifier(Modifier::BOLD)
+        } else {
+            Style::new()
+        };
+        let mut title = vec![
+            Span::styled(format!(" {id} "), Style::new().fg(t.muted)),
+            Span::styled(format!("{label} "), label_style),
+        ];
+        if let Some(state) = state {
+            title.push(Span::styled(
+                format!("{} {} ", state.symbol(), state.name()),
+                state_style(state),
+            ));
+            // Which subscription and model it runs on: limits and
+            // costs are theirs.
+            let account = pane.shown_account.clone();
+            let model = pane
+                .meta()
+                .map(|m| crate::agent::short_model(&m.model))
+                // A provider's account names its model already.
+                .filter(|m| !account.as_deref().is_some_and(|a| a.contains(m.as_str())));
+            let about: Vec<String> = account.into_iter().chain(model).collect();
+            if !about.is_empty() {
+                title.push(Span::styled(
+                    format!("· {} ", about.join(" · ")),
+                    Style::new().fg(t.muted),
+                ));
+            }
+        }
+        // Thoughts waiting on its notepad (Ctrl+B t).
+        let open_notes = pane.notes.iter().filter(|n| !n.sent).count();
+        if open_notes > 0 {
+            title.push(Span::styled(
+                format!("✎{open_notes} "),
+                Style::new().fg(t.warning),
+            ));
+        }
+        if floating {
+            title.push(Span::styled("⧉ ", Style::new().fg(t.cyan)));
+        }
+        if self.ws.zoomed == Some(id) {
+            title.push(Span::styled(
+                "⤢ zoom ",
+                Style::new()
+                    .fg(theme::current().accent)
+                    .add_modifier(Modifier::BOLD),
+            ));
+        }
+        let offset = pane.scroll_offset();
+        if offset > 0 {
+            title.push(Span::styled(
+                format!("⇡{offset}/{} ", pane.history_len()),
+                Style::new().fg(t.magenta),
+            ));
+        }
+        title
+    }
+
+    /// Whether the mode draws over the panes, so the focused pane's cursor
+    /// is not shown.
+    fn mode_hides_cursor(&self) -> bool {
+        matches!(
+            self.mode,
+            Mode::Confirm(_)
+                | Mode::Help(_)
+                | Mode::Menu(_)
+                | Mode::Settings(_)
+                | Mode::Prompt
+                | Mode::Sidebar(_)
+                | Mode::Picker
+                | Mode::Sessions(_)
+                | Mode::Hives(_)
+                | Mode::MoveTo(..)
+                | Mode::Agents(_)
+                | Mode::Inbox(_)
+                | Mode::Crew(_)
+                | Mode::Review
+                | Mode::Notes
+                | Mode::Layouts(_)
+                | Mode::Context(_)
+                | Mode::Recap(..)
+                | Mode::Windows(_)
+                | Mode::Panes(_)
+                | Mode::NewSessionWhere(_)
+                | Mode::NewSessionTemplate(_)
+                | Mode::NewWindowWhere(_)
+                | Mode::Marks(_)
+        )
+    }
+
+    /// The sidebar, with the row the keyboard is on selected.
+    fn draw_sidebar(&self, frame: &mut Frame, area: Rect) {
+        let selected = match self.mode {
+            Mode::Sidebar(i) => Some(i),
+            _ => None,
+        };
+        sidebar::draw(
+            frame,
+            area,
+            &self.sidebar_data(),
+            selected,
+            self.sidebar_scroll,
+        );
+        draw_buttons(frame, &sidebar_buttons(area));
+    }
+
+    /// What the mode shows over the panes: which-key, menus, dialogs and
+    /// lists.
+    fn draw_mode(&self, frame: &mut Frame, body: Rect) {
         match self.mode {
             Mode::Prefix(menu) if self.config.which_key.enabled => {
                 let commands = self.which_key_commands(menu);
@@ -358,6 +420,51 @@ impl App {
                 self.draw_prompt(frame, body);
             }
             Mode::Picker => self.draw_picker(frame, body),
+            Mode::Inbox(selected) => self.draw_inbox(frame, body, selected),
+            Mode::Crew(selected) => self.draw_crew(frame, body, selected),
+            Mode::Review => self.draw_review(frame, body),
+            Mode::Notes => self.draw_notes(frame, body),
+            Mode::Context(selected) => self.draw_context(frame, selected),
+            Mode::Jump => self.draw_jump(frame),
+            Mode::Sessions(_)
+            | Mode::NewWindowWhere(_)
+            | Mode::NewSessionWhere(_)
+            | Mode::NewSessionTemplate(_)
+            | Mode::Marks(_)
+            | Mode::Windows(_)
+            | Mode::Panes(_)
+            | Mode::Agents(_)
+            | Mode::Layouts(_)
+            | Mode::Recap(..)
+            | Mode::MoveTo(..)
+            | Mode::Hives(_)
+            | Mode::Accounts(_)
+            | Mode::AgentAccount(_) => {
+                if let Some(list) = self.mode_list() {
+                    self.draw_list(
+                        frame,
+                        body,
+                        &list.title,
+                        &list.items,
+                        list.selected,
+                        list.keys,
+                    );
+                }
+            }
+            Mode::Prefix(_) | Mode::Normal | Mode::Repeat(..) | Mode::Copy | Mode::Sidebar(_) => {}
+        }
+    }
+
+    /// The list a list mode shows: its title, entries, the one selected and
+    /// the keys it takes. `None` where there is nothing to show.
+    fn mode_list(&self) -> Option<ModeList> {
+        let list = |title: &str, items, selected, keys| ModeList {
+            title: title.to_owned(),
+            items,
+            selected,
+            keys,
+        };
+        Some(match self.mode {
             Mode::Sessions(selected) => {
                 let (_, items) = self.session_items();
                 let title = if self.show_archive {
@@ -365,229 +472,161 @@ impl App {
                 } else {
                     " ⬢ Sessions "
                 };
-                self.draw_list(
-                    frame,
-                    body,
-                    title,
-                    &items,
-                    selected,
-                    bindings::SESSION_LIST_KEYS,
-                );
+                list(title, items, selected, bindings::SESSION_LIST_KEYS)
             }
             Mode::NewWindowWhere(selected) => {
                 let (_, mut items) = self.session_items();
                 items.retain(|item| !item.apart);
-                self.draw_list(
-                    frame,
-                    body,
+                list(
                     " ⬢ New window in ",
-                    &items,
+                    items,
                     selected,
                     bindings::CHOOSE_LIST_KEYS,
-                );
+                )
             }
             Mode::NewSessionWhere(selected) => {
                 let (_, items) = self.machine_choices();
-                self.draw_list(
-                    frame,
-                    body,
+                list(
                     if self.hosting {
                         " ⬢ New window running on "
                     } else {
                         " ⬢ New session on "
                     },
-                    &items,
+                    items,
                     selected,
                     bindings::CHOOSE_LIST_KEYS,
-                );
+                )
             }
             Mode::NewSessionTemplate(selected) => {
                 let (_, items) = self.template_choices();
                 let name = self.new_session.as_ref().map_or("", |p| p.name.as_str());
-                self.draw_list(
-                    frame,
-                    body,
+                list(
                     &format!(" ⬢ {name} starts with "),
-                    &items,
+                    items,
                     selected,
                     bindings::CHOOSE_LIST_KEYS,
-                );
+                )
             }
             Mode::Marks(selected) => {
                 let mut items = self.mark_items();
                 if items.is_empty() {
-                    items.push(menu::MenuItem {
-                        key: ' ',
-                        title: "no marks yet".into(),
-                        hint: "Ctrl+B m marks the focused pane".into(),
-                        danger: false,
-                        apart: false,
-                        color: None,
-                        group: None,
-                        marks: Vec::new(),
-                    });
+                    items.push(placeholder(
+                        "no marks yet",
+                        "Ctrl+B m marks the focused pane",
+                    ));
                 }
-                self.draw_list(
-                    frame,
-                    body,
+                list(
                     " ⬢ Marks · Alt+1 … 9 ",
-                    &items,
+                    items,
                     selected,
                     bindings::MARK_LIST_KEYS,
-                );
+                )
             }
             Mode::Windows(selected) => {
                 let (_, items) = self.window_items();
-                self.draw_list(
-                    frame,
-                    body,
+                list(
                     " ⬢ Windows everywhere ",
-                    &items,
+                    items,
                     selected,
                     bindings::CHOOSE_LIST_KEYS,
-                );
+                )
             }
             Mode::Panes(selected) => {
                 let (_, items) = self.pane_items();
-                self.draw_list(
-                    frame,
-                    body,
+                list(
                     " ⬢ Panes everywhere ",
-                    &items,
+                    items,
                     selected,
                     bindings::CHOOSE_LIST_KEYS,
-                );
+                )
             }
             Mode::Agents(selected) => {
                 let (_, mut items) = self.agent_choices();
                 if items.is_empty() {
-                    items.push(menu::MenuItem {
-                        key: ' ',
-                        title: "no agents running".into(),
-                        hint: "here or on any machine known".into(),
-                        danger: false,
-                        apart: false,
-                        color: None,
-                        group: None,
-                        marks: Vec::new(),
-                    });
+                    items.push(placeholder(
+                        "no agents running",
+                        "here or on any machine known",
+                    ));
                 }
-                self.draw_list(
-                    frame,
-                    body,
-                    " ⬢ Agents ",
-                    &items,
-                    selected,
-                    bindings::AGENT_LIST_KEYS,
-                );
+                list(" ⬢ Agents ", items, selected, bindings::AGENT_LIST_KEYS)
             }
-            Mode::Inbox(selected) => self.draw_inbox(frame, body, selected),
-            Mode::Crew(selected) => self.draw_crew(frame, body, selected),
-            Mode::Review => self.draw_review(frame, body),
-            Mode::Notes => self.draw_notes(frame, body),
-            Mode::Context(selected) => self.draw_context(frame, selected),
             Mode::Layouts(selected) => {
                 let (_, items) = self.layout_items();
-                self.draw_list(
-                    frame,
-                    body,
+                let selected = selected.min(items.len() - 1);
+                list(
                     &format!(" ⬢ Layout for window {} ", self.workspace),
-                    &items,
-                    selected.min(items.len() - 1),
+                    items,
+                    selected,
                     bindings::LAYOUT_LIST_KEYS,
-                );
+                )
             }
             Mode::Recap(since, selected) => {
                 let (_, items) = self.recap_items(since);
                 let when = protocol::chrono_like(since).unwrap_or_default();
-                if !items.is_empty() {
-                    self.draw_list(
-                        frame,
-                        body,
-                        &format!(" ⬢ While you were away, since {when} "),
-                        &items,
-                        selected.min(items.len() - 1),
-                        bindings::CHOOSE_LIST_KEYS,
-                    );
+                if items.is_empty() {
+                    return None;
                 }
+                let selected = selected.min(items.len() - 1);
+                list(
+                    &format!(" ⬢ While you were away, since {when} "),
+                    items,
+                    selected,
+                    bindings::CHOOSE_LIST_KEYS,
+                )
             }
             Mode::MoveTo(window, selected) => {
                 let (_, items) = self.move_to_items();
-                self.draw_list(
-                    frame,
-                    body,
+                list(
                     &format!(" ⬢ Move window {window} to "),
-                    &items,
+                    items,
                     selected,
                     bindings::MOVE_LIST_KEYS,
-                );
+                )
             }
             Mode::Hives(selected) => {
                 let (names, mut items) = self.hive_items();
                 if names.is_empty() {
-                    items.push(menu::MenuItem {
-                        key: ' ',
-                        title: "no hives yet".into(),
-                        hint: "s saves the running sessions as one".into(),
-                        danger: false,
-                        apart: false,
-                        color: None,
-                        group: None,
-                        marks: Vec::new(),
-                    });
+                    items.push(placeholder(
+                        "no hives yet",
+                        "s saves the running sessions as one",
+                    ));
                 }
-                self.draw_list(
-                    frame,
-                    body,
-                    " ⬢ Hives ",
-                    &items,
-                    selected.min(items.len() - 1),
-                    bindings::HIVE_LIST_KEYS,
-                );
+                let selected = selected.min(items.len() - 1);
+                list(" ⬢ Hives ", items, selected, bindings::HIVE_LIST_KEYS)
             }
-            Mode::Jump => self.draw_jump(frame),
             Mode::Accounts(selected) => {
                 let (_, items) = self.account_items();
-                self.draw_list(
-                    frame,
-                    body,
-                    " ⬢ Accounts ",
-                    &items,
-                    selected.min(items.len().saturating_sub(1)),
-                    bindings::ACCOUNT_LIST_KEYS,
-                );
+                let selected = selected.min(items.len().saturating_sub(1));
+                list(" ⬢ Accounts ", items, selected, bindings::ACCOUNT_LIST_KEYS)
             }
             Mode::AgentAccount(selected) => {
-                let title = match &self.agent_start {
-                    Some(AgentStart {
-                        keeper: Some((place, _)),
-                        ..
-                    }) => format!(
-                        " {} Keeper {}: which account? ",
-                        crate::keeper::MARK,
-                        place.name
-                    ),
-                    Some(start) if !start.panes.is_empty() => {
-                        format!(" ⬢ {} of the template: which account? ", start.tools[0])
-                    }
-                    _ if self.agent_in_pane() => {
-                        " ⬢ New agent in this pane: which account? ".to_owned()
-                    }
-                    _ => " ⬢ New agent in a new window: which account? ".to_owned(),
-                };
+                let title = self.agent_account_title();
                 let (_, items) = self.agent_start_items();
-                self.draw_list(
-                    frame,
-                    body,
-                    &title,
-                    &items,
-                    selected.min(items.len().saturating_sub(1)),
-                    bindings::AGENT_START_KEYS,
-                );
+                let selected = selected.min(items.len().saturating_sub(1));
+                list(&title, items, selected, bindings::AGENT_START_KEYS)
             }
-            Mode::Prefix(_) | Mode::Normal | Mode::Repeat(..) | Mode::Copy | Mode::Sidebar(_) => {}
+            _ => return None,
+        })
+    }
+
+    /// The title of the account choice for a new agent: for a keeper, a
+    /// template's agent, or a new agent here or in a new window.
+    fn agent_account_title(&self) -> String {
+        match &self.agent_start {
+            Some(AgentStart {
+                keeper: Some((place, _)),
+                ..
+            }) => format!(
+                " {} Keeper {}: which account? ",
+                crate::keeper::MARK,
+                place.name
+            ),
+            Some(start) if !start.panes.is_empty() => {
+                format!(" ⬢ {} of the template: which account? ", start.tools[0])
+            }
+            _ if self.agent_in_pane() => " ⬢ New agent in this pane: which account? ".to_owned(),
+            _ => " ⬢ New agent in a new window: which account? ".to_owned(),
         }
-        self.draw_banner(frame);
     }
 
     /// The session's name in the middle of the screen for a moment after a
@@ -887,13 +926,40 @@ impl App {
     /// own colour, so a glance at the bar tells which one is on.
     fn mode_spans(&self) -> Vec<Span<'static>> {
         let t = theme::current();
-        let hint = Style::new().fg(t.muted);
         let mut spans = Vec::new();
+        let (label, color, keys) = self.mode_badge();
+        if !label.is_empty() {
+            spans.push(Span::styled(
+                format!(" {label} "),
+                Style::new()
+                    .fg(t.on_accent)
+                    .bg(color)
+                    .add_modifier(Modifier::BOLD),
+            ));
+            spans.push(Span::styled(format!("  {keys}"), Style::new().fg(color)));
+            return spans;
+        }
+        match self.mode {
+            Mode::Normal if self.flash.is_some() => {
+                let text = self.flash.as_deref().unwrap_or_default();
+                spans.push(self.flash_span(text));
+            }
+            Mode::Normal => spans = self.agent_count_spans(),
+            // Every other mode returned its badge above.
+            _ => {}
+        }
+        spans
+    }
+
+    /// The badge of the mode in the bar: its name, colour and keys. Empty
+    /// in normal mode.
+    fn mode_badge(&self) -> (&'static str, Color, &'static str) {
+        let t = theme::current();
         let searching = self
             .prompt
             .as_ref()
             .is_some_and(|p| matches!(p.purpose, PromptFor::Search { .. }));
-        let (label, color, keys) = match self.mode {
+        match self.mode {
             Mode::Prefix(_) => ("PREFIX", t.accent, "? all keys · Enter pick · Esc cancel"),
             Mode::Pick(..) => (
                 "PREFIX",
@@ -910,6 +976,85 @@ impl App {
                 t.cyan,
                 "↑↓ select · ←→ Enter change · Esc close",
             ),
+            Mode::Context(_) => (
+                "MENU",
+                t.blue,
+                "click or ↑↓ Enter · its key · Esc or a click outside closes",
+            ),
+            Mode::Notes => (
+                "NOTES",
+                t.warning,
+                "type, Enter keeps it · ↑↓ pick · Enter send to the agent · y copy · e edit · x remove · Esc close",
+            ),
+            Mode::Review => (
+                "REVIEW",
+                t.magenta,
+                "j k move · n p file · c note · x remove · s send to the agent · Esc close",
+            ),
+            Mode::Jump => (
+                "JUMP",
+                t.accent,
+                match &self.jump {
+                    Some(jump) if jump.query.is_empty() => {
+                        "type a few letters of where to jump · Esc back"
+                    }
+                    Some(jump) if jump.targets.is_empty() => {
+                        "no match · ⌫ fewer letters · Esc back"
+                    }
+                    _ => {
+                        "press a label to jump there · Enter/Space the yellow one · more letters narrow it · Esc back"
+                    }
+                },
+            ),
+            Mode::Picker => ("GO TO", t.cyan, "type to filter · Enter go · Esc cancel"),
+            Mode::Sidebar(_) => (
+                "SIDEBAR",
+                t.blue,
+                "j k move · Enter go/open · h fold · f files · o edit · r name · x close · Esc back",
+            ),
+            Mode::Prompt if searching => ("SEARCH", t.orange, "Enter find · Esc cancel"),
+            Mode::Prompt => ("NAME", t.orange, "Enter save · Esc cancel"),
+            Mode::Copy => (
+                "COPY",
+                t.magenta,
+                if self.config.which_key.copy_mode {
+                    "v select · s jump · y copy · i hide keys · q quit"
+                } else {
+                    "hjkl w b e move · s jump · / search · v V select · y copy · i show all keys · q quit"
+                },
+            ),
+            Mode::Help(_) => ("HELP", t.blue, "j k scroll · any other key closes"),
+            Mode::Confirm(Action::ReuseName) => (
+                "NAME IN USE",
+                t.danger,
+                "Enter/n new · r the old one · any other key cancels",
+            ),
+            Mode::Confirm(_) => ("CONFIRM", t.danger, "y yes · any other key cancels"),
+            Mode::Repeat(..) => ("REPEAT", t.orange, "arrows again, without the prefix"),
+            Mode::NewWindowWhere(_)
+            | Mode::NewSessionWhere(_)
+            | Mode::NewSessionTemplate(_)
+            | Mode::Marks(_)
+            | Mode::Recap(..)
+            | Mode::Layouts(_)
+            | Mode::Crew(_)
+            | Mode::Inbox(_)
+            | Mode::Agents(_)
+            | Mode::Windows(_)
+            | Mode::Panes(_)
+            | Mode::MoveTo(..)
+            | Mode::Sessions(_)
+            | Mode::Hives(_)
+            | Mode::Accounts(_)
+            | Mode::AgentAccount(_) => self.list_badge(),
+            Mode::Normal => ("", t.accent, ""),
+        }
+    }
+
+    /// The badge of a list mode, see `mode_badge`.
+    fn list_badge(&self) -> (&'static str, Color, &'static str) {
+        let t = theme::current();
+        match self.mode {
             Mode::NewWindowWhere(_) => (
                 "NEW WINDOW",
                 t.magenta,
@@ -935,25 +1080,10 @@ impl App {
                 t.magenta,
                 "● started · ◆ asked · ✦ finished · Enter or digit go there · Esc close",
             ),
-            Mode::Context(_) => (
-                "MENU",
-                t.blue,
-                "click or ↑↓ Enter · its key · Esc or a click outside closes",
-            ),
             Mode::Layouts(_) => (
                 "LAYOUT",
                 t.blue,
                 "↑↓ choose · Enter or digit give it this window · s save · x remove · Esc cancel",
-            ),
-            Mode::Notes => (
-                "NOTES",
-                t.warning,
-                "type, Enter keeps it · ↑↓ pick · Enter send to the agent · y copy · e edit · x remove · Esc close",
-            ),
-            Mode::Review => (
-                "REVIEW",
-                t.magenta,
-                "j k move · n p file · c note · x remove · s send to the agent · Esc close",
             ),
             Mode::Crew(_) => (
                 "ORCHESTRATION",
@@ -995,21 +1125,6 @@ impl App {
                 t.accent,
                 "↑↓ choose · Enter bring back · s save new · u update · r rename · x delete · Esc cancel",
             ),
-            Mode::Jump => (
-                "JUMP",
-                t.accent,
-                match &self.jump {
-                    Some(jump) if jump.query.is_empty() => {
-                        "type a few letters of where to jump · Esc back"
-                    }
-                    Some(jump) if jump.targets.is_empty() => {
-                        "no match · ⌫ fewer letters · Esc back"
-                    }
-                    _ => {
-                        "press a label to jump there · Enter/Space the yellow one · more letters narrow it · Esc back"
-                    }
-                },
-            ),
             Mode::Accounts(_) => (
                 "ACCOUNTS",
                 t.accent,
@@ -1032,107 +1147,69 @@ impl App {
                 t.accent,
                 "↑↓ choose · Enter or 1-9 start it in that account · p this pane / new window · Esc cancel",
             ),
-            Mode::Picker => ("GO TO", t.cyan, "type to filter · Enter go · Esc cancel"),
-            Mode::Sidebar(_) => (
-                "SIDEBAR",
-                t.blue,
-                "j k move · Enter go/open · h fold · f files · o edit · r name · x close · Esc back",
-            ),
-            Mode::Prompt if searching => ("SEARCH", t.orange, "Enter find · Esc cancel"),
-            Mode::Prompt => ("NAME", t.orange, "Enter save · Esc cancel"),
-            Mode::Copy => (
-                "COPY",
-                t.magenta,
-                if self.config.which_key.copy_mode {
-                    "v select · s jump · y copy · i hide keys · q quit"
-                } else {
-                    "hjkl w b e move · s jump · / search · v V select · y copy · i show all keys · q quit"
-                },
-            ),
-            Mode::Help(_) => ("HELP", t.blue, "j k scroll · any other key closes"),
-            Mode::Confirm(Action::ReuseName) => (
-                "NAME IN USE",
-                t.danger,
-                "Enter/n new · r the old one · any other key cancels",
-            ),
-            Mode::Confirm(_) => ("CONFIRM", t.danger, "y yes · any other key cancels"),
-            Mode::Repeat(..) => ("REPEAT", t.orange, "arrows again, without the prefix"),
-            Mode::Normal => ("", t.accent, ""),
-        };
-        if !label.is_empty() {
-            spans.push(Span::styled(
-                format!(" {label} "),
-                Style::new()
-                    .fg(t.on_accent)
-                    .bg(color)
-                    .add_modifier(Modifier::BOLD),
-            ));
-            spans.push(Span::styled(format!("  {keys}"), Style::new().fg(color)));
-            return spans;
+            _ => ("", t.accent, ""),
         }
-        match self.mode {
-            Mode::Normal if self.flash.is_some() => {
-                let text = self.flash.as_deref().unwrap_or_default();
-                // Messages about waiting agents are warnings, the rest are
-                // confirmations like "copied".
-                if self.agents.values().any(|(s, _)| *s == AgentState::Failed)
-                    && text.contains("stopped:")
-                {
-                    spans.push(Span::styled(
-                        format!("{} {text}", AgentState::Failed.symbol()),
-                        state_style(AgentState::Failed),
-                    ));
-                } else if self.agents.values().any(|(s, _)| *s == AgentState::Blocked)
-                    && text.contains("needs you")
-                {
-                    spans.push(Span::styled(
-                        format!("◆ {text}"),
-                        state_style(AgentState::Blocked),
-                    ));
-                } else {
-                    spans.push(Span::styled(
-                        format!("✓ {text}"),
-                        Style::new().fg(theme::current().success),
-                    ));
-                }
-            }
-            Mode::Normal => {
-                for state in [
-                    AgentState::Blocked,
-                    AgentState::Failed,
-                    AgentState::Done,
-                    AgentState::Working,
-                    AgentState::Idle,
-                ] {
-                    let count = self
-                        .agents
-                        .keys()
-                        .filter(|id| self.shown_state(**id) == Some(state))
-                        .count();
-                    if count > 0 {
-                        spans.push(Span::styled(
-                            format!("{} {count} {}", state.symbol(), state.name()),
-                            state_style(state),
-                        ));
-                        spans.push(Span::styled(" · ", hint));
-                    }
-                }
+    }
+
+    /// The flash message `text` in the bar: a warning about a waiting
+    /// agent, or a confirmation.
+    fn flash_span(&self, text: &str) -> Span<'static> {
+        // Messages about waiting agents are warnings, the rest are
+        // confirmations like "copied".
+        if self.agents.values().any(|(s, _)| *s == AgentState::Failed) && text.contains("stopped:")
+        {
+            Span::styled(
+                format!("{} {text}", AgentState::Failed.symbol()),
+                state_style(AgentState::Failed),
+            )
+        } else if self.agents.values().any(|(s, _)| *s == AgentState::Blocked)
+            && text.contains("needs you")
+        {
+            Span::styled(format!("◆ {text}"), state_style(AgentState::Blocked))
+        } else {
+            Span::styled(
+                format!("✓ {text}"),
+                Style::new().fg(theme::current().success),
+            )
+        }
+    }
+
+    /// How many agents are in which state, and how many panes there are.
+    fn agent_count_spans(&self) -> Vec<Span<'static>> {
+        let hint = Style::new().fg(theme::current().muted);
+        let mut spans = Vec::new();
+        for state in [
+            AgentState::Blocked,
+            AgentState::Failed,
+            AgentState::Done,
+            AgentState::Working,
+            AgentState::Idle,
+        ] {
+            let count = self
+                .agents
+                .keys()
+                .filter(|id| self.shown_state(**id) == Some(state))
+                .count();
+            if count > 0 {
                 spans.push(Span::styled(
-                    format!(
-                        "{} {} · ^B menu · ^B ? all keys",
-                        self.panes.len(),
-                        if self.panes.len() == 1 {
-                            "pane"
-                        } else {
-                            "panes"
-                        }
-                    ),
-                    hint,
+                    format!("{} {count} {}", state.symbol(), state.name()),
+                    state_style(state),
                 ));
+                spans.push(Span::styled(" · ", hint));
             }
-            // Every other mode returned its badge above.
-            _ => {}
         }
+        spans.push(Span::styled(
+            format!(
+                "{} {} · ^B menu · ^B ? all keys",
+                self.panes.len(),
+                if self.panes.len() == 1 {
+                    "pane"
+                } else {
+                    "panes"
+                }
+            ),
+            hint,
+        ));
         spans
     }
 }
