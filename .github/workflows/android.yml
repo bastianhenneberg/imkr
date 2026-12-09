@@ -4,7 +4,7 @@ name: android
 # bindings and the debug APK. Runs only when the app or its core changes.
 on:
   push:
-    branches: [main]
+    branches: [main, "android-*"]
     paths: ["android/**", "mobile/**", "Cargo.lock", ".github/workflows/android.yml"]
   pull_request:
     paths: ["android/**", "mobile/**", "Cargo.lock", ".github/workflows/android.yml"]
