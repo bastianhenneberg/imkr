@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.21.148 — 2026-12-09
+
+- Code: clippy::pedantic is on; comments carry no ticket numbers, dates or names.
+- Sizes that could overflow (web resize, tmux socket, menus) now saturate instead of wrapping.
+
 ## 0.21.147 — 2026-12-09
 
 - imkr calls `ai-brain-harness` by its English names (`message`, `notice`, `keepers`, `--from`,
