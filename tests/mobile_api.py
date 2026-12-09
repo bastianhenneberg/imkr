@@ -1,0 +1,125 @@
+"""End to end for the apps' way into `imkr web`: in a test world, `imkr web` serves on
+loopback, `imkr web pair` opens a code, and the core of the apps (mobile/core, its
+`examples/e2e.rs`) pairs with the link, reads the state, types into a pane; the pane then
+shows the text.
+
+Run: cargo build && cargo build -p imkr-mobile --example e2e && python3 tests/mobile_api.py
+     [OUT_DIR]   (OUT_DIR keeps `imkr web state` of the world, the shape the core reads)
+
+Guard (AGENTS.md): notifications off, notify-send and ssh shims first on PATH, buses
+pointed at sockets that do not exist, no DISPLAY/WAYLAND, own HOME/XDG/runtime, no IMKR_*.
+"""
+import json, os, shutil, socket, subprocess, sys, tempfile, time, tomllib
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+IMKR = str(REPO / 'target/debug/imkr')
+E2E = str(REPO / 'target/debug/examples/e2e')
+OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else None
+MACHINE = 'proofbox'
+
+with socket.socket() as s:
+    s.bind(('127.0.0.1', 0))
+    PORT = s.getsockname()[1]
+
+folder = tempfile.mkdtemp(prefix='imkr-mobile-')
+root = Path(folder)
+(root / 'bin').mkdir()
+config = root / 'config.toml'
+config.write_text(f'notifications = "off"\nname = "{MACHINE}"\nweb = false\n'
+                  f'web_listen = "127.0.0.1:{PORT}"\nbrain_inbox = false\n'
+                  'revive_sessions = false\nrevive_at_boot = false\n')
+notify_log = root / 'notify.log'
+for shim in ('notify-send', 'ssh'):
+    path = root / 'bin' / shim
+    path.write_text(f'#!/bin/sh\necho "{shim} $*" >> "$PROOF_NOTIFY_LOG"\nexit 1\n')
+    path.chmod(0o755)
+runtime = root / 'run'
+runtime.mkdir(mode=0o700)
+env = {k: v for k, v in os.environ.items()
+       if not k.startswith(('IMKR', 'CODEX', 'CLAUDE', 'ANTHROPIC', 'DBUS_', 'TMUX'))
+       and k not in ('DISPLAY', 'WAYLAND_DISPLAY', 'XAUTHORITY')}
+env.update(HOME=folder, XDG_STATE_HOME=folder + '/state', XDG_CONFIG_HOME=folder + '/config',
+           XDG_CACHE_HOME=folder + '/cache', XDG_RUNTIME_DIR=str(runtime),
+           IMKR_CONFIG=str(config), IMKR_HOSTNAME=MACHINE, SHELL='/bin/sh',
+           PROOF_NOTIFY_LOG=str(notify_log), PATH=str(root / 'bin') + ':' + os.environ['PATH'],
+           DBUS_SESSION_BUS_ADDRESS='unix:path=' + folder + '/no-session-bus',
+           DBUS_SYSTEM_BUS_ADDRESS='unix:path=' + folder + '/no-system-bus')
+assert tomllib.loads(config.read_text())['notifications'] == 'off'
+assert shutil.which('notify-send', path=env['PATH']) == str(root / 'bin' / 'notify-send')
+assert shutil.which('ssh', path=env['PATH']) == str(root / 'bin' / 'ssh')
+subprocess.run(['notify-send', 'self-check'], env=env)
+assert notify_log.read_text() == 'notify-send self-check\n'
+notify_log.unlink()
+
+results = []
+def check(label, ok, detail=''):
+    results.append(bool(ok))
+    print(('ok   ' if ok else 'FAIL ') + label + ('' if ok else f'\n     {detail}'))
+
+def cli(*args, stdin=None):
+    return subprocess.run([IMKR, *args], env=env, text=True, input=stdin,
+                          capture_output=True, timeout=30)
+
+web = None
+try:
+    r = cli('-s', 'work', 'new', '--start', '--', 'sh', '-c', 'echo READY; exec cat')
+    assert r.returncode == 0, r.stderr
+    web = subprocess.Popen([IMKR, 'web'], env=env, stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=open(root / 'web.log', 'w'))
+    for _ in range(50):
+        try:
+            socket.create_connection(('127.0.0.1', PORT), timeout=0.2).close()
+            break
+        except OSError:
+            time.sleep(0.1)
+    # `imkr web` with no device paired yet opens a code itself: pair asks anew.
+    r = cli('web', 'pair')
+    link = next(l.split('device: ', 1)[1] for l in r.stdout.splitlines() if 'Open on the device' in l)
+    check('pairing link on loopback', link.startswith(f'http://127.0.0.1:{PORT}/pair?code='), r.stdout)
+    if OUT:
+        OUT.mkdir(parents=True, exist_ok=True)
+        (OUT / 'state.json').write_text(cli('web', 'state').stdout)
+
+    text = 'hello from the core 7319'
+    r = subprocess.run([E2E, link, 'work', 'cat', text], env=env, text=True, capture_output=True,
+                       timeout=60)
+    steps = {s['step']: s for s in map(json.loads, r.stdout.splitlines())}
+    check('core ran through', r.returncode == 0, r.stdout + r.stderr)
+    paired = steps.get('paired', {})
+    check('paired: token, name, machine', paired.get('token_len') == 64
+          and paired.get('name') == 'Pixel e2e' and paired.get('machine') == MACHINE, paired)
+    devices = cli('web', 'devices').stdout
+    check('the machine lists the device', 'Pixel e2e' in devices, devices)
+    again = steps.get('pair again', {})
+    check('the code is good once: WrongCode', again.get('wrong_code') is True, again)
+    state = steps.get('state', {})
+    check('state: machine and session', state.get('machine') == MACHINE
+          and 'work' in state.get('sessions', []) and state.get('panes'), state)
+    check('sent', 'sent' in steps, steps)
+    check('a stranger\'s token: NotPaired', steps.get('stranger', {}).get('not_paired') is True,
+          steps.get('stranger'))
+    screen = ''
+    for _ in range(30):
+        screen = cli('read', f'{MACHINE}:work/{steps.get("sent", {}).get("pane", 0)}').stdout
+        if screen.count(text) >= 2:
+            break
+        time.sleep(0.2)
+    # Once as typed (the terminal echoes it), once from `cat`: Enter arrived too.
+    check('the pane shows the text, and Enter reached it', screen.count(text) >= 2, screen)
+    if OUT:
+        (OUT / 'pane.txt').write_text(screen)
+        (OUT / 'e2e.jsonl').write_text(r.stdout)
+    log = (root / 'web.log').read_text()
+    check('the web log notes the pairing', 'paired device Pixel e2e' in log, log)
+    check('no notification and no ssh left the world', not notify_log.exists(),
+          notify_log.read_text() if notify_log.exists() else '')
+finally:
+    if web:
+        web.terminate()
+        web.wait(timeout=5)
+    cli('-s', 'work', 'kill-server')
+    shutil.rmtree(folder, ignore_errors=True)
+
+print(f'{sum(results)}/{len(results)} ok')
+sys.exit(0 if all(results) else 1)

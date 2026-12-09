@@ -6,6 +6,10 @@
 
 uniffi::setup_scaffolding!();
 
+mod client;
+
+pub use client::{ClientError, Host, ImkrClient, Paired, Pane, Session, State, pair};
+
 /// A pairing link as `imkr web pair` shows it in its QR code:
 /// `http://<host>:<port>/pair?code=<code>`.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]

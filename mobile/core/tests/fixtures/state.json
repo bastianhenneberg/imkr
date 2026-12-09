@@ -1,0 +1,93 @@
+{
+ "device": "Pixel",
+ "hosts": [
+  {
+   "host": "laptop",
+   "sessions": [
+    {
+     "name": "main",
+     "panes": 1,
+     "windows": 1,
+     "agents": {
+      "working": 1
+     },
+     "agent_panes": [
+      {
+       "pane": 4,
+       "program": "codex",
+       "workspace": 1,
+       "dir": "site",
+       "state": "working",
+       "since": 3
+      }
+     ],
+     "keeper": true
+    }
+   ]
+  }
+ ],
+ "machine": "proofbox",
+ "sessions": [
+  {
+   "agent_panes": [
+    {
+     "pane": 2,
+     "program": "claude",
+     "workspace": 2,
+     "dir": "imkr",
+     "state": "waiting",
+     "since": 42,
+     "meta": "opus 5.5 · 300k",
+     "tail": "Push the branch? (y/n)",
+     "title": "Fix the pairing"
+    }
+   ],
+   "agents": {
+    "waiting": 1
+   },
+   "all_panes": [
+    {
+     "dir": "android2-api",
+     "pane": 0,
+     "program": "sh",
+     "since": 0,
+     "state": "",
+     "workspace": 1
+    },
+    {
+     "dir": "android2-api",
+     "pane": 1,
+     "program": "cat",
+     "since": 0,
+     "state": "",
+     "workspace": 1
+    },
+    {
+     "pane": 2,
+     "program": "claude",
+     "workspace": 2,
+     "dir": "imkr",
+     "state": "waiting",
+     "since": 42,
+     "meta": "opus 5.5 · 300k",
+     "tail": "Push the branch? (y/n)",
+     "title": "Fix the pairing"
+    }
+   ],
+   "name": "work",
+   "panes": 3,
+   "windows": 1
+  },
+  {
+   "name": "old",
+   "panes": 1,
+   "windows": 1,
+   "agents": {},
+   "agent_panes": [],
+   "all_panes": [],
+   "dormant": "stopped",
+   "dormant_since": 1765000000
+  }
+ ],
+ "version": "0.21.151"
+}
