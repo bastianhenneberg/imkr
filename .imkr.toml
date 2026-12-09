@@ -1,0 +1,13 @@
+# What checks this project, for review bees (src/reviewer.rs): with
+# `[review] commands` set, only this list counts.
+[review]
+commands = [
+    "cargo fmt --all --check",
+    "cargo clippy --workspace --all-targets --locked -- -D warnings",
+    "cargo test --workspace --locked",
+    "cargo deny check",
+    "cargo shear",
+    # The Android app: Rust core for Android, bindings, ktlint, detekt, Lint,
+    # unit and UI tests, debug and minified release APKs.
+    "android/build.sh",
+]

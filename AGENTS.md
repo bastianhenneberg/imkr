@@ -66,3 +66,25 @@ cargo shear
   (a test fails on drift): `IMKR_WRITE_DOCS=1 cargo test docs_`.
 - Demo GIF: `vhs docs/demo/demo.tape` (its own test world from `docs/demo/setup.sh`).
 - License: MIT OR Apache-2.0.
+
+## Android app: skills and gates
+
+The Android app (`android/`, Kotlin + Jetpack Compose) is a thin view over the Rust core
+in `mobile/core` (crate `imkr-mobile`, UniFFI). Load these skills before touching either:
+
+- `android-app-setup` — project structure, traps, the gates below, R8 keep rules.
+- `android-security` — token storage in the Keystore, backups, FLAG_SECURE, deep links.
+- `rust-mobile-core` — what belongs in the core, the UniFFI boundary, building the core.
+
+`android/build.sh` builds the core for Android, generates the bindings and runs every gate
+of the app; a warning fails it, nothing is suppressed or baselined:
+
+```bash
+android/build.sh   # ktlintCheck detektMain detektTest lintRelease testDebugUnitTest
+                   # assembleDebug assembleRelease (R8)
+```
+
+Kotlin in `android/app` compiles with `allWarningsAsErrors` and passes ktlint and detekt
+(unused-code rules on); the generated bindings live in `android/core`, which only Lint
+checks. Lint runs with `warningsAsErrors` and `UnusedResources`. `.imkr.toml` lists these
+checks with the Rust ones for review bees.
