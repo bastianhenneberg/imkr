@@ -1,0 +1,347 @@
+//! `imkr hosts` and `imkr settings`.
+
+use anyhow::{Context, Result, bail};
+
+use crate::client;
+use crate::protocol::{self, Request};
+
+use super::ask;
+
+/// `imkr hosts [add NAME [ADDRESS] [--user USER] | rm NAME]`: the other
+/// machines this one shows, from the settings and remembered, with the
+/// address imkr reaches each by where ssh does not know the name.
+pub fn hosts(args: &[String]) -> Result<()> {
+    match args {
+        [] => {
+            let config = crate::config::Config::load().0.hosts;
+            let routes = crate::machines::routes();
+            let register = crate::machines::register();
+            let ids = crate::machines::host_ids();
+            let access = crate::pairing::access();
+            // Whether imkr lets the machine in here.
+            let lets_in = |host: &str| {
+                let id = ids.get(host).map_or("", |h| h.id.as_str());
+                let key = register
+                    .iter()
+                    .find(|e| (!id.is_empty() && e.id == id) || (id.is_empty() && e.name == host))
+                    .map_or("", |e| e.key.as_str());
+                match access(id, key) {
+                    crate::pairing::Access::Paired => " · paired",
+                    crate::pairing::Access::ByHand => " · key by hand",
+                    crate::pairing::Access::None => "",
+                }
+            };
+            let via = |host: &str| {
+                let at = match routes.get(host) {
+                    Some(r) if r.user.is_empty() => format!(" · at {}", r.address),
+                    Some(r) => format!(" · at {} as {}", r.address, r.user),
+                    None => String::new(),
+                };
+                format!("{at}{}", lets_in(host))
+            };
+            for host in &config {
+                println!("{host:<24} settings{}", via(host));
+            }
+            let remembered = client::remembered_hosts();
+            for host in &remembered {
+                if !config.contains(host) {
+                    println!("{host:<24} remembered{}", via(host));
+                }
+            }
+            // The rest of the register: not reached from here yet, or
+            // taken out.
+            let here = crate::protocol::machine_id();
+            // Shown above under the name it was added by.
+            let shown = |id: &str| {
+                !id.is_empty()
+                    && ids.iter().any(|(name, h)| {
+                        h.id == id && (config.contains(name) || remembered.contains(name))
+                    })
+            };
+            for entry in &register {
+                if entry.id == here
+                    || shown(&entry.id)
+                    || config.contains(&entry.name)
+                    || remembered.contains(&entry.name)
+                {
+                    continue;
+                }
+                let at = if entry.address.is_empty() {
+                    String::new()
+                } else {
+                    format!(" · at {}", entry.address)
+                };
+                let what = if entry.removed {
+                    "taken out"
+                } else {
+                    "in the register, not reached yet"
+                };
+                let paired = if entry.removed {
+                    ""
+                } else {
+                    match access(&entry.id, &entry.key) {
+                        crate::pairing::Access::Paired => " · paired",
+                        crate::pairing::Access::ByHand => " · key by hand",
+                        crate::pairing::Access::None => "",
+                    }
+                };
+                println!("{:<24} {what}{at}{paired}", entry.name);
+            }
+            Ok(())
+        }
+        [cmd, name, rest @ ..] if cmd == "add" => {
+            if *name == crate::protocol::machine_name() {
+                return Ok(());
+            }
+            let mut route = crate::machines::Route::default();
+            let mut words = rest.iter();
+            while let Some(word) = words.next() {
+                match word.as_str() {
+                    "--user" => route.user = words.next().cloned().unwrap_or_default(),
+                    address if route.address.is_empty() && !address.starts_with('-') => {
+                        address.clone_into(&mut route.address);
+                    }
+                    _ => bail!("usage: imkr hosts add NAME [ADDRESS] [--user USER]"),
+                }
+            }
+            crate::machines::register_add(name, &route);
+            if !route.address.is_empty() {
+                crate::machines::remember_route(name, route);
+            }
+            client::remember_host(name);
+            Ok(())
+        }
+        [cmd, name] if cmd == "rm" => {
+            // Out of the register too, on every machine: finding it over
+            // another one must not bring it back.
+            let (registered, changes) = crate::machines::register_remove(name);
+            if !client::forget_host(name) && !registered {
+                bail!("{name} is not remembered; hosts from the settings go there");
+            }
+            if !changes.removed.is_empty() {
+                println!(
+                    "{name} is no longer let in here; the other machines take its key out \
+                     once the register reaches them."
+                );
+            }
+            if crate::pairing::access()(
+                &crate::machines::host_ids()
+                    .get(name.as_str())
+                    .map_or_default(|h| h.id.clone()),
+                &crate::machines::register()
+                    .iter()
+                    .find(|e| e.name == *name)
+                    .map_or_default(|e| e.key.clone()),
+            ) == crate::pairing::Access::ByHand
+            {
+                println!(
+                    "Its key is also in ~/.ssh/authorized_keys by a line someone wrote: \
+                     imkr leaves that line alone."
+                );
+            }
+            Ok(())
+        }
+        [cmd] if cmd == "key" => crate::pairing::key_command(),
+        [cmd, rest @ ..] if cmd == "pair" => crate::pairing::pair(rest),
+        [cmd, rest @ ..] if cmd == "join" => crate::pairing::join(rest),
+        [cmd] if cmd == "sync" => hosts_sync(),
+        [cmd] if cmd == "vpn" || cmd == "tailnet" => crate::machines::print_vpn(),
+        _ => bail!(
+            "usage: imkr hosts [add NAME [ADDRESS] [--user USER] | rm NAME | pair [--listen ADDR] \
+             | join ADDRESS CODE | key | sync | vpn]"
+        ),
+    }
+}
+
+/// `imkr hosts sync`: every known machine gets the latest release, all at
+/// once: installed where imkr is missing, upgraded with its sessions
+/// elsewhere.
+fn hosts_sync() -> Result<()> {
+    let hosts = known_hosts()?;
+    let threads: Vec<_> = hosts
+        .into_iter()
+        .map(|host| {
+            std::thread::spawn(move || {
+                let result = match client::installed_on(&host) {
+                    Err(e) => Err(e),
+                    Ok(false) => client::install_on(&host, false)
+                        .map(|()| "installed the latest release".to_owned()),
+                    Ok(true) => client::remote_output(&host, &["upgrade"], "").map(|out| {
+                        out.lines()
+                            .filter(|line| {
+                                line.contains("->")
+                                    || line.contains("already")
+                                    || line.contains("updated to")
+                            })
+                            .collect::<Vec<_>>()
+                            .join("; ")
+                    }),
+                };
+                (host, result)
+            })
+        })
+        .collect();
+    let mut failed = false;
+    let mut current = Vec::new();
+    for thread in threads {
+        let Ok((host, result)) = thread.join() else {
+            continue;
+        };
+        match result {
+            Ok(done) => {
+                println!("{host:<20} {done}");
+                current.push(host);
+            }
+            Err(e) => {
+                failed = true;
+                println!("{host:<20} {e:#}");
+            }
+        }
+    }
+    // Then the settings, one machine after the other: two at once would
+    // write the same files here.
+    for host in current {
+        match sync_settings_with(&host, false) {
+            Ok(done) => println!("{host:<20} {done}"),
+            Err(e) => {
+                failed = true;
+                println!("{host:<20} settings: {e:#}");
+            }
+        }
+    }
+    if failed {
+        bail!("not every machine is up to date");
+    }
+    Ok(())
+}
+
+/// The other machines: from the config, then the remembered ones.
+fn known_hosts() -> Result<Vec<String>> {
+    let mut hosts = crate::config::Config::load().0.hosts;
+    for host in client::remembered_hosts() {
+        if !hosts.contains(&host) {
+            hosts.push(host);
+        }
+    }
+    if hosts.is_empty() {
+        bail!("no other machines known: `imkr hosts add NAME` or `imkr --host NAME`");
+    }
+    Ok(hosts)
+}
+
+/// `imkr settings <sync [--yes] [HOST…] | export | import>`: the settings
+/// shared with the other machines, see `settings`. `export` and `import`
+/// are what `sync` runs there.
+pub fn settings(args: &[String]) -> Result<()> {
+    const USAGE: &str = "usage: imkr settings sync [--yes] [HOST…]";
+    match args {
+        [cmd] if cmd == "export" => {
+            println!("{}", serde_json::to_string(&crate::settings::collect()?)?);
+            Ok(())
+        }
+        [cmd] if cmd == "import" => {
+            let items: Vec<crate::settings::Item> = serde_json::from_reader(std::io::stdin())?;
+            let written = crate::settings::apply(&items)?;
+            reload_settings();
+            println!("{}", written.join(", "));
+            Ok(())
+        }
+        [cmd, rest @ ..] if cmd == "sync" => {
+            let yes = rest.iter().any(|a| a == "--yes" || a == "-y");
+            let named: Vec<String> = rest
+                .iter()
+                .filter(|a| !a.starts_with('-'))
+                .cloned()
+                .collect();
+            let hosts = if named.is_empty() {
+                known_hosts()?
+            } else {
+                named
+            };
+            let mut failed = false;
+            for host in hosts {
+                match sync_settings_with(&host, yes) {
+                    Ok(done) => println!("{host:<20} {done}"),
+                    Err(e) => {
+                        failed = true;
+                        println!("{host:<20} {e:#}");
+                    }
+                }
+            }
+            if failed {
+                bail!("not every machine was synced");
+            }
+            Ok(())
+        }
+        _ => bail!(USAGE),
+    }
+}
+
+/// The settings with `host`: what goes which way, listed, then copied,
+/// after asking unless `yes`. Says in one line what happened.
+fn sync_settings_with(host: &str, yes: bool) -> Result<String> {
+    use crate::settings::{Way, picked, plan};
+    let out = client::remote_output(host, &["settings", "export"], "")
+        .context("could not read its settings (is imkr there up to date? `imkr hosts sync`)")?;
+    let remote: Vec<crate::settings::Item> =
+        serde_json::from_str(&out).context("its settings did not come as expected")?;
+    let local = crate::settings::collect()?;
+    let base = crate::settings::base(host);
+    let (steps, undecided) = plan(&local, &remote, base.as_deref());
+    for path in &undecided {
+        println!("{host:<20} {path}: unresolved, left alone");
+    }
+    if steps.is_empty() {
+        if undecided.is_empty() {
+            crate::settings::remember_base(host)?;
+            return Ok("settings: the same".into());
+        }
+        return Ok(
+            "settings: unresolved differences kept; align them manually and sync again".into(),
+        );
+    }
+    println!("{host:<20} settings:");
+    for step in &steps {
+        let arrow = match step.way {
+            Way::Pull => "← here ",
+            Way::Push => "→ there",
+        };
+        println!("  {arrow}  {} ({})", step.path, step.why);
+    }
+    if !yes && !ask(&format!("Copy these between here and {host}?"))? {
+        return Ok("settings: left as they were".into());
+    }
+    let pulls = picked(&remote, &steps, Way::Pull);
+    let pushes = picked(&local, &steps, Way::Push);
+    if !pulls.is_empty() {
+        crate::settings::apply(&pulls)?;
+        reload_settings();
+    }
+    if !pushes.is_empty() {
+        client::remote_output(
+            host,
+            &["settings", "import"],
+            &serde_json::to_string(&pushes)?,
+        )?;
+    }
+    // Never record one side of an unresolved config as a shared baseline:
+    // the next run would mistake that difference for a remote edit.
+    // Keep first-sync rules until the conflicting values are aligned.
+    if undecided.is_empty() {
+        crate::settings::remember_base(host)?;
+    }
+    Ok(format!(
+        "settings: {} came here, {} went there (replaced ones in .sync-backup next to each config)",
+        pulls.len(),
+        pushes.len()
+    ))
+}
+
+/// Tells every session here to read its config and plugins again.
+fn reload_settings() {
+    for name in protocol::sessions() {
+        if let Ok(path) = protocol::session_socket(&name) {
+            let _ = client::request_at(&path, Request::ReloadConfig);
+        }
+    }
+}
