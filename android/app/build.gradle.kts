@@ -44,6 +44,11 @@ android {
         compose = true
     }
 
+    testOptions {
+        // Robolectric runs the Compose UI tests on the JVM with the app's resources.
+        unitTests.isIncludeAndroidResources = true
+    }
+
     buildTypes {
         release {
             optimization {
@@ -75,5 +80,21 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.ui:ui")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.1")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-navigation3:2.11.1")
+    implementation("androidx.navigation3:navigation3-runtime:1.2.2")
+    implementation("androidx.navigation3:navigation3-ui:1.2.2")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation(project(":core"))
+
+    testImplementation(bom)
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
+    testImplementation("org.robolectric:robolectric:4.18.1")
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    // ui-test brings Espresso 3.5, which calls InputManager.getInstance(),
+    // gone from the Android versions Robolectric runs: every UI test failed.
+    testImplementation("androidx.test.espresso:espresso-core:3.7.0")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

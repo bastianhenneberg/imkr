@@ -12,3 +12,8 @@ style:
     active: true
   UnusedVariable:
     active: true
+
+naming:
+  # Composables are named like types (PairScreen), as Compose requires.
+  FunctionNaming:
+    ignoreAnnotated: ['Composable']

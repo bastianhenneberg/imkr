@@ -1,16 +1,38 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- No backup and no device transfer: the pairing is this phone's alone
+         (its key cannot leave the Keystore). -->
     <application
+        android:name=".ImkrApplication"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:theme="@android:style/Theme.Material.NoActionBar">
+        <!-- singleTask: a pairing link opened elsewhere comes to the running
+             app (onNewIntent) instead of starting a second one. -->
         <activity
             android:name=".MainActivity"
-            android:exported="true">
+            android:exported="true"
+            android:launchMode="singleTask">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- The link `imkr web pair` shows: http://<host>:<port>/pair?code=…
+                 on any host. The core reads it; the app asks before pairing.
+                 No App Link: a machine's address can't be verified, so the
+                 phone offers the app next to the browser. -->
+            <intent-filter android:autoVerify="false">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:host="*"
+                    android:path="/pair"
+                    android:scheme="http" />
             </intent-filter>
         </activity>
     </application>

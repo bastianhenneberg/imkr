@@ -1,0 +1,102 @@
+package dev.imkr.app.pairing
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import dev.imkr.app.LINK
+import dev.imkr.app.core.Problem
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+@RunWith(RobolectricTestRunner::class)
+class PairScreenTest {
+    @get:Rule val compose = createComposeRule()
+
+    /** Records what the screen asks for and keeps the state it is shown. */
+    private class Recorder : PairActions {
+        var state by mutableStateOf(PairUiState(deviceName = "Pixel 9"))
+        val asked = mutableListOf<String>()
+
+        override fun onLinkChange(text: String) {
+            state = state.copy(linkText = text)
+        }
+
+        override fun onReadLink() {
+            asked += "read"
+        }
+
+        override fun onEditLink() {
+            asked += "edit"
+        }
+
+        override fun onDeviceNameChange(name: String) {
+            state = state.copy(deviceName = name)
+        }
+
+        override fun onConfirm() {
+            asked += "confirm"
+        }
+    }
+
+    private val recorder = Recorder()
+
+    private fun show(lost: Boolean = false) = compose.setContent { PairScreen(recorder.state, lost, recorder) }
+
+    @Test
+    fun `a link is pasted and read`() {
+        show()
+        compose.onNodeWithText("Continue").assertIsNotEnabled()
+        compose.onNodeWithText("Pairing link").performTextInput("http://x:1/pair?code=a")
+        compose.onNodeWithText("Continue").assertIsEnabled().performClick()
+        assertEquals(listOf("read"), recorder.asked)
+    }
+
+    @Test
+    fun `a wrong link is said under the field`() {
+        recorder.state = recorder.state.copy(linkText = "nonsense", linkProblem = LinkProblem.NotAPairLink)
+        show()
+        compose.onNodeWithText("This is not an imkr pairing link.").assertExists()
+    }
+
+    @Test
+    fun `the machine is confirmed with the device name`() {
+        recorder.state = recorder.state.copy(link = LINK)
+        show()
+        compose.onNodeWithText("Pair with the machine at 100.64.1.2, port 7681?").assertExists()
+        compose.onNodeWithText("Pixel 9").assertExists()
+        compose.onNodeWithText("Pair").performClick()
+        compose.onNodeWithText("Other link").performClick()
+        assertEquals(listOf("confirm", "edit"), recorder.asked)
+    }
+
+    @Test
+    fun `no pairing without a device name`() {
+        recorder.state = recorder.state.copy(link = LINK, deviceName = " ")
+        show()
+        compose.onNodeWithText("Pair").assertIsNotEnabled()
+    }
+
+    @Test
+    fun `a refused pairing says why`() {
+        recorder.state = recorder.state.copy(link = LINK, problem = Problem.WrongCode("expired"))
+        show()
+        compose
+            .onNodeWithText("The code was not accepted: expired. Run imkr web pair again for a new one.")
+            .assertExists()
+    }
+
+    @Test
+    fun `a lost pairing asks to pair again`() {
+        show(lost = true)
+        compose.onNodeWithText("pair again", substring = true).assertExists()
+    }
+}

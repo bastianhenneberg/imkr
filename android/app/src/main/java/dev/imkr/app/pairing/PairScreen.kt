@@ -1,0 +1,144 @@
+package dev.imkr.app.pairing
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import dev.imkr.app.R
+import dev.imkr.app.ui.problemText
+import uniffi.imkr_mobile.PairLink
+
+/**
+ * Pairing: paste the link `imkr web pair` shows (or open it on the phone),
+ * then confirm the machine and this device's name.
+ */
+@Composable
+fun PairScreen(
+    state: PairUiState,
+    lost: Boolean,
+    actions: PairActions,
+    modifier: Modifier = Modifier,
+) {
+    Scaffold(modifier = modifier) { padding ->
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .imePadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Text(stringResource(R.string.pair_title), style = MaterialTheme.typography.headlineMedium)
+            if (lost) {
+                Text(stringResource(R.string.pair_lost), color = MaterialTheme.colorScheme.error)
+            }
+            val link = state.link
+            if (link == null) {
+                LinkEntry(state, actions)
+            } else {
+                Confirmation(link, state, actions)
+            }
+        }
+    }
+}
+
+@Composable
+private fun LinkEntry(
+    state: PairUiState,
+    actions: PairActions,
+) {
+    Text(stringResource(R.string.pair_how))
+    OutlinedTextField(
+        value = state.linkText,
+        onValueChange = actions::onLinkChange,
+        label = { Text(stringResource(R.string.pair_link)) },
+        isError = state.linkProblem != null,
+        supportingText =
+            state.linkProblem?.let { problem ->
+                {
+                    Text(
+                        stringResource(
+                            when (problem) {
+                                LinkProblem.NotAPairLink -> R.string.pair_not_a_link
+                                LinkProblem.MissingCode -> R.string.pair_missing_code
+                            },
+                        ),
+                    )
+                }
+            },
+        // The code is a secret: no suggestions, nothing the keyboard learns.
+        keyboardOptions =
+            KeyboardOptions(
+                keyboardType = KeyboardType.Password,
+                autoCorrectEnabled = false,
+                imeAction = ImeAction.Next,
+            ),
+        keyboardActions = KeyboardActions(onNext = { actions.onReadLink() }),
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Button(
+        onClick = actions::onReadLink,
+        enabled = state.linkText.isNotBlank(),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Text(stringResource(R.string.pair_continue))
+    }
+}
+
+@Composable
+private fun Confirmation(
+    link: PairLink,
+    state: PairUiState,
+    actions: PairActions,
+) {
+    Text(stringResource(R.string.pair_confirm_machine, link.host, link.port.toInt()))
+    OutlinedTextField(
+        value = state.deviceName,
+        onValueChange = actions::onDeviceNameChange,
+        label = { Text(stringResource(R.string.pair_device_name)) },
+        supportingText = { Text(stringResource(R.string.pair_device_name_hint)) },
+        enabled = !state.pairing,
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    state.problem?.let { Text(problemText(it), color = MaterialTheme.colorScheme.error) }
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        OutlinedButton(onClick = actions::onEditLink, enabled = !state.pairing) {
+            Text(stringResource(R.string.pair_other_link))
+        }
+        Button(
+            onClick = actions::onConfirm,
+            enabled = !state.pairing && state.deviceName.isNotBlank(),
+        ) {
+            if (state.pairing) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+            } else {
+                Text(stringResource(R.string.pair_confirm))
+            }
+        }
+    }
+}

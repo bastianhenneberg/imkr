@@ -1,0 +1,100 @@
+package dev.imkr.app.navigation
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import dev.imkr.app.pairing.PairingStore
+import dev.imkr.app.pairing.Stored
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import uniffi.imkr_mobile.Paired
+
+/**
+ * A screen of the app. Keys hold no secret: Navigation 3 keys saved state by
+ * their text, and the token stays in [AppViewModel.paired].
+ */
+sealed interface Route {
+    /** While the stored pairing is read. */
+    data object Starting : Route
+
+    /**
+     * Pairing. [link] is a link the app was opened with; [lost] says a stored
+     * pairing could not be read any more.
+     */
+    data class Pair(
+        val link: String? = null,
+        val lost: Boolean = false,
+    ) : Route
+
+    data object Sessions : Route
+}
+
+/**
+ * Which screens are open, and the pairing they work with. Lives as long as
+ * the activity, rotations included; after the process ends it starts again
+ * from the stored pairing.
+ */
+class AppViewModel(
+    private val store: PairingStore,
+    io: CoroutineDispatcher,
+) : ViewModel() {
+    val backStack = mutableStateListOf<Route>(Route.Starting)
+
+    /** The machine this device is paired with, once known. */
+    var paired: Paired? by mutableStateOf(null)
+        private set
+
+    /** A link opened while the stored pairing was still being read. */
+    private var openedEarly: String? = null
+
+    init {
+        viewModelScope.launch {
+            val stored = withContext(io) { store.load().also { if (it is Stored.Lost) store.clear() } }
+            when (stored) {
+                is Stored.Found -> {
+                    paired = stored.paired
+                    showOnly(Route.Sessions)
+                }
+
+                Stored.Nothing -> {
+                    showOnly(Route.Pair())
+                }
+
+                Stored.Lost -> {
+                    showOnly(Route.Pair(lost = true))
+                }
+            }
+            openedEarly?.let(::openLink)
+        }
+    }
+
+    /** A pairing link the app was opened with: always asks to confirm. */
+    fun openLink(link: String) {
+        if (backStack.lastOrNull() == Route.Starting) {
+            openedEarly = link
+            return
+        }
+        openedEarly = null
+        if (backStack.lastOrNull() is Route.Pair) backStack.removeAt(backStack.lastIndex)
+        backStack.add(Route.Pair(link = link))
+    }
+
+    fun onPaired(now: Paired) {
+        paired = now
+        showOnly(Route.Sessions)
+    }
+
+    /** Back. With one screen left, Navigation 3 lets the system close the app instead. */
+    fun back() {
+        if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+    }
+
+    private fun showOnly(route: Route) {
+        backStack.clear()
+        backStack.add(route)
+    }
+}

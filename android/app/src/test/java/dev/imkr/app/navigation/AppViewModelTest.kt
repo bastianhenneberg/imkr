@@ -1,0 +1,84 @@
+@file:OptIn(ExperimentalCoroutinesApi::class)
+
+package dev.imkr.app.navigation
+
+import dev.imkr.app.FakeStore
+import dev.imkr.app.GOOD_LINK
+import dev.imkr.app.MainDispatcherRule
+import dev.imkr.app.paired
+import dev.imkr.app.pairing.Stored
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Rule
+import org.junit.Test
+
+class AppViewModelTest {
+    @get:Rule val main = MainDispatcherRule()
+
+    private fun started(store: FakeStore) = AppViewModel(store, main.dispatcher)
+
+    @Test
+    fun `paired, it opens on the sessions`() =
+        runTest(main.dispatcher) {
+            val vm = started(FakeStore(Stored.Found(paired())))
+            assertEquals(listOf(Route.Starting), vm.backStack)
+            advanceUntilIdle()
+            assertEquals(listOf(Route.Sessions), vm.backStack)
+            assertEquals(paired(), vm.paired)
+        }
+
+    @Test
+    fun `not paired, it opens on pairing`() =
+        runTest(main.dispatcher) {
+            val vm = started(FakeStore())
+            advanceUntilIdle()
+            assertEquals(listOf(Route.Pair()), vm.backStack)
+            assertNull(vm.paired)
+        }
+
+    @Test
+    fun `a pairing that cannot be read is dropped and asks to pair again`() =
+        runTest(main.dispatcher) {
+            val store = FakeStore(Stored.Lost)
+            val vm = started(store)
+            advanceUntilIdle()
+            assertEquals(listOf(Route.Pair(lost = true)), vm.backStack)
+            assertEquals(1, store.cleared)
+        }
+
+    @Test
+    fun `a link opened while starting is shown once started`() =
+        runTest(main.dispatcher) {
+            val vm = started(FakeStore(Stored.Found(paired())))
+            vm.openLink(GOOD_LINK)
+            advanceUntilIdle()
+            assertEquals(listOf(Route.Sessions, Route.Pair(link = GOOD_LINK)), vm.backStack)
+        }
+
+    @Test
+    fun `a second link replaces the first, back returns to the sessions`() =
+        runTest(main.dispatcher) {
+            val vm = started(FakeStore(Stored.Found(paired())))
+            advanceUntilIdle()
+            vm.openLink("http://a:1/pair?code=1")
+            vm.openLink(GOOD_LINK)
+            assertEquals(listOf(Route.Sessions, Route.Pair(link = GOOD_LINK)), vm.backStack)
+            vm.back()
+            assertEquals(listOf(Route.Sessions), vm.backStack)
+            vm.back()
+            assertEquals(listOf(Route.Sessions), vm.backStack)
+        }
+
+    @Test
+    fun `once paired, only the sessions remain`() =
+        runTest(main.dispatcher) {
+            val vm = started(FakeStore())
+            advanceUntilIdle()
+            vm.onPaired(paired("other"))
+            assertEquals(listOf(Route.Sessions), vm.backStack)
+            assertEquals("other", vm.paired?.machine)
+        }
+}

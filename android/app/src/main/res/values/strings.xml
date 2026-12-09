@@ -1,3 +1,23 @@
 <resources>
     <string name="app_name">imkr</string>
+
+    <string name="pair_title">Pair with a machine</string>
+    <string name="pair_how">On the machine, run “imkr web pair” and paste the link it shows here, or open the link on this phone.</string>
+    <string name="pair_link">Pairing link</string>
+    <string name="pair_continue">Continue</string>
+    <string name="pair_not_a_link">This is not an imkr pairing link.</string>
+    <string name="pair_missing_code">The pairing link has no code.</string>
+    <string name="pair_confirm_machine">Pair with the machine at %1$s, port %2$d?</string>
+    <string name="pair_device_name">This device\'s name</string>
+    <string name="pair_device_name_hint">The machine lists the device under this name.</string>
+    <string name="pair_other_link">Other link</string>
+    <string name="pair_confirm">Pair</string>
+    <string name="pair_lost">The pairing stored on this phone cannot be read any more (a restore or a new screen lock): pair again.</string>
+
+    <string name="problem_not_paired">This device is not paired with the machine (any more): pair it again.</string>
+    <string name="problem_wrong_code">The code was not accepted: %1$s. Run imkr web pair again for a new one.</string>
+    <string name="problem_not_in_vpn">%1$s is neither this phone nor inside a VPN (Tailscale or NetBird). Without one, the app does not connect.</string>
+    <string name="problem_unreachable">Cannot reach %1$s, port %2$d: %3$s.</string>
+    <string name="problem_server">The machine said: %1$s (HTTP %2$d).</string>
+    <string name="problem_internal">The app\'s core failed: %1$s. This is a bug in imkr.</string>
 </resources>

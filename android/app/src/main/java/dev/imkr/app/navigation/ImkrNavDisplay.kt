@@ -1,0 +1,55 @@
+package dev.imkr.app.navigation
+
+import android.os.Build
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
+import androidx.navigation3.runtime.entryProvider
+import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
+import androidx.navigation3.ui.NavDisplay
+import dev.imkr.app.AppGraph
+import dev.imkr.app.pairing.PairScreen
+import dev.imkr.app.pairing.PairViewModel
+import dev.imkr.app.ui.SecureWindow
+
+/** The app's screens, by [AppViewModel.backStack]. */
+@Composable
+fun ImkrNavDisplay(
+    graph: AppGraph,
+    navigation: AppViewModel,
+) {
+    NavDisplay(
+        backStack = navigation.backStack,
+        onBack = navigation::back,
+        // One ViewModel per screen, gone with it.
+        entryDecorators =
+            listOf(
+                rememberSaveableStateHolderNavEntryDecorator(),
+                rememberViewModelStoreNavEntryDecorator(),
+            ),
+        entryProvider =
+            entryProvider {
+                entry<Route.Starting> { }
+                entry<Route.Pair> { route ->
+                    SecureWindow()
+                    val pairing =
+                        viewModel {
+                            PairViewModel(graph.core, graph.store, graph.io, Build.MODEL, route.link)
+                        }
+                    val state by pairing.state.collectAsStateWithLifecycle()
+                    state.paired?.let { paired -> LaunchedEffect(paired) { navigation.onPaired(paired) } }
+                    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { pairing.forgetCode() }
+                    PairScreen(state, route.lost, pairing)
+                }
+                entry<Route.Sessions> {
+                    Text(navigation.paired?.machine.orEmpty())
+                }
+            },
+    )
+}
