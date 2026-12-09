@@ -1,15 +1,31 @@
 //! Talking to `imkr web` on a machine: pairing, its sessions, typing into a
 //! pane. Every call blocks; the apps make them off their UI thread.
+//!
+//! The token goes only into the `Authorization` header: never into an
+//! address, an error or a `Debug` print.
 
+use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
 use std::time::Duration;
 
 use crate::PairLink;
 
-/// How long a machine has to accept the connection.
-const CONNECT_WITHIN: Duration = Duration::from_secs(5);
-/// How long a whole call may take: typing into a pane on another machine
-/// goes through ssh from the machine asked.
-const ANSWER_WITHIN: Duration = Duration::from_secs(30);
+/// How long calls may take, and how much a machine may answer.
+#[derive(Debug, Clone, Copy)]
+struct Limits {
+    /// To accept the connection.
+    connect: Duration,
+    /// For the whole call, reading included: typing into a pane on another
+    /// machine goes through ssh from the machine asked.
+    call: Duration,
+    /// Bytes of an answer: a state with every session is far below.
+    body: u64,
+}
+
+const LIMITS: Limits = Limits {
+    connect: Duration::from_secs(5),
+    call: Duration::from_secs(30),
+    body: 4 * 1024 * 1024,
+};
 
 /// What went wrong, in words an app can show as they are.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
@@ -17,24 +33,31 @@ pub enum ClientError {
     /// The machine does not know this device's token (any more).
     #[error("This device is not paired with the machine (any more): pair it again.")]
     NotPaired,
-    /// The pairing code was wrong, used up or no longer open.
+    /// The pairing code was wrong, or has expired.
     // Not `message`: Kotlin errors have one of their own.
     #[error("{detail}")]
     WrongCode { detail: String },
-    /// Nothing answered at the address.
+    /// The address is neither this device nor inside a VPN, where plain
+    /// HTTP would cross the network readable to anyone on the way.
+    #[error(
+        "{host} is outside this device and a VPN (Tailscale or NetBird, 100.64.0.0/10): \
+         without one the app does not connect."
+    )]
+    NotInVpn { host: String },
+    /// Nothing answered at the address, or not in time.
     #[error("{host}:{port} cannot be reached: {reason}")]
     Unreachable {
         host: String,
         port: u16,
         reason: String,
     },
-    /// The machine answered, but with an error.
+    /// The machine answered, but with an error, or with what is no answer.
     #[error("The machine said: {detail}")]
     Server { status: u16, detail: String },
 }
 
 /// A device just paired with a machine: what the app keeps to talk to it.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, PartialEq, Eq, uniffi::Record)]
 pub struct Paired {
     pub token: String,
     /// The name the machine gave the device (`phone`, or `phone-2` when
@@ -45,6 +68,21 @@ pub struct Paired {
     pub host: String,
     pub port: u16,
 }
+
+impl std::fmt::Debug for Paired {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Paired")
+            .field("token", &REDACTED)
+            .field("name", &self.name)
+            .field("machine", &self.machine)
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .finish()
+    }
+}
+
+/// What a `Debug` print shows for a token.
+const REDACTED: &str = "<redacted>";
 
 /// What a machine shows: its sessions and those of the machines it reaches.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -95,7 +133,17 @@ pub struct ImkrClient {
     host: String,
     port: u16,
     token: String,
-    agent: ureq::Agent,
+    limits: Limits,
+}
+
+impl std::fmt::Debug for ImkrClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ImkrClient")
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("token", &REDACTED)
+            .finish_non_exhaustive()
+    }
 }
 
 #[uniffi::export]
@@ -106,22 +154,14 @@ impl ImkrClient {
             host,
             port,
             token,
-            agent: agent(),
+            limits: LIMITS,
         }
     }
 
     /// The sessions there and on the machines it reaches.
     pub fn state(&self) -> Result<State, ClientError> {
-        let response = self
-            .agent
-            .get(base(&self.host, self.port) + "api/state")
-            .header("Authorization", format!("Bearer {}", self.token))
-            .call();
-        let body = answer(&self.host, self.port, response, Asked::Paired)?;
-        let wire: wire::State = serde_json::from_str(&body).map_err(|e| ClientError::Server {
-            status: 200,
-            detail: format!("an answer this app does not understand: {e}"),
-        })?;
+        let body = self.call("api/state", None)?;
+        let wire: wire::State = serde_json::from_str(&body).map_err(|e| not_understood(&e))?;
         Ok(wire.into())
     }
 
@@ -142,29 +182,41 @@ impl ImkrClient {
             "text": text,
             "enter": enter,
         });
-        let response = self
-            .agent
-            .post(base(&self.host, self.port) + "api/send")
-            .header("Authorization", format!("Bearer {}", self.token))
-            .header("Content-Type", "application/json")
-            .send(body.to_string());
-        answer(&self.host, self.port, response, Asked::Paired).map(drop)
+        self.call("api/send", Some(&body)).map(drop)
+    }
+}
+
+impl ImkrClient {
+    fn call(&self, path: &str, body: Option<&serde_json::Value>) -> Result<String, ClientError> {
+        request(
+            &Asking {
+                host: &self.host,
+                port: self.port,
+                token: Some(&self.token),
+                limits: self.limits,
+            },
+            path,
+            body,
+        )
     }
 }
 
 /// Pairs this device with the machine of `link`, as `device_name`.
 #[uniffi::export]
 pub fn pair(link: PairLink, device_name: &str) -> Result<Paired, ClientError> {
+    pair_within(link, device_name, LIMITS)
+}
+
+fn pair_within(link: PairLink, device_name: &str, limits: Limits) -> Result<Paired, ClientError> {
     let body = serde_json::json!({ "code": link.code, "name": device_name });
-    let response = agent()
-        .post(base(&link.host, link.port) + "api/pair")
-        .header("Content-Type", "application/json")
-        .send(body.to_string());
-    let body = answer(&link.host, link.port, response, Asked::Pairing)?;
-    let wire: wire::Paired = serde_json::from_str(&body).map_err(|e| ClientError::Server {
-        status: 200,
-        detail: format!("an answer this app does not understand: {e}"),
-    })?;
+    let asking = Asking {
+        host: &link.host,
+        port: link.port,
+        token: None,
+        limits,
+    };
+    let body = request(&asking, "api/pair", Some(&body))?;
+    let wire: wire::Paired = serde_json::from_str(&body).map_err(|e| not_understood(&e))?;
     Ok(Paired {
         token: wire.token,
         name: wire.name,
@@ -174,65 +226,161 @@ pub fn pair(link: PairLink, device_name: &str) -> Result<Paired, ClientError> {
     })
 }
 
-fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
-        // Error answers carry their reason as JSON: read it.
-        .http_status_as_error(false)
-        .timeout_connect(Some(CONNECT_WITHIN))
-        .timeout_global(Some(ANSWER_WITHIN))
-        .build()
-        .into()
-}
-
-/// `http://host:port/`, with an IPv6 host in brackets.
-fn base(host: &str, port: u16) -> String {
-    if host.contains(':') {
-        format!("http://[{host}]:{port}/")
-    } else {
-        format!("http://{host}:{port}/")
+fn not_understood(e: &serde_json::Error) -> ClientError {
+    ClientError::Server {
+        status: 200,
+        detail: format!("an answer this app does not understand: {e}"),
     }
 }
 
-/// What was asked: a 403 means a wrong code when pairing.
-#[derive(Clone, Copy)]
-enum Asked {
-    Pairing,
-    Paired,
+/// How a machine is spoken to. For now plain HTTP, and only where that
+/// stays inside this device or a VPN; HTTPS with a pinned certificate
+/// becomes another kind here, chosen by `endpoint`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Transport {
+    PlainInVpn,
 }
 
-/// The body of a good answer, or what went wrong.
-fn answer(
-    host: &str,
-    port: u16,
-    response: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
-    asked: Asked,
-) -> Result<String, ClientError> {
-    let unreachable = |reason: String| ClientError::Unreachable {
-        host: host.to_owned(),
-        port,
-        reason,
+/// The address a call goes to: resolved and checked once, then used as
+/// it is, so a name cannot resolve elsewhere between check and call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Endpoint {
+    addr: SocketAddr,
+    transport: Transport,
+}
+
+impl Endpoint {
+    fn url(&self, path: &str) -> String {
+        match self.transport {
+            // `SocketAddr` puts an IPv6 address in brackets.
+            Transport::PlainInVpn => format!("http://{}/{path}", self.addr),
+        }
+    }
+}
+
+/// Where `host` is, if plain HTTP may go there.
+fn endpoint(host: &str, port: u16) -> Result<Endpoint, ClientError> {
+    let host_only = host
+        .strip_prefix('[')
+        .and_then(|h| h.strip_suffix(']'))
+        .unwrap_or(host);
+    let addrs: Vec<SocketAddr> = match host_only.parse::<IpAddr>() {
+        Ok(ip) => vec![SocketAddr::new(ip, port)],
+        Err(_) => (host_only, port)
+            .to_socket_addrs()
+            .map_err(|_| ClientError::Unreachable {
+                host: host.to_owned(),
+                port,
+                reason: "no such host".to_owned(),
+            })?
+            .collect(),
     };
-    let mut response = response.map_err(|e| unreachable(reason(&e)))?;
+    addrs
+        .into_iter()
+        .find(|addr| inside(addr.ip()))
+        .map(|addr| Endpoint {
+            addr,
+            transport: Transport::PlainInVpn,
+        })
+        .ok_or_else(|| ClientError::NotInVpn {
+            host: host.to_owned(),
+        })
+}
+
+/// Whether plain HTTP to `ip` stays private: this device (loopback), or a
+/// Tailscale or `NetBird` address (100.64.0.0/10), inside `WireGuard`.
+fn inside(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(v4) => {
+            let [a, b, ..] = v4.octets();
+            v4.is_loopback() || (a == 100 && (64..128).contains(&b))
+        }
+        IpAddr::V6(v6) => v6.is_loopback(),
+    }
+}
+
+/// One call: where to, as whom (no token when pairing), within what.
+struct Asking<'a> {
+    host: &'a str,
+    port: u16,
+    token: Option<&'a str>,
+    limits: Limits,
+}
+
+/// Asks `path` (a GET, or a POST of `body`) and gives the body of a good
+/// answer, or what went wrong.
+fn request(
+    asking: &Asking,
+    path: &str,
+    body: Option<&serde_json::Value>,
+) -> Result<String, ClientError> {
+    let endpoint = endpoint(asking.host, asking.port)?;
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        // Error answers carry their reason as JSON: read it.
+        .http_status_as_error(false)
+        .timeout_connect(Some(asking.limits.connect))
+        .timeout_global(Some(asking.limits.call))
+        .build()
+        .into();
+    let url = endpoint.url(path);
+    let bearer = asking.token.map(|token| format!("Bearer {token}"));
+    let response = match body {
+        None => {
+            let mut get = agent.get(&url);
+            if let Some(bearer) = &bearer {
+                get = get.header("Authorization", bearer);
+            }
+            get.call()
+        }
+        Some(body) => {
+            let mut post = agent.post(&url).header("Content-Type", "application/json");
+            if let Some(bearer) = &bearer {
+                post = post.header("Authorization", bearer);
+            }
+            post.send(body.to_string())
+        }
+    };
+    let unreachable = |e: &ureq::Error| ClientError::Unreachable {
+        host: asking.host.to_owned(),
+        port: asking.port,
+        reason: reason(e),
+    };
+    let mut response = response.map_err(|e| unreachable(&e))?;
     let status = response.status().as_u16();
-    let body = response
+    let body = match response
         .body_mut()
+        .with_config()
+        .limit(asking.limits.body)
         .read_to_string()
-        .map_err(|e| unreachable(reason(&e)))?;
+    {
+        Ok(body) => body,
+        Err(ureq::Error::BodyExceedsLimit(limit)) => {
+            return Err(ClientError::Server {
+                status,
+                detail: format!("an answer larger than {limit} bytes"),
+            });
+        }
+        Err(e) => return Err(unreachable(&e)),
+    };
     if (200..300).contains(&status) {
         return Ok(body);
     }
     // `imkr web` says why as `{"error": "..."}`.
-    let message = serde_json::from_str::<serde_json::Value>(&body)
+    let mut detail: String = serde_json::from_str::<serde_json::Value>(&body)
         .ok()
         .and_then(|v| v["error"].as_str().map(str::to_owned))
-        .unwrap_or_else(|| body.trim().chars().take(200).collect());
-    Err(match (status, asked) {
-        (401, _) => ClientError::NotPaired,
-        (403, Asked::Pairing) => ClientError::WrongCode { detail: message },
-        _ => ClientError::Server {
-            status,
-            detail: message,
-        },
+        .unwrap_or_else(|| body.trim().to_owned())
+        .chars()
+        .take(200)
+        .collect();
+    // Whatever answers there, the token does not come back out in an error.
+    if let Some(token) = asking.token.filter(|t| !t.is_empty()) {
+        detail = detail.replace(token, REDACTED);
+    }
+    Err(match status {
+        401 => ClientError::NotPaired,
+        403 if asking.token.is_none() => ClientError::WrongCode { detail },
+        _ => ClientError::Server { status, detail },
     })
 }
 
@@ -241,6 +389,9 @@ fn reason(error: &ureq::Error) -> String {
     match error {
         ureq::Error::Io(e) => match e.kind() {
             std::io::ErrorKind::ConnectionRefused => "nothing listens there".to_owned(),
+            std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock => {
+                "no answer in time".to_owned()
+            }
             _ => e.to_string(),
         },
         ureq::Error::Timeout(_) => "no answer in time".to_owned(),
@@ -586,8 +737,202 @@ mod tests {
     }
 
     #[test]
-    fn ipv6_hosts_go_in_brackets() {
-        assert_eq!(base("fd00::1", 4657), "http://[fd00::1]:4657/");
-        assert_eq!(base("100.64.1.2", 4657), "http://100.64.1.2:4657/");
+    fn plain_http_goes_only_to_this_device_and_a_vpn() {
+        for ip in [
+            "127.0.0.1",
+            "127.8.9.1",
+            "::1",
+            "100.64.0.1",
+            "100.127.255.254",
+            "::ffff:100.64.1.2",
+        ] {
+            assert!(inside(ip.parse().unwrap()), "{ip}");
+        }
+        for ip in [
+            "100.63.255.255",
+            "100.128.0.1",
+            "192.168.1.20",
+            "10.0.0.5",
+            "172.16.0.1",
+            "8.8.8.8",
+            "0.0.0.0",
+            "::",
+            "fd7a:115c:a1e0::1",
+            "::ffff:192.168.1.20",
+        ] {
+            assert!(!inside(ip.parse().unwrap()), "{ip}");
+        }
+        let at = endpoint("[::1]", 4657).unwrap();
+        assert_eq!(at.url("api/state"), "http://[::1]:4657/api/state");
+        let at = endpoint("100.64.1.2", 4657).unwrap();
+        assert_eq!(at.url("api/state"), "http://100.64.1.2:4657/api/state");
+        assert!(endpoint("localhost", 4657).is_ok());
+    }
+
+    #[test]
+    fn a_lan_or_internet_address_is_refused_before_connecting() {
+        // A listener on all interfaces would take a call to any of them:
+        // refused means no request was made at all.
+        let refused = ClientError::NotInVpn {
+            host: "192.0.2.7".into(),
+        };
+        let client = ImkrClient::new("192.0.2.7".into(), 4657, TOKEN.into());
+        assert_eq!(client.state(), Err(refused.clone()));
+        assert_eq!(
+            client.send(None, "main", 0, "x", true),
+            Err(refused.clone())
+        );
+        let link = PairLink {
+            host: "192.0.2.7".into(),
+            port: 4657,
+            code: "ABCD-EFGH".into(),
+        };
+        assert_eq!(pair(link, "Pixel"), Err(refused.clone()));
+        assert!(refused.to_string().contains("VPN"), "{refused}");
+    }
+
+    #[test]
+    fn the_token_shows_nowhere_but_in_its_header() {
+        let client = ImkrClient::new("127.0.0.1".into(), 1, TOKEN.into());
+        let debug = format!("{client:?}");
+        assert!(
+            !debug.contains(TOKEN) && debug.contains(REDACTED),
+            "{debug}"
+        );
+        let paired = Paired {
+            token: TOKEN.into(),
+            name: "Pixel".into(),
+            machine: "laptop".into(),
+            host: "100.64.1.2".into(),
+            port: 4657,
+        };
+        let debug = format!("{paired:?}");
+        assert!(!debug.contains(TOKEN) && debug.contains("Pixel"), "{debug}");
+        // A peer that says the token back: it stays out of the error.
+        let (port, served) = machine(|head, _| {
+            let said = head
+                .lines()
+                .find(|l| l.starts_with("authorization"))
+                .unwrap_or_default();
+            (
+                409,
+                serde_json::json!({ "error": format!("got {said}") }).to_string(),
+            )
+        });
+        let client = ImkrClient::new("127.0.0.1".into(), port, TOKEN.into());
+        let error = client.send(None, "main", 0, "x", true).unwrap_err();
+        let (head, body) = served.join().unwrap();
+        assert!(!format!("{error} {error:?}").contains(TOKEN), "{error:?}");
+        assert!(format!("{error}").contains(REDACTED), "{error}");
+        // Only in the header: not in the request line, not in the body.
+        let line = head.lines().next().unwrap();
+        assert!(
+            !line.contains(TOKEN) && !body.contains(TOKEN),
+            "{line} {body}"
+        );
+        assert_eq!(head.matches(TOKEN).count(), 1, "{head}");
+    }
+
+    const QUICK: Limits = Limits {
+        connect: Duration::from_millis(500),
+        call: Duration::from_millis(400),
+        body: 1024,
+    };
+
+    fn quick(port: u16) -> ImkrClient {
+        ImkrClient {
+            limits: QUICK,
+            ..ImkrClient::new("127.0.0.1".into(), port, TOKEN.into())
+        }
+    }
+
+    /// A machine that takes the connection and then does `then` with it.
+    fn peer(then: impl FnOnce(std::net::TcpStream) + Send + 'static) -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            then(stream);
+        });
+        port
+    }
+
+    fn times_out(reply: &Result<State, ClientError>, started: std::time::Instant) {
+        let Err(ClientError::Unreachable { reason, .. }) = reply else {
+            panic!("{reply:?}");
+        };
+        assert_eq!(reason, "no answer in time");
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    fn a_silent_peer_cannot_hang_a_call() {
+        let port = peer(|stream| {
+            std::thread::sleep(Duration::from_secs(3));
+            drop(stream);
+        });
+        let started = std::time::Instant::now();
+        times_out(&quick(port).state(), started);
+    }
+
+    #[test]
+    fn a_trickling_peer_cannot_hang_a_call() {
+        let port = peer(|mut stream| {
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nX-Slow: ");
+            for _ in 0..30 {
+                std::thread::sleep(Duration::from_millis(100));
+                if stream.write_all(b"a").is_err() {
+                    return;
+                }
+            }
+        });
+        let started = std::time::Instant::now();
+        times_out(&quick(port).state(), started);
+    }
+
+    #[test]
+    fn a_flooding_peer_is_cut_off_at_the_limit() {
+        // No length, no end: it sends until the connection closes.
+        let port = peer(|mut stream| {
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n");
+            let chunk = [b'x'; 4096];
+            for _ in 0..(64 * 1024 * 1024 / chunk.len()) {
+                if stream.write_all(&chunk).is_err() {
+                    return;
+                }
+            }
+        });
+        let started = std::time::Instant::now();
+        let reply = ImkrClient {
+            limits: Limits {
+                body: 1024,
+                ..LIMITS
+            },
+            ..ImkrClient::new("127.0.0.1".into(), port, TOKEN.into())
+        }
+        .state();
+        assert_eq!(
+            reply,
+            Err(ClientError::Server {
+                status: 200,
+                detail: "an answer larger than 1024 bytes".into()
+            })
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    fn the_real_limits_are_set() {
+        assert_eq!(LIMITS.body, 4 * 1024 * 1024);
+        assert!(LIMITS.connect <= Duration::from_secs(10));
+        assert!(LIMITS.call <= Duration::from_secs(60));
     }
 }
