@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.21.150 — 2026-12-09
+
+- Fix: `imkr new --start` with `IMKR_SOCKET` set started its server on the default socket and
+  then waited in vain on the given one. The server now listens where the client waits.
+- The end-to-end scripts in `tests/` pass again on the current build.
+
 ## 0.21.149 — 2026-12-09
 
 - Code structure: `app.rs` is now `src/app/` (one file per theme), `cli.rs` is `src/cli/` (one file
