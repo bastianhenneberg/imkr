@@ -1,13 +1,18 @@
-"""#10599 end to end (`cargo build && python3 tests/answers_pane.py target/debug/imkr OLD_IMKR OUT_DIR`,
-OLD_IMKR = a build from before, e.g. v0.21.119):  in a test world: an old keeper window (agent | questions
-over mail, made with the old binary) gets the answers pane under its
-questions by `imkr question pane` of the new binary; a fresh one gets both.
+"""#10599 end to end (`cargo build && python3 tests/answers_pane.py target/debug/imkr [OUT_DIR]`):
+in a test world, a keeper window (agent | questions over mail) has the answers
+pane under its questions; its "yours" tab (Tab, since #10603 the keeper's
+answers come first) shows the user's answers, the latest ten first, `a` all
+of them; `imkr question pane` opens it anew without piling panes up. Once
+this compared against an older build; #10603 (tests/keeper_answers.py) took
+that over. OUT_DIR, when given, keeps the screens.
 Guard as in tests/keeper_board.py: notifications off, notify-send shim,
 buses pointed at sockets that do not exist, own HOME/XDG/runtime."""
 import json, os, shutil, subprocess, sys, tempfile, time, tomllib
 from pathlib import Path
 
-NEW, OLD, OUT = sys.argv[1], sys.argv[2], Path(sys.argv[3])
+# Absolute: the tmux shim below links to NEW.
+NEW = str(Path(sys.argv[1]).resolve())
+OUT = Path(sys.argv[2]) if len(sys.argv) > 2 else None
 MACHINE = 'proofbox'
 
 folder = tempfile.mkdtemp(prefix='imkr-10599-')
@@ -48,13 +53,17 @@ def cli(binary, *args, stdin=None, extra=None):
     return subprocess.run([binary, *args], env=e, text=True, input=stdin,
                           capture_output=True, timeout=30)
 
+def keep(name, text):
+    if OUT:
+        (OUT / name).write_text(text)
+
 def panes(session):
     return json.loads(cli(NEW, '-s', session, 'list', '--json').stdout)
 
 def named(session, name):
     return next((p['pane'] for p in panes(session) if p.get('name') == name), None)
 
-def keeper_like(session, question_binary):
+def keeper_like(session):
     """agent | mail, then the board as that binary opens it."""
     r = cli(NEW, '-s', session, 'new', '--start', '--', 'sh', '-c', 'echo AGENT; exec cat')
     assert r.returncode == 0, r.stderr
@@ -64,7 +73,7 @@ def keeper_like(session, question_binary):
     assert r.returncode == 0, r.stderr
     mail = max(p['pane'] for p in panes(session))
     cli(shim, 'select-pane', '-t', f'%{mail}', '-T', 'mail', extra=s)
-    r = cli(question_binary, '-s', session, 'question', 'pane')
+    r = cli(NEW, '-s', session, 'question', 'pane')
     assert r.returncode == 0, r.stderr
     return r
 
@@ -84,10 +93,10 @@ def capture(session):
 
 try:
     q = lambda *a, stdin=None: cli(NEW, '-s', 'keeper', 'question', *a, stdin=stdin)
-    # (1) An old keeper window: board by the old binary, then the new command.
-    keeper_like('keeper', OLD)
-    check('(1) old window has questions, no answers',
-          named('keeper', 'questions') is not None and named('keeper', 'answers') is None,
+    # (1) A keeper window: questions, answers under them, mail.
+    keeper_like('keeper')
+    check('(1) window has questions and answers',
+          named('keeper', 'questions') is not None and named('keeper', 'answers') is not None,
           panes('keeper'))
     q('add', '--from', 'bee api-fix', '--recommend', 'behalten',
       'Soll die Biene den alten Zweig loeschen oder behalten, bevor das Release am Freitag rausgeht?')
@@ -101,34 +110,34 @@ try:
         q('answer', f'F{i}', f'Antwort {i - 3}: ja, so machen.')
     q('drop', 'F15', '--by', 'F3')
     before = [p['pane'] for p in panes('keeper')]
-    r = q('pane')
-    check('(1) question pane adds only the answers pane',
-          'answers pane added' in r.stdout and named('keeper', 'answers') is not None
-          and len(panes('keeper')) == len(before) + 1, (r.stdout, r.stderr, panes('keeper')))
-    r = q('pane')
-    check('(1) a second time changes nothing', 'already' in r.stdout
-          and len(panes('keeper')) == len(before) + 1, (r.stdout, r.stderr))
+    for time_ in ('once', 'twice'):
+        r = q('pane')
+        check(f'(1) question pane {time_}: answers pane opened anew, nothing piles up',
+              'answers pane opened anew' in r.stdout and named('keeper', 'answers') is not None
+              and len(panes('keeper')) == len(before), (r.stdout, r.stderr, panes('keeper')))
+    answers = named('keeper', 'answers')
+    def key(k):
+        return cli(NEW, '-s', 'keeper', 'send', '--pane', str(answers), '--no-enter', '--append', k)
     attach('keeper')
     time.sleep(2.5)
+    key('\t')
+    time.sleep(1.5)
     screen = capture('keeper')
     lines = screen.splitlines()
     def row(text):
         return next((i for i, l in enumerate(lines) if text in l), None)
     rq, ra, rm = row('questions of keeper'), row('answers of keeper'), row('messages of')
-    check('(1) on screen: questions over answers over mail',
+    check('(1) on screen: questions over your answers over mail', '[yours]' in screen and
           None not in (rq, ra, rm) and rq < ra < rm, screen)
-    check('(1) answers: the latest first, last ten, dropped left out',
+    check('(1) your answers: the latest first, last ten, dropped left out',
           'F14' in screen and 'F2 ' not in screen.split('answers of keeper')[1]
           .split('messages of')[0] and 'F15' not in screen, screen)
     check('(1) open question F3 still in the questions pane', 'F3' in screen, screen)
-    (OUT / 'old-window.txt').write_text(screen)
+    keep('window.txt', screen)
 
     # (2) `a` shows all of them, word for word.
-    answers = named('keeper', 'answers')
     def read_answers():
         return cli(NEW, 'read', f'{MACHINE}:keeper/{answers}').stdout
-    def key(k):
-        return cli(NEW, '-s', 'keeper', 'send', '--pane', str(answers), '--no-enter', '--append', k)
     r = key('a')
     time.sleep(1.5)
     shown = read_answers()
@@ -138,10 +147,10 @@ try:
     shown = read_answers()
     check('(2) scrolled down, the oldest answer word for word',
           'F1 ' in shown and 'Release loeschen.' in shown, shown)
-    (OUT / 'all-answers.txt').write_text(shown)
+    keep('all-answers.txt', shown)
 
     # (3) A fresh keeper window gets both at once.
-    keeper_like('fresh', NEW)
+    keeper_like('fresh')
     attach('fresh')
     time.sleep(2.5)
     screen = capture('fresh')
@@ -149,7 +158,7 @@ try:
     rq, ra, rm = row('questions of fresh'), row('answers of fresh'), row('messages of')
     check('(3) fresh window: questions over answers over mail',
           None not in (rq, ra, rm) and rq < ra < rm, screen)
-    (OUT / 'fresh-window.txt').write_text(screen)
+    keep('fresh-window.txt', screen)
 
     # (4) The answers are kept and listed by command.
     listed = q('ls', '--answers').stdout
