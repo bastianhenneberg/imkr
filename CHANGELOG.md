@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.21.151 — 2026-12-09
+
+- Release builds use thin LTO, one codegen unit and no symbols: 13.7 MB to 10.5 MB.
+- The sidebar borrows the watcher's session lists instead of copying them per frame
+  (17.4 MB to 0.8 MB allocated per build with 180 sessions).
+- `git status` for the sidebar runs in a thread: a slow repository no longer holds up input.
+
 ## 0.21.150 — 2026-12-09
 
 - Fix: `imkr new --start` with `IMKR_SOCKET` set started its server on the default socket and
