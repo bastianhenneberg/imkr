@@ -1,0 +1,301 @@
+//! Commands for scripts and agents: `imkr status`, `list`, `send`, `new`,
+//! `notify` and `hooks`. They talk to the running server over its socket.
+
+mod account;
+mod agents;
+mod connect;
+mod hive;
+mod hooks;
+mod hosts;
+mod mail;
+mod msg;
+mod new;
+mod operator;
+mod pane;
+mod plugin;
+mod run;
+mod screen;
+mod send;
+mod skill;
+mod status;
+mod tap;
+mod update;
+mod worktree;
+
+pub use account::account;
+pub use agents::{agents, subscribe};
+pub use connect::connect;
+pub use hive::{archive, forget, hive, rename_session, restore, revive, save, template};
+pub use hooks::hooks;
+pub use hosts::{hosts, settings};
+pub use mail::mail;
+#[cfg(test)]
+pub(crate) use mail::mail_line;
+pub(crate) use msg::note_sent;
+pub use msg::{cp, msg, outbox, overdue};
+pub use new::{attach_pane, hosted, new, new_hosted};
+pub use operator::{explain, fleet, operator};
+pub use pane::{dirs, layout, list, ls, move_window, note, notify, popup, read, rename, wait};
+pub use plugin::{plugin, plugins};
+pub use run::{run, shell_integration};
+pub use screen::screen;
+pub use send::send;
+pub use skill::skill;
+pub use status::status;
+pub use tap::tap;
+pub use update::{push, update, update_to};
+pub use worktree::worktree;
+
+use std::io::Write;
+
+use anyhow::{Context, Result, bail};
+
+use crate::client;
+use crate::layout::PaneId;
+use crate::protocol::{self, Request};
+
+/// This pane's address for answers: `machine:session/pane`, with the
+/// program in front when it is known (`claude@laptop:imkr/3`).
+pub(crate) fn own_address() -> String {
+    let machine = protocol::machine_name();
+    let Some(pane) = std::env::var("IMKR_PANE").ok() else {
+        return format!("the user at {machine}");
+    };
+    let session = protocol::session_name();
+    let program = client::request(Request::List).ok().and_then(|panes| {
+        panes
+                .as_array()?
+                .iter()
+                .find(|p| p["pane"].as_u64().map(|n| n.to_string()).as_deref() == Some(&pane))?
+                ["program"]
+                .as_str()
+                .map(str::to_owned)
+    });
+    match program {
+        Some(program) => format!("{program}@{machine}:{session}/{pane}"),
+        None => format!("{machine}:{session}/{pane}"),
+    }
+}
+
+/// `machine:session/who`, `session/who` or `who`, the machine left out
+/// when it is this one.
+pub(crate) fn parse_address(to: &str) -> Result<(Option<String>, Option<String>, String)> {
+    let (machine, session, who) = address_parts(to)?;
+    Ok((
+        machine.filter(|m| *m != protocol::machine_name()),
+        session,
+        who,
+    ))
+}
+
+/// The same, with the machine **as written** — this machine's name is not
+/// taken out. Which machine a name means depends on who reads it: an
+/// address another machine wrote names its own machine, and that is not
+/// ours.
+pub(crate) fn address_parts(to: &str) -> Result<(Option<String>, Option<String>, String)> {
+    let to = to.rsplit_once('@').map_or(to, |(_, at)| at);
+    let (machine, rest) = match to.split_once(':') {
+        Some((machine, rest)) => (Some(machine.to_owned()), rest),
+        None => (None, to),
+    };
+    let (session, who) = match rest.split_once('/') {
+        Some((session, who)) => (Some(session.to_owned()), who.to_owned()),
+        None if machine.is_some() => bail!("{to}: say the pane, e.g. {to}/claude"),
+        None => (None, rest.to_owned()),
+    };
+    if who.is_empty() {
+        bail!("{to}: say the pane, a number, name or program");
+    }
+    Ok((machine, session, who))
+}
+
+/// Whether two addresses name the same pane. `laptop:imker/0` and
+/// `imker/0` are the same pane when read on laptop, and a machine named
+/// in one and left out in the other is this one.
+pub(crate) fn same_address(a: &str, b: &str) -> bool {
+    match (parse_address(a), parse_address(b)) {
+        (Ok(a), Ok(b)) => {
+            let session = |s: Option<String>| s.unwrap_or_else(|| protocol::DEFAULT_SESSION.into());
+            a.0 == b.0 && session(a.1) == session(b.1) && a.2.eq_ignore_ascii_case(&b.2)
+        }
+        _ => false,
+    }
+}
+
+/// `text` on one line, at most `width` characters.
+fn short(text: &str, width: usize) -> String {
+    let one = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if one.chars().count() <= width {
+        return one;
+    }
+    one.chars()
+        .take(width.saturating_sub(1))
+        .collect::<String>()
+        + "…"
+}
+
+/// Removes `--pane N` from `args`, falling back to `$IMKR_PANE`, the pane
+/// the command runs in.
+fn take_pane(args: &mut Vec<String>) -> Result<Option<PaneId>> {
+    let value = take_value(args, "--pane")?.or_else(|| std::env::var("IMKR_PANE").ok());
+    value
+        .map(|v| {
+            v.parse()
+                .with_context(|| format!("{v:?} is not a pane number"))
+        })
+        .transpose()
+}
+
+/// `-h` or `--help` among the options, i.e. before a `--`: the caller
+/// wants the usage, not the command. Checked before a command reads its
+/// options — `imkr send --help` typed `--help` into the own pane and
+/// pressed Enter, because `--pane` falls back to `$IMKR_PANE`.
+pub(crate) fn wants_help(args: &[String]) -> bool {
+    args.iter()
+        .take_while(|a| *a != "--")
+        .any(|a| a == "-h" || a == "--help")
+}
+
+/// `args` split at the first `--`: the options (and words) before it, and
+/// the words after it, which are text, never options — the way to send a
+/// text that itself begins with `--`.
+pub(crate) fn split_text(args: &[String]) -> (Vec<String>, Vec<String>) {
+    match args.iter().position(|a| a == "--") {
+        Some(i) => (args[..i].to_vec(), args[i + 1..].to_vec()),
+        None => (args.to_vec(), Vec::new()),
+    }
+}
+
+/// Whether `word` looks like an option: `--` and a letter or digit, one
+/// word. Text that merely begins with dashes is not one — a file pasted
+/// with `"$(cat note.md)"` starts with the `---` of its front matter, and
+/// a quoted sentence has spaces.
+fn looks_like_option(word: &str) -> bool {
+    word.strip_prefix("--")
+        .and_then(|rest| rest.chars().next())
+        .is_some_and(|c| c.is_ascii_alphanumeric())
+        && !word.contains(char::is_whitespace)
+}
+
+/// Refuses a word left over after the known options that looks like an
+/// option itself: such a word is almost always a typo and almost
+/// never the message, and typing it would send it with Enter.
+fn refuse_unknown_options(words: &[String], usage: &str) -> Result<()> {
+    if let Some(word) = words.iter().find(|w| looks_like_option(w)) {
+        bail!(
+            "unknown option {word}, nothing sent — a text that begins with -- goes after a \
+             lone --\n{usage}"
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn take_flag(args: &mut Vec<String>, flag: &str) -> bool {
+    let before = args.len();
+    args.retain(|a| a != flag);
+    args.len() != before
+}
+
+/// `--window N`, or `--workspace N` as it was called before.
+fn take_window(args: &mut Vec<String>) -> Result<Option<u8>> {
+    let mut window = None;
+    for option in ["--window", "--workspace"] {
+        if let Some(n) = take_value(args, option)? {
+            window = Some(
+                n.parse::<u8>()
+                    .with_context(|| format!("{option} takes a number from 1 to 9"))?,
+            );
+        }
+    }
+    Ok(window)
+}
+
+pub(crate) fn take_value(args: &mut Vec<String>, option: &str) -> Result<Option<String>> {
+    let Some(i) = args.iter().position(|a| a == option) else {
+        return Ok(None);
+    };
+    if i + 1 >= args.len() {
+        bail!("{option} needs a value");
+    }
+    let value = args.remove(i + 1);
+    args.remove(i);
+    Ok(Some(value))
+}
+
+fn wait_for_enter() {
+    print!("Enter to close ");
+    let _ = std::io::stdout().flush();
+    let _ = std::io::stdin().read_line(&mut String::new());
+}
+
+/// Asks a yes/no question in the terminal; no terminal means no.
+fn ask(question: &str) -> Result<bool> {
+    use std::io::IsTerminal;
+    if !std::io::stdin().is_terminal() {
+        println!("{question} Pass --yes to answer without a terminal.");
+        return Ok(false);
+    }
+    print!("{question} [y/N] ");
+    std::io::stdout().flush()?;
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer)?;
+    Ok(matches!(answer.trim(), "y" | "Y" | "yes" | "j" | "ja"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(ToString::to_string).collect()
+    }
+
+    #[test]
+    fn options_are_taken_out() {
+        let mut a = args(&["--pane", "4", "hello", "--no-enter", "world"]);
+        assert_eq!(take_value(&mut a, "--pane").unwrap(), Some("4".into()));
+        assert!(take_flag(&mut a, "--no-enter"));
+        assert_eq!(a, args(&["hello", "world"]));
+        assert!(take_value(&mut args(&["--pane"]), "--pane").is_err());
+    }
+
+    #[test]
+    fn addresses_name_machine_session_and_pane() {
+        let here = protocol::machine_name();
+        let parse = |to: &str| parse_address(to).unwrap();
+        assert_eq!(parse("claude"), (None, None, "claude".into()));
+        assert_eq!(parse("api/3"), (None, Some("api".into()), "3".into()));
+        assert_eq!(
+            parse("claude@server:api/3"),
+            (Some("server".into()), Some("api".into()), "3".into())
+        );
+        // This machine's own name is no reason for ssh.
+        assert_eq!(
+            parse(&format!("{here}:api/3")),
+            (None, Some("api".into()), "3".into())
+        );
+        assert!(parse_address("server:api").is_err());
+        assert!(parse_address("api/").is_err());
+        // The machine as written, for a list that reads addresses other
+        // machines wrote.
+        assert_eq!(
+            address_parts(&format!("{here}:api/3")).unwrap(),
+            (Some(here.clone()), Some("api".into()), "3".into())
+        );
+    }
+
+    /// `imkr agents --by` is given an address by hand: the same pane
+    /// written in another way is the same pane.
+    #[test]
+    fn the_same_pane_written_two_ways_is_the_same_orchestrator() {
+        let here = protocol::machine_name();
+        assert!(same_address("imker/0", &format!("{here}:imker/0")));
+        assert!(same_address("claude@laptop:imker/0", "laptop:imker/0"));
+        assert!(same_address("laptop:imker/CLAUDE", "laptop:imker/claude"));
+        // The session left out is the default one.
+        assert!(same_address("3", "default/3"));
+        assert!(!same_address("imker/0", "imker/1"));
+        assert!(!same_address("laptop:imker/0", "desktop:imker/0"));
+        assert!(!same_address("imker/0", "nonsense"));
+    }
+}

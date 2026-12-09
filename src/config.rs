@@ -1287,7 +1287,12 @@ mod tests {
     fn messages_that_name_a_settings_row_name_one_that_exists() {
         // Only the rows actually quoted somewhere are checked: the point
         // is that every quote matches a row, not that every row is quoted.
-        let cli = include_str!("cli.rs");
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src/cli");
+        let mut cli = String::new();
+        for file in std::fs::read_dir(dir).unwrap() {
+            cli += &std::fs::read_to_string(file.unwrap().path()).unwrap();
+        }
+        assert!(cli.contains("settings menu: "), "no quote found in {dir}");
         for quoted in cli.match_indices("settings menu: ").map(|(i, _)| {
             let rest = &cli[i + "settings menu: ".len()..];
             let rest = rest.trim_start_matches(['\\', '"']);

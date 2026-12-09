@@ -1,0 +1,398 @@
+//! Commands on one pane or session: `ls`, `list`, `dirs`, `read`, `wait`,
+//! `rename`, `note`, `notify`, `popup`, `move-window` and `layout`.
+
+use std::fmt::Write as _;
+use std::io::Read;
+
+use anyhow::{Context, Result, bail};
+
+use crate::agent::AgentState;
+use crate::client;
+use crate::layout::PaneId;
+use crate::protocol::{self, RenameTarget, Request};
+
+use super::run::wait_command;
+use super::{parse_address, take_flag, take_pane, take_value, take_window, wants_help};
+
+/// `imkr ls`: the running sessions with their panes and agents, then
+/// those that stopped or were closed and can come back.
+/// `imkr dirs [DIR]`: the directories in `DIR` as typed (`~` is the home
+/// here), or in the one on stdin, as a JSON list, for another machine
+/// completing a session's directory. Nothing when it cannot be read.
+pub fn dirs(parent: Option<&str>) -> Result<()> {
+    let parent = if let Some(parent) = parent {
+        parent.to_owned()
+    } else {
+        let mut text = String::new();
+        std::io::stdin().read_to_string(&mut text)?;
+        text.trim_end_matches('\n').to_owned()
+    };
+    let names = crate::template::subdirs(&parent).unwrap_or_default();
+    println!("{}", serde_json::to_string(&names)?);
+    Ok(())
+}
+
+pub fn ls(args: &[String]) -> Result<()> {
+    let mut sessions = client::local_sessions();
+    if args.iter().any(|a| a == "--json") {
+        crate::machines::tell_hosts(&mut sessions);
+        println!("{}", serde_json::to_string(&sessions)?);
+        return Ok(());
+    }
+    if sessions.is_empty() {
+        println!("no sessions running");
+        return Ok(());
+    }
+    let current = protocol::session_name();
+    // Keepers on top of what runs.
+    sessions.sort_by_key(|info| (info.dormant.is_some(), !info.keeper));
+    for info in sessions {
+        let name = if info.keeper {
+            format!("{} {}", crate::keeper::MARK, info.name)
+        } else {
+            info.name.clone()
+        };
+        if let Some(label) = info.dormant_label() {
+            let by = if info.by.is_empty() {
+                String::new()
+            } else {
+                format!(" · by {}", info.by)
+            };
+            println!(
+                "◌ {name:<16} {label}, {} panes in {} windows{by} · `imkr revive {}` brings it back",
+                info.panes, info.windows, info.name
+            );
+            continue;
+        }
+        let marker = if info.name == current { "*" } else { " " };
+        let mut agents = String::new();
+        for state in [
+            AgentState::Blocked,
+            AgentState::Failed,
+            AgentState::Done,
+            AgentState::Working,
+            AgentState::Idle,
+        ] {
+            if let Some(count) = info.agents.get(state.name()).filter(|&&n| n > 0) {
+                let _ = write!(agents, "  {} {count} {}", state.symbol(), state.name());
+            }
+        }
+        if let Some(quiet) = info.quiet_for().filter(|&q| q >= 60) {
+            let ago = crate::sidebar::age(std::time::Duration::from_secs(quiet));
+            let _ = write!(agents, " · {ago} ago");
+        }
+        // Who it was started for (`imkr new --by`).
+        if !info.by.is_empty() {
+            let _ = write!(agents, " · by {}", info.by);
+        }
+        println!(
+            "{marker} {name:<16} {} panes in {} windows{agents}",
+            info.panes, info.windows
+        );
+    }
+    Ok(())
+}
+
+/// `imkr list [--json]`
+pub fn list(args: &[String]) -> Result<()> {
+    let value = client::request(Request::List)?;
+    if args.iter().any(|a| a == "--json") {
+        println!("{}", serde_json::to_string_pretty(&value)?);
+        return Ok(());
+    }
+    println!(
+        "{:<5} {:<3} {:<8} {:<26} {:<8} DIRECTORY",
+        "PANE", "WIN", "", "NAME", "STATE"
+    );
+    for pane in value.as_array().into_iter().flatten() {
+        let text = |key: &str| pane[key].as_str().unwrap_or("-").to_owned();
+        let mut flags = Vec::new();
+        if pane["focused"].as_bool() == Some(true) {
+            flags.push("focused");
+        }
+        if pane["floating"].as_bool() == Some(true) {
+            flags.push("float");
+        }
+        println!(
+            "{:<5} {:<3} {:<8} {:<26} {:<8} {}",
+            pane["pane"].to_string(),
+            pane["workspace"].to_string(),
+            flags.join(","),
+            match pane["name"].as_str() {
+                Some(name) => format!("{name} ({})", text("program")),
+                None => text("program"),
+            },
+            text("state"),
+            text("cwd"),
+        );
+    }
+    Ok(())
+}
+
+/// `imkr notify [--title T] [--pane N] <text>...`
+///
+/// Shows `text` as a notification, the way the settings say, and in the
+/// control bar. Without a title it is titled after the pane it runs in.
+pub fn notify(args: &[String]) -> Result<()> {
+    let mut rest = args.to_vec();
+    let title = take_value(&mut rest, "--title")?;
+    let pane = take_pane(&mut rest)?;
+    if rest.is_empty() {
+        bail!("usage: imkr notify [--title T] [--pane N] <text>...");
+    }
+    client::request(Request::Notify {
+        text: rest.join(" "),
+        title,
+        pane,
+    })?;
+    Ok(())
+}
+
+/// `imkr read [--pane N] [--lines N]`: what is on a pane's screen, or its
+/// last N lines with the history.
+pub fn read(args: &[String]) -> Result<()> {
+    const USAGE: &str = "usage: imkr read [--pane N | ADDRESS] [--lines N]";
+    // Without this, `--help` read the own pane.
+    if wants_help(args) {
+        println!("{USAGE}");
+        return Ok(());
+    }
+    let mut rest = args.to_vec();
+    let lines = take_value(&mut rest, "--lines")?
+        .map(|n| n.parse::<usize>().context("--lines takes a number"))
+        .transpose()?;
+    // An address as for `msg`: another session here, or another machine.
+    if let [address] = rest.as_slice()
+        && !address.starts_with('-')
+    {
+        let (machine, session, who) = parse_address(address)?;
+        if let Some(machine) = machine {
+            let session = session.unwrap_or_else(|| protocol::DEFAULT_SESSION.to_owned());
+            let lines = lines.map(|n| n.to_string());
+            let mut args = vec!["-s", session.as_str(), "read", who.as_str()];
+            if let Some(lines) = &lines {
+                args.extend(["--lines", lines]);
+            }
+            print!("{}", client::remote_output(&machine, &args, "")?);
+            return Ok(());
+        }
+        let socket = match &session {
+            Some(name) if protocol::sessions().contains(name) => protocol::session_socket(name)?,
+            Some(name) => bail!("no session {name} here"),
+            None => protocol::socket_path()?,
+        };
+        let panes = client::request_at(&socket, Request::List)?;
+        let pane = find_pane(&panes, &who).with_context(|| format!("no pane {address}"))?;
+        let value = client::request_at(&socket, Request::Read { pane, lines })?;
+        println!("{}", value["text"].as_str().unwrap_or_default());
+        return Ok(());
+    }
+    let pane =
+        take_pane(&mut rest)?.context("which pane? `--pane N` or an address like api/claude")?;
+    let value = client::request(Request::Read { pane, lines })?;
+    println!("{}", value["text"].as_str().unwrap_or_default());
+    Ok(())
+}
+
+/// The pane `who` means in a session's pane list (`Request::List`): its
+/// number, name or program.
+pub(super) fn find_pane(panes: &serde_json::Value, who: &str) -> Option<PaneId> {
+    let wanted = who.to_lowercase();
+    panes
+        .as_array()?
+        .iter()
+        .find(|p| {
+            p["pane"].as_u64().map(|n| n.to_string()).as_deref() == Some(who)
+                || p["name"].as_str().map(str::to_lowercase).as_deref() == Some(wanted.as_str())
+                || p["program"].as_str().map(str::to_lowercase).as_deref() == Some(wanted.as_str())
+        })
+        .and_then(|p| p["pane"].as_u64())
+        .and_then(|n| PaneId::try_from(n).ok())
+}
+
+/// `imkr wait [--pane N] --until <working|blocked|idle|done|ready> [--timeout S]`
+///
+/// Waits until the agent in a pane reaches a state, for scripts and agents
+/// that hand work to another agent. `ready` means idle or done. Exits with
+/// an error on timeout, or when the pane is gone.
+pub fn wait(args: &[String]) -> Result<()> {
+    if !args.iter().any(|a| a == "--until") {
+        return wait_command(args);
+    }
+    let mut rest = args.to_vec();
+    let pane = take_pane(&mut rest)?.context("which pane? use --pane N")?;
+    let until = take_value(&mut rest, "--until")?.context(
+        "usage: imkr wait [--pane N] --until <working|blocked|idle|done|failed|ready> [--timeout S]",
+    )?;
+    let wanted: &[&str] = match until.as_str() {
+        "ready" => &["idle", "done", "failed"],
+        "working" => &["working"],
+        "blocked" => &["blocked"],
+        "idle" => &["idle"],
+        "done" => &["done"],
+        "failed" => &["failed"],
+        other => {
+            bail!("unknown state {other:?}, use working, blocked, idle, done, failed or ready")
+        }
+    };
+    let timeout = take_value(&mut rest, "--timeout")?
+        .map(|s| s.parse::<f64>().context("--timeout takes seconds"))
+        .transpose()?
+        .map(std::time::Duration::from_secs_f64);
+
+    let start = std::time::Instant::now();
+    loop {
+        let panes = client::request(Request::List)?;
+        let Some(entry) = panes
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|p| p["pane"].as_u64() == Some(pane as u64))
+        else {
+            bail!("pane {pane} is gone");
+        };
+        if let Some(state) = entry["state"].as_str()
+            && wanted.contains(&state)
+        {
+            println!("{state}");
+            return Ok(());
+        }
+        if timeout.is_some_and(|t| start.elapsed() >= t) {
+            bail!("pane {pane} did not become {until} in time");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+}
+
+/// `imkr rename [--pane N | --window N] [--clear | <name>...]`
+///
+/// Without a target it names the pane it runs in, so an agent can label its
+/// own pane.
+pub fn rename(args: &[String]) -> Result<()> {
+    let mut rest = args.to_vec();
+    let clear = take_flag(&mut rest, "--clear");
+    let workspace = take_window(&mut rest)?;
+    let target = match workspace {
+        Some(n) => RenameTarget::Workspace(n),
+        None => RenameTarget::Pane(take_pane(&mut rest)?.context("which pane? use --pane N")?),
+    };
+    let name = if clear {
+        None
+    } else if rest.is_empty() {
+        bail!("usage: imkr rename [--pane N | --window N] [--clear | <name>...]");
+    } else {
+        Some(rest.join(" "))
+    };
+    client::request(Request::Rename { target, name })?;
+    Ok(())
+}
+
+/// `imkr note [--pane N] [TEXT…]`: puts a thought on a pane's notepad
+/// (`Ctrl+B t`) without telling its agent; without text it lists the pad.
+pub fn note(args: &[String]) -> Result<()> {
+    let mut rest = args.to_vec();
+    let pane = take_pane(&mut rest)?;
+    let list = rest.first().is_some_and(|w| w == "ls") && rest.len() == 1;
+    let text = (!rest.is_empty() && !list).then(|| rest.join(" "));
+    let adding = text.is_some();
+    let reply = client::request(Request::Note { pane, text })?;
+    let notes = reply["notes"].as_array().cloned().unwrap_or_default();
+    if adding {
+        let open = notes
+            .iter()
+            .filter(|n| !n["sent"].as_bool().unwrap_or(false))
+            .count();
+        println!("on the notepad of pane {}, {open} open", reply["pane"]);
+        return Ok(());
+    }
+    for note in &notes {
+        let sent = note["sent"].as_bool().unwrap_or(false);
+        println!(
+            "{} {}",
+            if sent { "✓" } else { "•" },
+            note["text"].as_str().unwrap_or("")
+        );
+    }
+    if notes.is_empty() {
+        println!("the notepad of pane {} is empty (Ctrl+B t)", reply["pane"]);
+    }
+    Ok(())
+}
+
+/// `imkr popup [--name N] [--title T] [-- command args...]`: shows the
+/// popup `N`, or hides it if it is shown; the first time it starts the
+/// command (the shell without one) in this directory.
+pub fn popup(args: &[String]) -> Result<()> {
+    let (options, command) = match args.iter().position(|a| a == "--") {
+        Some(i) => (args[..i].to_vec(), args[i + 1..].to_vec()),
+        None => (args.to_vec(), Vec::new()),
+    };
+    let mut options = options;
+    let title = take_value(&mut options, "--title")?;
+    let name = take_value(&mut options, "--name")?
+        .or_else(|| command.first().cloned())
+        .unwrap_or_else(|| "shell".into());
+    if let Some(unknown) = options.first() {
+        bail!("unknown option {unknown:?}, put the command after --");
+    }
+    client::request(Request::Popup {
+        name,
+        title,
+        command,
+        cwd: std::env::current_dir().ok(),
+    })?;
+    Ok(())
+}
+
+/// `imkr move-window [--window N] [--to] SESSION`: moves a window with its
+/// running panes to another session, started if needed.
+pub fn move_window(args: &[String]) -> Result<()> {
+    let mut rest = args.to_vec();
+    let workspace = take_window(&mut rest)?;
+    let to = match (take_value(&mut rest, "--to")?, rest.as_slice()) {
+        (Some(to), []) => to,
+        (None, [to]) => to.clone(),
+        _ => bail!("usage: imkr move-window [--window N] <session>"),
+    };
+    let reply = client::request(Request::MoveWindow { workspace, to })?;
+    println!(
+        "window {} is now window {} of session {}",
+        reply["window"],
+        reply["as"],
+        reply["to"].as_str().unwrap_or_default()
+    );
+    Ok(())
+}
+
+/// `imkr layout [ls | save NAME | NAME] [--window N]`: the layouts, or
+/// saving or giving one to the active window.
+pub fn layout(args: &[String]) -> Result<()> {
+    match args {
+        [ls] if ls == "ls" => {
+            for (name, what) in crate::shapes::PRESETS {
+                println!("{name:<20} {what}");
+            }
+            for (name, shape) in crate::shapes::saved() {
+                println!("{name:<20} saved, {} panes", shape.panes());
+            }
+            Ok(())
+        }
+        [save, name] if save == "save" => {
+            client::request(Request::Layout {
+                name: name.clone(),
+                save: true,
+            })?;
+            println!("saved the active window's layout as {name}");
+            Ok(())
+        }
+        [name] => {
+            let reply = client::request(Request::Layout {
+                name: name.clone(),
+                save: false,
+            })?;
+            println!("window {} now has layout {name}", reply["window"]);
+            Ok(())
+        }
+        _ => bail!("usage: imkr layout ls | save NAME | NAME"),
+    }
+}

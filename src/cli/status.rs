@@ -1,0 +1,253 @@
+//! `imkr status`, and the mail an agent hook hands over.
+
+use std::io::Read;
+
+use anyhow::{Result, bail};
+
+use crate::agent::AgentState;
+use crate::client;
+use crate::layout::PaneId;
+use crate::protocol::Request;
+
+use super::{take_pane, take_value};
+
+/// `imkr status <working|blocked|idle|failed|clear> [--pane N]`
+///
+/// Meant for agent hooks, so it stays quiet and succeeds when it runs
+/// outside imkr or the server is gone: a hook must never break the agent.
+pub fn status(args: &[String]) -> Result<()> {
+    let mut rest = args.to_vec();
+    let pane = take_pane(&mut rest)?;
+    let from = take_value(&mut rest, "--agent")?;
+    let [state] = rest.as_slice() else {
+        bail!("usage: imkr status <working|blocked|idle|failed|clear> [--pane N] [--agent NAME]");
+    };
+    let state = match state.as_str() {
+        "working" => Some(AgentState::Working),
+        "blocked" => Some(AgentState::Blocked),
+        "idle" => Some(AgentState::Idle),
+        "failed" => Some(AgentState::Failed),
+        "clear" => None,
+        other => bail!("unknown state {other:?}, use working, blocked, idle, failed or clear"),
+    };
+    let Some(pane) = pane else {
+        return Ok(());
+    };
+    // Agent hooks pass what happened as JSON on stdin.
+    let hook = read_hook_input();
+    if hook.as_ref().is_some_and(|hook| ignore_hook(hook, state)) {
+        return Ok(());
+    }
+    let field = |name: &str| {
+        hook.as_ref()
+            .and_then(|hook| hook[name].as_str())
+            .map(str::to_owned)
+    };
+    let _ = client::request(Request::Status {
+        pane,
+        state,
+        session: field("session_id"),
+        transcript: field("transcript_path").map(std::path::PathBuf::from),
+        // `StopFailure` names the error, e.g. `rate_limit`.
+        reason: (state == Some(AgentState::Failed))
+            .then(|| crate::agent::failure_reason(&field("error").unwrap_or_default()).to_owned()),
+        event: field("hook_event_name"),
+        // What the agent took, so a typed message can be proven to have
+        // gone off instead of merely counted.
+        prompt: field("prompt"),
+    });
+    // The same call fetches the messages waiting for this pane and puts
+    // them in front of the agent itself, so nothing is typed into the line
+    // the user writes in. Measured for Claude Code and Codex 0.163;
+    // pi's extension sends no `hook_event_name`.
+    if hook_takes_mail(from.as_deref())
+        && let Some(hook) = &hook
+        && let Some(json) = mail_for_hook(hook, pane)
+    {
+        println!("{json}");
+    }
+    Ok(())
+}
+
+/// The hook events that fetch waiting messages, and so hand them to the
+/// agent without typing. `Stop` blocks the end of the turn, which
+/// sends the agent straight back into its loop with the messages as the
+/// reason; `UserPromptSubmit` puts them beside what the user just sent.
+/// Both measured against Claude Code 2.1.238 and Codex 0.163.
+/// pi sends no `hook_event_name`.
+const MAIL_EVENTS: &[&str] = &["Stop", "UserPromptSubmit"];
+
+/// The agents whose hooks fetch their mail (`--agent`; none = Claude Code).
+///
+/// Codex measured at 0.163 with its real frontend: `Stop` with
+/// `decision: block` keeps it in the same turn (same `turn_id`, the next
+/// `Stop` says `stop_hook_active`) and hands the model `reason` as a
+/// `<hook_prompt>` user message; `UserPromptSubmit`'s `additionalContext`
+/// reaches the model as a developer message right after the prompt. A
+/// Codex whose hooks were never trusted runs none of them, never takes
+/// mail and keeps the typed delivery.
+const HOOK_MAIL_AGENTS: &[&str] = &["claude", "codex"];
+
+/// Whether the hook of `agent` (`--agent`, none = Claude Code) fetches
+/// the messages waiting for its pane.
+fn hook_takes_mail(agent: Option<&str>) -> bool {
+    agent.is_none_or(|agent| HOOK_MAIL_AGENTS.contains(&agent))
+}
+
+/// What a hook has to print so its agent sees the messages waiting for
+/// `pane`, or `None` for an event that does not carry them or no mail.
+fn mail_for_hook(hook: &serde_json::Value, pane: PaneId) -> Option<String> {
+    let event = hook["hook_event_name"].as_str()?;
+    if !MAIL_EVENTS.contains(&event) {
+        return None;
+    }
+    // A hook must never break the agent: no server, no mail, no output.
+    // The line about bees that stopped rides along with the user's prompt,
+    // never with `Stop`: there it would come back as a turn of its own.
+    let digest = event == "UserPromptSubmit";
+    let reply = client::request(Request::TakeMail { pane, digest }).ok()?;
+    let messages: Vec<String> = reply["messages"]
+        .as_array()?
+        .iter()
+        .filter_map(|m| m.as_str().map(str::to_owned))
+        .collect();
+    hook_mail_json(event, &messages)
+}
+
+/// What a hook prints so its agent sees `messages`, by event.
+///
+/// Measured against Claude Code 2.1.238: `Stop` with `decision: block`
+/// sends the agent straight back into its loop with `reason` as context,
+/// in the same run — it answered the message instead of its own last
+/// word. `UserPromptSubmit` puts `additionalContext` beside the prompt as
+/// a system reminder, which the agent reads with it.
+fn hook_mail_json(event: &str, messages: &[String]) -> Option<String> {
+    if messages.is_empty() || !MAIL_EVENTS.contains(&event) {
+        return None;
+    }
+    let text = messages.join("\n\n");
+    let json = if event == "Stop" {
+        serde_json::json!({
+            "decision": "block",
+            "reason": format!(
+                "Messages came in for you through imkr while you worked. Work on them now \
+                 and answer as each one says:\n\n{text}"
+            ),
+        })
+    } else {
+        serde_json::json!({
+            "hookSpecificOutput": {
+                "hookEventName": event,
+                "additionalContext": format!("Messages came in for you through imkr:\n\n{text}"),
+            }
+        })
+    };
+    Some(json.to_string())
+}
+
+/// The JSON a hook got on stdin, `None` when stdin is a terminal or holds
+/// no JSON.
+fn read_hook_input() -> Option<serde_json::Value> {
+    // SAFETY: isatty only looks at the file descriptor.
+    if unsafe { libc::isatty(0) } == 1 {
+        return None;
+    }
+    let mut text = String::new();
+    std::io::stdin()
+        .take(1024 * 1024)
+        .read_to_string(&mut text)
+        .ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+/// Hook events that must not change the pane's state: a subagent finishing
+/// is not the agent finishing, so it must not make the pane look done.
+fn ignore_hook(hook: &serde_json::Value, state: Option<AgentState>) -> bool {
+    if hook["hook_event_name"] == "SubagentStop" {
+        return true;
+    }
+    let subagent = hook.get("agent_id").is_some_and(|id| !id.is_null());
+    subagent && matches!(state, Some(AgentState::Idle | AgentState::Failed) | None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What the hooks print so an agent gets its messages without anything
+    /// being typed into its input line. Measured against Claude
+    /// Code 2.1.238, see `hook_mail_json`.
+    #[test]
+    fn the_hooks_hand_messages_over_without_typing() {
+        let one = vec!["[imkr message from laptop:imker/0] look at the login bug".to_owned()];
+        // Stop: block the end of the turn, the messages as the reason.
+        let stop: serde_json::Value =
+            serde_json::from_str(&hook_mail_json("Stop", &one).unwrap()).unwrap();
+        assert_eq!(stop["decision"], "block");
+        assert!(
+            stop["reason"]
+                .as_str()
+                .unwrap()
+                .contains("look at the login bug")
+        );
+        // A prompt of the user's: beside it, as context.
+        let ups: serde_json::Value =
+            serde_json::from_str(&hook_mail_json("UserPromptSubmit", &one).unwrap()).unwrap();
+        let out = &ups["hookSpecificOutput"];
+        assert_eq!(out["hookEventName"], "UserPromptSubmit");
+        assert!(
+            out["additionalContext"]
+                .as_str()
+                .unwrap()
+                .contains("look at the login bug")
+        );
+        assert!(ups["decision"].is_null());
+        // Several messages go in one go, nothing is left behind.
+        let two = vec!["first".to_owned(), "second".to_owned()];
+        let both: serde_json::Value =
+            serde_json::from_str(&hook_mail_json("Stop", &two).unwrap()).unwrap();
+        let reason = both["reason"].as_str().unwrap();
+        assert!(reason.contains("first") && reason.contains("second"));
+        // No mail, nothing printed: a hook must never speak up for nothing.
+        assert_eq!(hook_mail_json("Stop", &[]), None);
+        // Events that carry no mail, and the ones other agents send.
+        assert_eq!(hook_mail_json("PreToolUse", &one), None);
+        assert_eq!(hook_mail_json("SessionStart", &one), None);
+        assert_eq!(hook_mail_json("", &one), None);
+    }
+
+    /// Codex's hooks fetch its mail like Claude Code's (measured at
+    /// Codex 0.163); pi's extension sends no `hook_event_name`, its mail
+    /// stays typed.
+    #[test]
+    fn codex_hooks_fetch_their_mail() {
+        assert!(hook_takes_mail(None));
+        assert!(hook_takes_mail(Some("claude")));
+        assert!(hook_takes_mail(Some("codex")));
+        assert!(!hook_takes_mail(Some("pi")));
+    }
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(ToString::to_string).collect()
+    }
+
+    #[test]
+    fn subagents_do_not_finish_the_agent() {
+        let sub = serde_json::json!({"hook_event_name": "Stop", "agent_id": "a1"});
+        assert!(ignore_hook(&sub, Some(AgentState::Idle)));
+        assert!(!ignore_hook(&sub, Some(AgentState::Working)));
+        let main = serde_json::json!({"hook_event_name": "Stop", "session_id": "s"});
+        assert!(!ignore_hook(&main, Some(AgentState::Idle)));
+        let stop = serde_json::json!({"hook_event_name": "SubagentStop"});
+        assert!(ignore_hook(&stop, Some(AgentState::Working)));
+    }
+
+    #[test]
+    fn status_outside_imkr_is_a_quiet_no_op() {
+        // No --pane and, in the test environment, no IMKR_PANE.
+        if std::env::var_os("IMKR_PANE").is_none() {
+            assert!(status(&args(&["working"])).is_ok());
+        }
+        assert!(status(&args(&["sleeping"])).is_err());
+    }
+}
