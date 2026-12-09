@@ -1,0 +1,2379 @@
+//! The server's state and event loop. Pty output, client input and client
+//! connections all come in over one channel, and after each batch of events
+//! the screen is rendered for the attached client.
+
+mod accounts;
+mod agents;
+mod clients;
+mod commands;
+mod copy_mode;
+mod crew;
+mod draw;
+mod images;
+mod input;
+mod lifecycle;
+mod mail;
+mod marks;
+mod menus;
+mod notices;
+mod overlays;
+mod panes;
+mod picker;
+mod places;
+mod pointer;
+mod popups;
+mod prompts;
+mod request;
+mod sessions;
+mod sidebar_view;
+mod starts;
+mod windows;
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io::{self, Write};
+use std::os::fd::{OwnedFd, RawFd};
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use anyhow::Result;
+use ratatui::backend::CrosstermBackend;
+use ratatui::layout::{Position, Rect};
+use ratatui::style::{Color, Style};
+use ratatui::widgets::Block;
+use ratatui::{Terminal, TerminalOptions, Viewport};
+
+use crate::agent::AgentState;
+use crate::bindings::{Command, Menu};
+use crate::config::{BarEdge, Bars, Config, Placement, Spacing};
+use crate::filetree::FileTree;
+use crate::layout::PaneId;
+use crate::menu;
+use crate::pane::Pane;
+use crate::persist::{self, Saved};
+use crate::protocol::{self, Caps, ClientMsg, RenameTarget, ServerMsg};
+use crate::sidebar;
+use crate::theme;
+use crate::upgrade;
+use crate::workspace::Workspace;
+
+/// Seconds since 1970.
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+pub type ClientId = u64;
+
+pub enum AppEvent {
+    PtyOutput,
+    PtyExited(PaneId),
+    /// A program put something into the clipboard (OSC 52), for the
+    /// terminal of the client.
+    Clipboard(Vec<u8>),
+    ClientConnected(UnixStream),
+    ClientMsg(ClientId, ClientMsg),
+    /// A window moved here from another session, with its ptys, or why it
+    /// could not be read.
+    MoveIn(
+        ClientId,
+        std::result::Result<(upgrade::MovedWindow, Vec<OwnedFd>), String>,
+    ),
+    ClientGone(ClientId),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Normal,
+    /// The prefix was pressed, the next key is a command in this menu.
+    Prefix(Menu),
+    /// The which-key menu, its entries picked with the arrows: the menu
+    /// and the entry chosen, see `bindings::pick_keys`.
+    Pick(Menu, usize),
+    /// A repeatable command just ran from this menu, its keys repeat without
+    /// the prefix until the deadline.
+    Repeat(Instant, Menu),
+    /// A destructive action waits for the user to confirm it with `y`.
+    Confirm(Action),
+    /// The key reference is shown, scrolled down by this many lines. j/k
+    /// scroll, any other key closes it.
+    Help(u16),
+    /// The quit menu is open with the given entry selected.
+    Menu(usize),
+    /// The settings menu is open with the given setting selected.
+    Settings(usize),
+    /// Scrolling and selecting with the keyboard, see `App::copy`.
+    Copy,
+    /// Typing a name, see `App::prompt`.
+    Prompt,
+    /// The sidebar has the keyboard, the given clickable row is selected.
+    Sidebar(usize),
+    /// The pane picker is open, see `App::picker`.
+    Picker,
+    /// The session switcher is open with the given entry selected.
+    Sessions(usize),
+    /// The hives menu is open with the given hive selected.
+    Hives(usize),
+    /// The agents' accounts, see `account_items`.
+    Accounts(usize),
+    /// The account to start an agent in, see `AgentStart`.
+    AgentAccount(usize),
+    /// A jump like flash.nvim's, see `Jump`.
+    Jump,
+    /// Choosing the session to move this window to, that entry selected.
+    MoveTo(u8, usize),
+    /// The list of every agent, here and elsewhere, that one selected.
+    Agents(usize),
+    /// The agents waiting for the user or done, that one selected, its
+    /// question below with the answer typed so far (`App::inbox_answer`).
+    Inbox(usize),
+    /// Who hands work to whom, that row selected.
+    Crew(usize),
+    /// Choosing the machine for a new session, that one selected.
+    NewSessionWhere(usize),
+    /// Choosing the session, on any machine, for a new window.
+    NewWindowWhere(usize),
+    /// Choosing the template for the new session `App::new_session`.
+    NewSessionTemplate(usize),
+    /// The list of every window everywhere, that one selected.
+    Windows(usize),
+    /// The list of every pane everywhere, that one selected.
+    Panes(usize),
+    /// The marks, that one selected.
+    Marks(usize),
+    /// Reviewing the changes in `App::review`.
+    Review,
+    /// The notepad in `App::notepad` is open.
+    Notes,
+    /// The layouts for this window, that one selected.
+    Layouts(usize),
+    /// The menu of `App::context`, that item selected.
+    Context(usize),
+    /// What agents did since then (seconds since 1970), that one selected.
+    Recap(u64, usize),
+}
+
+/// A pane's notepad while it is open (`Ctrl+B t`). The notes themselves
+/// live in `Pane::notes`, so they are saved with the pane.
+struct Notepad {
+    pane: PaneId,
+    /// The note selected with ↑↓; `None` while typing a new one.
+    selected: Option<usize>,
+    /// The line being typed.
+    input: String,
+}
+
+/// A menu opened by a right click: where, and what it offers.
+struct Context {
+    area: Rect,
+    title: String,
+    items: Vec<(char, &'static str, Command)>,
+}
+
+/// A review open with `Ctrl+B v`: the diff, where the cursor is, the
+/// notes so far, and the pane they go to.
+struct Review {
+    target: PaneId,
+    root: PathBuf,
+    lines: Vec<crate::review::Line>,
+    cursor: usize,
+    scroll: usize,
+    notes: Vec<crate::review::Note>,
+}
+
+/// The pane picker: every pane in every workspace, filtered by what is
+/// typed.
+struct Picker {
+    query: String,
+    selected: usize,
+    /// Everything, not only panes: the search of `Ctrl+B /`.
+    global: bool,
+    /// The hives, read once when it opens rather than on every frame.
+    hives: Vec<persist::HiveInfo>,
+}
+
+/// Where an entry of the window or pane list leads.
+#[derive(Clone)]
+enum Spot {
+    Window(u8),
+    Pane(PaneId),
+    /// A pane in another session, here or on another machine.
+    Elsewhere(Place, PaneId),
+}
+
+/// A session in the session list before it becomes a line: where it is,
+/// the hint, its agents by state, what it says when it does not run, how
+/// long its agents are quiet (`App::quiet_for`), and who had it started
+/// (`SessionInfo::by`).
+type SessionEntry = (
+    Place,
+    String,
+    BTreeMap<String, usize>,
+    Option<String>,
+    Option<u64>,
+    Option<String>,
+);
+
+/// An agent in the agent list before it becomes a line: its state, how
+/// long, where it leads, its label, its session and its machine.
+type AgentEntry = (
+    AgentState,
+    Duration,
+    AgentAt,
+    String,
+    String,
+    Option<String>,
+);
+
+/// A pane in the pane list before it becomes a line: where it leads, its
+/// label, its agent's state, the hint and its machine.
+type PaneEntry = (Spot, String, Option<AgentState>, String, Option<String>);
+
+/// A window in the window list, before it becomes a line.
+struct WindowEntry {
+    spot: Spot,
+    number: u8,
+    name: String,
+    states: Vec<AgentState>,
+    programs: Vec<String>,
+    /// Where it is in its machine: `shown`, `this session` or the session.
+    at: String,
+    /// Its machine, the group it is listed under.
+    group: Option<String>,
+}
+
+/// `n` as a `u16` cell count or position, `u16::MAX` past it: text
+/// lengths and screen positions, which a terminal never makes that large.
+fn sat_u16(n: usize) -> u16 {
+    u16::try_from(n).unwrap_or(u16::MAX)
+}
+
+/// The digit `n` as a key, a blank for anything that is not one digit.
+fn digit_char(n: usize) -> char {
+    u32::try_from(n)
+        .ok()
+        .and_then(|d| char::from_digit(d, 10))
+        .unwrap_or(' ')
+}
+
+/// The key of entry `i` in a list: 1 to 9, then none.
+fn list_key_char(i: usize) -> char {
+    if i < 9 { digit_char(i + 1) } else { ' ' }
+}
+
+/// One thing found by the picker, and where Enter goes.
+struct Found {
+    /// What it is, e.g. `window`; empty in the pane picker.
+    kind: &'static str,
+    label: String,
+    hint: String,
+    style: Style,
+    go: Go,
+}
+
+enum Go {
+    Pane(PaneId),
+    Window(u8),
+    Place(Place),
+    Agent(usize),
+    Plugin(String),
+    Hive(String),
+    Mark(usize),
+    Command(Command),
+}
+
+/// One pane in the picker.
+struct PickerEntry {
+    pane: PaneId,
+    workspace: u8,
+    label: String,
+    state: Option<AgentState>,
+    dir: String,
+}
+
+/// What a new session starts with, chosen after its name.
+#[derive(Clone, PartialEq, Eq)]
+enum NewStart {
+    /// One shell.
+    Shell,
+    Template(crate::template::Template),
+    /// An agent with the keeper skill, as `imkr keeper` starts it.
+    Keeper,
+}
+
+/// A line of text being typed.
+struct Prompt {
+    purpose: PromptFor,
+    text: String,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum PromptFor {
+    Rename(RenameTarget),
+    /// A new name for the session called this.
+    RenameSession(String),
+    /// Searching the copy mode's pane, down or up.
+    Search {
+        forward: bool,
+    },
+    /// The name of a session to start and switch to, on that machine
+    /// (`None`: this one).
+    NewSession(Option<String>),
+    /// The directory session `Place` starts in, with what it starts with.
+    SessionDir(Place, NewStart),
+    /// The name to save the running sessions as a hive under.
+    SaveHive,
+    /// A new name for the hive called this.
+    RenameHive(String),
+    /// The session to move this window to.
+    MoveWindow(u8),
+    /// The branch of a new worktree window.
+    Worktree,
+    /// A note on the line under the review's cursor.
+    ReviewNote,
+    /// The name to save this window's layout as.
+    SaveLayout,
+    /// The name of a window just opened. Esc closes it again and goes back
+    /// to the window it was opened from.
+    NewWindow {
+        window: u8,
+        pane: PaneId,
+        back: u8,
+    },
+}
+
+/// A mouse drag in progress.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Drag {
+    /// Moving a floating pane by its title bar, grabbed `dx` cells from its
+    /// left edge.
+    Move { id: PaneId, dx: u16 },
+    /// Resizing a floating pane by its bottom right corner.
+    Resize { id: PaneId },
+    /// Selecting text.
+    Select,
+    /// Moving the divider between tiled panes at this path in the layout.
+    Divider,
+}
+
+/// Selected text in a pane, from `anchor` to `head`, as (absolute row,
+/// column) where row 0 is the oldest line of the pane's history.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Selection {
+    pane: PaneId,
+    anchor: (usize, u16),
+    head: (usize, u16),
+}
+
+/// The copy mode cursor, in the same coordinates as a selection.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct CopyCursor {
+    pane: PaneId,
+    pos: (usize, u16),
+}
+
+/// A jump like flash.nvim's (`Mode::Jump`): what is typed so far and the
+/// matches on screen, each with its label.
+#[derive(Clone, Debug, Default)]
+struct Jump {
+    query: String,
+    targets: Vec<JumpTarget>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct JumpTarget {
+    pane: PaneId,
+    /// Absolute row and column, as `CopyCursor::pos`.
+    pos: (usize, u16),
+    /// Where it shows: the pane's view row.
+    row: u16,
+    label: Option<char>,
+}
+
+/// A move by words in copy mode, see `word_motion`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Word {
+    Next,
+    Back,
+    End,
+}
+
+/// The entries of the quit menu, in order.
+const MENU: [(char, MenuEntry); 3] = [
+    ('d', MenuEntry::Detach),
+    ('x', MenuEntry::ClosePane),
+    ('Q', MenuEntry::EndSession),
+];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MenuEntry {
+    Detach,
+    ClosePane,
+    EndSession,
+}
+
+/// Actions that destroy something and are therefore confirmed first.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Action {
+    ClosePane(PaneId),
+    /// Close window n with every pane in it.
+    CloseWorkspace(u8),
+    KillServer,
+    /// End the session named in `App::confirm_target`.
+    EndSession,
+    /// Forget the stopped or closed session named in `App::confirm_target`.
+    ForgetSession,
+    /// Delete the hive named in `App::confirm_target`.
+    DeleteHive,
+    /// Save the running sessions over the hive named in `App::confirm_target`.
+    OverwriteHive,
+    /// Switch to the hive named in `App::confirm_target`, ending the
+    /// sessions in `App::confirm_list`.
+    SwitchHive,
+    /// Start here the archived session `host:name` in `App::confirm_target`
+    /// of a machine that does not answer.
+    StartArchivedHere,
+    /// A new session was asked for under the name of one that does not run
+    /// (stopped, closed or archived), in `App::reuse`: Enter, `n`
+    /// or `y` start it anew (here the old one goes into the archive),
+    /// `r` brings the old one back, any other key cancels.
+    ReuseName,
+    /// Let the agent in `App::screen_ask` see or drive this machine's
+    /// screen for half an hour. Any key but `y` refuses it, which
+    /// the waiting command is told right away.
+    AllowScreen,
+}
+
+#[derive(Clone)]
+struct RemoteAlert {
+    host: String,
+    title: String,
+    body: String,
+    desktop: crate::desktop::Alert,
+}
+
+/// The sessions besides this one, here and on other machines, as the
+/// watcher thread last found them.
+#[derive(Clone, Default)]
+struct Places {
+    /// The other sessions on this machine.
+    local: Vec<protocol::SessionInfo>,
+    /// Every known host with its sessions, or why they could not be listed.
+    hosts: Vec<(
+        String,
+        std::result::Result<Vec<protocol::SessionInfo>, String>,
+    )>,
+    /// Agents on other machines that came to need the user or finished,
+    /// as notification title and text, for the server to pass on.
+    alerts: Vec<RemoteAlert>,
+    /// The sessions each host had when it last answered, to show them
+    /// while it is off.
+    last_seen: HashMap<String, Vec<String>>,
+    /// Machines of the Tailscale network that are online, as suggestions.
+    tailnet: Vec<String>,
+    /// Machines of the register that are not hosts here yet: not reached
+    /// so far, but the user's own, so they are offered with that said.
+    unreached: Vec<String>,
+    /// The devices that have `imkr web` of this machine open.
+    web: Vec<crate::web::Seen>,
+    /// Whether the thread has filled this in once. Before it has, an
+    /// empty `local` means "not asked yet" and not "nothing runs" —
+    /// which is the difference between a session whose orchestrator is
+    /// gone and one nobody has looked for yet.
+    polled: bool,
+}
+
+/// Orders sessions so that each one that was started for another follows
+/// it right away, and says how deep each one sits.
+///
+/// Across machines as well: a worker on another machine than its
+/// orchestrator moves out of its own machine's group and under it. The
+/// lists group by machine and a group has to stay in one piece
+/// (`MenuItem::group`), so the callers file every session under the
+/// machine of its root (`root_hosts`) and name its own machine in the
+/// line. One whose orchestrator is not in the list stays a root and says
+/// `by …` instead.
+fn tree_order<T>(
+    items: Vec<T>,
+    key: impl Fn(&T) -> (Option<String>, String),
+    boss: impl Fn(&T) -> Option<(Option<String>, String)>,
+) -> Vec<(T, usize)> {
+    let keys: Vec<(Option<String>, String)> = items.iter().map(&key).collect();
+    let parent: Vec<Option<usize>> = items
+        .iter()
+        .enumerate()
+        .map(|(i, item)| {
+            let wanted = boss(item)?;
+            keys.iter().position(|k| *k == wanted).filter(|p| *p != i)
+        })
+        .collect();
+    let mut order: Vec<(usize, usize)> = Vec::with_capacity(items.len());
+    let mut done = vec![false; items.len()];
+    for root in 0..items.len() {
+        if parent[root].is_some() {
+            continue;
+        }
+        let mut stack = vec![(root, 0usize)];
+        while let Some((i, depth)) = stack.pop() {
+            if done[i] {
+                continue;
+            }
+            done[i] = true;
+            order.push((i, depth));
+            // Reversed, so that popping gives them back in their order.
+            let mut kids: Vec<usize> = (0..items.len())
+                .filter(|&kid| parent[kid] == Some(i))
+                .collect();
+            kids.reverse();
+            for kid in kids {
+                // Three levels are plenty; deeper would only eat width.
+                stack.push((kid, (depth + 1).min(3)));
+            }
+        }
+    }
+    // Whoever is left works for each other in a circle: in their own order.
+    for (i, done) in done.iter().enumerate() {
+        if !done {
+            order.push((i, 0));
+        }
+    }
+    let mut taken: Vec<Option<T>> = items.into_iter().map(Some).collect();
+    order
+        .into_iter()
+        .filter_map(|(i, depth)| Some((taken[i].take()?, depth)))
+        .collect()
+}
+
+/// The machine of the root each session of a `tree_order` sits under: the
+/// group it is listed in. A worker from another machine belongs to
+/// its orchestrator's group, not to its own.
+fn root_hosts<T>(
+    ordered: &[(T, usize)],
+    host: impl Fn(&T) -> Option<String>,
+) -> Vec<Option<String>> {
+    let mut root = None;
+    ordered
+        .iter()
+        .map(|(item, depth)| {
+            if *depth == 0 {
+                root = host(item);
+            }
+            root.clone()
+        })
+        .collect()
+}
+
+/// What a session's `by` address points at, as far as this machine can
+/// see. A machine that does not answer says nothing about its
+/// sessions, so "gone" is only ever said about one that does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Boss {
+    /// It runs: that session is there, and so is the pane.
+    Running(Place),
+    /// The session or its pane is not there any more. The session it
+    /// started keeps running — it is only on its own now.
+    Gone,
+    /// Not visible from here: another machine that is off, or nothing
+    /// asked yet.
+    Unknown,
+}
+
+/// A session to switch to: on this machine (`host` is `None`) or another.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Place {
+    host: Option<String>,
+    name: String,
+    /// An entry of this machine's archive, by its id (`Archived::id`):
+    /// there can be several of one name.
+    archive: Option<String>,
+}
+
+impl Place {
+    /// The target `ServerMsg::Switch` carries.
+    fn target(&self) -> String {
+        match &self.host {
+            Some(host) => format!("{host}:{}", self.name),
+            None => self.name.clone(),
+        }
+    }
+}
+
+/// A pane outside every window, shown over the active one on demand, e.g.
+/// a plugin's TUI. It runs on while hidden.
+struct Popup {
+    pane: PaneId,
+    title: String,
+}
+
+/// A pane marked for Alt+1 … Alt+9, like Harpoon: where it runs and how
+/// to know it again after a restart gave it another id.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct Mark {
+    /// The machine, `None` for this one.
+    host: Option<String>,
+    session: String,
+    pane: PaneId,
+    window: u8,
+    /// Its name or program then, e.g. `claude`.
+    label: String,
+    /// The agent's own session id, the surest way to find it again.
+    #[serde(default)]
+    agent: Option<String>,
+}
+
+/// Where the marks are kept: next to the session files, per machine.
+fn marks_path() -> Option<PathBuf> {
+    Some(persist::saves_dir().ok()?.with_file_name("marks.json"))
+}
+
+/// A row of the orchestration view: where the agent is, what its screen
+/// and the latest messages say, and the line itself.
+struct CrewRow {
+    at: Option<AgentAt>,
+    preview: String,
+    item: menu::MenuItem,
+}
+
+/// Where an agent in the agent list runs: a pane of this session, or the
+/// one at this index of `App::other_agents`.
+#[derive(Clone, Copy)]
+enum AgentAt {
+    Here(PaneId),
+    Other(usize),
+}
+
+/// What the inbox lists: an agent, or a contact's message waiting to be
+/// accepted (`contacts::waiting`).
+#[derive(Clone, Copy)]
+enum InboxAt {
+    Agent(AgentAt),
+    Message(u64),
+}
+
+/// An inbox entry, kept across the list's changes: an agent by its machine
+/// (`None` for this one), session and pane, or a message by its number.
+#[derive(Clone, PartialEq)]
+enum InboxId {
+    Agent(Option<String>, String, PaneId),
+    Message(u64),
+}
+
+/// What the hooks compare: each pane's state (empty without an agent),
+/// program and window.
+type HookPanes = BTreeMap<PaneId, (String, String, u8)>;
+
+/// What the keeper of a session was last told about one of its panes
+/// (`App::tell_keeper`), and what has happened since.
+struct KeeperTold {
+    /// The stop it was told of last (`stop_word`), `None` before any.
+    word: Option<&'static str>,
+    /// The agent's prompt count (`Pane::prompts`) when it was told.
+    prompts: u64,
+    /// The longest stretch the agent has worked on end since.
+    worked: Duration,
+    /// Since when it works, while it does.
+    working_from: Option<Instant>,
+    /// When its current turn began, seconds since 1970: the last prompt it
+    /// took, else when its keeper was told last. Messages the pane sent
+    /// itself after that belong to this turn.
+    turn_from: u64,
+    /// The prompt count `turn_from` was last moved for.
+    seen_prompts: u64,
+}
+
+/// A pane Enter was typed into, until the program has taken it.
+struct Entered {
+    pane: PaneId,
+    /// When Enter last went in.
+    at: Instant,
+    /// When the message was typed in, which the retries do not move: the
+    /// clock for `MAIL_OVERDUE`.
+    since: Instant,
+    /// The message this was, so that proof and overdue can be noted against
+    /// it. 0 for what `type_into` typed, which is nobody's message.
+    seq: u64,
+    /// Who sent it, so that they are the ones told it did not arrive.
+    /// Empty for what `type_into` typed.
+    from: String,
+    /// Whether it has already been said that this one is overdue, so it is
+    /// said once.
+    told: bool,
+    /// What was typed before it, to find again on the screen.
+    text: String,
+    /// How often Enter went again.
+    tries: u8,
+    /// The pane's `prompts` when Enter went in: the agent has taken the
+    /// input line once its own count is higher.
+    prompts: u64,
+    /// Whether the agent has said since that it began a turn. Only for
+    /// agents that do not count prompts (no hooks), see `enter_again`.
+    began: bool,
+}
+
+/// Whether what stands in a pane's input line is imkr's own:
+/// imkr filled it while it was its own (`Pane::filled`), and nobody typed
+/// a key into the pane after that (`Pane::last_typed`: every key from a
+/// client, a paste, a tap's input — Enter included).
+///
+/// Proof, not a guess: what counts is what imkr did itself, not what the
+/// line looks like. Without the mark — imkr never typed there, typed after
+/// somebody's text, or was restarted since — the line is nobody's.
+fn imkrs_line(filled: Option<Instant>, typed: Option<Instant>) -> bool {
+    filled.is_some_and(|filled| typed.is_none_or(|typed| typed < filled))
+}
+
+/// Types `text` into `p`, then Enter if `enter`: what `type_into` does to
+/// the pane itself.
+fn type_keys(p: &mut Pane, text: &str, enter: bool) -> Result<(), String> {
+    // Whose the line is once this is in: still imkr's when it
+    // was seen empty — and nobody began a line by hand that the screen may
+    // not show yet — or was imkr's already.
+    let program = p.program();
+    let ours = match input_standing(p.input_line(), program.as_deref(), &p.screen()) {
+        Some(standing) if standing.trim().is_empty() => !p.drafting(),
+        Some(_) => imkrs_line(p.filled(), p.last_typed()),
+        None => false,
+    };
+    p.note_filled(ours);
+    p.note_input();
+    p.note_keyed(text, enter);
+    let bracketed = p.screen().screen().bracketed_paste();
+    let mut bytes = Vec::new();
+    // A single-line burst can leave Codex's [Pasted Content ...] unsent
+    // despite our Enter 20 ms later (seen in a real TUI test).
+    // Give it an explicit paste boundary before our one Enter instead
+    // of relying on a timing gap. Keep shell single-line input as keys.
+    if bracketed && (text.contains('\n') || p.program().as_deref() == Some("codex")) {
+        bytes.extend_from_slice(b"\x1b[200~");
+        bytes.extend_from_slice(text.as_bytes());
+        bytes.extend_from_slice(b"\x1b[201~");
+    } else {
+        bytes.extend_from_slice(text.as_bytes());
+    }
+    p.write(&bytes).map_err(|e| e.to_string())?;
+    if enter {
+        // A separate write, so programs see Enter as a key and
+        // not as part of a paste.
+        thread::sleep(Duration::from_millis(20));
+        p.write(b"\r").map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// What `send_into` did.
+#[derive(Debug, PartialEq)]
+enum SendDone {
+    /// Typed the text (and Enter).
+    Typed,
+    /// Typed nothing: something unsent stands in the input line, and why.
+    Refused(String),
+    /// Cleared nothing: what stands in the input line may be a person's
+    /// (`clear_hold`), and why.
+    Kept(String),
+    /// Typed the keys that empty the input line, or none where it was
+    /// empty already; what stood there before, `None` where imkr cannot
+    /// see it (and typed nothing).
+    Cleared(Option<String>),
+}
+
+/// What stands unsent in a pane's input line, for `send_into`:
+/// what the pane reads off itself (`own`, Claude Code and shells with
+/// OSC 133 `B`), else for Codex what `codex_composer` finds — the reader
+/// `deliver_mail` already uses, not a second one. Its `None` (an
+/// unfamiliar layout, a dialog) stays `None`: imkr cannot see the line.
+fn input_standing(
+    own: Option<String>,
+    program: Option<&str>,
+    screen: &crate::term::Parser,
+) -> Option<String> {
+    own.or_else(|| {
+        let composer = codex_composer(screen).filter(|_| program == Some("codex"))?;
+        Some(
+            composer
+                .strip_prefix('›')
+                .unwrap_or(&composer)
+                .trim()
+                .to_owned(),
+        )
+    })
+}
+
+/// How many rows the status block under Codex's composer may have and
+/// still count as one (`codex_composer`): four measured with Codex 0.170
+/// at 21x48. More is an unfamiliar layout — imkr then sees no composer.
+const CODEX_STATUS_ROWS: usize = 4;
+
+/// Codex redraws the submitted prompt in its conversation, often inside
+/// `ENTER_LINES`. Only the composer at the cursor can hold unsent input.
+/// Return None for an unfamiliar layout (including approval dialogs): it
+/// must keep the conservative hold, and must never cause an extra Enter.
+fn codex_composer(screen: &crate::term::Parser) -> Option<String> {
+    let (_, cols) = screen.size();
+    let rows: Vec<_> = screen.rows(0, cols).collect();
+    let (cursor, column) = screen.cursor_position();
+    let cursor = usize::from(cursor);
+    let start = rows.iter().rposition(|r| r == "›" || r.starts_with("› "))?;
+    // Tooltips are optional. Real Codex 0.166 screens at both 21x48 and
+    // 85x230 have only a blank row and the model status below the composer.
+    // Keep recognizing the hint layout, but do not require it.
+    let footer = rows[start + 1..]
+        .iter()
+        .rposition(|r| r.contains("? for shortcuts"))
+        .map(|row| row + start + 1);
+    // The status block under the composer: every row of it indented and
+    // written, a blank row above it. One row in Codex 0.166; in 0.170 a
+    // narrow pane wraps model, folder and session title over several
+    // rows and adds "← for agents · ⚠ 1 warning" (measured at 21x48 after
+    // the first turn) — with one row only, imkr saw no
+    // composer there, held every message and refused every `send`.
+    let status_rows = rows
+        .iter()
+        .rev()
+        .take_while(|row| row.starts_with("  ") && !row.trim().is_empty())
+        .count();
+    let separator = rows.len().checked_sub(status_rows + 1)?;
+    let status_only = (1..=CODEX_STATUS_ROWS).contains(&status_rows)
+        && rows[separator].trim().is_empty()
+        && screen.bracketed_paste();
+    let end = if let Some(footer) = footer {
+        (start + 1..footer).find(|&i| rows[i].trim().is_empty())?
+    } else if status_only {
+        // The penultimate row is the separator, not necessarily the first
+        // blank row: a multiline draft may end on an empty cursor row.
+        separator
+    } else {
+        return None;
+    };
+    if !(start..end).contains(&cursor) {
+        return None;
+    }
+    // Codex paints its empty-composer suggestion dim (verified from a
+    // read-only terminal snapshot). A real draft, including a collapsed
+    // paste, has non-dim content. Do not depend on the suggestion's words.
+    let placeholder = cursor == start
+        && column == 2
+        && (start..end).all(|row| {
+            (if row == start { 2 } else { 0 }..cols).all(|col| {
+                screen
+                    .cell(sat_u16(row), col)
+                    .is_none_or(|cell| cell.contents().trim().is_empty() || cell.dim())
+            })
+        });
+    Some(if placeholder {
+        String::new()
+    } else {
+        rows[start..end].join("\n")
+    })
+}
+
+/// How many lines of a waiting agent's screen the inbox shows.
+const INBOX_LINES: usize = 12;
+
+/// Where images are placed, by (image, placement): column, row, columns
+/// and rows.
+type Placements = HashMap<(u32, u32), (u16, u16, u16, u16)>;
+
+/// An attached client. Rendering goes through a ratatui terminal whose
+/// output is sent to the client instead of being written to a tty.
+struct Client {
+    id: ClientId,
+    stream: UnixStream,
+    /// Drawn at the shared screen size, `App::screen`, which is never larger
+    /// than `size`.
+    terminal: Terminal<CrosstermBackend<FrameSink>>,
+    /// The size of the client's own terminal.
+    size: Rect,
+    /// What the client's terminal can do.
+    caps: Caps,
+    /// The title last sent to the client's terminal window.
+    window_title: String,
+    /// Images shown on the client now, by (image, placement), with where.
+    shown_images: Placements,
+    /// Send every image again: the client has none of them.
+    resend_images: bool,
+    /// The window this client shows, with `own_window_per_client`.
+    workspace: u8,
+    /// When the user last typed, clicked or pasted here. A resize or focus
+    /// change says nothing: every client sends a resize when it attaches,
+    /// so a terminal reconnecting on an idle machine looked like the user.
+    typed_at: Option<Instant>,
+}
+
+impl Client {
+    /// A terminal of exactly `screen`'s size. It never asks a tty for its
+    /// size, the server has none, the client reports it instead.
+    fn terminal_for(
+        stream: &UnixStream,
+        screen: Rect,
+    ) -> io::Result<Terminal<CrosstermBackend<FrameSink>>> {
+        let sink = FrameSink {
+            stream: stream.try_clone()?,
+            buf: Vec::new(),
+        };
+        Terminal::with_options(
+            CrosstermBackend::new(sink),
+            TerminalOptions {
+                viewport: Viewport::Fixed(screen),
+            },
+        )
+    }
+
+    fn send(&mut self, msg: &ServerMsg) -> io::Result<()> {
+        msg.write_to(&mut self.stream)
+    }
+}
+
+/// Collects what ratatui writes and sends it to the client as one
+/// `ServerMsg::Output` frame per flush.
+struct FrameSink {
+    stream: UnixStream,
+    buf: Vec<u8>,
+}
+
+impl Write for FrameSink {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.buf.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        if self.buf.is_empty() {
+            return Ok(());
+        }
+        ServerMsg::Output(std::mem::take(&mut self.buf)).write_to(&mut self.stream)
+    }
+}
+
+pub struct App {
+    desktop: crate::desktop::Queue,
+    panes: HashMap<PaneId, Pane>,
+    /// The active workspace.
+    ws: Workspace,
+    /// The number of the active workspace.
+    workspace: u8,
+    /// The other workspaces. Their panes keep running, they are just not
+    /// drawn.
+    hidden: BTreeMap<u8, Workspace>,
+    next_id: PaneId,
+    /// The screen all attached clients share: as large as the smallest of
+    /// them, like in tmux.
+    screen: Rect,
+    /// Where the panes are drawn, i.e. the screen minus the status bar.
+    body: Rect,
+    /// The attached clients. They all show the same and type into it.
+    clients: Vec<Client>,
+    /// How many clients are attached, for drawing: `render` takes them out
+    /// of `clients` while it draws.
+    attached: usize,
+    /// The machine the active client sits at, if not this one, with its
+    /// sessions: kept for drawing like `attached`.
+    origin: Option<protocol::Origin>,
+    /// The client whose input is handled now: it is the one detached by
+    /// `Ctrl+B d`, sent on by a session switch and given the clipboard.
+    active: Option<ClientId>,
+    /// Every open connection, attached or not, to answer requests on.
+    conns: HashMap<ClientId, UnixStream>,
+    /// Connections showing a pane elsewhere, see `Request::Tap`.
+    taps: HashMap<ClientId, PaneId>,
+    /// Those of `taps` that only watch: their size is not the pane's.
+    watchers: HashSet<ClientId>,
+    /// The machine list (`Mode::NewSessionWhere`) picks where a window
+    /// runs, not a session.
+    hosting: bool,
+    /// Since when agents were idle before an update or restart, seconds
+    /// since 1970, by pane, until they are idle again here, for at most
+    /// `CARRIED_FOR` (a resumed agent works a little first).
+    carried: HashMap<PaneId, u64>,
+    carried_until: Option<Instant>,
+    /// When `name_accounts` last looked.
+    accounts_named: Option<Instant>,
+    /// Who each account here was logged in to at the last look, `None`
+    /// before the first: `name_accounts` says when it changes under
+    /// running agents (a `/login` in one of them changes them all).
+    place_logins: Option<HashMap<(String, String), Option<String>>>,
+    /// Panes already told about a Claude Code dialog that follows from
+    /// their account (`account_dialog`), with which one.
+    account_dialogs: HashMap<PaneId, &'static str>,
+    /// Logins: held while this imkr is the one watching them on this
+    /// machine (`login::take_renewer`), when they were last looked at, and
+    /// those already said to be logged out or to end soon.
+    renewer: Option<std::fs::File>,
+    logins_checked: Option<Instant>,
+    dead_logins: HashSet<String>,
+    ending_logins: HashSet<String>,
+    /// What the terminals showing a pane elsewhere were last told runs in
+    /// it, see `tell_taps`.
+    told: HashMap<PaneId, Option<(String, AgentState)>>,
+    /// `Ctrl+B S` leaves out old sessions, see `is_old_session`; `o` shows them.
+    hide_old: bool,
+    /// `Ctrl+B S` also lists the archive, `a` toggles it.
+    show_archive: bool,
+    next_client_id: ClientId,
+    /// The server socket, handed to every pane as `IMKR_SOCKET`.
+    socket: PathBuf,
+    /// What is typed after `/` in a list, which then shows only matches.
+    list_query: Option<String>,
+    /// The answer typed in the inbox for the agent selected there.
+    inbox_answer: String,
+    /// Agents' state changes as (seconds since 1970, pane, new state), the
+    /// newest last, for the recap. `Done` stands for finishing a turn.
+    activity: std::collections::VecDeque<(u64, PaneId, AgentState)>,
+    /// Since when no terminal is attached, and since when the last recap
+    /// looked.
+    away_since: Option<u64>,
+    recap_since: Option<u64>,
+    /// The menu a right click opened, while `Mode::Context` shows it.
+    context: Option<Context>,
+    /// The review, kept with its notes while closed until they are sent.
+    review: Option<Review>,
+    /// The open notepad: whose, and what is selected or being typed.
+    notepad: Option<Notepad>,
+    /// The agent selected in the inbox. The list changes while it is open,
+    /// answers must not go to whichever agent moved into its place.
+    inbox_on: Option<InboxId>,
+    /// The popups by name, and the one shown, if any, or shown last.
+    popups: BTreeMap<String, Popup>,
+    popup: Option<String>,
+    popup_shown: bool,
+    /// Popups fill everything but the bars, toggled with `Ctrl+B z`.
+    popup_full: bool,
+    /// The plugins, see `plugin`, shared with the thread that runs their
+    /// status commands, and the files that are broken.
+    plugins: Arc<Mutex<Vec<crate::plugin::Plugin>>>,
+    /// This machine's own plugins; `plugins` adds the user's from their
+    /// machine when they work here from another.
+    own_plugins: Vec<crate::plugin::Plugin>,
+    broken_plugins: Vec<crate::plugin::Broken>,
+    plugin_status: crate::plugin::Statuses,
+    /// Who asks to see or drive this screen, and whether to look or type
+    /// (`see`, `drive`), while `Mode::Confirm(Action::AllowScreen)` is up.
+    screen_ask: Option<(String, String)>,
+    /// The permission on this machine, read every upkeep so the bar can
+    /// say that an agent may use this screen and when one just did.
+    screen_use: crate::screen::Grant,
+    /// Who had this session started, as an address (`laptop:imker/0`),
+    /// from `imkr new --by`. An agent that orchestrates others
+    /// opens a session per worker; the mark puts them under it in every
+    /// list and survives a restart through `Saved::by`.
+    by: Option<String>,
+    /// A keeper's session (`imkr keeper`): marked ⚑ in every list
+    /// and first among its machine's sessions; kept through `Saved::keeper`.
+    keeper: bool,
+    /// This session's id, kept in its layout: from the layout it
+    /// came back from, else new.
+    session_id: String,
+    /// The agent session and account last written to `sittings` per pane,
+    /// so a hook's report writes only when one of them changed.
+    noted: HashMap<PaneId, (String, String)>,
+    /// The archive entry `Action::ForgetSession` forgets, by id, when it was
+    /// picked in the archive: another of the same name stays.
+    confirm_archive: Option<String>,
+    /// The new session asked for under a name a session that does not run
+    /// has (`Action::ReuseName`): start it anew or bring that one back.
+    reuse: Option<Place>,
+    /// The panes marked for Alt+1 … Alt+9, in that order.
+    marks: Vec<Mark>,
+    /// The other sessions, here and elsewhere, kept up to date by a thread.
+    places: Arc<Mutex<Places>>,
+    /// The hosts from the settings, for that thread.
+    watched_hosts: Arc<Mutex<Vec<String>>>,
+    /// Panes moved to another session: its socket and their id there, to
+    /// pass on what their agents report to this socket.
+    moved: HashMap<PaneId, (PathBuf, PaneId)>,
+    /// The shell the session started with when nothing was there to
+    /// restore, while it is the only pane. A window moved into a session
+    /// started for it takes its place.
+    first_shell: Option<PaneId>,
+    /// The last agent state seen per pane, and since when it holds.
+    agents: HashMap<PaneId, (AgentState, Instant)>,
+    /// Agents that finished while the user was not looking, shown as done
+    /// until their pane is focused.
+    unseen: HashSet<PaneId>,
+    /// Agents brought back at boot as their shell only, with the line that
+    /// picks each up again: typed when the first client comes.
+    resume_later: BTreeMap<PaneId, (String, String)>,
+    /// Which agents a restart at boot could not pick up again, said when
+    /// the first client comes.
+    resume_note: Option<String>,
+    /// Where the sidebar is drawn, if it is shown.
+    sidebar: Option<Rect>,
+    /// Focus mode: no bars, no sidebar, no borders, only the focused pane.
+    focus_mode: bool,
+    /// The server socket's listener, handed on by `imkr update`.
+    listener: RawFd,
+    /// The binary `imkr update` asked to become, once the reply is out.
+    upgrade_to: Option<PathBuf>,
+    /// Links from the session's old socket names to its socket, so panes
+    /// started before a rename still reach it. Removed at the end.
+    old_sockets: Vec<PathBuf>,
+    /// The focused pane's repository, for the sidebar.
+    git: Option<GitState>,
+    /// The focused pane's project, for the sidebar.
+    files: FileTree,
+    /// How many rows the sidebar is scrolled down.
+    sidebar_scroll: usize,
+    /// The focused pane as last seen, and the one before it, for `Ctrl+B ;`.
+    current_focus: Option<PaneId>,
+    last_focus: Option<PaneId>,
+    /// Where the layout is saved to survive a restart, see `persist`.
+    state_path: Option<PathBuf>,
+    /// The Omarchy theme in use when the theme was last applied.
+    followed: Option<theme::Stamp>,
+    /// What was saved last, to write only when something changed.
+    last_saved: String,
+    last_save_at: Instant,
+    /// What the hooks last saw: each pane's state, program and window, and
+    /// the window shown. `None` until the first look, which runs none.
+    hook_seen: Option<(HookPanes, u8)>,
+    /// When each pane's history was last kept for after a restart.
+    scrollback_at: HashMap<PaneId, Instant>,
+    last_scrollback_at: Instant,
+    events: Sender<AppEvent>,
+    title: String,
+    config: Config,
+    /// Shown in the settings menu: where the config was saved, or why it
+    /// could not be loaded or saved.
+    config_note: Option<String>,
+    mode: Mode,
+    drag: Option<Drag>,
+    /// The divider being dragged, see `Layout::divider_at`.
+    divider: Vec<bool>,
+    selection: Option<Selection>,
+    copy: Option<CopyCursor>,
+    /// The jump being typed, see `Jump`.
+    jump: Option<Jump>,
+    /// A short message for the control bar, e.g. what was copied. Cleared by
+    /// the next key.
+    flash: Option<String>,
+    /// What `draw_banner` shows, since when.
+    banner: Option<(String, crate::config::BannerAt, Instant)>,
+    /// The session or hive a confirmed `Action` is about, by name: a list
+    /// index could point elsewhere by the time `y` is pressed.
+    confirm_target: Option<String>,
+    /// What a confirmation lists, e.g. the sessions switching hives ends.
+    confirm_list: Vec<String>,
+    /// The session named last, while its template is chosen.
+    new_session: Option<Place>,
+    /// Whether the new session's list offers a keeper, see `choose_template`.
+    offer_keeper: bool,
+    /// Messages for agents that are busy, asking something or being
+    /// written to, handed over once the agent can take them.
+    mailbox: Vec<protocol::Mail>,
+    /// When each pane last got a message, so the next one waits a little.
+    mail_sent: HashMap<PaneId, Instant>,
+    /// Panes Enter was typed into and the program has yet to take it:
+    /// pane, when, the text that went in and how often Enter went again
+    /// (`check_entered`).
+    entered: Vec<Entered>,
+    /// What the session's keeper (`by`) was told about each agent pane
+    /// stopping (`tell_keeper`).
+    keeper_told: HashMap<PaneId, KeeperTold>,
+    /// Who messaged whom, newest last, for the orchestration view.
+    mail_log: Vec<protocol::MailNote>,
+    /// Bees' stops that went to the board instead of into their keeper's
+    /// conversation and that it has not been told of yet.
+    pings: Vec<protocol::Ping>,
+    /// The keeper folder's mirror in AI Brain: running now, when the
+    /// folder was last looked at and last sent, and what it looked like.
+    mirror_running: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    mirror_checked: Option<Instant>,
+    mirror_sent: Option<Instant>,
+    mirror_print: u64,
+    /// Counts the notes in `mail_log` up, so that `imkr mail --follow`
+    /// knows what it has shown.
+    mail_seq: u64,
+    /// Which messages the log already says wait, by their note, so that
+    /// each one is said once and not with every tick.
+    mail_held: HashSet<u64>,
+    /// Messages it has already been said are overdue, so it is said once
+    /// per message.
+    mail_told: HashSet<u64>,
+    prompt: Option<Prompt>,
+    /// The accounts new shells start with, by agent, see `account`.
+    accounts: BTreeMap<String, String>,
+    /// Agents ending to start again in another account: the command to
+    /// type once the shell is back in front, and since when it waits.
+    switching: HashMap<PaneId, Switch>,
+    /// Panes whose agent was just restarted in another account, with that
+    /// account and when the command was typed: `check_resumed` watches
+    /// them so a failed resume is never silent.
+    resumed: HashMap<PaneId, (String, String, Instant)>,
+    /// Agents waiting for the account they start in (`Mode::AgentAccount`).
+    agent_start: Option<AgentStart>,
+    /// The template's agents of another kind, asked for after `agent_start`.
+    waiting_agents: Option<AgentStart>,
+    /// When an agent's used up account was last noticed, so that the
+    /// message still on its screen does not count again.
+    used_up_seen: HashMap<PaneId, Instant>,
+    /// Agents waiting for a decision about their account until the usage
+    /// of the others is measured, see `decide_accounts`.
+    account_choices: Vec<AccountChoice>,
+    /// Since when a measurement of the accounts runs in a thread; it
+    /// writes `usage::cached`, it does not answer here.
+    measuring_usage: Option<Instant>,
+    /// When `check_near_limit` last looked, and what it last said per pane
+    /// (account, outcome), so that it says each thing once.
+    near_limit_at: Option<Instant>,
+    near_limit_said: HashMap<PaneId, String>,
+    /// The directories listed on other machines for the directory prompt,
+    /// by machine and directory; `None` while ssh is still asking.
+    dir_lists: DirLists,
+    /// The directory chosen with the arrows under the directory prompt.
+    dir_pick: Option<usize>,
+    picker: Option<Picker>,
+    /// The last copy mode search and its direction, for n and N.
+    search: Option<(String, bool)>,
+    /// When and where the left button went down last, to spot double clicks.
+    last_click: Option<(Instant, Position)>,
+    quit: bool,
+    /// The layout just before its last pane went, for `last`: a session
+    /// whose last shell exited has no panes left to save when it ends.
+    final_layout: Option<Saved>,
+    /// When a terminal attached here last gave a key or click: pushes
+    /// wait while the user is at it (`push::Push::quiet`).
+    user_at: Option<Instant>,
+    /// When each pane last pushed each kind: a state that flickers pushes
+    /// once (`PUSH_AGAIN`).
+    pushed: HashMap<(PaneId, String), Instant>,
+}
+
+/// A `width` x `height` rect in the middle of `area`, shrunk to fit.
+fn centered(area: Rect, width: u16, height: u16) -> Rect {
+    let width = width.min(area.width);
+    let height = height.min(area.height);
+    Rect::new(
+        area.x + (area.width - width) / 2,
+        area.y + (area.height - height) / 2,
+        width,
+        height,
+    )
+}
+
+/// The screen cut into the bar lines the settings ask for and the panes.
+struct ScreenLayout {
+    top: Option<Rect>,
+    body: Rect,
+    bottom: Option<Rect>,
+}
+
+fn screen_layout(screen: Rect, bars: &Bars, spacing: &Spacing) -> ScreenLayout {
+    let mut rest = screen;
+    let mut top = None;
+    let mut bottom = None;
+    // A bar at the edge takes the outermost line over the whole width...
+    let top_edge = bars.uses(Placement::Top) && spacing.top_bar == BarEdge::Edge;
+    let bottom_edge = bars.uses(Placement::Bottom) && spacing.bottom_bar == BarEdge::Edge;
+    if top_edge && rest.height > 0 {
+        top = Some(Rect { height: 1, ..rest });
+        rest.y += 1;
+        rest.height -= 1;
+    }
+    if bottom_edge && rest.height > 0 {
+        rest.height -= 1;
+        bottom = Some(Rect {
+            y: rest.bottom(),
+            height: 1,
+            ..rest
+        });
+    }
+    // ...then the margin, as long as the panes keep room for a border and
+    // a line...
+    let (x, y) = (spacing.outer_x, spacing.outer_y);
+    if rest.width > 2 * x + 2 && rest.height > 2 * y + 2 {
+        rest = Rect::new(
+            rest.x + x,
+            rest.y + y,
+            rest.width - 2 * x,
+            rest.height - 2 * y,
+        );
+    }
+    // ...and an inset bar sits inside it, a gap away from the panes.
+    let gap = |rest: Rect| spacing.gap_y.min(rest.height.saturating_sub(4) / 2);
+    if bars.uses(Placement::Top) && !top_edge && rest.height > 0 {
+        let gap = gap(rest);
+        top = Some(Rect { height: 1, ..rest });
+        rest.y += 1 + gap;
+        rest.height -= 1 + gap;
+    }
+    if bars.uses(Placement::Bottom) && !bottom_edge && rest.height > 0 {
+        let gap = gap(rest);
+        rest.height -= 1 + gap;
+        bottom = Some(Rect {
+            y: rest.bottom() + gap,
+            height: 1,
+            ..rest
+        });
+    }
+    ScreenLayout {
+        top,
+        body: rest,
+        bottom,
+    }
+}
+
+/// ` ⬢ imkr `, or the session's name for a named one.
+/// Why a host's sessions are unknown, in a few words for the sidebar.
+/// See `App::empty_hosts`: `known` as `App::known_hosts` has them,
+/// `unreached` the register's machines not hosts yet, `origin` the
+/// machine the client sits at, which is listed apart.
+fn empty_hosts(
+    known: &[(
+        String,
+        std::result::Result<Vec<protocol::SessionInfo>, String>,
+    )],
+    unreached: &[String],
+    origin: Option<&str>,
+) -> Vec<(String, String)> {
+    let mut empty: Vec<(String, String)> = known
+        .iter()
+        .filter_map(|(host, sessions)| match sessions {
+            Ok(sessions) if !sessions.iter().any(protocol::SessionInfo::runs) => {
+                Some((host.clone(), "nothing runs there yet".to_owned()))
+            }
+            Ok(_) => None,
+            Err(e) => Some((host.clone(), format!("not reachable: {}", short_problem(e)))),
+        })
+        .collect();
+    for host in unreached {
+        if !known.iter().any(|(h, _)| h == host) && origin != Some(host.as_str()) {
+            empty.push((host.clone(), "in the register, not reached yet".to_owned()));
+        }
+    }
+    empty
+}
+
+fn short_problem(error: &str) -> String {
+    if error.contains("command not found") || error.contains("unknown arguments") {
+        "imkr there is too old or missing".into()
+    } else if error.contains("no sessions") {
+        "no sessions".into()
+    } else {
+        "offline".into()
+    }
+}
+
+/// Fills what lies outside the shared `screen` on a client of `size` with
+/// dots, so it is clear the session ends there.
+fn outside(size: Rect, screen: Rect) -> Vec<u8> {
+    let mut out = b"\x1b[0;2m".to_vec();
+    for row in 0..size.height {
+        let (col, width) = if row < screen.height {
+            (screen.width, size.width.saturating_sub(screen.width))
+        } else {
+            (0, size.width)
+        };
+        if width > 0 {
+            out.extend_from_slice(format!("\x1b[{};{}H", row + 1, col + 1).as_bytes());
+            out.extend_from_slice("·".repeat(usize::from(width)).as_bytes());
+        }
+    }
+    out.extend_from_slice(b"\x1b[0m");
+    out
+}
+
+/// Moves a client's images from where they are, `shown`, to where they go,
+/// `wanted`: placements moved, added and removed.
+fn placements(out: &mut Vec<u8>, shown: &Placements, wanted: &Placements) {
+    for (&(image, id), &at) in wanted {
+        if shown.get(&(image, id)) == Some(&at) {
+            continue;
+        }
+        let (x, y, cols, rows) = at;
+        // Save the cursor, place the image without moving it, restore.
+        out.extend_from_slice(
+            format!(
+                "\x1b7\x1b[{};{}H\x1b_Ga=p,i={image},p={id},c={cols},r={rows},C=1,q=2\x1b\\\x1b8",
+                y + 1,
+                x + 1
+            )
+            .as_bytes(),
+        );
+    }
+    for &(image, id) in shown.keys() {
+        if !wanted.contains_key(&(image, id)) {
+            out.extend_from_slice(format!("\x1b_Ga=d,d=i,i={image},p={id},q=2\x1b\\").as_bytes());
+        }
+    }
+}
+
+/// The bar's badge: the session's name, a keeper's with its mark.
+fn badge_text(keeper: bool) -> String {
+    let name = protocol::session_name();
+    let symbol = if keeper { crate::keeper::MARK } else { "⬢" };
+    if name == protocol::DEFAULT_SESSION {
+        format!(" {symbol} imkr ")
+    } else {
+        format!(" {symbol} {name} ")
+    }
+}
+
+/// A repository's changed files, as last read.
+struct GitState {
+    /// The directory it was read for.
+    cwd: PathBuf,
+    root: PathBuf,
+    changes: Vec<sidebar::Change>,
+    at: Instant,
+}
+
+/// Directories listed on other machines, by machine and directory.
+type DirLists = Arc<Mutex<HashMap<(String, String), Option<Vec<String>>>>>;
+
+/// An agent being ended to start again in another account
+/// (`finish_switches`).
+#[derive(Clone)]
+struct Switch {
+    /// The command that starts it again, typed once the shell is back.
+    line: String,
+    /// The account as shown to people.
+    shown: String,
+    tool: String,
+    /// The account's name, set on the pane when the line is typed.
+    account: String,
+    since: Instant,
+    /// Whether the wait past `SWITCH_WAIT` was told about.
+    told: bool,
+}
+
+/// What the automatic fallback does about something unsent in the pane it
+/// would restart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Wait {
+    /// Nothing to weigh: go ahead.
+    No,
+    /// Hold the switch back and let the agent take the line.
+    Yes(Unsent),
+    /// Waited in vain: switch and say what is lost.
+    GiveUp(Unsent),
+}
+
+/// An agent whose account is to change as soon as the usage of the others
+/// is known (`decide_accounts`).
+struct AccountChoice {
+    pane: PaneId,
+    tool: String,
+    /// The account it runs in now.
+    current: String,
+    /// Until when `current` is used up, if a limit started this.
+    until: Option<u64>,
+    /// Whether to switch without asking: `Ctrl+B s C` and `auto` do, the
+    /// `ask` setting only says which account it would be.
+    switch: bool,
+    /// Whether the switch may throw away an unsent line by now: set once
+    /// `decide_accounts` waited `UNSENT_WAIT` for it in vain.
+    throw: Throw,
+    /// Whether the user was told that it waits, so it is said once.
+    said: bool,
+    since: Instant,
+}
+
+/// Whether a switch may end an agent that still holds something unsent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Throw {
+    /// Refuse the switch and say why.
+    Never,
+    /// Go ahead: waited for it in vain, and the agent is at its limit.
+    Away,
+}
+
+/// What stands unsent in a pane, for the message that refuses a switch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unsent {
+    /// A message imkr typed in, which the agent has not taken.
+    Message,
+    /// A line a human began and has not sent.
+    Line,
+}
+
+impl Unsent {
+    fn what(self) -> &'static str {
+        match self {
+            Unsent::Message => "a message is typed",
+            Unsent::Line => "a line is typed",
+        }
+    }
+}
+
+/// An agent waiting for the account it starts in: a new window of one of
+/// `tools` (`Ctrl+B k`, `panes` empty), or the panes of a template that
+/// start `tools[0]`, with the command each would have run.
+struct AgentStart {
+    tools: Vec<String>,
+    panes: Vec<(PaneId, String)>,
+    /// A keeper's session and directory to start it in, instead
+    /// of panes.
+    keeper: Option<(Place, String)>,
+}
+
+fn set_account(accounts: &mut BTreeMap<String, String>, tool: &str, name: &str) {
+    if name == crate::account::STANDARD {
+        accounts.remove(tool);
+    } else {
+        accounts.insert(tool.to_owned(), name.to_owned());
+    }
+}
+
+/// This imkr, for commands typed into panes; `imkr` when it cannot say.
+fn imkr_path() -> String {
+    crate::protocol::own_exe().map_or_else(
+        |_| "imkr".to_owned(),
+        |exe| exe.to_string_lossy().into_owned(),
+    )
+}
+
+/// How many directories the directory prompt lists under the text.
+const DIR_ROWS: usize = 8;
+
+/// The button after the tabs that opens a new workspace.
+const NEW_TAB: &str = " + ";
+
+/// A label in a border that runs a command when clicked.
+struct Button {
+    area: Rect,
+    label: &'static str,
+    command: Command,
+    color: Color,
+}
+
+/// Puts `items` side by side in the one-row `row`, from its right end with
+/// `right`, leaving all out if they do not fit.
+fn place_buttons(row: Rect, items: &[(&'static str, Command, Color)], right: bool) -> Vec<Button> {
+    let width: u16 = items.iter().map(|(l, ..)| sat_u16(l.chars().count())).sum();
+    if width > row.width {
+        return Vec::new();
+    }
+    let mut x = if right { row.right() - width } else { row.x };
+    items
+        .iter()
+        .map(|&(label, command, color)| {
+            let w = sat_u16(label.chars().count());
+            let area = Rect::new(x, row.y, w, 1);
+            x += w;
+            Button {
+                area,
+                label,
+                command,
+                color,
+            }
+        })
+        .collect()
+}
+
+/// Split, zoom and close in the top border of a pane at `rect`, when it
+/// is wide enough to keep room for its title. Floating panes only close.
+fn pane_buttons(rect: Rect, floating: bool) -> Vec<Button> {
+    if rect.width < 36 || rect.height < 3 {
+        return Vec::new();
+    }
+    let t = theme::current();
+    let row = Rect::new(rect.x + 1, rect.y, rect.width - 3, 1);
+    let all = [
+        (" ┃ ", Command::SplitRow, t.blue),
+        (" ━ ", Command::SplitColumn, t.blue),
+        (" ⤢ ", Command::Zoom, t.cyan),
+        (" × ", Command::ClosePane, t.danger),
+    ];
+    place_buttons(row, if floating { &all[3..] } else { &all }, true)
+}
+
+/// New workspace, new floating pane and the settings in the sidebar's
+/// bottom border.
+fn sidebar_buttons(area: Rect) -> Vec<Button> {
+    if area.height < 3 {
+        return Vec::new();
+    }
+    let t = theme::current();
+    let row = Rect::new(
+        area.x + 1,
+        area.bottom() - 1,
+        area.width.saturating_sub(2),
+        1,
+    );
+    place_buttons(
+        row,
+        &[
+            (" + window ", Command::NewWorkspace, t.success),
+            (" ⧉ float ", Command::NewFloat, t.cyan),
+            (" ⚙ ", Command::Settings, t.orange),
+        ],
+        false,
+    )
+}
+
+/// A workspace tab: its number, and its name if it has one.
+fn tab_label(n: u8, ws: &Workspace) -> String {
+    match &ws.name {
+        Some(name) => format!(" {n} {name} "),
+        None => format!(" {n} "),
+    }
+}
+
+fn shorten(path: &str, room: usize) -> String {
+    let len = path.chars().count();
+    if len <= room {
+        return path.to_owned();
+    }
+    if room < 2 {
+        return String::new();
+    }
+    let tail: String = path.chars().skip(len - (room - 1)).collect();
+    format!("…{tail}")
+}
+
+/// The area inside a pane's border, i.e. the size of its pty.
+fn pane_inner(rect: Rect) -> Rect {
+    Block::bordered().inner(rect)
+}
+
+/// `path` with the home directory written as `~`.
+pub(crate) fn tilde(path: &std::path::Path) -> String {
+    match std::env::var_os("HOME") {
+        Some(home) => match path.strip_prefix(&home) {
+            Ok(rest) => format!("~/{}", rest.display()),
+            Err(_) => path.display().to_string(),
+        },
+        None => path.display().to_string(),
+    }
+}
+
+/// For a window whose program runs on another machine (`imkr hosted`):
+/// the line that shows it again after a restart here. Started again on
+/// its own, unlike other programs: it restarts nothing there.
+fn hosted_command(argv: &[String]) -> Option<String> {
+    let imkr = argv.first()?.rsplit('/').next() == Some("imkr");
+    if !imkr || argv.get(1).map(String::as_str) != Some("hosted") {
+        return None;
+    }
+    let words: Vec<String> = argv.iter().map(|w| crate::client::sh_quote(w)).collect();
+    Some(format!("exec {}", words.join(" ")))
+}
+
+/// `label` with what the agent says it does after it, if anything.
+fn with_title(label: String, title: &str) -> String {
+    if title.is_empty() {
+        label
+    } else {
+        format!("{label} · {title}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::request::send_into;
+
+    #[test]
+    fn codex_without_tooltips_keeps_cursor_draft_and_history_guards() {
+        for (rows, cols) in [(21, 48), (85, 230)] {
+            let mut screen = crate::term::Parser::new(rows, cols, 100);
+            let start = rows - 2;
+            let draw = |input: &str, cursor: u16| {
+                format!(
+                    "\x1b[2J\x1b[H› old historical ? for shortcuts\x1b[{start};1H› {input}\r\n\r\n  fake default\x1b[{start};{cursor}H\x1b[?2004h"
+                )
+            };
+            screen.process(draw("\x1b[2mAsk Codex to do anything\x1b[0m", 3).as_bytes());
+            assert_eq!(codex_composer(&screen).as_deref(), Some(""));
+            // Even identical words are a draft when not dim, including
+            // when the user moved Home to the beginning of that draft.
+            for input in [
+                "Ask Codex to do anything",
+                "human draft",
+                "[Pasted Content 1142 chars]",
+            ] {
+                screen.process(draw(input, 3).as_bytes());
+                assert!(codex_composer(&screen).is_some_and(|s| !s.is_empty()));
+            }
+            screen.process(draw("\x1b[2mAsk Codex to do anything\x1b[0m", 4).as_bytes());
+            assert!(codex_composer(&screen).is_some_and(|s| !s.is_empty()));
+            // A history match or a dialog cursor outside the composer
+            // cannot turn this into an empty input line.
+            screen.process(b"\x1b[1;3H");
+            assert!(codex_composer(&screen).is_none());
+            // The live wide snapshot has a multiline non-dim draft and
+            // its cursor on a trailing empty input row, above the separate
+            // blank separator. Recognize that geometry without releasing it.
+            let first = rows - 6;
+            screen.process(format!(
+                "\x1b[2J\x1b[{first};1H› pending message\r\n  second line\r\n  third line\r\n  fourth line\r\n\r\n\r\n  fake default\x1b[{start};3H\x1b[?2004h"
+            ).as_bytes());
+            assert!(codex_composer(&screen).is_some_and(|s| s.contains("pending message")));
+            screen.process(
+                "\x1b[2J\x1b[HApproval required\r\n› 1. Yes\r\n  2. No\x1b[2;3H".as_bytes(),
+            );
+            assert!(codex_composer(&screen).is_none());
+        }
+    }
+
+    /// Codex 0.170 in a 21x48 pane after its first turn, as
+    /// `tests/codex_submit.py` saw it: the status under the
+    /// composer wraps over four rows. With one status row recognised only,
+    /// imkr saw no composer here — it held a message to it for
+    /// good ("what was typed in before is still in its input line"), and
+    /// with `send` refusing where it cannot see, every `send` failed.
+    #[test]
+    fn codex_composer_reads_a_status_wrapped_over_several_rows() {
+        let draw = |input: &str, status: &[&str]| {
+            let mut screen = crate::term::Parser::new(21, 48, 100);
+            let start = 21 - status.len() - 1;
+            screen.process(
+                format!(
+                    "\x1b[2J\x1b[H› MARKER_COMPLETE\r\n\r\n• ACK MARKER_COMPLETE\x1b[{start};1H› {input}\r\n\r\n{}\x1b[{start};3H\x1b[?2004h",
+                    status.join("\r\n")
+                )
+                .as_bytes(),
+            );
+            screen
+        };
+        let status = [
+            "  fake default · /tmp/imkr-submit-1343-ll4rqr54/",
+            "  work · [imkr message from submit-worker/0]",
+            "  MARKER_COMPLETE",
+            "  ← for agents         ⚠ 1 warning · f2 to view",
+        ];
+        let empty = draw("\x1b[2mAsk Codex to do anything\x1b[0m", &status);
+        assert_eq!(codex_composer(&empty).as_deref(), Some(""));
+        let draft = draw("HUMAN_DRAFT", &status);
+        assert_eq!(codex_composer(&draft).as_deref(), Some("› HUMAN_DRAFT"));
+        // The old geometry still holds.
+        let one = draw("\x1b[2mAsk Codex to do anything\x1b[0m", &status[..1]);
+        assert_eq!(codex_composer(&one).as_deref(), Some(""));
+        // More than that is not a layout imkr knows: it sees no composer.
+        let five = [status[0]; 5];
+        let unknown = draw("\x1b[2mAsk Codex to do anything\x1b[0m", &five);
+        assert_eq!(codex_composer(&unknown), None);
+    }
+
+    fn codex_screen(input: &str, history: &str) -> crate::term::Parser {
+        let mut screen = crate::term::Parser::new(24, 100, 100);
+        screen.process(
+            format!(
+                "{history}\r\n\r\n› {input}\r\n\r\n  GPT-6 · test\r\n  ? for shortcuts\x1b[3;3H"
+            )
+            .as_bytes(),
+        );
+        // Position at the composer, including for multiline input.
+        let row = history.split("\r\n").count() + 2;
+        screen.process(format!("\x1b[{row};3H").as_bytes());
+        screen
+    }
+
+    /// Codex's composer counts for `send` too, read by the same
+    /// `codex_composer` that holds mail back: a draft refuses, the
+    /// dim suggestion of an empty one does not, an unfamiliar layout is
+    /// "cannot see". Only for Codex: the same rows in another program
+    /// are not its input line.
+    #[test]
+    fn send_sees_the_codex_composer() {
+        let draft = codex_screen("a real draft", "earlier answer");
+        assert_eq!(
+            input_standing(None, Some("codex"), &draft).as_deref(),
+            Some("a real draft")
+        );
+        let empty = codex_screen("\x1b[2mAsk Codex to do anything\x1b[0m", "earlier answer");
+        assert_eq!(
+            input_standing(None, Some("codex"), &empty).as_deref(),
+            Some("")
+        );
+        let mut dialog = codex_screen("old", "earlier answer");
+        dialog.process(b"\x1b[2J\x1b[Hnew shell after restart");
+        assert_eq!(input_standing(None, Some("codex"), &dialog), None);
+        assert_eq!(input_standing(None, Some("pi"), &draft), None);
+        // What the pane sees itself goes first.
+        assert_eq!(
+            input_standing(Some("x".into()), Some("codex"), &draft).as_deref(),
+            Some("x")
+        );
+    }
+
+    #[test]
+    fn codex_history_is_not_its_composer_even_for_a_sub_tick_answer() {
+        let text = "message that was already answered";
+        let screen = codex_screen(
+            "\x1b[2mAsk Codex to do anything\x1b[0m",
+            &format!("› {text}"),
+        );
+        // This is precisely the false hold seen in a real TUI, with no Working
+        // sample between submission and the fast completed answer.
+        assert!(crate::pane::shows_text(
+            &crate::agent::tail(&screen, 8),
+            text
+        ));
+        let input = codex_composer(&screen).unwrap();
+        assert!(!crate::pane::shows_text(&input, text));
+    }
+
+    #[test]
+    fn codex_composer_preserves_stuck_input_and_wrapped_long_messages() {
+        let text = "long mail message ".repeat(45);
+        let screen = codex_screen(&text, "earlier answer");
+        let input = codex_composer(&screen).unwrap();
+        assert!(crate::pane::shows_text(&input, &text));
+        let pasted = codex_screen("[Pasted Content 17321 chars]", "earlier answer");
+        assert_ne!(codex_composer(&pasted).unwrap(), "");
+        let draft = codex_screen("a real draft", "earlier answer");
+        assert!(codex_composer(&draft).unwrap().contains("a real draft"));
+    }
+
+    #[test]
+    fn codex_dialog_or_unfamiliar_layout_is_not_an_empty_composer() {
+        let mut screen = codex_screen("old message", "earlier answer");
+        screen.process(b"\x1b[10;1HApproval required\r\n> Yes\x1b[11;3H");
+        assert!(codex_composer(&screen).is_none());
+        screen.process(b"\x1b[2J\x1b[Hnew shell after restart");
+        assert!(codex_composer(&screen).is_none());
+    }
+
+    /// A pane running a stand-in for Claude Code: it draws an input line
+    /// holding `inside` and writes every byte it gets to `log`, raw, so the
+    /// tests can see what the program in the pane really received.
+    pub(super) fn stand_in(inside: &str, log: &std::path::Path) -> crate::pane::Pane {
+        let rule = "─".repeat(40);
+        // Raw like Claude Code: no line discipline that could swallow or
+        // act on Ctrl+U before the program sees it.
+        let script = format!(
+            "stty raw -echo; printf '%s\\r\\n%s\\r\\n%s\\r\\n' '{rule}' '{inside}' '{rule}'; \
+             exec cat > '{}'",
+            log.display()
+        );
+        running(script, log)
+    }
+
+    /// A pane running `script`, once it shows an input line and `log` is there.
+    pub(super) fn running(script: String, log: &std::path::Path) -> crate::pane::Pane {
+        let (events, rx) = std::sync::mpsc::channel();
+        // Kept alive by the reader thread for as long as the pane reads.
+        std::mem::forget(rx);
+        let command = ["sh".to_owned(), "-c".to_owned(), script];
+        let pane = crate::pane::Pane::spawn(
+            crate::pane::Spawn {
+                id: 7,
+                rows: 12,
+                cols: 60,
+                cwd: None,
+                command: &command,
+                socket: std::path::Path::new("/nonexistent/imkr-test.sock"),
+                accounts: &std::collections::BTreeMap::default(),
+            },
+            events,
+        )
+        .unwrap();
+        let start = std::time::Instant::now();
+        while pane.input_line().is_none() || !log.exists() {
+            assert!(
+                start.elapsed().as_secs() < 10,
+                "the stand-in never drew its line"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        pane
+    }
+
+    /// What the program in the pane got, after it had time to get it.
+    fn received(log: &std::path::Path) -> String {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        std::fs::read_to_string(log).unwrap()
+    }
+
+    fn log_in(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("imkr-send-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join("got")
+    }
+
+    /// The incident behind this: "Variante B, bau es im Paket" stood unsent in a bee's input line, the opposite of what its
+    /// keeper had decided — and the keeper's next `imkr send` would have
+    /// sent it along with its own Enter. Had it been `/exit`, the keeper's
+    /// message would have set it off.
+    ///
+    /// Not "there is an error": the program in the pane gets NOTHING.
+    #[test]
+    fn send_types_nothing_into_an_input_line_that_holds_something() {
+        let log = log_in("refused");
+        let mut pane = stand_in("❯ Variante B, bau es im Paket", &log);
+        let done = send_into(&mut pane, "Variante A gilt", true, true, false).unwrap();
+        assert_eq!(
+            done,
+            super::SendDone::Refused(
+                "its input line holds «Variante B, bau es im Paket», unsent".into()
+            )
+        );
+        assert_eq!(received(&log), "", "the program got something");
+    }
+
+    /// `--append` types after it, as `send` always did: text and Enter.
+    #[test]
+    fn send_with_append_types_after_what_stands_there() {
+        let log = log_in("append");
+        let mut pane = stand_in("❯ halb geschrieben", &log);
+        let done = send_into(&mut pane, "weiter", true, false, false).unwrap();
+        assert_eq!(done, super::SendDone::Typed);
+        assert_eq!(received(&log), "weiter\r");
+    }
+
+    /// An empty input line: `send` is what it always was.
+    #[test]
+    fn send_into_an_empty_input_line_types_as_before() {
+        let log = log_in("empty");
+        let mut pane = stand_in("❯ ", &log);
+        let done = send_into(&mut pane, "hallo", true, true, false).unwrap();
+        assert_eq!(done, super::SendDone::Typed);
+        assert_eq!(received(&log), "hallo\r");
+    }
+
+    /// Measured in the test world: a paste typed in without Enter, and an
+    /// `imkr send` right after it saw an empty line — Claude Code had not
+    /// drawn the paste yet — and sent it along. The stand-in here never
+    /// draws what it gets: the slowest program there can be.
+    #[test]
+    fn send_right_after_keys_waits_for_the_screen() {
+        let log = log_in("lately");
+        let mut pane = stand_in("❯ ", &log);
+        let typed = send_into(&mut pane, "zeile eins", false, false, false).unwrap();
+        assert_eq!(typed, super::SendDone::Typed);
+        let done = send_into(&mut pane, "/help", true, true, false).unwrap();
+        assert!(matches!(done, super::SendDone::Refused(_)), "{done:?}");
+        assert_eq!(received(&log), "zeile eins", "the Enter went in after it");
+    }
+
+    /// A pane running a stand-in for an agent's input line that takes keys
+    /// as Claude Code does: it draws what it gets in its box, Backspace
+    /// and Ctrl+U delete, Enter sends the line (empties it). Every byte
+    /// goes to `log`, raw.
+    fn echoing(log: &std::path::Path) -> crate::pane::Pane {
+        let program = log.with_file_name("line.py");
+        std::fs::write(
+            &program,
+            r#"
+import os, sys, tty
+tty.setraw(0)
+log = open(sys.argv[1], "wb", buffering=0)
+line = ""
+def draw():
+    rule = "\u2500" * 40
+    os.write(1, ("\x1b[H\x1b[2J" + rule + "\r\n\u276f " + line + "\r\n" + rule + "\r\n").encode())
+draw()
+while True:
+    got = os.read(0, 1024)
+    if not got:
+        break
+    log.write(got)
+    for c in got.decode("utf-8", "replace"):
+        if c == "\x15" or c == "\r":
+            line = ""
+        elif c == "\x7f":
+            line = line[:-1]
+        elif c >= " ":
+            line += c
+    draw()
+"#,
+        )
+        .unwrap();
+        running(
+            format!("exec python3 '{}' '{}'", program.display(), log.display()),
+            log,
+        )
+    }
+
+    /// Waits until the pane shows `want` in its input line.
+    fn shows_line(pane: &crate::pane::Pane, want: &str) {
+        let start = std::time::Instant::now();
+        while pane.input_line().as_deref() != Some(want) {
+            assert!(
+                start.elapsed().as_secs() < 5,
+                "the line never showed {want:?}: {:?}",
+                pane.input_line()
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    /// `--clear` sends keys that delete, and nothing that sends: no Enter,
+    /// no Esc (stops a working agent), no Ctrl+C (ends an idle Claude).
+    /// Here on a line imkr filled itself — the only one it clears (see
+    /// `clear_leaves_what_imkr_did_not_type_alone`).
+    #[test]
+    fn clearing_the_input_line_sends_nothing() {
+        let log = log_in("clear");
+        let mut pane = echoing(&log);
+        shows_line(&pane, "");
+        let typed = send_into(&mut pane, "/help", false, true, false).unwrap();
+        assert_eq!(typed, super::SendDone::Typed);
+        shows_line(&pane, "/help");
+        let done = send_into(&mut pane, "", true, false, true).unwrap();
+        assert_eq!(done, super::SendDone::Cleared(Some("/help".into())));
+        shows_line(&pane, "");
+        let got = received(&log);
+        let keys = got.strip_prefix("/help").expect("what imkr typed first");
+        assert!(!keys.is_empty(), "nothing cleared");
+        assert!(
+            keys.bytes().all(|b| matches!(b, 0x0b | 0x15 | 0x7f)),
+            "more than deleting keys: {keys:?}"
+        );
+        // Text given along is not typed by the clearing request itself:
+        // `imkr send --clear TEXT` sends it only once the line is seen empty.
+        let log = log_in("clear-text");
+        let mut pane = echoing(&log);
+        shows_line(&pane, "");
+        send_into(&mut pane, "/help", false, true, false).unwrap();
+        shows_line(&pane, "/help");
+        send_into(&mut pane, "neu", true, false, true).unwrap();
+        assert!(!received(&log).contains("neu"));
+    }
+
+    /// `--clear` must not empty any line it could see,
+    /// and what it throws away can be the half-written line of a person —
+    /// never stored anywhere. It clears only a line imkr filled itself.
+    ///
+    /// Not "there is a message": the program in the pane gets NO deleting
+    /// key, and the line still stands.
+    #[test]
+    fn clear_leaves_what_imkr_did_not_type_alone() {
+        // Written by somebody else — imkr never typed here.
+        let log = log_in("clear-foreign");
+        let mut pane = stand_in("❯ halber Satz von Hand", &log);
+        let done = send_into(&mut pane, "", true, false, true).unwrap();
+        assert!(
+            matches!(&done, super::SendDone::Kept(why) if why.contains("«halber Satz von Hand»")),
+            "{done:?}"
+        );
+        assert_eq!(received(&log), "", "the program got something");
+
+        // imkr filled it, then a person added to it by hand.
+        let log = log_in("clear-touched");
+        let mut pane = echoing(&log);
+        shows_line(&pane, "");
+        send_into(&mut pane, "Apfel", false, true, false).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        pane.note_typed(b" Birne");
+        pane.write(b" Birne").unwrap();
+        shows_line(&pane, "Apfel Birne");
+        let done = send_into(&mut pane, "", true, false, true).unwrap();
+        assert!(
+            matches!(&done, super::SendDone::Kept(why) if why.contains("by hand")),
+            "{done:?}"
+        );
+        assert_eq!(received(&log), "Apfel Birne", "deleting keys went in");
+        assert_eq!(pane.input_line().as_deref(), Some("Apfel Birne"));
+
+        // imkr typed after somebody's text with `--append`: the line holds
+        // both, and is no longer imkr's alone.
+        let log = log_in("clear-appended");
+        let mut pane = echoing(&log);
+        shows_line(&pane, "");
+        pane.note_typed(b"Kirsche");
+        pane.write(b"Kirsche").unwrap();
+        shows_line(&pane, "Kirsche");
+        send_into(&mut pane, " Pflaume", false, false, false).unwrap();
+        shows_line(&pane, "Kirsche Pflaume");
+        let done = send_into(&mut pane, "", true, false, true).unwrap();
+        assert!(matches!(done, super::SendDone::Kept(_)), "{done:?}");
+        assert_eq!(received(&log), "Kirsche Pflaume", "deleting keys went in");
+    }
+
+    /// Where imkr cannot see the input line — every shell measured, vim, a
+    /// program it does not know — `send` does not type. Unknown is a reason not to: in that case the harm
+    /// has no bound (in a shell the Enter runs what stands there).
+    ///
+    /// Not "there is a message": the program in the pane gets NOTHING.
+    #[test]
+    fn send_types_nothing_where_it_cannot_see_the_input_line() {
+        let log = log_in("unseen");
+        let (events, rx) = std::sync::mpsc::channel();
+        std::mem::forget(rx);
+        // A shell-like line with no marks: imkr cannot tell where it is.
+        let command = [
+            "sh".to_owned(),
+            "-c".to_owned(),
+            format!(
+                "stty raw -echo; printf '$ rm -rf build'; exec cat > '{}'",
+                log.display()
+            ),
+        ];
+        let mut pane = crate::pane::Pane::spawn(
+            crate::pane::Spawn {
+                id: 8,
+                rows: 12,
+                cols: 60,
+                cwd: None,
+                command: &command,
+                socket: std::path::Path::new("/nonexistent/imkr-test.sock"),
+                accounts: &std::collections::BTreeMap::default(),
+            },
+            events,
+        )
+        .unwrap();
+        let start = std::time::Instant::now();
+        while !log.exists() || !pane.read(Some(5)).contains("rm -rf build") {
+            assert!(start.elapsed().as_secs() < 10, "the stand-in never started");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(pane.input_line(), None, "imkr sees a line here after all");
+        let done = send_into(&mut pane, "/help", true, true, false).unwrap();
+        assert!(
+            matches!(&done, super::SendDone::Refused(why) if why.contains("cannot see")),
+            "{done:?}"
+        );
+        assert_eq!(received(&log), "", "the program got something");
+        // `--clear` cannot help there either: it sees nothing to clear.
+        let done = send_into(&mut pane, "", true, false, true).unwrap();
+        assert_eq!(done, super::SendDone::Cleared(None));
+        assert_eq!(received(&log), "", "the program got something");
+        // `--append` is the deliberate way past it, typed as always.
+        let done = send_into(&mut pane, "/help", true, false, false).unwrap();
+        assert_eq!(done, super::SendDone::Typed);
+        assert_eq!(received(&log), "/help\r");
+    }
+
+    /// A shell at its prompt says where its command line begins (OSC 133
+    /// `B`); what stands from there to the cursor was written and not run.
+    /// A stand-in, because a real zsh would read a config of its own.
+    #[test]
+    fn send_types_nothing_after_a_shell_line_somebody_began() {
+        let log = log_in("shell");
+        let script = format!(
+            "stty raw -echo; printf '\\033]133;A\\007$ \\033]133;B\\007rm -rf build'; \
+             exec cat > '{}'",
+            log.display()
+        );
+        let mut pane = running(script, &log);
+        assert_eq!(pane.input_line().as_deref(), Some("rm -rf build"));
+        let done = send_into(&mut pane, "ls", true, true, false).unwrap();
+        assert!(matches!(done, super::SendDone::Refused(_)), "{done:?}");
+        assert_eq!(received(&log), "");
+    }
+
+    /// Sessions started for another sit under it, in the order they came,
+    /// also when the orchestrator runs on another machine.
+    #[test]
+    fn worker_sessions_come_under_their_orchestrator() {
+        // (machine, name, who it works for)
+        let of = |m: Option<&str>, n: &str, by: Option<(Option<&str>, &str)>| {
+            (
+                m.map(str::to_owned),
+                n.to_owned(),
+                by.map(|(m, n)| (m.map(str::to_owned), n.to_owned())),
+            )
+        };
+        let items = vec![
+            of(None, "imker", None),
+            of(None, "beta", Some((None, "imker"))),
+            of(Some("laptop"), "work", None),
+            of(None, "alpha", Some((None, "imker"))),
+            // Its orchestrator is on another machine: under it all the same.
+            of(None, "far", Some((Some("laptop"), "work"))),
+            of(None, "deep", Some((None, "alpha"))),
+            // A worker of that worker, back on laptop.
+            of(Some("laptop"), "farther", Some((None, "far"))),
+            // Its orchestrator is not in the list: a root of its own.
+            of(Some("laptop"), "lonely", Some((Some("gone"), "x"))),
+        ];
+        let ordered = tree_order(
+            items,
+            |(m, n, _)| (m.clone(), n.clone()),
+            |(_, _, by)| by.clone(),
+        );
+        let seen: Vec<(&str, usize)> = ordered
+            .iter()
+            .map(|((_, name, _), depth)| (name.as_str(), *depth))
+            .collect();
+        assert_eq!(
+            seen,
+            vec![
+                ("imker", 0),
+                ("beta", 1),
+                ("alpha", 1),
+                ("deep", 2),
+                // Roots keep the order they came in, machine by machine.
+                ("work", 0),
+                ("far", 1),
+                ("farther", 2),
+                ("lonely", 0),
+            ]
+        );
+        // Each is listed in the group of its root, so that every machine's
+        // group stays in one piece: `far` in laptop's, `farther` as well.
+        let groups = root_hosts(&ordered, |(m, _, _)| m.clone());
+        let laptop = Some(String::from("laptop"));
+        assert_eq!(
+            groups,
+            vec![
+                None,
+                None,
+                None,
+                None,
+                laptop.clone(),
+                laptop.clone(),
+                laptop.clone(),
+                laptop
+            ]
+        );
+    }
+
+    /// Two sessions that started each other must not take the list with
+    /// them: each still shows, once.
+    #[test]
+    fn sessions_that_point_at_each_other_still_show() {
+        let items = vec![
+            (String::from("a"), Some(String::from("b"))),
+            (String::from("b"), Some(String::from("a"))),
+            (String::from("c"), None),
+        ];
+        let ordered = tree_order(
+            items,
+            |(name, _)| (None, name.clone()),
+            |(_, by)| by.clone().map(|by| (None, by)),
+        );
+        let mut names: Vec<String> = ordered.iter().map(|((n, _), _)| n.clone()).collect();
+        names.sort();
+        assert_eq!(names, vec!["a", "b", "c"]);
+        assert!(ordered.iter().all(|(_, depth)| *depth == 0));
+    }
+
+    #[test]
+    fn pane_buttons_sit_right_in_the_top_border() {
+        let buttons = pane_buttons(Rect::new(10, 5, 40, 10), false);
+        let labels: Vec<&str> = buttons.iter().map(|b| b.label.trim()).collect();
+        assert_eq!(labels, ["┃", "━", "⤢", "×"]);
+        let close = buttons.last().unwrap();
+        // One cell of border before the corner.
+        assert_eq!((close.area.right(), close.area.y), (48, 5));
+        assert_eq!(close.command, Command::ClosePane);
+        assert_eq!(pane_buttons(Rect::new(0, 0, 40, 10), true).len(), 1);
+        assert!(pane_buttons(Rect::new(0, 0, 20, 10), false).is_empty());
+    }
+    use super::*;
+
+    #[test]
+    fn every_machine_of_the_users_is_a_place_to_start_a_session() {
+        let session = |name: &str, dormant: bool| protocol::SessionInfo {
+            name: name.to_owned(),
+            panes: 1,
+            dormant: dormant.then(|| "closed".to_owned()),
+            ..Default::default()
+        };
+        let stand_in = protocol::SessionInfo {
+            name: protocol::DEFAULT_SESSION.to_owned(),
+            ..Default::default()
+        };
+        let known = vec![
+            // Runs a session: it has its own entries.
+            ("workstation".to_owned(), Ok(vec![session("api", false)])),
+            // Only closed sessions: it vanished from Ctrl+B S.
+            (
+                "desktop".to_owned(),
+                Ok(vec![session("update", true), session("pixelart", true)]),
+            ),
+            ("bare".to_owned(), Ok(vec![stand_in])),
+            (
+                "pi-box".to_owned(),
+                Err("pi-box: ssh: connect timed out".to_owned()),
+            ),
+        ];
+        let unreached = [
+            "fresh".to_owned(),
+            "desktop".to_owned(),
+            "laptop".to_owned(),
+        ];
+        assert_eq!(
+            empty_hosts(&known, &unreached, Some("laptop")),
+            [
+                ("desktop".into(), "nothing runs there yet".into()),
+                ("bare".into(), "nothing runs there yet".into()),
+                ("pi-box".into(), "not reachable: offline".into()),
+                ("fresh".into(), "in the register, not reached yet".into()),
+            ]
+            .map(|(a, b): (String, String)| (a, b))
+        );
+    }
+
+    #[test]
+    fn hosted_windows_come_back_after_a_restart() {
+        let argv: Vec<String> = ["/home/u/.cargo/bin/imkr", "hosted", "box", "3", "dev"]
+            .map(String::from)
+            .to_vec();
+        assert_eq!(
+            hosted_command(&argv).as_deref(),
+            Some("exec /home/u/.cargo/bin/imkr hosted box 3 dev")
+        );
+        let shell: Vec<String> = ["zsh"].map(String::from).to_vec();
+        assert_eq!(hosted_command(&shell), None);
+    }
+
+    #[test]
+    fn edge_bars_stay_at_the_edge_around_the_margin() {
+        let screen = Rect::new(0, 0, 80, 24);
+        let spacing = Spacing {
+            outer_x: 2,
+            outer_y: 1,
+            ..Spacing::default()
+        };
+        let layout = screen_layout(screen, &Bars::default(), &spacing);
+        assert_eq!(layout.bottom, Some(Rect::new(0, 23, 80, 1)));
+        assert_eq!(layout.body, Rect::new(2, 1, 76, 21));
+    }
+
+    #[test]
+    fn outside_fills_only_what_the_shared_screen_leaves() {
+        let text =
+            String::from_utf8(outside(Rect::new(0, 0, 5, 3), Rect::new(0, 0, 3, 2))).unwrap();
+        // Two dots right of the first two rows, a full row below.
+        assert!(text.contains("\x1b[1;4H··"));
+        assert!(text.contains("\x1b[2;4H··"));
+        assert!(text.contains("\x1b[3;1H·····"));
+        // A client exactly the shared size gets nothing but the reset.
+        assert_eq!(
+            outside(Rect::new(0, 0, 3, 2), Rect::new(0, 0, 3, 2)),
+            b"\x1b[0;2m\x1b[0m"
+        );
+    }
+
+    #[test]
+    fn inset_bars_move_in_with_the_margin_a_gap_from_the_panes() {
+        let screen = Rect::new(0, 0, 80, 24);
+        let spacing = Spacing {
+            outer_x: 2,
+            outer_y: 1,
+            gap_y: 1,
+            bottom_bar: BarEdge::Inset,
+            ..Spacing::default()
+        };
+        let layout = screen_layout(screen, &Bars::default(), &spacing);
+        assert_eq!(layout.bottom, Some(Rect::new(2, 22, 76, 1)));
+        assert_eq!(layout.body, Rect::new(2, 1, 76, 20));
+    }
+
+    #[test]
+    fn bars_take_lines_on_their_side() {
+        let screen = Rect::new(0, 0, 80, 24);
+        let layout = screen_layout(screen, &Bars::default(), &Spacing::default());
+        assert_eq!(layout.top, None);
+        assert_eq!(layout.body, Rect::new(0, 0, 80, 23));
+        assert_eq!(layout.bottom, Some(Rect::new(0, 23, 80, 1)));
+
+        let split = Bars {
+            control: Placement::Bottom,
+            tabs: Placement::Top,
+            path: Placement::Off,
+            ..Bars::default()
+        };
+        let layout = screen_layout(screen, &split, &Spacing::default());
+        assert_eq!(layout.top, Some(Rect::new(0, 0, 80, 1)));
+        assert_eq!(layout.body, Rect::new(0, 1, 80, 22));
+        assert_eq!(layout.bottom, Some(Rect::new(0, 23, 80, 1)));
+    }
+
+    #[test]
+    fn long_paths_keep_their_end() {
+        assert_eq!(
+            shorten("~/Development/beehive", 40),
+            "~/Development/beehive"
+        );
+        assert_eq!(shorten("~/Development/beehive", 8), "…beehive");
+        assert_eq!(shorten("~/x", 1), "");
+    }
+}

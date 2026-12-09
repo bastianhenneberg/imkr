@@ -1,0 +1,689 @@
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use ratatui::crossterm::event::{KeyCode, KeyEvent};
+
+use crate::agent::AgentState;
+use crate::layout::PaneId;
+use crate::locks::Recover;
+use crate::pane::Pane;
+use crate::protocol::{self, RenameTarget};
+use crate::sidebar;
+
+use super::{
+    Action, App, Boss, Mode, Place, hosted_command, root_hosts, short_problem, tilde, tree_order,
+};
+
+/// The sessions on the client's machine, with their agents if the client
+/// sent them, else just by name, as clients from before do.
+fn origin_infos(origin: &protocol::Origin) -> Vec<protocol::SessionInfo> {
+    if !origin.infos.is_empty() {
+        return origin.infos.clone();
+    }
+    origin
+        .sessions
+        .iter()
+        .map(|name| protocol::SessionInfo {
+            name: name.clone(),
+            ..Default::default()
+        })
+        .collect()
+}
+
+/// The pane a window shows from another machine (`imkr hosted H PANE
+/// [SESSION]`): host, session and pane there.
+fn hosted_target(argv: &[String]) -> Option<(String, String, PaneId)> {
+    hosted_command(argv)?;
+    let host = argv.get(2)?.clone();
+    let pane = argv.get(3)?.parse().ok()?;
+    let session = argv
+        .get(4)
+        .cloned()
+        .unwrap_or_else(|| protocol::DEFAULT_SESSION.to_owned());
+    Some((host, session, pane))
+}
+
+impl App {
+    /// The state to show for pane `id`: done while an idle agent has not
+    /// been looked at.
+    pub(super) fn shown_state(&self, id: PaneId) -> Option<AgentState> {
+        let (state, _) = self.agents.get(&id)?;
+        if *state == AgentState::Idle && self.unseen.contains(&id) {
+            Some(AgentState::Done)
+        } else {
+            Some(*state)
+        }
+    }
+
+    /// The name of the window pane `id` is in, else the name of its
+    /// directory, which is what the sidebar calls a window without one.
+    pub(super) fn window_name_of(&self, id: PaneId) -> Option<String> {
+        let n = self.workspace_of(id)?;
+        let ws = self.workspace_ref(n)?;
+        ws.name.clone().or_else(|| {
+            let cwd = self.panes.get(&ws.focus)?.cwd()?;
+            Some(cwd.file_name()?.to_string_lossy().into_owned())
+        })
+    }
+
+    /// The number of the workspace that contains pane `id`.
+    /// This session's agent dots: each agent's state and window.
+    pub(super) fn own_dots(&self) -> Vec<(AgentState, Option<u8>)> {
+        let mut dots: Vec<(AgentState, Option<u8>)> = self
+            .panes
+            .keys()
+            .filter_map(|&id| Some((self.shown_state(id)?, self.workspace_of(id))))
+            .collect();
+        protocol::sort_dots(&mut dots);
+        dots
+    }
+
+    pub(super) fn workspace_of(&self, id: PaneId) -> Option<u8> {
+        if self.ws.contains(id) {
+            return Some(self.workspace);
+        }
+        self.hidden
+            .iter()
+            .find_map(|(n, ws)| ws.contains(id).then_some(*n))
+    }
+
+    /// Shows pane `id`, switching to its workspace if needed.
+    pub(super) fn reveal(&mut self, id: PaneId) {
+        if !self.ws.contains(id) {
+            let Some(n) = self.workspace_of(id) else {
+                return;
+            };
+            self.show(n);
+        }
+        self.ws.focus(id);
+    }
+
+    /// What the sidebar shows.
+    pub(super) fn sidebar_data(&self) -> sidebar::Data {
+        let dir_name = |id: PaneId| {
+            self.panes
+                .get(&id)
+                .and_then(Pane::cwd)
+                .and_then(|cwd| cwd.file_name().map(|n| n.to_string_lossy().into_owned()))
+                .unwrap_or_default()
+        };
+        let workspaces = self
+            .workspaces()
+            .into_iter()
+            .map(|n| {
+                let ws = if n == self.workspace {
+                    &self.ws
+                } else {
+                    &self.hidden[&n]
+                };
+                let states: Vec<AgentState> = ws
+                    .panes()
+                    .iter()
+                    .filter_map(|id| self.shown_state(*id))
+                    .collect();
+                sidebar::WorkspaceRow {
+                    number: n,
+                    name: ws.name.clone().unwrap_or_else(|| dir_name(ws.focus)),
+                    active: n == self.workspace,
+                    state: states.iter().copied().min_by_key(|s| sidebar::urgency(*s)),
+                    agents: states.len(),
+                }
+            })
+            .collect();
+
+        let now = Instant::now();
+        let mut agents: Vec<sidebar::AgentRow> = self
+            .agents
+            .iter()
+            .filter_map(|(&id, &(_, since))| {
+                let pane = self.panes.get(&id)?;
+                Some(sidebar::AgentRow {
+                    pane: id,
+                    program: pane
+                        .name
+                        .clone()
+                        .or_else(|| pane.program())
+                        .unwrap_or_default(),
+                    workspace: self.workspace_of(id)?,
+                    dir: self.window_name_of(id).unwrap_or_else(|| dir_name(id)),
+                    state: self.shown_state(id)?,
+                    since: now - since,
+                    focused: id == self.ws.focus,
+                    meta: pane.meta_label(),
+                    title: pane.title(),
+                })
+            })
+            .collect();
+        // Those that need the user first, and among them the longest waiting.
+        agents.sort_by_key(|a| {
+            (
+                sidebar::urgency(a.state),
+                std::cmp::Reverse(a.since),
+                a.pane,
+            )
+        });
+
+        let branch = self.focused_cwd().and_then(|cwd| sidebar::git_branch(&cwd));
+        // Taken apart from the rest: `machine_label` below takes the lock.
+        let phones = self
+            .places
+            .lock()
+            .unwrap()
+            .web
+            .iter()
+            .map(|seen| (seen.device.clone(), seen.viewing.clone()))
+            .collect();
+        let keepers = self.keeper_places(&self.places.lock_ok().clone());
+        sidebar::Data {
+            phones,
+            workspaces,
+            sessions: self.session_rows(),
+            other_agents: self
+                .other_agents()
+                .into_iter()
+                .enumerate()
+                .filter_map(|(index, (place, agent))| {
+                    Some(sidebar::OtherAgentRow {
+                        keeper: keepers.contains(&place),
+                        machine: self.machine_label(place.host.as_deref()),
+                        session: place.name,
+                        index,
+                        program: agent.program,
+                        workspace: agent.workspace,
+                        dir: agent.dir,
+                        state: AgentState::from_name(&agent.state)?,
+                        since: Duration::from_secs(agent.since),
+                        title: agent.title,
+                    })
+                })
+                .collect(),
+            here: self.machine_label(None),
+            session: protocol::session_name(),
+            keeper: self.keeper,
+            popups: self.popup_rows(),
+            agents,
+            branch,
+            changes: self.git.as_ref().map_or_default(|g| g.changes.clone()),
+            files: self.file_rows(),
+        }
+    }
+
+    /// The sessions for the sidebar: those here, this one with its own
+    /// agents, then every other machine's. Only running ones: those that
+    /// stopped or were closed are in `Ctrl+B S`.
+    pub(super) fn session_rows(&self) -> Vec<sidebar::SessionRow> {
+        let current = protocol::session_name();
+        let places = self.places.lock_ok().clone();
+        let mut here = places.local.clone();
+        let states: Vec<AgentState> = self
+            .panes
+            .keys()
+            .filter_map(|id| self.shown_state(*id))
+            .collect();
+        let mut own = protocol::SessionInfo {
+            name: current.clone(),
+            keeper: self.keeper,
+            ..Default::default()
+        };
+        for state in states {
+            *own.agents.entry(state.name().to_owned()).or_default() += 1;
+        }
+        here.push(own);
+        // What runs first, keepers on top, then what can come back.
+        here.sort_by(|a, b| {
+            (a.dormant.is_some(), !a.keeper, &a.name).cmp(&(
+                b.dormant.is_some(),
+                !b.keeper,
+                &b.name,
+            ))
+        });
+        let row = |host: Option<String>, info: &protocol::SessionInfo| sidebar::SessionRow {
+            current: host.is_none() && info.name == current,
+            machine: self.machine_label(host.as_deref()),
+            dots: if host.is_none() && info.name == current {
+                self.own_dots()
+            } else {
+                info.dots()
+            },
+            // The address as it stands; the label and the indent come
+            // once the whole list is in (`tree_order`).
+            by: Some(info.by.clone()).filter(|by| !by.is_empty()),
+            depth: 0,
+            elsewhere: None,
+            host,
+            name: info.name.clone(),
+            problem: None,
+            offline: false,
+            dormant: info.dormant.is_some(),
+            keeper: info.keeper,
+            questions: info.questions,
+        };
+        let mut rows: Vec<sidebar::SessionRow> = here.iter().map(|info| row(None, info)).collect();
+        if let Some(origin) = self.origin.clone() {
+            let mut infos = origin_infos(&origin);
+            infos.sort_by_key(|info| !info.keeper);
+            for info in infos {
+                rows.push(row(Some(origin.host.clone()), &info));
+            }
+        }
+        for (host, sessions) in &self.known_hosts() {
+            match sessions {
+                // Nothing runs there: said so, not shown as a session.
+                Ok(sessions) if !sessions.iter().any(protocol::SessionInfo::runs) => {
+                    rows.push(sidebar::SessionRow {
+                        host: Some(host.clone()),
+                        machine: self.machine_label(Some(host)),
+                        name: String::new(),
+                        current: false,
+                        dots: Vec::new(),
+                        problem: Some("no session yet".into()),
+                        offline: false,
+                        dormant: false,
+                        by: None,
+                        depth: 0,
+                        elsewhere: None,
+                        keeper: false,
+                        questions: 0,
+                    });
+                }
+                Ok(sessions) => {
+                    let mut sessions: Vec<&protocol::SessionInfo> = sessions.iter().collect();
+                    sessions.sort_by_key(|info| !info.keeper);
+                    rows.extend(
+                        sessions
+                            .into_iter()
+                            .map(|info| row(Some(host.clone()), info)),
+                    );
+                }
+                Err(e) => {
+                    rows.push(sidebar::SessionRow {
+                        host: Some(host.clone()),
+                        machine: self.machine_label(Some(host)),
+                        name: String::new(),
+                        current: false,
+                        dots: Vec::new(),
+                        problem: Some(short_problem(e)),
+                        offline: true,
+                        dormant: false,
+                        by: None,
+                        depth: 0,
+                        elsewhere: None,
+                        keeper: false,
+                        questions: 0,
+                    });
+                    // What ran there when it last answered, greyed out.
+                    let seen = places.last_seen.get(host).cloned().unwrap_or_default();
+                    for name in seen {
+                        rows.push(sidebar::SessionRow {
+                            host: Some(host.clone()),
+                            machine: self.machine_label(Some(host)),
+                            name,
+                            current: false,
+                            dots: Vec::new(),
+                            problem: None,
+                            offline: true,
+                            dormant: false,
+                            by: None,
+                            depth: 0,
+                            elsewhere: None,
+                            keeper: false,
+                            questions: 0,
+                        });
+                    }
+                }
+            }
+        }
+        rows.retain(|row| !row.dormant);
+        // Every session that was started for another, right under it;
+        // the own session's mark comes from this server, not the poll.
+        if let Some(mine) = rows
+            .iter_mut()
+            .find(|row| row.current && row.host.is_none())
+        {
+            mine.by.clone_from(&self.by);
+        }
+        let bosses = self.boss_map(rows.iter().filter_map(|row| row.by.as_deref()));
+        let running = |by: &str| matches!(bosses.get(by), Some(Boss::Running(_)));
+        let ordered = tree_order(
+            rows,
+            |row| (row.host.clone(), row.name.clone()),
+            |row| {
+                let by = row.by.as_deref()?;
+                // An orchestrator whose pane is gone keeps no worker
+                // under it: the session is on its own, and says so.
+                running(by).then_some(())?;
+                let place = self.by_place(by, row.host.as_deref())?;
+                Some((place.host, place.name))
+            },
+        );
+        // A worker from another machine sits in its orchestrator's group
+        // and names its own machine in the line.
+        let roots = root_hosts(&ordered, |row| row.host.clone());
+        ordered
+            .into_iter()
+            .zip(roots)
+            .map(|((mut row, depth), root)| {
+                row.depth = depth;
+                if row.host != root {
+                    row.elsewhere = Some(self.machine_word(row.host.as_deref()));
+                    row.machine = self.machine_label(root.as_deref());
+                }
+                // Under its orchestrator the arrow says it; otherwise the
+                // line underneath names it, and says when it is gone.
+                row.by = match (depth, row.by.take()) {
+                    (0, Some(by)) => {
+                        let boss = bosses.get(&by).cloned().unwrap_or(Boss::Unknown);
+                        Some(Self::by_label(&by, &boss))
+                    }
+                    _ => None,
+                };
+                row
+            })
+            .collect()
+    }
+
+    /// This machine's name as the user knows it: the name their client
+    /// reached it by, else its hostname.
+    pub(super) fn own_name(&self) -> String {
+        self.origin
+            .as_ref()
+            .and_then(|o| o.via.clone())
+            .unwrap_or_else(protocol::hostname)
+    }
+
+    /// The agents of the other sessions, here and elsewhere: grouped by
+    /// session, those that need the user first.
+    pub(super) fn other_agents(&self) -> Vec<(Place, protocol::AgentInfo)> {
+        let local = self.places.lock_ok().local.clone();
+        let hosts = self.known_hosts();
+        let mut groups: Vec<(Option<String>, &protocol::SessionInfo)> =
+            local.iter().map(|s| (None, s)).collect();
+        // The machine the user sits at, as their client last told.
+        let origin = self.origin.clone();
+        if let Some(origin) = &origin {
+            for session in &origin.infos {
+                groups.push((Some(origin.host.clone()), session));
+            }
+        }
+        for (host, sessions) in &hosts {
+            for session in sessions.iter().flatten() {
+                groups.push((Some(host.clone()), session));
+            }
+        }
+        // Agents shown here in a window of their own are this session's.
+        let hosted: Vec<(String, String, PaneId)> = self
+            .panes
+            .values()
+            .filter_map(|pane| hosted_target(&pane.foreground_argv()))
+            .collect();
+        let mut out = Vec::new();
+        for (host, session) in groups {
+            let mut agents = session.agent_panes.clone();
+            agents.retain(|agent| {
+                !host.as_ref().is_some_and(|host| {
+                    hosted
+                        .iter()
+                        .any(|(h, s, p)| h == host && *s == session.name && *p == agent.pane)
+                })
+            });
+            agents.sort_by_key(|a| AgentState::from_name(&a.state).map_or(9, sidebar::urgency));
+            for agent in agents {
+                let place = Place {
+                    host: host.clone(),
+                    name: session.name.clone(),
+                    ..Default::default()
+                };
+                out.push((place, agent));
+            }
+        }
+        out
+    }
+
+    /// Switches to the agent in row `i` of the other sessions' agents and
+    /// shows its pane.
+    pub(super) fn go_to_other_agent(&mut self, i: usize) {
+        let Some((place, agent)) = self.other_agents().into_iter().nth(i) else {
+            return;
+        };
+        if place.host.is_some() && !self.active_caps().is_some_and(|caps| caps.hosts) {
+            self.flash =
+                Some("this terminal's imkr is too old for other machines, reattach".into());
+            return;
+        }
+        // Clients from before only know sessions, not panes in them.
+        if self.active_caps().is_some_and(|caps| caps.panes) {
+            self.switch_session(format!("{}#{}", place.target(), agent.pane));
+        } else {
+            self.switch_session(place.target());
+        }
+    }
+
+    /// Machine `host` (`None`: this one) as the user sees it: `⌂` for the
+    /// one their client runs on, `⇄` for the others. `None` for this one
+    /// when they sit at it and no other machine is known: nothing to tell
+    /// apart then.
+    pub(super) fn machine_label(&self, host: Option<&str>) -> Option<String> {
+        let home = self.origin.as_ref().map(|o| o.host.as_str());
+        match (host, home) {
+            (None, None) if self.places.lock_ok().hosts.is_empty() => None,
+            (None, None) => Some(format!("⌂ {}", protocol::machine_name())),
+            (None, Some(_)) => Some(format!("⇄ {}", self.own_name())),
+            (Some(h), Some(home)) if h == home => Some(format!("⌂ {h}")),
+            (Some(h), _) => Some(format!("⇄ {h}")),
+        }
+    }
+
+    /// Switches to the session in row `i` of the sidebar.
+    pub(super) fn go_to_row(&mut self, i: usize) {
+        let rows = self.session_rows();
+        if let Some(row) = rows.get(i) {
+            let place = Place {
+                host: row.host.clone(),
+                name: row.name.clone(),
+                ..Default::default()
+            };
+            self.go_to(&place);
+        }
+    }
+
+    /// The file tree for the sidebar, with changed files marked.
+    fn file_rows(&self) -> Option<(String, Vec<crate::filetree::Entry>)> {
+        if !self.config.sidebar.files || self.files.root.as_os_str().is_empty() {
+            return None;
+        }
+        let changed: HashSet<PathBuf> = self
+            .git
+            .as_ref()
+            .map_or_default(|g| g.changes.iter().map(|c| g.root.join(&c.path)).collect());
+        let mut entries = self.files.entries.clone();
+        for entry in &mut entries {
+            entry.changed = !entry.dir && changed.contains(&entry.path);
+        }
+        let root = self.files.root.file_name().map_or_else(
+            || tilde(&self.files.root),
+            |n| n.to_string_lossy().into_owned(),
+        );
+        Some((root, entries))
+    }
+
+    /// Keeps the file tree on the focused pane's project: its repository,
+    /// or else its directory.
+    pub(super) fn refresh_files(&mut self) {
+        if self.sidebar.is_none() || !self.config.sidebar.files {
+            return;
+        }
+        let root = match (&self.git, self.focused_cwd()) {
+            (Some(git), Some(cwd)) if cwd.starts_with(&git.root) => git.root.clone(),
+            (_, Some(cwd)) => cwd,
+            (_, None) => return,
+        };
+        self.files.refresh(&root);
+    }
+
+    /// Opens or closes a folder of the file tree, or opens a file in
+    /// `$EDITOR`. True for a folder, where the sidebar keeps the keyboard.
+    pub(super) fn open_file(&mut self, i: usize) -> bool {
+        if self.files.toggle(i) {
+            return true;
+        }
+        let Some(entry) = self.files.entries.get(i) else {
+            return false;
+        };
+        let path = entry.path.to_string_lossy().into_owned();
+        let dir = entry.path.parent().map(PathBuf::from);
+        let name = format!("edit {}", entry.name);
+        self.float_script(&name, "\"${EDITOR:-nvim}\" \"$1\"", &[&path], dir);
+        false
+    }
+
+    /// Keeps the row the sidebar's keyboard is on in view.
+    pub(super) fn scroll_sidebar_to_selection(&mut self) {
+        let (Mode::Sidebar(selected), Some(area)) = (self.mode, self.sidebar) else {
+            return;
+        };
+        let height = area.height.saturating_sub(2);
+        let data = self.sidebar_data();
+        self.sidebar_scroll = sidebar::scroll_to_show(&data, height, selected, self.sidebar_scroll)
+            .min(sidebar::max_scroll(&data, height));
+    }
+
+    /// Focuses the agent that has been waiting longest, in any workspace.
+    /// Pressed again, it goes on to the next one.
+    pub(super) fn jump_to_waiting(&mut self) {
+        // Agents waiting for the user first, then those that finished
+        // unseen, each oldest first.
+        let mut waiting: Vec<(PaneId, Instant)> = self
+            .agents
+            .iter()
+            .filter(|(id, (state, _))| {
+                matches!(state, AgentState::Blocked | AgentState::Failed)
+                    || self.shown_state(**id) == Some(AgentState::Done)
+            })
+            .map(|(&id, &(_, since))| (id, since))
+            .collect();
+        waiting.sort_by_key(|&(id, since)| {
+            let urgency = self.shown_state(id).map_or(9, sidebar::urgency);
+            (urgency, since, id)
+        });
+        let Some(&(target, _)) = waiting
+            .iter()
+            .find(|(id, _)| *id != self.ws.focus)
+            .or(waiting.first())
+        else {
+            self.flash = Some("no agent is waiting or done".into());
+            return;
+        };
+        self.reveal(target);
+    }
+
+    pub(super) fn sidebar_focused(&self) -> bool {
+        matches!(self.mode, Mode::Sidebar(_))
+    }
+
+    /// Gives the sidebar the keyboard, with the row of the focused pane's
+    /// agent, or else the active workspace, selected.
+    pub(super) fn focus_sidebar(&mut self) {
+        let targets = sidebar::targets(&self.sidebar_data());
+        let selected = targets
+            .iter()
+            .position(|t| *t == sidebar::Target::Pane(self.ws.focus))
+            .or_else(|| {
+                targets
+                    .iter()
+                    .position(|t| *t == sidebar::Target::Workspace(self.workspace))
+            })
+            .unwrap_or(0);
+        self.mode = Mode::Sidebar(selected);
+    }
+
+    /// The sidebar with the keyboard: j/k move, Enter goes there, r names
+    /// the row's workspace or pane, x closes the row's pane, Esc leaves. In
+    /// the file tree Enter opens a folder or a file, h closes the folder, f
+    /// jumps there.
+    pub(super) fn sidebar_key(&mut self, key: KeyEvent, selected: usize) {
+        let targets = sidebar::targets(&self.sidebar_data());
+        if targets.is_empty() {
+            self.mode = Mode::Normal;
+            return;
+        }
+        let selected = selected.min(targets.len() - 1);
+        let target = targets[selected];
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q' | 'e') => self.mode = Mode::Normal,
+            KeyCode::Down | KeyCode::Char('j') | KeyCode::Tab => {
+                self.mode = Mode::Sidebar((selected + 1) % targets.len());
+            }
+            KeyCode::Up | KeyCode::Char('k') | KeyCode::BackTab => {
+                self.mode = Mode::Sidebar((selected + targets.len() - 1) % targets.len());
+            }
+            KeyCode::Char('g') | KeyCode::Home => self.mode = Mode::Sidebar(0),
+            KeyCode::Char('G') | KeyCode::End => self.mode = Mode::Sidebar(targets.len() - 1),
+            KeyCode::Enter | KeyCode::Char('l') | KeyCode::Right => {
+                self.mode = Mode::Normal;
+                match target {
+                    sidebar::Target::Workspace(n) => self.switch_workspace(n),
+                    sidebar::Target::Session(i) => self.go_to_row(i),
+                    sidebar::Target::Popup(i) => self.toggle_popup_at(i),
+                    sidebar::Target::OtherAgent(i) => self.go_to_other_agent(i),
+                    sidebar::Target::Pane(id) => self.reveal(id),
+                    sidebar::Target::Change(i) => self.open_change(i, false),
+                    sidebar::Target::File(i) => {
+                        if self.open_file(i) {
+                            self.mode = Mode::Sidebar(selected);
+                        }
+                    }
+                }
+            }
+            KeyCode::Char('h') | KeyCode::Left => {
+                if let sidebar::Target::File(i) = target
+                    && let Some(to) = self.files.collapse(i)
+                {
+                    let row = targets
+                        .iter()
+                        .position(|t| *t == sidebar::Target::File(to))
+                        .unwrap_or(selected);
+                    self.mode = Mode::Sidebar(row);
+                }
+            }
+            KeyCode::Char('f') => {
+                if let Some(row) = targets
+                    .iter()
+                    .position(|t| matches!(t, sidebar::Target::File(_)))
+                {
+                    self.mode = Mode::Sidebar(row);
+                }
+            }
+            KeyCode::Char('o') => {
+                if let sidebar::Target::Change(i) = target {
+                    self.mode = Mode::Normal;
+                    self.open_change(i, true);
+                }
+            }
+            KeyCode::Char('r') => match target {
+                sidebar::Target::Workspace(n) => self.start_prompt(RenameTarget::Workspace(n)),
+                sidebar::Target::Pane(id) => self.start_prompt(RenameTarget::Pane(id)),
+                sidebar::Target::Change(_)
+                | sidebar::Target::File(_)
+                | sidebar::Target::Session(_)
+                | sidebar::Target::Popup(_)
+                | sidebar::Target::OtherAgent(_) => {}
+            },
+            KeyCode::Char('x') => match target {
+                sidebar::Target::Pane(id) => self.mode = Mode::Confirm(Action::ClosePane(id)),
+                sidebar::Target::Popup(i) => {
+                    let name = self
+                        .popup_entries()
+                        .into_iter()
+                        .nth(i)
+                        .map(|(name, _)| name);
+                    if let Some(popup) = name.and_then(|name| self.popups.get(&name)) {
+                        self.mode = Mode::Confirm(Action::ClosePane(popup.pane));
+                    }
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+}

@@ -1,0 +1,1047 @@
+use std::collections::HashSet;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use anyhow::Result;
+
+use crate::agent::{self, AgentState};
+use crate::bindings::Command;
+use crate::layout::{Axis, PaneId};
+use crate::pane::Pane;
+use crate::protocol::{self, Reply, Request};
+use crate::workspace::Workspace;
+
+use super::{App, INBOX_LINES, SendDone, Throw, imkrs_line, input_standing, type_keys};
+
+/// Up to how many characters a bee's message goes into its keeper's
+/// conversation in full; a longer one is a report and is filed.
+const REPORT_IN_FULL: usize = 400;
+
+/// How long a filed report is kept, in seconds.
+const REPORTS_KEPT: u64 = 14 * 24 * 3600;
+
+/// Writes the report `text` of bee `from` into keeper `keeper`'s folder,
+/// `berichte/<time>-<bee>.md`, and clears out reports older than
+/// `REPORTS_KEPT`. Returns the file.
+fn file_report(keeper: &str, from: &str, text: &str) -> std::io::Result<std::path::PathBuf> {
+    let folder = crate::keeper::dir(keeper)
+        .map_err(std::io::Error::other)?
+        .join("berichte");
+    std::fs::create_dir_all(&folder)?;
+    let now = crate::persist::now();
+    if let Ok(entries) = std::fs::read_dir(&folder) {
+        for entry in entries.flatten() {
+            let old = entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age.as_secs() > REPORTS_KEPT);
+            if old {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+    let bee: String = from
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let mut path = folder.join(format!("{now}-{bee}.md"));
+    let mut n = 1;
+    while path.exists() {
+        n += 1;
+        path = folder.join(format!("{now}-{bee}-{n}.md"));
+    }
+    std::fs::write(&path, format!("# Report from {from}\n\n{text}\n"))?;
+    Ok(path)
+}
+
+/// What a keeper's conversation gets of a filed report: its
+/// beginning, how long it is and the file to read the whole of it in.
+fn report_line(text: &str, path: &std::path::Path) -> String {
+    let start: String = text.chars().take(160).collect();
+    format!(
+        "{}… [report, {} characters — read it whole before acting on it: {}]",
+        start.trim_end(),
+        text.chars().count(),
+        path.display()
+    )
+}
+
+/// Whether a state an agent just reported shows that it survived a
+/// hand-over of its mail, so the copy kept for it can go.
+///
+/// Any state at all counts. `Pane::handed` only has to answer one
+/// question: is the agent that was given the mail still there and running
+/// its hooks? A living agent reports constantly, and the hand-over's own
+/// report arrives before `Request::TakeMail` in the same `imkr status`
+/// run — so the next report is a later one.
+///
+/// `Working` alone would not do, tempting as it is. After a `Stop` with
+/// `decision: block` the agent carries on in the same run without a new
+/// user prompt, so it reports `working` only if it uses a tool. One that
+/// answers a message in text alone — "understood, doing it" — never fires
+/// a hook that says working, and the copy would sit there until the next
+/// SIGTERM and then be delivered a second time. Waiting for a signal that
+/// does not always come turns the rare duplicate into the normal case.
+///
+/// Whoever tightens this because a stricter signal sounds safer: name the
+/// hook that reports it on a turn where the agent answers in text alone.
+/// There is none. The absence of this signal is what triggers a
+/// re-delivery, so a signal that rarely arrives makes re-delivery the
+/// default — worse than the loss it was built against.
+fn handed_done(reported: Option<AgentState>) -> bool {
+    reported.is_some()
+}
+
+/// Who typed with `Request::Send` when the request does not say: an older
+/// imkr that did not send it, or a caller that left it out.
+const UNKNOWN_SENDER: &str = "an unknown sender";
+
+/// How much of what stands in an input line a refusal quotes: enough to
+/// recognise it, not the whole of a pasted briefing.
+const SHOWN_INPUT: usize = 40;
+
+/// `text` as a refusal quotes it: one line, short enough to recognise.
+fn quoted(text: &str) -> String {
+    let one_line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut shown: String = one_line.chars().take(SHOWN_INPUT).collect();
+    if one_line.chars().count() > SHOWN_INPUT {
+        shown.push('…');
+    }
+    format!("«{shown}»")
+}
+
+/// Why `imkr send` must not type into a pane, `None` when it
+/// may. `standing` is what imkr sees in its input line (`None`: it cannot
+/// see one), `drafting` whether the user began a line there by hand.
+///
+/// What is on the screen decides where imkr can see it. Where it cannot,
+/// it refuses: see the last arm.
+///
+/// `lately`: keys came in so lately that the screen may not show them yet
+/// (`Pane::typed_lately`). Then an empty line on the screen proves
+/// nothing — measured: an `imkr send` right after a paste saw the line
+/// empty and sent the paste along with its own Enter.
+pub(super) fn send_hold(standing: Option<&str>, drafting: bool, lately: bool) -> Option<String> {
+    if lately && standing.is_none_or(|text| text.trim().is_empty()) {
+        return Some("keys went in a moment ago that its screen does not show yet".to_owned());
+    }
+    match standing {
+        Some(text) if !text.trim().is_empty() => {
+            Some(format!("its input line holds {}, unsent", quoted(text)))
+        }
+        Some(_) => None,
+        None if drafting => Some("somebody began a line there and has not sent it".to_owned()),
+        // imkr cannot see this program's input line, so it cannot know
+        // what stands there — and an unknown line is a reason NOT to
+        // type, not a reason to. Not because this is common: it is not
+        // (measured which programs land here, see
+        // `Pane::input_line`: everything but Claude Code and Codex — every
+        // shell measured, vim, pi not measured). Because in this case the
+        // harm has no bound. In an agent a stale line is a prompt; in a
+        // shell — a revived session brings back its windows as shells —
+        // it is a command line, and the Enter of `send` runs whatever
+        // stands there, which nothing can take back. Letting `send` through
+        // here, so that it stays useful for programs imkr does not know,
+        // would weigh the convenience of the common case against harm
+        // that was never measured.
+        // `--append` is the deliberate way past it, for whoever knows
+        // what stands there.
+        None => Some("imkr cannot see its input line and cannot tell what stands there".to_owned()),
+    }
+}
+
+/// Why `imkr send --clear` must not empty an input line holding `standing`,
+/// `None` when it may: only a line imkr filled itself
+/// (`imkrs_line`) is cleared.
+///
+/// What `--clear` throws away may be the half-written line of a person,
+/// which was never stored anywhere and cannot be had back. A stuck message
+/// imkr typed in, it can clear: that one is in `imkr mail`. Everything
+/// else is left to whoever sits at the pane — there is no switch past
+/// this, because a switch that lifts a lock becomes a habit.
+///
+/// `came_over`: the pane came over from another server process (`imkr
+/// update`, a moved window, `Pane::came_over`), and what imkr typed before
+/// that is not known here. Refusing then is fail-closed on purpose — and
+/// the refusal SAYS that this is the reason (the keeper's condition): the
+/// first `--clear` after every update refuses, and without the reason in
+/// the message that looks like a bug somebody goes looking for.
+pub(super) fn clear_hold(
+    standing: &str,
+    filled: Option<Instant>,
+    typed: Option<Instant>,
+    came_over: bool,
+) -> Option<String> {
+    if imkrs_line(filled, typed) {
+        return None;
+    }
+    let shown = quoted(standing);
+    Some(if filled.is_some() {
+        format!(
+            "its input line holds {shown}, and somebody typed into it by hand after imkr \
+             did — that may be a person's work, so nothing was cleared"
+        )
+    } else if came_over {
+        format!(
+            "its input line holds {shown}, and imkr cannot tell who typed that: this pane \
+             came over from an imkr before `imkr update` (or from another session), and \
+             what was typed in before that is not known here. Not an error — it refuses \
+             on purpose, since it may be a person's work, so nothing was cleared"
+        )
+    } else {
+        format!(
+            "its input line holds {shown}, which imkr did not type in itself — it may be \
+             a person's work, so nothing was cleared"
+        )
+    })
+}
+
+/// The keys that empty an input line holding `standing` without sending
+/// anything: per row Ctrl+K (to its end), Ctrl+U (to its
+/// start) and Backspace (into the row above), plus one round more.
+///
+/// Measured on Claude Code: Ctrl+U alone only deletes back to the start of
+/// the row the cursor is on, and a cursor in the middle leaves the rest.
+/// Not Esc Esc, which also empties it but stops an agent that is working,
+/// and never Ctrl+C, which on an empty line ends Claude Code. All three
+/// keys do the same in zsh and bash. Whether it worked, the caller reads
+/// back from the screen — these are keys, not a promise.
+fn clearing_keys(standing: &str) -> String {
+    "\x0b\x15\x7f".repeat(standing.lines().count() + 1)
+}
+
+/// The note `imkr mail` shows for what `send_into` did: who
+/// typed what into the pane, who was refused, who cleared it. `None` for
+/// clearing a line that was empty already — nothing happened to it.
+///
+/// `from` is what the caller said about itself (`Request::Send::from`):
+/// attribution, not proof — whoever wants to lie can. It fully serves to
+/// tell mix-ups apart, and those are the likely case. A note a log shows
+/// looks more certain than it is; this one is attribution only.
+fn send_note(done: &SendDone, from: &str, text: &str, enter: bool) -> Option<protocol::MailNote> {
+    let (what, text, why) = match done {
+        SendDone::Typed => (
+            protocol::MailWhat::Send,
+            if enter {
+                format!("{text} ⏎")
+            } else {
+                text.to_owned()
+            },
+            None,
+        ),
+        SendDone::Refused(why) => (
+            protocol::MailWhat::Refused,
+            text.to_owned(),
+            Some(why.clone()),
+        ),
+        SendDone::Kept(why) => (
+            protocol::MailWhat::Refused,
+            "--clear".to_owned(),
+            Some(why.clone()),
+        ),
+        SendDone::Cleared(Some(was)) if !was.is_empty() => (
+            protocol::MailWhat::Cleared,
+            String::new(),
+            Some(was.clone()),
+        ),
+        SendDone::Cleared(_) => return None,
+    };
+    Some(protocol::MailNote {
+        at: 0,
+        seq: 0,
+        pane: 0,
+        peer: from.to_owned(),
+        sent: false,
+        text,
+        what,
+        about: None,
+        why,
+    })
+}
+
+/// What `Request::Send` does to the pane itself: refuse,
+/// empty its input line, or type. Apart from `App` so that a test can
+/// hand it a real pane and look at what the program in it got.
+pub(super) fn send_into(
+    p: &mut Pane,
+    text: &str,
+    enter: bool,
+    guard: bool,
+    clear: bool,
+) -> Result<SendDone, String> {
+    let program = p.program();
+    let standing = input_standing(p.input_line(), program.as_deref(), &p.screen());
+    if clear {
+        if let Some(was) = standing.as_deref().filter(|was| !was.is_empty()) {
+            if let Some(why) = clear_hold(was, p.filled(), p.last_typed(), p.came_over()) {
+                return Ok(SendDone::Kept(why));
+            }
+            p.write(clearing_keys(was).as_bytes())
+                .map_err(|e| e.to_string())?;
+        }
+        return Ok(SendDone::Cleared(standing));
+    }
+    if guard && let Some(why) = send_hold(standing.as_deref(), p.drafting(), p.typed_lately()) {
+        return Ok(SendDone::Refused(why));
+    }
+    type_keys(p, text, enter)?;
+    Ok(SendDone::Typed)
+}
+
+/// The hook event with which an agent says it took an input line, and so
+/// that what was typed there went off (`Pane::prompts`).
+const PROMPT_EVENT: &str = "UserPromptSubmit";
+
+impl App {
+    /// Answers a request from `imkr status`, `list`, `send` or `new`.
+    pub(super) fn request(&mut self, request: Request) -> Reply {
+        match request {
+            // Needs the connection, see `handle`.
+            Request::Tap { .. } => Err("a tap is asked for on its own connection".into()),
+            Request::Status {
+                pane,
+                state,
+                session,
+                transcript,
+                reason,
+                event,
+                prompt,
+            } => {
+                // An agent in a pane that moved on still reports here.
+                if let Some((socket, there)) = self.moved.get(&pane).cloned() {
+                    let request = Request::Status {
+                        pane: there,
+                        state,
+                        session,
+                        transcript,
+                        reason,
+                        event,
+                        prompt,
+                    };
+                    thread::spawn(move || crate::client::request_at(&socket, request));
+                    return Ok(serde_json::json!({ "pane": pane, "moved": true }));
+                }
+                let p = self.panes.get_mut(&pane).ok_or(format!("no pane {pane}"))?;
+                p.reported = state;
+                p.failure = reason;
+                // The agent took an input line: the only proof that what
+                // was typed there really went off. What it took is
+                // kept with it, because the count alone proved to be
+                // forgeable.
+                if event.as_deref() == Some(PROMPT_EVENT) {
+                    p.note_prompt(prompt);
+                }
+                if session.is_some() {
+                    p.session = session;
+                }
+                if transcript.is_some() {
+                    p.transcript = transcript;
+                }
+                // It reported after a hand-over: the agent is there and
+                // running its hooks, so the copy kept for it can go.
+                // The hand-over's own report came before its
+                // `TakeMail`, so this one is a later one.
+                if handed_done(state) {
+                    p.handed.clear();
+                }
+                if state.is_none() {
+                    p.transcript = None;
+                    p.meta = None;
+                    // Its session ended (`SessionEnd`): whatever starts here
+                    // next has to prove its own hook again, else messages
+                    // would wait for a hook that never comes.
+                    p.takes_mail = false;
+                    // What the old session took proves nothing about what
+                    // is typed to the new one.
+                    p.submitted.clear();
+                }
+                if state.is_none() {
+                    // Its session ended before it acted on what its hook
+                    // fetched: that mail goes back and is said out loud.
+                    self.give_back_mail(pane, "its agent's session ended first");
+                }
+                self.note_sitting(pane);
+                Ok(serde_json::json!({ "pane": pane }))
+            }
+            Request::Notify { text, title, pane } => {
+                let title = match (title, pane) {
+                    (Some(title), _) => title,
+                    (None, Some(id)) => self.pane_who(id).unwrap_or_else(|| "imkr".into()),
+                    (None, None) => "imkr".into(),
+                };
+                self.flash = Some(format!("{title}: {text}"));
+                self.send_notification(&title, &text);
+                Ok(serde_json::json!({ "notified": true }))
+            }
+            Request::List => Ok(self.list()),
+            Request::Rename { target, name } => self.rename(target, name),
+            Request::Note { pane, text } => {
+                let id = pane.unwrap_or(self.ws.focus);
+                let pane = self.panes.get_mut(&id).ok_or(format!("no pane {id}"))?;
+                if let Some(text) = text.map(|t| t.trim().to_owned()).filter(|t| !t.is_empty()) {
+                    pane.notes.push(crate::persist::Note { text, sent: false });
+                }
+                Ok(serde_json::json!({ "pane": id, "notes": pane.notes }))
+            }
+            Request::Popup {
+                name,
+                title,
+                command,
+                cwd,
+            } => {
+                self.toggle_popup(&name, title, &command, cwd.as_deref())
+                    .map_err(|e| format!("{e:#}"))?;
+                Ok(serde_json::json!({ "popup": name, "shown": self.popup_shown }))
+            }
+            Request::Places => {
+                let hosts: Vec<protocol::HostInfo> = self
+                    .places
+                    .lock()
+                    .unwrap()
+                    .hosts
+                    .iter()
+                    .filter_map(|(host, sessions)| {
+                        Some(protocol::HostInfo {
+                            host: host.clone(),
+                            sessions: sessions.as_ref().ok()?.clone(),
+                        })
+                    })
+                    .collect();
+                serde_json::to_value(hosts).map_err(|e| e.to_string())
+            }
+            Request::Operator => {
+                if self.clients.is_empty() {
+                    return Err("nobody is attached to this session".into());
+                }
+                // The client the user last typed into, not the active one:
+                // that is also whichever attached or resized last.
+                let typed = self
+                    .clients
+                    .iter()
+                    .filter_map(|c| Some((c.typed_at?, c)))
+                    .max_by_key(|&(at, _)| at);
+                let (origin, idle) = match typed {
+                    Some((at, c)) => (c.caps.origin.clone(), Some(at.elapsed().as_secs())),
+                    None => (self.newest_origin(), None),
+                };
+                // A client on this machine tells no origin: the user sits here.
+                Ok(serde_json::json!({
+                    "machine": origin
+                        .as_ref()
+                        .map_or_else(protocol::machine_name, |o| o.host.clone()),
+                    "via": origin.as_ref().and_then(|o| o.via.clone()),
+                    "here": origin.is_none(),
+                    "idle": idle,
+                }))
+            }
+            Request::OpenSessions => {
+                self.open_sessions();
+                Ok(serde_json::json!({}))
+            }
+            Request::NewWindow => {
+                self.run_command(Command::NewWorkspace)
+                    .map_err(|e| format!("{e:#}"))?;
+                Ok(serde_json::json!({}))
+            }
+            Request::Reveal { pane } => {
+                self.reveal(pane);
+                Ok(serde_json::json!({ "pane": pane }))
+            }
+            Request::Seen { pane } => {
+                // Somebody ticked the line off in AI Brain's inbox.
+                // `was` so the caller can tell "cleared" from "there was
+                // nothing": only the first says the ✦ really went.
+                let was = self.unseen.remove(&pane);
+                Ok(serde_json::json!({ "pane": pane, "was": was }))
+            }
+            Request::Flash { text } => {
+                self.flash = Some(text);
+                Ok(serde_json::json!({}))
+            }
+            Request::ScreenAsk { who, what } => Ok(self.screen_ask(&who, &what)),
+            Request::PasteImage { data, ending } => self.paste_image(&data, &ending),
+            Request::UseAccount { tool, name, pane } => {
+                let store = crate::account::Store::here().map_err(|e| format!("{e:#}"))?;
+                let account = store
+                    .find(&tool, &name)
+                    .ok_or(format!("no {tool} account {name}, see `imkr account`"))?;
+                if !store.logged_in(&account) {
+                    return Err(format!(
+                        "{tool} account {name} is not logged in: `imkr account login {tool}:{name}`"
+                    ));
+                }
+                match pane {
+                    // For the session no entry means the default, so
+                    // `standard` is kept when another one is the default.
+                    None if name == store.default_of(&tool) => {
+                        self.accounts.remove(&tool);
+                        Ok(serde_json::json!({ "tool": tool, "account": name }))
+                    }
+                    None => {
+                        self.accounts.insert(tool.clone(), name.clone());
+                        Ok(serde_json::json!({ "tool": tool, "account": name }))
+                    }
+                    Some(id) => self.switch_account(id, &account, Throw::Never, None, None, None),
+                }
+            }
+            Request::SwitchAccount {
+                tool,
+                name,
+                pane,
+                brief,
+                dir,
+                source_session,
+            } => {
+                let store = crate::account::Store::here().map_err(|e| format!("{e:#}"))?;
+                let account = store
+                    .find(&tool, &name)
+                    .ok_or(format!("no {tool} account {name}, see `imkr account`"))?;
+                if !store.logged_in(&account) {
+                    return Err(format!(
+                        "{tool} account {name} is not logged in: `imkr account login {tool}:{name}`"
+                    ));
+                }
+                self.switch_account(
+                    pane,
+                    &account,
+                    Throw::Never,
+                    brief.as_deref(),
+                    dir.as_deref(),
+                    source_session.as_deref(),
+                )
+            }
+            Request::ReloadConfig => {
+                self.reload_config();
+                Ok(serde_json::json!({}))
+            }
+            Request::ReloadPlugins => {
+                self.load_plugins();
+                Ok(serde_json::json!({ "plugins": self.own_plugins.len() }))
+            }
+            Request::Keeper { mark } => {
+                if self.keeper && !mark {
+                    crate::brain::keeper_ended(&protocol::session_name());
+                }
+                self.keeper = mark;
+                Ok(serde_json::json!({ "keeper": mark }))
+            }
+            Request::Go { target } => {
+                self.switch_session(target);
+                Ok(serde_json::json!({}))
+            }
+            Request::MoveWindow { workspace, to } => {
+                self.move_window(workspace.unwrap_or(self.workspace), &to)
+            }
+            Request::Message { to, text, from } => {
+                let pane = self.addressee(&to)?;
+                // As written, line breaks and all, for a report that is filed.
+                let written = text.clone();
+                let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                if let Some(seq) = self.board_message(pane, &from, &text) {
+                    return Ok(serde_json::json!({
+                        "pane": pane,
+                        "queued": false,
+                        "why": null,
+                        "seq": seq,
+                        "agent": self.agent_now(pane).is_some(),
+                        "board": true,
+                    }));
+                }
+                // Anything else from a bee is news of its own: what it said
+                // before is no longer what it waits with.
+                self.pings
+                    .retain(|p| !crate::cli::same_address(&p.from, &from));
+                // An address can be answered; the user in a terminal is no pane.
+                let header = if from.contains(':') {
+                    format!("[imkr message from {from}, answer with: imkr msg {from} <text>]")
+                } else {
+                    format!("[imkr message from {from}]")
+                };
+                // A bee's long report to its keeper: the conversation gets its
+                // beginning and where the rest lies. The user writing
+                // from a terminal has no address and always goes in full.
+                let body = if self.keeper
+                    && from.contains(':')
+                    && !self.config.keeper_reports_in_chat
+                    && text.chars().count() > REPORT_IN_FULL
+                {
+                    match file_report(&protocol::session_name(), &from, &written) {
+                        Ok(path) => report_line(&text, &path),
+                        Err(_) => text.clone(),
+                    }
+                } else {
+                    text.clone()
+                };
+                self.post_mail(pane, &from, &text, format!("{header} {body}"));
+                let seq = self.mail_seq;
+                self.deliver_mail();
+                let queued = self.mailbox.iter().any(|m| m.pane == pane);
+                let why = queued.then(|| self.mail_why(pane)).flatten();
+                // Typed into an agent is not arrived: only the agent's own
+                // word proves that, and `imkr msg --confirm` waits for it.
+                // A pane without an agent — a shell — takes its
+                // Enter and needs no proof.
+                let agent = self.agent_now(pane).is_some();
+                Ok(serde_json::json!({
+                    "pane": pane,
+                    "queued": queued,
+                    "why": why,
+                    "seq": seq,
+                    "agent": agent,
+                }))
+            }
+            Request::Sent { pane, to, text } => {
+                if !self.panes.contains_key(&pane) {
+                    return Err(format!("no pane {pane}"));
+                }
+                self.note_mail(pane, &to, true, &text);
+                Ok(serde_json::json!({}))
+            }
+            Request::TakeMail { pane, digest } => self.take_mail(pane, digest),
+            Request::Overdue {
+                pane,
+                to,
+                text,
+                why,
+            } => {
+                if !self.panes.contains_key(&pane) {
+                    return Err(format!("no pane {pane}"));
+                }
+                self.note_what(
+                    pane,
+                    &to,
+                    true,
+                    &text,
+                    protocol::MailWhat::Overdue,
+                    Some(&why),
+                );
+                let what = format!("your message to {to} has not arrived: {why}");
+                self.flash = Some(format!("✉ {what}"));
+                self.notify(pane, "blocked", &what);
+                Ok(serde_json::json!({ "pane": pane }))
+            }
+            Request::Mail { who } => {
+                let pane = who.as_deref().map(|who| self.addressee(who)).transpose()?;
+                self.mail_state(pane)
+            }
+            Request::Read { pane, lines } => {
+                let p = self.panes.get(&pane).ok_or(format!("no pane {pane}"))?;
+                // `input`: what stands unsent in its input line, `null`
+                // where imkr cannot see one. `imkr send --clear`
+                // reads it back to know the line is empty.
+                Ok(serde_json::json!({
+                    "pane": pane,
+                    "text": p.read(lines),
+                    "input": p.input_line(),
+                }))
+            }
+            Request::Send {
+                pane,
+                text,
+                enter,
+                guard,
+                clear,
+                no_rights,
+                from,
+            } => self.send_keys(pane, &text, enter, guard, clear, no_rights, from),
+            Request::Keys { pane, keys, from } => self.send_named_keys(pane, &keys, from),
+            Request::New {
+                command,
+                float,
+                workspace,
+                cwd,
+                fresh,
+                by,
+                ratio,
+                above,
+                below,
+            } => {
+                // Who asked for the session, not for the pane: given, it
+                // marks this session from now on.
+                self.take_by(by);
+                let axis = if above || below {
+                    Axis::Column
+                } else {
+                    Axis::Row
+                };
+                self.new_pane(&command, float, workspace, cwd, fresh, (axis, ratio, above))
+            }
+            Request::Worktree {
+                name,
+                command,
+                cwd,
+                fresh,
+                by,
+            } => {
+                self.take_by(by);
+                self.worktree_window(&name, &command, cwd, fresh)
+            }
+            Request::Layout { name, save } => self
+                .layout(&name, save)
+                .map(|()| serde_json::json!({ "layout": name, "window": self.workspace })),
+            Request::LastCommand { pane } => self
+                .panes
+                .get(&pane)
+                .map(Pane::last_command)
+                .ok_or(format!("no pane {pane}")),
+            Request::Explain { pane } => self
+                .panes
+                .get(&pane)
+                .map(Pane::explain)
+                .ok_or(format!("no pane {pane}")),
+            Request::Kill { pane } => {
+                if !self.panes.contains_key(&pane) {
+                    return Err(format!("no pane {pane}"));
+                }
+                let popups: HashSet<PaneId> = self.popups.values().map(|p| p.pane).collect();
+                if self.panes.keys().filter(|id| !popups.contains(id)).count() < 2 {
+                    return Err("the last pane is not closed this way".into());
+                }
+                self.close(pane);
+                Ok(serde_json::json!({ "pane": pane, "closed": true }))
+            }
+            Request::Snapshot => serde_json::to_value(self.saved()).map_err(|e| e.to_string()),
+            Request::RenameSession { name } => {
+                self.rename_session(&name)?;
+                Ok(serde_json::json!({ "session": name }))
+            }
+            Request::Upgrade { exe } => {
+                if !exe.is_file() {
+                    return Err(format!("{} does not exist", exe.display()));
+                }
+                self.upgrade_to = Some(exe);
+                Ok(serde_json::json!({ "panes": self.panes.len() }))
+            }
+        }
+    }
+
+    /// Every pane with its workspace, program, state and directory.
+    pub(super) fn list(&self) -> serde_json::Value {
+        let mut panes = Vec::new();
+        let mut all: Vec<(u8, &Workspace)> = self.hidden.iter().map(|(n, ws)| (*n, ws)).collect();
+        all.push((self.workspace, &self.ws));
+        all.sort_by_key(|(n, _)| *n);
+        for (n, ws) in all {
+            for (id, _) in ws.rects(self.body) {
+                let Some(pane) = self.panes.get(&id) else {
+                    continue;
+                };
+                panes.push(serde_json::json!({
+                    "pane": id,
+                    "workspace": n,
+                    "floating": ws.is_floating(id),
+                    "focused": n == self.workspace && id == self.ws.focus,
+                    "program": pane.program(),
+                    "state": self.shown_state(id).map(AgentState::name),
+                    "since": self.agents.get(&id).map(|(_, since)| since.elapsed().as_secs()),
+                    "cwd": pane.cwd(),
+                    "session": pane.session,
+                    "name": pane.name,
+                    "workspace_name": ws.name,
+                    // The session's, repeated per pane like its window's
+                    // name: the reply is a list of panes, and this is how
+                    // `client::local_sessions` reads session-wide things.
+                    "by": self.by,
+                    "keeper": self.keeper,
+                    "meta": pane.meta().map(agent::Meta::label),
+                    "title": Some(pane.title()).filter(|t| !t.is_empty()),
+                    "account": pane.account(),
+                    "tail": matches!(
+                        self.shown_state(id),
+                        Some(AgentState::Blocked | AgentState::Done | AgentState::Failed)
+                    )
+                    .then(|| agent::tail(pane.screen().screen(), INBOX_LINES)),
+                }));
+            }
+        }
+        serde_json::Value::Array(panes)
+    }
+
+    /// `Request::Send`: types into pane `pane`, refuses to, or empties its
+    /// input line, and notes which for `imkr mail`.
+    ///
+    /// The refusal is the default of `imkr send` (`guard`), not something
+    /// to remember: "look into the pane before you send" is a procedure,
+    /// and a procedure that needs discipline is no lock. A sentence nobody
+    /// owned up to once stood unsent in a bee's input line, the opposite of
+    /// what its keeper had decided; the keeper's next `send` would have sent
+    /// it along. Had it been `/exit` or `git push --force`, the keeper's own
+    /// message would have set it off.
+    #[allow(clippy::too_many_arguments)]
+    fn send_keys(
+        &mut self,
+        pane: PaneId,
+        text: &str,
+        enter: bool,
+        guard: bool,
+        clear: bool,
+        no_rights: bool,
+        from: Option<String>,
+    ) -> Reply {
+        let from = from.unwrap_or_else(|| UNKNOWN_SENDER.to_owned());
+        let rights = match self.panes.get(&pane) {
+            Some(p) if no_rights => crate::agent::asks_for_rights(&p.screen()),
+            Some(_) => None,
+            None => return Err(format!("no pane {pane}")),
+        };
+        if let Some(rights) = rights {
+            let why = format!(
+                "pane {pane} asks for rights ({rights}): that is the user's to answer, \
+                 nothing was typed, also not with --append. `imkr read --pane {pane}` shows it"
+            );
+            self.note_what(
+                pane,
+                &from,
+                false,
+                text,
+                protocol::MailWhat::Refused,
+                Some(&why),
+            );
+            return Err(why);
+        }
+        let p = self.panes.get_mut(&pane).ok_or(format!("no pane {pane}"))?;
+        let done = send_into(p, text, enter, guard, clear)?;
+        if let Some(note) = send_note(&done, &from, text, enter) {
+            self.note_what(
+                pane,
+                &note.peer,
+                false,
+                &note.text,
+                note.what,
+                note.why.as_deref(),
+            );
+        }
+        match done {
+            SendDone::Cleared(Some(input)) => {
+                Ok(serde_json::json!({ "pane": pane, "input": input }))
+            }
+            SendDone::Cleared(None) => Err(format!(
+                "imkr cannot see the input line of pane {pane}, so it cleared nothing"
+            )),
+            SendDone::Refused(why) => Err(format!(
+                "pane {pane}: {why}, so nothing was typed — the Enter could have sent \
+                 it along. `imkr read --pane {pane}` shows the pane; `--append` types \
+                 anyway, `--clear` throws away a line imkr typed in itself"
+            )),
+            SendDone::Kept(why) => Err(format!(
+                "pane {pane}: {why}. Whoever typed it can delete it in the pane"
+            )),
+            SendDone::Typed => {
+                if enter {
+                    // Nobody's message: there is no delivery to confirm.
+                    self.watch_enter(pane, text, 0, "");
+                }
+                Ok(serde_json::json!({ "pane": pane, "guarded": guard }))
+            }
+        }
+    }
+
+    /// Types the named `keys` into `pane` (`imkr send --key`), or
+    /// none of them: an unknown name, or a pane that asks for rights,
+    /// refuses the lot. Logged like `send`, refusals too.
+    fn send_named_keys(&mut self, pane: PaneId, keys: &[String], from: Option<String>) -> Reply {
+        let from = from.unwrap_or_else(|| UNKNOWN_SENDER.to_owned());
+        let p = self.panes.get(&pane).ok_or(format!("no pane {pane}"))?;
+        if keys.is_empty() {
+            return Err("no key given".into());
+        }
+        let shown = keys
+            .iter()
+            .map(|k| format!("[{k}]"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let refused = match keys.iter().find(|k| crate::keys::named(k, false).is_none()) {
+            Some(unknown) => Some(format!(
+                "{unknown:?} is no key imkr types: {}",
+                crate::keys::NAMED.join(", ")
+            )),
+            None => crate::agent::asks_for_rights(&p.screen()).map(|rights| {
+                format!(
+                    "pane {pane} asks for rights ({rights}): that is the user's to answer, \
+                     no key was typed. `imkr read --pane {pane}` shows it"
+                )
+            }),
+        };
+        if let Some(why) = refused {
+            self.note_what(
+                pane,
+                &from,
+                false,
+                &shown,
+                protocol::MailWhat::Refused,
+                Some(&why),
+            );
+            return Err(why);
+        }
+        let p = self.panes.get_mut(&pane).ok_or(format!("no pane {pane}"))?;
+        p.note_input();
+        for key in keys {
+            let app_cursor = p.screen().screen().application_cursor();
+            let bytes = crate::keys::named(key, app_cursor).unwrap_or_default();
+            p.write(&bytes).map_err(|e| e.to_string())?;
+            // Each its own write, so a program reads each as a key.
+            thread::sleep(Duration::from_millis(20));
+        }
+        self.note_what(pane, &from, false, &shown, protocol::MailWhat::Send, None);
+        Ok(serde_json::json!({ "pane": pane, "keys": keys }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::agent::AgentState;
+
+    use super::super::imkrs_line;
+    use super::{REPORT_IN_FULL, clear_hold, clearing_keys, handed_done, report_line, send_hold};
+
+    /// Who the line belongs to, as `--clear` decides it.
+    #[test]
+    fn a_line_is_imkrs_only_while_nobody_typed_after_it() {
+        use std::time::{Duration, Instant};
+        let then = Instant::now();
+        let later = then + Duration::from_millis(1);
+        assert!(imkrs_line(Some(later), None));
+        assert!(imkrs_line(Some(later), Some(then)));
+        // A key by hand after imkr typed — Enter included.
+        assert!(!imkrs_line(Some(then), Some(later)));
+        // imkr never filled it, or not while it was its own.
+        assert!(!imkrs_line(None, None));
+        assert!(!imkrs_line(None, Some(then)));
+        assert_eq!(clear_hold("x", Some(later), Some(then), false), None);
+        assert_eq!(clear_hold("x", Some(later), Some(then), true), None);
+        let foreign = clear_hold("/exit", None, None, false).unwrap();
+        assert!(foreign.contains("«/exit»") && foreign.contains("did not type"));
+        let by_hand = clear_hold("/exit", Some(then), Some(later), false).unwrap();
+        assert!(by_hand.contains("by hand"));
+        // After `imkr update` the refusal names the update as its reason
+        // (the keeper's condition): otherwise the first `--clear` after
+        // every update looks like a bug.
+        let updated = clear_hold("/exit", None, None, true).unwrap();
+        assert!(updated.contains("imkr update") && updated.contains("Not an error"));
+    }
+
+    /// Why `send` must not type, from what imkr sees.
+    #[test]
+    fn send_holds_only_for_something_unsent() {
+        let hold = |standing, drafting| send_hold(standing, drafting, false);
+        assert_eq!(hold(Some(""), false), None);
+        assert_eq!(hold(Some("  "), false), None);
+        // The screen decides where imkr sees the line, also over a key the
+        // user pressed long ago.
+        assert_eq!(hold(Some(""), true), None);
+        assert!(hold(Some("/exit"), false).unwrap().contains("«/exit»"));
+        // Keys a moment ago: an empty line on the screen proves nothing
+        // yet, the program may not have drawn them (measured with a paste).
+        assert!(send_hold(Some(""), false, true).is_some());
+        assert!(send_hold(None, false, true).is_some());
+        assert!(send_hold(Some("x"), false, true).unwrap().contains("«x»"));
+        // A long one is quoted short, on one line.
+        let long = format!("git push --force\n{}", "x".repeat(200));
+        let why = hold(Some(&long), false).unwrap();
+        assert!(why.contains("«git push --force xxx") && why.contains("…»"));
+        assert!(!why.contains('\n'));
+        // Where it sees no line, a line begun by hand still holds.
+        assert!(hold(None, true).is_some());
+        // And so does a line nobody touched. Returning `None` here, so that
+        // `send` stays useful for programs imkr does not know, would weigh
+        // convenience against harm that has no bound — in a shell the Enter
+        // runs whatever stands there. Unknown is a reason not to
+        // type; `--append` types anyway.
+        assert!(hold(None, false).unwrap().contains("cannot see"));
+    }
+
+    /// "Who typed that into this window?" is one call: every
+    /// `send` leaves its sender in the log `imkr mail` reads — typed,
+    /// refused or cleared.
+    #[test]
+    fn every_send_leaves_its_sender_in_the_log() {
+        use super::{SendDone, send_note};
+        let keeper = "claude@workstation:calendar-pkg/0";
+        let typed = send_note(&SendDone::Typed, keeper, "Variante A", true).unwrap();
+        assert_eq!(typed.what, crate::protocol::MailWhat::Send);
+        assert_eq!(typed.peer, keeper);
+        assert_eq!(typed.text, "Variante A ⏎");
+        let mut shown = serde_json::to_value(&typed).unwrap();
+        shown["pane"] = 3.into();
+        let line = crate::cli::mail_line(&shown);
+        assert!(
+            line.contains(&format!("{keeper} typed into pane 3")),
+            "{line}"
+        );
+        assert!(line.contains("Variante A"), "{line}");
+
+        let refused =
+            send_note(&SendDone::Refused("it holds «x»".into()), keeper, "y", true).unwrap();
+        assert_eq!(refused.what, crate::protocol::MailWhat::Refused);
+        assert_eq!(refused.peer, keeper);
+        let line = crate::cli::mail_line(&serde_json::to_value(&refused).unwrap());
+        assert!(line.contains(keeper) && line.contains("refused"), "{line}");
+
+        let cleared =
+            send_note(&SendDone::Cleared(Some("/exit".into())), keeper, "", true).unwrap();
+        assert_eq!(cleared.why.as_deref(), Some("/exit"));
+        let line = crate::cli::mail_line(&serde_json::to_value(&cleared).unwrap());
+        assert!(line.contains(keeper) && line.contains("/exit"), "{line}");
+        // Emptying an empty line is nothing to note.
+        assert_eq!(
+            send_note(&SendDone::Cleared(Some(String::new())), keeper, "", true),
+            None
+        );
+    }
+
+    /// One round of deleting keys per row of the line, and one more.
+    #[test]
+    fn clearing_keys_reach_every_row() {
+        assert_eq!(clearing_keys("a"), "\x0b\x15\x7f".repeat(2));
+        assert_eq!(clearing_keys("a\nb\nc"), "\x0b\x15\x7f".repeat(4));
+    }
+
+    /// Mail its hook fetched is kept until the agent shows it survived the
+    /// hand-over, and ANY state it reports shows that.
+    ///
+    /// `Working` alone was the obvious candidate and does not work: after a
+    /// `Stop` with `decision: block` the agent carries on in the same run
+    /// without a new user prompt, so it reports working only if it uses a
+    /// tool. One that answers a message in text alone never does — and the
+    /// copy would then sit there until the next SIGTERM and be delivered a
+    /// second time. A proof that does not always arrive turns the rare
+    /// duplicate into the normal case.
+    #[test]
+    fn any_state_an_agent_reports_shows_it_survived_the_hand_over() {
+        let done = handed_done;
+        for state in [
+            AgentState::Idle,
+            AgentState::Done,
+            AgentState::Working,
+            AgentState::Blocked,
+            AgentState::Failed,
+        ] {
+            assert!(done(Some(state)), "{state:?}");
+        }
+        // `SessionEnd` reports no state at all, and that is the one case
+        // that is not proof but the opposite: the agent is gone, and what
+        // it never acted on has to go back.
+        assert!(!done(None));
+    }
+
+    /// A bee's long report reaches its keeper as its beginning and the file
+    /// with the whole of it, never cut off without saying where the rest is.
+    #[test]
+    fn a_long_report_becomes_its_beginning_and_its_file() {
+        let text = format!("Suite grün. {}Ende des Berichts", "Befund ".repeat(80));
+        let line = report_line(&text, std::path::Path::new("/k/berichte/1-b.md"));
+        assert!(line.starts_with("Suite grün."));
+        assert!(line.contains("/k/berichte/1-b.md"));
+        assert!(line.contains(&format!("{} characters", text.chars().count())));
+        assert!(!line.contains("Ende des Berichts"));
+        assert!(line.chars().count() < REPORT_IN_FULL);
+    }
+}
