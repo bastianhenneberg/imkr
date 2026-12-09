@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""#10628 end to end: a keeper starts a review bee with one command, and imkr
+"""End to end: a keeper starts a review bee with one command, and imkr
 writes its briefing, makes its review tree and starts it there. Run after
 cargo build; stdlib only:
 

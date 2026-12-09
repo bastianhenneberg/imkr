@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real Codex #1358: mail reaches a working Codex through its own hooks.
+"""Real Codex: mail reaches a working Codex through its own hooks.
 Usage: cargo build && python3 tests/codex_hook_mail.py --codex /absolute/path/to/codex
 Real Codex frontend against a local dummy Responses provider: no login, no
 account, no real ~/.codex. `imkr hooks --install` runs in a private HOME and

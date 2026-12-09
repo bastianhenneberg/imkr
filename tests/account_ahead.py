@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""E2E #9899: bee starts in the freest account; resting agent moves ahead of
+"""E2E: bee starts in the freest account; resting agent moves ahead of
 the threshold, working one does not; nothing below -> stays.
 Desktop isolation: notifications off, notify-send shim, private DBus/runtime,
 own HOME/state/config, no IMKR_SOCKET."""

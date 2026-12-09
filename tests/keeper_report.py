@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bug #1538 end to end: mail reaches a parked keeper, and a bee tells its
+"""End to end: mail reaches a parked keeper, and a bee tells its
 keeper when it stops. Run after cargo build; stdlib only:
 
     python3 tests/keeper_report.py [path/to/imkr]
@@ -78,7 +78,7 @@ def begin(text, whole=''):
         jobs = True
     if 'TELL:' in text:
         to = text.split('TELL:')[1].split()[0]
-        subprocess.run([imkr, 'msg', to, 'FERTIG, selbst gemeldet von ' + name],
+        subprocess.run([imkr, 'msg', to, 'FERTIG, reported by itself: ' + name],
                        capture_output=True, text=True)
     save(); draw()
 def submit(text):
@@ -109,7 +109,7 @@ while True:
         if what == 'block':
             # A question of its own on the screen, reported as Claude Code's
             # Notification hook does.
-            transcript.append('● Darf ich den Zweig pushen?')
+            transcript.append('● May I push the branch?')
             draw(); hook('blocked', 'Notification')
         if what == 'jobs-end':
             # The job ends, the agent takes up its turn and finishes it.
@@ -157,7 +157,7 @@ def run(binary):
         fake.chmod(0o755)
         config = root / 'config.toml'
         # The notes' wording is what this test reads: in the conversation,
-        # as before #10254 (tests/keeper_board.py covers the board).
+        # as before the board existed (tests/keeper_board.py covers the board).
         config.write_text(f'notifications = "off"\nname = "{MACHINE}"\n'
                           'keeper_pings_in_chat = true\n')
         notify_log = root / 'intercepted-notifications.log'
@@ -250,7 +250,7 @@ def run(binary):
             keeper = start('keeper', 'keeper')
             bee = start('bee', 'bee', '--by', keeper)
             # The keeper had a turn of its own before, its hook fetched mail
-            # since: what one keeper was on 20.11.2026.
+            # since: what one real keeper was on.
             sent = cli('msg', keeper, 'WARMUP')
             print('msg:', sent.returncode, sent.stdout.strip(), sent.stderr.strip())
             need(until(lambda: any('WARMUP' in t for t in observed('keeper')['accepted']), 30), 'warmup')
@@ -286,10 +286,10 @@ def run(binary):
                   told and 'it wrote to you this turn' in last and 'ERGEBNIS' not in last,
                   f'keeper got {got("keeper")}')
             check('(c2) its own message came through as well',
-                  until(lambda: any('selbst gemeldet' in t for t in got('keeper')), 30),
+                  until(lambda: any('reported by itself' in t for t in got('keeper')), 30),
                   f'keeper got {got("keeper")}')
 
-            # (e) The first real report, 20.11.2026: a bee stopped with
+            # (e) The first real report: a bee stopped with
             # background jobs left, in a pane its status row wraps in. It is
             # not done, and its status row is nothing it said.
             # Notes may come in another order than they were sent (by hook
@@ -328,7 +328,7 @@ def run(binary):
             check('(a2) two messages reach a parked keeper without anybody writing to it',
                   arrived, f'held because {whys}; keeper got {got("keeper")[-3:]}')
 
-            # (a) The case of 20.11.2026: the parked keeper, a key that
+            # (a) The real case: the parked keeper, a key that
             # writes nothing (an arrow), then two messages from bees.
             assert until(lambda: not observed('keeper').get('working'), 20)
             time.sleep(6)

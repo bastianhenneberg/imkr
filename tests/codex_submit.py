@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real Codex #1339 regression (duplicate #1343), local dummy Responses provider.
+"""Real Codex submit regression, local dummy Responses provider.
 Usage: python3 tests/codex_submit.py --codex /absolute/path/to/codex
 Add --managed for default daemon mode; the default uses --no-daemon.
 Evidence is retained in a fresh temp directory, printed at startup.
@@ -288,7 +288,7 @@ trust_level = "trusted"
             '/bin/bash', '--noprofile', '--norc')
         shell_output = root / 'shell-output'
         # --append: a bare bash shows imkr no input line, and since idea
-        # #641 send refuses where it cannot see one.
+        # send refuses where it cannot see one.
         cli('submit-shell', 'send', '--append', '--pane', '0', f"printf shell-ok > {shell_output}")
         until(lambda: shell_output.exists(), 'shell command')
         assert shell_output.read_text() == 'shell-ok'

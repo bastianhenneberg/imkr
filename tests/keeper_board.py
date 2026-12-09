@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""#10254 end to end: a bee's done goes to its keeper's board and not into
+"""End to end: a bee's done goes to its keeper's board and not into
 its conversation, the keeper hears of it in one line (with the user's next
 prompt, or after resting), blocked still comes in whole, and the question
 board counts, shows and closes questions. Run after cargo build:
@@ -146,7 +146,7 @@ def run(binary):
             # (2) The user writes to the keeper: the one line rides along,
             # names and states only.
             keeper_resting()
-            tap_text(keeper, 'Wie steht es?\r')
+            tap_text(keeper, 'How is it going?\r')
             told = until(lambda: bool(in_chat('bees that stopped')), 20)
             line = in_chat('bees that stopped')
             check('(2) with the user\'s next prompt the keeper gets one line',
@@ -174,9 +174,9 @@ def run(binary):
                   f'{got("keeper")[-2:]} / {notes(keeper, "status")[-1:]}')
 
             # (5) The question board.
-            first = q('add', '--from', 'bee bee', '--recommend', 'ja, pushen',
-                      'Darf die Biene den Zweig pushen?')
-            second = q('add', '--ref', 'F1', '--stdin', stdin='Und danach mergen?\n')
+            first = q('add', '--from', 'bee bee', '--recommend', 'yes, push',
+                      'May the bee push the branch?')
+            second = q('add', '--ref', 'F1', '--stdin', stdin='Merge then?\n')
             check('(5) questions get F1, F2',
                   first.stdout.strip() == 'F1' and second.stdout.strip() == 'F2',
                   (first.stdout, first.stderr, second.stdout, second.stderr))
@@ -190,17 +190,17 @@ def run(binary):
                   (pane.stdout, pane.stderr, panes))
             shows = lambda text: text in cli('read', f'{MACHINE}:keeper/{board}').stdout
             check('(5) it shows the open questions',
-                  board is not None and until(lambda: shows('F1') and shows('→ ja, pushen')
+                  board is not None and until(lambda: shows('F1') and shows('→ yes, push')
                                               and shows('see F1'), 10),
                   cli('read', f'{MACHINE}:keeper/{board}').stdout)
-            q('answer', 'F1', 'Ja, pushen, aber nicht mergen.')
+            q('answer', 'F1', 'Yes, push, but do not merge.')
             q('drop', 'F2', '--by', 'F1')
             check('(5) answered and dropped ones leave the pane',
                   until(lambda: shows('none open') and not shows('F1'), 10),
                   cli('read', f'{MACHINE}:keeper/{board}').stdout)
             everything = json.loads(q('ls', '--all', '--json').stdout)
             check('(5) the answer is kept word for word',
-                  everything[0].get('answer') == 'Ja, pushen, aber nicht mergen.'
+                  everything[0].get('answer') == 'Yes, push, but do not merge.'
                   and everything[1].get('state') == 'superseded', everything)
             ls = json.loads(cli('ls', '--json').stdout)
             count = next((s.get('questions', 0) for s in ls if s['name'] == 'keeper'), None)
