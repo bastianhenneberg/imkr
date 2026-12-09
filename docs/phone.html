@@ -242,7 +242,9 @@ HTTPS put it behind <code>tailscale serve 4657</code> or the reverse proxy of yo
 <h3 id="for-the-apps">For the apps</h3>
 <p>The native apps pair through the same code, as JSON, and then send their token as
 <code>Authorization: Bearer &lt;token&gt;</code> instead of a cookie. A code is good once and for five wrong tries,
-whether the page or an app tries it.</p>
+whether the page or an app tries it; a code that ran out is only said to have expired. The apps
+speak plain HTTP only to loopback and VPN addresses (100.64.0.0/10, Tailscale and NetBird, inside
+WireGuard) and refuse every other address before they connect.</p>
 <pre><code class="language-text">POST /api/pair   {&quot;code&quot;: &quot;ABCD-EFGH&quot;, &quot;name&quot;: &quot;Pixel&quot;}
               →  {&quot;token&quot;: &quot;…&quot;, &quot;name&quot;: &quot;Pixel&quot;, &quot;machine&quot;: &quot;laptop&quot;, &quot;version&quot;: &quot;…&quot;}
 GET  /api/state                        Authorization: Bearer &lt;token&gt;

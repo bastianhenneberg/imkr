@@ -34,6 +34,12 @@ const PAIR_FOR: u64 = 600;
 /// Wrong codes before a pairing code is dropped.
 const PAIR_TRIES: u32 = 5;
 const COOKIE: &str = "imkr_device";
+/// The longest token looked at: `random_token` makes 64 hex digits.
+const MAX_TOKEN: usize = 128;
+/// What a pairing that has no open code is told, whether the code ran out,
+/// was used, was dropped after wrong tries or never was: no more than that.
+const CODE_EXPIRED: &str =
+    "The code has expired: run `imkr web pair` on the machine for a new one.";
 /// The longest request taken: headers, and a body of text to type.
 const MAX_HEAD: usize = 16 * 1024;
 pub(crate) const MAX_BODY: usize = 256 * 1024;
@@ -646,7 +652,7 @@ fn pair(dir: &Path, code: &str, name: &str) -> Result<(String, String), &'static
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok());
     let Some(mut pairing) = pairing.filter(|p| p.until > now()) else {
-        return Err("No pairing code is open: run `imkr web pair` on the machine.");
+        return Err(CODE_EXPIRED);
     };
     if !same_code(&pairing.code, code) {
         pairing.tries += 1;
@@ -712,11 +718,13 @@ impl HttpRequest {
     /// The device this request comes from, if it is a paired one: by its
     /// cookie (the page), else by `Authorization: Bearer` (the apps).
     fn device(&self, dir: &Path) -> Option<Device> {
-        let token = self.cookie(COOKIE).or_else(|| {
-            self.header("authorization")?
-                .strip_prefix("Bearer ")
-                .map(str::trim)
-        })?;
+        let token = self
+            .cookie(COOKIE)
+            .or_else(|| self.header("authorization")?.strip_prefix("Bearer "))?;
+        // Turned away before any comparison: nothing, or more than a token.
+        if token.is_empty() || token.len() > MAX_TOKEN {
+            return None;
+        }
         load_devices(dir)
             .into_iter()
             .find(|d| same_secret(&d.token, token))
@@ -1741,6 +1749,61 @@ mod tests {
     }
 
     #[test]
+    fn only_a_bearer_token_of_a_tokens_size_is_compared() {
+        let here = here("odd-tokens");
+        // Stored tokens a comparison would match: an empty one (a damaged
+        // file) and an oversized one.
+        let long = "a".repeat(MAX_TOKEN + 1);
+        let devices = [("empty", ""), ("long", long.as_str())].map(|(name, token)| Device {
+            name: name.into(),
+            token: token.into(),
+            paired: now(),
+        });
+        save_devices(&here.dir, &devices).unwrap();
+        for header in [
+            "Bearer ".to_owned(),
+            format!("Bearer {long}"),
+            format!("bearer {long}"),
+            format!("Bearer  {long}"),
+            format!("Token {long}"),
+        ] {
+            let reply = ask(
+                &here,
+                "GET",
+                "/api/state",
+                &[("authorization", &header)],
+                "",
+            );
+            assert_eq!(reply.status, "401 Unauthorized", "{header:.20}");
+        }
+        for cookie in [format!("{COOKIE}="), format!("{COOKIE}={long}")] {
+            let reply = ask(&here, "GET", "/api/state", &[("cookie", &cookie)], "");
+            assert_eq!(reply.status, "401 Unauthorized", "{cookie:.20}");
+        }
+        let _ = std::fs::remove_dir_all(&here.dir);
+    }
+
+    #[test]
+    fn an_expired_code_is_refused_and_said_to_be_no_more_than_expired() {
+        let here = here("expired");
+        let code = new_code(&here.dir).unwrap();
+        let path = pairing_path(&here.dir);
+        let mut pairing: Pairing = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        pairing.until = now() - 1;
+        std::fs::write(&path, serde_json::to_vec(&pairing).unwrap()).unwrap();
+        let right = serde_json::json!({ "code": code, "name": "x" }).to_string();
+        let reply = ask(&here, "POST", "/api/pair", &[], &right);
+        assert_eq!(reply.status, "403 Forbidden");
+        assert_eq!(body(&reply)["error"], CODE_EXPIRED);
+        assert!(load_devices(&here.dir).is_empty());
+        // No code at all reads the same.
+        std::fs::remove_file(&path).unwrap();
+        let reply = ask(&here, "POST", "/api/pair", &[], &right);
+        assert_eq!(body(&reply)["error"], CODE_EXPIRED);
+        let _ = std::fs::remove_dir_all(&here.dir);
+    }
+
+    #[test]
     fn an_app_pairs_in_json_and_its_token_works() {
         let here = here("api-pair");
         let code = new_code(&here.dir).unwrap();
@@ -1767,12 +1830,7 @@ mod tests {
         // The code was good once.
         let reply = ask(&here, "POST", "/api/pair", &json, &asked);
         assert_eq!(reply.status, "403 Forbidden");
-        assert!(
-            body(&reply)["error"]
-                .as_str()
-                .unwrap()
-                .contains("No pairing code")
-        );
+        assert_eq!(body(&reply)["error"], CODE_EXPIRED);
         // Not from another site's page, and not without a code.
         let other = [
             ("origin", "http://evil.example"),
@@ -1801,12 +1859,7 @@ mod tests {
         let right = serde_json::json!({ "code": code, "name": "x" }).to_string();
         let reply = ask(&here, "POST", "/api/pair", &[], &right);
         assert_eq!(reply.status, "403 Forbidden");
-        assert!(
-            body(&reply)["error"]
-                .as_str()
-                .unwrap()
-                .contains("No pairing code")
-        );
+        assert_eq!(body(&reply)["error"], CODE_EXPIRED);
         assert!(load_devices(&here.dir).is_empty());
         let _ = std::fs::remove_dir_all(&here.dir);
     }

@@ -61,7 +61,9 @@ HTTPS put it behind `tailscale serve 4657` or the reverse proxy of your NetBird 
 
 The native apps pair through the same code, as JSON, and then send their token as
 `Authorization: Bearer <token>` instead of a cookie. A code is good once and for five wrong tries,
-whether the page or an app tries it.
+whether the page or an app tries it; a code that ran out is only said to have expired. The apps
+speak plain HTTP only to loopback and VPN addresses (100.64.0.0/10, Tailscale and NetBird, inside
+WireGuard) and refuse every other address before they connect.
 
 ```text
 POST /api/pair   {"code": "ABCD-EFGH", "name": "Pixel"}
