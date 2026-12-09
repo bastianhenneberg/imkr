@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run a reviewed #1339 acceptance archive over SSH on specified hosts.
+"""Run a reviewed Codex submit acceptance archive over SSH on specified hosts.
 Only private /tmp directories and isolated test sessions are created.
 """
 import argparse

@@ -1,4 +1,4 @@
-"""#10603 end to end (`cargo build && python3 tests/keeper_answers.py target/debug/imkr [OLD_IMKR [OUT_DIR]]`):
+"""End to end (`cargo build && python3 tests/keeper_answers.py target/debug/imkr [OLD_IMKR [OUT_DIR]]`):
 the keeper notes its answers to the user's questions (`imkr answer`), the
 bottom pane of the keeper window shows them, Tab there the user's answers to
 the keeper's questions; `imkr question pane` opens the answers pane anew in a
@@ -100,25 +100,25 @@ try:
     old_answers = named('keeper', 'answers')
     check('(1) first window has questions and an answers pane',
           named('keeper', 'questions') is not None and old_answers is not None, panes('keeper'))
-    q('keeper', 'add', 'Darf die Biene pushen?')
-    q('keeper', 'answer', 'F1', 'Ja, pushen, aber nicht mergen.')
+    q('keeper', 'add', 'May the bee push?')
+    q('keeper', 'answer', 'F1', 'Yes, push, but do not merge.')
     # (2) The keeper notes its answers, quotes and all.
-    long = ' '.join(f'Satz{i} mit etwas Text.' for i in range(40))
-    ans('keeper', 'add', '--q', 'Was hat die Biene gemeldet?', long)
-    r = ans('keeper', 'add', '--q', 'Kann Volker jetzt exportieren?',
-            'Ja, seit v0.21.120 auf staging; live nach deinem FREI.')
+    long = ' '.join(f'Sentence{i} with some text.' for i in range(40))
+    ans('keeper', 'add', '--q', 'What did the bee report?', long)
+    r = ans('keeper', 'add', '--q', 'Can the client export now?',
+            'Yes, on staging since v0.21.120; live after your go.')
     check('(2) add --q prints A2', r.stdout.strip() == 'A2', (r.stdout, r.stderr))
-    r = ans('keeper', 'add', '--stdin', stdin='wie weit sind wir mit "connect"?\n'
-            "3 von 5 Bienen fertig, F4 offen; Volker's Export laeuft.\n")
+    r = ans('keeper', 'add', '--stdin', stdin='how far along is "connect"?\n'
+            "3 of 5 bees done, F4 open; the client's export is running.\n")
     check('(2) add --stdin: first line the question', r.stdout.strip() == 'A3', (r.stdout, r.stderr))
-    ans('keeper', 'add', '--q', 'Vertippt', 'falsch')
+    ans('keeper', 'add', '--q', 'Typo', 'wrong')
     r = ans('keeper', 'drop', 'A4')
     check('(2) drop A4', 'A4 dropped' in r.stdout, (r.stdout, r.stderr))
     listed = json.loads(ans('keeper', 'ls', '--json').stdout)
     check('(2) ls --json: three standing, latest first, quotes kept',
           [x['id'] for x in listed] == [3, 2, 1]
-          and listed[0]['question'] == 'wie weit sind wir mit "connect"?'
-          and "Volker's" in listed[0]['text'] and listed[2]['text'] == long, listed)
+          and listed[0]['question'] == 'how far along is "connect"?'
+          and "client's" in listed[0]['text'] and listed[2]['text'] == long, listed)
     all_ids = [x['id'] for x in json.loads(ans('keeper', 'ls', '--all', '--json').stdout)]
     check('(2) dropped answer kept for ls --all', 4 in all_ids, all_ids)
     # (3) question pane opens the answers pane anew, nothing else changes.
@@ -142,8 +142,8 @@ try:
     pane_part = '\n'.join(lines[rk - 1:rm]) if None not in (rk, rm) else ''
     check('(3) keeper tab first, latest first, dropped left out',
           "[keeper's]" in screen and pane_part.find('A3') < pane_part.find('A2') < pane_part.find('A1')
-          and 'A4' not in pane_part and 'Vertippt' not in pane_part, screen)
-    check('(3) a long answer is cut after five rows', '…' in pane_part and 'Satz39' not in pane_part, screen)
+          and 'A4' not in pane_part and 'Typo' not in pane_part, screen)
+    check('(3) a long answer is cut after five rows', '…' in pane_part and 'Sentence39' not in pane_part, screen)
     keep('old-window-keeper-tab.txt', screen)
     # (4) Tab switches to the user's answers and back.
     def read_pane():
@@ -154,7 +154,7 @@ try:
     time.sleep(1.5)
     shown = read_pane()
     check('(4) Tab shows your answers', '[yours]' in shown and 'answers of keeper: 1' in shown
-          and 'Ja, pushen' in shown and 'A1 ' not in shown, shown)
+          and 'Yes, push' in shown and 'A1 ' not in shown, shown)
     keep('your-answers-tab.txt', shown)
     key('\t')
     time.sleep(1.5)
@@ -162,13 +162,13 @@ try:
     check('(4) Tab again: keeper answers', "[keeper's]" in shown and 'A1' in shown, shown)
     # (5) A fresh keeper window gets the new pane right away.
     keeper_like('fresh', NEW)
-    ans('fresh', 'add', '--q', 'Laeuft es?', 'Ja.')
+    ans('fresh', 'add', '--q', 'Does it run?', 'Yes.')
     attach('fresh')
     time.sleep(2.5)
     screen = capture('fresh')
     check('(5) fresh window shows the keeper tab with its answer',
           "[keeper's]" in screen and 'keeper answers of fresh: 1' in screen
-          and 'Laeuft es?' in screen, screen)
+          and 'Does it run?' in screen, screen)
     keep('fresh-window.txt', screen)
     r = q('fresh', 'ls', '--answers')
     check('(5) question ls --answers still lists the user answers', 'answers of fresh: none yet' in r.stdout, r.stdout)

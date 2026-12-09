@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""E2E for #10630: a new session never opens an old one only because it has
+"""E2E: a new session never opens an old one only because it has
 its name.
 
 One test world. The session `work` runs with a window named `old`, then is

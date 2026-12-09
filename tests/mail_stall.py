@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Isolated #1339 integration regression. Run after cargo build; stdlib only.
+"""Isolated mail stall integration regression. Run after cargo build; stdlib only.
 No login, network endpoint, real config, or existing imkr server is used.
 Desktop isolation: notifications off, PATH notify-send shim, private DBus/runtime.
 """

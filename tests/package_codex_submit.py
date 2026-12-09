@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare a portable, credential-free #1339 real Codex acceptance bundle.
+"""Prepare a portable, credential-free real Codex submit acceptance bundle.
 Nothing is installed, started or sent to another host by this packaging command.
 """
 import argparse
@@ -50,7 +50,7 @@ for mode in modes:
 raise SystemExit(0 if all(r['exit'] == 0 for r in results) else 1)
 '''
 
-README = '''Bug #1339 acceptance bundle (session/worktree name retains 1343)
+README = '''Codex submit acceptance bundle (paths keep the numbers 1339 and 1343)
 
 This archive contains executable-only test resources, no credentials, account
 configuration or conversations. Review manifest.json and the two Python scripts.

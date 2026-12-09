@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""E2E for #9900: `imkr operator` names the machine the user last typed at.
+"""E2E: `imkr operator` names the machine the user last typed at.
 
 Three worlds and a fake ssh. The user sits at `alpha`; their client shows the
 session `work` on `beta` and types into it. Then a client from a third

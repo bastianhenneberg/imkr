@@ -1,10 +1,9 @@
-"""#10599 end to end (`cargo build && python3 tests/answers_pane.py target/debug/imkr [OUT_DIR]`):
+"""End to end (`cargo build && python3 tests/answers_pane.py target/debug/imkr [OUT_DIR]`):
 in a test world, a keeper window (agent | questions over mail) has the answers
-pane under its questions; its "yours" tab (Tab, since #10603 the keeper's
+pane under its questions; its "yours" tab (Tab; the keeper's
 answers come first) shows the user's answers, the latest ten first, `a` all
-of them; `imkr question pane` opens it anew without piling panes up. Once
-this compared against an older build; #10603 (tests/keeper_answers.py) took
-that over. OUT_DIR, when given, keeps the screens.
+of them; `imkr question pane` opens it anew without piling panes up. The
+comparison against an older build lives in tests/keeper_answers.py. OUT_DIR, when given, keeps the screens.
 Guard as in tests/keeper_board.py: notifications off, notify-send shim,
 buses pointed at sockets that do not exist, own HOME/XDG/runtime."""
 import json, os, shutil, subprocess, sys, tempfile, time, tomllib
@@ -98,16 +97,16 @@ try:
     check('(1) window has questions and answers',
           named('keeper', 'questions') is not None and named('keeper', 'answers') is not None,
           panes('keeper'))
-    q('add', '--from', 'bee api-fix', '--recommend', 'behalten',
-      'Soll die Biene den alten Zweig loeschen oder behalten, bevor das Release am Freitag rausgeht?')
-    q('add', 'Darf die Biene pushen?')
-    q('add', 'Noch offen: welches Konto fuer die naechste Biene?')
+    q('add', '--from', 'bee api-fix', '--recommend', 'keep',
+      'Should the bee delete the old branch or keep it before the release goes out on Friday?')
+    q('add', 'May the bee push?')
+    q('add', 'Still open: which account for the next bee?')
     for i in range(1, 13):
-        q('add', f'Testfrage {i}: kurze Rueckfrage zur Umsetzung von Teil {i}?')
-    q('answer', 'F1', 'Behalten, nach dem Release loeschen.')
-    q('answer', 'F2', 'Ja, pushen, aber nicht mergen.')
+        q('add', f'Test question {i}: a short question about part {i}?')
+    q('answer', 'F1', 'Keep, delete after release.')
+    q('answer', 'F2', 'Yes, push, but do not merge.')
     for i in range(4, 16):
-        q('answer', f'F{i}', f'Antwort {i - 3}: ja, so machen.')
+        q('answer', f'F{i}', f'Answer {i - 3}: yes, do it that way.')
     q('drop', 'F15', '--by', 'F3')
     before = [p['pane'] for p in panes('keeper')]
     for time_ in ('once', 'twice'):
@@ -146,7 +145,7 @@ try:
     time.sleep(1.5)
     shown = read_answers()
     check('(2) scrolled down, the oldest answer word for word',
-          'F1 ' in shown and 'Release loeschen.' in shown, shown)
+          'F1 ' in shown and 'release.' in shown, shown)
     keep('all-answers.txt', shown)
 
     # (3) A fresh keeper window gets both at once.

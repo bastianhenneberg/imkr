@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-end test of `imkr hosts pair/join` (#605) in three worlds.
+"""End-to-end test of `imkr hosts pair/join` in three worlds.
 
 Run: cargo build && python3 tests/pairing.py   (about five minutes: the
 register travels with the minutely `ls --json` exchange).
@@ -12,9 +12,9 @@ on beta and on alpha; lines nobody of imkr wrote stay byte for byte.
 `server` is never paired, alpha reaches it by a line set up by hand: it
 never stores a key of another machine nor touches its authorized_keys.
 `quiet` has its own key (`hosts key`) but runs no session, so it never
-asks anyone: its key reaches alpha only in its answers (#1376).
+asks anyone: its key reaches alpha only in its answers.
 
-Guard (CLAUDE.md, Test-Abschirmung): notifications off, fake notify-send
+Guard (CLAUDE.md, test shield): notifications off, fake notify-send
 first in PATH, DBus on missing sockets, no DISPLAY/WAYLAND, own runtime/
 HOME/state/config per world, no IMKR_SOCKET, no real ssh (fake by address).
 """
@@ -260,7 +260,7 @@ def main():
     for name in worlds:
         log(f"{name} authorized_keys:\n" + ak(worlds, name))
     # quiet never asked anyone, yet alpha lets it in: its own key came
-    # with its answers to alpha (#1376).
+    # with its answers to alpha.
     wait_for("alpha lets quiet in, though quiet runs no session",
              lambda: "imkr:id-quiet" in ak(worlds, "alpha"))
     log_lines = [json.loads(l) for l in open(os.path.join(BASE, "ssh.log"))]
