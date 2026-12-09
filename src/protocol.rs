@@ -471,6 +471,12 @@ pub enum Request {
         /// Who types, as with `Send`: an attribution, not a proof.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         from: Option<String>,
+        /// The user types (`imkr web`, the app, `send --for-the-user`): also
+        /// `keys::FOR_THE_USER`, and not refused at a rights question, which
+        /// is theirs to answer. An older server ignores it and refuses
+        /// those keys as unknown.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        for_the_user: bool,
     },
     Send {
         pane: PaneId,

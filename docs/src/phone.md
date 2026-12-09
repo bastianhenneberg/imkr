@@ -70,7 +70,13 @@ POST /api/pair   {"code": "ABCD-EFGH", "name": "Pixel"}
               →  {"token": "…", "name": "Pixel", "machine": "laptop", "version": "…"}
 GET  /api/state                        Authorization: Bearer <token>
 POST /api/send   {"session", "pane", "text", "enter", "host"?}   Authorization: Bearer <token>
+POST /api/keys   {"session", "pane", "keys": ["esc", "ctrl-c", …], "host"?}
+POST /api/read   {"session", "pane", "lines"?, "host"?}  →  {"text": "…"}
 ```
+
+`/api/keys` types named keys as the user: those of `imkr send --key` and `ctrl-c`, which only the
+user may type (an agent's `imkr send --key ctrl-c` is refused). `/api/read` gives a pane's last
+`lines` lines (at most 2000, history included), or its screen without `lines`.
 
 ### The same page in AI Brain
 

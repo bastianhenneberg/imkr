@@ -1,7 +1,8 @@
 """End to end for the apps' way into `imkr web`: in a test world, `imkr web` serves on
 loopback, `imkr web pair` opens a code, and the core of the apps (mobile/core, its
 `examples/e2e.rs`) pairs with the link, reads the state, types into a pane; the pane then
-shows the text.
+shows the text, the core reads it back, and the user's Ctrl-C (which an agent may not
+type) stops the program in it.
 
 Run: cargo build && cargo build -p imkr-mobile --example e2e && python3 tests/mobile_api.py
      [OUT_DIR]   (OUT_DIR keeps `imkr web state` of the world, the shape the core reads)
@@ -81,6 +82,13 @@ try:
         OUT.mkdir(parents=True, exist_ok=True)
         (OUT / 'state.json').write_text(cli('web', 'state').stdout)
 
+    # Ctrl-C is the user's: an agent's `send --key ctrl-c` types nothing.
+    cat_pane = next(p['pane'] for s in json.loads(cli('web', 'state').stdout)['sessions']
+                    if s['name'] == 'work' for p in s['all_panes'] if p['program'] == 'cat')
+    r = cli('-s', 'work', 'send', '--pane', str(cat_pane), '--key', 'ctrl-c')
+    check('an agent cannot type ctrl-c', r.returncode != 0 and 'is no key imkr types' in r.stderr,
+          r.stdout + r.stderr)
+
     text = 'hello from the core 7319'
     r = subprocess.run([E2E, link, 'work', 'cat', text], env=env, text=True, capture_output=True,
                        timeout=60)
@@ -99,14 +107,24 @@ try:
     check('sent', 'sent' in steps, steps)
     check('a stranger\'s token: NotPaired', steps.get('stranger', {}).get('not_paired') is True,
           steps.get('stranger'))
-    screen = ''
+    # Read back through the core (`Request::Read` on the pane, before Ctrl-C ends it): once
+    # as typed (the terminal echoes it), once from `cat` — so Enter arrived too.
+    screen = steps.get('read', {}).get('screen', '')
+    check('the core reads the pane: the text, and Enter reached it', screen.count(text) >= 2,
+          screen)
+    if OUT:
+        (OUT / 'pane.txt').write_text(screen)
+        (OUT / 'e2e.jsonl').write_text(r.stdout)
+    check('the user\'s ctrl-c was taken', 'ctrl-c' in steps, steps)
+    still = True
     for _ in range(30):
-        screen = cli('read', f'{MACHINE}:work/{steps.get("sent", {}).get("pane", 0)}').stdout
-        if screen.count(text) >= 2:
+        sessions = json.loads(cli('web', 'state').stdout)['sessions']
+        still = any(p['pane'] == cat_pane for s in sessions if s['name'] == 'work'
+                    for p in s.get('all_panes', []))
+        if not still:
             break
         time.sleep(0.2)
-    # Once as typed (the terminal echoes it), once from `cat`: Enter arrived too.
-    check('the pane shows the text, and Enter reached it', screen.count(text) >= 2, screen)
+    check('ctrl-c stopped cat: its pane is gone', not still, sessions)
     if OUT:
         (OUT / 'pane.txt').write_text(screen)
         (OUT / 'e2e.jsonl').write_text(r.stdout)

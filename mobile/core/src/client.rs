@@ -127,6 +127,39 @@ pub struct Pane {
     pub tail: String,
 }
 
+/// A key the apps' key bar types into a pane. Not `Key`: Compose has one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum PaneKey {
+    Esc,
+    Tab,
+    Up,
+    Down,
+    Left,
+    Right,
+    Enter,
+    /// Stops what runs in the pane: the user's key, not an agent's.
+    CtrlC,
+}
+
+impl PaneKey {
+    /// The name `imkr web` knows it by.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Esc => "esc",
+            Self::Tab => "tab",
+            Self::Up => "up",
+            Self::Down => "down",
+            Self::Left => "left",
+            Self::Right => "right",
+            Self::Enter => "enter",
+            Self::CtrlC => "ctrl-c",
+        }
+    }
+}
+
+/// How many lines of a pane [`ImkrClient::read`] asks for, history included.
+const READ_LINES: u32 = 200;
+
 /// The connection to one paired machine.
 #[derive(uniffi::Object)]
 pub struct ImkrClient {
@@ -183,6 +216,42 @@ impl ImkrClient {
             "enter": enter,
         });
         self.call("api/send", Some(&body)).map(drop)
+    }
+
+    /// Types `keys` into a pane, one after the other, as the user.
+    pub fn keys(
+        &self,
+        host: Option<String>,
+        session: &str,
+        pane: u64,
+        keys: Vec<PaneKey>,
+    ) -> Result<(), ClientError> {
+        let body = serde_json::json!({
+            "host": serde_json::Value::from(host),
+            "session": session,
+            "pane": pane,
+            "keys": keys.into_iter().map(PaneKey::name).collect::<Vec<_>>(),
+        });
+        self.call("api/keys", Some(&body)).map(drop)
+    }
+
+    /// The text of a pane: its last lines, history included, the bottom
+    /// line last.
+    pub fn read(
+        &self,
+        host: Option<String>,
+        session: &str,
+        pane: u64,
+    ) -> Result<String, ClientError> {
+        let body = serde_json::json!({
+            "host": serde_json::Value::from(host),
+            "session": session,
+            "pane": pane,
+            "lines": READ_LINES,
+        });
+        let answer = self.call("api/read", Some(&body))?;
+        let wire: wire::Read = serde_json::from_str(&answer).map_err(|e| not_understood(&e))?;
+        Ok(wire.text)
     }
 }
 
@@ -404,6 +473,11 @@ fn reason(error: &ureq::Error) -> String {
 /// serde type crosses into the apps.
 mod wire {
     use serde::Deserialize;
+
+    #[derive(Deserialize)]
+    pub struct Read {
+        pub text: String,
+    }
 
     #[derive(Deserialize)]
     pub struct Paired {
@@ -656,6 +730,53 @@ mod tests {
             serde_json::json!({ "host": "laptop", "session": "main", "pane": 4,
                                 "text": "yes", "enter": true })
         );
+    }
+
+    #[test]
+    fn keys_go_by_the_names_imkr_web_knows() {
+        let (port, served) = machine(|head, _| checks_token(head, r#"{"pane":4}"#));
+        ImkrClient::new("127.0.0.1".into(), port, TOKEN.into())
+            .keys(
+                None,
+                "work",
+                4,
+                vec![
+                    PaneKey::Esc,
+                    PaneKey::Tab,
+                    PaneKey::Up,
+                    PaneKey::Down,
+                    PaneKey::Left,
+                    PaneKey::Right,
+                    PaneKey::Enter,
+                    PaneKey::CtrlC,
+                ],
+            )
+            .unwrap();
+        let (head, body) = served.join().unwrap();
+        assert!(head.starts_with("POST /api/keys HTTP/1.1\r\n"), "{head}");
+        let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(
+            body,
+            serde_json::json!({ "host": null, "session": "work", "pane": 4,
+                "keys": ["esc", "tab", "up", "down", "left", "right", "enter", "ctrl-c"] })
+        );
+    }
+
+    #[test]
+    fn a_pane_is_read_as_its_text() {
+        let (port, served) =
+            machine(|head, _| checks_token(head, r#"{"text":"$ echo hi\nhi\n$ "}"#));
+        let text = ImkrClient::new("127.0.0.1".into(), port, TOKEN.into())
+            .read(Some("laptop".into()), "work", 2)
+            .unwrap();
+        let (head, body) = served.join().unwrap();
+        assert!(head.starts_with("POST /api/read HTTP/1.1\r\n"), "{head}");
+        let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(
+            body,
+            serde_json::json!({ "host": "laptop", "session": "work", "pane": 2, "lines": 200 })
+        );
+        assert_eq!(text, "$ echo hi\nhi\n$ ");
     }
 
     #[test]

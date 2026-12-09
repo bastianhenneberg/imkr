@@ -1095,6 +1095,8 @@ fn route(here: &Here, request: &HttpRequest) -> Response {
             Response::json(&(here.state)(device.map(|d| d.name)))
         }
         ("POST", "/api/send") if request.same_origin() => send(&request.body),
+        ("POST", "/api/keys") if request.same_origin() => keys(&request.body),
+        ("POST", "/api/read") if request.same_origin() => read(&request.body),
         _ => Response::error("404 Not Found", "nothing here"),
     }
 }
@@ -1208,6 +1210,130 @@ fn send(body: &[u8]) -> Response {
     });
     match reply {
         Ok(value) => Response::json(&value),
+        Err(e) => Response::error("409 Conflict", &format!("{e:#}")),
+    }
+}
+
+#[derive(Deserialize)]
+struct TypeKeys {
+    /// Another machine, by the name ssh reaches it by.
+    #[serde(default)]
+    host: Option<String>,
+    session: String,
+    pane: PaneId,
+    keys: Vec<String>,
+}
+
+/// Types named keys into a pane (`Request::Keys`), as the user: the app's
+/// key bar. Every name is checked here, before anything goes to ssh.
+fn keys(body: &[u8]) -> Response {
+    let Ok(keys) = serde_json::from_slice::<TypeKeys>(body) else {
+        return Response::error("400 Bad Request", "expected session, pane, keys");
+    };
+    if keys.keys.is_empty() {
+        return Response::error("400 Bad Request", "no key given");
+    }
+    if let Some(unknown) = keys
+        .keys
+        .iter()
+        .find(|k| crate::keys::named_for(k, false, true).is_none())
+    {
+        return Response::error(
+            "400 Bad Request",
+            &format!("{unknown:?} is no key imkr types"),
+        );
+    }
+    if let Some(host) = &keys.host {
+        let reply = known_machine(host, &keys.session).and_then(|()| {
+            let pane = keys.pane.to_string();
+            let names = keys.keys.join(",");
+            let from = format!("imkr web at {}", crate::protocol::machine_name());
+            let args = [
+                "-s",
+                &keys.session,
+                "send",
+                "--for-the-user",
+                "--from",
+                &from,
+                "--pane",
+                &pane,
+                "--key",
+                &names,
+            ];
+            crate::client::remote_output(host, &args, "")
+        });
+        return match reply {
+            Ok(_) => Response::json(&serde_json::json!({})),
+            Err(e) => Response::error("409 Conflict", &format!("{e:#}")),
+        };
+    }
+    let reply = session_path(&keys.session).and_then(|path| {
+        crate::client::request_at(
+            &path,
+            Request::Keys {
+                pane: keys.pane,
+                keys: keys.keys,
+                from: Some("imkr web".to_owned()),
+                for_the_user: true,
+            },
+        )
+    });
+    match reply {
+        Ok(value) => Response::json(&value),
+        Err(e) => Response::error("409 Conflict", &format!("{e:#}")),
+    }
+}
+
+/// How many lines `/api/read` gives at most, history included.
+const READ_LINES: usize = 2000;
+
+#[derive(Deserialize)]
+struct ReadPane {
+    #[serde(default)]
+    host: Option<String>,
+    session: String,
+    pane: PaneId,
+    /// The last lines, history included; the screen alone without.
+    #[serde(default)]
+    lines: Option<usize>,
+}
+
+/// The text of a pane (`Request::Read`), for the app's pane view:
+/// `{"text": …}`.
+fn read(body: &[u8]) -> Response {
+    let Ok(read) = serde_json::from_slice::<ReadPane>(body) else {
+        return Response::error("400 Bad Request", "expected session, pane");
+    };
+    let lines = read.lines.map(|n| n.min(READ_LINES));
+    if let Some(host) = &read.host {
+        let reply = known_machine(host, &read.session).and_then(|()| {
+            let pane = read.pane.to_string();
+            let lines = lines.map(|n| n.to_string());
+            let mut args = vec!["-s", read.session.as_str(), "read", "--pane", &pane];
+            if let Some(lines) = &lines {
+                args.extend(["--lines", lines]);
+            }
+            crate::client::remote_output(host, &args, "")
+        });
+        return match reply {
+            // `imkr read` ends the text with a line break of its own.
+            Ok(text) => Response::json(
+                &serde_json::json!({ "text": text.strip_suffix('\n').unwrap_or(&text) }),
+            ),
+            Err(e) => Response::error("409 Conflict", &format!("{e:#}")),
+        };
+    }
+    let reply = session_path(&read.session).and_then(|path| {
+        crate::client::request_at(
+            &path,
+            Request::Read {
+                pane: read.pane,
+                lines,
+            },
+        )
+    });
+    match reply {
+        Ok(value) => Response::json(&serde_json::json!({ "text": value["text"] })),
         Err(e) => Response::error("409 Conflict", &format!("{e:#}")),
     }
 }
@@ -1687,6 +1813,10 @@ mod tests {
         serde_json::from_slice(&response.body).unwrap()
     }
 
+    fn body_text(response: &Response) -> String {
+        String::from_utf8_lossy(&response.body).into_owned()
+    }
+
     fn with_device(here: &Here, name: &str, token: &str) {
         let device = Device {
             name: name.into(),
@@ -1986,6 +2116,65 @@ mod tests {
         assert!(same_code("ABCD-EFGH", "abcdefgh"));
         assert!(same_code("ABCD-EFGH", " abcd efgh "));
         assert!(!same_code("ABCD-EFGH", "ABCD-EFGJ"));
+    }
+
+    #[test]
+    fn keys_and_read_need_a_paired_device() {
+        let here = here("keys-read-guest");
+        for path in ["/api/keys", "/api/read"] {
+            let reply = ask(&here, "POST", path, &[], r#"{"session":"work","pane":0}"#);
+            assert_eq!(reply.status, "401 Unauthorized", "{path}");
+        }
+        let _ = std::fs::remove_dir_all(&here.dir);
+    }
+
+    #[test]
+    fn keys_are_checked_before_anything_is_typed() {
+        let here = here("keys-check");
+        let token = "cd".repeat(32);
+        with_device(&here, "phone", &token);
+        let bearer = format!("Bearer {token}");
+        let auth = [("authorization", bearer.as_str())];
+        let keys = |body: &str| ask(&here, "POST", "/api/keys", &auth, body);
+        // Unknown names, also for another machine: refused here, so
+        // nothing but a known key name ever reaches ssh.
+        for body in [
+            r#"{"session":"work","pane":0,"keys":["ctrl-x"]}"#,
+            r#"{"host":"laptop","session":"work","pane":0,"keys":["esc","--help"]}"#,
+            r#"{"session":"work","pane":0,"keys":["up,down"]}"#,
+        ] {
+            let reply = keys(body);
+            assert_eq!(reply.status, "400 Bad Request", "{body}");
+            assert!(body_text(&reply).contains("is no key imkr types"), "{body}");
+        }
+        let reply = keys(r#"{"session":"work","pane":0,"keys":[]}"#);
+        assert_eq!(reply.status, "400 Bad Request");
+        let reply = keys(r#"{"session":"work","keys":["esc"]}"#);
+        assert_eq!(reply.status, "400 Bad Request");
+        // A known key for a session that does not exist gets past the check.
+        let reply = keys(r#"{"session":"no/such","pane":0,"keys":["ctrl-c","esc"]}"#);
+        assert_eq!(reply.status, "409 Conflict");
+        let _ = std::fs::remove_dir_all(&here.dir);
+    }
+
+    #[test]
+    fn reading_wants_a_session_and_a_pane() {
+        let here = here("read-check");
+        let token = "ef".repeat(32);
+        with_device(&here, "phone", &token);
+        let bearer = format!("Bearer {token}");
+        let auth = [("authorization", bearer.as_str())];
+        let reply = ask(&here, "POST", "/api/read", &auth, r#"{"session":"work"}"#);
+        assert_eq!(reply.status, "400 Bad Request");
+        let reply = ask(
+            &here,
+            "POST",
+            "/api/read",
+            &auth,
+            r#"{"session":"no/such","pane":1}"#,
+        );
+        assert_eq!(reply.status, "409 Conflict");
+        let _ = std::fs::remove_dir_all(&here.dir);
     }
 
     #[test]

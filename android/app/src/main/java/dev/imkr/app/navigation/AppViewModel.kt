@@ -8,6 +8,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.imkr.app.pairing.PairingStore
 import dev.imkr.app.pairing.Stored
+import dev.imkr.app.pane.PaneAddress
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -28,6 +29,12 @@ sealed interface Route {
     ) : Route
 
     data object Sessions : Route
+
+    /** One pane, under the title [label]. */
+    data class Pane(
+        val at: PaneAddress,
+        val label: String,
+    ) : Route
 }
 
 /** Why the app asks to pair again. */
@@ -99,6 +106,10 @@ class AppViewModel(
         paired = null
         showOnly(Route.Pair(reason = reason))
         viewModelScope.launch { withContext(io) { store.clear() } }
+    }
+
+    fun open(pane: Route.Pane) {
+        backStack.add(pane)
     }
 
     /** Back. With one screen left, Navigation 3 lets the system close the app instead. */

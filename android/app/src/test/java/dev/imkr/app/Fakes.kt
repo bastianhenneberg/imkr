@@ -9,6 +9,7 @@ import uniffi.imkr_mobile.PairLink
 import uniffi.imkr_mobile.PairLinkException
 import uniffi.imkr_mobile.Paired
 import uniffi.imkr_mobile.Pane
+import uniffi.imkr_mobile.PaneKey
 import uniffi.imkr_mobile.Session
 import uniffi.imkr_mobile.State
 
@@ -83,6 +84,14 @@ class FakeClient : Client {
     var closed = false
     val sent = mutableListOf<List<Any?>>()
 
+    /** What `read` gives: the pane's text, or throws. */
+    var screen: () -> String = { "$ ls\nREADME.md\n$ " }
+    val reads = mutableListOf<List<Any?>>()
+
+    /** What `send` and `keys` do besides noting the call: nothing, or throw. */
+    var typing: () -> Unit = {}
+    val keyed = mutableListOf<List<Any?>>()
+
     override fun state(): State {
         calls++
         return answer()
@@ -96,6 +105,26 @@ class FakeClient : Client {
         enter: Boolean,
     ) {
         sent += listOf(host, session, pane, text, enter)
+        typing()
+    }
+
+    override fun keys(
+        host: String?,
+        session: String,
+        pane: ULong,
+        keys: List<PaneKey>,
+    ) {
+        keyed += listOf(host, session, pane, keys)
+        typing()
+    }
+
+    override fun read(
+        host: String?,
+        session: String,
+        pane: ULong,
+    ): String {
+        reads += listOf(host, session, pane)
+        return screen()
     }
 
     override fun close() {

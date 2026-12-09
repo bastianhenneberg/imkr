@@ -8,6 +8,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import dev.imkr.app.STATE
 import dev.imkr.app.core.Problem
+import dev.imkr.app.pane.PaneAddress
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -19,9 +20,17 @@ class SessionsScreenTest {
     @get:Rule val compose = createComposeRule()
 
     private var refreshed = 0
+    private val opened = mutableListOf<Pair<PaneAddress, String>>()
 
     private fun show(state: SessionsUiState) {
-        compose.setContent { SessionsScreen("proofbox", state, onRefresh = { refreshed++ }) }
+        compose.setContent {
+            SessionsScreen(
+                "proofbox",
+                state,
+                onRefresh = { refreshed++ },
+                onOpen = { at, label -> opened += at to label },
+            )
+        }
     }
 
     @Test
@@ -39,6 +48,21 @@ class SessionsScreenTest {
         // Below the fold: scrolled to, as a person would.
         compose.onNode(hasScrollAction()).performScrollToNode(hasText("codex · notes"))
         compose.onNodeWithText("working").assertExists()
+    }
+
+    @Test
+    fun `a pane opens with its machine, session and number`() {
+        show(SessionsUiState.Shown(STATE))
+        compose.onNodeWithText("zsh · imkr").performClick()
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("codex · notes"))
+        compose.onNodeWithText("codex · notes").performClick()
+        assertEquals(
+            listOf(
+                PaneAddress(null, "work", 2u) to "zsh in work",
+                PaneAddress("laptop", "notes", 4u) to "codex in notes",
+            ),
+            opened,
+        )
     }
 
     @Test

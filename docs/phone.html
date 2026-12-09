@@ -249,7 +249,12 @@ WireGuard) and refuse every other address before they connect.</p>
               →  {&quot;token&quot;: &quot;…&quot;, &quot;name&quot;: &quot;Pixel&quot;, &quot;machine&quot;: &quot;laptop&quot;, &quot;version&quot;: &quot;…&quot;}
 GET  /api/state                        Authorization: Bearer &lt;token&gt;
 POST /api/send   {&quot;session&quot;, &quot;pane&quot;, &quot;text&quot;, &quot;enter&quot;, &quot;host&quot;?}   Authorization: Bearer &lt;token&gt;
+POST /api/keys   {&quot;session&quot;, &quot;pane&quot;, &quot;keys&quot;: [&quot;esc&quot;, &quot;ctrl-c&quot;, …], &quot;host&quot;?}
+POST /api/read   {&quot;session&quot;, &quot;pane&quot;, &quot;lines&quot;?, &quot;host&quot;?}  →  {&quot;text&quot;: &quot;…&quot;}
 </code></pre>
+<p><code>/api/keys</code> types named keys as the user: those of <code>imkr send --key</code> and <code>ctrl-c</code>, which only the
+user may type (an agent's <code>imkr send --key ctrl-c</code> is refused). <code>/api/read</code> gives a pane's last
+<code>lines</code> lines (at most 2000, history included), or its screen without <code>lines</code>.</p>
 <h3 id="the-same-page-in-ai-brain">The same page in AI Brain</h3>
 <p>AI Brain can show this page for a machine without <code>imkr web</code> running there: ai-brain-harness
 asks imkr for it and carries what the page asks for over its own connection, so no address,

@@ -1,11 +1,12 @@
 //! Drives the core against a real `imkr web` as the apps do, for
 //! `tests/mobile_api.py`: pairs with the link, reads the state, types into a
-//! pane. Prints one JSON line per step for the script to check.
+//! pane, reads the pane, stops it with Ctrl-C. Prints one JSON line per step
+//! for the script to check.
 //!
 //! `cargo run -p imkr-mobile --example e2e -- LINK SESSION PROGRAM TEXT`: types
 //! TEXT into the pane of SESSION that runs PROGRAM.
 
-use imkr_mobile::{ClientError, ImkrClient, pair, parse_pair_link};
+use imkr_mobile::{ClientError, ImkrClient, PaneKey, pair, parse_pair_link};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -44,6 +45,24 @@ fn main() {
         .id;
     client.send(None, session, pane, text, true).expect("sent");
     println!("{}", serde_json::json!({ "step": "sent", "pane": pane }));
+
+    // Typed, echoed and repeated by `cat`: the pane's text has it twice.
+    let mut screen = String::new();
+    for _ in 0..30 {
+        screen = client.read(None, session, pane).expect("read");
+        if screen.matches(text.as_str()).count() >= 2 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    println!(
+        "{}",
+        serde_json::json!({ "step": "read", "screen": screen })
+    );
+    client
+        .keys(None, session, pane, vec![PaneKey::CtrlC])
+        .expect("keys");
+    println!("{}", serde_json::json!({ "step": "ctrl-c", "pane": pane }));
 
     let stranger = ImkrClient::new(paired.host, paired.port, "00".repeat(32));
     let refused = stranger.state();

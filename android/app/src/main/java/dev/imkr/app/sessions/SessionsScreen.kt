@@ -1,5 +1,6 @@
 package dev.imkr.app.sessions
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +29,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.imkr.app.R
+import dev.imkr.app.pane.PaneAddress
 import dev.imkr.app.ui.problemText
 import uniffi.imkr_mobile.Pane
 import uniffi.imkr_mobile.Session
@@ -39,6 +41,7 @@ fun SessionsScreen(
     machine: String,
     state: SessionsUiState,
     onRefresh: () -> Unit,
+    onOpen: (PaneAddress, label: String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Scaffold(
@@ -63,7 +66,7 @@ fun SessionsScreen(
                 }
 
                 is SessionsUiState.Shown -> {
-                    SessionList(state)
+                    SessionList(state, onOpen)
                 }
             }
         }
@@ -89,7 +92,10 @@ private fun Failure(
 }
 
 @Composable
-private fun SessionList(shown: SessionsUiState.Shown) {
+private fun SessionList(
+    shown: SessionsUiState.Shown,
+    onOpen: (PaneAddress, String) -> Unit,
+) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -103,9 +109,9 @@ private fun SessionList(shown: SessionsUiState.Shown) {
                 )
             }
         }
-        machine(null, shown.state.machine, shown.state.sessions)
+        machine(null, shown.state.machine, shown.state.sessions, onOpen)
         for (host in shown.state.hosts) {
-            machine(host.host, host.host, host.sessions)
+            machine(host.host, host.host, host.sessions, onOpen)
         }
     }
 }
@@ -115,6 +121,7 @@ private fun LazyListScope.machine(
     host: String?,
     name: String,
     sessions: List<Session>,
+    onOpen: (PaneAddress, String) -> Unit,
 ) {
     item(key = "machine:$host") {
         Text(name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
@@ -122,11 +129,16 @@ private fun LazyListScope.machine(
     if (sessions.isEmpty()) {
         item(key = "empty:$host") { Text(stringResource(R.string.sessions_none)) }
     }
-    items(sessions, key = { "session:$host:${it.name}" }) { session -> SessionCard(session) }
+    items(sessions, key = { "session:$host:${it.name}" }) { session ->
+        SessionCard(session) { pane, label -> onOpen(PaneAddress(host, session.name, pane.id), label) }
+    }
 }
 
 @Composable
-private fun SessionCard(session: Session) {
+private fun SessionCard(
+    session: Session,
+    onOpen: (Pane, String) -> Unit,
+) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -140,16 +152,20 @@ private fun SessionCard(session: Session) {
                 }
             }
             for (pane in session.panes) {
-                PaneRow(pane)
+                val label = stringResource(R.string.pane_label, pane.program, session.name)
+                PaneRow(pane, onClick = { onOpen(pane, label) })
             }
         }
     }
 }
 
 @Composable
-private fun PaneRow(pane: Pane) {
+private fun PaneRow(
+    pane: Pane,
+    onClick: () -> Unit,
+) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

@@ -31,6 +31,23 @@ pub const NAMED: &[&str] = &[
     "9",
 ];
 
+/// Keys only the user types (`imkr web`, the phone app, the board), never an
+/// agent: Ctrl-C stops what runs in the pane, which is the user's to decide.
+pub const FOR_THE_USER: &[&str] = &["ctrl-c"];
+
+/// [`named`], and with `for_the_user` the keys of [`FOR_THE_USER`] too.
+pub fn named_for(name: &str, app_cursor: bool, for_the_user: bool) -> Option<Vec<u8>> {
+    let user_key = match name {
+        "ctrl-c" => KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+        _ => return named(name, app_cursor),
+    };
+    if for_the_user {
+        encode(user_key, app_cursor)
+    } else {
+        None
+    }
+}
+
 /// The bytes of the key named `name` (one of [`NAMED`]), as the pane in
 /// `app_cursor` mode expects them; `None` for any other name.
 pub fn named(name: &str, app_cursor: bool) -> Option<Vec<u8>> {
@@ -217,6 +234,24 @@ mod tests {
         for other in ["ctrl-c", "a", "10", "", "Enter"] {
             assert_eq!(named(other, false), None, "{other}");
         }
+    }
+
+    /// Ctrl-C is the user's alone: an agent's `send --key ctrl-c` types
+    /// nothing, the user's (`imkr web`, the app) stops what runs.
+    #[test]
+    fn ctrl_c_is_for_the_user_only() {
+        assert_eq!(named_for("ctrl-c", false, false), None);
+        assert_eq!(named_for("ctrl-c", false, true), Some(vec![0x03]));
+        for name in FOR_THE_USER {
+            assert!(named_for(name, false, true).is_some(), "{name}");
+            assert!(!NAMED.contains(name), "{name}");
+        }
+        // The named keys are the same for both.
+        for name in NAMED {
+            assert_eq!(named_for(name, true, true), named(name, true), "{name}");
+            assert_eq!(named_for(name, true, false), named(name, true), "{name}");
+        }
+        assert_eq!(named_for("ctrl-x", false, true), None);
     }
 
     #[test]

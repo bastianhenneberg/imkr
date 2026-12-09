@@ -33,6 +33,25 @@
         <item quantity="other">for %d hours</item>
     </plurals>
 
+    <string name="pane_label">%1$s in %2$s</string>
+    <string name="pane_back">Back</string>
+    <string name="pane_stale">Not up to date: %1$s</string>
+    <string name="pane_input">Text for the pane</string>
+    <string name="pane_type">Type</string>
+    <string name="pane_send">Send</string>
+    <string name="key_esc">Esc</string>
+    <string name="key_tab">Tab</string>
+    <string name="key_up">↑</string>
+    <string name="key_up_said">Up</string>
+    <string name="key_down">↓</string>
+    <string name="key_down_said">Down</string>
+    <string name="key_left">←</string>
+    <string name="key_left_said">Left</string>
+    <string name="key_right">→</string>
+    <string name="key_right_said">Right</string>
+    <string name="key_enter">Enter</string>
+    <string name="key_ctrl_c">Ctrl-C</string>
+
     <string name="agent_working">working</string>
     <string name="agent_waiting">waiting</string>
     <string name="agent_done">done</string>

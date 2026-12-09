@@ -91,6 +91,7 @@ pub fn send(args: &[String]) -> Result<()> {
             pane,
             keys: keys.clone(),
             from: Some(from),
+            for_the_user,
         })
         .map_err(|e| anyhow::anyhow!(older_without_keys(&e.to_string())))?;
         println!("typed {} into pane {pane}", keys.join(" "));

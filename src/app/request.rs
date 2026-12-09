@@ -491,7 +491,12 @@ impl App {
                 no_rights,
                 from,
             } => self.send_keys(pane, &text, enter, guard, clear, no_rights, from),
-            Request::Keys { pane, keys, from } => self.send_named_keys(pane, &keys, from),
+            Request::Keys {
+                pane,
+                keys,
+                from,
+                for_the_user,
+            } => self.send_named_keys(pane, &keys, from, for_the_user),
             Request::New {
                 command,
                 float,
@@ -880,8 +885,15 @@ impl App {
 
     /// Types the named `keys` into `pane` (`imkr send --key`), or
     /// none of them: an unknown name, or a pane that asks for rights,
-    /// refuses the lot. Logged like `send`, refusals too.
-    fn send_named_keys(&mut self, pane: PaneId, keys: &[String], from: Option<String>) -> Reply {
+    /// refuses the lot — for an agent; `for_the_user` also has the user's
+    /// own keys and answers rights questions. Logged like `send`, refusals too.
+    fn send_named_keys(
+        &mut self,
+        pane: PaneId,
+        keys: &[String],
+        from: Option<String>,
+        for_the_user: bool,
+    ) -> Reply {
         let from = from.unwrap_or_else(|| UNKNOWN_SENDER.to_owned());
         let p = self.panes.get(&pane).ok_or(format!("no pane {pane}"))?;
         if keys.is_empty() {
@@ -892,11 +904,19 @@ impl App {
             .map(|k| format!("[{k}]"))
             .collect::<Vec<_>>()
             .join(" ");
-        let refused = match keys.iter().find(|k| crate::keys::named(k, false).is_none()) {
-            Some(unknown) => Some(format!(
-                "{unknown:?} is no key imkr types: {}",
-                crate::keys::NAMED.join(", ")
-            )),
+        let known = |k: &String| crate::keys::named_for(k, false, for_the_user).is_some();
+        let refused = match keys.iter().find(|k| !known(k)) {
+            Some(unknown) => {
+                let mut names = crate::keys::NAMED.to_vec();
+                if for_the_user {
+                    names.extend(crate::keys::FOR_THE_USER);
+                }
+                Some(format!(
+                    "{unknown:?} is no key imkr types: {}",
+                    names.join(", ")
+                ))
+            }
+            None if for_the_user => None,
             None => crate::agent::asks_for_rights(&p.screen()).map(|rights| {
                 format!(
                     "pane {pane} asks for rights ({rights}): that is the user's to answer, \
@@ -919,7 +939,7 @@ impl App {
         p.note_input();
         for key in keys {
             let app_cursor = p.screen().screen().application_cursor();
-            let bytes = crate::keys::named(key, app_cursor).unwrap_or_default();
+            let bytes = crate::keys::named_for(key, app_cursor, for_the_user).unwrap_or_default();
             p.write(&bytes).map_err(|e| e.to_string())?;
             // Each its own write, so a program reads each as a key.
             thread::sleep(Duration::from_millis(20));
