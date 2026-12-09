@@ -14,7 +14,7 @@ use crate::sidebar;
 use crate::upgrade;
 use crate::workspace::Workspace;
 
-use super::{Action, App, GitState, Mode, PromptFor, pane_inner};
+use super::{Action, App, AppEvent, GitState, Mode, PromptFor, pane_inner};
 
 /// Shows a file's changes against the last commit, or all of it when git
 /// does not track it yet, in a pager.
@@ -22,10 +22,11 @@ const DIFF_SCRIPT: &str = "if git ls-files --error-unmatch -- \"$1\" >/dev/null 
 then git diff --color=always HEAD -- \"$1\"; \
 else git diff --color=always --no-index -- /dev/null \"$1\"; fi | less -R";
 
-/// Reads the repository containing `cwd`, `None` outside one.
-fn git_state(cwd: &std::path::Path) -> Option<GitState> {
+/// Reads the repository containing `cwd` with `program` (`git`), `None`
+/// outside one.
+fn git_state(program: &std::path::Path, cwd: &std::path::Path) -> Option<GitState> {
     let git = |args: &[&str]| {
-        std::process::Command::new("git")
+        std::process::Command::new(program)
             .arg("-C")
             .arg(cwd)
             .args(args)
@@ -42,7 +43,6 @@ fn git_state(cwd: &std::path::Path) -> Option<GitState> {
         cwd: cwd.to_owned(),
         root,
         changes: sidebar::parse_changes(&status),
-        at: Instant::now(),
     })
 }
 
@@ -431,14 +431,70 @@ impl App {
         if self.sidebar.is_none() {
             return;
         }
-        let cwd = self.focused_cwd();
-        let fresh = self.git.as_ref().is_some_and(|g| {
-            Some(&g.cwd) == cwd.as_ref() && g.at.elapsed() < Duration::from_secs(2)
-        });
-        if fresh {
+        self.refresh_git_for(self.focused_cwd());
+    }
+
+    /// `refresh_git` for directory `cwd`: asks git in a thread of its own,
+    /// one at a time, and never waits for it — `receive_git` takes what
+    /// it found.
+    fn refresh_git_for(&mut self, cwd: Option<PathBuf>) {
+        self.git_job.wanted.clone_from(&cwd);
+        self.receive_git();
+        let Some(cwd) = cwd else {
+            self.git = None;
+            return;
+        };
+        // Another directory's changes are not shown meanwhile.
+        if self.git.as_ref().is_some_and(|g| g.cwd != cwd) {
+            self.git = None;
+        }
+        let fresh = self
+            .git_job
+            .read
+            .as_ref()
+            .is_some_and(|(dir, at)| *dir == cwd && at.elapsed() < Duration::from_secs(2));
+        let asked = self
+            .git_job
+            .running
+            .as_ref()
+            .is_some_and(|(dir, _)| *dir == cwd);
+        if fresh || asked {
             return;
         }
-        self.git = cwd.and_then(|cwd| git_state(&cwd));
+        // One still running for another directory finishes into nothing.
+        let (tx, rx) = std::sync::mpsc::channel();
+        let program = self.git_job.program.clone();
+        let events = self.events.clone();
+        let dir = cwd.clone();
+        let spawned = std::thread::Builder::new()
+            .name("git".into())
+            .spawn(move || {
+                if tx.send(git_state(&program, &dir)).is_ok() {
+                    // Drawn with it.
+                    let _ = events.send(AppEvent::PtyOutput);
+                }
+            });
+        if spawned.is_ok() {
+            self.git_job.running = Some((cwd, rx));
+        }
+    }
+
+    /// Takes the state the git thread found, once it is done.
+    pub(super) fn receive_git(&mut self) {
+        let Some((dir, rx)) = &self.git_job.running else {
+            return;
+        };
+        let found = match rx.try_recv() {
+            Ok(found) => found,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => None,
+        };
+        let dir = dir.clone();
+        self.git_job.running = None;
+        if self.git_job.wanted.as_ref() == Some(&dir) {
+            self.git = found;
+            self.git_job.read = Some((dir, Instant::now()));
+        }
     }
 
     /// Starts a shell in a new floating pane in the middle of the screen.
@@ -743,5 +799,71 @@ impl App {
             }
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::{Duration, Instant};
+
+    use super::super::App;
+
+    /// `git status` ran on the event loop: in a big or busy repository, or
+    /// on a slow disk, every frame and every key waited for it, every two
+    /// seconds while the sidebar shows. Asked now with a git that takes a
+    /// second per call, the loop goes on at once, and the changes come
+    /// when git is done.
+    #[test]
+    fn a_slow_git_holds_up_no_frame() {
+        let world = std::env::temp_dir().join(format!("imkr-slow-git-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&world);
+        let repo = world.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let git = world.join("git");
+        let calls = world.join("calls");
+        std::fs::write(
+            &git,
+            format!(
+                "#!/bin/sh\necho \"$@\" >> '{}'\nsleep 1\ncase \"$3\" in\n  rev-parse) echo '{}' ;;\n  status) echo ' M src/main.rs' ;;\nesac\n",
+                calls.display(),
+                repo.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let (mut app, _rx) = App::for_test();
+        app.git_job.program.clone_from(&git);
+        let t = Instant::now();
+        app.refresh_git_for(Some(repo.clone()));
+        let held = t.elapsed();
+        eprintln!("refresh_git with a git taking 1 s per call: {held:?}");
+        assert!(
+            held < Duration::from_millis(300),
+            "a slow git held the event loop for {held:?}"
+        );
+        // Frames go on meanwhile, and ask no second git.
+        for _ in 0..5 {
+            let t = Instant::now();
+            app.refresh_git_for(Some(repo.clone()));
+            assert!(t.elapsed() < Duration::from_millis(300));
+        }
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while app.git.is_none() {
+            assert!(Instant::now() < deadline, "git's answer never came");
+            std::thread::sleep(Duration::from_millis(50));
+            app.receive_git();
+        }
+        let state = app.git.as_ref().unwrap();
+        assert_eq!(state.root, repo);
+        assert_eq!(state.changes.len(), 1);
+        let asked = std::fs::read_to_string(&calls).unwrap();
+        assert_eq!(
+            asked.lines().count(),
+            2,
+            "git asked more than once: {asked}"
+        );
+        let _ = std::fs::remove_dir_all(&world);
     }
 }

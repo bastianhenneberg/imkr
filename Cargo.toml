@@ -22,6 +22,14 @@ serde_json = "1.0.151"
 toml = "1.1.6"
 tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 
+[profile.release]
+# Smaller and faster: whole-crate optimisation and no symbols. `panic`
+# stays `unwind`: the panic hook restores the terminal and the server
+# survives a panicking thread.
+lto = "thin"
+codegen-units = 1
+strip = true
+
 [lints.clippy]
 pedantic = { level = "warn", priority = -1 }
 undocumented_unsafe_blocks = "deny"

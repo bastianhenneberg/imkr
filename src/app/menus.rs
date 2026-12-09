@@ -90,7 +90,7 @@ impl App {
                 here.clone(),
             ));
         }
-        let keepers = self.keeper_places(&self.places.lock_ok().clone());
+        let keepers = self.keeper_places(&self.places.lock_ok());
         for (i, (place, agent)) in self.other_agents().into_iter().enumerate() {
             let Some(state) = AgentState::from_name(&agent.state) else {
                 continue;
@@ -158,7 +158,7 @@ impl App {
         let local = self.places.lock_ok().local.clone();
         let hosts = self.known_hosts();
         let mut groups: Vec<(Option<String>, protocol::SessionInfo)> =
-            local.into_iter().map(|s| (None, s)).collect();
+            local.iter().cloned().map(|s| (None, s)).collect();
         if let Some(origin) = &self.origin {
             for session in &origin.infos {
                 groups.push((Some(origin.host.clone()), session.clone()));

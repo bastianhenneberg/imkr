@@ -166,7 +166,7 @@ fn watch_places(places: Arc<Mutex<Places>>, hosts: Arc<Mutex<Vec<String>>>) {
             }
             let web = crate::web::connected();
             let mut known = places.lock_ok();
-            known.local = local;
+            known.local = Arc::new(local);
             known.web = web;
             known.polled = true;
             drop(known);
@@ -273,7 +273,7 @@ fn watch_places(places: Arc<Mutex<Places>>, hosts: Arc<Mutex<Vec<String>>>) {
                         Err(_) => {}
                     }
                 }
-                places.hosts = found;
+                places.hosts = Arc::new(found);
                 places.alerts.extend(alerts);
             }
             thread::sleep(LOCAL_EVERY);
@@ -346,26 +346,18 @@ fn shell_name() -> String {
 }
 
 impl App {
-    /// Starts with one pane and runs until the last pane is closed or the
-    /// server is told to shut down.
-    pub fn run(
+    /// The app before anything runs: no pane, no client, nothing
+    /// watched yet.
+    pub(super) fn new(
         events: Sender<AppEvent>,
-        rx: &Receiver<AppEvent>,
         socket: PathBuf,
         listener: RawFd,
-        handover: Option<Handover>,
-    ) -> Result<()> {
-        let (config, config_error) = Config::load();
-        let config_note = config_error
-            .as_ref()
-            .map(|e| format!("config ignored: {e}"))
-            .or_else(|| config.hook_problems());
-        if let Some(e) = &config_error {
-            eprintln!("config: {e}");
-        }
+        config: Config,
+        config_note: Option<String>,
+    ) -> App {
         let body = screen_layout(DEFAULT_SCREEN, &config.bars, &config.spacing).body;
 
-        let mut app = App {
+        App {
             desktop: crate::desktop::Queue::default(),
             panes: HashMap::new(),
             ws: Workspace::empty(),
@@ -436,6 +428,7 @@ impl App {
             upgrade_to: None,
             old_sockets: Vec::new(),
             git: None,
+            git_job: super::GitJob::default(),
             files: FileTree::default(),
             sidebar_scroll: 0,
             current_focus: None,
@@ -496,7 +489,47 @@ impl App {
             final_layout: None,
             user_at: None,
             pushed: HashMap::new(),
+        }
+    }
+
+    /// An app for a test: no pane, no client, nothing watched, nothing
+    /// saved, no notifications.
+    #[cfg(test)]
+    pub(super) fn for_test() -> (App, Receiver<AppEvent>) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let config = Config {
+            notifications: Notifications::Off,
+            ..Config::default()
         };
+        let mut app = App::new(
+            tx,
+            PathBuf::from("/nonexistent/imkr-test.sock"),
+            -1,
+            config,
+            None,
+        );
+        app.state_path = None;
+        (app, rx)
+    }
+
+    /// Starts with one pane and runs until the last pane is closed or the
+    /// server is told to shut down.
+    pub fn run(
+        events: Sender<AppEvent>,
+        rx: &Receiver<AppEvent>,
+        socket: PathBuf,
+        listener: RawFd,
+        handover: Option<Handover>,
+    ) -> Result<()> {
+        let (config, config_error) = Config::load();
+        let config_note = config_error
+            .as_ref()
+            .map(|e| format!("config ignored: {e}"))
+            .or_else(|| config.hook_problems());
+        if let Some(e) = &config_error {
+            eprintln!("config: {e}");
+        }
+        let mut app = App::new(events, socket, listener, config, config_note);
         app.apply_theme();
         app.sync_boot();
         app.load_plugins();
@@ -1115,6 +1148,7 @@ impl App {
             }
             self.track_focus();
             self.sync_graphics();
+            self.receive_git();
             self.scroll_sidebar_to_selection();
             if self.config.renumber_windows {
                 self.renumber_windows();

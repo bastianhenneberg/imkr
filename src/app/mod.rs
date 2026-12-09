@@ -456,17 +456,22 @@ struct RemoteAlert {
     desktop: crate::desktop::Alert,
 }
 
+/// Every other machine with its sessions, or why they could not be listed.
+type HostSessions = Vec<(
+    String,
+    std::result::Result<Vec<protocol::SessionInfo>, String>,
+)>;
+
 /// The sessions besides this one, here and on other machines, as the
 /// watcher thread last found them.
 #[derive(Clone, Default)]
 struct Places {
-    /// The other sessions on this machine.
-    local: Vec<protocol::SessionInfo>,
-    /// Every known host with its sessions, or why they could not be listed.
-    hosts: Vec<(
-        String,
-        std::result::Result<Vec<protocol::SessionInfo>, String>,
-    )>,
+    /// The other sessions on this machine. Shared, not copied: the
+    /// sidebar reads it for every frame.
+    local: Arc<Vec<protocol::SessionInfo>>,
+    /// Every known host with its sessions, or why they could not be
+    /// listed. Shared like `local`.
+    hosts: Arc<HostSessions>,
     /// Agents on other machines that came to need the user or finished,
     /// as notification title and text, for the server to pass on.
     alerts: Vec<RemoteAlert>,
@@ -1112,6 +1117,8 @@ pub struct App {
     old_sockets: Vec<PathBuf>,
     /// The focused pane's repository, for the sidebar.
     git: Option<GitState>,
+    /// `git status` being read in the background for `git`.
+    git_job: GitJob,
     /// The focused pane's project, for the sidebar.
     files: FileTree,
     /// How many rows the sidebar is scrolled down.
@@ -1417,7 +1424,32 @@ struct GitState {
     cwd: PathBuf,
     root: PathBuf,
     changes: Vec<sidebar::Change>,
-    at: Instant,
+}
+
+/// `git` reading a directory's state in a thread of its own: a slow
+/// repository must not hold up the screen and the keys (`refresh_git`).
+struct GitJob {
+    /// The program, `git` but for tests.
+    program: PathBuf,
+    /// The directory being read, and where its state will come.
+    running: Option<(PathBuf, std::sync::mpsc::Receiver<Option<GitState>>)>,
+    /// The directory last asked for: a state read for another one is
+    /// dropped.
+    wanted: Option<PathBuf>,
+    /// The directory last read, and when: outside a repository there is no
+    /// `GitState` to say so.
+    read: Option<(PathBuf, Instant)>,
+}
+
+impl Default for GitJob {
+    fn default() -> GitJob {
+        GitJob {
+            program: PathBuf::from("git"),
+            running: None,
+            wanted: None,
+            read: None,
+        }
+    }
 }
 
 /// Directories listed on other machines, by machine and directory.

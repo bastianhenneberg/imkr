@@ -55,6 +55,49 @@ mod web;
 mod workspace;
 mod worktree;
 
+/// Counts what the calling thread allocates, for tests that hold a hot
+/// path to a budget (`allocated`).
+#[cfg(test)]
+mod counting {
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::cell::Cell;
+
+    thread_local! {
+        static BYTES: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub struct Counting;
+
+    // SAFETY: every call is passed on to `System` unchanged; only a
+    // thread-local counter is added, which allocates nothing itself.
+    unsafe impl GlobalAlloc for Counting {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            BYTES.with(|b| b.set(b.get() + layout.size()));
+            // SAFETY: the caller's contract for `alloc`, passed on.
+            unsafe { System.alloc(layout) }
+        }
+        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+            // SAFETY: `ptr` came from `System` with this layout.
+            unsafe { System.dealloc(ptr, layout) }
+        }
+        unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+            BYTES.with(|b| b.set(b.get() + new_size));
+            // SAFETY: the caller's contract for `realloc`, passed on.
+            unsafe { System.realloc(ptr, layout, new_size) }
+        }
+    }
+
+    #[global_allocator]
+    static ALLOCATOR: Counting = Counting;
+
+    /// The bytes `f` allocates on this thread.
+    pub fn allocated<T>(f: impl FnOnce() -> T) -> usize {
+        let before = BYTES.with(Cell::get);
+        drop(f());
+        BYTES.with(Cell::get) - before
+    }
+}
+
 use anyhow::{Result, bail};
 
 const USAGE: &str = "\
