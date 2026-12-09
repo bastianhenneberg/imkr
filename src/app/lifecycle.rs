@@ -1,0 +1,1379 @@
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::os::fd::{AsRawFd, FromRawFd, RawFd};
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use anyhow::Result;
+use ratatui::layout::Rect;
+
+use crate::agent::{self, AgentState};
+use crate::config::{self, Config, Notifications};
+use crate::filetree::FileTree;
+use crate::layout::PaneId;
+use crate::locks::Recover;
+use crate::pane::{Pane, Spawn};
+use crate::persist::{self, Saved, SavedPane};
+use crate::protocol::{self, ServerMsg};
+use crate::sidebar;
+use crate::theme;
+use crate::upgrade::{self, Handover};
+use crate::workspace::Workspace;
+
+use super::{
+    AgentStart, App, AppEvent, Mark, Mode, Places, Popup, RemoteAlert, hosted_command, imkr_path,
+    marks_path, pane_inner, placements, screen_layout, unix_now,
+};
+
+/// How often the server looks at agent states without other events.
+const TICK: Duration = Duration::from_millis(500);
+
+/// The shortest time between two frames drawn for program output alone.
+const FRAME: Duration = Duration::from_millis(8);
+
+/// How often agents, hooks, git and files are looked at while busy.
+const UPKEEP: Duration = Duration::from_millis(100);
+
+/// Whether `event` comes from the user or a client, to be drawn at once.
+fn is_input(event: &AppEvent) -> bool {
+    !matches!(event, AppEvent::PtyOutput)
+}
+
+/// The screen size assumed until a client tells us its real one.
+const DEFAULT_SCREEN: Rect = Rect::new(0, 0, 80, 24);
+
+fn load_marks() -> Vec<Mark> {
+    marks_path()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+/// How often the panes' history is kept for after a restart, and how many
+/// lines of it.
+const SCROLLBACK_EVERY: Duration = Duration::from_secs(20);
+const SCROLLBACK_KEPT: usize = 3000;
+
+/// What a pane restored after a restart starts with: its history as text,
+/// then a line that says where the new shell begins.
+fn restored_history(text: &str) -> Vec<u8> {
+    let mut bytes = text.trim_end().replace('\n', "\r\n").into_bytes();
+    bytes.extend_from_slice(b"\r\n\x1b[2m\xe2\x94\x80\xe2\x94\x80 restored after a restart \xe2\x94\x80\xe2\x94\x80\x1b[0m\r\n");
+    bytes
+}
+
+/// Whether Enter has to go into a pane again, `ENTER_AGAIN` after it was
+/// typed there.
+///
+/// `took`: the agent itself said it took the input line (`took_input`:
+/// its `UserPromptSubmit` count went up, or, without hooks, it reported a
+/// turn). That is the only proof that the Enter arrived. What is on the
+/// screen is none: an agent redraws its input line whether it took the
+/// Enter or not, and once it has taken it the text stands in its
+/// transcript, which from outside looks the same.
+///
+/// `typed_since`: the user has touched this pane since. Then never — an
+/// Enter would send whatever they are writing, the very mistake this is
+/// here to stop. Their own Enter is theirs to press.
+///
+/// `shown`: the end of what was typed is still on the screen at all. Gone
+/// from there, nothing can be stuck in an input line.
+/// What to say about the agents a restart could not pick up again,
+/// each as "codex in pane 3", or nothing when there were none. Says how to
+/// do it by hand, because the shell they ran in is all that came back.
+fn not_resumed(lost: &[String]) -> Option<String> {
+    if lost.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "not picked up again, no session id known: {} (`codex resume` or `claude --resume` \
+         there lets you choose)",
+        lost.join(", ")
+    ))
+}
+
+/// How often the sessions here and on other machines are listed again.
+const LOCAL_EVERY: Duration = Duration::from_secs(2);
+const HOSTS_EVERY: Duration = Duration::from_secs(5);
+
+/// How often hives saved on other machines are fetched.
+const HIVES_EVERY: Duration = Duration::from_secs(60);
+
+/// How often messages from contacts through AI Brain are fetched.
+const BRAIN_EVERY: Duration = Duration::from_secs(30);
+
+/// How often the server asks AI Brain which of its events were ticked off
+/// in the shared inbox. Its own interval and its own lock, next to
+/// the contacts' fetch: the two ask different things and one may be off
+/// while the other runs.
+const BRAIN_READ_EVERY: Duration = Duration::from_secs(30);
+
+/// How often a server makes sure `imkr web` runs, if switched on.
+const WEB_EVERY: Duration = Duration::from_secs(60);
+
+/// Lists the other sessions here every `LOCAL_EVERY` and those on the hosts
+/// from the settings and from `imkr --host` every `HOSTS_EVERY`, into
+/// `places`. Hosts are asked one after the other, through ssh without
+/// prompting; one that does not answer only says so.
+fn watch_places(places: Arc<Mutex<Places>>, hosts: Arc<Mutex<Vec<String>>>) {
+    let _ = thread::Builder::new().name("places".into()).spawn(move || {
+        let mut hosts_at: Option<Instant> = None;
+        let mut hives_at: Option<Instant> = None;
+        let mut found_at: Option<Instant> = None;
+        // The state each agent elsewhere was last seen in, by host, session
+        // and pane.
+        let mut states: HashMap<(String, String, PaneId), String> = HashMap::new();
+        let mut noted: Vec<String> = Vec::new();
+        let mut web_at: Option<Instant> = None;
+        let mut brain_at: Option<Instant> = None;
+        let mut seen_at: Option<Instant> = None;
+        loop {
+            let own = protocol::session_name();
+            let local: Vec<_> = crate::client::local_sessions()
+                .into_iter()
+                .filter(|s| s.name != own)
+                .collect();
+            // What runs, for bringing it all back after a restart. Only the
+            // sessions of the user's own runtime directory, not tests'.
+            let running = to_bring_back(&own, &local, &persist::were_running());
+            if running != noted && std::env::var_os("IMKR_SOCKET").is_none() {
+                let _ = persist::note_running(&running);
+                noted = running;
+            }
+            if web_at.is_none_or(|at| at.elapsed() >= WEB_EVERY) {
+                web_at = Some(Instant::now());
+                crate::web::keep_running();
+            }
+            // Contacts' messages through AI Brain (none without such a
+            // contact); test servers leave them to the user's own.
+            if brain_at.is_none_or(|at| at.elapsed() >= BRAIN_EVERY)
+                && std::env::var_os("IMKR_SOCKET").is_none()
+            {
+                brain_at = Some(Instant::now());
+                let _ = crate::contacts::fetch_brain();
+            }
+            // What was ticked off in AI Brain's inbox, so the ✦ goes
+            // here too. `brain::read` leaves test worlds and machines
+            // without a harness alone by itself.
+            if seen_at.is_none_or(|at| at.elapsed() >= BRAIN_READ_EVERY) {
+                seen_at = Some(Instant::now());
+                if let Err(e) = crate::brain::read() {
+                    eprintln!("what AI Brain says was seen: {e:#}");
+                }
+            }
+            let web = crate::web::connected();
+            let mut known = places.lock_ok();
+            known.local = local;
+            known.web = web;
+            known.polled = true;
+            drop(known);
+
+            if hives_at.is_none_or(|at| at.elapsed() >= HIVES_EVERY) {
+                let online = crate::client::tailnet_peers()
+                    .into_iter()
+                    .filter(|p| p.online)
+                    .map(|p| p.name)
+                    .collect();
+                places.lock_ok().tailnet = online;
+            }
+            if found_at.is_none_or(|at| at.elapsed() >= HIVES_EVERY) {
+                found_at = Some(Instant::now());
+                // Machines found since, through the register of the
+                // others, become hosts here; the next round asks them.
+                let unreached = crate::machines::settle();
+                places.lock_ok().unreached = unreached;
+            }
+            if hosts_at.is_none_or(|at| at.elapsed() >= HOSTS_EVERY) {
+                hosts_at = Some(Instant::now());
+                let here = protocol::machine_name();
+                let mut all = hosts.lock_ok().clone();
+                all.extend(crate::client::remembered_hosts());
+                let mut seen = HashSet::new();
+                all.retain(|h| *h != here && seen.insert(h.clone()));
+                // Once a minute with the machines each one knows, which
+                // become candidates here.
+                let learn = hives_at.is_none_or(|at| at.elapsed() >= HIVES_EVERY);
+                let found: Vec<_> = all
+                    .into_iter()
+                    .map(|host| {
+                        let sessions = crate::client::remote_sessions_asking(&host, learn);
+                        if let Ok(sessions) = &sessions {
+                            crate::machines::learn_from(&host, sessions);
+                        }
+                        (host, sessions.map_err(|e| format!("{e:#}")))
+                    })
+                    .collect();
+                let mut alerts = Vec::new();
+                let mut now = HashMap::new();
+                for (host, sessions) in &found {
+                    for session in sessions.iter().flatten() {
+                        for agent in &session.agent_panes {
+                            let key = (host.clone(), session.name.clone(), agent.pane);
+                            if let Some(what) = remote_change(states.get(&key), &agent.state) {
+                                let kind = match agent.state.as_str() {
+                                    "blocked" => "blocked",
+                                    "failed" => "failed",
+                                    _ => "done",
+                                };
+                                let desktop = crate::desktop::remote_alert(
+                                    host,
+                                    &session.name,
+                                    agent,
+                                    kind,
+                                    what,
+                                );
+                                alerts.push(RemoteAlert {
+                                    host: host.clone(),
+                                    title: format!("{} {what}", agent.program),
+                                    body: format!(
+                                        "⇄ {host} · {} · window {}",
+                                        session.name, agent.workspace
+                                    ),
+                                    desktop,
+                                });
+                            }
+                            now.insert(key, agent.state.clone());
+                        }
+                    }
+                }
+                states = now;
+                // Messages there for agents here, from machines that cannot
+                // reach this one (see `client::fetch_outbox`).
+                for (host, sessions) in &found {
+                    if sessions.is_ok() {
+                        let _ = crate::client::fetch_outbox(host);
+                    }
+                }
+                // Hives saved elsewhere come here too, from those that answer.
+                if hives_at.is_none_or(|at| at.elapsed() >= HIVES_EVERY) {
+                    hives_at = Some(Instant::now());
+                    for (host, sessions) in &found {
+                        if sessions.is_ok() {
+                            let _ = crate::client::pull_hives(host);
+                            let _ = crate::client::pull_archive(host);
+                        }
+                    }
+                }
+                let mut places = places.lock_ok();
+                for (host, sessions) in &found {
+                    match sessions {
+                        Ok(sessions) => {
+                            let names = sessions.iter().map(|s| s.name.clone()).collect();
+                            places.last_seen.insert(host.clone(), names);
+                        }
+                        // Never seen from here: what the newest hive knows.
+                        Err(_) if !places.last_seen.contains_key(host) => {
+                            if let Some(names) = sessions_in_hives(host) {
+                                places.last_seen.insert(host.clone(), names);
+                            }
+                        }
+                        Err(_) => {}
+                    }
+                }
+                places.hosts = found;
+                places.alerts.extend(alerts);
+            }
+            thread::sleep(LOCAL_EVERY);
+        }
+    });
+}
+
+/// The sessions machine `host` had in the newest hive that has it.
+fn sessions_in_hives(host: &str) -> Option<Vec<String>> {
+    persist::shared_hives()
+        .into_values()
+        .filter_map(|hive| {
+            let time = persist::hive_time(&hive);
+            let sessions = if hive.machine == host {
+                hive.sessions
+            } else {
+                hive.machines.into_iter().find(|m| m.name == host)?.sessions
+            };
+            Some((time, sessions.into_keys().collect()))
+        })
+        .max_by_key(|(time, _)| *time)
+        .map(|(_, names)| names)
+}
+
+/// What an agent elsewhere did since it was last seen `before`: came to
+/// need the user, or finished. Nothing for one seen the first time, so a
+/// newly known host does not ring for everything already waiting there.
+fn remote_change(before: Option<&String>, now: &str) -> Option<&'static str> {
+    let before = before?;
+    match (before.as_str(), now) {
+        (old, "blocked") if old != "blocked" => Some("needs you"),
+        (old, "failed") if old != "failed" => Some("stopped with an error"),
+        ("working" | "blocked", "idle" | "done") => Some("is done"),
+        _ => None,
+    }
+}
+
+/// How long agents may take after an update or restart to be idle again
+/// and keep how long they were before, see `App::carried`.
+pub(super) const CARRIED_FOR: Duration = Duration::from_secs(120);
+
+/// The longest directory typed in a prompt.
+/// The sessions to bring back after a restart, sorted: those running here
+/// (`own` and the running ones of `local`), and those of `before` that
+/// stopped without being ended. When the machine shuts down, the servers
+/// go one by one, and one still running would otherwise drop the others
+/// that went first. One ended on purpose has no state left (or is closed,
+/// in the hive `last`) and drops out.
+fn to_bring_back(own: &str, local: &[protocol::SessionInfo], before: &[String]) -> Vec<String> {
+    let mut names: Vec<String> = local
+        .iter()
+        .filter(|s| match s.dormant.as_deref() {
+            None => true,
+            Some("stopped") => before.contains(&s.name),
+            Some(_) => false,
+        })
+        .map(|s| s.name.clone())
+        .chain([own.to_owned()])
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+fn shell_name() -> String {
+    std::env::var("SHELL")
+        .ok()
+        .and_then(|shell| shell.rsplit('/').next().map(str::to_owned))
+        .unwrap_or_else(|| "shell".into())
+}
+
+impl App {
+    /// Starts with one pane and runs until the last pane is closed or the
+    /// server is told to shut down.
+    pub fn run(
+        events: Sender<AppEvent>,
+        rx: &Receiver<AppEvent>,
+        socket: PathBuf,
+        listener: RawFd,
+        handover: Option<Handover>,
+    ) -> Result<()> {
+        let (config, config_error) = Config::load();
+        let config_note = config_error
+            .as_ref()
+            .map(|e| format!("config ignored: {e}"))
+            .or_else(|| config.hook_problems());
+        if let Some(e) = &config_error {
+            eprintln!("config: {e}");
+        }
+        let body = screen_layout(DEFAULT_SCREEN, &config.bars, &config.spacing).body;
+
+        let mut app = App {
+            desktop: crate::desktop::Queue::default(),
+            panes: HashMap::new(),
+            ws: Workspace::empty(),
+            workspace: 1,
+            hidden: BTreeMap::new(),
+            next_id: 0,
+            screen: DEFAULT_SCREEN,
+            body,
+            clients: Vec::new(),
+            attached: 0,
+            origin: None,
+            active: None,
+            taps: HashMap::new(),
+            watchers: HashSet::new(),
+            hosting: false,
+            carried: HashMap::new(),
+            carried_until: None,
+            accounts_named: None,
+            place_logins: None,
+            account_dialogs: HashMap::new(),
+            renewer: None,
+            logins_checked: None,
+            dead_logins: HashSet::new(),
+            ending_logins: HashSet::new(),
+            told: HashMap::new(),
+            hide_old: true,
+            show_archive: false,
+            conns: HashMap::new(),
+            next_client_id: 0,
+            socket,
+            moved: HashMap::new(),
+            places: Arc::default(),
+            marks: load_marks(),
+            list_query: None,
+            inbox_answer: String::new(),
+            review: None,
+            notepad: None,
+            context: None,
+            activity: std::collections::VecDeque::default(),
+            away_since: None,
+            recap_since: None,
+            inbox_on: None,
+            popups: BTreeMap::new(),
+            popup: None,
+            popup_shown: false,
+            popup_full: false,
+            plugins: Arc::default(),
+            own_plugins: Vec::new(),
+            broken_plugins: Vec::new(),
+            plugin_status: Arc::default(),
+            screen_ask: None,
+            screen_use: crate::screen::Grant::default(),
+            by: None,
+            keeper: false,
+            session_id: persist::new_session_id(),
+            noted: HashMap::new(),
+            confirm_archive: None,
+            reuse: None,
+            watched_hosts: Arc::default(),
+            first_shell: None,
+            agents: HashMap::new(),
+            unseen: HashSet::new(),
+            resume_later: BTreeMap::new(),
+            resume_note: None,
+            sidebar: None,
+            focus_mode: false,
+            listener,
+            upgrade_to: None,
+            old_sockets: Vec::new(),
+            git: None,
+            files: FileTree::default(),
+            sidebar_scroll: 0,
+            current_focus: None,
+            last_focus: None,
+            state_path: persist::path().ok(),
+            followed: None,
+            last_saved: String::new(),
+            last_save_at: Instant::now(),
+            scrollback_at: HashMap::new(),
+            hook_seen: None,
+            last_scrollback_at: Instant::now(),
+            events,
+            title: shell_name(),
+            config,
+            config_note,
+            mode: Mode::Normal,
+            drag: None,
+            divider: Vec::new(),
+            selection: None,
+            copy: None,
+            jump: None,
+            flash: None,
+            banner: None,
+            confirm_target: None,
+            confirm_list: Vec::new(),
+            new_session: None,
+            offer_keeper: false,
+            mailbox: Vec::new(),
+            mail_sent: HashMap::new(),
+            entered: Vec::new(),
+            keeper_told: HashMap::new(),
+            mail_seq: 0,
+            mail_held: HashSet::new(),
+            mail_told: HashSet::new(),
+            mail_log: Vec::new(),
+            pings: Vec::new(),
+            mirror_running: std::sync::Arc::default(),
+            mirror_checked: None,
+            mirror_sent: None,
+            mirror_print: 0,
+            prompt: None,
+            dir_lists: Arc::default(),
+            accounts: BTreeMap::new(),
+            switching: HashMap::new(),
+            resumed: HashMap::new(),
+            agent_start: None,
+            waiting_agents: None,
+            used_up_seen: HashMap::new(),
+            account_choices: Vec::new(),
+            measuring_usage: None,
+            near_limit_at: None,
+            near_limit_said: HashMap::new(),
+            dir_pick: None,
+            picker: None,
+            search: None,
+            last_click: None,
+            quit: false,
+            final_layout: None,
+            user_at: None,
+            pushed: HashMap::new(),
+        };
+        app.apply_theme();
+        app.sync_boot();
+        app.load_plugins();
+        crate::plugin::watch_statuses(Arc::clone(&app.plugins), Arc::clone(&app.plugin_status));
+        app.watched_hosts.lock_ok().clone_from(&app.config.hosts);
+        watch_places(Arc::clone(&app.places), Arc::clone(&app.watched_hosts));
+        match handover {
+            Some(handover) => app.adopt(handover),
+            None => app.restore(),
+        }
+        if app.panes.is_empty() {
+            app.start_fresh()?;
+        }
+        app.event_loop(rx);
+        if app.config.notifications == Notifications::System {
+            crate::desktop::send_before_exit(app.desktop.finish(Instant::now()));
+        }
+        for mut client in app.clients.drain(..) {
+            let _ = client.send(&ServerMsg::Exited);
+        }
+        for link in &app.old_sockets {
+            let _ = std::fs::remove_file(link);
+        }
+        // Ended on purpose: kept in the save file `last` instead, from where
+        // `imkr restore` brings it back. A session whose last shell exited
+        // keeps the layout it had just before.
+        // Stopped with the machine: the saved layout stays as it was before
+        // the shells died, and the next server brings it back.
+        if crate::server::stopped() {
+            return Ok(());
+        }
+        app.save_scrollback(true);
+        let layout = if app.panes.is_empty() {
+            app.final_layout.take()
+        } else {
+            Some(app.saved())
+        };
+        if let Some(layout) = layout
+            && let Err(e) = persist::keep_in_last(&protocol::session_name(), layout)
+        {
+            eprintln!("could not keep the session in the last save: {e:#}");
+        }
+        // The session was ended on purpose, there is nothing to bring back.
+        if let Some(path) = &app.state_path {
+            persist::remove(path);
+        }
+        Ok(())
+    }
+
+    /// One shell in workspace 1.
+    fn start_fresh(&mut self) -> Result<()> {
+        // History of a session by this name before is no one's now.
+        if let Some(path) = &self.state_path {
+            persist::prune_scrollback(path, &[]);
+        }
+        let inner = pane_inner(self.body);
+        let first = Pane::spawn(
+            Spawn {
+                id: 0,
+                rows: inner.height,
+                cols: inner.width,
+                cwd: None,
+                command: &[],
+                socket: &self.socket,
+                accounts: &self.accounts,
+            },
+            self.events.clone(),
+        )?;
+        self.panes.insert(0, first);
+        self.ws = Workspace::new(0);
+        self.workspace = 1;
+        self.hidden.clear();
+        self.next_id = 1;
+        self.first_shell = Some(0);
+        Ok(())
+    }
+
+    /// Brings back the layout saved before the server last died: every
+    /// workspace, split and floating pane, each shell in its old directory,
+    /// agents with their resume command typed in.
+    pub(super) fn restore(&mut self) {
+        let Some(path) = self.state_path.clone() else {
+            return;
+        };
+        let saved = match persist::load(&path) {
+            Ok(Some(saved)) => saved,
+            Ok(None) => return,
+            Err(e) => {
+                eprintln!("not restoring the session: {e:#}");
+                return;
+            }
+        };
+        self.carry_idle(&saved);
+        self.accounts = saved.accounts.clone();
+        self.by.clone_from(&saved.by);
+        self.keeper = saved.keeper;
+        if let Some(id) = &saved.id {
+            self.session_id.clone_from(id);
+        }
+
+        let template = saved.template.clone();
+        let resume_commands = self.config.resume_commands();
+        // A template's agents ask for their account first, by agent, when
+        // more than one is logged in (`ask_agent_account`).
+        let ask_for = |command: &str| -> Option<String> {
+            template.as_ref()?;
+            let tool = command.split_whitespace().next()?;
+            if !crate::account::TOOLS.contains(&tool) {
+                return None;
+            }
+            let store = crate::account::Store::here().ok()?;
+            let logged_in = store
+                .of_tool(tool)
+                .iter()
+                .filter(|a| store.logged_in(a))
+                .count();
+            (logged_in > 1).then(|| tool.to_owned())
+        };
+        let mut asking: BTreeMap<String, Vec<(PaneId, String)>> = BTreeMap::new();
+        let mut lost: Vec<String> = Vec::new();
+        let mut failed: Vec<String> = Vec::new();
+        let mut workspaces = saved.workspaces;
+        for ws in workspaces.values_mut() {
+            for (id, rect) in ws.rects(self.body) {
+                let mut spec = saved.panes.get(&id).cloned().unwrap_or_default();
+                spec.command = spec
+                    .command
+                    .map(|c| self.config.expand_agents(&c, &imkr_path()));
+                let cwd = spec.cwd.as_deref().map(crate::template::home_dir);
+                let inner = pane_inner(rect);
+                let before = persist::read_scrollback(&path, id)
+                    .filter(|text| !text.trim().is_empty())
+                    .map_or_default(|text| restored_history(&text));
+                let spawned = Pane::spawn_after(
+                    Spawn {
+                        id,
+                        rows: inner.height,
+                        cols: inner.width,
+                        cwd: cwd.as_deref(),
+                        command: &[],
+                        socket: &self.socket,
+                        accounts: &spec.accounts,
+                    },
+                    &before,
+                    self.events.clone(),
+                );
+                match spawned {
+                    Ok(mut pane) => {
+                        pane.notes.clone_from(&spec.notes);
+                        let resume = match self.config.resume {
+                            config::Resume::Off => None,
+                            _ => spec.resume_command(&resume_commands),
+                        };
+                        // An agent that cannot be picked up again is said,
+                        // not dropped without a word: Codex had no
+                        // session id before its hooks, and came back as a
+                        // bare shell every time.
+                        if resume.is_none()
+                            && self.config.resume != config::Resume::Off
+                            && let Some(agent) = &spec.agent
+                        {
+                            lost.push(format!("{agent} in pane {id}"));
+                        }
+                        // Brought back at boot, nobody is there to watch an
+                        // agent start: shells only, and the agents
+                        // when the first client comes. Dropped here,
+                        // the next save knew only the shell and they were
+                        // gone for good.
+                        let resume = match (resume, &spec.agent) {
+                            (Some(line), Some(agent)) if crate::boot::at_boot() => {
+                                self.resume_later.insert(id, (agent.clone(), line));
+                                None
+                            }
+                            (resume, _) => resume,
+                        };
+                        // A template's command always starts; a resume only
+                        // with the user's Enter when they asked for that.
+                        if resume.is_none()
+                            && let Some(command) = &spec.command
+                            && let Some(tool) = ask_for(command)
+                        {
+                            asking.entry(tool).or_default().push((id, command.clone()));
+                        } else if let Some(command) = resume.clone().or(spec.command.clone()) {
+                            let enter =
+                                resume.is_none() || self.config.resume == config::Resume::Auto;
+                            let line = if enter {
+                                format!("{command}\r")
+                            } else {
+                                command
+                            };
+                            let _ = pane.write(line.as_bytes());
+                        }
+                        pane.session.clone_from(&spec.session);
+                        pane.name.clone_from(&spec.name);
+                        self.panes.insert(id, pane);
+                    }
+                    Err(e) => {
+                        eprintln!("could not restore pane {id}: {e:#}");
+                        failed.push(format!("pane {id} did not start: {e:#}"));
+                        ws.remove(id);
+                    }
+                }
+            }
+        }
+        let kept: Vec<PaneId> = self.panes.keys().copied().collect();
+        persist::prune_scrollback(&path, &kept);
+        // Said where it is seen, not only in the log: a session whose panes
+        // could not start came up as a bare shell, or as nothing at all.
+        let failed = (!failed.is_empty()).then(|| failed.join(" — "));
+        if !self.install(workspaces, saved.active) {
+            self.flash = failed;
+            return;
+        }
+        let mut asking = asking.into_iter().map(|(tool, panes)| AgentStart {
+            tools: vec![tool],
+            panes,
+            keeper: None,
+        });
+        if let Some(first) = asking.next() {
+            self.waiting_agents = asking.next();
+            self.ask_agent_account(first);
+        }
+        let count = self.panes.len();
+        let panes = if count == 1 { "pane" } else { "panes" };
+        let mut flash = match template {
+            Some(template) => format!("started {count} {panes} from template {template}"),
+            None => format!("restored {count} {panes} from before the restart"),
+        };
+        if let Some(failed) = failed {
+            flash = format!("{flash} — {failed}");
+        }
+        if let Some(note) = not_resumed(&lost) {
+            eprintln!("{note}");
+            flash = format!("{flash} — {note}");
+            if crate::boot::at_boot() {
+                self.resume_note = Some(note);
+            }
+        }
+        self.flash = Some(flash);
+    }
+
+    /// Starts the agents that came back at boot without them, now
+    /// that someone is there to see them: only into panes whose shell
+    /// still stands in front, and with the user's Enter where `resume` is
+    /// `ask`.
+    pub(super) fn resume_left_over(&mut self) {
+        let waiting = std::mem::take(&mut self.resume_later);
+        let mut started = 0;
+        for (id, (_, line)) in waiting {
+            let Some(pane) = self.panes.get_mut(&id) else {
+                continue;
+            };
+            if !pane.shell_in_front() {
+                continue;
+            }
+            let line = if self.config.resume == config::Resume::Auto {
+                format!("{line}\r")
+            } else {
+                line
+            };
+            if pane.write(line.as_bytes()).is_ok() {
+                started += 1;
+            }
+        }
+        let note = self.resume_note.take();
+        let started = (started > 0).then(|| {
+            let agents = if started == 1 { "agent" } else { "agents" };
+            format!("{started} {agents} from before the restart picked up again")
+        });
+        let said: Vec<String> = started.into_iter().chain(note).collect();
+        if !said.is_empty() {
+            self.flash = Some(said.join(" — "));
+        }
+    }
+
+    /// Shows `active` of `workspaces`, or the first if it is gone, and
+    /// keeps the others hidden. False when no workspace has panes.
+    pub(super) fn install(&mut self, mut workspaces: BTreeMap<u8, Workspace>, active: u8) -> bool {
+        workspaces.retain(|_, ws| !ws.is_empty());
+        self.next_id = self.panes.keys().max().map_or(0, |id| id + 1);
+        let active = if workspaces.contains_key(&active) {
+            Some(active)
+        } else {
+            workspaces.keys().next().copied()
+        };
+        let Some(active) = active else {
+            return false;
+        };
+        self.ws = workspaces.remove(&active).expect("checked above");
+        self.workspace = active;
+        self.hidden = workspaces;
+        true
+    }
+
+    /// How long this session's agents have been quiet, in seconds: 0 while
+    /// one works or waits, `None` without agents.
+    pub(super) fn quiet_for(&self) -> Option<u64> {
+        let mut quiet: Option<u64> = None;
+        for (state, since) in self.agents.values() {
+            let secs = match state {
+                AgentState::Working | AgentState::Blocked => 0,
+                _ => since.elapsed().as_secs(),
+            };
+            quiet = Some(quiet.map_or(secs, |q| q.min(secs)));
+        }
+        quiet
+    }
+
+    /// Keeps since when the agents of `saved` were idle, see `carried`.
+    fn carry_idle(&mut self, saved: &Saved) {
+        self.carried = saved
+            .panes
+            .iter()
+            .filter_map(|(&id, pane)| Some((id, pane.idle_since?)))
+            .collect();
+        self.carried_until = Some(Instant::now() + CARRIED_FOR);
+    }
+
+    /// Takes over from the server before `imkr update`: its panes with
+    /// their processes and screens, its layout and its attached client.
+    fn adopt(&mut self, handover: Handover) {
+        self.screen = Rect::new(0, 0, handover.screen.0, handover.screen.1);
+        self.focus_mode = handover.focus_mode;
+        self.unseen.extend(handover.unseen.iter().copied());
+        self.resume_later.extend(handover.resume_later.clone());
+        self.resume_note.clone_from(&handover.resume_note);
+        self.mail_log.extend(handover.mail_log.iter().cloned());
+        self.pings.extend(handover.pings.iter().cloned());
+        self.mailbox.extend(handover.mail.iter().cloned());
+        self.mail_seq = self
+            .mail_log
+            .iter()
+            .map(|n| n.seq)
+            .chain(self.mailbox.iter().map(|m| m.seq))
+            .max()
+            .unwrap_or(0)
+            .max(self.mail_seq);
+        // A server from before knew only pane and text; those get a note
+        // and a number here, so the message pane can follow them.
+        if handover.mail.is_empty() {
+            for (pane, text) in &handover.mailbox {
+                self.post_mail(*pane, "", text, text.clone());
+            }
+        }
+        let saved = handover.saved;
+        self.carry_idle(&saved);
+        self.accounts = saved.accounts.clone();
+        self.by.clone_from(&saved.by);
+        self.keeper = saved.keeper;
+        if let Some(id) = &saved.id {
+            self.session_id.clone_from(id);
+        }
+        let mut handed = handover.panes;
+        let mut workspaces = saved.workspaces;
+        for ws in workspaces.values_mut() {
+            for id in ws.panes() {
+                let spec = saved.panes.get(&id).cloned().unwrap_or_default();
+                match handed
+                    .remove(&id)
+                    .map(|p| Pane::adopt(id, &p, self.events.clone()))
+                {
+                    Some(Ok(mut pane)) => {
+                        pane.session = spec.session;
+                        pane.name = spec.name;
+                        pane.accounts = spec.accounts;
+                        pane.notes = spec.notes;
+                        self.panes.insert(id, pane);
+                    }
+                    Some(Err(e)) => {
+                        eprintln!("update: could not take over pane {id}: {e:#}");
+                        ws.remove(id);
+                    }
+                    None => ws.remove(id),
+                }
+            }
+        }
+        for (name, id, title) in handover.popups {
+            let Some(rest) = handed.remove(&id) else {
+                continue;
+            };
+            match Pane::adopt(id, &rest, self.events.clone()) {
+                Ok(pane) => {
+                    self.panes.insert(id, pane);
+                    self.popups.insert(name, Popup { pane: id, title });
+                }
+                Err(e) => eprintln!("update: could not take over popup {name}: {e:#}"),
+            }
+        }
+        self.popup_full = handover.popup_full;
+        if let Some((name, shown)) = handover.popup
+            && self.popups.contains_key(&name)
+        {
+            self.popup = Some(name);
+            self.popup_shown = shown;
+        }
+        // A pane without a place in the layout ends like a closed one.
+        for (id, rest) in handed {
+            if let Ok(pane) = Pane::adopt(id, &rest, self.events.clone()) {
+                drop(pane);
+            }
+        }
+        if !self.install(workspaces, saved.active) {
+            return;
+        }
+        (_, self.body, self.sidebar) = self.areas(self.screen);
+        let mut clients = handover.clients;
+        // A server from before several clients hands over just one.
+        if clients.is_empty()
+            && let Some(fd) = handover.client
+        {
+            clients.push(upgrade::HandoverClient {
+                fd,
+                size: handover.screen,
+                caps: handover.caps,
+                workspace: 0,
+            });
+        }
+        for handed in clients {
+            let _ = upgrade::set_cloexec(handed.fd, true);
+            // SAFETY: the server before handed this connection over.
+            let stream = unsafe { UnixStream::from_raw_fd(handed.fd) };
+            let id = self.next_client_id;
+            if let Err(e) = self.connect(stream).and_then(|()| self.attach(id, false)) {
+                eprintln!("update: could not keep a client: {e:#}");
+                continue;
+            }
+            if let Some(client) = self.clients.iter_mut().find(|c| c.id == id) {
+                client.caps = handed.caps;
+                client.size = Rect::new(0, 0, handed.size.0, handed.size.1);
+                if handed.workspace != 0 {
+                    client.workspace = handed.workspace;
+                }
+            }
+        }
+        // Drawn afresh: the new terminal state knows nothing of what the
+        // clients show.
+        self.fit_screen(true);
+        self.flash = Some(format!(
+            "updated to imkr {}, {} panes kept",
+            env!("CARGO_PKG_VERSION"),
+            self.panes.len()
+        ));
+    }
+
+    /// Becomes the binary at `exe` with the session kept, see `upgrade`.
+    /// Returns only if that fails.
+    pub(super) fn upgrade(&mut self, exe: &std::path::Path) {
+        let mut panes = BTreeMap::new();
+        for (&id, pane) in &self.panes {
+            let Some(handed) = pane.handover() else {
+                self.flash = Some(format!("update: pane {id} cannot be handed over"));
+                return;
+            };
+            panes.insert(id, handed);
+        }
+        let clients: Vec<_> = self
+            .clients
+            .iter()
+            .map(|c| upgrade::HandoverClient {
+                fd: c.stream.as_raw_fd(),
+                size: (c.size.width, c.size.height),
+                caps: c.caps.clone(),
+                workspace: c.workspace,
+            })
+            .collect();
+        let handover = Handover {
+            listener: self.listener,
+            client: clients.first().map(|c| c.fd),
+            screen: (self.screen.width, self.screen.height),
+            caps: clients.first().map_or_default(|c| c.caps.clone()),
+            clients,
+            popups: self
+                .popups
+                .iter()
+                .map(|(name, p)| (name.clone(), p.pane, p.title.clone()))
+                .collect(),
+            popup: self.popup.clone().map(|name| (name, self.popup_shown)),
+            popup_full: self.popup_full,
+            focus_mode: self.focus_mode,
+            unseen: self.unseen.iter().copied().collect(),
+            resume_later: self.resume_later.clone(),
+            resume_note: self.resume_note.clone(),
+            mailbox: self
+                .mailbox
+                .iter()
+                .map(|m| (m.pane, m.text.clone()))
+                .collect(),
+            mail: self.mailbox.clone(),
+            mail_log: self.mail_log.clone(),
+            pings: self.pings.clone(),
+            saved: self.saved(),
+            panes,
+        };
+        let e = upgrade::exec(exe, &self.socket, &handover);
+        eprintln!("update failed: {e:#}");
+        self.flash = Some(format!("update failed: {e:#}"));
+    }
+
+    /// The layout as `persist` saves it.
+    pub(super) fn saved(&self) -> Saved {
+        let mut workspaces = self.hidden.clone();
+        workspaces.insert(self.workspace, self.ws.clone());
+        let popups: HashSet<PaneId> = self.popups.values().map(|p| p.pane).collect();
+        let panes = self
+            .panes
+            .iter()
+            .filter(|(id, _)| !popups.contains(id))
+            .map(|(&id, pane)| {
+                let argv = pane.foreground_argv();
+                let saved = SavedPane {
+                    cwd: pane.cwd(),
+                    // One waiting to be picked up again is still there.
+                    agent: agent::agent_name(&argv)
+                        .or_else(|| self.resume_later.get(&id).map(|(a, _)| a.clone())),
+                    session: pane.session.clone(),
+                    name: pane.name.clone(),
+                    command: hosted_command(&argv),
+                    idle_since: self
+                        .agents
+                        .get(&id)
+                        .filter(|(state, _)| *state == AgentState::Idle)
+                        .map(|(_, since)| unix_now().saturating_sub(since.elapsed().as_secs())),
+                    accounts: pane.accounts.clone(),
+                    notes: pane.notes.clone(),
+                };
+                (id, saved)
+            })
+            .collect();
+        let mut saved = Saved::new(self.workspace, workspaces, panes);
+        saved.accounts = self.accounts.clone();
+        saved.by.clone_from(&self.by);
+        saved.keeper = self.keeper;
+        saved.id = Some(self.session_id.clone());
+        saved
+    }
+
+    /// Saves the layout when it changed, at most once a second.
+    fn save_state(&mut self) {
+        let Some(path) = self.state_path.clone() else {
+            return;
+        };
+        // Its panes are dying with it, a layout without them is not worth keeping.
+        if crate::server::stopped() {
+            return;
+        }
+        if self.last_save_at.elapsed() < Duration::from_secs(1) {
+            return;
+        }
+        self.last_save_at = Instant::now();
+
+        let Ok(json) = persist::to_json(&self.saved()) else {
+            return;
+        };
+        if json == self.last_saved {
+            return;
+        }
+        match persist::write(&path, &json) {
+            Ok(()) => self.last_saved = json,
+            Err(e) => eprintln!("could not save the session: {e:#}"),
+        }
+    }
+
+    /// Keeps the history of every pane that wrote something since the last
+    /// time, every `SCROLLBACK_EVERY` or `now`, for `restore`. Files of
+    /// panes gone are left: at a shutdown the shells may die before the
+    /// server, `restore` drops what it does not need.
+    fn save_scrollback(&mut self, now: bool) {
+        let Some(path) = self.state_path.clone() else {
+            return;
+        };
+        if !now && self.last_scrollback_at.elapsed() < SCROLLBACK_EVERY {
+            return;
+        }
+        self.last_scrollback_at = Instant::now();
+        let popups: HashSet<PaneId> = self.popups.values().map(|p| p.pane).collect();
+        for (&id, pane) in &self.panes {
+            let written = self.scrollback_at.get(&id);
+            if popups.contains(&id) || written.is_some_and(|&at| at >= pane.last_output()) {
+                continue;
+            }
+            match persist::write_scrollback(&path, id, &pane.read(Some(SCROLLBACK_KEPT))) {
+                Ok(()) => {
+                    self.scrollback_at.insert(id, Instant::now());
+                }
+                Err(e) => eprintln!("could not keep the history of pane {id}: {e:#}"),
+            }
+        }
+    }
+
+    fn event_loop(&mut self, rx: &Receiver<AppEvent>) {
+        let mut last_upkeep: Option<Instant> = None;
+        while !self.quit && !crate::server::stopped() {
+            (_, self.body, self.sidebar) = self.areas(self.screen);
+            self.sync_sizes();
+            // What looks at agents, git and files, at most every UPKEEP:
+            // a burst of output would run it a thousand times a second.
+            if last_upkeep.is_none_or(|at| at.elapsed() >= UPKEEP) {
+                last_upkeep = Some(Instant::now());
+                self.update_agents();
+                self.check_hooks();
+                self.refresh_git();
+                self.refresh_files();
+                self.follow_omarchy();
+                self.pass_on_alerts();
+                if self.config.notifications == Notifications::System {
+                    crate::desktop::send(self.desktop.drain(Instant::now()));
+                } else {
+                    self.desktop.discard_pending();
+                }
+                self.screen_use = crate::screen::grant();
+                if *self.watched_hosts.lock_ok() != self.config.hosts {
+                    self.watched_hosts.lock_ok().clone_from(&self.config.hosts);
+                }
+                self.save_state();
+                self.save_scrollback(false);
+            }
+            self.track_focus();
+            self.sync_graphics();
+            self.scroll_sidebar_to_selection();
+            if self.config.renumber_windows {
+                self.renumber_windows();
+            }
+            self.render();
+            let rendered = Instant::now();
+
+            // Block for the next event, then take everything else that is
+            // already queued, so a burst of output costs one redraw.
+            let event = match self.mode {
+                Mode::Repeat(until, _) => {
+                    match rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
+                        Ok(event) => event,
+                        Err(RecvTimeoutError::Timeout) => {
+                            self.mode = Mode::Normal;
+                            continue;
+                        }
+                        Err(RecvTimeoutError::Disconnected) => break,
+                    }
+                }
+                // Wake up now and then to notice agents going quiet.
+                _ => match rx.recv_timeout(TICK) {
+                    Ok(event) => event,
+                    Err(RecvTimeoutError::Timeout) => {
+                        last_upkeep = None;
+                        continue;
+                    }
+                    Err(RecvTimeoutError::Disconnected) => break,
+                },
+            };
+            let mut input = is_input(&event);
+            self.handle(event);
+            // Output alone waits for the rest of the frame, so programs that
+            // print fast are drawn at FRAME, not at every read; what the
+            // user does is drawn right away.
+            loop {
+                let next = if input {
+                    rx.try_recv().map_err(|_| ())
+                } else {
+                    let left = FRAME.saturating_sub(rendered.elapsed());
+                    rx.recv_timeout(left).map_err(|_| ())
+                };
+                let Ok(event) = next else { break };
+                input |= is_input(&event);
+                self.handle(event);
+            }
+            if input {
+                last_upkeep = None;
+            }
+            if let Some(exe) = self.upgrade_to.take() {
+                self.upgrade(&exe);
+            }
+        }
+    }
+
+    /// Gives every pty the size of the area inside its pane's border.
+    fn sync_sizes(&mut self) {
+        if let Some(id) = self.shown_popup() {
+            let inner = pane_inner(self.popup_rect());
+            if let Some(pane) = self.panes.get_mut(&id) {
+                let _ = pane.resize(inner.height, inner.width);
+            }
+        }
+        for (id, rect) in self.rects_of(&self.ws) {
+            let inner = self.inner(rect);
+            if let Some(pane) = self.panes.get_mut(&id).filter(|p| !p.tapped())
+                && let Err(e) = pane.resize(inner.height, inner.width)
+            {
+                eprintln!("failed to resize pane {id}: {e:#}");
+            }
+        }
+    }
+
+    /// Draws the screen for every attached client. A client that cannot be
+    /// written to anymore is dropped.
+    pub(super) fn render(&mut self) {
+        if self.clients.is_empty() {
+            return;
+        }
+        // Asked before taking the clients out, which makes them look detached.
+        let graphics = self.graphics_enabled();
+        self.attached = self.clients.len();
+        self.origin = self.newest_origin();
+        self.merge_plugins();
+        let mut clients = std::mem::take(&mut self.clients);
+        let resend = clients.iter().any(|c| c.caps.graphics && c.resend_images);
+        let (data, _) = self.image_state(graphics, resend);
+        let before = clients.len();
+        // The active client last, so its window is the one shown after.
+        let back = self.workspace;
+        clients.sort_by_key(|c| Some(c.id) == self.active);
+        clients.retain_mut(|client| {
+            client.workspace = self.view(client.workspace);
+            if client.terminal.draw(|frame| self.draw(frame)).is_err() {
+                return false;
+            }
+            if graphics && client.caps.graphics {
+                let wanted = self.image_places(graphics);
+                let mut images = data.clone();
+                placements(&mut images, &client.shown_images, &wanted);
+                client.shown_images = wanted;
+                client.resend_images = false;
+                if !images.is_empty() && client.send(&ServerMsg::Output(images)).is_err() {
+                    return false;
+                }
+            }
+            // The terminal window's title names the workspace and the pane.
+            let title = self.window_title_text();
+            if title != client.window_title {
+                let clean: String = title.chars().filter(|c| !c.is_control()).collect();
+                let osc = format!("\x1b]2;{clean}\x07").into_bytes();
+                if client.send(&ServerMsg::Output(osc)).is_err() {
+                    return false;
+                }
+                client.window_title = title;
+            }
+            true
+        });
+        self.view(back);
+        let lost = clients.len() < before;
+        self.clients = clients;
+        if lost {
+            self.fit_screen(false);
+        }
+    }
+
+    /// Shows window `n` for drawing or handling a client's input, when
+    /// each client has its own; the window shown then. A window gone
+    /// since leaves the current one.
+    pub(super) fn view(&mut self, n: u8) -> u8 {
+        if self.config.own_window_per_client && n != self.workspace && self.hidden.contains_key(&n)
+        {
+            self.show(n);
+        }
+        self.workspace
+    }
+
+    /// After handling anything: the client typing now sees what it made
+    /// the current window, others keep theirs.
+    pub(super) fn follow_active(&mut self) {
+        let n = self.workspace;
+        let all = !self.config.own_window_per_client;
+        let active = self.active;
+        for client in &mut self.clients {
+            if all || Some(client.id) == active {
+                client.workspace = n;
+            }
+        }
+    }
+
+    /// Draws with the configured theme from now on. When it follows
+    /// Omarchy, remembers which Omarchy theme that was.
+    pub(super) fn apply_theme(&mut self) {
+        agent::configure(&self.config.extra_agents, &self.config.question_phrases);
+        sidebar::set_nerd_font(self.config.nerd_font);
+        crate::pane::set_tmux_shim(if self.config.tmux_shim {
+            crate::tmux::shim_dir().ok()
+        } else {
+            None
+        });
+        self.followed = theme::omarchy_stamp();
+        theme::set(theme::load(&self.config.theme));
+    }
+
+    /// Writes or removes the unit that brings the sessions back at boot,
+    /// as `revive_at_boot` says (`boot::sync`), and flashes what changed
+    /// or what this machine lacks for it. Never in a test world: its unit
+    /// would land in the real `~/.config/systemd`.
+    pub(super) fn sync_boot(&mut self) {
+        if cfg!(test) || crate::protocol::test_socket().is_some() {
+            return;
+        }
+        let on = self.config.revive_at_boot;
+        if let Some(told) = crate::boot::told(on, &crate::boot::sync(on)) {
+            self.flash = Some(told);
+        }
+    }
+
+    /// Picks up a theme switch on the desktop when following Omarchy.
+    fn follow_omarchy(&mut self) {
+        if self.config.theme == theme::FOLLOW && theme::omarchy_stamp() != self.followed {
+            self.apply_theme();
+        }
+    }
+
+    /// Reads the config and the plugins again; the control bar says how
+    /// that went.
+    pub(super) fn reload_config(&mut self) {
+        let (config, error) = Config::load();
+        self.config = config;
+        self.apply_theme();
+        self.sync_boot();
+        self.load_plugins();
+        self.flash = Some(match (error, self.config.hook_problems()) {
+            (Some(e), _) => format!("config has an error, using defaults: {e}"),
+            (None, Some(problem)) => problem,
+            (None, None) => "config reloaded".into(),
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::protocol;
+
+    use super::{remote_change, to_bring_back};
+
+    #[test]
+    fn sessions_stopped_by_a_shutdown_come_back() {
+        let session = |name: &str, dormant: Option<&str>| protocol::SessionInfo {
+            name: name.into(),
+            dormant: dormant.map(str::to_owned),
+            ..Default::default()
+        };
+        let local = [
+            session("api", None),
+            // Went down first when the machine shut down.
+            session("deckbox", Some("stopped")),
+            // Ended on purpose: closed, in the hive `last`.
+            session("old", Some("closed")),
+            // Stopped long ago, not running before either.
+            session("verwaltung", Some("stopped")),
+        ];
+        let before = ["deckbox".to_owned(), "imkr".to_owned(), "old".to_owned()];
+        assert_eq!(
+            to_bring_back("imkr", &local, &before),
+            ["api", "deckbox", "imkr"]
+        );
+        // Once it was ended on purpose, its state is gone.
+        assert_eq!(to_bring_back("imkr", &local[..1], &before), ["api", "imkr"]);
+    }
+
+    #[test]
+    fn agents_elsewhere_alert_on_waiting_and_finishing_only() {
+        let was = |s: &str| Some(s.to_owned());
+        assert_eq!(
+            remote_change(was("working").as_ref(), "blocked"),
+            Some("needs you")
+        );
+        assert_eq!(
+            remote_change(was("idle").as_ref(), "blocked"),
+            Some("needs you")
+        );
+        assert_eq!(
+            remote_change(was("working").as_ref(), "idle"),
+            Some("is done")
+        );
+        assert_eq!(
+            remote_change(was("blocked").as_ref(), "done"),
+            Some("is done")
+        );
+        // Still waiting, just busy, or seen for the first time: quiet.
+        assert_eq!(remote_change(was("blocked").as_ref(), "blocked"), None);
+        assert_eq!(
+            remote_change(was("working").as_ref(), "failed"),
+            Some("stopped with an error")
+        );
+        assert_eq!(remote_change(was("failed").as_ref(), "failed"), None);
+        assert_eq!(remote_change(was("idle").as_ref(), "working"), None);
+        assert_eq!(remote_change(None, "blocked"), None);
+    }
+}
