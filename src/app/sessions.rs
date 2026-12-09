@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashMap};
 use std::os::unix::net::UnixStream;
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
@@ -1281,11 +1282,8 @@ impl App {
                     return;
                 }
                 // Shown at once, not after the next look around.
-                if let Some(info) = self
-                    .places
-                    .lock()
-                    .unwrap()
-                    .local
+                let mut places = self.places.lock_ok();
+                if let Some(info) = Arc::make_mut(&mut places.local)
                     .iter_mut()
                     .find(|s| s.name == place.name)
                 {
@@ -1378,20 +1376,40 @@ impl App {
 
     /// The session info of `place` as this server last heard of it.
     pub(super) fn session_info(&self, place: &Place) -> Option<protocol::SessionInfo> {
-        let find =
-            |infos: &[protocol::SessionInfo]| infos.iter().find(|s| s.name == place.name).cloned();
+        self.with_session_info(place, Clone::clone)
+    }
+
+    /// `f` of the session info of `place`, without copying it: `boss`
+    /// asks for every row of the sidebar.
+    pub(super) fn with_session_info<R>(
+        &self,
+        place: &Place,
+        f: impl FnOnce(&protocol::SessionInfo) -> R,
+    ) -> Option<R> {
+        fn find<'a>(
+            infos: &'a [protocol::SessionInfo],
+            name: &str,
+        ) -> Option<&'a protocol::SessionInfo> {
+            infos.iter().find(|s| s.name == name)
+        }
         match &place.host {
-            None => find(&self.places.lock_ok().local),
+            None => {
+                // Not under the lock: `f` may want it.
+                let local = Arc::clone(&self.places.lock_ok().local);
+                find(&local, &place.name).map(f)
+            }
             Some(host) => {
                 if let Some(origin) = self.origin.as_ref().filter(|o| o.host == *host)
-                    && let Some(info) = find(&origin.infos)
+                    && let Some(info) = find(&origin.infos, &place.name)
                 {
-                    return Some(info);
+                    return Some(f(info));
                 }
-                self.known_hosts()
-                    .into_iter()
+                let hosts = self.known_hosts_shared();
+                let info = hosts
+                    .iter()
                     .find(|(h, _)| h == host)
-                    .and_then(|(_, sessions)| find(&sessions.ok()?))
+                    .and_then(|(_, sessions)| find(sessions.as_ref().ok()?, &place.name));
+                info.map(f)
             }
         }
     }

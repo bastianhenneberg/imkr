@@ -456,17 +456,22 @@ struct RemoteAlert {
     desktop: crate::desktop::Alert,
 }
 
+/// Every other machine with its sessions, or why they could not be listed.
+type HostSessions = Vec<(
+    String,
+    std::result::Result<Vec<protocol::SessionInfo>, String>,
+)>;
+
 /// The sessions besides this one, here and on other machines, as the
 /// watcher thread last found them.
 #[derive(Clone, Default)]
 struct Places {
-    /// The other sessions on this machine.
-    local: Vec<protocol::SessionInfo>,
-    /// Every known host with its sessions, or why they could not be listed.
-    hosts: Vec<(
-        String,
-        std::result::Result<Vec<protocol::SessionInfo>, String>,
-    )>,
+    /// The other sessions on this machine. Shared, not copied: the
+    /// sidebar reads it for every frame.
+    local: Arc<Vec<protocol::SessionInfo>>,
+    /// Every known host with its sessions, or why they could not be
+    /// listed. Shared like `local`.
+    hosts: Arc<HostSessions>,
     /// Agents on other machines that came to need the user or finished,
     /// as notification title and text, for the server to pass on.
     alerts: Vec<RemoteAlert>,

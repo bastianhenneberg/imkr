@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
@@ -11,6 +12,7 @@ use crate::pane::Pane;
 use crate::protocol::{self, RenameTarget};
 use crate::sidebar;
 
+use super::places::KnownHosts;
 use super::{
     Action, App, Boss, Mode, Place, hosted_command, root_hosts, short_problem, tilde, tree_order,
 };
@@ -174,13 +176,15 @@ impl App {
             .iter()
             .map(|seen| (seen.device.clone(), seen.viewing.clone()))
             .collect();
-        let keepers = self.keeper_places(&self.places.lock_ok().clone());
+        let keepers = self.keeper_places(&self.places.lock_ok());
+        let local = Arc::clone(&self.places.lock_ok().local);
+        let hosts = self.known_hosts_shared();
         sidebar::Data {
             phones,
             workspaces,
             sessions: self.session_rows(),
             other_agents: self
-                .other_agents()
+                .other_agents_in(&local, &hosts)
                 .into_iter()
                 .enumerate()
                 .filter_map(|(index, (place, agent))| {
@@ -189,12 +193,12 @@ impl App {
                         machine: self.machine_label(place.host.as_deref()),
                         session: place.name,
                         index,
-                        program: agent.program,
+                        program: agent.program.clone(),
                         workspace: agent.workspace,
-                        dir: agent.dir,
+                        dir: agent.dir.clone(),
                         state: AgentState::from_name(&agent.state)?,
                         since: Duration::from_secs(agent.since),
-                        title: agent.title,
+                        title: agent.title.clone(),
                     })
                 })
                 .collect(),
@@ -214,8 +218,7 @@ impl App {
     /// stopped or were closed are in `Ctrl+B S`.
     pub(super) fn session_rows(&self) -> Vec<sidebar::SessionRow> {
         let current = protocol::session_name();
-        let places = self.places.lock_ok().clone();
-        let mut here = places.local.clone();
+        let local = Arc::clone(&self.places.lock_ok().local);
         let states: Vec<AgentState> = self
             .panes
             .keys()
@@ -229,7 +232,8 @@ impl App {
         for state in states {
             *own.agents.entry(state.name().to_owned()).or_default() += 1;
         }
-        here.push(own);
+        let mut here: Vec<&protocol::SessionInfo> = local.iter().collect();
+        here.push(&own);
         // What runs first, keepers on top, then what can come back.
         here.sort_by(|a, b| {
             (a.dormant.is_some(), !a.keeper, &a.name).cmp(&(
@@ -267,7 +271,7 @@ impl App {
                 rows.push(row(Some(origin.host.clone()), &info));
             }
         }
-        for (host, sessions) in &self.known_hosts() {
+        for (host, sessions) in self.known_hosts_shared().iter() {
             match sessions {
                 // Nothing runs there: said so, not shown as a session.
                 Ok(sessions) if !sessions.iter().any(protocol::SessionInfo::runs) => {
@@ -313,7 +317,13 @@ impl App {
                         questions: 0,
                     });
                     // What ran there when it last answered, greyed out.
-                    let seen = places.last_seen.get(host).cloned().unwrap_or_default();
+                    let seen = self
+                        .places
+                        .lock_ok()
+                        .last_seen
+                        .get(host)
+                        .cloned()
+                        .unwrap_or_default();
                     for name in seen {
                         rows.push(sidebar::SessionRow {
                             host: Some(host.clone()),
@@ -395,18 +405,30 @@ impl App {
     /// The agents of the other sessions, here and elsewhere: grouped by
     /// session, those that need the user first.
     pub(super) fn other_agents(&self) -> Vec<(Place, protocol::AgentInfo)> {
-        let local = self.places.lock_ok().local.clone();
-        let hosts = self.known_hosts();
+        let local = Arc::clone(&self.places.lock_ok().local);
+        let hosts = self.known_hosts_shared();
+        self.other_agents_in(&local, &hosts)
+            .into_iter()
+            .map(|(place, agent)| (place, agent.clone()))
+            .collect()
+    }
+
+    /// `other_agents` in `local` and `hosts`, borrowed: the sidebar builds
+    /// it every frame and shows only a few fields of each.
+    fn other_agents_in<'a>(
+        &'a self,
+        local: &'a [protocol::SessionInfo],
+        hosts: &'a KnownHosts,
+    ) -> Vec<(Place, &'a protocol::AgentInfo)> {
         let mut groups: Vec<(Option<String>, &protocol::SessionInfo)> =
             local.iter().map(|s| (None, s)).collect();
         // The machine the user sits at, as their client last told.
-        let origin = self.origin.clone();
-        if let Some(origin) = &origin {
+        if let Some(origin) = &self.origin {
             for session in &origin.infos {
                 groups.push((Some(origin.host.clone()), session));
             }
         }
-        for (host, sessions) in &hosts {
+        for (host, sessions) in hosts.iter() {
             for session in sessions.iter().flatten() {
                 groups.push((Some(host.clone()), session));
             }
@@ -419,7 +441,7 @@ impl App {
             .collect();
         let mut out = Vec::new();
         for (host, session) in groups {
-            let mut agents = session.agent_panes.clone();
+            let mut agents: Vec<&protocol::AgentInfo> = session.agent_panes.iter().collect();
             agents.retain(|agent| {
                 !host.as_ref().is_some_and(|host| {
                     hosted
@@ -685,5 +707,115 @@ impl App {
             },
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use crate::config::{Config, Notifications};
+    use crate::layout::PaneId;
+    use crate::locks::Recover;
+    use crate::protocol::{AgentInfo, SessionInfo};
+
+    use super::super::{App, Places};
+
+    /// Five machines with thirty sessions each, and thirty here, every
+    /// agent with a screenful of `tail` the sidebar never shows.
+    fn places(tail: usize) -> Places {
+        let sessions = |host: &str| -> Vec<SessionInfo> {
+            (0..30)
+                .map(|s| {
+                    let agent = |pane: PaneId| AgentInfo {
+                        pane,
+                        program: "claude".into(),
+                        workspace: 1,
+                        dir: format!("{host}-dir-{s}"),
+                        state: "working".into(),
+                        since: 5,
+                        meta: "opus 5.5 · 300k".into(),
+                        tail: "x".repeat(tail),
+                        title: format!("works on {s}"),
+                    };
+                    SessionInfo {
+                        name: format!("{host}-{s}"),
+                        panes: 6,
+                        windows: 2,
+                        agent_panes: (0..3).map(agent).collect(),
+                        all_panes: (0..6).map(agent).collect(),
+                        by: if s % 3 == 0 {
+                            String::new()
+                        } else {
+                            format!("{host}:{host}-0/0")
+                        },
+                        ..Default::default()
+                    }
+                })
+                .collect()
+        };
+        Places {
+            local: sessions("here").into(),
+            hosts: (0..5)
+                .map(|m| {
+                    let host = format!("m{m}");
+                    let list = sessions(&host);
+                    (host, Ok(list))
+                })
+                .collect::<Vec<_>>()
+                .into(),
+            polled: true,
+            ..Default::default()
+        }
+    }
+
+    fn app(places: Places) -> (App, std::sync::mpsc::Receiver<super::super::AppEvent>) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let config = Config {
+            notifications: Notifications::Off,
+            ..Config::default()
+        };
+        let mut app = App::new(
+            tx,
+            PathBuf::from("/nonexistent/imkr-test.sock"),
+            -1,
+            config,
+            None,
+        );
+        app.state_path = None;
+        *app.places.lock_ok() = places;
+        (app, rx)
+    }
+
+    /// The sidebar is built for every frame and every mouse move: what
+    /// the sessions elsewhere carry and it does not show (an agent's
+    /// screen tail, every pane) must not be copied for it. Before, the
+    /// lists were copied again and again per frame: 6.5 MB allocated here,
+    /// 11 MB more with the tails.
+    #[test]
+    fn building_the_sidebar_copies_nothing_it_does_not_show() {
+        let (short, _rx) = app(places(0));
+        let (long, _rx2) = app(places(500));
+        let rows = |app: &App| {
+            let data = app.sidebar_data();
+            (data.sessions.len(), data.other_agents.len())
+        };
+        assert_eq!(rows(&short), rows(&long));
+        assert_eq!(rows(&long).0, 5 * 30 + 31);
+        let base = crate::counting::allocated(|| short.sidebar_data());
+        let more = crate::counting::allocated(|| long.sidebar_data());
+        let t = std::time::Instant::now();
+        for _ in 0..10 {
+            drop(long.sidebar_data());
+        }
+        eprintln!(
+            "sidebar_data: {base} bytes without tails, {more} with, {:?} each",
+            t.elapsed() / 10
+        );
+        assert!(
+            more - base < 4096,
+            "tails the sidebar does not show cost {} bytes per frame",
+            more - base
+        );
     }
 }

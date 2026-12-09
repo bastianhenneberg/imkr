@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Instant;
 
 use crate::config::Notifications;
@@ -6,7 +7,32 @@ use crate::layout::PaneId;
 use crate::locks::Recover;
 use crate::protocol;
 
-use super::{App, Boss, Place, Places, RemoteAlert, empty_hosts};
+use super::{App, Boss, HostSessions, Place, Places, RemoteAlert, empty_hosts};
+
+/// The other machines with their sessions as `App::known_hosts_shared`
+/// found them: the watcher's list, shared, less the client's own machine,
+/// and what only the client knows.
+pub(super) struct KnownHosts {
+    listed: Arc<HostSessions>,
+    skip: Option<String>,
+    extra: HostSessions,
+}
+
+impl KnownHosts {
+    pub(super) fn iter(
+        &self,
+    ) -> impl Iterator<
+        Item = &(
+            String,
+            std::result::Result<Vec<protocol::SessionInfo>, String>,
+        ),
+    > {
+        self.listed
+            .iter()
+            .filter(|(host, _)| self.skip.as_ref() != Some(host))
+            .chain(&self.extra)
+    }
+}
 
 /// The session an address names, as a place in the lists here: which machine (`None` for this one) and which session. `host`
 /// is the machine of whoever wrote the address — a session on another
@@ -44,27 +70,35 @@ impl App {
     /// Every other machine with its sessions: those this server asks
     /// itself, then those only the client's own machine knows. Neither
     /// this machine nor the client's.
-    pub(super) fn known_hosts(
-        &self,
-    ) -> Vec<(
-        String,
-        std::result::Result<Vec<protocol::SessionInfo>, String>,
-    )> {
-        let mut hosts = self.places.lock_ok().hosts.clone();
+    pub(super) fn known_hosts(&self) -> HostSessions {
+        self.known_hosts_shared().iter().cloned().collect()
+    }
+
+    /// `known_hosts` without copying what the watcher found: for what
+    /// runs every frame.
+    pub(super) fn known_hosts_shared(&self) -> KnownHosts {
+        let listed = Arc::clone(&self.places.lock_ok().hosts);
+        let mut known = KnownHosts {
+            listed,
+            skip: None,
+            extra: Vec::new(),
+        };
         if let Some(origin) = &self.origin {
             // The machine the user sits at shows as ⌂ already; listed here
             // as well (hosts both ways), its sessions came twice.
-            hosts.retain(|(host, _)| *host != origin.host);
+            known.skip = Some(origin.host.clone());
             let here = protocol::machine_name();
             for info in &origin.hosts {
-                let known = hosts.iter().any(|(h, _)| *h == info.host);
+                let known_here = known.iter().any(|(h, _)| *h == info.host);
                 let itself = info.host == here || origin.via.as_deref() == Some(&info.host);
-                if !known && !itself && info.host != origin.host {
-                    hosts.push((info.host.clone(), Ok(info.sessions.clone())));
+                if !known_here && !itself && info.host != origin.host {
+                    known
+                        .extra
+                        .push((info.host.clone(), Ok(info.sessions.clone())));
                 }
             }
         }
-        hosts
+        known
     }
 
     /// Tells about agents on other machines the way it tells about its own:
@@ -72,7 +106,7 @@ impl App {
     pub(super) fn pass_on_alerts(&mut self) {
         if self.config.notifications == Notifications::System {
             let hosts = self.places.lock_ok().hosts.clone();
-            for (host, sessions) in &hosts {
+            for (host, sessions) in hosts.iter() {
                 if !crate::desktop::remote_owner(host) {
                     continue;
                 }
@@ -271,9 +305,9 @@ impl App {
             // A machine that does not answer keeps its sessions to itself.
             Some(host) => {
                 let answers = self
-                    .known_hosts()
-                    .into_iter()
-                    .any(|(h, sessions)| h == *host && sessions.is_ok())
+                    .known_hosts_shared()
+                    .iter()
+                    .any(|(h, sessions)| h == host && sessions.is_ok())
                     || self
                         .origin
                         .as_ref()
@@ -283,22 +317,19 @@ impl App {
                 }
             }
         }
-        let Some(info) = self.session_info(&place) else {
-            return Boss::Gone;
-        };
-        if info.dormant.is_some() {
-            return Boss::Gone;
-        }
-        // Versions before list no panes at all: that the session runs is
-        // everything they say, and it is enough not to call it gone.
-        if info.all_panes.is_empty() {
-            return Boss::Running(place);
-        }
-        let there = info
-            .all_panes
-            .iter()
-            .any(|p| p.pane.to_string() == who || p.program.eq_ignore_ascii_case(&who));
-        if there {
+        let there = self.with_session_info(&place, |info| {
+            if info.dormant.is_some() {
+                return false;
+            }
+            // Versions before list no panes at all: that the session runs
+            // is everything they say, and it is enough not to call it gone.
+            info.all_panes.is_empty()
+                || info
+                    .all_panes
+                    .iter()
+                    .any(|p| p.pane.to_string() == who || p.program.eq_ignore_ascii_case(&who))
+        });
+        if there == Some(true) {
             Boss::Running(place)
         } else {
             Boss::Gone

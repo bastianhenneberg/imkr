@@ -424,7 +424,7 @@ impl App {
                 info.clone(),
             ));
         };
-        for info in &places.local {
+        for info in places.local.iter() {
             take(None, info);
         }
         if let Some(origin) = &self.origin {
