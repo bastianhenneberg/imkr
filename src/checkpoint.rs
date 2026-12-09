@@ -3,6 +3,7 @@
 //! Taking one changes nothing the user sees: not the branch, not the
 //! index, not a file.
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -94,7 +95,7 @@ pub fn list(dir: &Path) -> Result<String> {
     let mut out = String::new();
     for reference in refs.lines() {
         let name = reference.trim_start_matches(&format!("{REFS}/"));
-        out.push_str(&format!("{name}\n"));
+        let _ = writeln!(out, "{name}");
         let log = git(
             dir,
             None,
@@ -114,7 +115,7 @@ pub fn list(dir: &Path) -> Result<String> {
             out.push_str("  (none since the current commit)\n");
         }
         for line in log.lines() {
-            out.push_str(&format!("  {line}\n"));
+            let _ = writeln!(out, "  {line}");
         }
     }
     out.push_str(

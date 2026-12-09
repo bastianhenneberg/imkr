@@ -47,7 +47,7 @@ pub fn unbase64(text: &str) -> Option<Vec<u8>> {
         count += 6;
         if count >= 8 {
             count -= 8;
-            out.push((bits >> count) as u8);
+            out.push((bits >> count).to_le_bytes()[0]);
         }
     }
     Some(out)
@@ -219,9 +219,12 @@ mod tests {
         let found = scanner.feed(b"text\x1b]52;c;aGFsbG8=\x07more");
         assert_eq!(found, vec![b"\x1b]52;c;aGFsbG8=\x07".to_vec()]);
         // Ended by ST, and split across reads, the start included.
-        assert!(scanner.feed(b"x\x1b]5").is_empty());
-        assert!(scanner.feed(b"2;c;d2Vs").is_empty());
-        assert!(scanner.feed(b"dA==\x1b").is_empty());
+        let got = scanner.feed(b"x\x1b]5");
+        assert!(got.is_empty(), "{got:?}");
+        let got = scanner.feed(b"2;c;d2Vs");
+        assert!(got.is_empty(), "{got:?}");
+        let got = scanner.feed(b"dA==\x1b");
+        assert!(got.is_empty(), "{got:?}");
         assert_eq!(
             scanner.feed(b"\\ rest"),
             vec![b"\x1b]52;c;d2VsdA==\x07".to_vec()]
@@ -231,8 +234,10 @@ mod tests {
     #[test]
     fn asking_for_the_clipboard_is_not_passed_on() {
         let mut scanner = Osc52Scanner::default();
-        assert!(scanner.feed(b"\x1b]52;c;?\x07").is_empty());
-        assert!(scanner.feed(b"\x1b]52;?\x07").is_empty());
+        let got = scanner.feed(b"\x1b]52;c;?\x07");
+        assert!(got.is_empty(), "{got:?}");
+        let got = scanner.feed(b"\x1b]52;?\x07");
+        assert!(got.is_empty(), "{got:?}");
     }
 
     #[test]

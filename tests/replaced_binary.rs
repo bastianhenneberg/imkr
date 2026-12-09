@@ -1,5 +1,5 @@
 //! A server that outlives its own binary, and panes that outlive their
-//! directory (02.12.2026, from desktop on workstation's keeper session):
+//! directory:
 //! after an install replaced `imkr`, `/proc/self/exe` of the running server
 //! reads `… (deleted)`, and every new session it started failed with "No such
 //! file or directory"; the popup for Ctrl+B s u took the focused pane's

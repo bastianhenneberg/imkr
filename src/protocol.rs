@@ -140,21 +140,21 @@ pub struct SessionInfo {
     pub dormant_since: u64,
     /// Who had this session started, as an address (`laptop:imker/0`):
     /// an agent that orchestrates others opens sessions for them, and
-    /// they belong under it in every list (#9087). Empty for a session
+    /// they belong under it in every list. Empty for a session
     /// the user started, and from versions before.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub by: String,
-    /// A keeper's session (#9133). False from versions before.
+    /// A keeper's session. False from versions before.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub keeper: bool,
-    /// Its open questions to the user (`imkr question`, #10254): a keeper
+    /// Its open questions to the user (`imkr question`): a keeper
     /// that waits for an answer shows it in every list. 0 from versions
     /// before.
     #[serde(default, skip_serializing_if = "is_zero_usize")]
     pub questions: usize,
     /// The name and id of the machine, and its register of the user's
     /// machines: only on the first entry of `imkr ls --json` asked with
-    /// `machines::HOSTS_ENV` (#9648). Empty from versions before.
+    /// `machines::HOSTS_ENV`. Empty from versions before.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub machine: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -211,12 +211,15 @@ pub fn chrono_like(since: u64) -> Option<String> {
         let ok = !unsafe { libc::localtime_r(&raw const t, &raw mut tm) }.is_null();
         ok.then_some(tm)
     };
-    let then = local(since as i64)?;
+    let then = local(i64::try_from(since).ok()?)?;
     let now = local(
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .ok()?
-            .as_secs() as i64,
+        i64::try_from(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()?
+                .as_secs(),
+        )
+        .ok()?,
     )?;
     if (then.tm_year, then.tm_yday) == (now.tm_year, now.tm_yday) {
         Some(format!("{:02}:{:02}", then.tm_hour, then.tm_min))
@@ -439,14 +442,14 @@ pub enum Request {
         /// The hook event this came from, as the agent named it
         /// (`UserPromptSubmit`, `Stop`, …). `UserPromptSubmit` is the
         /// agent's own word that it took an input line — the only proof
-        /// that what imkr typed there was really sent (#9379). `None` from
+        /// that what imkr typed there was really sent. `None` from
         /// an agent that does not say, and from an older imkr.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         event: Option<String>,
         /// The prompt the agent just took, as its `UserPromptSubmit` hook
         /// hands it over. The count alone is no proof that *this* message
         /// went off: any other prompt raises it too. Measured in Claude
-        /// Code 2.1.238 (#1307): after a restart it resumes with an
+        /// Code 2.1.238: after a restart it resumes with an
         /// `isMeta` "Continue from where you left off." and a synthetic
         /// 0-token answer, which raised the count over a message that had
         /// just been typed in and was thrown away with the old process.
@@ -457,7 +460,7 @@ pub enum Request {
     /// All panes.
     List,
     /// Type `text` into a pane, followed by Enter if `enter`.
-    /// Named keys typed into a pane (`imkr send --key`, #648), one of
+    /// Named keys typed into a pane (`imkr send --key`), one of
     /// `keys::NAMED` each: for menus and dialogs, which text cannot
     /// answer. Refused, typing nothing, while the pane asks for rights
     /// (`agent::asks_for_rights`). An older server does not know it and
@@ -474,7 +477,7 @@ pub enum Request {
         text: String,
         enter: bool,
         /// Refuse, and type nothing, when something unsent already stands
-        /// in the pane's input line (idea #641): the Enter would send it
+        /// in the pane's input line: the Enter would send it
         /// along. `imkr send` asks for it unless told `--append`; the
         /// tmux shim, `imkr run` and the web page type keys as before. An
         /// older server ignores it and types — the reply then lacks
@@ -488,21 +491,19 @@ pub enum Request {
         clear: bool,
         /// Refuse, typing nothing, while the pane asks for rights (trust,
         /// owner, a permission, `agent::asks_for_rights`), also with
-        /// `--append`: those are the user's to answer (#648). `imkr send`
+        /// `--append`: those are the user's to answer. `imkr send`
         /// asks for it always; the web page, where the user types, and
         /// the tmux shim do not.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         no_rights: bool,
         /// Who types, as an address (`claude@laptop:imkr/2`) or a
-        /// description, for the log `imkr mail` shows (idea #641): `send`
+        /// description, for the log `imkr mail` shows: `send`
         /// was the one way into a pane that left no trace.
         ///
-        /// NOT A PROOF. In the keeper's words, kept as they were given:
-        /// "from kommt vom Aufrufer selbst, ist also Zuschreibung und kein
-        /// Nachweis - wer luegen will, kann luegen. Fuer Verwechslungen
-        /// taugt es vollstaendig, und die sind der wahrscheinliche Fall."
-        /// The caller names itself; nothing here checks it. Do not read
-        /// the log as evidence against somebody who meant to deceive.
+        /// NOT A PROOF. The caller names itself and nothing here checks it:
+        /// it is an attribution, not evidence, and whoever wants to lie
+        /// can. It is good enough against mix-ups, the likely case; do not
+        /// read the log as evidence against somebody who meant to deceive.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         from: Option<String>,
     },
@@ -523,7 +524,7 @@ pub enum Request {
     },
     /// Hands the messages waiting for pane `pane` over to its agent's own
     /// hook, which puts them in front of it without anything being typed
-    /// into its input line (#9379). They are gone from the mailbox after,
+    /// into its input line. They are gone from the mailbox after,
     /// so `deliver_mail` never types them in too, and the pane counts as
     /// one that fetches its mail itself from now on.
     TakeMail {
@@ -535,7 +536,7 @@ pub enum Request {
         digest: bool,
     },
     /// Tells the session of a message's **sender** that it has not arrived
-    /// (#1307): `pane` is the sender's pane here, `to` the address it was
+    ///: `pane` is the sender's pane here, `to` the address it was
     /// sent to, `why` what is known. Not a message — a message would queue
     /// behind the very one it is about.
     Overdue {
@@ -579,7 +580,7 @@ pub enum Request {
     /// Show `text` in the control bar, e.g. why a switch failed.
     Flash { text: String },
     /// An image from the clipboard of the client's machine, base64, to
-    /// paste into the focused pane as a file on this one (#8581).
+    /// paste into the focused pane as a file on this one.
     PasteImage { data: String, ending: String },
     /// Read the plugin files again, after `imkr plugin add` and the like.
     ReloadPlugins,
@@ -603,7 +604,7 @@ pub enum Request {
         dir: Option<PathBuf>,
         source_session: Option<String>,
     },
-    /// Marks this session as a keeper's, or takes the mark off (#9133).
+    /// Marks this session as a keeper's, or takes the mark off.
     Keeper { mark: bool },
     /// Send the active client to `target` (`host:session`), e.g. once a
     /// session started from a template on another machine runs.
@@ -611,7 +612,7 @@ pub enum Request {
     /// Show pane `pane` and focus it, e.g. after switching to its session.
     Reveal { pane: PaneId },
     /// That pane `pane` has been seen elsewhere, so its ✦ can go: somebody
-    /// ticked its line off in AI Brain's inbox (#536).
+    /// ticked its line off in AI Brain's inbox.
     Seen { pane: PaneId },
     /// Open a new window and ask for its name, as `Ctrl+B n` does, e.g.
     /// after switching to the session it is for.
@@ -651,7 +652,7 @@ pub enum Request {
         cwd: Option<PathBuf>,
         #[serde(default)]
         fresh: bool,
-        /// Who asked for the session, as for `New` (#9087).
+        /// Who asked for the session, as for `New`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         by: Option<String>,
     },
@@ -674,24 +675,24 @@ pub enum Request {
         cwd: Option<PathBuf>,
         /// `imkr new --start` started this server for this very command:
         /// with window 0 it takes the place of the empty first shell
-        /// instead of opening a second window beside it (#9068). Older
+        /// instead of opening a second window beside it. Older
         /// servers do not know the field and behave as before.
         #[serde(default)]
         fresh: bool,
         /// Who asked for this session, as an address: `imkr new --by
         /// laptop:imker/0`, or the pane the command was typed in when
-        /// `--start` started the server right here (#9087). `None`
+        /// `--start` started the server right here. `None`
         /// leaves the session's own mark alone.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         by: Option<String>,
         /// The share of the space the pane it splits keeps, so the new one
-        /// can be a narrow side pane (`imkr keeper`'s message pane, #9379).
+        /// can be a narrow side pane (`imkr keeper`'s message pane).
         /// `None` halves it, as a split does.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ratio: Option<f32>,
         /// The new pane goes on top of the one it splits instead of beside
         /// it, `ratio` being its own share then: the question board above
-        /// the keeper's message pane (#10254). Older servers do not know
+        /// the keeper's message pane. Older servers do not know
         /// it and put it beside.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         above: bool,
@@ -718,7 +719,7 @@ pub enum Request {
         size: Option<(u16, u16)>,
     },
     /// An agent asks to see or drive this machine's screen, with
-    /// `computer_use = "ask"` (#9074): the session puts the question in
+    /// `computer_use = "ask"`: the session puts the question in
     /// front of whoever is attached here, and its answer goes into
     /// `screen::Grant`, which the asking command reads. `what` is `see`
     /// or `drive`.
@@ -1025,7 +1026,7 @@ pub fn sessions() -> Vec<String> {
 }
 
 /// A message waiting for a pane (`imkr msg`): `App::deliver_mail` types it
-/// in, or the agent's own hook fetches it (`Request::TakeMail`, #9379).
+/// in, or the agent's own hook fetches it (`Request::TakeMail`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Mail {
     /// The `MailNote` it arrived as, so that holding it back and handing it
@@ -1053,27 +1054,27 @@ pub enum MailWhat {
     #[default]
     Message,
     /// It waits, nothing was typed in: the user is writing in that pane, or
-    /// its agent is busy (#9379).
+    /// its agent is busy.
     Held,
     /// It was typed into the pane.
     Typed,
-    /// The agent's own hook fetched it, so nothing was typed (#9379).
+    /// The agent's own hook fetched it, so nothing was typed.
     Taken,
     /// The agent itself said it took what was typed in, and the prompt it
     /// took carried the message: the only proof a typed message arrived
-    /// (#1307).
+    ///.
     Confirmed,
     /// It has waited longer than `MAIL_OVERDUE` without arriving. Said out
     /// loud rather than typed in after all: typing is what lost a message
-    /// in the first place (#1307).
+    /// in the first place.
     Overdue,
     /// It was handed to an agent that was then ended on purpose before it
-    /// had shown it acted on it, so it goes again (#1313). Said out loud
+    /// had shown it acted on it, so it goes again. Said out loud
     /// rather than quietly re-delivered: otherwise a keeper sees the same
     /// message twice at a bee and cannot tell whether they sent it twice.
     Again,
     /// Typed into the pane with `imkr send` (or the tmux shim, the web
-    /// page), not a message: `peer` says who, `text` what (idea #641).
+    /// page), not a message: `peer` says who, `text` what.
     Send,
     /// An `imkr send` refused because something unsent stood in the
     /// input line: `why` is what stood there, `text` what was not typed.
@@ -1084,7 +1085,7 @@ pub enum MailWhat {
     /// A bee said it stopped (`tell_keeper`): done, or waiting for its
     /// background jobs. Noted for the message pane, not put into the
     /// keeper's conversation — there the pings buried the questions the
-    /// user still had to answer (25.11.2026).
+    /// user still had to answer.
     Status,
 }
 
@@ -1124,7 +1125,7 @@ pub struct MailNote {
     pub sent: bool,
     /// Its start, on one line.
     pub text: String,
-    /// What this note tells: a message, or what became of it (#9379).
+    /// What this note tells: a message, or what became of it.
     #[serde(default)]
     pub what: MailWhat,
     /// The note of the message this one is about, with `what` not a

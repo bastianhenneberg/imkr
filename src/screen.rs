@@ -1,4 +1,4 @@
-//! Computer use (#9074): an agent sees this machine's screen and drives it.
+//! Computer use: an agent sees this machine's screen and drives it.
 //!
 //! One trait per ability — `Sees`, `Points`, `Types`, `Checks` — so a
 //! backend can be written per platform without the commands knowing which
@@ -95,6 +95,10 @@ impl Shot {
     }
 
     /// The logical coordinate of an image pixel.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "pixels on a screen, far inside an i32"
+    )]
     pub fn logical(&self, image_x: f64, image_y: f64) -> (i32, i32) {
         (
             self.origin.0 + (image_x / self.scale).round() as i32,
@@ -423,6 +427,10 @@ impl Hyprland {
         })?;
         let display = std::env::var("WAYLAND_DISPLAY").ok().or_else(|| {
             // The compositor's own socket sits next to Hyprland's.
+            #[expect(
+                clippy::case_sensitive_file_extension_comparisons,
+                reason = "the compositor names its lock `<socket>.lock`, in lower case"
+            )]
             let mut names: Vec<String> = std::fs::read_dir(&runtime)
                 .ok()?
                 .flatten()
@@ -578,10 +586,21 @@ impl Sees for Hyprland {
             // 1.25 looks 3840 logical pixels wide, and every coordinate on
             // the screen beside it lands on this one.
             let scale = m["scale"].as_f64().filter(|s| *s > 0.0).unwrap_or(1.0);
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "a monitor's size in pixels; `as` turns a negative into 0"
+            )]
             monitors.push(Monitor {
                 name: m["name"].as_str().unwrap_or_default().to_owned(),
-                x: m["x"].as_i64().unwrap_or_default() as i32,
-                y: m["y"].as_i64().unwrap_or_default() as i32,
+                x: m["x"]
+                    .as_i64()
+                    .and_then(|x| x.try_into().ok())
+                    .unwrap_or_default(),
+                y: m["y"]
+                    .as_i64()
+                    .and_then(|y| y.try_into().ok())
+                    .unwrap_or_default(),
                 width: (m["width"].as_f64().unwrap_or_default() / scale).round() as u32,
                 height: (m["height"].as_f64().unwrap_or_default() / scale).round() as u32,
                 scale,
@@ -842,6 +861,10 @@ fn running_for(pid: u32) -> Option<Duration> {
     let hz = 100; // CLOCK_TCK is 100 on every Linux imkr runs on.
     let uptime = std::fs::read_to_string("/proc/uptime").ok()?;
     let up: f64 = uptime.split_whitespace().next()?.parse().ok()?;
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "ticks since boot, far below 2^52"
+    )]
     let started = ticks as f64 / f64::from(hz);
     Some(Duration::from_secs_f64((up - started).max(0.0)))
 }
@@ -931,6 +954,10 @@ pub fn shot(
     }
     // The picture in logical pixels: the region asked for, one screen,
     // or the box around all of them.
+    #[expect(
+        clippy::cast_possible_wrap,
+        reason = "sizes of screens in pixels, far inside an i32"
+    )]
     let (left, top, right, bottom) = match region {
         Some(r) => (r.x, r.y, r.x + r.width as i32, r.y + r.height as i32),
         None => (
@@ -959,6 +986,11 @@ pub fn shot(
         dir.join(format!("shot-{}.png", now()))
     };
     desk.shot(monitor, region, scale, &path)?;
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "sizes of screens in pixels, positive and scaled down"
+    )]
     let (image_width, image_height) = png_size(&path).unwrap_or((
         (whole * scale).round() as u32,
         (f64::from((bottom - top).max(1)) * scale).round() as u32,
@@ -1181,7 +1213,7 @@ pub fn allow(who: &str) -> Result<Grant> {
     locked(|| {
         let mut grant = read_grant();
         grant.until = now() + GRANT_FOR.as_secs();
-        grant.who = who.to_owned();
+        who.clone_into(&mut grant.who);
         if let Some(asking) = &mut grant.asking {
             asking.answer = Some(true);
         }
@@ -1231,7 +1263,7 @@ pub fn acted(who: &str, action: &str, detail: &str) {
     let _ = locked(|| {
         let mut grant = read_grant();
         grant.acted = now();
-        grant.action = action.to_owned();
+        action.clone_into(&mut grant.action);
         let _ = write_grant(&grant);
     });
     log(action, who, detail);
@@ -1434,7 +1466,7 @@ mod tests {
     }
 
     /// `j/monitors` as Hyprland really answers it, with the shape a
-    /// locked session leaves behind (measured 28./29.10.2026).
+    /// locked session leaves behind (as measured).
     const MONITORS: &str = r#"[
         {"name":"HDMI-A-1","x":0,"y":0,"width":3840,"height":2560,"scale":1.25,
          "dpmsStatus":true,"focused":true,
@@ -1634,7 +1666,7 @@ mod tests {
         // SAFETY: zeroed is a valid `tm`, plain data.
         let mut tm: libc::tm = unsafe { std::mem::zeroed() };
         // SAFETY: localtime_r only writes the `tm` it is given.
-        assert!(!unsafe { libc::localtime_r(&t, &mut tm) }.is_null());
+        assert!(!unsafe { libc::localtime_r(&raw const t, &raw mut tm) }.is_null());
         assert_eq!(&said[11..13], &format!("{:02}", tm.tm_hour), "{said}");
     }
 }

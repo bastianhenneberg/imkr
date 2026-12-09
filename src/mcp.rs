@@ -2,6 +2,7 @@
 //! commands as tools. Each tool runs this binary's own command line, with
 //! text on stdin, never through a shell.
 
+use std::fmt::Write as _;
 use std::io::{BufRead, Write};
 use std::process::{Command, Stdio};
 
@@ -322,7 +323,7 @@ fn call(tool: &str, args: &Value) -> (String, bool) {
     if tool == "imkr_run"
         && let Some(code) = output.status.code()
     {
-        text.push_str(&format!("\n[exit code {code}]"));
+        let _ = write!(text, "\n[exit code {code}]");
         return (text, false);
     }
     (text, !output.status.success())

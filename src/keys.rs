@@ -3,7 +3,7 @@
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-/// The keys `imkr send --key` types, by name (#648): what a menu or a
+/// The keys `imkr send --key` types, by name: what a menu or a
 /// dialog needs, nothing that edits a line.
 pub const NAMED: &[&str] = &[
     "up",
@@ -204,7 +204,7 @@ mod tests {
         );
     }
 
-    /// #648: every name `send --key` offers types something, nothing
+    /// Every name `send --key` offers types something, nothing
     /// else does.
     #[test]
     fn named_keys_are_the_list_and_only_the_list() {

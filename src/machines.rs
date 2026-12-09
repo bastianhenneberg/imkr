@@ -1,4 +1,4 @@
-//! The register of the user's machines (#9648), and how ssh reaches a
+//! The register of the user's machines, and how ssh reaches a
 //! machine without an entry in `~/.ssh/config`.
 //!
 //! Machines do not search for each other: every machine keeps a register
@@ -134,7 +134,7 @@ pub fn ssh_to(host: &str) -> Vec<String> {
 /// How long imkr's own ssh master stays after its last connection.
 const MASTER_PERSISTS: &str = "300";
 
-/// ssh's options for a master of imkr's own (#1420). imkr offers its
+/// ssh's options for a master of imkr's own. imkr offers its
 /// machine key first, and a gated machine lets that key run imkr's own
 /// commands only; in the user's `ControlMaster` of `~/.ssh/config` it
 /// would become the master the user's next `ssh host` goes through, and
@@ -169,7 +169,7 @@ fn own_master() -> Vec<String> {
 
 /// ssh's arguments for a name ssh knows: the machine's own key (once it
 /// has one) offered along with what the config names, so it still gets in
-/// once the lines of a key copied to several machines are gone (#605).
+/// once the lines of a key copied to several machines are gone.
 /// `~/.ssh/imkr` is left to the config here, as before.
 fn by_name(host: &str) -> Vec<String> {
     let mut args = Vec::new();
@@ -308,7 +308,7 @@ pub struct Entry {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub removed: bool,
     /// Its machine key (`~/.ssh/imkr.pub`, `TYPE BASE64`), which every
-    /// machine with this entry lets in (#605). Only taken from a machine
+    /// machine with this entry lets in. Only taken from a machine
     /// that may hand on keys (see `pairing`), never dropped by a newer
     /// entry without one: older versions do not know the field.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -365,16 +365,16 @@ pub fn merge(mine: &mut Vec<Entry>, theirs: &[Entry]) -> bool {
             continue;
         };
         if with_id.key.is_empty() {
-            with_id.key = named.key.clone();
+            with_id.key.clone_from(&named.key);
         }
         if named.at > with_id.at {
             with_id.removed = named.removed;
             with_id.at = named.at;
             if !named.address.is_empty() {
-                with_id.address = named.address.clone();
+                with_id.address.clone_from(&named.address);
             }
             if !named.user.is_empty() {
-                with_id.user = named.user.clone();
+                with_id.user.clone_from(&named.user);
             }
         }
         mine.retain(|e| e.key() != named.key());
@@ -415,7 +415,7 @@ fn change_register_noting(
     let before = entries.clone();
     change(&mut entries);
     // Only a paired machine keeps keys of others and lets them in; one
-    // reached by a login set up by hand (a server) never does (#605).
+    // reached by a login set up by hand (a server) never does.
     let paired = crate::pairing::paired();
     if !paired {
         for entry in &mut entries {
@@ -478,7 +478,7 @@ fn note_address(entries: &mut [Entry], id: &str, address: &str) {
         return;
     }
     if entry.address.is_empty() || in_vpn(address) {
-        entry.address = address.to_owned();
+        address.clone_into(&mut entry.address);
         entry.at = crate::persist::now();
     }
 }
@@ -504,8 +504,8 @@ pub fn register_add(name: &str, route: &Route) {
             entry.removed = false;
             entry.at = now;
             if !route.address.is_empty() {
-                entry.address = route.address.clone();
-                entry.user = route.user.clone();
+                entry.address.clone_from(&route.address);
+                entry.user.clone_from(&route.user);
             }
         }
         if !found {
@@ -654,7 +654,7 @@ pub fn learn_from(host: &str, sessions: &[crate::protocol::SessionInfo]) {
     // prove they may get in here. Its own key stays — ssh has just checked
     // its host key, so this is that machine speaking for itself, and one
     // that runs no session never asks the others and would hand its key
-    // to nobody (#1376). Not for one taken out here: an answer must not
+    // to nobody. Not for one taken out here: an answer must not
     // bring it back in.
     let own_id = first.machine_id.clone();
     let removed_here = register().iter().any(|e| e.id == own_id && e.removed);
@@ -685,7 +685,7 @@ fn tried_file() -> Result<PathBuf> {
 const TRY_AGAIN: u64 = 10 * 60;
 /// After a pairing, how long the machines of the register are tried every
 /// `TRY_AGAIN_PAIRED` instead: the other side's key reaches them only with
-/// the next exchanges, so the first try often comes too early (#605).
+/// the next exchanges, so the first try often comes too early.
 const PAIRED_FRESH: u64 = 15 * 60;
 const TRY_AGAIN_PAIRED: u64 = 60;
 
@@ -712,7 +712,7 @@ fn try_again() -> u64 {
 /// their new name, and the machines not shown yet are tried (ssh in batch
 /// mode, `imkr ls --json`) and become hosts once imkr answers there.
 /// Machines nobody named are never looked for: the VPN is shared with
-/// other people's machines, which an imkr must not list (#9648).
+/// other people's machines, which an imkr must not list.
 /// Returns the register's machines that are not hosts here yet, to be
 /// offered with that said.
 pub fn settle() -> Vec<String> {
@@ -984,7 +984,7 @@ mod tests {
 
     #[test]
     fn imkr_never_shares_the_users_ssh_master() {
-        // #1420: in the user's master imkr's gated key locked the user out.
+        // In the user's master imkr's gated key locked the user out.
         let args = ssh_to("some-host");
         let path = args
             .iter()
@@ -1003,7 +1003,7 @@ mod tests {
     fn no_module_asks_netbird_for_its_peers() {
         // The NetBird network is shared with other people's machines:
         // listing its peers would show them to everyone who installs
-        // imkr (#9648). Reaching a machine of the register at its NetBird
+        // imkr. Reaching a machine of the register at its NetBird
         // address needs no `netbird`.
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         for file in std::fs::read_dir(src).unwrap() {

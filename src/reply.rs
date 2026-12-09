@@ -1,4 +1,4 @@
-//! The keeper's answers to the user's questions (#10603): the user asks
+//! The keeper's answers to the user's questions: the user asks
 //! the keeper something in the conversation ("can Volker export now?"),
 //! the keeper answers there and puts the gist here too, A1, A2 … per
 //! session, so it does not scroll away. The bottom pane of the keeper's
@@ -9,6 +9,7 @@
 //! its own and not in the question board: an older imkr writing the board
 //! would drop a field it does not know.
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -136,7 +137,7 @@ pub fn lines(
     for reply in shown.into_iter().take(last.unwrap_or(usize::MAX)) {
         let mut head = format!("A{}", reply.id);
         if let Some(at) = crate::protocol::chrono_like(reply.at) {
-            head.push_str(&format!(" {at}"));
+            let _ = write!(head, " {at}");
         }
         let room = width.saturating_sub(head.chars().count() + 1);
         match &reply.question {

@@ -172,7 +172,7 @@ impl Template {
                 );
             }
             if let Some(mut ws) = ws {
-                ws.name = window.name.clone();
+                ws.name.clone_from(&window.name);
                 ws.focus(ids[0]);
                 workspaces.insert(number, ws);
             }
@@ -225,6 +225,11 @@ impl Template {
                             Axis::Row => SplitTo::Right,
                             Axis::Column => SplitTo::Down,
                         });
+                        #[expect(
+                            clippy::cast_possible_truncation,
+                            clippy::cast_sign_loss,
+                            reason = "a ratio between 0 and 1, so 0 to 100"
+                        )]
                         let size = ((1.0 - split.ratio) * 100.0).round() as u8;
                         pane.size = (size != 50).then_some(size);
                         pane.of = index(split.of).filter(|&of| of != i);

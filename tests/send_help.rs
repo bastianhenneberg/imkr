@@ -1,5 +1,5 @@
 //! `imkr send --help` typed the text `--help` into the caller's own pane
-//! and pressed Enter (bug #1526): `--help` was caught only as the sole
+//! and pressed Enter: `--help` was caught only as the sole
 //! argument, and `send` falls back to `$IMKR_PANE`, which is set in
 //! every pane. In an agent's pane that arrives as a message from the
 //! user. These tests run the real binary inside a session's
@@ -131,7 +131,7 @@ fn shows_help(command: &str, args: &[&str]) {
     );
 }
 
-/// The case of bug #1526: not one byte for the session, so nothing can
+/// Not one byte for the session, so nothing can
 /// be typed into the pane — the usage instead.
 #[test]
 fn send_help_types_nothing_and_shows_the_usage() {
@@ -230,7 +230,7 @@ fn text_that_only_begins_with_dashes_is_sent() {
     }
 }
 
-/// The cause of bug #1526: `send` filled a missing `--pane` from
+/// `send` used to fill a missing `--pane` from
 /// `$IMKR_PANE`, which every pane has — so a forgotten `--pane` typed
 /// the text into the caller's own pane, with Enter. Nobody used that on
 /// purpose (counted: code, probes, docs, skills, hooks — all name the

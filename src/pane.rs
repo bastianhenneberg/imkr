@@ -22,7 +22,7 @@ use crate::layout::PaneId;
 
 const SCROLLBACK_LINES: usize = 10_000;
 
-/// What bytes the user typed mean for the line they are writing (#9379):
+/// What bytes the user typed mean for the line they are writing:
 /// `Some(true)` begins or carries one on, `Some(false)` ends it, `None`
 /// leaves it as it was.
 ///
@@ -45,7 +45,7 @@ pub fn draft_after(bytes: &[u8]) -> Option<bool> {
 }
 
 /// How many characters the line being written holds after `bytes`, from
-/// `before` of them (#1367): `None` when that cannot be told any more.
+/// `before` of them: `None` when that cannot be told any more.
 ///
 /// Counted are the characters typed and the ones Backspace takes back, so
 /// that a line written and deleted again to its start ends the draft. Before,
@@ -69,13 +69,13 @@ pub fn draft_length(before: Option<usize>, bytes: &[u8]) -> Option<usize> {
 }
 
 /// How long a line the user began but never sent holds messages back
-/// (#9379). Half an hour is far longer than anybody writes a sentence, and
+///. Half an hour is far longer than anybody writes a sentence, and
 /// short enough that a stray key does not cut a pane off from its mail for
 /// the rest of the day.
 const DRAFT_HOLDS: Duration = Duration::from_mins(30);
 
 /// How long after a key the screen of a pane is not taken at its word
-/// about its input line (idea #641): the program has not drawn it yet.
+/// about its input line: the program has not drawn it yet.
 /// Measured in the test world: a paste typed in and an `imkr send` right
 /// after it, and the second saw an empty line — Claude Code had not drawn
 /// the paste — and sent both. Two seconds is far longer than any redraw
@@ -86,14 +86,14 @@ const KEYS_SETTLE: Duration = Duration::from_secs(2);
 /// it to count as still standing in the input line (`shows_text`).
 const SHOWN_TAIL: usize = 40;
 
-/// How many of the prompts an agent took are kept per pane (#1307). Only
+/// How many of the prompts an agent took are kept per pane. Only
 /// the ones since a message was typed in matter, and between two ticks an
 /// agent takes one or two: a handful is plenty, and they are never read
 /// after the message they prove has been answered for.
 const PROMPTS_KEPT: usize = 8;
 
 /// Whether the end of `typed` still stands in `screen`, a piece of the
-/// screen: that is what an Enter the program swallowed looks like (#9379).
+/// screen: that is what an Enter the program swallowed looks like.
 ///
 /// Compared with neither whitespace nor box drawing, because the input
 /// line of an agent is a framed box that wraps long text: the end of a
@@ -113,7 +113,7 @@ pub fn shows_text(screen: &str, typed: &str) -> bool {
     !tail.is_empty() && bare(screen).contains(&tail)
 }
 
-/// Whether `typed` still stands in the input line on `screen` (#1373):
+/// Whether `typed` still stands in the input line on `screen`:
 /// in the framed input box where the agent draws one (`input_box`), else in
 /// its bottom `lines` rows.
 ///
@@ -121,8 +121,7 @@ pub fn shows_text(screen: &str, typed: &str) -> bool {
 /// Code echoes a prompt it took right there (`❯ [imkr message …] …`), and
 /// its dim suggestion of a next prompt stands in the box itself. Both
 /// were taken for the message still waiting to be sent, and an idle agent
-/// that fires no hook then got no mail all night (10.11.2026, the bee
-/// mail-klassifizierung, 7.5 hours).
+/// that fires no hook then got no mail all night (one bee waited 7.5 hours).
 pub fn still_shown(screen: &crate::term::Parser, typed: &str, lines: usize) -> bool {
     match input_box(screen) {
         Some(standing) => shows_text(&standing, typed),
@@ -138,7 +137,7 @@ const INPUT_PROMPTS: &[char] = &['❯', '>', '›'];
 const INPUT_FRAME: &[char] = &['│', '┃'];
 
 /// What stands in the framed input line an agent draws at the bottom of
-/// its screen (idea #641), `None` where there is none to be seen.
+/// its screen, `None` where there is none to be seen.
 ///
 /// Claude Code draws it between two rules (`────`, older versions a box
 /// `╭──╮ … ╰──╯`), the first row starting with `❯`. Measured on Claude
@@ -210,7 +209,7 @@ const LAST_SAID: usize = 240;
 /// The rows `last_said` joins at most: the end of a paragraph, not a page.
 const LAST_SAID_ROWS: usize = 4;
 
-/// What the agent on `screen` said last, on one line (#1538): the last
+/// What the agent on `screen` said last, on one line: the last
 /// paragraph above its input line, for a keeper told that a bee stopped.
 ///
 /// Above the input line, not the bottom of the screen: under Claude Code's
@@ -241,7 +240,7 @@ pub fn last_said(screen: &crate::term::Parser) -> Option<String> {
     Some(cut)
 }
 
-/// The background jobs an agent on `screen` still has running (#1538),
+/// The background jobs an agent on `screen` still has running,
 /// as it names them: `1 shell, 1 monitor`. Claude Code says so in its
 /// status paragraph (`· 1 shell, 1 monitor still running`) and in its
 /// footer (`· 1 shell, 1 monito`, cut to the width). An agent with one
@@ -258,7 +257,7 @@ pub fn background_jobs(screen: &crate::term::Parser) -> Option<String> {
         .find_map(|text| jobs_in(&text))
 }
 
-/// Whether `screen` shows the agent at work (#1538): Claude Code's
+/// Whether `screen` shows the agent at work: Claude Code's
 /// spinner row, a word and `…` (`✢ Finagling… (10s)`), right above its
 /// input line. A turn it takes up by itself — a background job ended —
 /// fires no hook until it calls a tool, so its reported state still says
@@ -292,7 +291,10 @@ fn above_and_below(screen: &crate::term::Parser) -> (Vec<Vec<String>>, Vec<Strin
             Some(line) if goes_on => line.push_str(row),
             _ => lines.push(row.clone()),
         }
-        goes_on = screen.cell(i as u16, last).is_some_and(|c| c.wraps());
+        goes_on = u16::try_from(i)
+            .ok()
+            .and_then(|i| screen.cell(i, last))
+            .is_some_and(|c| c.wraps());
     }
     let mut paragraphs = Vec::new();
     let mut block: Vec<String> = Vec::new();
@@ -378,12 +380,12 @@ pub struct Pane {
     pub reported: Option<AgentState>,
     /// How often the agent has said it took an input line (its
     /// `UserPromptSubmit` hook). Counts up only; the one proof that what
-    /// imkr typed here really went off (#9379).
+    /// imkr typed here really went off.
     pub prompts: u64,
     /// The prompts the agent said it took, newest last, with the count it
     /// had when it took each. `Pane::prompts` alone cannot say whether a
     /// *particular* message went off — an agent raises it with
-    /// continuations of its own (#1307) — so what it took is kept here and
+    /// continuations of its own — so what it took is kept here and
     /// compared against what was typed. Only the newest `PROMPTS_KEPT`.
     pub submitted: Vec<(u64, String)>,
     /// Why its hook said the agent failed, e.g. "limit reached".
@@ -402,7 +404,7 @@ pub struct Pane {
     /// When the user last typed here without having sent the line yet
     /// (`note_typed`): while a line is begun, a message typed in would end
     /// up in the middle of it and the Enter after it would send the lot
-    /// (#9379).
+    ///.
     draft: Cell<Option<Instant>>,
     /// How many characters that line holds, as far as the keys tell
     /// (`draft_length`); `None` once they no longer do.
@@ -412,11 +414,10 @@ pub struct Pane {
     keyed: Cell<Option<Instant>>,
     /// When the user last typed anything here at all, Enter included: a
     /// second Enter must never go into a pane somebody has touched since
-    /// (#9379).
+    ///.
     typed: Cell<Option<Instant>>,
     /// When imkr last typed into this pane's input line while what stood
-    /// there was its own: seen empty, or filled by imkr before (idea #641,
-    /// `note_filled`). With `typed` it is what lets `imkr send --clear`
+    /// there was its own: seen empty, or filled by imkr before (`note_filled`). With `typed` it is what lets `imkr send --clear`
     /// tell a line imkr filled from one a person wrote. Kept only while
     /// this server runs: after a restart or `imkr update` it is gone, and
     /// a line counts as nobody's — not cleared.
@@ -424,14 +425,14 @@ pub struct Pane {
     /// Whether this pane came over from another server process — `imkr
     /// update` or a window moved here (`from_handover`): what imkr typed
     /// into it before that, this process does not know (`filled` does not
-    /// travel), and `imkr send --clear` has to say so (idea #641).
+    /// travel), and `imkr send --clear` has to say so.
     came_over: bool,
     /// Whether this pane's agent fetches its messages itself through its
     /// own hook (`Request::TakeMail`): then nothing is ever typed in. Set
     /// by the first hook call that asked, cleared when its session ends.
     pub takes_mail: bool,
     /// Messages handed to this pane's agent through its own hook that it
-    /// has not yet shown it acted on (#1313). `take_mail` takes them out
+    /// has not yet shown it acted on. `take_mail` takes them out
     /// of the mailbox — that is what makes the delivery exactly once — so
     /// until the agent has reported anything at all after the hand-over,
     /// this is the only copy there is. Whoever ends the agent on purpose
@@ -499,7 +500,7 @@ struct Shell {
     last: Option<Finished>,
     /// Where the prompt ends and the command line begins (`B`), while the
     /// shell waits for one: what stands from here to the cursor is what
-    /// somebody wrote and has not sent (idea #641).
+    /// somebody wrote and has not sent.
     prompt: Option<(usize, u16)>,
 }
 
@@ -618,7 +619,7 @@ impl Pane {
                     .unwrap_or_else(|| store.default_of(tool));
                 if let Some(account) = store.find(tool, &name) {
                     // Claude Code's "belongs to another account" answered
-                    // ahead for the user's own accounts (#11110). Not from
+                    // ahead for the user's own accounts. Not from
                     // unit tests: their panes see the user's real store.
                     if !cfg!(test) {
                         let _ = store.approve_moves(&account);
@@ -690,14 +691,14 @@ impl Pane {
         let before = replay(&from.history, &from.screen, size.0);
         let mut pane = Self::start(id, size, Box::new(master), child, &before, events)?;
         pane.reported = from.reported;
-        pane.failure = from.failure.clone();
-        pane.transcript = from.transcript.clone();
+        pane.failure.clone_from(&from.failure);
+        pane.transcript.clone_from(&from.transcript);
         // Mail its agent has not shown it acted on travels, unlike
-        // `takes_mail`: dropping it would drop a message (#1313).
-        pane.handed = from.handed.clone();
+        // `takes_mail`: dropping it would drop a message.
+        pane.handed.clone_from(&from.handed);
         pane.came_over = true;
         pane.parser.lock_ok().set_title(from.title.clone());
-        *pane.remote.lock_ok() = from.remote.clone();
+        (*pane.remote.lock_ok()).clone_from(&from.remote);
         // What it wrote was read before the handover: the pane is not busy
         // just because it was taken over.
         if let Some(long_ago) = Instant::now().checked_sub(Duration::from_secs(60)) {
@@ -795,7 +796,7 @@ impl Pane {
             released: false,
             taps: Arc::default(),
             remote: Arc::default(),
-            accounts: Default::default(),
+            accounts: std::collections::BTreeMap::default(),
             shown_account: None,
             notes: Vec::new(),
         };
@@ -1034,7 +1035,7 @@ impl Pane {
     pub(crate) fn foreground_pid(&self) -> Option<u32> {
         self.master
             .process_group_leader()
-            .map(|pid| pid as u32)
+            .and_then(|pid| u32::try_from(pid).ok())
             .or_else(|| self.child.process_id())
     }
 
@@ -1174,7 +1175,7 @@ impl Pane {
             "agent": found.as_ref().map(|(name, _)| name),
             "known_by": found.map(|(_, by)| by),
             "reported": self.reported.map(AgentState::name),
-            "quiet_ms": since.as_millis() as u64,
+            "quiet_ms": u64::try_from(since.as_millis()).unwrap_or(u64::MAX),
             "question": phrase,
             "answered": self.answered.get(),
             "session": self.session,
@@ -1193,7 +1194,7 @@ impl Pane {
     }
 
     /// Notes what the user typed here, to hold messages back while a line
-    /// is begun and not sent (`draft_after`, #9379).
+    /// is begun and not sent (`draft_after`).
     pub fn note_typed(&self, bytes: &[u8]) {
         match draft_after(bytes) {
             Some(true) => {
@@ -1221,7 +1222,7 @@ impl Pane {
     }
 
     /// Notes a prompt the agent said it took (`UserPromptSubmit`), so that
-    /// a typed message can be proven to have gone off (#1307).
+    /// a typed message can be proven to have gone off.
     pub fn note_prompt(&mut self, prompt: Option<String>) {
         self.prompts += 1;
         if let Some(prompt) = prompt {
@@ -1233,7 +1234,7 @@ impl Pane {
     }
 
     /// Whether this pane's agent says what it takes, so that the prompts
-    /// themselves can be compared instead of only counted (#1307). An
+    /// themselves can be compared instead of only counted. An
     /// agent that only ever raised the count cannot be asked that way.
     pub fn says_prompts(&self) -> bool {
         !self.submitted.is_empty()
@@ -1244,7 +1245,7 @@ impl Pane {
         self.typed.get()
     }
 
-    /// Notes that imkr typed into the input line here (idea #641): `ours`
+    /// Notes that imkr typed into the input line here: `ours`
     /// when what stood there before was its own (seen empty, or filled by
     /// imkr itself), so that the line is still nothing but imkr's.
     /// Otherwise — typed after somebody's text with `--append`, or into a
@@ -1268,7 +1269,7 @@ impl Pane {
 
     /// Whether the end of `text` still stands at the bottom of the screen,
     /// in the program's input line: that is what an Enter the program
-    /// swallowed looks like (#9379). Compared without any whitespace, so a
+    /// swallowed looks like. Compared without any whitespace, so a
     /// line the program wrapped still matches.
     pub fn shows_tail(&self, text: &str, lines: usize) -> bool {
         still_shown(self.screen().screen(), text, lines)
@@ -1292,8 +1293,8 @@ impl Pane {
         lately(self.keyed.get()) || (self.drafting() && lately(self.typed.get()))
     }
 
-    /// What stands, unsent, in the input line of the program here (idea
-    /// #641): `Some("")` when it is seen to be empty, `None` when imkr
+    /// What stands, unsent, in the input line of the program here:
+    /// `Some("")` when it is seen to be empty, `None` when imkr
     /// cannot see it.
     ///
     /// A shell waiting at its prompt goes first, from its own marks (OSC
@@ -1304,18 +1305,18 @@ impl Pane {
     /// (`input_box`).
     ///
     /// `None` lets `imkr send` through unchecked (`app::send_hold`).
-    /// Measured on 19.11.2026 in a test world on top of v0.21.112, each
+    /// Measured in a test world on top of v0.21.112, each
     /// with text typed into it and then `send --clear`:
     ///
     /// | program                                   | seen? |
     /// |-------------------------------------------|-------|
     /// | Claude Code 2.1.328                       | yes   |
     /// | zsh with the user's own config            | NO: sends no OSC 133 at all in a pane, only OSC 2 and 7 |
-    /// | zsh with `imkr shell-integration zsh`     | yes since 0.21.140 (B at the end of `PS1`, #642), measured 09.12.2026; before NO: A, C and D, never B |
-    /// | bash with `imkr shell-integration bash`    | yes since 0.21.140, measured 09.12.2026 |
+    /// | zsh with `imkr shell-integration zsh`     | yes since 0.21.140 (B at the end of `PS1`); before NO: A, C and D, never B |
+    /// | bash with `imkr shell-integration bash`    | yes since 0.21.140 |
     /// | bash without config                       | NO: no marks |
     /// | nvim                                      | NO: no input line to find |
-    /// | Codex 0.170.0                             | NOT HERE: no rules; `app::input_standing` reads it with `codex_composer` (#1339) — measured yes, also `--clear` |
+    /// | Codex 0.170.0                             | NOT HERE: no rules; `app::input_standing` reads it with `codex_composer` — measured yes, also `--clear` |
     ///
     /// Claude Code's older box (`╭─ │ > │ ╰─`) is a
     /// unit test from its old look, not measured live. pi: not measured.
@@ -1690,7 +1691,7 @@ mod tests {
         parser
     }
 
-    /// Claude Code's input line as measured on 19.11.2026: a grey rule, the
+    /// Claude Code's input line as measured: a grey rule, the
     /// row with `❯` and a no-break space, a grey rule, the footer.
     fn claude_box(inside: &str) -> String {
         let rule = "─".repeat(40);
@@ -1701,7 +1702,7 @@ mod tests {
     }
 
     /// A message the agent took stands above its input box, and a dim
-    /// suggestion in it: neither is the message still waiting (#1373).
+    /// suggestion in it: neither is the message still waiting.
     #[test]
     fn a_message_is_still_there_only_in_the_input_box() {
         let typed =
@@ -1720,16 +1721,16 @@ mod tests {
         assert!(still_shown(&bare, typed, 8));
     }
 
-    /// What somebody wrote and did not send is read off the screen (idea
-    /// #641), also over several rows, and the suggestion an empty line
+    /// What somebody wrote and did not send is read off the screen,
+    /// also over several rows, and the suggestion an empty line
     /// shows in dim letters is nobody's text.
     #[test]
     fn the_input_line_of_an_agent_is_read_off_its_screen() {
-        // The sentence from 19.11.2026, standing unsent.
-        let written = shown(&claude_box("❯\u{a0}Variante B, bau es im Paket"), 60);
+        // A real sentence, standing unsent.
+        let written = shown(&claude_box("❯\u{a0}Option B, build it in the package"), 60);
         assert_eq!(
             input_box(&written).as_deref(),
-            Some("Variante B, bau es im Paket")
+            Some("Option B, build it in the package")
         );
         // Empty, with the suggestion of a fresh agent: SGR 2.
         let fresh = shown(
@@ -1760,7 +1761,7 @@ mod tests {
     }
 
     /// A keeper told that a bee stopped gets what the bee said last, not
-    /// its footer (#1538, the keeper's condition): under Claude Code's box
+    /// its footer (the keeper's condition): under Claude Code's box
     /// stand only `⏵⏵ bypass permissions on` and the like, and above it the
     /// timer row it leaves after a turn.
     #[test]
@@ -1791,7 +1792,7 @@ mod tests {
         assert!(said.chars().count() <= LAST_SAID + 1, "{said}");
     }
 
-    /// The first real report (#1538) passed on Claude Code's own status
+    /// The first real report passed on Claude Code's own status
     /// row: in a pane 50 columns wide `✻ Crunched for 1m 32s · done …
     /// still running` wraps, and its second row read as said. The whole
     /// status paragraph is skipped, whatever the verb, tip rows and all —
@@ -1871,7 +1872,7 @@ mod tests {
     }
 
     /// Text still standing in the input line is found again even where the
-    /// program wrapped it over several lines (#9379).
+    /// program wrapped it over several lines.
     #[test]
     fn text_still_in_the_input_line_is_found() {
         let message = "Read your briefing and work through it: \
@@ -1895,7 +1896,7 @@ mod tests {
     }
 
     /// While the user writes a line, a message must not be typed in: the
-    /// Enter after it would send their half-finished text along (#9379).
+    /// Enter after it would send their half-finished text along.
     #[test]
     fn a_line_being_written_holds_mail_back() {
         // Writing begins and carries on.
@@ -1916,7 +1917,7 @@ mod tests {
         assert_eq!(draft_after(b""), None);
     }
 
-    /// A line written and deleted again with Backspace is no draft (#1367).
+    /// A line written and deleted again with Backspace is no draft.
     #[test]
     fn a_line_deleted_back_to_its_start_holds_nothing() {
         assert_eq!(draft_length(Some(0), b"hi"), Some(2));
@@ -1970,7 +1971,7 @@ mod tests {
 #[cfg(test)]
 mod bench {
     #[test]
-    #[ignore]
+    #[ignore = "a measurement, run by hand"]
     fn reading_costs() {
         use std::time::Instant;
         let mut data = Vec::new();

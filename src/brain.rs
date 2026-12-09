@@ -1,4 +1,4 @@
-//! imkr events in AI Brain's shared inbox (#536).
+//! imkr events in AI Brain's shared inbox.
 //!
 //! When an agent waits for an answer, is done, gave up, ran its account dry
 //! or a contact wrote, that reaches the user as a bell in the terminal and,
@@ -8,7 +8,7 @@
 //!
 //! **imkr never talks to AI Brain itself.** It talks to the harness on this
 //! machine, which holds the sign-in — the same way as the messages between
-//! people's imkrs (`contacts`, #495). Without a harness nothing happens and
+//! people's imkrs (`contacts`). Without a harness nothing happens and
 //! nothing is run.
 //!
 //! **Ticking off comes back.** imkr keeps its own ✦ ("something happened
@@ -132,7 +132,7 @@ fn cli(args: &[&str], input: &str) -> Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// Runs `ai-brain-harness keepers ARGS` (#583), giving up after `secs`.
+/// Runs `ai-brain-harness keepers ARGS`, giving up after `secs`.
 fn imker(args: &[&str], secs: u32) -> Result<String> {
     let program = crate::contacts::brain_program();
     let out = std::process::Command::new("timeout")
@@ -156,7 +156,7 @@ fn imker(args: &[&str], secs: u32) -> Result<String> {
 
 /// A fingerprint of what lies in keeper folder `folder`: names, sizes and
 /// times of change. Equal means nothing to mirror; it costs a walk over the
-/// folder, not a process or the network (#583).
+/// folder, not a process or the network.
 pub fn folder_fingerprint(folder: &Path) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -187,7 +187,7 @@ pub fn folder_fingerprint(folder: &Path) -> u64 {
     hasher.finish()
 }
 
-/// Mirrors keeper `name`'s folder into AI Brain, in the background (#583):
+/// Mirrors keeper `name`'s folder into AI Brain, in the background:
 /// what changed goes there, what is gone here goes there too. `running` is
 /// set while it runs, so a slow mirror is never started twice. Nothing
 /// happens without a harness; failures go to the server's log.
@@ -238,7 +238,7 @@ pub fn keeper_ended(name: &str) {
 }
 
 /// Brings keeper `name`'s folder back from AI Brain into `folder`, which
-/// is not there or empty: a new machine, or one after a crash (#583). The
+/// is not there or empty: a new machine, or one after a crash. The
 /// harness never writes into a folder that has files — the one here is the
 /// working copy and always wins. `Ok(false)` without a harness.
 pub fn restore_keeper(name: &str, folder: &Path) -> Result<bool> {

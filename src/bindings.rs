@@ -3,6 +3,7 @@
 //! which-key menu, the help overlay and `imkr keys`.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use std::fmt::Write as _;
 
 use crate::layout::Direction;
 
@@ -42,16 +43,16 @@ pub enum Command {
     EndSession,
     /// Save every running session as a hive, asking for its name.
     SaveHive,
-    /// The archive of ended sessions, by hive (#506).
+    /// The archive of ended sessions, by hive.
     Archive,
     /// Each account's limits and the tokens used, in a popup.
     Usage,
-    /// Where files for you to look at go, see `share` (#9082). A popup
+    /// Where files for you to look at go, see `share`. A popup
     /// rather than a row in the settings menu: the answer is a path, and
     /// the setup offers the folders this machine really has.
     ShareFolder,
     /// Step `computer_use` on: off → ask → on, saved to the config
-    /// (#9095). Local to this machine like the setting itself.
+    ///. Local to this machine like the setting itself.
     ComputerUse,
     /// Allow agents to see and drive this screen for half an hour now, or
     /// take a permission back (as `imkr screen allow|refuse`).
@@ -257,11 +258,10 @@ impl Group {
     pub fn color(self) -> ratatui::style::Color {
         let t = crate::theme::current();
         match self {
-            Group::Panes | Group::Workspaces => t.blue,
+            Group::Panes | Group::Workspaces | Group::PaneTo => t.blue,
             Group::Navigate | Group::Floating => t.cyan,
             Group::View => t.orange,
             Group::Session | Group::Commands | Group::Sessions | Group::Plugins => t.magenta,
-            Group::PaneTo => t.blue,
             Group::More => t.muted,
         }
     }
@@ -1009,7 +1009,7 @@ pub const BINDINGS: &[Binding] = &[
     },
     // `C` next to `c` (the account list) and `U` next to `u` (what the
     // accounts have used): both are about accounts, and both are far from
-    // `x`, which ends the session (#9102).
+    // `x`, which ends the session.
     Binding {
         label: "C",
         description: "this agent onto the freest account",
@@ -1023,7 +1023,7 @@ pub const BINDINGS: &[Binding] = &[
         keys: &[(Key::plain(Char('U')), C::AccountFallback)],
     },
     // `x` in this menu ends the session: a switch for a setting does not
-    // belong next to the one destructive key, so `e` and `E` it is (#9095).
+    // belong next to the one destructive key, so `e` and `E` it is.
     Binding {
         label: "e",
         description: "agents may use this screen: off/ask/on",
@@ -1265,6 +1265,11 @@ pub fn pick_columns(menu: Menu, commands: &[(char, String)]) -> Vec<usize> {
 
 /// Where `at` of `pick_keys` lands one column to the side (`step` -1 or
 /// 1, round), at the same height or the column's last entry.
+#[expect(
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    reason = "a menu has a handful of columns, and `rem_euclid` is never negative"
+)]
 pub fn pick_beside(columns: &[usize], at: usize, step: isize) -> usize {
     let starts: Vec<usize> = columns
         .iter()
@@ -1313,36 +1318,42 @@ pub fn reference() -> String {
         .chain([Group::More]);
     for group in groups {
         match group.menu() {
-            Menu::Root => out.push_str(&format!("\n{}\n", group.title())),
-            menu => out.push_str(&format!(
-                "\n{} ({PREFIX_LABEL}, {}, then)\n",
-                group.title(),
-                menu.path()
-            )),
+            Menu::Root => {
+                let _ = writeln!(out, "\n{}", group.title());
+            }
+            menu => {
+                let _ = writeln!(
+                    out,
+                    "\n{} ({PREFIX_LABEL}, {}, then)",
+                    group.title(),
+                    menu.path()
+                );
+            }
         }
         for binding in in_group(group) {
             let pad = width - binding.label.chars().count();
-            out.push_str(&format!(
-                "  {}{}  {}\n",
+            let _ = writeln!(
+                out,
+                "  {}{}  {}",
                 binding.label,
                 " ".repeat(pad),
                 binding.description
-            ));
+            );
         }
     }
     for (title, key, keys) in LISTS {
-        out.push_str(&format!("\n{title} ({PREFIX_LABEL}, {key}), in the list\n"));
+        let _ = writeln!(out, "\n{title} ({PREFIX_LABEL}, {key}), in the list");
         for (label, description) in *keys {
             let pad = width.saturating_sub(label.chars().count());
-            out.push_str(&format!("  {label}{}  {description}\n", " ".repeat(pad)));
+            let _ = writeln!(out, "  {label}{}  {description}", " ".repeat(pad));
         }
     }
-    out.push_str(&format!("\nCopy mode ({PREFIX_LABEL}, y)\n"));
+    let _ = writeln!(out, "\nCopy mode ({PREFIX_LABEL}, y)");
     for (title, keys) in COPY_KEYS {
-        out.push_str(&format!("  {title}\n"));
+        let _ = writeln!(out, "  {title}");
         for (label, description) in *keys {
             let pad = width.saturating_sub(label.chars().count() + 2);
-            out.push_str(&format!("    {label}{}  {description}\n", " ".repeat(pad)));
+            let _ = writeln!(out, "    {label}{}  {description}", " ".repeat(pad));
         }
     }
     out.push_str(

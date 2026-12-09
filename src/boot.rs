@@ -1,4 +1,4 @@
-//! Sessions back after a reboot without anybody attaching (#9619). On a
+//! Sessions back after a reboot without anybody attaching. On a
 //! machine nobody sits at, `client::run` never runs after a reboot, so
 //! `revive_sessions` alone brings nothing back. With `revive_at_boot` on,
 //! imkr keeps a systemd user unit that runs `imkr boot run` when the user's
@@ -6,7 +6,7 @@
 //! What it brings back is what `revive_sessions` brings back: the sessions
 //! that ran when the machine went down and stopped with it, layout and
 //! shells, never closed ones, and at boot never agents (`ENV`): their
-//! resume command waits for the first client (`App::resume_later`, #1357).
+//! resume command waits for the first client (`App::resume_later`).
 //!
 //! The unit is the setting's mirror: written while it is on, removed (only
 //! ours, recognised by `MARK`) while it is off, by the server whenever it
@@ -27,8 +27,8 @@ pub const UNIT: &str = "imkr-revive.service";
 
 /// Set for a server `imkr boot run` starts: it brings back the layout and
 /// the shells, but types no agent's resume command, whatever `resume`
-/// says — nobody is there to see an agent start (#9619). It waits for the
-/// first client instead (#1357).
+/// says — nobody is there to see an agent start. It waits for the
+/// first client instead.
 pub const ENV: &str = "IMKR_AT_BOOT";
 
 static AT_BOOT: AtomicBool = AtomicBool::new(false);
@@ -214,6 +214,10 @@ pub fn main(args: &[String]) -> Result<()> {
 
 /// What the unit runs: the stopped sessions back, as `imkr` after a reboot
 /// would. Prints to the journal what it did.
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "one signature with the other `imkr boot` subcommands"
+)]
 fn run() -> Result<()> {
     let (config, _) = crate::config::Config::load();
     if !config.revive_at_boot {
@@ -336,8 +340,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// The briefing's case: workstation had the sessions noted and
-    /// nothing started them. Missing pieces are said, not swallowed.
+    /// A machine had the sessions noted and nothing started them. Missing pieces are said, not swallowed.
     #[test]
     fn missing_systemd_or_linger_is_said() {
         let root = scratch("gaps");
@@ -349,7 +352,8 @@ mod tests {
             assert!(gaps[0].contains("loginctl enable-linger"), "{gaps:?}");
             fs::create_dir_all(root.join("var/lib/systemd/linger")).unwrap();
             fs::write(root.join("var/lib/systemd/linger/alice"), "").unwrap();
-            assert!(gaps_in(&root, "alice").is_empty());
+            let got = gaps_in(&root, "alice");
+            assert!(got.is_empty(), "{got:?}");
             assert!(!gaps_in(&root, "").is_empty(), "no user, no linger");
         } else {
             assert!(gaps_in(&root, "alice")[0].contains("macOS"));

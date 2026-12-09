@@ -1,4 +1,4 @@
-//! Keepers and their bees (#9133): a session whose agent only steers
+//! Keepers and their bees: a session whose agent only steers
 //! (`imkr keeper`), and the work sessions it starts, one per task, each
 //! with a fresh context and a briefing (`imkr spawn`).
 //!
@@ -82,6 +82,10 @@ pub fn free_name(base: &str, taken: impl Fn(&str) -> bool) -> String {
     if !taken(base) {
         return base.to_owned();
     }
+    #[expect(
+        clippy::maybe_infinite_iter,
+        reason = "`taken` holds finitely many names, so a free one comes"
+    )]
     (2..)
         .map(|n| format!("{base}-{n}"))
         .find(|name| !taken(name))
@@ -260,10 +264,10 @@ enum Ready {
 /// The agent a keeper or bee starts and the placeholder that starts it
 /// (`Config::expand_agents`): the default agent, or with `account`
 /// (`NAME` or `TOOL:NAME`) that account's agent in it, which must be
-/// logged in (#9291).
+/// logged in.
 ///
 /// Without one it takes the freest account of the default agent
-/// (`start_in`, #9899) and says which in the third value; before, every
+/// (`start_in`) and says which in the third value; before, every
 /// bee started in the default account, also when that one was nearly
 /// used up and another nearly whole.
 pub fn agent_for(
@@ -275,11 +279,11 @@ pub fn agent_for(
         return Ok(start_in(default, config));
     };
     let store = crate::account::Store::here()?;
-    // A bare agent (`--account codex`, also what a bee inherits, #9514):
+    // A bare agent (`--account codex`, also what a bee inherits):
     // that agent in its freest account, unless an account is named so.
     // Never another agent: its `standard` account is always there, and
     // one that is not logged in starts at its own login. Any agent imkr
-    // knows or the config starts (`[agent_commands] ollama = …`, #9293).
+    // knows or the config starts (`[agent_commands] ollama = …`).
     if starts_agent(given, config)
         && crate::account::TOOLS
             .iter()
@@ -319,8 +323,7 @@ pub fn agent_for(
 
 /// What starts `tool` in its default account (`Config::expand_agents`):
 /// `<codex>`, `<pi>`, `<ollama>`, never `<agent>`, which is the *default*
-/// agent and would start claude for a codex bee (#9514) and, until #9293,
-/// for every pi or opencode bee.
+/// agent and would start claude for a codex, pi or opencode bee.
 fn placeholder(tool: &str) -> String {
     format!("<{tool}>")
 }
@@ -347,7 +350,7 @@ fn runs_as(name: &str, config: &crate::config::Config) -> String {
 
 /// The agent among `chain` (the names of the processes from the caller up,
 /// nearest first) that runs this command: a keeper's `imkr spawn` runs in
-/// a shell of its agent (#9514).
+/// a shell of its agent.
 fn agent_in(chain: &[String]) -> Option<String> {
     chain
         .iter()
@@ -442,7 +445,7 @@ fn placeholder_account(
 }
 
 /// Carries the trust in the folders a bee starts in from the account of
-/// whoever starts it into the bee's own (#649): each Claude account keeps
+/// whoever starts it into the bee's own: each Claude account keeps
 /// its own trust list, and a bee started in another account than its
 /// keeper's stopped at the question whether to trust a folder its keeper
 /// trusts. Only what the starter's account trusts already, nothing is
@@ -470,7 +473,7 @@ fn carry_starters_trust(
 
 /// The folders whose trust a bee starting in `cwd` needs: `cwd`, and for
 /// a worktree the main checkout, from which Claude Code lets a worktree
-/// inherit its trust (#9784).
+/// inherit its trust.
 fn trust_dirs(cwd: &Path, worktree: bool) -> Vec<PathBuf> {
     let mut dirs = vec![cwd.to_path_buf()];
     if worktree
@@ -489,7 +492,7 @@ fn trust_dirs(cwd: &Path, worktree: bool) -> Vec<PathBuf> {
 const START_MEASURED: u64 = 600;
 
 /// The agent of `tool` (the default agent) in its freest account, with a
-/// line that says which and why (#9899). Just `<agent>` where there is
+/// line that says which and why. Just `<agent>` where there is
 /// nothing to choose: another agent than claude and codex, a single
 /// account, none logged in, or the accounts not readable.
 fn start_in(tool: &str, config: &crate::config::Config) -> (String, String, Option<String>) {
@@ -600,7 +603,7 @@ fn start(
         )
     }
     .with_context(|| format!("session {name} started, but no agent in it"))?;
-    let pane = reply["pane"].as_u64().context("no pane for the agent")? as PaneId;
+    let pane = PaneId::try_from(reply["pane"].as_u64().context("no pane for the agent")?)?;
     let dir = reply["dir"]
         .as_str()
         .map_or_else(|| dir.to_owned(), PathBuf::from);
@@ -610,7 +613,7 @@ fn start(
 
 /// A folder to start in that is not there is an error, said before
 /// anything starts: else the agent comes up somewhere else and works there
-/// (#9138, `--dir '~/…'` with `--host`).
+/// (`--dir '~/…'` with `--host`).
 fn existing_dir(dir: &Path) -> Result<()> {
     if !dir.is_dir() {
         bail!(
@@ -750,7 +753,7 @@ pub fn keeper(args: &[String], host: Option<String>) -> Result<()> {
     };
     let folder = self::dir(&name)?;
     // A keeper whose folder is gone here — a new machine, one after a
-    // crash — gets it back from AI Brain first (#583).
+    // crash — gets it back from AI Brain first.
     if !folder.exists() {
         match crate::brain::restore_keeper(&name, &folder) {
             Ok(true) if folder.exists() && !json => {
@@ -811,7 +814,7 @@ pub fn keeper(args: &[String], host: Option<String>) -> Result<()> {
 /// is split off it: the messages only have to be readable.
 const MAIL_SHARE: f32 = 0.74;
 
-/// Puts a narrow message pane beside the keeper's agent (#9379): what
+/// Puts a narrow message pane beside the keeper's agent: what
 /// comes in for it, what waits and what reached it, live. The keeper
 /// writes in its agent undisturbed and reads the mail here. Only said
 /// when it fails: a keeper without it still works.
@@ -844,17 +847,20 @@ fn mail_pane(socket: &Path, agent: PaneId) {
             return;
         }
     };
-    if let Some(pane) = reply["pane"].as_u64() {
+    if let Some(pane) = reply["pane"]
+        .as_u64()
+        .and_then(|p| PaneId::try_from(p).ok())
+    {
         let _ = client::request_at(
             socket,
             Request::Rename {
-                target: protocol::RenameTarget::Pane(pane as PaneId),
+                target: protocol::RenameTarget::Pane(pane),
                 name: Some("mail".to_owned()),
             },
         );
         // The questions the keeper still has to ask the user, above it
-        // (#10254): always in sight, not up in the conversation.
-        if let Err(e) = crate::question::board_pane(socket, Some(pane as PaneId)) {
+        //: always in sight, not up in the conversation.
+        if let Err(e) = crate::question::board_pane(socket, Some(pane)) {
             eprintln!("no question pane: {e:#}");
         }
     }
@@ -914,7 +920,7 @@ fn show(host: Option<&str>, name: &str) -> Result<()> {
     client::run(false, false, remote, false)
 }
 
-/// A review bee's own options (#10628): `--role reviewer --commits A..B
+/// A review bee's own options: `--role reviewer --commits A..B
 /// [--level kurz|voll] [--print]`.
 struct Review {
     commits: String,
@@ -973,7 +979,7 @@ pub fn spawn(args: &[String], host: Option<String>) -> Result<()> {
     // Passed on from the keeper's machine: it keeps the record.
     let given = take_value(&mut rest, "--from")?;
     // Without --account a bee runs the agent of whoever starts it: a codex
-    // keeper's bees are codex, a claude keeper's claude (#9514). Passed on,
+    // keeper's bees are codex, a claude keeper's claude. Passed on,
     // the keeper's machine has decided this already.
     let inherited = (account.is_none() && given.is_none())
         .then(calling_agent)
@@ -986,7 +992,7 @@ pub fn spawn(args: &[String], host: Option<String>) -> Result<()> {
     // And its account, while that has room.
     let inherited = inherited.map(|agent| callers_account(&agent).unwrap_or(agent));
     let account = account.or_else(|| inherited.clone());
-    // The keeper's pane, so lists show the bee under it (#9087).
+    // The keeper's pane, so lists show the bee under it.
     let by = take_value(&mut rest, "--by")?.or_else(protocol::caller);
     let [name] = rest.as_slice() else {
         bail!(USAGE);
@@ -1421,7 +1427,8 @@ mod tests {
         let dirs = skill_dirs("claude", &home, &state, &[None]);
         assert!(has_skill(&dirs, SKILL));
         // Agents whose skills imkr does not know are not held up.
-        assert!(skill_dirs("pi", &home, &state, &[None]).is_empty());
+        let got = skill_dirs("pi", &home, &state, &[None]);
+        assert!(got.is_empty(), "{got:?}");
         let _ = std::fs::remove_dir_all(&home);
     }
 
@@ -1437,7 +1444,7 @@ mod tests {
             agent_in(&chain(&["bash", "claude", "zsh"])).as_deref(),
             Some("claude")
         );
-        // Any agent imkr knows, not only those with accounts (#9293).
+        // Any agent imkr knows, not only those with accounts.
         assert_eq!(
             agent_in(&chain(&["zsh", "pi", "zsh"])).as_deref(),
             Some("pi")
@@ -1461,7 +1468,7 @@ mod tests {
         assert!(started.starts_with("codex"), "{started}");
     }
 
-    /// #649: a bee in another Claude account than its starter's gets the
+    /// A bee in another Claude account than its starter's gets the
     /// trust its starter has in its folder — and nothing its starter has
     /// not answered itself.
     #[test]
@@ -1584,7 +1591,7 @@ mod tests {
              ollama = \"codex --oss --local-provider ollama -m gpt-oss:20b\"\n",
         )
         .unwrap();
-        // pi has no accounts: before #9293 its bee got `<agent>`, claude.
+        // pi has no accounts: its bee must not get `<agent>`, which is claude.
         assert_eq!(start_in("pi", &config), ("pi".into(), "<pi>".into(), None));
         assert_eq!(config.expand_agents("<pi>", "/bin/imkr"), "pi");
         // An agent of the config's own runs as the program it starts.
@@ -1635,7 +1642,11 @@ mod tests {
 
     #[test]
     fn the_keeper_mark_is_kept_and_old_saves_have_none() {
-        let mut saved = crate::persist::Saved::new(1, Default::default(), Default::default());
+        let mut saved = crate::persist::Saved::new(
+            1,
+            std::collections::BTreeMap::default(),
+            std::collections::BTreeMap::default(),
+        );
         assert!(!serde_json::to_string(&saved).unwrap().contains("keeper"));
         saved.keeper = true;
         let back: crate::persist::Saved =

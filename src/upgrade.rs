@@ -57,7 +57,7 @@ pub struct Handover {
     /// before, which know only pane and text; `mail` is what is read.
     #[serde(default)]
     pub mailbox: Vec<(PaneId, String)>,
-    /// The same messages with their sender, number and time (#9379). Empty
+    /// The same messages with their sender, number and time. Empty
     /// in a handover from a server that did not know them: `mailbox` is
     /// taken then.
     #[serde(default)]
@@ -69,7 +69,7 @@ pub struct Handover {
     #[serde(default)]
     pub pings: Vec<crate::protocol::Ping>,
     /// Agents brought back at boot as their shell only, waiting for the
-    /// first client to be picked up again (#1357): agent and line by pane.
+    /// first client to be picked up again: agent and line by pane.
     #[serde(default)]
     pub resume_later: BTreeMap<PaneId, (String, String)>,
     #[serde(default)]
@@ -143,7 +143,7 @@ pub struct HandoverPane {
     /// Mail handed to its agent that it has not shown it acted on, see
     /// `Pane::handed`. It travels, unlike `takes_mail`: losing it would
     /// mean losing a message, and carrying it can at worst deliver one
-    /// twice — which is said out loud (#1313).
+    /// twice — which is said out loud.
     #[serde(default)]
     pub handed: Vec<crate::protocol::Mail>,
 }
@@ -337,7 +337,7 @@ impl AdoptedChild {
                 }
             }
             _ if libc::WIFEXITED(status) => Ok(Some(ExitStatus::with_exit_code(
-                libc::WEXITSTATUS(status) as u32,
+                u32::try_from(libc::WEXITSTATUS(status)).unwrap_or(1),
             ))),
             _ => Ok(Some(ExitStatus::with_exit_code(1))),
         }

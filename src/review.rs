@@ -1,6 +1,7 @@
 //! Reviewing an agent's changes: the diff of its repository, notes on
 //! lines, sent to the agent together as one prompt.
 
+use std::fmt::Write as _;
 use std::path::Path;
 use std::process::Command;
 
@@ -93,10 +94,9 @@ pub fn parse(diff: &str) -> Vec<Line> {
     for text in diff.lines() {
         let (kind, number) = if let Some(rest) = text.strip_prefix("diff --git ") {
             // `a/path b/path`: the new path.
-            file = rest
-                .rsplit_once(" b/")
+            rest.rsplit_once(" b/")
                 .map_or(rest, |(_, path)| path)
-                .to_owned();
+                .clone_into(&mut file);
             (Kind::File, None)
         } else if text.starts_with("@@") {
             // `@@ -12,3 +14,5 @@`
@@ -145,9 +145,9 @@ pub fn prompt(notes: &[Note]) -> String {
         };
         let code = note.code.get(1..).unwrap_or_default().trim();
         if code.is_empty() {
-            text.push_str(&format!("\n- {at}: {}", note.text));
+            let _ = write!(text, "\n- {at}: {}", note.text);
         } else {
-            text.push_str(&format!("\n- {at} (`{code}`): {}", note.text));
+            let _ = write!(text, "\n- {at} (`{code}`): {}", note.text);
         }
     }
     text

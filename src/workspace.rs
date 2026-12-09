@@ -35,7 +35,8 @@ pub fn set_shared_borders(on: bool) {
 
 fn gaps() -> (u16, u16) {
     let gaps = GAPS.load(Ordering::Relaxed);
-    ((gaps >> 16) as u16, gaps as u16)
+    let [a, b, c, d] = gaps.to_be_bytes();
+    (u16::from_be_bytes([a, b]), u16::from_be_bytes([c, d]))
 }
 
 /// `tiles` with `columns` and `rows` of space between neighbours: every tile
@@ -278,7 +279,7 @@ impl Workspace {
     pub fn add_float(&mut self, pane: PaneId, body: Rect) {
         let width = (body.width * 3 / 5).max(MIN_FLOAT_WIDTH);
         let height = (body.height * 3 / 5).max(MIN_FLOAT_HEIGHT);
-        let offset = (self.floats.len() % 5) as u16;
+        let offset = u16::try_from(self.floats.len() % 5).unwrap_or(0);
         let rect = Rect::new(
             body.x + body.width.saturating_sub(width) / 2 + offset * 2,
             body.y + body.height.saturating_sub(height) / 2 + offset,
@@ -498,7 +499,7 @@ mod tests {
 
         ws.toggle_float(BODY);
         assert_eq!(ws.layout.panes(), vec![1]);
-        assert!(ws.floats.is_empty());
+        assert!(ws.floats.is_empty(), "{:?}", ws.floats);
     }
 
     #[test]

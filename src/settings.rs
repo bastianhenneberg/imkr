@@ -137,8 +137,13 @@ pub fn allowed(path: &str) -> bool {
     let Some((folder, name)) = path.split_once('/') else {
         return false;
     };
+    #[expect(
+        clippy::case_sensitive_file_extension_comparisons,
+        reason = "imkr writes these names itself, in lower case"
+    )]
+    let toml = name.ends_with(".toml");
     matches!(folder, "templates" | "plugins")
-        && name.ends_with(".toml")
+        && toml
         && !name.starts_with('.')
         && !name.contains(['/', '\\'])
         && name != ".toml"
@@ -482,7 +487,7 @@ mod tests {
 
     /// Whether agents may drive this screen is each machine's own answer:
     /// a `computer_use = "on"` on a machine nobody sits at must never
-    /// turn itself on over on the laptop (#9074).
+    /// turn itself on over on the laptop.
     #[test]
     fn computer_use_stays_on_its_machine() {
         assert!(LOCAL_KEYS.contains(&"computer_use"));
@@ -519,7 +524,7 @@ mod tests {
 
     /// Bringing sessions back at boot is for the machine nobody sits at:
     /// turned on on workstation, it must not install a unit on every
-    /// laptop the settings sync reaches (#9619).
+    /// laptop the settings sync reaches.
     #[test]
     fn revive_at_boot_stays_on_its_machine() {
         let item = |text: &str, modified| Item {
@@ -556,26 +561,25 @@ mod tests {
             text: text.into(),
         };
         let list = |names: &[&str]| {
-            names
-                .iter()
-                .map(|n| format!("[[account]]\nname = \"{n}\"\ntool = \"claude\"\n"))
-                .collect::<String>()
+            use std::fmt::Write as _;
+            names.iter().fold(String::new(), |mut toml, n| {
+                let _ = write!(toml, "[[account]]\nname = \"{n}\"\ntool = \"claude\"\n");
+                toml
+            })
         };
         let ways = |steps: Vec<Step>| steps.iter().map(|s| s.way).collect::<Vec<_>>();
         let (a, b) = (list(&["work"]), list(&["play"]));
         let (steps, undecided) = plan(&[item(&a, 1)], &[item(&b, 9)], None);
-        assert!(undecided.is_empty());
+        assert!(undecided.is_empty(), "{undecided:?}");
         assert_eq!(ways(steps), vec![Way::Push, Way::Pull]);
-        assert!(plan(&[item(&a, 1)], &[item(&a, 9)], None).0.is_empty());
+        let got = plan(&[item(&a, 1)], &[item(&a, 9)], None).0;
+        assert!(got.is_empty(), "{got:?}");
         // There leaves `work` out for good (its own login): once synced,
         // nothing goes again until here changes.
         let (both, other) = (list(&["work", "play"]), list(&["play"]));
         let base = [item(&both, 1)];
-        assert!(
-            plan(&[item(&both, 1)], &[item(&other, 9)], Some(&base))
-                .0
-                .is_empty()
-        );
+        let got = plan(&[item(&both, 1)], &[item(&other, 9)], Some(&base)).0;
+        assert!(got.is_empty(), "{got:?}");
         let more = list(&["work", "play", "new"]);
         assert_eq!(
             ways(plan(&[item(&more, 2)], &[item(&other, 9)], Some(&base)).0),
@@ -613,7 +617,7 @@ mod tests {
             item("layouts.json", 3, "{}"),
         ];
         let (steps, undecided) = plan(&here, &there, Some(&base));
-        assert!(undecided.is_empty());
+        assert!(undecided.is_empty(), "{undecided:?}");
         // b is newer there, but only here was it changed.
         assert_eq!(
             paths(&steps),
@@ -659,7 +663,7 @@ mod tests {
         )];
         let there = [item("config.toml", 9, "catalogs = []\nname = \"srv\"\n")];
         let (steps, conflicts) = plan(&here, &there, None);
-        assert!(steps.is_empty());
+        assert!(steps.is_empty(), "{steps:?}");
         assert_eq!(conflicts.len(), 1);
         assert!(conflicts[0].contains("catalogs"));
     }
@@ -686,7 +690,7 @@ mod tests {
         let next_here = [item(CONFIG, 3, steps[0].text.as_ref().unwrap())];
         let next_there = [item(CONFIG, 3, steps[1].text.as_ref().unwrap())];
         let (next, still) = plan(&next_here, &next_there, None);
-        assert!(next.is_empty());
+        assert!(next.is_empty(), "{next:?}");
         assert_eq!(still, conflicts);
     }
 
