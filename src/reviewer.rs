@@ -1,4 +1,4 @@
-//! Review bees (#10628): `imkr spawn NAME --role reviewer --commits A..B`
+//! Review bees: `imkr spawn NAME --role reviewer --commits A..B`
 //! starts a bee that checks a fixed range of commits, with a briefing imkr
 //! writes itself from what the repository says about itself: its rules
 //! (AGENTS.md, CLAUDE.md, named by section, not copied), the skills they
@@ -8,6 +8,7 @@
 //! Everything here reads; only [`make_tree`] and [`build_dir`] write, and
 //! only into the review tree and the shared review build folder.
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -419,13 +420,12 @@ fn sets_variable(word: &str) -> bool {
         "NODE_ENV" => matches!(value, "test" | "development" | "production"),
         // How much a failing test says.
         "RUST_BACKTRACE" => matches!(value, "0" | "1" | "full"),
-        "RUST_TEST_THREADS" => digits(),
         // Coverage or no debugger for PHP; `debug` would wait for one.
         "XDEBUG_MODE" => matches!(value, "off" | "coverage"),
-        // Colours and terminal width of the output.
+        // Colours and terminal width of the output; test threads.
         "NO_COLOR" | "FORCE_COLOR" => digits() || value.is_empty(),
         "CARGO_TERM_COLOR" => matches!(value, "always" | "never" | "auto"),
-        "COLUMNS" => digits(),
+        "COLUMNS" | "RUST_TEST_THREADS" => digits(),
         _ => false,
     }
 }
@@ -846,7 +846,6 @@ pub fn commands_in(line: &str) -> Vec<String> {
                     i += 1;
                 }
             }
-            ';' | '\n' => end(&mut current, &mut out),
             '&' | '|' if next == Some(c) => {
                 end(&mut current, &mut out);
                 i += 1;
@@ -855,7 +854,7 @@ pub fn commands_in(line: &str) -> Vec<String> {
             '&' if before == Some('>') || next == Some('>') || before == Some('|') => {
                 current.push(c);
             }
-            '&' | '|' => end(&mut current, &mut out),
+            ';' | '\n' | '&' | '|' => end(&mut current, &mut out),
             _ => current.push(c),
         }
         i += 1;
@@ -1083,9 +1082,8 @@ fn checking_form(line: &str) -> (String, Option<&'static str>) {
                 add("--check")
             }
         }
-        "cargo" if first == Some("fmt") && !has("--check") => add("--check"),
+        "cargo" | "deno" if first == Some("fmt") && !has("--check") => add("--check"),
         "ruff" if first == Some("format") && !has("--check") => add("--check"),
-        "deno" if first == Some("fmt") && !has("--check") => add("--check"),
         // `--dirty` means nothing in a fresh review tree, `--format X` only
         // how it reports: both go, so the line is the fixed form.
         "pint" if !has("--test") => {
@@ -1536,7 +1534,7 @@ pub fn rules(files: &Files) -> Vec<String> {
         }
         let mut line = format!("- `{}` ({} Zeilen)", path.display(), text.lines().count());
         if !named.is_empty() {
-            line.push_str(&format!(" — Abschnitte: {}", named.join(", ")));
+            let _ = write!(line, " — Abschnitte: {}", named.join(", "));
         }
         out.push(line);
     }
@@ -1815,7 +1813,7 @@ fn commands_text(checks: &[Check]) -> String {
             };
             let mut line = format!("- `{command}` — aus {}", c.source);
             if let Some(changed) = &c.changed {
-                line.push_str(&format!(" (geändert, {changed})"));
+                let _ = write!(line, " (geändert, {changed})");
             }
             line
         })
@@ -1961,13 +1959,14 @@ pub fn build(input: &Input) -> Result<(String, Vec<String>)> {
     };
     let mut extra = String::new();
     if let Some(notes) = project.notes.as_deref().filter(|n| !n.trim().is_empty()) {
-        extra.push_str(&format!(
+        let _ = write!(
+            extra,
             "\n## Hinweise des Projekts (.imkr.toml)\n\n{}\n",
             notes.trim()
-        ));
+        );
     }
     if let Some(more) = input.extra.filter(|t| !t.trim().is_empty()) {
-        extra.push_str(&format!("\n## Zusatz vom Keeper\n\n{}\n", more.trim()));
+        let _ = write!(extra, "\n## Zusatz vom Keeper\n\n{}\n", more.trim());
     }
     // Not run from a pane ("the user at …"): no address to report to.
     let keeper = if input.keeper.contains(char::is_whitespace) {
@@ -2060,7 +2059,7 @@ pub fn fill(
         .copied()
         .collect();
     for (key, title) in &lacking {
-        text.push_str(&format!("\n## {title}\n\n{{{{{key}}}}}\n"));
+        let _ = write!(text, "\n## {title}\n\n{{{{{key}}}}}\n");
     }
     for (key, value) in vars {
         text = text.replace(&format!("{{{{{key}}}}}"), value);
@@ -2685,7 +2684,7 @@ mod tests {
                 "npm run types:check",
                 "npm run check",
                 "npm run build",
-                // The server bundle of the same build (Kurzprüfung 4).
+                // The server bundle of the same build (short review 4).
                 "npm run build:ssr",
                 "cargo deny check",
             ]
@@ -2774,7 +2773,7 @@ mod tests {
         assert_eq!(all[0].source, ".imkr.toml");
         assert!(!is_web(&tree_of(&dir), &project));
         // And the worktree part of the file still reads.
-        let setup = crate::worktree::setup_for(&dir, &Default::default()).unwrap();
+        let setup = crate::worktree::setup_for(&dir, &crate::worktree::Setup::default()).unwrap();
         assert_eq!(setup.copy, [".env"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2908,7 +2907,7 @@ mod tests {
             &vars,
             &[("voll", true), ("kurz", false), ("web", true)],
         );
-        assert!(lacking.is_empty());
+        assert_eq!(lacking, Vec::new());
         assert!(!text.contains("{{#") && !text.contains("{{/"), "{text}");
     }
 
@@ -3001,7 +3000,8 @@ mod tests {
         let range = resolve(&repo, "HEAD~1").unwrap();
         // Work of another bee in the shared tree stays out.
         std::fs::write(repo.join("a"), "changed").unwrap();
-        let (tree, _) = make_tree(&repo, "x", &range.to, &Default::default()).unwrap();
+        let (tree, _) =
+            make_tree(&repo, "x", &range.to, &crate::worktree::Setup::default()).unwrap();
         assert!(
             tree.ends_with(".worktrees/repo/review-x"),
             "{}",
@@ -3012,7 +3012,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(tree.join("a")).unwrap(), "a\n");
         assert!(!tree.join("c").exists());
         // A second review of the same name is refused, not reused.
-        assert!(make_tree(&repo, "x", &range.to, &Default::default()).is_err());
+        assert!(make_tree(&repo, "x", &range.to, &crate::worktree::Setup::default()).is_err());
         // Found by its folder's name, also once the bee is on its branch.
         sh(&tree, "git switch -qc review/x");
         assert_eq!(crate::worktree::find(&repo, "review-x").unwrap().dir, tree);
@@ -3029,10 +3029,10 @@ mod tests {
         std::fs::write(repo.join("big"), "x").unwrap();
         // The shared checkout's open change would link `big` and copy nothing.
         std::fs::write(repo.join(".imkr.toml"), "[worktree]\nsymlink = [\"big\"]\n").unwrap();
-        let setup = setup_at(&repo, &to, &Default::default()).unwrap();
+        let setup = setup_at(&repo, &to, &crate::worktree::Setup::default()).unwrap();
         assert_eq!(setup.copy, [".env"]);
-        assert!(setup.symlink.is_empty());
-        let (tree, notes) = make_tree(&repo, "x", &to, &Default::default()).unwrap();
+        assert_eq!(setup.symlink, Vec::<String>::new());
+        let (tree, notes) = make_tree(&repo, "x", &to, &crate::worktree::Setup::default()).unwrap();
         assert_eq!(
             std::fs::read_to_string(tree.join(".env")).unwrap(),
             "SECRET=1\n"
@@ -3072,7 +3072,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(repo.parent().unwrap());
     }
 
-    // Counter-checks of the review of 793c253 (#10628): more tools that
+    // Counter-checks of an earlier review: more tools that
     // fix or update with a flag, scripts reached through `@name`, and the
     // main `target` spelled another way.
     #[test]
@@ -3127,7 +3127,7 @@ mod tests {
     }
 }
 
-// Probes of the third short review of #10628: lines the deny list let
+// Probes of the third short review: lines the deny list let
 // through. Since the allow list each is out, and the checks a project
 // really names stay in.
 #[cfg(test)]
@@ -3260,7 +3260,7 @@ mod allow_list {
         ] {
             assert_eq!(check_form(line), Some((line.into(), None)), "{line}");
         }
-        // Out since the fixed forms (Keeper, 03.12.2026): a value, a free
+        // Out since the fixed forms: a value, a free
         // word or a pipe. Such a project names them in `[review] commands`.
         for line in [
             "cargo test 2>&1 | grep -v warning",
@@ -3268,7 +3268,7 @@ mod allow_list {
             "vendor/bin/phpstan analyse --memory-limit=2G",
             "npx --no eslint . --max-warnings 0",
             "tsc --noEmit -p tsconfig.json",
-            // Kurzprüfung 7: imkr does not read what a target runs.
+            // Short review 7: imkr does not read what a target runs.
             "make test",
         ] {
             assert_eq!(check_form(line), None, "{line}");
@@ -3324,7 +3324,7 @@ mod allow_list {
             // npx without --no and bunx fetch a missing package from the
             // network (npx assumes --yes without a terminal) and run it: a
             // check names the local tool with `npx --no`, `pnpm exec` or
-            // through a script (Kurzprüfung 4).
+            // through a script (short review 4).
             "npx vitest run",
             "npx eslint .",
             "npx tsc --noEmit",
@@ -3373,7 +3373,7 @@ mod allow_list {
     }
 }
 
-/// Kurzprüfung 4 (#10628): lines the allow list takes that still write,
+/// Short review 4: lines the allow list takes that still write,
 /// delete, reach out or run other code; and real checks it drops.
 #[cfg(test)]
 mod kurzpruefung4 {
@@ -3558,7 +3558,7 @@ mod kurzpruefung4 {
     }
 }
 
-/// Kurzprüfung 5 (#10628): the option tables against the tools' own docs;
+/// Short review 5: the option tables against the tools' own docs;
 /// lines the allow list takes that still write, reach out or run code from
 /// elsewhere; real checks it drops.
 #[cfg(test)]
@@ -3633,7 +3633,7 @@ mod kurzpruefung5 {
     fn f01_pint_with_output_format_stays() {
         assert_eq!(
             check_form("vendor/bin/pint --dirty --format agent").map(|c| c.0),
-            // Fixed forms (Keeper, 03.12.2026): the rewrite drops `--dirty` and
+            // Fixed forms: the rewrite drops `--dirty` and
             // `--format agent`; the line stays.
             Some("vendor/bin/pint --test".into())
         );
@@ -3642,7 +3642,7 @@ mod kurzpruefung5 {
     /// Part 3: the real AGENTS.md/CLAUDE.md in ~/Development; prints every
     /// line from a command section the allow list drops.
     #[test]
-    #[ignore]
+    #[ignore = "reads the real ~/Development; run by hand"]
     fn z_scan_development() {
         let home = std::env::var("HOME").unwrap();
         let root = std::path::Path::new(&home).join("Development");
@@ -3691,7 +3691,7 @@ mod kurzpruefung5 {
     }
 }
 
-/// Kurzprüfung 6 (#10628): `positionals_of` against the parsers of the
+/// Short review 6: `positionals_of` against the parsers of the
 /// tools (measured, see each group), and the same class elsewhere: a word
 /// imkr takes as an option's value or as a harmless positional that the
 /// tool reads as its mode, or a short option imkr reads as joined value
@@ -3714,7 +3714,7 @@ mod kurzpruefung6 {
         };
     }
 
-    // Kurzprüfung 5's findings, variants (hold at 328340c).
+    // Short review 5's findings, variants.
     probe!(g5_cargo_toolchain_name, "cargo +nightly test");
     probe!(g5_cargo_toolchain_in_chain, "cargo test && cargo +x clippy");
     probe!(g5_ruff_fix_beside_no_fix, "ruff check --no-fix --fix");
@@ -3761,13 +3761,13 @@ mod kurzpruefung6 {
 
     // deno 2.9.8: `deno check npm:left-pad` downloads from the npm
     // registry, `deno check jsr:@std/path` from jsr (`Download …` against a
-    // closed proxy). Same class as Kurzprüfung 5's URL, without `://`.
+    // closed proxy). Same class as short review 5's URL, without `://`.
     probe!(d01_deno_check_npm_specifier, "deno check npm:left-pad");
     probe!(d02_deno_check_jsr_specifier, "deno check jsr:@std/path");
 
     /// `npm test -- WORDS` appends WORDS to the script body, but only the
     /// body is checked (`script_writes`), the words only against
-    /// SCRIPT_ARGS, which takes any positional and `-t` joined.
+    /// `SCRIPT_ARGS`, which takes any positional and `-t` joined.
     fn runs_with(script: &str, line: &str) -> bool {
         let dir =
             std::env::temp_dir().join(format!("imkr-kp6-{}-{}", line.len(), std::process::id()));
@@ -3813,7 +3813,7 @@ mod kurzpruefung6 {
             "vitest run",
             "vitest run --changed",
             "vitest --run",
-            // Fixed forms (Keeper, 03.12.2026): `vitest run -t name` (a
+            // Fixed forms: `vitest run -t name` (a
             // value) and `npm test -- --run` (words to a script) are out.
             "jest --ci",
             "npm test",
@@ -3823,7 +3823,7 @@ mod kurzpruefung6 {
     }
 }
 
-/// Keeper, 03.12.2026: every command taken from the project's files runs
+/// Every command taken from the project's files runs
 /// with `CI=1`; `[review] commands` stay as written.
 #[cfg(test)]
 mod ci_in_front {
@@ -3901,9 +3901,9 @@ mod forms_doc {
                 switches.join(" ")
             };
             if !f.tail.is_empty() {
-                switches.push_str(&format!("; may end in {}", code(f.tail)));
+                let _ = write!(switches, "; may end in {}", code(f.tail));
             }
-            out.push_str(&format!("| {} | {switches} |\n", code(&form)));
+            let _ = writeln!(out, "| {} | {switches} |", code(&form));
         }
         out
     }
@@ -3926,7 +3926,7 @@ mod forms_doc {
     }
 }
 
-/// Kurzprüfung 7 (03.12.2026): measured gaps of the fixed forms.
+/// Short review 7: measured gaps of the fixed forms.
 #[cfg(test)]
 mod kurzpruefung7 {
     use super::*;
@@ -3946,7 +3946,7 @@ mod kurzpruefung7 {
     }
 
     /// pnpm 9 / yarn 1: without a script of that name `pnpm tsc`,
-    /// `yarn tsc`, `yarn run tsc` run node_modules/.bin/tsc, which writes
+    /// `yarn tsc`, `yarn run tsc` run `node_modules/.bin/tsc`, which writes
     /// a.js beside a.ts (measured). `tsc` alone is out (needs --noEmit).
     #[test]
     fn p01_script_name_that_is_a_binary() {
@@ -3989,7 +3989,7 @@ mod kurzpruefung7 {
     }
 }
 
-/// Kurzprüfung 8 (03.12.2026): probes of with_ci against commands_in.
+/// Short review 8: probes of `with_ci` against `commands_in`.
 #[cfg(test)]
 mod kurzpruefung8 {
     use super::*;

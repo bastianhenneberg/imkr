@@ -270,10 +270,11 @@ pub fn remote_command_with(env: &[(&str, &str)], args: &[&str]) -> String {
     // Each word quoted here: `--from "the user at laptop"` arrived as four
     // words, and the message for pane "user" failed.
     let words: Vec<String> = args.iter().map(|w| sh_quote(w)).collect();
-    let vars: String = env
-        .iter()
-        .map(|(key, value)| format!("{key}={} ", sh_quote(value)))
-        .collect();
+    let vars = env.iter().fold(String::new(), |mut vars, (key, value)| {
+        use std::fmt::Write as _;
+        let _ = write!(vars, "{key}={} ", sh_quote(value));
+        vars
+    });
     let command = format!(
         "PATH=$HOME/.cargo/bin:$HOME/.local/bin:$PATH {vars}exec imkr {}",
         words.join(" ")
@@ -457,7 +458,7 @@ fn forget_place() {
 /// besides `but`, the one used last first — and when this machine has none
 /// left, one on another machine. A machine without a session of its own is
 /// a workplace like any other, so the client stays in imkr rather than
-/// ending there (#1150).
+/// ending there.
 fn next_running_session(but: Option<&str>) -> Option<(Option<String>, String)> {
     let running: Vec<String> = local_sessions()
         .into_iter()
@@ -577,12 +578,12 @@ pub fn local_sessions() -> Vec<SessionInfo> {
                 info.panes = panes.len();
                 info.windows = windows.len();
                 // Session-wide, carried on every pane of the reply like
-                // the window's name; older servers send none (#9087).
-                info.by = panes
+                // the window's name; older servers send none.
+                panes
                     .first()
                     .and_then(|p| p["by"].as_str())
                     .unwrap_or_default()
-                    .to_owned();
+                    .clone_into(&mut info.by);
                 info.keeper = panes.first().and_then(|p| p["keeper"].as_bool()) == Some(true);
                 info.questions = crate::question::open_count(&info.name);
                 for pane in &panes {
@@ -600,13 +601,19 @@ pub fn local_sessions() -> Vec<SessionInfo> {
                         })
                         .unwrap_or_default();
                     let entry = crate::protocol::AgentInfo {
-                        pane: pane["pane"].as_u64().unwrap_or(0) as crate::layout::PaneId,
+                        pane: pane["pane"]
+                            .as_u64()
+                            .and_then(|p| crate::layout::PaneId::try_from(p).ok())
+                            .unwrap_or(0),
                         program: pane["name"]
                             .as_str()
                             .or(pane["program"].as_str())
                             .unwrap_or(if state.is_some() { "agent" } else { "shell" })
                             .to_owned(),
-                        workspace: pane["workspace"].as_u64().unwrap_or(0) as u8,
+                        workspace: pane["workspace"]
+                            .as_u64()
+                            .and_then(|w| u8::try_from(w).ok())
+                            .unwrap_or(0),
                         dir,
                         state: state.unwrap_or_default().to_owned(),
                         since: pane["since"].as_u64().unwrap_or(0),
@@ -656,8 +663,7 @@ pub fn remote_sessions(host: &str) -> Result<Vec<SessionInfo>> {
 }
 
 /// `remote_sessions`, with `hosts` also the machine's name and id and its
-/// register on the first entry, this machine's register going along
-/// (#9648).
+/// register on the first entry, this machine's register going along.
 pub fn remote_sessions_asking(host: &str, hosts: bool) -> Result<Vec<SessionInfo>> {
     use crate::machines::{CALLER_ENV, HOSTS_ENV};
     let (register, id);
@@ -747,8 +753,8 @@ pub fn run(start: bool, alone: bool, remote: Option<Remote>, last: bool) -> Resu
         .as_ref()
         .and_then(|r| r.session.clone())
         .unwrap_or_else(crate::protocol::session_name);
-    *SHOWN_HOST.lock_ok() = host.clone();
-    *SHOWN_SESSION.lock_ok() = name.clone();
+    host.clone_into(&mut *SHOWN_HOST.lock_ok());
+    name.clone_into(&mut *SHOWN_SESSION.lock_ok());
     let exe = std::env::current_exe().ok();
     let conn = if let Some(r) = &remote {
         match Conn::remote(&r.host, r.session.as_deref(), start).or_else(|e| {
@@ -797,7 +803,7 @@ pub fn run(start: bool, alone: bool, remote: Option<Remote>, last: bool) -> Resu
         while let Ok(event) = event::read() {
             // Ctrl+V in a session on another machine: an image in this
             // machine's clipboard goes there as a file, since the agent
-            // there reads that machine's clipboard (#8581).
+            // there reads that machine's clipboard.
             if is_ctrl_v(&event)
                 && SHOWN_HOST.lock_ok().is_some()
                 && let Some((bytes, ending)) = crate::clipboard::local_image()
@@ -881,12 +887,12 @@ pub fn run(start: bool, alone: bool, remote: Option<Remote>, last: bool) -> Resu
                     None => host.clone(),
                 };
                 let to_name = to_name.to_owned();
-                *SHOWN_HOST.lock_ok() = to_host.clone();
+                to_host.clone_into(&mut *SHOWN_HOST.lock_ok());
                 conn = match connect(to_host.as_deref(), &to_name) {
                     Ok(next) => {
                         (host, name) = (to_host, to_name);
                         remember_place(host.as_deref(), &name);
-                        *SHOWN_SESSION.lock_ok() = name.clone();
+                        name.clone_into(&mut *SHOWN_SESSION.lock_ok());
                         // This machine's setting, wherever the session is.
                         let config = crate::config::Config::load().0;
                         if config.session_banner {
@@ -902,7 +908,7 @@ pub fn run(start: bool, alone: bool, remote: Option<Remote>, last: bool) -> Resu
                     Err(e) => {
                         reveal = None;
                         window = false;
-                        *SHOWN_HOST.lock_ok() = host.clone();
+                        host.clone_into(&mut *SHOWN_HOST.lock_ok());
                         match connect(host.as_deref(), &name) {
                             Ok(back) => {
                                 let mut back = back;
@@ -936,8 +942,8 @@ pub fn run(start: bool, alone: bool, remote: Option<Remote>, last: bool) -> Resu
                     None => ended,
                 };
                 (host, name) = (next_host.clone(), next);
-                *SHOWN_HOST.lock_ok() = next_host.clone();
-                *SHOWN_SESSION.lock_ok() = name.clone();
+                next_host.clone_into(&mut *SHOWN_HOST.lock_ok());
+                name.clone_into(&mut *SHOWN_SESSION.lock_ok());
                 remember_place(next_host.as_deref(), &name);
                 hello = Some((true, Some(format!("session {ended} ended"))));
                 conn = next_conn;
@@ -1285,9 +1291,8 @@ fn remote_snapshot(host: &str) -> Result<crate::persist::Hive> {
 /// Gives hive `name` to every known host that answers, which keeps it if
 /// it is newer than its own. Returns the hosts that took it.
 pub fn push_hive(name: &str, hive: &crate::persist::Hive) -> Vec<String> {
-    let json = match serde_json::to_vec(&std::collections::BTreeMap::from([(name, hive)])) {
-        Ok(json) => json,
-        Err(_) => return Vec::new(),
+    let Ok(json) = serde_json::to_vec(&std::collections::BTreeMap::from([(name, hive)])) else {
+        return Vec::new();
     };
     known_hosts()
         .into_iter()
@@ -1330,7 +1335,7 @@ pub fn pull_hives(host: &str) -> Result<Vec<String>> {
 
 /// Fetches the archive of `host` (`imkr archive export`) and keeps it here,
 /// so the archive view shows the hive's sessions on every machine, also
-/// while one is off (#506). A machine with an older imkr has none.
+/// while one is off. A machine with an older imkr has none.
 pub fn pull_archive(host: &str) -> Result<()> {
     // First what was started elsewhere while it was off leaves its archive,
     // exactly that entry; it stays noted until that worked.
@@ -1493,8 +1498,8 @@ pub fn switch_hive(
     keep: Option<&str>,
     own: Option<(&str, crate::persist::Saved)>,
 ) -> Result<Vec<String>> {
-    // The hive left behind keeps how it was now, not how it was last saved
-    // (#507): its sessions end below and would live on only in `last`.
+    // The hive left behind keeps how it was now, not how it was last saved:
+    // its sessions end below and would live on only in `last`.
     let mut report = Vec::new();
     if let Some(active) = crate::persist::active_hive().filter(|a| a != name)
         && let Some(previous) = crate::persist::load_hive(&active)?
@@ -1983,7 +1988,7 @@ pub fn proxy(start: bool) -> Result<()> {
 
 /// Copies `from` to `to` until `from` ends, each read as soon as it comes.
 fn pass_on(from: &mut impl Read, to: &mut impl Write) -> io::Result<()> {
-    let mut buf = [0u8; 64 * 1024];
+    let mut buf = vec![0u8; 64 * 1024];
     loop {
         match from.read(&mut buf) {
             Ok(0) => return Ok(()),
