@@ -1,14 +1,19 @@
-"""#10603 end to end (`cargo build && python3 tests/keeper_answers.py target/debug/imkr OLD_IMKR OUT_DIR`,
-OLD_IMKR = v0.21.120): the keeper notes its answers to the user's questions
-(`imkr answer`), the bottom pane of the keeper window shows them, Tab there the
-user's answers to the keeper's questions; a window from v0.21.120 gets the new
-pane by `imkr question pane`. Guard as in tests/keeper_board.py: notifications
+"""#10603 end to end (`cargo build && python3 tests/keeper_answers.py target/debug/imkr [OLD_IMKR [OUT_DIR]]`):
+the keeper notes its answers to the user's questions (`imkr answer`), the
+bottom pane of the keeper window shows them, Tab there the user's answers to
+the keeper's questions; `imkr question pane` opens the answers pane anew in a
+window that has one. Without OLD_IMKR the first window is made by this build;
+with one (e.g. v0.21.120) by that, to check an old window gets the new pane.
+OUT_DIR, when given, keeps the screens. Guard as in tests/keeper_board.py: notifications
 off, notify-send shim, buses pointed at sockets that do not exist, own
 HOME/XDG/runtime."""
 import json, os, shutil, subprocess, sys, tempfile, time, tomllib
 from pathlib import Path
 
-NEW, OLD, OUT = sys.argv[1], sys.argv[2], Path(sys.argv[3])
+# Absolute: the tmux shim below links to NEW.
+NEW = str(Path(sys.argv[1]).resolve())
+OLD = str(Path(sys.argv[2]).resolve()) if len(sys.argv) > 2 else NEW
+OUT = Path(sys.argv[3]) if len(sys.argv) > 3 else None
 MACHINE = 'proofbox'
 
 folder = tempfile.mkdtemp(prefix='imkr-10603-')
@@ -49,6 +54,10 @@ def cli(binary, *args, stdin=None, extra=None):
     return subprocess.run([binary, *args], env=e, text=True, input=stdin,
                           capture_output=True, timeout=30)
 
+def keep(name, text):
+    if OUT:
+        (OUT / name).write_text(text)
+
 def panes(session):
     return json.loads(cli(NEW, '-s', session, 'list', '--json').stdout)
 
@@ -86,10 +95,10 @@ def capture(session):
 try:
     q = lambda s, *a, stdin=None: cli(NEW, '-s', s, 'question', *a, stdin=stdin)
     ans = lambda s, *a, stdin=None: cli(NEW, '-s', s, 'answer', *a, stdin=stdin)
-    # (1) A keeper window from v0.21.120: its answers pane runs the old code.
+    # (1) A keeper window, by OLD when given: its answers pane runs that code.
     keeper_like('keeper', OLD)
     old_answers = named('keeper', 'answers')
-    check('(1) old window has questions and an old answers pane',
+    check('(1) first window has questions and an answers pane',
           named('keeper', 'questions') is not None and old_answers is not None, panes('keeper'))
     q('keeper', 'add', 'Darf die Biene pushen?')
     q('keeper', 'answer', 'F1', 'Ja, pushen, aber nicht mergen.')
@@ -117,7 +126,7 @@ try:
     r = q('keeper', 'pane')
     after = sorted(p['pane'] for p in panes('keeper'))
     new_answers = named('keeper', 'answers')
-    check('(3) question pane replaces the old answers pane',
+    check('(3) question pane replaces the answers pane',
           'opened anew' in r.stdout and len(after) == len(before)
           and new_answers not in (None, old_answers) and old_answers not in after,
           (r.stdout, r.stderr, before, after))
@@ -135,7 +144,7 @@ try:
           "[keeper's]" in screen and pane_part.find('A3') < pane_part.find('A2') < pane_part.find('A1')
           and 'A4' not in pane_part and 'Vertippt' not in pane_part, screen)
     check('(3) a long answer is cut after five rows', '…' in pane_part and 'Satz39' not in pane_part, screen)
-    (OUT / 'old-window-keeper-tab.txt').write_text(screen)
+    keep('old-window-keeper-tab.txt', screen)
     # (4) Tab switches to the user's answers and back.
     def read_pane():
         return cli(NEW, 'read', f'{MACHINE}:keeper/{new_answers}').stdout
@@ -146,7 +155,7 @@ try:
     shown = read_pane()
     check('(4) Tab shows your answers', '[yours]' in shown and 'answers of keeper: 1' in shown
           and 'Ja, pushen' in shown and 'A1 ' not in shown, shown)
-    (OUT / 'your-answers-tab.txt').write_text(shown)
+    keep('your-answers-tab.txt', shown)
     key('\t')
     time.sleep(1.5)
     shown = read_pane()
@@ -160,7 +169,7 @@ try:
     check('(5) fresh window shows the keeper tab with its answer',
           "[keeper's]" in screen and 'keeper answers of fresh: 1' in screen
           and 'Laeuft es?' in screen, screen)
-    (OUT / 'fresh-window.txt').write_text(screen)
+    keep('fresh-window.txt', screen)
     r = q('fresh', 'ls', '--answers')
     check('(5) question ls --answers still lists the user answers', 'answers of fresh: none yet' in r.stdout, r.stdout)
 finally:
