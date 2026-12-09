@@ -29,9 +29,9 @@ jobs:
       - name: format
         run: cargo fmt --all --check
       - name: clippy
-        run: cargo clippy  --all-targets --locked -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: tests
-        run: cargo test  --locked --no-fail-fast
+        run: cargo test --workspace --locked --no-fail-fast
       - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2
         with:
           tool: cargo-deny,cargo-shear

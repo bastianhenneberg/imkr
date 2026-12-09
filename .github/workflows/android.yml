@@ -1,0 +1,48 @@
+name: android
+
+# Builds the Android app: the Rust core for arm64 and x86_64, its Kotlin
+# bindings and the debug APK. Runs only when the app or its core changes.
+on:
+  push:
+    branches: [main]
+    paths: ["android/**", "mobile/**", "Cargo.lock", ".github/workflows/android.yml"]
+  pull_request:
+    paths: ["android/**", "mobile/**", "Cargo.lock", ".github/workflows/android.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_VERSION: "1.100.1"
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: toolchain
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update
+          rustup default "$RUST_VERSION"
+          rustup target add aarch64-linux-android x86_64-linux-android
+
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2
+        with:
+          tool: cargo-ndk
+
+      - name: build
+        run: android/build.sh
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: imkr-debug-apk
+          path: android/app/build/outputs/apk/debug/*.apk
