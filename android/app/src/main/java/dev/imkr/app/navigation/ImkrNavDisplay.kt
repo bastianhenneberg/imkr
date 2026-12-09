@@ -17,8 +17,10 @@ import dev.imkr.app.AppGraph
 import dev.imkr.app.pairing.PairScreen
 import dev.imkr.app.pairing.PairViewModel
 import dev.imkr.app.pane.PaneActions
+import dev.imkr.app.pane.PaneAddress
 import dev.imkr.app.pane.PaneScreen
 import dev.imkr.app.pane.PaneViewModel
+import dev.imkr.app.sessions.SessionsActions
 import dev.imkr.app.sessions.SessionsScreen
 import dev.imkr.app.sessions.SessionsUiState
 import dev.imkr.app.sessions.SessionsViewModel
@@ -62,9 +64,20 @@ fun ImkrNavDisplay(
                     if (state == SessionsUiState.Unpaired) {
                         LaunchedEffect(Unit) { navigation.forget(PairAgain.Revoked) }
                     }
-                    SessionsScreen(paired.machine, state, sessions::refresh, onOpen = { at, label ->
-                        navigation.open(Route.Pane(at, label))
-                    })
+                    val actions =
+                        remember(sessions) {
+                            object : SessionsActions {
+                                override fun refresh() = sessions.refresh()
+
+                                override fun open(
+                                    at: PaneAddress,
+                                    label: String,
+                                ) = navigation.open(Route.Pane(at, label))
+
+                                override fun unpair() = navigation.forget(reason = null)
+                            }
+                        }
+                    SessionsScreen(paired.machine, paired.name, state, actions)
                 }
                 entry<Route.Pane> { route ->
                     // Terminal content is private: no screenshots, no recents thumbnail.

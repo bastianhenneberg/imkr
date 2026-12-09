@@ -3,6 +3,7 @@ package dev.imkr.app.sessions
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
@@ -21,16 +22,28 @@ class SessionsScreenTest {
 
     private var refreshed = 0
     private val opened = mutableListOf<Pair<PaneAddress, String>>()
+    private var unpaired = 0
+
+    private val actions =
+        object : SessionsActions {
+            override fun refresh() {
+                refreshed++
+            }
+
+            override fun open(
+                at: PaneAddress,
+                label: String,
+            ) {
+                opened += at to label
+            }
+
+            override fun unpair() {
+                unpaired++
+            }
+        }
 
     private fun show(state: SessionsUiState) {
-        compose.setContent {
-            SessionsScreen(
-                "proofbox",
-                state,
-                onRefresh = { refreshed++ },
-                onOpen = { at, label -> opened += at to label },
-            )
-        }
+        compose.setContent { SessionsScreen("proofbox", "Pixel 8", state, actions) }
     }
 
     @Test
@@ -78,5 +91,24 @@ class SessionsScreenTest {
         show(SessionsUiState.Shown(STATE, problem = Problem.Server(500, "broken")))
         compose.onNodeWithText("Not up to date: The machine said: broken (HTTP 500).").assertExists()
         compose.onNodeWithText("work").assertExists()
+    }
+
+    @Test
+    fun `unpairing asks first and says what the machine keeps`() {
+        show(SessionsUiState.Shown(STATE))
+        compose.onNodeWithText("Unpair").performClick()
+        compose.onNodeWithText("Unpair from proofbox?").assertExists()
+        compose
+            .onNodeWithText(
+                "This phone forgets the pairing and its key. The machine keeps listing this device as " +
+                    "“Pixel 8” until you run there: imkr web forget Pixel 8",
+            ).assertExists()
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithText("Unpair from proofbox?").assertDoesNotExist()
+        assertEquals(0, unpaired)
+        compose.onNodeWithText("Unpair").performClick()
+        // The dialog's button, not the bar's: the bar's is the first in the tree.
+        compose.onAllNodesWithText("Unpair")[1].performClick()
+        assertEquals(1, unpaired)
     }
 }

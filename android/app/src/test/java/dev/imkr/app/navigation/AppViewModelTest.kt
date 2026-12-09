@@ -7,6 +7,7 @@ import dev.imkr.app.GOOD_LINK
 import dev.imkr.app.MainDispatcherRule
 import dev.imkr.app.paired
 import dev.imkr.app.pairing.Stored
+import dev.imkr.app.pane.PaneAddress
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -93,6 +94,32 @@ class AppViewModelTest {
             assertEquals(listOf(Route.Pair(reason = PairAgain.Revoked)), vm.backStack)
             assertNull(vm.paired)
             assertEquals(Stored.Nothing, store.stored)
+            assertEquals(1, store.cleared)
+        }
+
+    @Test
+    fun `a pane opens over the sessions, back returns to them`() =
+        runTest(main.dispatcher) {
+            val vm = started(FakeStore(Stored.Found(paired())))
+            advanceUntilIdle()
+            val pane = Route.Pane(PaneAddress(null, "work", 2u), "zsh in work")
+            vm.open(pane)
+            assertEquals(listOf(Route.Sessions, pane), vm.backStack)
+            vm.back()
+            assertEquals(listOf<Route>(Route.Sessions), vm.backStack)
+        }
+
+    @Test
+    fun `unpairing from anywhere leaves only pairing, without a reason`() =
+        runTest(main.dispatcher) {
+            val store = FakeStore(Stored.Found(paired()))
+            val vm = started(store)
+            advanceUntilIdle()
+            vm.open(Route.Pane(PaneAddress("laptop", "notes", 4u), "codex in notes"))
+            vm.forget(reason = null)
+            advanceUntilIdle()
+            assertEquals(listOf<Route>(Route.Pair()), vm.backStack)
+            assertNull(vm.paired)
             assertEquals(1, store.cleared)
         }
 }
