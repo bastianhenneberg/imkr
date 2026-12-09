@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- A terminal prompt: a chevron and a cursor, inside the 66dp safe zone. -->
+    <path
+        android:pathData="M38,40l14,14l-14,14"
+        android:strokeWidth="6"
+        android:strokeColor="#7FD1AE"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:fillColor="#E6EDF3"
+        android:pathData="M56,64h16a3,3 0,0 1,0 6h-16a3,3 0,0 1,0 -6z" />
+</vector>

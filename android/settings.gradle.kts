@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "imkr"
-include(":app")
+include(":app", ":core")

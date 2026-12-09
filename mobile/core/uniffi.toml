@@ -1,0 +1,6 @@
+[bindings.kotlin]
+# Android's own cleaner instead of java.lang.ref.Cleaner, which needs API 33
+# (the app's minSdk is 29); Lint's NewApi finds it otherwise.
+android = true
+# `val` fields: records are stable for Compose and immutable in Kotlin.
+generate_immutable_records = true

@@ -1,6 +1,25 @@
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("org.jlleitschuh.gradle.ktlint")
+    id("dev.detekt")
+}
+
+kotlin {
+    compilerOptions {
+        allWarningsAsErrors.set(true)
+    }
+}
+
+detekt {
+    buildUponDefaultConfig = true
+    config.setFrom(rootProject.file("config/detekt.yml"))
+    // No baseline: findings are fixed, not recorded.
+}
+
+ktlint {
+    version.set("2.0.0") // the engine, not just the plugin
+    android.set(true)
 }
 
 android {
@@ -25,10 +44,29 @@ android {
         compose = true
     }
 
-    // The Rust core and its Kotlin bindings come from ../build.sh, not from
-    // the source tree: they are generated from mobile/core on every build.
-    sourceSets["main"].kotlin.directories.add("build/generated/uniffi")
-    sourceSets["main"].jniLibs.directories.add("build/generated/jniLibs")
+    buildTypes {
+        release {
+            optimization {
+                enable = true // R8: code and resource shrinking
+            }
+            // No rules of our own: :core brings those JNA and the bindings
+            // need, every other library its own.
+        }
+    }
+
+    lint {
+        warningsAsErrors = true
+        abortOnError = true
+        checkReleaseBuilds = true
+        error += "UnusedResources"
+        // :core too, the generated bindings included: Lint found their use
+        // of an API newer than minSdk there.
+        checkDependencies = true
+        // lifecycle-runtime ships lint checks built against another Lint
+        // version; Lint skips them with this warning, which warningsAsErrors
+        // would turn into a failed build on every run.
+        disable += "ObsoleteLintCustomCheck"
+    }
 }
 
 dependencies {
@@ -37,6 +75,5 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.ui:ui")
-    // UniFFI's Kotlin bindings call the Rust library through JNA.
-    implementation("net.java.dev.jna:jna:5.19.1@aar")
+    implementation(project(":core"))
 }

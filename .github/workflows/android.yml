@@ -1,7 +1,9 @@
 name: android
 
 # Builds the Android app: the Rust core for arm64 and x86_64, its Kotlin
-# bindings and the debug APK. Runs only when the app or its core changes.
+# bindings, the app's gates (ktlint, detekt, Lint, unit and UI tests) and the
+# debug and minified release APKs — android/build.sh, the same line as locally.
+# Runs only when the app or its core changes; a red gate fails the job.
 on:
   push:
     branches: [main, "android-*"]
@@ -39,7 +41,7 @@ jobs:
         with:
           tool: cargo-ndk
 
-      - name: build
+      - name: gates and build
         run: android/build.sh
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
