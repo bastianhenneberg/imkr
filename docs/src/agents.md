@@ -688,9 +688,11 @@ The keeper's agent (`default_agent`) starts with the skill `keeper` and its fold
 `~/.local/state/imkr/keeper/NAME/` with `briefings/`, `befehle/` and `keeper-stand.md` for its notes.
 `befehle/` is for what passes between bees and the keeper only — a command a bee may not run
 itself, and its result. The shared folder (`imkr share`) is for what a person looks at. What a
-keeper does is the skill's business, not imkr's: it comes from AI Brain
-(`ai-brain-harness select --dazu skill/keeper`, then `ai-brain-harness sync --apply`), and
-`imkr keeper` says so instead of starting a keeper that does not know its job.
+keeper does is the skill's business, not imkr's. imkr brings a plain one —
+`imkr skill keeper --install` (and `imkr skill --install` adds it where none is yet) — and AI
+Brain has a fuller one (`ai-brain-harness select --dazu skill/keeper`, then
+`ai-brain-harness sync --apply`). Without either, `imkr keeper` says so instead of starting a
+keeper that does not know its job.
 
 With a harness connected (`ai-brain-harness connect`), the keeper's folder is mirrored into AI
 Brain: looked at once a minute, sent when something changed — text as text, proofs such as

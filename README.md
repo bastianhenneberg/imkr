@@ -55,6 +55,13 @@ sessions across machines, is imkr's own.
 - **A notepad per pane.** `Ctrl+B t` keeps the thoughts you do not want to throw at a working
   agent yet; one key hands a note over later, once it is idle. Saved with the pane.
 - **Plugins** are plain programs in a popup, from a file or a git catalog of your own.
+- **A keeper and its bees.** `imkr keeper` starts a session that only steers; `imkr spawn`
+  gives each task a fresh agent with its own briefing and worktree. imkr brings the keeper's
+  skill (`imkr skill keeper --install`).
+- **AI Brain is optional.** Everything above works on its own. With the
+  [AI Brain](docs/src/ai-brain.md) companion `ai-brain-harness` installed and connected, imkr
+  also sends its events to AI Brain's inbox, mirrors keepers' folders there and reaches
+  colleagues through it; without it, none of that is called.
 
 ### Built from inside
 

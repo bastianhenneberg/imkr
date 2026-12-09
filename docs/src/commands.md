@@ -182,8 +182,8 @@ For scripts and agents:
                 below it
   keeper [NAME] [--host H] [--dir DIR] [--account A]
                 a keeper session (`keeper`, else `keeper-2` …): its agent
-                only steers, starting with the `keeper` skill (from AI
-                Brain) and its folder <state>/keeper/NAME (briefings/,
+                only steers, starting with the `keeper` skill (`imkr skill
+                keeper --install`, or AI Brain's) and its folder <state>/keeper/NAME (briefings/,
                 befehle/, keeper-stand.md); goes there when typed in a terminal.
                 --account starts the agent in that account (NAME or
                 TOOL:NAME, logged in). Keepers' sessions are marked ⚑ and
@@ -272,8 +272,9 @@ For scripts and agents:
                                         and you are told if a message has not
                                         arrived in ten minutes; --wait waits
                                         for it to finish and prints its screen
-  skill [--install]                     the guide for agents driving imkr, or
-                                        install it as a Claude Code skill
+  skill [keeper] [--install]            the guide for agents driving imkr (or
+                                        the keeper's), or install them as Claude
+                                        Code skills (an existing keeper skill stays)
   notify [--title T] [--pane N] <text>  show a notification (desktop, terminal or
                                         off, as set in the settings)
   new [--float] [--window N] [--dir D] [--focus] [--name NAME] [--start]

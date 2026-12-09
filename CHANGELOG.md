@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.21.146 — 2026-12-09
+
+- imkr brings a plain `keeper` skill: `imkr skill keeper --install`, and `imkr skill --install`
+  adds it where no keeper skill is yet (one from AI Brain stays). `imkr keeper` names both ways.
+- README: AI Brain is an optional integration; without `ai-brain-harness`, imkr never calls it.
+
 ## 0.21.145 — 2026-12-09
 
 - First release from the fresh open-source repository: one cleaned commit, private

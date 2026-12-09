@@ -152,7 +152,9 @@ pub fn missing_skill(tool: &str, looked: &[PathBuf]) -> String {
     let looked: Vec<String> = looked.iter().map(|d| d.display().to_string()).collect();
     format!(
         "no `{SKILL}` skill for {tool} on this machine (looked in {}).\n\
-         imkr brings the commands, the skill comes from AI Brain:\n  \
+         install the one imkr brings:\n  \
+         imkr skill keeper --install\n\
+         or, with AI Brain, its fuller one:\n  \
          ai-brain-harness select --dazu skill/{SKILL}\n  \
          ai-brain-harness sync --apply\n\
          then run this again",
@@ -1418,6 +1420,7 @@ mod tests {
         let dirs = skill_dirs("claude", &home, &state, &[None]);
         assert!(!has_skill(&dirs, SKILL));
         let message = missing_skill("claude", &dirs);
+        assert!(message.contains("imkr skill keeper --install"));
         assert!(message.contains("ai-brain-harness select --dazu skill/keeper"));
         assert!(message.contains("sync --apply"));
         // In an account's folder counts as much as in ~/.claude.
