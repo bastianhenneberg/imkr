@@ -1877,6 +1877,14 @@ fn is_agent_session_var(name: &str) -> bool {
         || name == "CLAUDE_EFFORT"
 }
 
+/// Whether `path`, the socket a new server is waited for on, is the one
+/// `IMKR_SOCKET` names. Then the server must keep the variable: without it
+/// the server listens on its session's socket in the runtime directory, and
+/// `imkr new --start` in a test world waited in vain on the world's own.
+fn is_own_socket(path: &Path, imkr_socket: Option<&std::ffi::OsStr>) -> bool {
+    imkr_socket.is_some_and(|socket| Path::new(socket) == path)
+}
+
 /// Starts a server in the background and connects to it. With `session`,
 /// the server is that named session, whatever this process was started for.
 pub fn start_server(path: &Path, session: Option<&str>) -> Result<UnixStream> {
@@ -1903,7 +1911,10 @@ pub fn start_server_in(
     let exe = crate::protocol::own_exe()?;
     let mut cmd = Command::new(&exe);
     if let Some(name) = session {
-        cmd.env("IMKR_SESSION", name).env_remove("IMKR_SOCKET");
+        cmd.env("IMKR_SESSION", name);
+        if !is_own_socket(path, std::env::var_os("IMKR_SOCKET").as_deref()) {
+            cmd.env_remove("IMKR_SOCKET");
+        }
     }
     // Started by an agent, e.g. a session from a template, the server must
     // not pass the agent's own session on to every pane: a Claude Code there
@@ -2064,6 +2075,18 @@ mod tests {
         let names: Vec<&str> = peers.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(names, ["build", "desk"]);
         assert!(peers[0].online && !peers[1].online);
+    }
+
+    #[test]
+    fn a_server_started_for_the_imkr_socket_keeps_it() {
+        let world = Path::new("/tmp/world/server.sock");
+        // `imkr new --start` in a test world: the server listens there.
+        assert!(is_own_socket(world, Some(world.as_os_str())));
+        // Another session, started from a pane or a test world: its own
+        // socket in the runtime directory, not the caller's.
+        let other = Path::new("/run/user/1000/imkr/api.sock");
+        assert!(!is_own_socket(other, Some(world.as_os_str())));
+        assert!(!is_own_socket(other, None));
     }
 
     #[test]
