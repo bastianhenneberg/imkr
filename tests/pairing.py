@@ -55,7 +55,7 @@ def setup():
         os.symlink(binary, os.path.join(home, ".cargo/bin/imkr"))
         config = os.path.join(home, ".config/imkr/config.toml")
         with open(config, "w") as f:
-            f.write(f'name = "{name}"\nnotifications = "off"\nweb = false\nbrain_inbox = false\n'
+            f.write(f'name = "{name}"\nnotifications = "off"\nremote = false\nbrain_inbox = false\n'
                     'revive_sessions = false\nrevive_at_boot = false\n')
         env = {
             "HOME": home, "USER": "alice", "SHELL": "/bin/sh", "TERM": "xterm-256color",

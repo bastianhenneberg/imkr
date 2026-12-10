@@ -1039,7 +1039,7 @@ what to send once you answered, and ends with an error.
 
 Colleagues with their own imkr (their machine, their Claude account) can message your agents,
 and you theirs, without ssh to each other's machines. Pair once, both sides turn on `imkr remote`
-(`web = true`) in a VPN such as NetBird or Tailscale:
+(`remote = true`) in a VPN such as NetBird or Tailscale:
 
 ```bash
 imkr connect invite                                 # you: prints a code, good for 10 minutes

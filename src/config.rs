@@ -330,8 +330,8 @@ pub struct Config {
     /// numbered circles instead of ❶, which other fonts draw as an oval.
     pub nerd_font: bool,
     /// Keeps `imkr remote` running: the sessions on a phone, in the app or
-    /// a browser. Named `web` in the config file, as before the rename.
-    pub web: bool,
+    /// a browser.
+    pub remote: bool,
     /// Puts what agents here do (waiting, done, failed, account used up, a
     /// contact's message) in AI Brain's shared inbox, through the harness
     /// on this machine. On top of the bell and `[push]`, never
@@ -340,7 +340,7 @@ pub struct Config {
     pub brain_inbox: bool,
     /// Where `imkr remote` listens, e.g. `100.64.56.232:4657`; without it on
     /// this machine's Tailscale/NetBird address, else only on 127.0.0.1.
-    pub web_listen: Option<String>,
+    pub remote_listen: Option<String>,
     /// This machine's name for you and your other machines, e.g. how they
     /// reach it by ssh (`laptop`). Without it, its hostname, which machines
     /// set up alike may share.
@@ -733,9 +733,9 @@ impl Default for Config {
             session_banner_at: BannerAt::Middle,
             notes_at: NotesAt::Right,
             nerd_font: false,
-            web: false,
+            remote: false,
             brain_inbox: true,
-            web_listen: None,
+            remote_listen: None,
             name: None,
             hosts: Vec::new(),
             plugin_catalogs: Vec::new(),
@@ -928,8 +928,8 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         name: "Remote control for phones (imkr remote)",
-        value: |c| if c.web { "on" } else { "off" }.to_owned(),
-        step: |c, _| c.web = !c.web,
+        value: |c| if c.remote { "on" } else { "off" }.to_owned(),
+        step: |c, _| c.remote = !c.remote,
     },
     Setting {
         name: "Restart all sessions after a reboot",
@@ -1336,8 +1336,8 @@ images = false
 name = \"workstation\"
 hosts = [\"laptop\", \"desktop\"]
 plugin_catalogs = [\"imkr/plugins\"]
-web = true
-web_listen = \"100.64.0.1:4657\"
+remote = true
+remote_listen = \"100.64.0.1:4657\"
 computer_use = \"off\"
 computer_use_monitor = \"AGENT\"
 extra_agents = [\"pi\"]

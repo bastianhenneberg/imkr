@@ -1334,7 +1334,7 @@ what to send once you answered, and ends with an error.</p>
 <h3 id="other-peoples-imkrs">Other people's imkrs</h3>
 <p>Colleagues with their own imkr (their machine, their Claude account) can message your agents,
 and you theirs, without ssh to each other's machines. Pair once, both sides turn on <code>imkr remote</code>
-(<code>web = true</code>) in a VPN such as NetBird or Tailscale:</p>
+(<code>remote = true</code>) in a VPN such as NetBird or Tailscale:</p>
 <pre><code class="language-bash">imkr connect invite                                 # you: prints a code, good for 10 minutes
 imkr connect join http://100.64.1.2:4657/ ABCD-EFGH # they: what invite printed
 imkr msg bob:api/claude &quot;Can you look at the login bug?&quot;

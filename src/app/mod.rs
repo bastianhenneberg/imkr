@@ -484,7 +484,7 @@ struct Places {
     /// so far, but the user's own, so they are offered with that said.
     unreached: Vec<String>,
     /// The devices that have `imkr remote` of this machine open.
-    web: Vec<crate::web::Seen>,
+    remote_devices: Vec<crate::remote::Seen>,
     /// Whether the thread has filled this in once. Before it has, an
     /// empty `local` means "not asked yet" and not "nothing runs" —
     /// which is the difference between a session whose orchestrator is

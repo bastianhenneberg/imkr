@@ -172,7 +172,7 @@ impl App {
             .places
             .lock()
             .unwrap()
-            .web
+            .remote_devices
             .iter()
             .map(|seen| (seen.device.clone(), seen.viewing.clone()))
             .collect();

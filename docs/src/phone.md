@@ -18,12 +18,12 @@ one that is always on.
 A firewall on the machine must let the port in, on the VPN only. With ufw and NetBird:
 `sudo ufw allow in on wt0 to any port 4657 proto tcp` (Tailscale: `tailscale0`). `imkr remote` and
 `imkr remote pair` say so when ufw is on and the port is not let in. What it turns away (wrong
-code, unknown device, another site's page) goes into `~/.local/state/imkr/web.log` with the time
+code, unknown device, another site's page) goes into `~/.local/state/imkr/remote.log` with the time
 and the device's address, as do pairings: if the page never shows and the log has nothing, the
 request did not reach the machine.
 
 It listens on this machine's VPN address if there is one (Tailscale and NetBird both hand out
-addresses from 100.64.0.0/10), else only on 127.0.0.1, port 4657; `--listen` or `web_listen`
+addresses from 100.64.0.0/10), else only on 127.0.0.1, port 4657; `--listen` or `remote_listen`
 picks another address. Put it on a VPN, not the open internet: with the phone in the same
 tailnet or NetBird network, `http://<address>:4657` is all it takes. In the home Wi-Fi,
 `--listen 192.168.1.10` works too; `0.0.0.0` (every network) only with care.
@@ -46,15 +46,18 @@ While a device has the page open, the sidebar of the sessions here lists it unde
 the pane or session it shows.
 
 Pairing gives the device a token in a cookie; only paired devices see anything or type into a
-pane. *Remote control for phones* in the settings (`web = true`; the key and the state files
-keep their names from before the command was renamed) keeps it running: every imkr server
+pane. *Remote control for phones* in the settings (`remote = true`) keeps it running: every imkr server
 starts it when nothing answers on its address, after a reboot too, and it moves to a new binary
 by itself after an update.
 
 ```toml
-web = true
-web_listen = "100.64.56.232:4657"   # optional
+remote = true
+remote_listen = "100.64.56.232:4657"   # optional
 ```
+
+Configs from 0.21.153 and earlier call these keys `web` and `web_listen`, and the state files
+`web-devices.json` and so on: the first imkr that runs renames them once, paired devices
+included. A key or file that already exists under the new name wins; the old one is left alone.
 
 Without HTTPS a browser will not install the page as an app; it works as a page all the same. For
 HTTPS put it behind `tailscale serve 4657` or the reverse proxy of your NetBird or other server.

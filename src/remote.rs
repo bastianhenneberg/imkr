@@ -5,7 +5,7 @@
 //! answer, every session and pane, and each pane as a terminal (xterm.js,
 //! embedded) over a WebSocket that taps the pane (`Request::Tap`).
 //!
-//! It listens where it is told (`--listen`, `web_listen`), else on this
+//! It listens where it is told (`--listen`, `remote_listen`), else on this
 //! machine's VPN address (Tailscale and `NetBird` use 100.64.0.0/10), else
 //! on 127.0.0.1. Only paired devices get in: `imkr remote pair` makes a code
 //! that is good for ten minutes and five tries, the device keeps a token
@@ -129,7 +129,7 @@ pub fn main(args: &[String]) -> Result<()> {
             Ok(())
         }
         // For ai-brain-harness, which shows this page in AI Brain and
-        // carries what it asks for instead of a web server here.
+        // carries what it asks for instead of `imkr remote` here.
         ["page"] => {
             print!("{}", page());
             Ok(())
@@ -154,10 +154,10 @@ pub fn main(args: &[String]) -> Result<()> {
     }
 }
 
-/// Where to listen: `asked`, else the setting `web_listen`, else this
+/// Where to listen: `asked`, else the setting `remote_listen`, else this
 /// machine's VPN address, else 127.0.0.1; on `PORT` unless one is given.
 pub fn listen_addr(asked: Option<&str>) -> Result<SocketAddr> {
-    let configured = crate::config::Config::load().0.web_listen;
+    let configured = crate::config::Config::load().0.remote_listen;
     let wanted = asked.map(str::to_owned).or(configured);
     let Some(wanted) = wanted.filter(|w| !w.trim().is_empty()) else {
         let ip = vpn_address().unwrap_or(IpAddr::from([127, 0, 0, 1]));
@@ -368,7 +368,7 @@ fn serve(asked: Option<&str>, background: bool) -> Result<()> {
             continue;
         };
         let _ = std::thread::Builder::new()
-            .name("web".into())
+            .name("remote".into())
             .spawn(move || {
                 let _slot = slot;
                 handle(stream);
@@ -384,7 +384,7 @@ fn restart_when_replaced() {
         return;
     };
     let _ = std::thread::Builder::new()
-        .name("web-update".into())
+        .name("remote-update".into())
         .spawn(move || {
             loop {
                 std::thread::sleep(Duration::from_secs(5));
@@ -408,7 +408,7 @@ fn restart_when_replaced() {
 /// a reboot and comes back if it ended.
 pub fn keep_running() {
     let config = crate::config::Config::load().0;
-    if !config.web {
+    if !config.remote {
         return;
     }
     let Ok(addr) = listen_addr(None) else { return };
@@ -427,7 +427,7 @@ pub fn keep_running() {
         .ok()
         .and_then(|dir| {
             std::fs::create_dir_all(&dir).ok()?;
-            std::fs::File::create(dir.join("web.log")).ok()
+            std::fs::File::create(dir.join("remote.log")).ok()
         })
         .map_or_else(std::process::Stdio::null, Into::into);
     let mut cmd = std::process::Command::new(exe);
@@ -447,7 +447,7 @@ pub fn keep_running() {
     if let Ok(mut child) = cmd.spawn() {
         // Waited for, so it does not linger as a zombie when it ends.
         let _ = std::thread::Builder::new()
-            .name("web-wait".into())
+            .name("remote-wait".into())
             .spawn(move || child.wait());
     }
 }
@@ -470,13 +470,13 @@ struct Pairing {
 }
 
 fn devices_path(dir: &Path) -> PathBuf {
-    dir.join("web-devices.json")
+    dir.join("remote-devices.json")
 }
 
 // --- Who is connected ---
 
 /// A paired device that has the page open, for the sidebar of the
-/// sessions here (`Places::web`).
+/// sessions here (`Places::remote_devices`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Seen {
     pub device: String,
@@ -497,7 +497,7 @@ const STILL_THERE: Duration = Duration::from_secs(5);
 static SEEN: std::sync::Mutex<Vec<Seen>> = std::sync::Mutex::new(Vec::new());
 
 fn seen_path(dir: &Path) -> PathBuf {
-    dir.join("web-seen.json")
+    dir.join("remote-seen.json")
 }
 
 /// Notes that `device` asked from `address`, showing `viewing` (or not,
@@ -545,7 +545,7 @@ pub fn connected() -> Vec<Seen> {
 }
 
 fn pairing_path(dir: &Path) -> PathBuf {
-    dir.join("web-pairing.json")
+    dir.join("remote-pairing.json")
 }
 
 fn load_devices(dir: &Path) -> Vec<Device> {
@@ -553,6 +553,12 @@ fn load_devices(dir: &Path) -> Vec<Device> {
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or_default()
+}
+
+/// The names of the devices paired with `imkr remote` in `dir`.
+#[cfg(test)]
+pub fn device_names(dir: &Path) -> Vec<String> {
+    load_devices(dir).into_iter().map(|d| d.name).collect()
 }
 
 fn save_devices(dir: &Path, devices: &[Device]) -> Result<()> {
@@ -924,7 +930,7 @@ impl Response {
     }
 }
 
-/// A line for the log (stderr, `<state>/web.log` when in the background),
+/// A line for the log (stderr, `<state>/remote.log` when in the background),
 /// with the time and who asked.
 pub(crate) fn log(peer: &str, text: &str) {
     eprintln!("{} {peer} {text}", stamp());
@@ -1531,7 +1537,7 @@ fn terminal(mut stream: TcpStream, here: &Here, request: &HttpRequest) -> std::i
     let (tx, rx) = mpsc::channel::<Option<Vec<u8>>>();
     let mut output = std::mem::replace(&mut conn.reader, Box::new(std::io::empty()));
     std::thread::Builder::new()
-        .name("web-tap".into())
+        .name("remote-tap".into())
         .spawn(move || {
             loop {
                 match ServerMsg::read_from(&mut output) {
@@ -1695,7 +1701,7 @@ fn attach(
     let mut told = std::time::Instant::now();
     let (tx, rx) = mpsc::channel::<Option<Vec<u8>>>();
     std::thread::Builder::new()
-        .name("web-attach".into())
+        .name("remote-attach".into())
         .spawn(move || {
             let mut buf = [0u8; 16384];
             loop {
@@ -1780,7 +1786,7 @@ mod tests {
     /// A world of its own for a test: devices, pairing code and who is
     /// connected in a fresh directory, and a state that only says who asked.
     fn here(test: &str) -> Here {
-        let dir = std::env::temp_dir().join(format!("imkr-web-{test}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("imkr-remote-{test}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         Here {

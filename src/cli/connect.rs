@@ -105,7 +105,7 @@ fn show_inbox() {
             m.from,
             m.to,
             crate::sidebar::age(std::time::Duration::from_secs(
-                crate::web::now().saturating_sub(m.at)
+                crate::remote::now().saturating_sub(m.at)
             ))
         );
         for line in m.text.lines() {

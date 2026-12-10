@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- `imkr remote`'s settings and files are now named `remote` too: the config keys `remote` and
+  `remote_listen` (were `web`, `web_listen`; the settings entry *Remote control for phones* sets
+  `remote`), and in the state directory `remote.log`, `remote-devices.json`, `remote-seen.json`
+  and `remote-pairing.json`. The first imkr of this release renames them once: the two keys in
+  the config file (every other line, comment and the order stay as they are) and the four files,
+  so paired devices stay paired. Where the new key or file already exists it wins and the old
+  one is left alone. After that nothing reads the old names. `imkr settings sync` keeps
+  `remote` and `remote_listen` on each machine, as it kept `web` and `web_listen`.
+
 ## 0.21.153 — 2026-12-10
 
 - `imkr web` is gone; it is `imkr remote` since 0.21.152 (ai-brain-harness calls the new name

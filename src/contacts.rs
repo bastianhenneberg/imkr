@@ -1,5 +1,5 @@
 //! Contacts: other people's imkrs that may send messages here. Paired once
-//! with a code, both ways at the same time, over the web server
+//! with a code, both ways at the same time, over the remote server
 //! (`imkr remote`) in a VPN such as `NetBird`; no ssh between people. A message
 //! from a contact waits here until it is accepted, unless the contact is
 //! trusted.
@@ -18,7 +18,7 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
 use crate::protocol::{self, Request};
-use crate::web;
+use crate::remote;
 
 /// How long an invitation code is good for, in seconds.
 const INVITE_FOR: u64 = 600;
@@ -93,10 +93,10 @@ fn read<T: for<'de> Deserialize<'de> + Default>(name: &str) -> T {
 }
 
 fn write<T: Serialize>(name: &str, value: &T) -> Result<()> {
-    web::write_private(&path(name)?, &serde_json::to_vec_pretty(value)?)
+    remote::write_private(&path(name)?, &serde_json::to_vec_pretty(value)?)
 }
 
-/// Runs `f` while holding the lock on the contact files: the web server
+/// Runs `f` while holding the lock on the contact files: the remote server
 /// answers on many threads, and the CLI changes them too.
 fn locked<T>(f: impl FnOnce() -> T) -> Result<T> {
     use std::os::fd::AsRawFd;
@@ -162,40 +162,40 @@ fn free_name(contacts: &[Contact], name: &str) -> String {
     free
 }
 
-/// This machine's web server, as contacts reach it; it must run, and on an
+/// This machine's remote server, as contacts reach it; it must run, and on an
 /// address others can reach.
 fn own_url() -> Result<String> {
     let config = crate::config::Config::load().0;
-    if !config.web {
+    if !config.remote {
         bail!(
-            "contacts reach you through imkr's web server: turn on \"Remote control \
-             for phones\" in the settings or set `web = true` in the config"
+            "contacts reach you through imkr's remote server: turn on \"Remote control \
+             for phones\" in the settings or set `remote = true` in the config"
         );
     }
-    let addr = web::listen_addr(None)?;
+    let addr = remote::listen_addr(None)?;
     if addr.ip().is_loopback() {
         bail!(
-            "imkr's web server only listens on {addr}, others cannot reach it: join a VPN such \
-             as NetBird or Tailscale, or set `web_listen`"
+            "imkr's remote server only listens on {addr}, others cannot reach it: join a VPN such \
+             as NetBird or Tailscale, or set `remote_listen`"
         );
     }
     if addr.ip().is_unspecified() {
-        bail!("set `web_listen` to the address others reach you at, not {addr}");
+        bail!("set `remote_listen` to the address others reach you at, not {addr}");
     }
-    web::keep_running();
-    Ok(web::url(addr))
+    remote::keep_running();
+    Ok(remote::url(addr))
 }
 
 /// Opens an invitation: the code the other side joins with.
 pub fn invite() -> Result<(String, String)> {
     let url = own_url()?;
-    let code = web::random_code()?;
+    let code = remote::random_code()?;
     locked(|| {
         write(
             "contact-invite.json",
             &Invite {
                 code: code.clone(),
-                until: web::now() + INVITE_FOR,
+                until: remote::now() + INVITE_FOR,
                 tries: 0,
             },
         )
@@ -217,7 +217,7 @@ struct Join {
 /// contacts of each other afterwards. `alias` names them here.
 pub fn join(url: &str, code: &str, own: &str, alias: Option<&str>) -> Result<Contact> {
     let url = normal_url(url)?;
-    let key = web::random_token()?;
+    let key = remote::random_token()?;
     let answer = post(
         &url,
         "/contact/join",
@@ -245,7 +245,7 @@ pub fn join(url: &str, code: &str, own: &str, alias: Option<&str>) -> Result<Con
             key,
             brain: None,
             trusted: false,
-            since: web::now(),
+            since: remote::now(),
         };
         contacts.push(contact.clone());
         save(&contacts).map(|()| contact)
@@ -262,12 +262,12 @@ fn normal_url(url: &str) -> Result<String> {
     let rest = if rest.contains(':') {
         rest.to_owned()
     } else {
-        format!("{rest}:{}", web::PORT)
+        format!("{rest}:{}", remote::PORT)
     };
     Ok(format!("http://{rest}/"))
 }
 
-/// The web server's side of `join`: a new contact if the code is right.
+/// The remote server's side of `join`: a new contact if the code is right.
 pub fn accept_join(body: &[u8]) -> Result<serde_json::Value, String> {
     let join: Join = serde_json::from_slice(body).map_err(|e| format!("bad request: {e}"))?;
     let url = normal_url(&join.url).map_err(|e| e.to_string())?;
@@ -276,10 +276,10 @@ pub fn accept_join(body: &[u8]) -> Result<serde_json::Value, String> {
     }
     let inner = || -> Result<serde_json::Value, String> {
         let mut invite: Invite = read::<Option<Invite>>("contact-invite.json")
-            .filter(|i| i.until > web::now())
+            .filter(|i| i.until > remote::now())
             .ok_or("no invitation is open: run `imkr connect invite` there")?;
         let invite_path = path("contact-invite.json").map_err(|e| e.to_string())?;
-        if !web::same_code(&invite.code, &join.code) {
+        if !remote::same_code(&invite.code, &join.code) {
             invite.tries += 1;
             if invite.tries >= INVITE_TRIES {
                 let _ = std::fs::remove_file(&invite_path);
@@ -289,7 +289,7 @@ pub fn accept_join(body: &[u8]) -> Result<serde_json::Value, String> {
             return Err("wrong code".into());
         }
         let _ = std::fs::remove_file(&invite_path);
-        let key = web::random_token().map_err(|e| e.to_string())?;
+        let key = remote::random_token().map_err(|e| e.to_string())?;
         let mut contacts = load();
         let name = free_name(
             &contacts,
@@ -302,7 +302,7 @@ pub fn accept_join(body: &[u8]) -> Result<serde_json::Value, String> {
             key: key.clone(),
             brain: None,
             trusted: false,
-            since: web::now(),
+            since: remote::now(),
         });
         save(&contacts).map_err(|e| e.to_string())?;
         notify(&format!(
@@ -365,12 +365,12 @@ pub fn send(contact: &Contact, to: &str, text: &str, from: &str) -> Result<Strin
     })
 }
 
-/// The web server's side of `send`.
+/// The remote server's side of `send`.
 pub fn receive(token: Option<&str>, body: &[u8]) -> Result<serde_json::Value, String> {
     let token = token.ok_or("no token")?;
     let contact = load()
         .into_iter()
-        .find(|c| web::same_secret(&c.key, token))
+        .find(|c| remote::same_secret(&c.key, token))
         .ok_or("not a contact")?;
     let message: Message = serde_json::from_slice(body).map_err(|e| format!("bad request: {e}"))?;
     take_in(&contact.name, contact.trusted, message, true)
@@ -409,7 +409,7 @@ fn take_in(
         from: answer_address(contact, &message.from),
         to: to.to_owned(),
         text: message.text,
-        at: web::now(),
+        at: remote::now(),
     };
     if trusted && runs {
         let pane = deliver(&incoming).map_err(|e| format!("{e:#}"))?;
@@ -655,7 +655,7 @@ pub fn add_brain(person: &str, alias: Option<&str>) -> Result<Contact> {
             key: String::new(),
             brain: Some(person.to_owned()),
             trusted: false,
-            since: web::now(),
+            since: remote::now(),
         };
         contacts.push(contact.clone());
         save(&contacts).map(|()| contact)
@@ -799,12 +799,12 @@ pub(crate) fn post(
     stream.write_all(body.as_bytes())?;
     let mut answer = Vec::new();
     stream
-        .take(web::MAX_BODY as u64 + 16 * 1024)
+        .take(remote::MAX_BODY as u64 + 16 * 1024)
         .read_to_end(&mut answer)?;
     let answer = String::from_utf8_lossy(&answer);
     let (head, body) = answer
         .split_once("\r\n\r\n")
-        .context("no HTTP answer: is it imkr's web server?")?;
+        .context("no HTTP answer: is it imkr's remote server?")?;
     let status: u16 = head
         .split_whitespace()
         .nth(1)
@@ -886,7 +886,7 @@ mod tests {
         );
         assert_eq!(
             normal_url("100.64.1.2").unwrap(),
-            format!("http://100.64.1.2:{}/", web::PORT)
+            format!("http://100.64.1.2:{}/", remote::PORT)
         );
         assert!(normal_url("https://x/y").is_err());
     }

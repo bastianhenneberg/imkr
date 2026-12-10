@@ -25,6 +25,7 @@ mod login;
 mod machines;
 mod mcp;
 mod menu;
+mod migrate;
 mod mouse;
 mod pairing;
 mod pane;
@@ -34,6 +35,7 @@ mod protocol;
 mod push;
 mod question;
 mod release;
+mod remote;
 mod render;
 mod reply;
 mod review;
@@ -51,7 +53,6 @@ mod theme;
 mod tmux;
 mod upgrade;
 mod usage;
-mod web;
 mod workspace;
 mod worktree;
 
@@ -182,7 +183,7 @@ Commands:
                 uses (also `hosts tailnet`); NetBird peers are not listed
   settings sync [--yes] [HOST…]
                 settings with the other machines: config (without name,
-                hosts, web), templates, layouts, own plugins; what one
+                hosts, remote), templates, layouts, own plugins; what one
                 side changed since the last sync wins, backed up first
   remote [--listen ADDR[:PORT]]
                 this machine's sessions and agents on a phone, in the app
@@ -452,6 +453,10 @@ fn main() -> Result<()> {
     {
         std::process::exit(tmux::run(&std::env::args().skip(1).collect::<Vec<_>>()));
     }
+    // Settings and files of `imkr remote` from before it had that name.
+    if let Err(e) = migrate::run() {
+        eprintln!("imkr: renaming the `web` settings to `remote`: {e:#}");
+    }
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     // `--host HOST`: the session on that machine, through ssh.
     let host = match args.iter().position(|a| a == "--host" || a == "-H") {
@@ -592,7 +597,7 @@ fn main() -> Result<()> {
         ["hosted", ..] => cli::hosted(&args[1..]),
         ["attach-pane", ..] => cli::attach_pane(&args[1..]),
         ["tap", ..] => cli::tap(&args[1..]),
-        ["remote", ..] => web::main(&args[1..]),
+        ["remote", ..] => remote::main(&args[1..]),
         ["rename", ..] => cli::rename(&args[1..]),
         ["move-window", ..] => cli::move_window(&args[1..]),
         ["popup", ..] => cli::popup(&args[1..]),

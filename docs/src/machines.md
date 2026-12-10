@@ -173,7 +173,7 @@ address keeps ssh's own rules. imkr puts keys into `authorized_keys` only after 
 code (see *Pairing a new machine*); otherwise ssh must already let you in.
 
 `imkr settings sync` keeps the settings the same on all known machines: the config (without
-what belongs to one machine: `name`, `hosts`, `web`, `web_listen`), session templates, saved
+what belongs to one machine: `name`, `hosts`, `remote`, `remote_listen`), session templates, saved
 layouts, the list of accounts (without their logins) and your own plugins (not the ones installed with `imkr plugin add`, every machine gets
 those itself). imkr remembers what both had after each sync, so whatever one side changed since
 goes to the other: the config setting by setting, the other files whole. What both changed keeps

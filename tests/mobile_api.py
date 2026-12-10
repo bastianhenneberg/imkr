@@ -27,8 +27,8 @@ folder = tempfile.mkdtemp(prefix='imkr-mobile-')
 root = Path(folder)
 (root / 'bin').mkdir()
 config = root / 'config.toml'
-config.write_text(f'notifications = "off"\nname = "{MACHINE}"\nweb = false\n'
-                  f'web_listen = "127.0.0.1:{PORT}"\nbrain_inbox = false\n'
+config.write_text(f'notifications = "off"\nname = "{MACHINE}"\nremote = false\n'
+                  f'remote_listen = "127.0.0.1:{PORT}"\nbrain_inbox = false\n'
                   'revive_sessions = false\nrevive_at_boot = false\n')
 notify_log = root / 'notify.log'
 for shim in ('notify-send', 'ssh'):
@@ -62,12 +62,12 @@ def cli(*args, stdin=None):
     return subprocess.run([IMKR, *args], env=env, text=True, input=stdin,
                           capture_output=True, timeout=30)
 
-web = None
+remote = None
 try:
     r = cli('-s', 'work', 'new', '--start', '--', 'sh', '-c', 'echo READY; exec cat')
     assert r.returncode == 0, r.stderr
-    web = subprocess.Popen([IMKR, 'remote'], env=env, stdin=subprocess.DEVNULL,
-                           stdout=subprocess.DEVNULL, stderr=open(root / 'web.log', 'w'))
+    remote = subprocess.Popen([IMKR, 'remote'], env=env, stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=open(root / 'remote.log', 'w'))
     for _ in range(50):
         try:
             socket.create_connection(('127.0.0.1', PORT), timeout=0.2).close()
@@ -128,14 +128,14 @@ try:
     if OUT:
         (OUT / 'pane.txt').write_text(screen)
         (OUT / 'e2e.jsonl').write_text(r.stdout)
-    log = (root / 'web.log').read_text()
-    check('the web log notes the pairing', 'paired device Pixel e2e' in log, log)
+    log = (root / 'remote.log').read_text()
+    check('the remote log notes the pairing', 'paired device Pixel e2e' in log, log)
     check('no notification and no ssh left the world', not notify_log.exists(),
           notify_log.read_text() if notify_log.exists() else '')
 finally:
-    if web:
-        web.terminate()
-        web.wait(timeout=5)
+    if remote:
+        remote.terminate()
+        remote.wait(timeout=5)
     cli('-s', 'work', 'kill-server')
     shutil.rmtree(folder, ignore_errors=True)
 

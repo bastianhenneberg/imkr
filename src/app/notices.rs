@@ -261,8 +261,8 @@ impl App {
         let link = push
             .link
             .clone()
-            .unwrap_or_else(|| match &self.config.web_listen {
-                Some(listen) if self.config.web => format!("http://{listen}"),
+            .unwrap_or_else(|| match &self.config.remote_listen {
+                Some(listen) if self.config.remote => format!("http://{listen}"),
                 _ => String::new(),
             });
         let event = crate::push::Event {

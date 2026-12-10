@@ -28,7 +28,7 @@ impl World {
         std::fs::set_permissions(&notify, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::fs::write(
             dir.join("config.toml"),
-            "notifications = \"off\"\nweb_listen = \"127.0.0.1:1\"\n",
+            "notifications = \"off\"\nremote_listen = \"127.0.0.1:1\"\n",
         )
         .unwrap();
         let world = World { dir };
@@ -169,4 +169,38 @@ fn the_old_name_is_not_in_the_help() {
     let text = out(&help) + &err(&help);
     assert!(text.contains("remote pair | devices | forget"), "{text}");
     assert!(!text.contains("  web "), "{text}");
+}
+
+/// A config and state from before the rename (`web`, `web-devices.json`):
+/// the first imkr renames them, and the paired device is still there.
+#[test]
+fn old_web_settings_and_devices_are_renamed_once() {
+    let world = World::new("migrate");
+    let config = world.dir.join("config.toml");
+    std::fs::write(
+        &config,
+        "notifications = \"off\"\n# phones\nweb = true\nweb_listen = \"127.0.0.1:1\"\n",
+    )
+    .unwrap();
+    let state = world.dir.join("state/imkr");
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(
+        state.join("web-devices.json"),
+        r#"[{"name":"Pixel","token":"t0k3n","paired":1}]"#,
+    )
+    .unwrap();
+
+    let devices = world.imkr(&["remote", "devices"]);
+    assert!(devices.status.success(), "{}", err(&devices));
+    assert!(
+        out(&devices).starts_with("Pixel  (paired"),
+        "{}",
+        out(&devices)
+    );
+    assert_eq!(
+        std::fs::read_to_string(&config).unwrap(),
+        "notifications = \"off\"\n# phones\nremote = true\nremote_listen = \"127.0.0.1:1\"\n"
+    );
+    assert!(state.join("remote-devices.json").exists());
+    assert!(!state.join("web-devices.json").exists());
 }

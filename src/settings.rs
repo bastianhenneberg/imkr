@@ -18,8 +18,8 @@ use serde::{Deserialize, Serialize};
 pub const LOCAL_KEYS: &[&str] = &[
     "name",
     "hosts",
-    "web",
-    "web_listen",
+    "remote",
+    "remote_listen",
     "computer_use",
     "computer_use_monitor",
     "revive_at_boot",
@@ -705,13 +705,13 @@ mod tests {
     fn merged_config_keeps_this_machines_keys() {
         let merged = merge_config(
             "name = \"desk\"\nhosts = [\"server\"]\ntheme = \"old\"\n",
-            "name = \"server\"\nweb = true\ntheme = \"new\"\n",
+            "name = \"server\"\nremote = true\ntheme = \"new\"\n",
         )
         .unwrap();
         let table: toml::Table = merged.parse().unwrap();
         assert_eq!(table["name"].as_str(), Some("desk"));
         assert_eq!(table["theme"].as_str(), Some("new"));
-        assert!(table.get("web").is_none());
+        assert!(table.get("remote").is_none());
         assert_eq!(table["hosts"].as_array().map(Vec::len), Some(1));
     }
 

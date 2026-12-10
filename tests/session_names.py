@@ -52,7 +52,7 @@ def world():
         (w / "bin" / n).chmod(0o755)
     config = w / "home/config/imkr/config.toml"
     config.write_text('name = "box"\nnotifications = "off"\nhosts = []\n'
-                      'revive_sessions = false\nweb = false\n')
+                      'revive_sessions = false\nremote = false\n')
     env = {k: v for k, v in os.environ.items()
            if not k.startswith(("IMKR", "CLAUDE", "CODEX", "SSH", "AI_BRAIN", "DBUS_", "TMUX"))
            and k not in ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "HYPRLAND_INSTANCE_SIGNATURE")}

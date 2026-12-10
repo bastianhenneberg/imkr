@@ -60,7 +60,7 @@ impl App {
         let (mut targets, mut items): (Vec<_>, Vec<_>) = crate::contacts::waiting()
             .into_iter()
             .map(|m| {
-                let age = std::time::Duration::from_secs(crate::web::now().saturating_sub(m.at));
+                let age = std::time::Duration::from_secs(crate::remote::now().saturating_sub(m.at));
                 let item = menu::MenuItem {
                     key: ' ',
                     title: format!("✉ {}", m.from),

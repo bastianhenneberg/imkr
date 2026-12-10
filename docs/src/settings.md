@@ -105,7 +105,7 @@ about *this* machine and would be wrong anywhere else, so they never go either w
 |---|---|
 | `name` | what the other machines call this one |
 | `hosts` | the machines this one shows |
-| `web`, `web_listen` | whether and where `imkr remote` listens (the keys keep their old name) |
+| `remote`, `remote_listen` | whether and where `imkr remote` listens (`web`, `web_listen` before; renamed by themselves) |
 | `computer_use`, `computer_use_monitor` | whether agents may use this screen, and which one — see [seeing and driving the screen](computer-use.md) |
 
 A machine nobody sits at can stand on `computer_use = "on"` for good while your laptop keeps

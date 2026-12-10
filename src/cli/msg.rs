@@ -134,7 +134,7 @@ pub fn msg(args: &[String]) -> Result<()> {
         bail!(USAGE);
     }
     let (machine, session, who) = parse_address(to)?;
-    // Another person's imkr: through its web server, never ssh.
+    // Another person's imkr: through its remote server (`imkr remote`), never ssh.
     if let Some(contact) = machine.as_deref().and_then(crate::contacts::find) {
         let to = match &session {
             Some(session) => format!("{session}/{who}"),

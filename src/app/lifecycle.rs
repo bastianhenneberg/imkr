@@ -112,7 +112,7 @@ const BRAIN_EVERY: Duration = Duration::from_secs(30);
 const BRAIN_READ_EVERY: Duration = Duration::from_secs(30);
 
 /// How often a server makes sure `imkr remote` runs, if switched on.
-const WEB_EVERY: Duration = Duration::from_secs(60);
+const REMOTE_EVERY: Duration = Duration::from_secs(60);
 
 /// Lists the other sessions here every `LOCAL_EVERY` and those on the hosts
 /// from the settings and from `imkr --host` every `HOSTS_EVERY`, into
@@ -127,7 +127,7 @@ fn watch_places(places: Arc<Mutex<Places>>, hosts: Arc<Mutex<Vec<String>>>) {
         // and pane.
         let mut states: HashMap<(String, String, PaneId), String> = HashMap::new();
         let mut noted: Vec<String> = Vec::new();
-        let mut web_at: Option<Instant> = None;
+        let mut remote_at: Option<Instant> = None;
         let mut brain_at: Option<Instant> = None;
         let mut seen_at: Option<Instant> = None;
         loop {
@@ -143,9 +143,9 @@ fn watch_places(places: Arc<Mutex<Places>>, hosts: Arc<Mutex<Vec<String>>>) {
                 let _ = persist::note_running(&running);
                 noted = running;
             }
-            if web_at.is_none_or(|at| at.elapsed() >= WEB_EVERY) {
-                web_at = Some(Instant::now());
-                crate::web::keep_running();
+            if remote_at.is_none_or(|at| at.elapsed() >= REMOTE_EVERY) {
+                remote_at = Some(Instant::now());
+                crate::remote::keep_running();
             }
             // Contacts' messages through AI Brain (none without such a
             // contact); test servers leave them to the user's own.
@@ -164,10 +164,10 @@ fn watch_places(places: Arc<Mutex<Places>>, hosts: Arc<Mutex<Vec<String>>>) {
                     eprintln!("what AI Brain says was seen: {e:#}");
                 }
             }
-            let web = crate::web::connected();
+            let remote_devices = crate::remote::connected();
             let mut known = places.lock_ok();
             known.local = Arc::new(local);
-            known.web = web;
+            known.remote_devices = remote_devices;
             known.polled = true;
             drop(known);
 

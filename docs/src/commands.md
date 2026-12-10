@@ -84,7 +84,7 @@ Commands:
                 uses (also `hosts tailnet`); NetBird peers are not listed
   settings sync [--yes] [HOST…]
                 settings with the other machines: config (without name,
-                hosts, web), templates, layouts, own plugins; what one
+                hosts, remote), templates, layouts, own plugins; what one
                 side changed since the last sync wins, backed up first
   remote [--listen ADDR[:PORT]]
                 this machine's sessions and agents on a phone, in the app

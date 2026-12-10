@@ -400,7 +400,7 @@ fn write_keys(path: &std::path::Path, old: &str, new: &str) -> Result<()> {
     create_ssh_dir(dir)?;
     let backup = dir.join(BACKUP);
     if path.exists() && !backup.exists() {
-        crate::web::write_private(&backup, old.as_bytes())?;
+        crate::remote::write_private(&backup, old.as_bytes())?;
     }
     let part = dir.join("authorized_keys.imkr-part");
     let mut file = std::fs::OpenOptions::new()
@@ -672,7 +672,7 @@ fn listen_addr(asked: Option<&str>) -> Result<SocketAddr> {
             .or_else(|_| text.parse::<IpAddr>().map(|ip| SocketAddr::new(ip, PORT)))
             .with_context(|| format!("{text} is no address to listen on"))?,
         None => SocketAddr::new(
-            crate::web::vpn_address().unwrap_or(IpAddr::from([127, 0, 0, 1])),
+            crate::remote::vpn_address().unwrap_or(IpAddr::from([127, 0, 0, 1])),
             PORT,
         ),
     };
@@ -697,8 +697,8 @@ pub fn pair(args: &[String]) -> Result<()> {
     ensure_key()?;
     let listener = TcpListener::bind(addr).with_context(|| format!("cannot listen on {addr}"))?;
     listener.set_nonblocking(true)?;
-    let code = crate::web::random_code()?;
-    let until = crate::web::now() + PAIR_FOR;
+    let code = crate::remote::random_code()?;
+    let until = crate::remote::now() + PAIR_FOR;
     let shown = if addr.port() == PORT {
         addr.ip().to_string()
     } else {
@@ -710,7 +710,7 @@ pub fn pair(args: &[String]) -> Result<()> {
     println!();
     println!("Ctrl+C ends it.");
     let mut tries = 0;
-    while crate::web::now() < until {
+    while crate::remote::now() < until {
         let stream = match listener.accept() {
             Ok((stream, _)) => stream,
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
@@ -723,7 +723,7 @@ pub fn pair(args: &[String]) -> Result<()> {
         stream.set_read_timeout(Some(Duration::from_secs(10)))?;
         let peer = stream.peer_addr()?.ip();
         let mut reader = BufReader::new(stream.try_clone()?);
-        let Ok(Some(request)) = crate::web::read_request(&mut reader) else {
+        let Ok(Some(request)) = crate::remote::read_request(&mut reader) else {
             continue;
         };
         let mut stream = stream;
@@ -741,12 +741,12 @@ pub fn pair(args: &[String]) -> Result<()> {
 
 /// One request to the pairing listener, and whether pairing is done.
 fn answer(
-    request: &crate::web::HttpRequest,
+    request: &crate::remote::HttpRequest,
     code: &str,
     peer: IpAddr,
     tries: &mut u32,
-) -> (crate::web::Response, bool) {
-    use crate::web::Response;
+) -> (crate::remote::Response, bool) {
+    use crate::remote::Response;
     // Other imkrs only: browsers send `Origin`.
     if request.method != "POST"
         || request.path != "/machine/join"
@@ -761,7 +761,7 @@ fn answer(
     let Ok(hello) = serde_json::from_slice::<Hello>(&request.body) else {
         return (Response::error("400 Bad Request", "bad request"), false);
     };
-    if !crate::web::same_code(code, &hello.code) {
+    if !crate::remote::same_code(code, &hello.code) {
         *tries += 1;
         eprintln!("A wrong code came from {peer}.");
         return (Response::error("403 Forbidden", "wrong code"), false);
