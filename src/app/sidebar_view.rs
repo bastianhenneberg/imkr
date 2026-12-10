@@ -13,9 +13,7 @@ use crate::protocol::{self, RenameTarget};
 use crate::sidebar;
 
 use super::places::KnownHosts;
-use super::{
-    Action, App, Boss, Mode, Place, hosted_command, root_hosts, short_problem, tilde, tree_order,
-};
+use super::{Action, App, Boss, Mode, Place, hosted_command, root_hosts, tilde, tree_order};
 
 /// The sessions on the client's machine, with their agents if the client
 /// sent them, else just by name, as clients from before do.
@@ -307,7 +305,7 @@ impl App {
                         name: String::new(),
                         current: false,
                         dots: Vec::new(),
-                        problem: Some(short_problem(e)),
+                        problem: Some(protocol::short_problem(e)),
                         offline: true,
                         dormant: false,
                         by: None,

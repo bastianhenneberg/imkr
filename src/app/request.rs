@@ -7,6 +7,7 @@ use anyhow::Result;
 use crate::agent::{self, AgentState};
 use crate::bindings::Command;
 use crate::layout::{Axis, PaneId};
+use crate::locks::Recover;
 use crate::pane::Pane;
 use crate::protocol::{self, Reply, Request};
 use crate::workspace::Workspace;
@@ -626,18 +627,13 @@ impl App {
 
     /// The sessions of every other machine known, as last listed.
     fn places_reply(&self) -> Reply {
+        // Those that did not answer too, with why: the phone shows them off.
         let hosts: Vec<protocol::HostInfo> = self
             .places
-            .lock()
-            .unwrap()
+            .lock_ok()
             .hosts
             .iter()
-            .filter_map(|(host, sessions)| {
-                Some(protocol::HostInfo {
-                    host: host.clone(),
-                    sessions: sessions.as_ref().ok()?.clone(),
-                })
-            })
+            .map(|(host, sessions)| protocol::HostInfo::answered(host.clone(), sessions.clone()))
             .collect();
         serde_json::to_value(hosts).map_err(|e| e.to_string())
     }

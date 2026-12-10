@@ -1342,7 +1342,10 @@ fn empty_hosts(
                 Some((host.clone(), "nothing runs there yet".to_owned()))
             }
             Ok(_) => None,
-            Err(e) => Some((host.clone(), format!("not reachable: {}", short_problem(e)))),
+            Err(e) => Some((
+                host.clone(),
+                format!("not reachable: {}", protocol::short_problem(e)),
+            )),
         })
         .collect();
     for host in unreached {
@@ -1351,16 +1354,6 @@ fn empty_hosts(
         }
     }
     empty
-}
-
-fn short_problem(error: &str) -> String {
-    if error.contains("command not found") || error.contains("unknown arguments") {
-        "imkr there is too old or missing".into()
-    } else if error.contains("no sessions") {
-        "no sessions".into()
-    } else {
-        "offline".into()
-    }
 }
 
 /// Fills what lies outside the shared `screen` on a client of `size` with

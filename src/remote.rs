@@ -1371,12 +1371,20 @@ fn other_machines() -> Vec<protocol::HostInfo> {
         };
         asked = true;
         for host in hosts {
-            if !found.iter().any(|h| h.host == host.host) {
-                found.push(host);
-            }
+            add_machine(&mut found, host);
         }
     }
     if asked { found } else { polled_machines() }
+}
+
+/// Adds `host` to the machines `found` so far, once: what one session got
+/// as an answer counts over why another got none.
+fn add_machine(found: &mut Vec<protocol::HostInfo>, host: protocol::HostInfo) {
+    match found.iter_mut().find(|h| h.host == host.host) {
+        Some(known) if known.problem.is_some() && host.problem.is_none() => *known = host,
+        Some(_) => {}
+        None => found.push(host),
+    }
 }
 
 #[derive(Default)]
@@ -1404,14 +1412,15 @@ fn polled_machines() -> Vec<protocol::HostInfo> {
                 .into_iter()
                 .map(|host| {
                     std::thread::spawn(move || {
-                        let sessions = crate::client::remote_sessions(&host).ok()?;
-                        Some(protocol::HostInfo { host, sessions })
+                        let answer =
+                            crate::client::remote_sessions(&host).map_err(|e| format!("{e:#}"));
+                        protocol::HostInfo::answered(host, answer)
                     })
                 })
                 .collect();
             let hosts = asked
                 .into_iter()
-                .filter_map(|asking| asking.join().ok().flatten())
+                .filter_map(|asking| asking.join().ok())
                 .collect();
             let mut polled = POLLED.lock_ok();
             *polled = Polled {
@@ -1782,6 +1791,25 @@ fn attach(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A machine one session reached and another did not shows as
+    /// reached, once, whichever session answered first.
+    #[test]
+    fn an_answer_counts_over_a_problem() {
+        let off = |host: &str| protocol::HostInfo::answered(host.into(), Err("timed out".into()));
+        let on = |host: &str| protocol::HostInfo::answered(host.into(), Ok(Vec::new()));
+        for order in [[off("laptop"), on("laptop")], [on("laptop"), off("laptop")]] {
+            let mut found = Vec::new();
+            for host in order {
+                add_machine(&mut found, host);
+            }
+            assert_eq!(found, vec![on("laptop")]);
+        }
+        let mut found = Vec::new();
+        add_machine(&mut found, off("desktop"));
+        add_machine(&mut found, off("desktop"));
+        assert_eq!(found, vec![off("desktop")]);
+    }
 
     /// A world of its own for a test: devices, pairing code and who is
     /// connected in a fresh directory, and a state that only says who asked.

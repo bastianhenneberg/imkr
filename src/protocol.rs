@@ -111,7 +111,59 @@ pub struct Origin {
 pub struct HostInfo {
     pub host: String,
     pub sessions: Vec<SessionInfo>,
+    /// Why its sessions are unknown, as `short_problem` words it
+    /// (`offline`): it did not answer, and `sessions` is empty. Versions
+    /// before left such a machine out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
 }
+
+impl HostInfo {
+    /// A machine as it answered when asked for its sessions, or why it
+    /// did not. One that answers that it has none is not a problem.
+    pub fn answered(host: String, answer: std::result::Result<Vec<SessionInfo>, String>) -> Self {
+        let (sessions, problem) = match answer {
+            Ok(sessions) => (sessions, None),
+            Err(e) => match short_problem(&e) {
+                problem if problem == NO_SESSIONS => (Vec::new(), None),
+                problem => (Vec::new(), Some(problem)),
+            },
+        };
+        Self {
+            host,
+            sessions,
+            problem,
+        }
+    }
+
+    /// Its sessions as the lists keep them: why not, for a machine that
+    /// did not answer.
+    pub fn answer(&self) -> std::result::Result<Vec<SessionInfo>, String> {
+        match &self.problem {
+            Some(problem) => Err(problem.clone()),
+            None => Ok(self.sessions.clone()),
+        }
+    }
+}
+
+const NO_SESSIONS: &str = "no sessions";
+
+/// Why a machine's sessions are unknown, in a few words for a list:
+/// `error` is what asking it failed with, or such words already.
+pub fn short_problem(error: &str) -> String {
+    if error.contains("command not found")
+        || error.contains("unknown arguments")
+        || error == TOO_OLD
+    {
+        TOO_OLD.into()
+    } else if error.contains(NO_SESSIONS) {
+        NO_SESSIONS.into()
+    } else {
+        "offline".into()
+    }
+}
+
+const TOO_OLD: &str = "imkr there is too old or missing";
 
 /// A session as `imkr ls --json` lists it, for the session list and the
 /// sidebar, here and from other machines.
@@ -1145,6 +1197,43 @@ pub struct MailNote {
 
 #[cfg(test)]
 mod tests {
+    /// A machine that does not answer is listed, with why, and read
+    /// back as the error the lists keep; one with no sessions is no problem.
+    #[test]
+    fn a_machine_that_does_not_answer_says_why() {
+        use super::{HostInfo, SessionInfo};
+        let off = HostInfo::answered(
+            "laptop".into(),
+            Err("ssh: connect to host: timed out".into()),
+        );
+        assert_eq!(off.problem.as_deref(), Some("offline"));
+        let json = serde_json::to_value(&off).unwrap();
+        assert_eq!(json["problem"], "offline");
+        let back: HostInfo = serde_json::from_value(json).unwrap();
+        assert_eq!(back.answer(), Err("offline".to_owned()));
+        // The words survive being worded again, as the sidebar does.
+        let old = HostInfo::answered("old".into(), Err("imkr: command not found".into()));
+        let old_words = old.problem.clone().unwrap();
+        assert_eq!(super::short_problem(&old_words), old_words);
+
+        let empty = HostInfo::answered("desktop".into(), Err("no sessions running".into()));
+        assert_eq!(empty.problem, None);
+        assert_eq!(empty.answer(), Ok(Vec::new()));
+        let on = HostInfo::answered(
+            "kiserver".into(),
+            Ok(vec![SessionInfo {
+                name: "main".into(),
+                ..Default::default()
+            }]),
+        );
+        let json = serde_json::to_value(&on).unwrap();
+        assert!(json.get("problem").is_none(), "{json}");
+        // From a version before: no problem field, sessions as they are.
+        let before: HostInfo =
+            serde_json::from_str(r#"{"host":"kiserver","sessions":[]}"#).unwrap();
+        assert_eq!(before.answer(), Ok(Vec::new()));
+    }
+
     #[test]
     fn a_frame_larger_than_the_limit_is_refused_before_it_is_read() {
         let mut header = vec![1u8];

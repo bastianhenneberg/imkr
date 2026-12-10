@@ -92,9 +92,7 @@ impl App {
                 let known_here = known.iter().any(|(h, _)| *h == info.host);
                 let itself = info.host == here || origin.via.as_deref() == Some(&info.host);
                 if !known_here && !itself && info.host != origin.host {
-                    known
-                        .extra
-                        .push((info.host.clone(), Ok(info.sessions.clone())));
+                    known.extra.push((info.host.clone(), info.answer()));
                 }
             }
         }
