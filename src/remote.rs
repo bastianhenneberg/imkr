@@ -39,6 +39,8 @@ const COOKIE: &str = "imkr_device";
 const MAX_TOKEN: usize = 128;
 /// What a pairing that has no open code is told, whether the code ran out,
 /// was used, was dropped after wrong tries or never was: no more than that.
+const NAMED_AS_MACHINE: &str =
+    "That is the name of this machine, not of the device: name the device after itself.";
 const CODE_EXPIRED: &str =
     "The code has expired: run `imkr remote pair` on the machine for a new one.";
 /// The longest request taken: headers, and a body of text to type.
@@ -653,7 +655,14 @@ pub(crate) fn same_code(a: &str, b: &str) -> bool {
 /// Pairs a device with `code`, the current pairing code: its token and the
 /// name it got. The page (`POST /pair`) and the apps (`POST /api/pair`) both
 /// come here, so a code is good once and for `PAIR_TRIES` wrong ones either way.
+///
+/// A device named like this machine is refused before the code is looked
+/// at, so the code stays good for the right name: it is a name typed into
+/// the wrong field, and the list of devices could not tell them apart.
 fn pair(dir: &Path, code: &str, name: &str) -> Result<(String, String), &'static str> {
+    if name.trim().eq_ignore_ascii_case(&protocol::machine_name()) {
+        return Err(NAMED_AS_MACHINE);
+    }
     let path = pairing_path(dir);
     let pairing: Option<Pairing> = std::fs::read_to_string(&path)
         .ok()
@@ -1089,6 +1098,10 @@ fn route(here: &Here, request: &HttpRequest) -> Response {
                     "version": env!("CARGO_PKG_VERSION"),
                 }))
                 .noted(format!("paired device {name}")),
+                // Not a code to give up on: the name is wrong.
+                Err(NAMED_AS_MACHINE) => {
+                    Response::error("422 Unprocessable Entity", NAMED_AS_MACHINE)
+                }
                 Err(message) => Response::error("403 Forbidden", message),
             }
         }
@@ -2005,6 +2018,30 @@ mod tests {
         assert_eq!(body(&reply)["error"], "wrong origin");
         let reply = ask(&here, "POST", "/api/pair", &json, "{}");
         assert_eq!(reply.status, "400 Bad Request");
+        let _ = std::fs::remove_dir_all(&here.dir);
+    }
+
+    /// A device that gives this machine's name is refused, the code kept
+    /// for a second try with the device's own name; on the page too.
+    #[test]
+    fn a_device_is_not_named_like_the_machine() {
+        let here = here("api-named-as-machine");
+        let code = new_code(&here.dir).unwrap();
+        let machine = protocol::machine_name();
+        for name in [machine.clone(), format!(" {} ", machine.to_uppercase())] {
+            let asked = serde_json::json!({ "code": code, "name": name }).to_string();
+            let reply = ask(&here, "POST", "/api/pair", &[], &asked);
+            assert_eq!(reply.status, "422 Unprocessable Entity");
+            assert_eq!(body(&reply)["error"], NAMED_AS_MACHINE);
+        }
+        let form = format!("code={code}&name={machine}");
+        let reply = ask(&here, "POST", "/pair", &[], &form);
+        assert!(String::from_utf8_lossy(&reply.body).contains("not of the device"));
+        assert!(load_devices(&here.dir).is_empty());
+        let asked = serde_json::json!({ "code": code, "name": "Pixel 9" }).to_string();
+        let reply = ask(&here, "POST", "/api/pair", &[], &asked);
+        assert_eq!(reply.status, "200 OK");
+        assert_eq!(body(&reply)["name"], "Pixel 9");
         let _ = std::fs::remove_dir_all(&here.dir);
     }
 
