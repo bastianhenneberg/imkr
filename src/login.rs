@@ -206,6 +206,11 @@ mod tests {
 
     /// An agent started before `account rename` has the old path, a link
     /// now: its login must not be renewed next to it.
+    ///
+    /// Linux only: the stand-in agent is `sleep`, and macOS hides the
+    /// environment of its own system binaries, `sleep` among them, even
+    /// from their owner. Claude is no system binary; `platform`'s tests
+    /// read the environment of one of ours on both systems.
     #[test]
     #[cfg(target_os = "linux")]
     fn an_agent_on_the_old_path_of_a_renamed_account_is_seen() {
