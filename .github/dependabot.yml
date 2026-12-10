@@ -8,3 +8,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
+  # The Android app: its libraries, plugins and the Gradle wrapper. Lint no
+  # longer reports newer versions itself (android/app/build.gradle.kts).
+  - package-ecosystem: gradle
+    directory: /android
+    schedule:
+      interval: weekly

@@ -77,6 +77,10 @@ android {
         // version; Lint skips them with this warning, which warningsAsErrors
         // would turn into a failed build on every run.
         disable += "ObsoleteLintCustomCheck"
+        // "A newer version is available" depends on the day, not on the code:
+        // with warningsAsErrors a release upstream turned main red overnight
+        // (Gradle 9.9.4, 10.12.2026). Dependabot proposes the updates instead.
+        disable += setOf("AndroidGradlePluginVersion", "GradleDependency", "NewerVersionAvailable")
     }
 }
 
