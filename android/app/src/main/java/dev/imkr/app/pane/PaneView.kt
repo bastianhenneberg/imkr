@@ -52,6 +52,22 @@ class PaneView(
                 .coerceIn(0f, maxOf(0f, content.height * next - viewport.height))
     }
 
+    /**
+     * A double tap: from the full width to [readable] times it, at the left
+     * edge and the bottom line, where an agent's prompt and cursor are (the
+     * pane's text comes without its cursor); from anything else, back to
+     * the full width. Already readable at the full width, it stays there.
+     */
+    fun toggle(readable: Float) {
+        if (zoom > 1f) {
+            fit()
+        } else {
+            zoom = readable.coerceIn(1f, MAX_ZOOM)
+            x = 0f
+            up = 0f
+        }
+    }
+
     /** Back to the full width, the bottom line in view. */
     fun fit() {
         zoom = 1f

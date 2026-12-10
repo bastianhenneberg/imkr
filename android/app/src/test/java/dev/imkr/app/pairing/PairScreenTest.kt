@@ -1,8 +1,10 @@
 package dev.imkr.app.pairing
 
+import android.view.View
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -15,12 +17,14 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import dev.imkr.app.LINK
 import dev.imkr.app.core.Problem
+import dev.imkr.app.core.toProblem
 import dev.imkr.app.navigation.PairAgain
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import uniffi.imkr_mobile.ClientException
 
 @RunWith(RobolectricTestRunner::class)
 class PairScreenTest {
@@ -84,6 +88,21 @@ class PairScreenTest {
     }
 
     @Test
+    fun `autofill is off while the name is asked, and back after`() {
+        var view: View? = null
+        recorder.state = recorder.state.copy(link = LINK)
+        compose.setContent {
+            view = LocalView.current
+            PairScreen(recorder.state, null, recorder)
+        }
+        // What Android asks before it autofills the field: false, for the root says no for all under it.
+        assertEquals(false, view?.isImportantForAutofill)
+        recorder.state = recorder.state.copy(link = null)
+        compose.waitForIdle()
+        assertEquals(true, view?.isImportantForAutofill)
+    }
+
+    @Test
     fun `the name field is no username to autofill`() {
         recorder.state = recorder.state.copy(link = LINK)
         show()
@@ -96,6 +115,15 @@ class PairScreenTest {
         recorder.state = recorder.state.copy(link = LINK, deviceName = " ")
         show()
         compose.onNodeWithText("Pair").assertIsNotEnabled()
+    }
+
+    @Test
+    fun `a name like the machine's is refused in the machine's words`() {
+        val said = "That is the name of this machine, not of the device: name the device after itself."
+        recorder.state = recorder.state.copy(link = LINK, problem = ClientException.NameRefused(said).toProblem())
+        show()
+        compose.onNodeWithText(said).assertExists()
+        compose.onNodeWithText("The machine said", substring = true).assertDoesNotExist()
     }
 
     @Test

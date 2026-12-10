@@ -29,7 +29,7 @@ import dev.imkr.app.ui.withSymbols
 /**
  * The pane's [text] as the terminal shows it, never wrapped: its widest line
  * — the pane's width, which the agents' full-width rules fill — fits the
- * screen's width; a pinch zooms in, a drag moves, a double tap fits again.
+ * screen's width; a pinch zooms in, a drag moves, a double tap switches between the full width and a readable size.
  * Laid out once per text, at one size, and drawn on one canvas scaled to fit:
  * measured as drawn, wide glyphs (box rules, icons) included. Zooming and
  * moving only redraw.
@@ -69,7 +69,12 @@ fun PaneText(
                     val content = Size(current.size.width * fit, current.size.height * fit)
                     view.transform(centroid, pan, zoomBy, content, Size(size.width.toFloat(), size.height.toFloat()))
                 }
-            }.pointerInput(view) { detectTapGestures(onDoubleTap = { view.fit() }) },
+            }.pointerInput(view) {
+                detectTapGestures(onDoubleTap = {
+                    // The zoom at which the text is READABLE sp: it is laid out at LAID_OUT_AT and fitted to the width.
+                    view.toggle(READABLE / LAID_OUT_AT * current.size.width / size.width.coerceAtLeast(1))
+                })
+            },
     ) {
         val factor = size.width / layout.size.width.coerceAtLeast(1) * view.zoom
         val height = layout.size.height * factor
@@ -81,7 +86,10 @@ fun PaneText(
 }
 
 /** The size the text is laid out at, before it is scaled to the screen. */
-private const val LAID_OUT_AT = 12
+private const val LAID_OUT_AT = 12f
+
+/** The size, in sp, a double tap zooms to: small, still readable on a phone. */
+private const val READABLE = 11f
 
 /** The lines' height, in font sizes: close, as in a terminal. */
 private const val LINE_HEIGHT = 1.2f

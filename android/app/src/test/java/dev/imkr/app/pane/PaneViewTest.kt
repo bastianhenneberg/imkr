@@ -36,9 +36,20 @@ class PaneViewTest {
     }
 
     @Test
-    fun `a double tap fits again`() {
-        val view = PaneView(zoom = 3f, x = 40f, up = 90f)
-        view.fit()
+    fun `a double tap switches between the full width and readable`() {
+        val view = PaneView()
+        view.toggle(readable = 3.5f)
+        // Readable, at the left edge and the bottom line.
+        assertEquals(listOf(3.5f, 0f, 0f), listOf(view.zoom, view.x, view.up))
+        view.transform(Offset(100f, 100f), Offset(-50f, 30f), 1f, content, viewport)
+        view.toggle(readable = 3.5f)
         assertEquals(listOf(1f, 0f, 0f), listOf(view.zoom, view.x, view.up))
+    }
+
+    @Test
+    fun `a pane readable at its full width stays there`() {
+        val view = PaneView()
+        view.toggle(readable = 0.8f)
+        assertEquals(1f, view.zoom)
     }
 }

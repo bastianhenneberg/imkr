@@ -3,6 +3,7 @@ package dev.imkr.app
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onRoot
@@ -107,6 +108,13 @@ class ScreenshotTest {
         assertEquals(220, WIDE_PANE.lines().maxOf { it.codePointCount(0, it.length) })
         showPane()
         compose.onRoot().captureRoboImage("src/test/screenshots/pane_fitted.png")
+    }
+
+    @Test
+    fun `a double tap makes the pane readable, at its left and bottom`() {
+        showPane()
+        compose.onNode(hasText("Welcome to Claude Code", substring = true)).performTouchInput { doubleClick() }
+        compose.onRoot().captureRoboImage("src/test/screenshots/pane_readable.png")
     }
 
     @Test
