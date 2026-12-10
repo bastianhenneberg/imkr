@@ -38,6 +38,10 @@ pub enum ClientError {
     // Not `message`: Kotlin errors have one of their own.
     #[error("{detail}")]
     WrongCode { detail: String },
+    /// The machine refused the device's name (422): it is the machine's
+    /// own. The machine's words say what to do instead.
+    #[error("{detail}")]
+    NameRefused { detail: String },
     /// The address is neither this device nor inside a VPN, where plain
     /// HTTP would cross the network readable to anyone on the way.
     #[error(
@@ -421,6 +425,7 @@ fn request(
     Err(match status {
         401 => ClientError::NotPaired,
         403 if asking.token.is_none() => ClientError::WrongCode { detail },
+        422 if asking.token.is_none() => ClientError::NameRefused { detail },
         _ => ClientError::Server { status, detail },
     })
 }
@@ -875,6 +880,27 @@ mod tests {
             reply,
             Err(ClientError::WrongCode {
                 detail: "Wrong code.".into()
+            })
+        );
+    }
+
+    #[test]
+    fn a_name_like_the_machines_is_refused_in_the_machines_words() {
+        // As src/remote.rs answers a device named like the machine.
+        let said =
+            "That is the name of this machine, not of the device: name the device after itself.";
+        let (port, served) = machine(move |_, _| (422, format!(r#"{{"error":"{said}"}}"#)));
+        let link = PairLink {
+            host: "127.0.0.1".into(),
+            port,
+            code: "ABCD-EFGH".into(),
+        };
+        let reply = pair(link, "proofbox");
+        served.join().unwrap();
+        assert_eq!(
+            reply,
+            Err(ClientError::NameRefused {
+                detail: said.into()
             })
         );
     }

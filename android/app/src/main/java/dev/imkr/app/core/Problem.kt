@@ -12,6 +12,11 @@ sealed interface Problem {
         val detail: String,
     ) : Problem
 
+    /** The machine refused the phone's name: it is the machine's own. */
+    data class NameRefused(
+        val detail: String,
+    ) : Problem
+
     data class NotInVpn(
         val host: String,
     ) : Problem
@@ -61,6 +66,7 @@ fun ClientException.toProblem(): Problem =
     when (this) {
         is ClientException.NotPaired -> Problem.NotPaired
         is ClientException.WrongCode -> Problem.WrongCode(detail)
+        is ClientException.NameRefused -> Problem.NameRefused(detail)
         is ClientException.NotInVpn -> Problem.NotInVpn(host)
         is ClientException.Unreachable -> Problem.Unreachable(host, port.toInt(), reason)
         is ClientException.Server -> Problem.Server(status.toInt(), detail)

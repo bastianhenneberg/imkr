@@ -17,6 +17,11 @@ fun problemText(problem: Problem): String =
             stringResource(R.string.problem_wrong_code, problem.detail)
         }
 
+        // The machine's own words: what to name the phone instead.
+        is Problem.NameRefused -> {
+            problem.detail
+        }
+
         is Problem.NotInVpn -> {
             stringResource(R.string.problem_not_in_vpn, problem.host)
         }
