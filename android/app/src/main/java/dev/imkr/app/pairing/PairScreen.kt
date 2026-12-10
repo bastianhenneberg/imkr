@@ -1,5 +1,6 @@
 package dev.imkr.app.pairing
 
+import android.view.View
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -20,8 +21,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.semantics
@@ -124,6 +127,7 @@ private fun Confirmation(
     state: PairUiState,
     actions: PairActions,
 ) {
+    NoAutofill()
     Text(stringResource(R.string.pair_confirm_machine, link.host, link.port.toInt()))
     OutlinedTextField(
         value = state.deviceName,
@@ -150,6 +154,22 @@ private fun Confirmation(
                 Text(stringResource(R.string.pair_confirm))
             }
         }
+    }
+}
+
+/**
+ * No autofill while the phone's name is asked: services offered usernames
+ * there, the machine's name among them. Compose has no switch per field and
+ * its own view always says it is important for autofill, so the window's
+ * root leaves autofill with everything under it, for as long as this shows.
+ */
+@Composable
+private fun NoAutofill() {
+    val root = LocalView.current.rootView
+    DisposableEffect(root) {
+        val before = root.importantForAutofill
+        root.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        onDispose { root.importantForAutofill = before }
     }
 }
 
