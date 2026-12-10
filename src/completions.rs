@@ -827,8 +827,6 @@ mod tests {
         "overdue",
         // What imkr's lines in authorized_keys run.
         "gate",
-        // The old name of `remote`, hidden, for one release.
-        "web",
         "--skill",
     ];
 

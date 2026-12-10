@@ -505,7 +505,7 @@ fn main() -> Result<()> {
         Some("page" | "state" | "send")
     );
     let lives_on_connections = match args.first().map(String::as_str) {
-        Some("remote" | "web") => !prints,
+        Some("remote") => !prints,
         first => matches!(
             first,
             None | Some("attach" | "a" | "proxy" | "server" | "hosted" | "attach-pane" | "tap")
@@ -593,13 +593,6 @@ fn main() -> Result<()> {
         ["attach-pane", ..] => cli::attach_pane(&args[1..]),
         ["tap", ..] => cli::tap(&args[1..]),
         ["remote", ..] => web::main(&args[1..]),
-        // The old name, for one release: ai-brain-harness runs
-        // `imkr web page|state|send`, and a server or a background
-        // `imkr web` still on the old binary starts or restarts it so.
-        ["web", ..] => {
-            eprintln!("imkr web is now imkr remote");
-            web::main(&args[1..])
-        }
         ["rename", ..] => cli::rename(&args[1..]),
         ["move-window", ..] => cli::move_window(&args[1..]),
         ["popup", ..] => cli::popup(&args[1..]),

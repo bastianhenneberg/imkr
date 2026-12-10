@@ -1,14 +1,11 @@
-//! `imkr web` is now `imkr remote`. The new name parses every form, the
-//! old one still works for one release (ai-brain-harness runs
-//! `imkr web page|state|send`) and says once on stderr that it moved;
-//! the new name says nothing of the kind. Run in a world of its own:
+//! `imkr remote` and its forms. Its old name `imkr web` was accepted for
+//! one release (0.21.152) and is gone: it fails like any unknown command,
+//! and the usage it prints names `remote`. Run in a world of its own:
 //! nothing here starts a server or reaches the desktop.
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Command, Output};
-
-const MOVED: &str = "imkr web is now imkr remote";
 
 struct World {
     dir: PathBuf,
@@ -98,7 +95,6 @@ fn remote_parses_its_forms() {
         "{}",
         out(&devices)
     );
-    assert!(!err(&devices).contains(MOVED), "{}", err(&devices));
 
     let pair = world.imkr(&["remote", "pair"]);
     assert!(pair.status.success(), "{}", err(&pair));
@@ -136,29 +132,33 @@ fn remote_parses_its_forms() {
 }
 
 #[test]
-fn the_old_name_still_works_and_says_it_moved() {
-    let world = World::new("alias");
+fn the_old_name_is_gone() {
+    let world = World::new("gone");
     for args in [
         &["web", "devices"][..],
         &["web", "page"],
         &["web", "state"],
         &["web", "pair"],
+        &["web", "--background"],
     ] {
         let output = world.imkr(args);
         assert!(
-            output.status.success(),
-            "`imkr {}` failed: {}",
+            !output.status.success(),
+            "`imkr {}` still works",
+            args.join(" ")
+        );
+        assert!(
+            err(&output).contains("unknown arguments: web"),
+            "`imkr {}`: {}",
             args.join(" "),
             err(&output)
         );
-        assert_eq!(
-            err(&output).matches(MOVED).count(),
-            1,
-            "`imkr {}` should say once that it moved: {}",
-            args.join(" "),
+        assert!(
+            err(&output).contains("remote pair | devices | forget"),
+            "the usage should name the new command: {}",
             err(&output)
         );
-        assert!(!out(&output).contains(MOVED), "the hint is for stderr only");
+        assert!(out(&output).is_empty(), "{}", out(&output));
     }
 }
 
