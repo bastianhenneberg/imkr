@@ -1,0 +1,194 @@
+//! Linux: everything from `/proc`, signals through a pidfd.
+
+use std::fs;
+use std::io;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::path::PathBuf;
+use std::time::Duration;
+
+/// The working directory of process `pid`. A directory that was removed
+/// reads back as `… (deleted)`, which is no directory any more.
+pub fn cwd(pid: u32) -> Option<PathBuf> {
+    fs::read_link(format!("/proc/{pid}/cwd")).ok()
+}
+
+/// The command line of `pid`: its arguments, each ended by a NUL.
+pub fn cmdline(pid: u32) -> Option<Vec<u8>> {
+    fs::read(format!("/proc/{pid}/cmdline")).ok()
+}
+
+/// The environment `pid` started with: `NAME=value`, each ended by a NUL.
+pub fn environ(pid: u32) -> Option<Vec<u8>> {
+    fs::read(format!("/proc/{pid}/environ")).ok()
+}
+
+/// The children of `pid`'s main thread.
+pub fn children(pid: u32) -> Vec<u32> {
+    fs::read_to_string(format!("/proc/{pid}/task/{pid}/children")).map_or_else(
+        |_| Vec::new(),
+        |children| {
+            children
+                .split_whitespace()
+                .filter_map(|p| p.parse().ok())
+                .collect()
+        },
+    )
+}
+
+/// Where the descriptors `pid` has open lead: files by their path, pipes and
+/// sockets by a name that is no path.
+pub fn open_files(pid: u32) -> Vec<PathBuf> {
+    let Ok(fds) = fs::read_dir(format!("/proc/{pid}/fd")) else {
+        return Vec::new();
+    };
+    fds.flatten()
+        .filter_map(|fd| fs::read_link(fd.path()).ok())
+        .collect()
+}
+
+/// Every process there is.
+pub fn pids() -> Vec<u32> {
+    let Ok(entries) = fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
+        .collect()
+}
+
+/// The parent of `pid` and its name (`comm`, at most 15 bytes).
+pub fn parent_and_name(pid: u32) -> Option<(u32, String)> {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // `pid (comm) state ppid …`; comm may hold spaces and brackets.
+    let (head, tail) = stat.rsplit_once(')')?;
+    let comm = head.split_once('(').map_or("", |(_, c)| c);
+    let parent = tail.split_whitespace().nth(1)?.parse().ok()?;
+    Some((parent, comm.to_owned()))
+}
+
+/// The pid of a process named exactly `name`, as `pgrep -x` finds it.
+pub fn pid_named(name: &str) -> Option<u32> {
+    pids().into_iter().find(|pid| {
+        fs::read_to_string(format!("/proc/{pid}/comm")).is_ok_and(|comm| comm.trim() == name)
+    })
+}
+
+/// How long process `pid` has been running.
+pub fn running_for(pid: u32) -> Option<Duration> {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // Field 22 (1-based) is the start time in clock ticks since boot; the
+    // command in field 2 may hold spaces, so count from its closing brace.
+    let after = stat.rsplit_once(')')?.1;
+    let ticks: u64 = after.split_whitespace().nth(19)?.parse().ok()?;
+    let hz = 100; // CLOCK_TCK is 100 on every Linux imkr runs on.
+    let uptime = fs::read_to_string("/proc/uptime").ok()?;
+    let up: f64 = uptime.split_whitespace().next()?.parse().ok()?;
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "ticks since boot, far below 2^52"
+    )]
+    let started = ticks as f64 / f64::from(hz);
+    Some(Duration::from_secs_f64((up - started).max(0.0)))
+}
+
+/// Nothing to remember on Linux: `/proc/self/exe` tells.
+pub fn remember_exe() {}
+
+/// Whether the binary this process runs was replaced or removed on disk
+/// since it started: the kernel then names it `… (deleted)`.
+pub fn exe_replaced() -> bool {
+    fs::read_link("/proc/self/exe").is_ok_and(|now| now.to_string_lossy().ends_with(" (deleted)"))
+}
+
+/// This machine's name, as `hostname` prints it.
+pub fn hostname() -> Option<String> {
+    fs::read_to_string("/proc/sys/kernel/hostname")
+        .ok()
+        .map(|name| name.trim().to_owned())
+}
+
+/// What is mounted where: each mount point with its file system type.
+pub fn mounts() -> Vec<(PathBuf, String)> {
+    let table = fs::read_to_string("/proc/self/mounts").unwrap_or_default();
+    table
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            let (_, target, kind) = (fields.next()?, fields.next()?, fields.next()?);
+            // Mount tables escape spaces as octal.
+            Some((PathBuf::from(target.replace("\\040", " ")), kind.to_owned()))
+        })
+        .collect()
+}
+
+/// `recvmsg` flags that close received descriptors on exec as they arrive.
+pub const RECV_CLOEXEC: libc::c_int = libc::MSG_CMSG_CLOEXEC;
+
+/// Nothing left to do: `RECV_CLOEXEC` did it.
+pub fn received(_fd: &OwnedFd) {}
+
+/// A process reached through a pidfd: whether it ended, and a signal that
+/// can never hit another process that got its pid after it ended.
+#[derive(Debug)]
+pub struct ProcessHandle(OwnedFd);
+
+impl ProcessHandle {
+    /// `None` when `pid` is not there (or the kernel has no pidfds).
+    pub fn open(pid: u32) -> Option<Self> {
+        // SAFETY: pidfd_open takes a pid and flags and returns a new fd.
+        let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0) };
+        if fd < 0 {
+            return None;
+        }
+        // SAFETY: the descriptor was just opened and is ours.
+        let fd = unsafe { OwnedFd::from_raw_fd(fd as RawFd) };
+        set_cloexec(&fd);
+        Some(Self(fd))
+    }
+
+    /// Whether the process ended, waiting up to `timeout` ms (-1: forever).
+    pub fn ended(&self, timeout: libc::c_int) -> bool {
+        let mut poll = libc::pollfd {
+            fd: self.0.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        loop {
+            // SAFETY: one valid pollfd.
+            match unsafe { libc::poll(&raw mut poll, 1, timeout) } {
+                -1 if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted => {}
+                -1 => return true,
+                n => return n > 0,
+            }
+        }
+    }
+
+    /// Sends `signal`, to this process and no other.
+    pub fn signal(&self, signal: libc::c_int) -> io::Result<()> {
+        // SAFETY: pidfd_send_signal on our own pidfd, no siginfo.
+        let sent = unsafe {
+            libc::syscall(
+                libc::SYS_pidfd_send_signal,
+                self.0.as_raw_fd(),
+                signal,
+                std::ptr::null::<libc::siginfo_t>(),
+                0,
+            )
+        };
+        if sent != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+}
+
+fn set_cloexec(fd: &OwnedFd) {
+    // SAFETY: plain fcntl on a descriptor we own.
+    unsafe {
+        let flags = libc::fcntl(fd.as_raw_fd(), libc::F_GETFD);
+        if flags >= 0 {
+            libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, flags | libc::FD_CLOEXEC);
+        }
+    }
+}

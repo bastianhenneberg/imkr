@@ -14,8 +14,11 @@
 //! `probe()` refuses while the session is locked, every action asks it
 //! first, and every action is logged (`screen.log`).
 
-use std::io::{Read, Write};
+#[cfg(target_os = "linux")]
+use std::io::Read;
+use std::io::Write;
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "linux")]
 use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -38,6 +41,7 @@ pub const BUSY_FOR: Duration = Duration::from_secs(5);
 
 /// An input daemon older than this is worth a word: `ydotoold` has been
 /// seen to deliver pointer motion but no clicks or keys after weeks.
+#[cfg(target_os = "linux")]
 const DAEMON_OLD: Duration = Duration::from_hours(168);
 
 // ---------------------------------------------------------------------------
@@ -767,7 +771,7 @@ impl Checks for Hyprland {
         // A locker that is running is a second reason to keep out, even
         // when the compositor has not blocked a monitor yet.
         for locker in ["hyprlock", "swaylock", "gtklock", "waylock"] {
-            if pid_of(locker).is_some() {
+            if crate::platform::pid_named(locker).is_some() {
                 probe
                     .blocked
                     .push(format!("{locker} runs: the screen is locked"));
@@ -776,8 +780,8 @@ impl Checks for Hyprland {
         // ydotoold has been seen to deliver pointer motion but neither
         // clicks nor keys after weeks of uptime, with nothing to see from
         // outside. Say its age rather than guess.
-        if let Some(pid) = pid_of("ydotoold") {
-            match running_for(pid) {
+        if let Some(pid) = crate::platform::pid_named("ydotoold") {
+            match crate::platform::running_for(pid) {
                 Some(age) if age > DAEMON_OLD => probe.notes.push(format!(
                     "ydotoold has been running {} days — if clicks do not arrive: \
                      systemctl --user restart ydotool",
@@ -812,6 +816,7 @@ impl Desktop for Hyprland {
 /// nobody to unlock it. Pointer and keys reach nothing reliable there,
 /// and a screenshot would be the lock screen with whatever was typed
 /// into it. So: locked means nothing happens.
+#[cfg(target_os = "linux")]
 fn session_locked(monitors: &Value) -> bool {
     monitors.as_array().is_some_and(|ms| {
         ms.iter().any(|m| {
@@ -823,6 +828,7 @@ fn session_locked(monitors: &Value) -> bool {
 }
 
 /// Whether `program` is in the PATH.
+#[cfg(target_os = "linux")]
 fn which(program: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|path| {
         std::env::split_paths(&path).any(|dir| {
@@ -830,43 +836,6 @@ fn which(program: &str) -> bool {
             file.is_file() && std::fs::metadata(&file).is_ok()
         })
     })
-}
-
-/// The pid of a process named exactly `name`, as `pgrep -x` finds it, read
-/// straight from /proc so no tool has to be there.
-fn pid_of(name: &str) -> Option<u32> {
-    for entry in std::fs::read_dir("/proc").ok()?.flatten() {
-        let Some(pid) = entry
-            .file_name()
-            .to_str()
-            .and_then(|n| n.parse::<u32>().ok())
-        else {
-            continue;
-        };
-        let comm = std::fs::read_to_string(entry.path().join("comm")).unwrap_or_default();
-        if comm.trim() == name {
-            return Some(pid);
-        }
-    }
-    None
-}
-
-/// How long process `pid` has been running.
-fn running_for(pid: u32) -> Option<Duration> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    // Field 22 (1-based) is the start time in clock ticks since boot; the
-    // command in field 2 may hold spaces, so count from its closing brace.
-    let after = stat.rsplit_once(')')?.1;
-    let ticks: u64 = after.split_whitespace().nth(19)?.parse().ok()?;
-    let hz = 100; // CLOCK_TCK is 100 on every Linux imkr runs on.
-    let uptime = std::fs::read_to_string("/proc/uptime").ok()?;
-    let up: f64 = uptime.split_whitespace().next()?.parse().ok()?;
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "ticks since boot, far below 2^52"
-    )]
-    let started = ticks as f64 / f64::from(hz);
-    Some(Duration::from_secs_f64((up - started).max(0.0)))
 }
 
 // ---------------------------------------------------------------------------
@@ -1467,6 +1436,7 @@ mod tests {
 
     /// `j/monitors` as Hyprland really answers it, with the shape a
     /// locked session leaves behind (as measured).
+    #[cfg(target_os = "linux")]
     const MONITORS: &str = r#"[
         {"name":"HDMI-A-1","x":0,"y":0,"width":3840,"height":2560,"scale":1.25,
          "dpmsStatus":true,"focused":true,
@@ -1478,12 +1448,14 @@ mod tests {
 
     /// A lock client that died leaves `LOCK` standing with nobody to
     /// unlock: that is the state to refuse, and it looks like this.
+    #[cfg(target_os = "linux")]
     const LOCKED: &str = r#"[
         {"name":"HDMI-A-1","x":0,"y":0,"width":3840,"height":2560,"scale":1.25,
          "dpmsStatus":false,"focused":true,
          "solitaryBlockedBy":["LOCK","WINDOWED","CANDIDATE"]}
     ]"#;
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_locked_session_is_read_off_the_compositors_own_answer() {
         let open: Value = serde_json::from_str(MONITORS).unwrap();

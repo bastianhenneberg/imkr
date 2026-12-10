@@ -14,13 +14,20 @@ use std::process::Command;
 
 const REPO: &str = "bastianhenneberg/imkr";
 
-/// The release archive to ask for. Linux only, like the rest of imkr.
+/// The release archive to ask for on this machine.
 pub fn target_triple() -> Result<&'static str> {
-    Ok(match std::env::consts::ARCH {
-        "x86_64" => "x86_64-unknown-linux-musl",
-        "aarch64" => "aarch64-unknown-linux-musl",
-        other => bail!(
-            "no release binaries for {other}; build from source instead:\n  \
+    triple_for(std::env::consts::OS, std::env::consts::ARCH)
+}
+
+/// The release archive for `os` on `arch`: static musl binaries for Linux,
+/// Apple silicon for macOS.
+fn triple_for(os: &str, arch: &str) -> Result<&'static str> {
+    Ok(match (os, arch) {
+        ("linux", "x86_64") => "x86_64-unknown-linux-musl",
+        ("linux", "aarch64") => "aarch64-unknown-linux-musl",
+        ("macos", "aarch64") => "aarch64-apple-darwin",
+        (os, arch) => bail!(
+            "no release binaries for {os} on {arch}; build from source instead:\n  \
              cargo install --git https://github.com/{REPO} --locked"
         ),
     })
@@ -292,7 +299,31 @@ mod tests {
     fn the_triple_matches_this_machine() {
         let triple = target_triple().unwrap();
         assert!(triple.starts_with(std::env::consts::ARCH));
-        assert!(triple.ends_with("-unknown-linux-musl"));
+        let system = if cfg!(target_os = "macos") {
+            "-apple-darwin"
+        } else {
+            "-unknown-linux-musl"
+        };
+        assert!(triple.ends_with(system), "{triple}");
+    }
+
+    #[test]
+    fn each_system_gets_its_own_archive() {
+        assert_eq!(
+            triple_for("linux", "x86_64").unwrap(),
+            "x86_64-unknown-linux-musl"
+        );
+        assert_eq!(
+            triple_for("linux", "aarch64").unwrap(),
+            "aarch64-unknown-linux-musl"
+        );
+        assert_eq!(
+            triple_for("macos", "aarch64").unwrap(),
+            "aarch64-apple-darwin"
+        );
+        // Intel Macs get none: they build from source.
+        let intel = triple_for("macos", "x86_64").unwrap_err().to_string();
+        assert!(intel.contains("cargo install"), "{intel}");
     }
 
     #[test]

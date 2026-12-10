@@ -1,0 +1,257 @@
+//! What the operating system is asked about other processes and itself, in
+//! one place: Linux reads `/proc`, macOS asks libproc and sysctl. Everything
+//! else in imkr calls these and never names a system.
+//!
+//! Each function answers for processes of the same user; for others the
+//! system may refuse, and the answer is then empty, as it is for a process
+//! that ended meanwhile.
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::*;
+
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+pub use macos::*;
+
+/// The NUL-separated parts of a `cmdline` or `environ` as `cmdline` and
+/// `environ` return them, without empty ones.
+pub fn parts(raw: &[u8]) -> impl Iterator<Item = &[u8]> {
+    raw.split(|b| *b == 0).filter(|part| !part.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    //! The same tests prove both implementations: each one starts a real
+    //! process with a known answer and asks for it, so an implementation
+    //! that reads the wrong field, or nothing, fails here.
+
+    use super::*;
+    use std::os::fd::AsRawFd;
+    use std::path::{Path, PathBuf};
+    use std::process::{Child, Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    /// A child process that is killed when the test ends, pass or fail.
+    struct Running(Child);
+
+    impl Running {
+        fn sh(script: &str, dir: &Path) -> Self {
+            let child = Command::new("/bin/sh")
+                .args(["-c", script, "imkr-platform-test", "first arg"])
+                .current_dir(dir)
+                .env("IMKR_PLATFORM_TEST", "the value")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .spawn()
+                .unwrap();
+            Self(child)
+        }
+
+        fn pid(&self) -> u32 {
+            self.0.id()
+        }
+    }
+
+    impl Drop for Running {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    /// Asks until `check` holds or two seconds passed: a started process
+    /// needs a moment for its `exec`, its children and its files.
+    fn eventually<T>(mut ask: impl FnMut() -> Option<T>) -> Option<T> {
+        let until = Instant::now() + Duration::from_secs(2);
+        loop {
+            if let Some(found) = ask() {
+                return Some(found);
+            }
+            if Instant::now() > until {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("imkr-platform-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.canonicalize().unwrap()
+    }
+
+    #[test]
+    fn cwd_is_where_the_process_runs() {
+        let dir = scratch("cwd");
+        let child = Running::sh("exec sleep 30", &dir);
+        let found = eventually(|| cwd(child.pid()).filter(|d| *d == dir));
+        assert_eq!(found, Some(dir.clone()), "{:?}", cwd(child.pid()));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn cmdline_holds_every_argument() {
+        let dir = scratch("cmdline");
+        let child = Running::sh("exec sleep 31", &dir);
+        // After the exec the command line is sleep's.
+        let found = eventually(|| {
+            let raw = cmdline(child.pid())?;
+            let args: Vec<&[u8]> = parts(&raw).collect();
+            (args.last() == Some(&&b"31"[..])).then_some(args.len())
+        });
+        assert_eq!(found, Some(2), "{:?}", cmdline(child.pid()));
+        // Before it: the shell's, with an argument holding a space.
+        let shell = Running::sh("sleep 32; :", &dir);
+        let found = eventually(|| {
+            let raw = cmdline(shell.pid())?;
+            parts(&raw).any(|a| a == b"first arg").then_some(())
+        });
+        assert!(found.is_some(), "{:?}", cmdline(shell.pid()));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn environ_holds_the_variables_it_was_given() {
+        let dir = scratch("environ");
+        let child = Running::sh("exec sleep 30", &dir);
+        let found = eventually(|| {
+            let raw = environ(child.pid())?;
+            parts(&raw)
+                .any(|v| v == b"IMKR_PLATFORM_TEST=the value")
+                .then_some(())
+        });
+        assert!(found.is_some(), "{:?}", environ(child.pid()));
+        // The command line is no part of it.
+        let raw = environ(child.pid()).unwrap();
+        assert!(!parts(&raw).any(|v| v == b"sleep"), "{raw:?}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn children_are_found_and_strangers_are_not() {
+        let dir = scratch("children");
+        let child = Running::sh("sleep 30 & sleep 31 & wait", &dir);
+        let found = eventually(|| {
+            let kids = children(child.pid());
+            (kids.len() == 2).then_some(kids)
+        });
+        let kids = found.unwrap_or_else(|| panic!("{:?}", children(child.pid())));
+        for kid in &kids {
+            assert_eq!(parent_and_name(*kid).map(|(p, _)| p), Some(child.pid()));
+            assert_eq!(
+                parent_and_name(*kid).map(|(_, n)| n).as_deref(),
+                Some("sleep")
+            );
+        }
+        assert!(!kids.contains(&std::process::id()));
+        for kid in kids {
+            // SAFETY: kill only sends a signal, to a child of our child.
+            unsafe { libc::kill(kid as libc::pid_t, libc::SIGKILL) };
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn this_process_has_its_parent_and_is_listed() {
+        let me = std::process::id();
+        let (parent, name) = parent_and_name(me).unwrap();
+        assert_eq!(parent, std::os::unix::process::parent_id());
+        let exe = std::env::current_exe().unwrap();
+        let own = exe.file_name().unwrap().to_string_lossy().into_owned();
+        // Both systems cut the name short: 15 bytes on Linux, 16 on macOS.
+        assert!(
+            !name.is_empty() && own.starts_with(&name),
+            "{name} vs {own}"
+        );
+        assert!(pids().contains(&me));
+        assert!(pids().contains(&parent));
+        assert!(parent_and_name(u32::MAX >> 2).is_none());
+    }
+
+    #[test]
+    fn open_files_name_what_the_process_has_open() {
+        let dir = scratch("files");
+        let file = dir.join("rollout.jsonl");
+        std::fs::write(&file, "{}\n").unwrap();
+        let child = Running::sh("exec 3<rollout.jsonl; exec sleep 30", &dir);
+        let found = eventually(|| {
+            open_files(child.pid())
+                .iter()
+                .any(|path| path.canonicalize().ok().as_deref() == Some(file.as_path()))
+                .then_some(())
+        });
+        assert!(found.is_some(), "{:?}", open_files(child.pid()));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_handle_sees_the_end_and_signals_only_its_process() {
+        let dir = scratch("handle");
+        let mut child = Running::sh("exec sleep 30", &dir);
+        let handle = ProcessHandle::open(child.pid()).expect("a handle on a live process");
+        assert!(!handle.ended(0));
+        assert!(!handle.ended(50), "it does not end by itself");
+        handle.signal(libc::SIGTERM).unwrap();
+        // Ended counts from the exit, before anyone reaps it.
+        assert!(handle.ended(2000));
+        assert!(handle.ended(0), "and stays ended");
+        let status = child.0.wait().unwrap();
+        assert!(!status.success());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn no_handle_on_a_process_that_is_not_there() {
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", "exit 0"])
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        child.wait().unwrap();
+        // Reaped: the pid names nothing now (or, rarely, someone else, who
+        // then has a handle of their own and is alive).
+        if let Some(handle) = ProcessHandle::open(pid) {
+            assert!(!handle.ended(0));
+        }
+    }
+
+    #[test]
+    fn the_hostname_is_the_one_hostname_prints() {
+        let printed = Command::new("hostname").output().unwrap();
+        let printed = String::from_utf8_lossy(&printed.stdout).trim().to_owned();
+        assert_eq!(hostname().as_deref(), Some(printed.as_str()));
+    }
+
+    #[test]
+    fn mounts_have_the_root() {
+        let mounts = mounts();
+        let root = mounts.iter().find(|(target, _)| target == Path::new("/"));
+        let (_, kind) = root.unwrap_or_else(|| panic!("{mounts:?}"));
+        assert!(
+            !kind.is_empty() && kind.chars().all(|c| c.is_ascii_graphic()),
+            "{kind}"
+        );
+    }
+
+    #[test]
+    fn a_running_binary_was_not_replaced() {
+        remember_exe();
+        assert!(!exe_replaced());
+    }
+
+    #[test]
+    fn received_descriptors_are_closed_on_exec() {
+        let (a, b) = std::os::unix::net::UnixStream::pair().unwrap();
+        let (read, _write) = std::io::pipe().unwrap();
+        crate::fdpass::send(&a, &[read.as_raw_fd()]).unwrap();
+        let got = crate::fdpass::recv(&b, 1).unwrap();
+        assert_eq!(got.len(), 1);
+        // SAFETY: F_GETFD on a descriptor we own.
+        let flags = unsafe { libc::fcntl(got[0].as_raw_fd(), libc::F_GETFD) };
+        assert!(flags & libc::FD_CLOEXEC != 0, "{flags}");
+    }
+}

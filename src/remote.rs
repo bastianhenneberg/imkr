@@ -390,8 +390,7 @@ fn restart_when_replaced() {
         .spawn(move || {
             loop {
                 std::thread::sleep(Duration::from_secs(5));
-                let replaced = std::fs::read_link("/proc/self/exe")
-                    .is_ok_and(|now| now.to_string_lossy().ends_with(" (deleted)"));
+                let replaced = crate::platform::exe_replaced();
                 let path = exe.to_string_lossy();
                 let path = PathBuf::from(path.trim_end_matches(" (deleted)"));
                 if replaced && path.exists() {

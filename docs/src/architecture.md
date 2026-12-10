@@ -61,7 +61,7 @@ sidebar and the session list.
 flowchart TB
     subgraph sources [what imkr knows]
         H[hooks: imkr status<br/>exact, from the agent]
-        P["/proc: which program runs"]
+        P["/proc, libproc: which program runs"]
         O[screen: output, questions]
     end
     H --> D{state}
@@ -75,7 +75,7 @@ flowchart TB
     N --> X
 ```
 
-imkr reads the program from `/proc` and guesses from the screen. Hooks (`imkr hooks --install`)
+imkr reads the program from the system (`/proc` on Linux, libproc on macOS) and guesses from the screen. Hooks (`imkr hooks --install`)
 report the exact state and win over guesses. Each tick (500 ms) imkr compares, rings on a new
 `blocked`, and keeps the time a pane has been in its state.
 

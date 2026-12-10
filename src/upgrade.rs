@@ -388,66 +388,33 @@ impl Child for AdoptedChild {
 }
 
 /// A pane's process that came from another session: someone else's child.
-/// It is reached through a pidfd, so a signal can never hit another process
-/// that got its pid after it ended.
+/// It is reached through a `platform::ProcessHandle`, so a signal does not
+/// hit another process that got its pid after it ended (see there for how
+/// sure that is on each system).
 #[derive(Debug, Clone)]
 pub struct ForeignChild {
     pid: u32,
-    pidfd: Option<std::sync::Arc<std::os::fd::OwnedFd>>,
+    handle: Option<std::sync::Arc<crate::platform::ProcessHandle>>,
 }
 
 impl ForeignChild {
     pub fn new(pid: u32) -> Self {
-        // SAFETY: pidfd_open takes a pid and flags and returns a new fd.
-        let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0) };
-        let pidfd = (fd >= 0).then(|| {
-            // SAFETY: the descriptor was just opened and is ours.
-            let fd = unsafe { std::os::fd::OwnedFd::from_raw_fd(fd as RawFd) };
-            let _ = set_cloexec(fd.as_raw_fd(), true);
-            std::sync::Arc::new(fd)
-        });
-        Self { pid, pidfd }
+        let handle = crate::platform::ProcessHandle::open(pid).map(std::sync::Arc::new);
+        Self { pid, handle }
     }
 
     /// Whether the process ended, waiting up to `timeout` ms (-1: forever).
-    /// Without a pidfd it counts as ended: nothing safe can be done with it.
+    /// Without a handle it counts as ended: nothing safe can be done with it.
     fn ended(&self, timeout: libc::c_int) -> bool {
-        let Some(pidfd) = &self.pidfd else {
-            return true;
-        };
-        let mut poll = libc::pollfd {
-            fd: pidfd.as_raw_fd(),
-            events: libc::POLLIN,
-            revents: 0,
-        };
-        loop {
-            // SAFETY: one valid pollfd.
-            match unsafe { libc::poll(&raw mut poll, 1, timeout) } {
-                -1 if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted => {}
-                -1 => return true,
-                n => return n > 0,
-            }
-        }
+        self.handle
+            .as_ref()
+            .is_none_or(|handle| handle.ended(timeout))
     }
 
     fn signal(&self, signal: libc::c_int) -> io::Result<()> {
-        let Some(pidfd) = &self.pidfd else {
-            return Ok(());
-        };
-        // SAFETY: pidfd_send_signal on our own pidfd, no siginfo.
-        let sent = unsafe {
-            libc::syscall(
-                libc::SYS_pidfd_send_signal,
-                pidfd.as_raw_fd(),
-                signal,
-                std::ptr::null::<libc::siginfo_t>(),
-                0,
-            )
-        };
-        if sent != 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(())
+        self.handle
+            .as_ref()
+            .map_or(Ok(()), |handle| handle.signal(signal))
     }
 }
 

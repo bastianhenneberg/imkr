@@ -161,14 +161,10 @@ fn locks(store: &Store) -> PathBuf {
 /// where the paths lead: an agent started before `account rename` still
 /// has the old one, a link to the account's directory now.
 pub fn claude_runs_in(account: &Account, dir: &Path) -> bool {
-    let Ok(entries) = std::fs::read_dir("/proc") else {
-        return false;
-    };
     use std::os::unix::ffi::OsStrExt;
     let real = dir.canonicalize().ok();
-    entries.flatten().any(|entry| {
-        let path = entry.path();
-        let Ok(argv) = std::fs::read(path.join("cmdline")) else {
+    crate::platform::pids().into_iter().any(|pid| {
+        let Some(argv) = crate::platform::cmdline(pid) else {
             return false;
         };
         let program = argv.split(|&b| b == 0).next().unwrap_or_default();
@@ -180,7 +176,7 @@ pub fn claude_runs_in(account: &Account, dir: &Path) -> bool {
         if !is_claude || argv.windows(18).any(|w| w == b"chrome-native-host") {
             return false;
         }
-        let Ok(env) = std::fs::read(path.join("environ")) else {
+        let Some(env) = crate::platform::environ(pid) else {
             return false;
         };
         let vars: Vec<&[u8]> = env.split(|&b| b == 0).collect();

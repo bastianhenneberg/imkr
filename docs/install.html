@@ -194,7 +194,7 @@ main { min-width: 0; }
 <nav class="toc" aria-label="Chapters"><a class="brand" href="index.html">imkr 🐝</a><details open><summary>Chapters</summary><div class="groups"><div class="grp"><span class="eyebrow">Start</span><a class="item" href="index.html">Overview</a><a class="item" href="getting-started.html">Getting started</a><a class="item" href="architecture.html">How imkr works</a></div><div class="grp"><span class="eyebrow">Guides</span><a class="item" href="install.html" aria-current="page">Install and update</a><a class="item" href="sessions.html">Sessions, windows and panes</a><a class="item" href="screen.html">Sidebar, popups, mouse and clipboard</a><a class="item" href="agents.html">Agents</a><a class="item" href="computer-use.html">Seeing and driving the screen</a><a class="item" href="ai-brain.html">imkr and AI Brain</a><a class="item" href="machines.html">Other machines</a><a class="item" href="hives.html">Hives and templates</a><a class="item" href="phone.html">On the phone</a><a class="item" href="plugins.html">Plugins</a><a class="item" href="settings.html">Settings</a></div><div class="grp"><span class="eyebrow">Reference</span><a class="item" href="keys.html">Keys</a><a class="item" href="commands.html">Commands</a><a class="item" href="comparison.html">Compared with herdr and TUIOS</a></div></div></details></nav>
 <main class="">
 <article class="doc"><h1 id="install-and-update">Install and update</h1>
-<p>Linux on x86_64 or aarch64, no toolchain needed:</p>
+<p>Linux on x86_64 or aarch64 and macOS on Apple silicon, no toolchain needed:</p>
 <pre><code class="language-bash">curl -fsSL https://raw.githubusercontent.com/bastianhenneberg/imkr/main/install.sh | sh
 </code></pre>
 <p>That puts the latest release into <code>~/.local/bin</code>. <code>PREFIX</code> picks another root and
@@ -203,8 +203,45 @@ main { min-width: 0; }
 <pre><code class="language-bash">cargo install imkr --locked   # once imkr is on crates.io
 cargo install --git https://github.com/bastianhenneberg/imkr --locked
 </code></pre>
-<p>imkr is Linux only for now: it reads <code>/proc</code> to tell what a pane is running and where.
-Everything else is portable, so a port is mostly a matter of replacing those two reads.</p>
+<h2 id="macos">macOS</h2>
+<p>imkr runs on macOS (Apple silicon) like on Linux: sessions, panes, agents and their states,
+other machines, <code>imkr update</code> and <code>imkr upgrade</code>. What a pane runs and where is read through
+libproc instead of <code>/proc</code>; the code that knows the difference lives in <code>src/platform/</code>.</p>
+<p>What differs:</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Release binaries</td>
+<td>Apple silicon only (<code>aarch64-apple-darwin</code>); Intel Macs build from source</td>
+</tr>
+<tr>
+<td><code>revive_at_boot</code></td>
+<td>systemd only: on macOS nothing starts the sessions at boot, and <code>imkr boot</code> says so</td>
+</tr>
+<tr>
+<td><code>imkr screen</code></td>
+<td>Hyprland only, see <a href="computer-use.html#other-systems">Computer use</a></td>
+</tr>
+<tr>
+<td>Desktop notifications</td>
+<td>sent through <code>notify-send</code>, which macOS does not have: none appear. The bell, the red tab and the inbox work</td>
+</tr>
+<tr>
+<td>Pasting an image</td>
+<td>read with <code>wl-paste</code> or <code>xclip</code>, so not from the macOS clipboard. Copying text works through the terminal (OSC 52)</td>
+</tr>
+<tr>
+<td>Moving a pane's process to another session</td>
+<td>the process is watched through a kqueue instead of a pidfd. A signal checks first that it has not exited; only if it exits, is reaped and its pid is reused in that very moment could it reach another process</td>
+</tr>
+</tbody>
+</table>
 <h2 id="tab-completion">Tab completion</h2>
 <p>Tab completes imkr's commands and options, and the names that exist right now: sessions, other
 machines, hives, templates, accounts, plugins, layouts, contacts, and agent addresses for <code>msg</code>.

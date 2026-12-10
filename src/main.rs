@@ -30,6 +30,7 @@ mod mouse;
 mod pairing;
 mod pane;
 mod persist;
+mod platform;
 mod plugin;
 mod protocol;
 mod push;
@@ -430,6 +431,9 @@ Inside imkr, Ctrl+B then q opens the quit menu: detach, close the pane or end th
 session. Ctrl+B then d detaches right away, the shells keep running.";
 
 fn main() -> Result<()> {
+    // Before anything can replace the binary: macOS has no other way to
+    // tell later that it was (`client::reexec_if_replaced`).
+    platform::remember_exe();
     // Codex's command runner sets NO_COLOR for captured command output.
     // A server started from it is an interactive terminal for the user,
     // not captured output: inheriting it hides both imkr's menu highlights

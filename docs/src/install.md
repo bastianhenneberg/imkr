@@ -1,6 +1,6 @@
 # Install and update
 
-Linux on x86_64 or aarch64, no toolchain needed:
+Linux on x86_64 or aarch64 and macOS on Apple silicon, no toolchain needed:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/bastianhenneberg/imkr/main/install.sh | sh
@@ -16,8 +16,22 @@ cargo install imkr --locked   # once imkr is on crates.io
 cargo install --git https://github.com/bastianhenneberg/imkr --locked
 ```
 
-imkr is Linux only for now: it reads `/proc` to tell what a pane is running and where.
-Everything else is portable, so a port is mostly a matter of replacing those two reads.
+## macOS
+
+imkr runs on macOS (Apple silicon) like on Linux: sessions, panes, agents and their states,
+other machines, `imkr update` and `imkr upgrade`. What a pane runs and where is read through
+libproc instead of `/proc`; the code that knows the difference lives in `src/platform/`.
+
+What differs:
+
+| | |
+|---|---|
+| Release binaries | Apple silicon only (`aarch64-apple-darwin`); Intel Macs build from source |
+| `revive_at_boot` | systemd only: on macOS nothing starts the sessions at boot, and `imkr boot` says so |
+| `imkr screen` | Hyprland only, see [Computer use](computer-use.md#other-systems) |
+| Desktop notifications | sent through `notify-send`, which macOS does not have: none appear. The bell, the red tab and the inbox work |
+| Pasting an image | read with `wl-paste` or `xclip`, so not from the macOS clipboard. Copying text works through the terminal (OSC 52) |
+| Moving a pane's process to another session | the process is watched through a kqueue instead of a pidfd. A signal checks first that it has not exited; only if it exits, is reaped and its pid is reused in that very moment could it reach another process |
 
 ## Tab completion
 

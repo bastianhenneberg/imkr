@@ -39,3 +39,22 @@ jobs:
         run: cargo deny check
       - name: unused dependencies
         run: cargo shear
+
+  # imkr also runs on macOS (Apple silicon). Format and dependency checks
+  # do not depend on the system and stay with the Linux job; lints and
+  # tests do, through `src/platform/`.
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: toolchain
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt,clippy --no-self-update
+          rustup default "$RUST_VERSION"
+      - name: format
+        run: cargo fmt --all --check
+      - name: clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: tests
+        run: cargo test --workspace --locked --no-fail-fast

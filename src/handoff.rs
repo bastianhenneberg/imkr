@@ -91,7 +91,7 @@ pub fn locate(
 ) -> Result<Source> {
     // Use only the source process environment for its account root. Never
     // consult the switching server's CODEX_HOME / CLAUDE_CONFIG_DIR.
-    let env = fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
+    let env = crate::platform::environ(pid).unwrap_or_default();
     let key = if tool == "codex" {
         "CODEX_HOME="
     } else {
@@ -131,21 +131,10 @@ pub fn locate(
             if !visited.insert(pid) || visited.len() > 256 {
                 continue;
             }
-            if let Ok(children) = fs::read_to_string(format!("/proc/{pid}/task/{pid}/children")) {
-                pending.extend(
-                    children
-                        .split_whitespace()
-                        .filter_map(|p| p.parse::<u32>().ok()),
-                );
-            }
-            if let Ok(fds) = fs::read_dir(format!("/proc/{pid}/fd")) {
-                for fd in fds.flatten() {
-                    if let Ok(path) = fs::read_link(fd.path())
-                        && path.starts_with(&root)
-                        && path.extension().is_some_and(|x| x == "jsonl")
-                    {
-                        candidates.push(path);
-                    }
+            pending.extend(crate::platform::children(pid));
+            for path in crate::platform::open_files(pid) {
+                if path.starts_with(&root) && path.extension().is_some_and(|x| x == "jsonl") {
+                    candidates.push(path);
                 }
             }
         }

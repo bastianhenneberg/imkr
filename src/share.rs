@@ -263,13 +263,14 @@ pub fn elsewhere(below: &str) -> BTreeMap<String, String> {
 /// Folders worth offering, most likely first: a network mount, then a
 /// folder of a syncing tool, then a name to make.
 ///
-/// Mounts come from `/proc/self/mounts` rather than a tool, so nothing
-/// has to be installed; the kinds are the ones people actually share
-/// over (`cifs` is SMB).
+/// Mounts come from the system's own table (`platform::mounts`) rather
+/// than a tool, so nothing has to be installed; the kinds are the ones
+/// people actually share over (`cifs` is SMB on Linux, `smbfs` on macOS).
 pub fn candidates() -> Vec<(PathBuf, String)> {
     const KINDS: &[(&str, &str)] = &[
         ("cifs", "SMB mount"),
         ("smb3", "SMB mount"),
+        ("smbfs", "SMB mount"),
         ("nfs", "NFS mount"),
         ("nfs4", "NFS mount"),
         ("fuse.sshfs", "sshfs mount"),
@@ -277,17 +278,9 @@ pub fn candidates() -> Vec<(PathBuf, String)> {
         ("virtiofs", "shared folder"),
     ];
     let mut found: Vec<(PathBuf, String)> = Vec::new();
-    let mounts = std::fs::read_to_string("/proc/self/mounts").unwrap_or_default();
-    for line in mounts.lines() {
-        let mut fields = line.split_whitespace();
-        let (Some(_), Some(target), Some(kind)) = (fields.next(), fields.next(), fields.next())
-        else {
-            continue;
-        };
+    for (target, kind) in crate::platform::mounts() {
         if let Some((_, what)) = KINDS.iter().find(|(k, _)| *k == kind) {
-            // Mount tables escape spaces as octal.
-            let target = target.replace("\\040", " ");
-            found.push((PathBuf::from(target), (*what).to_owned()));
+            found.push((target, (*what).to_owned()));
         }
     }
     // Folders of the usual syncing tools, when they are there.

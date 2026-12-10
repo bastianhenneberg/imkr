@@ -388,8 +388,7 @@ pub fn hostname() -> String {
     {
         return name;
     }
-    fs::read_to_string("/proc/sys/kernel/hostname")
-        .map_or_else(|_| "here".into(), |name| name.trim().to_owned())
+    crate::platform::hostname().unwrap_or_else(|| "here".into())
 }
 
 /// This machine's name for the user and the other machines: `name` from

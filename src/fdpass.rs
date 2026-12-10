@@ -73,7 +73,13 @@ pub fn recv(stream: &UnixStream, count: usize) -> io::Result<Vec<OwnedFd>> {
     msg.msg_controllen = control.len() as _;
     // Received descriptors are closed on exec like everything else here.
     // SAFETY: msg points at live buffers for the whole call.
-    let got = unsafe { libc::recvmsg(stream.as_raw_fd(), &raw mut msg, libc::MSG_CMSG_CLOEXEC) };
+    let got = unsafe {
+        libc::recvmsg(
+            stream.as_raw_fd(),
+            &raw mut msg,
+            crate::platform::RECV_CLOEXEC,
+        )
+    };
     if got < 0 {
         return Err(io::Error::last_os_error());
     }
@@ -90,7 +96,9 @@ pub fn recv(stream: &UnixStream, count: usize) -> io::Result<Vec<OwnedFd>> {
                 let data = libc::CMSG_DATA(cmsg).cast::<RawFd>();
                 let bytes = (*cmsg).cmsg_len as usize - libc::CMSG_LEN(0) as usize;
                 for i in 0..bytes / size_of::<RawFd>() {
-                    fds.push(OwnedFd::from_raw_fd(data.add(i).read_unaligned()));
+                    let fd = OwnedFd::from_raw_fd(data.add(i).read_unaligned());
+                    crate::platform::received(&fd);
+                    fds.push(fd);
                 }
             }
             cmsg = libc::CMSG_NXTHDR(&raw const msg, cmsg);

@@ -75,7 +75,7 @@ the key and command lists in the docs are generated from the code and fail when 
 
 ## Install
 
-Linux on x86_64 or aarch64:
+Linux on x86_64 or aarch64, macOS on Apple silicon:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/bastianhenneberg/imkr/main/install.sh | sh
@@ -134,7 +134,8 @@ The same as a website with diagrams: open `docs/index.html` in a browser, or
 ## Status
 
 imkr is in daily use on several machines, but young and changing fast; the version is below 1.0.
-Linux only for now: it reads `/proc` to tell what a pane runs and where.
+Runs on Linux and macOS; a few desktop features are Linux only, listed in
+[docs/src/install.md](docs/src/install.md#macos).
 
 Inspired by [TUIOS](https://github.com/Gaurav-Gosain/tuios) and
 [herdr](https://github.com/herdrdev/herdr), with code of its own.

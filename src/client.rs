@@ -311,8 +311,7 @@ const REEXEC: &str = "IMKR_REEXEC";
 /// less than servers expect, so the sidebar on another machine came out
 /// poorer until the user attached again by hand.
 fn reexec_if_replaced(exe: &std::path::Path) {
-    let replaced = std::fs::read_link("/proc/self/exe")
-        .is_ok_and(|now| now.to_string_lossy().ends_with(" (deleted)"));
+    let replaced = crate::platform::exe_replaced();
     if !replaced || !exe.is_file() {
         return;
     }

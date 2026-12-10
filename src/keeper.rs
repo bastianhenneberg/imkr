@@ -359,25 +359,16 @@ fn agent_in(chain: &[String]) -> Option<String> {
 }
 
 /// The agent this command was called from, by the process names above
-/// it (`/proc`), or none when a person typed it in a shell.
+/// it, or none when a person typed it in a shell.
 fn calling_agent() -> Option<String> {
     let mut chain = Vec::new();
     let mut pid = std::os::unix::process::parent_id();
     while pid > 1 && chain.len() < 64 {
-        let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+        let Some((parent, name)) = crate::platform::parent_and_name(pid) else {
             break;
         };
-        // `pid (comm) state ppid …`; comm may hold spaces and brackets.
-        let Some((head, tail)) = stat.rsplit_once(')') else {
-            break;
-        };
-        let comm = head.split_once('(').map_or("", |(_, c)| c);
-        chain.push(comm.to_owned());
-        pid = tail
-            .split_whitespace()
-            .nth(1)
-            .and_then(|p| p.parse().ok())
-            .unwrap_or(0);
+        chain.push(name);
+        pid = parent;
     }
     agent_in(&chain)
 }

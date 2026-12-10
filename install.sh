@@ -34,14 +34,12 @@ else
 	die "needs curl or wget"
 fi
 
-os=$(uname -s)
-[ "$os" = Linux ] || die "no binaries for $os yet, imkr reads /proc and is Linux only.
-Build it from source instead: cargo install --git https://github.com/$REPO --locked"
-
-case $(uname -m) in
-x86_64 | amd64) target=x86_64-unknown-linux-musl ;;
-aarch64 | arm64) target=aarch64-unknown-linux-musl ;;
-*) die "no binaries for $(uname -m) yet.
+# Static musl binaries for Linux, Apple silicon for macOS.
+case $(uname -s)/$(uname -m) in
+Linux/x86_64 | Linux/amd64) target=x86_64-unknown-linux-musl ;;
+Linux/aarch64 | Linux/arm64) target=aarch64-unknown-linux-musl ;;
+Darwin/arm64) target=aarch64-apple-darwin ;;
+*) die "no binaries for $(uname -s) on $(uname -m) yet.
 Build it from source instead: cargo install --git https://github.com/$REPO --locked" ;;
 esac
 

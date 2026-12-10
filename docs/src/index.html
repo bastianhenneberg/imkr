@@ -108,7 +108,7 @@ stateDiagram-v2
 <pre class="mermaid">
 flowchart TB
     H[hooks: exact] --> D{state}
-    P["/proc: which program"] --> D
+    P["/proc, libproc: which program"] --> D
     O[screen: questions] --> D
     D --> X[bell · red tab ·<br/>notification · inbox]
 </pre>
@@ -294,7 +294,7 @@ flowchart LR
 <section class="ch" id="start">
   <div class="ch-head"><span class="hex"></span><h2>Getting started</h2></div>
   <ol class="steps">
-    <li><div><h3>Install</h3><p>Linux, x86_64 or aarch64. The binary lands in <code>~/.local/bin</code>.</p>
+    <li><div><h3>Install</h3><p>Linux on x86_64 or aarch64, macOS on Apple silicon. The binary lands in <code>~/.local/bin</code>.</p>
       <div class="cmd">curl -fsSL https://raw.githubusercontent.com/bastianhenneberg/imkr/main/install.sh | sh</div></div></li>
     <li><div><h3>Open a session</h3><p>Press <kbd>Ctrl+B</kbd> and wait: a menu lists every key. <kbd>Enter</kbd> picks with the arrows.</p>
       <div class="cmd">imkr</div></div></li>
@@ -341,4 +341,4 @@ imkr skill --install</div></div></li>
   </div>
 </section>
 
-<footer>imkr is MIT or Apache-2.0, Linux only for now, below 1.0 and changing fast. Inspired by TUIOS and herdr, with code of its own.</footer>
+<footer>imkr is MIT or Apache-2.0, for Linux and macOS, below 1.0 and changing fast. Inspired by TUIOS and herdr, with code of its own.</footer>

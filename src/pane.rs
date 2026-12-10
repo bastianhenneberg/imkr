@@ -5,7 +5,7 @@ use crate::locks::Recover;
 use std::cell::Cell;
 use std::fs::File;
 use std::io::{Read, Write};
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -1063,9 +1063,8 @@ impl Pane {
         let Some(pid) = self.foreground_pid() else {
             return Vec::new();
         };
-        std::fs::read(format!("/proc/{pid}/cmdline")).map_or_default(|raw| {
-            raw.split(|b| *b == 0)
-                .filter(|arg| !arg.is_empty())
+        crate::platform::cmdline(pid).map_or_default(|raw| {
+            crate::platform::parts(&raw)
                 .map(|arg| String::from_utf8_lossy(arg).into_owned())
                 .collect()
         })
@@ -1417,15 +1416,12 @@ impl Pane {
     }
 
     /// The working directory of the program in the foreground of this pane,
-    /// e.g. the shell, or nvim started from it. Read from `/proc`, so Linux
-    /// only. `None` when that directory is gone: `/proc` then names it
-    /// `… (deleted)`, and a popup or pane started there failed with "pane
-    /// directory … does not exist".
+    /// e.g. the shell, or nvim started from it. `None` when that directory
+    /// is gone (Linux names it `… (deleted)`), else a popup or pane started
+    /// there failed with "pane directory … does not exist".
     pub fn cwd(&self) -> Option<PathBuf> {
         let pid = self.foreground_pid()?;
-        std::fs::read_link(format!("/proc/{pid}/cwd"))
-            .ok()
-            .filter(|dir| dir.is_dir())
+        crate::platform::cwd(pid).filter(|dir| dir.is_dir())
     }
 
     /// How far the view is scrolled back into the history, 0 when the live
@@ -1637,13 +1633,8 @@ impl Drop for Pane {
 /// A pipe whose write end stops a reader thread waiting on the read end.
 /// Both ends are closed on exec.
 fn stop_pipe() -> Result<(OwnedFd, File)> {
-    let mut fds = [0; 2];
-    // SAFETY: pipe2 fills both descriptors, which are then ours.
-    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
-        return Err(std::io::Error::last_os_error().into());
-    }
-    // SAFETY: as above.
-    Ok(unsafe { (OwnedFd::from_raw_fd(fds[0]), File::from_raw_fd(fds[1])) })
+    let (read, write) = std::io::pipe()?;
+    Ok((read.into(), OwnedFd::from(write).into()))
 }
 
 /// Waits until the pty has something to read, or has ended. False when
