@@ -114,10 +114,27 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// Not a test: the process `environ_holds_the_variables_it_was_given`
+    /// reads. It has to be a binary of our own, not `sh` or `sleep`: macOS
+    /// hides the environment of its system binaries even from their owner.
+    #[test]
+    #[ignore = "a helper process, started by environ_holds_the_variables_it_was_given"]
+    fn waits_as_a_helper() {
+        if std::env::var_os("IMKR_PLATFORM_TEST").is_some() {
+            std::thread::sleep(Duration::from_secs(30));
+        }
+    }
+
     #[test]
     fn environ_holds_the_variables_it_was_given() {
-        let dir = scratch("environ");
-        let child = Running::sh("exec sleep 30", &dir);
+        let helper = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "platform::tests::waits_as_a_helper", "--ignored"])
+            .env("IMKR_PLATFORM_TEST", "the value")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let child = Running(helper);
         let found = eventually(|| {
             let raw = environ(child.pid())?;
             parts(&raw)
@@ -127,8 +144,7 @@ mod tests {
         assert!(found.is_some(), "{:?}", environ(child.pid()));
         // The command line is no part of it.
         let raw = environ(child.pid()).unwrap();
-        assert!(!parts(&raw).any(|v| v == b"sleep"), "{raw:?}");
-        let _ = std::fs::remove_dir_all(dir);
+        assert!(!parts(&raw).any(|v| v == b"--ignored"), "{raw:?}");
     }
 
     #[test]

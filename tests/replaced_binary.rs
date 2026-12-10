@@ -182,7 +182,8 @@ fn a_session_whose_server_is_slow_keeps_its_layout() {
     );
     assert!(
         text.contains("session gamma has not answered yet") && !text.contains("did not start"),
-        "{text}"
+        "{:?}: {text}",
+        output.status
     );
     assert!(
         world.root.join("state/imkr/gamma.json").exists(),
@@ -243,7 +244,8 @@ fn a_session_that_cannot_start_says_why_and_leaves_no_stopped_session() {
     );
     assert!(
         text.contains("gamma did not start") && text.contains("No such file"),
-        "not said why: {text}"
+        "not said why ({:?}): {text}",
+        output.status
     );
     let log = std::fs::read_to_string(world.run.join("imkr/gamma.log")).unwrap_or_default();
     assert!(log.contains("No such file"), "the log is silent: {log:?}");

@@ -2246,6 +2246,9 @@ mod tests {
     fn repo(name: &str) -> PathBuf {
         let dir = temp(name).join("repo");
         std::fs::create_dir_all(&dir).unwrap();
+        // The path git names it by: on macOS the temporary directory is
+        // under a link (`/var` -> `/private/var`).
+        let dir = dir.canonicalize().unwrap();
         sh(
             &dir,
             "git init -q -b main && echo a > a && git add a && git commit -qm one \
