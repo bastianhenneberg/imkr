@@ -946,7 +946,7 @@ pub(crate) fn log(peer: &str, text: &str) {
 
 /// Now as local date and time, for the log.
 fn stamp() -> String {
-    let t = now() as libc::time_t;
+    let t: libc::time_t = now().cast_signed();
     // SAFETY: localtime_r only writes the `tm` it is given.
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     // SAFETY: localtime_r only writes the `tm` it is given.

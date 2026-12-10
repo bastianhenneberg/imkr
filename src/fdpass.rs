@@ -57,6 +57,13 @@ pub fn send(stream: &UnixStream, fds: &[RawFd]) -> io::Result<()> {
 }
 
 /// Receives the byte and descriptors `send` sent, at most `count` of them.
+#[cfg_attr(
+    target_os = "macos",
+    expect(
+        clippy::cast_possible_truncation,
+        reason = "`msg_controllen` is a socklen_t on macOS; the buffer holds at most `MAX_FDS`"
+    )
+)]
 pub fn recv(stream: &UnixStream, count: usize) -> io::Result<Vec<OwnedFd>> {
     let count = count.min(MAX_FDS);
     let mut byte = [0u8];

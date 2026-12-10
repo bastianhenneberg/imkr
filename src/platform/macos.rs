@@ -92,8 +92,11 @@ fn procargs(pid: u32) -> Option<Vec<u8>> {
     Some(buffer)
 }
 
+/// NUL-separated strings, borrowed from the buffer they were in.
+type Strings<'a> = Vec<&'a [u8]>;
+
 /// The arguments and the environment out of a `KERN_PROCARGS2` buffer.
-fn split_procargs(buffer: &[u8]) -> Option<(Vec<&[u8]>, Vec<&[u8]>)> {
+fn split_procargs(buffer: &[u8]) -> Option<(Strings<'_>, Strings<'_>)> {
     let count = usize::try_from(i32::from_ne_bytes(buffer.get(..4)?.try_into().ok()?)).ok()?;
     let rest = buffer.get(4..)?;
     // The path it was started from, then NULs up to the first argument.

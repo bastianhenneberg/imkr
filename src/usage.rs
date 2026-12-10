@@ -602,7 +602,7 @@ fn modified(meta: &std::fs::Metadata) -> u64 {
 /// `tomorrow 05:00`, `22.10. 05:00`.
 pub fn reset_label(at: u64, now: u64) -> String {
     let local = |secs: u64| {
-        let t = secs as libc::time_t;
+        let t: libc::time_t = secs.cast_signed();
         // SAFETY: localtime_r only writes the `tm` it is given.
         let mut tm: libc::tm = unsafe { std::mem::zeroed() };
         // SAFETY: localtime_r only writes the `tm` it is given.

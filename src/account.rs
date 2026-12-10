@@ -1475,7 +1475,7 @@ fn reset_time(text: &str, now: u64) -> Option<u64> {
         return None;
     }
     // The next time it is hour:minute here.
-    let t = now as libc::time_t;
+    let t: libc::time_t = now.cast_signed();
     // SAFETY: localtime_r only writes the `tm` it is given.
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     // SAFETY: localtime_r only writes the `tm` it is given.
@@ -1548,7 +1548,7 @@ fn reset_date(rest: &str, now: u64) -> Option<u64> {
         hour = 0;
     }
     // That day in the year it is next, local time.
-    let t = now as libc::time_t;
+    let t: libc::time_t = now.cast_signed();
     // SAFETY: localtime_r only writes the `tm` it is given.
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     // SAFETY: localtime_r only writes the `tm` it is given.

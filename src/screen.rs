@@ -1289,7 +1289,7 @@ fn now() -> u64 {
 /// next to "what was I doing at a quarter to four" — and two hours off
 /// in summer makes every line look like somebody else's.
 fn stamp() -> String {
-    let t = now() as libc::time_t;
+    let t: libc::time_t = now().cast_signed();
     // SAFETY: localtime_r only writes the `tm` it is given.
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     // SAFETY: localtime_r only writes the `tm` it is given.
@@ -1634,7 +1634,7 @@ mod tests {
         assert!(said.starts_with("20"), "{said}");
         // Local, not UTC: the hour must match what the C library says
         // for this machine, whatever its zone.
-        let t = now() as libc::time_t;
+        let t: libc::time_t = now().cast_signed();
         // SAFETY: zeroed is a valid `tm`, plain data.
         let mut tm: libc::tm = unsafe { std::mem::zeroed() };
         // SAFETY: localtime_r only writes the `tm` it is given.
