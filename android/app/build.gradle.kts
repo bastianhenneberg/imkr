@@ -47,6 +47,12 @@ android {
     testOptions {
         // Robolectric runs the Compose UI tests on the JVM with the app's resources.
         unitTests.isIncludeAndroidResources = true
+        unitTests.all { test ->
+            // Screenshot tests compare with the PNGs in src/test/screenshots;
+            // `-Pscreenshots=record` draws them anew, to look at and commit.
+            val record = providers.gradleProperty("screenshots").orNull == "record"
+            test.systemProperty(if (record) "roborazzi.test.record" else "roborazzi.test.verify", "true")
+        }
     }
 
     buildTypes {
@@ -96,5 +102,8 @@ dependencies {
     // ui-test brings Espresso 3.5, which calls InputManager.getInstance(),
     // gone from the Android versions Robolectric runs: every UI test failed.
     testImplementation("androidx.test.espresso:espresso-core:3.7.0")
+    // Screenshot tests under Robolectric (Apache-2.0).
+    testImplementation("io.github.takahirom.roborazzi:roborazzi:1.81.0")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.81.0")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

@@ -8,10 +8,14 @@ import dev.imkr.app.core.Problem
 import dev.imkr.app.core.asking
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import uniffi.imkr_mobile.State
@@ -21,11 +25,15 @@ import kotlin.time.Duration.Companion.seconds
 sealed interface SessionsUiState {
     data object Loading : SessionsUiState
 
-    /** What the machine showed last; [problem] if the latest look failed. */
+    /**
+     * What the machine showed last; [problem] if the latest look failed;
+     * [folds] the groups opened or shut by hand, by [Folds] key.
+     */
     data class Shown(
         val state: State,
         val refreshing: Boolean = false,
         val problem: Problem? = null,
+        val folds: Map<String, Boolean> = emptyMap(),
     ) : SessionsUiState
 
     /** Nothing to show yet: the first look failed. */
@@ -46,10 +54,20 @@ sealed interface SessionsUiState {
 class SessionsViewModel(
     private val client: Client,
     private val io: CoroutineDispatcher,
+    private val foldStore: FoldStore,
     pollEvery: Duration = 5.seconds,
 ) : ViewModel(client) {
     private val refreshes = Channel<Unit>(Channel.CONFLATED)
     private var last: SessionsUiState = SessionsUiState.Loading
+    private val folds = MutableStateFlow(emptyMap<String, Boolean>())
+
+    init {
+        viewModelScope.launch {
+            val stored = withContext(io) { foldStore.load() }
+            // Stored first, then what was folded while they loaded.
+            folds.update { stored + it }
+        }
+    }
 
     val state: StateFlow<SessionsUiState> =
         flow {
@@ -63,11 +81,21 @@ class SessionsViewModel(
                     emit(last)
                 }
             }
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), last)
+        }.combine(folds) { shown, folds -> if (shown is SessionsUiState.Shown) shown.copy(folds = folds) else shown }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), last)
 
     /** Pull to refresh, or retry after a failure. */
     fun refresh() {
         refreshes.trySend(Unit)
+    }
+
+    /** Opens or shuts the group [key], and keeps it so. */
+    fun fold(
+        key: String,
+        open: Boolean,
+    ) {
+        folds.update { it + (key to open) }
+        viewModelScope.launch { withContext(io) { foldStore.save(key, open) } }
     }
 
     private suspend fun look(before: SessionsUiState): SessionsUiState =

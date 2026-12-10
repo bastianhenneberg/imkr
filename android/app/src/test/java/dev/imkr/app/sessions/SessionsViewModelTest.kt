@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.imkr.app.FakeClient
+import dev.imkr.app.FakeFoldStore
 import dev.imkr.app.MainDispatcherRule
 import dev.imkr.app.STATE
 import dev.imkr.app.core.Problem
@@ -29,7 +30,9 @@ class SessionsViewModelTest {
 
     private val client = FakeClient()
 
-    private fun viewModel() = SessionsViewModel(client, main.dispatcher, pollEvery = 5.seconds)
+    private val folds = FakeFoldStore()
+
+    private fun viewModel() = SessionsViewModel(client, main.dispatcher, folds, pollEvery = 5.seconds)
 
     /** Looks at the screen's state, as a visible screen does, and records it. */
     private fun TestScope.look(vm: SessionsViewModel): MutableList<SessionsUiState> {
@@ -121,6 +124,22 @@ class SessionsViewModelTest {
             assertEquals(SessionsUiState.Unpaired, vm.state.value)
             advanceTimeBy(60.seconds)
             assertEquals(1, client.calls)
+        }
+
+    @Test
+    fun `folds come from the store and go back to it`() =
+        runTest(main.dispatcher) {
+            folds.stored["machine:laptop"] = false
+            val vm = viewModel()
+            look(vm)
+            assertEquals(SessionsUiState.Shown(STATE, folds = mapOf("machine:laptop" to false)), vm.state.value)
+            vm.fold("closed:codingmachine", true)
+            runCurrent()
+            assertEquals(
+                SessionsUiState.Shown(STATE, folds = mapOf("machine:laptop" to false, "closed:codingmachine" to true)),
+                vm.state.value,
+            )
+            assertEquals(true, folds.stored["closed:codingmachine"])
         }
 
     @Test

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- The Android app's session list looks like imkr's sidebar: grouped by machine (one that is off
+  greyed and shut, one without sessions says so), keepers first with ⚑ and their bees under them,
+  the sidebar's glyphs and colours for each agent, a working agent's spinner, and closed sessions
+  in a *Closed (n)* group, shut to begin with. What you open or shut stays so across restarts. The
+  dark theme is imkr's own; Nerd Fonts' symbols (Symbols Nerd Font Mono, MIT) are built in.
+- A pane in the app opens at its full width, its text sized to the screen, without resizing the
+  pane on the machine; pinch zooms in, drag moves, double tap fits again, upright and sideways.
+- `/api/state` also lists the machines that did not answer, with a `problem` (`offline`, …).
+- `/api/pair` refuses (422) a device named like the machine; the app now suggests the phone's own
+  name. Devices paired before keep their names.
 - `imkr remote`'s settings and files are now named `remote` too: the config keys `remote` and
   `remote_listen` (were `web`, `web_listen`; the settings entry *Remote control for phones* sets
   `remote`), and in the state directory `remote.log`, `remote-devices.json`, `remote-seen.json`

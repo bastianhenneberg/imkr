@@ -17,9 +17,12 @@
 
     <string name="sessions_retry">Try again</string>
     <string name="sessions_stale">Not up to date: %1$s</string>
-    <string name="sessions_none">No sessions.</string>
-    <string name="sessions_dormant">(%1$s)</string>
-    <string name="sessions_pane">%1$s · %2$s</string>
+    <string name="sessions_none">no sessions</string>
+    <string name="sessions_off">off</string>
+    <string name="sessions_closed">Closed (%1$d)</string>
+    <string name="sessions_open">open</string>
+    <string name="sessions_shut">shut</string>
+    <string name="sessions_pane_said">%1$s in %2$s, %3$s, %4$s</string>
     <plurals name="since_seconds">
         <item quantity="one">for %d second</item>
         <item quantity="other">for %d seconds</item>
@@ -58,7 +61,7 @@
     <string name="key_ctrl_c">Ctrl-C</string>
 
     <string name="agent_working">working</string>
-    <string name="agent_waiting">waiting</string>
+    <string name="agent_blocked">waiting</string>
     <string name="agent_done">done</string>
     <string name="agent_failed">failed</string>
     <string name="agent_idle">idle</string>

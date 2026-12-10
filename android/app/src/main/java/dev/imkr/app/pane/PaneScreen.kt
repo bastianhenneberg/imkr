@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -36,7 +35,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import dev.imkr.app.R
 import dev.imkr.app.ui.problemText
 import uniffi.imkr_mobile.PaneKey
@@ -51,6 +49,7 @@ fun PaneScreen(
     actions: PaneActions,
     modifier: Modifier = Modifier,
 ) {
+    val view = rememberPaneView()
     Scaffold(
         modifier = modifier,
         topBar = {
@@ -74,7 +73,14 @@ fun PaneScreen(
                 .consumeWindowInsets(padding)
                 .imePadding(),
         ) {
-            PaneText(state.text, Modifier.weight(1f).fillMaxWidth())
+            val text = state.text
+            if (text == null) {
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+            } else {
+                PaneText(text, view, Modifier.weight(1f).fillMaxWidth())
+            }
             Column(
                 Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -82,54 +88,43 @@ fun PaneScreen(
                 state.readProblem?.let { Problem(stringResource(R.string.pane_stale, problemText(it))) }
                 state.sendProblem?.let { Problem(problemText(it)) }
                 KeyBar(enabled = !state.sending, onKey = actions::key)
-                OutlinedTextField(
-                    state = draft,
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text(stringResource(R.string.pane_input)) },
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                    // Commands, not prose: the keyboard neither corrects nor capitalises.
-                    keyboardOptions =
-                        KeyboardOptions(
-                            capitalization = KeyboardCapitalization.None,
-                            autoCorrectEnabled = false,
-                        ),
-                )
-                val canSend = !state.sending && draft.text.isNotEmpty()
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    OutlinedButton(onClick = { actions.send(enter = false) }, enabled = canSend) {
-                        Text(stringResource(R.string.pane_type))
-                    }
-                    Button(onClick = { actions.send(enter = true) }, enabled = canSend) {
-                        Text(stringResource(R.string.pane_send))
-                    }
-                    if (state.sending) CircularProgressIndicator(Modifier.padding(start = 8.dp))
-                }
+                Input(draft, state.sending, actions)
             }
         }
     }
 }
 
-/** The text as the terminal shows it: no wrapping, the bottom line in view. */
+/** The text to type, and how: one row, so the pane keeps the height, upright and in landscape. */
 @Composable
-private fun PaneText(
-    text: String?,
-    modifier: Modifier,
+private fun Input(
+    draft: TextFieldState,
+    sending: Boolean,
+    actions: PaneActions,
 ) {
-    if (text == null) {
-        Box(modifier, contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-        return
-    }
-    // Reverse scrolling starts at the end and stays there as lines come in.
-    Box(
-        modifier
-            .verticalScroll(rememberScrollState(), reverseScrolling = true)
-            .horizontalScroll(rememberScrollState())
-            .padding(12.dp),
+    val canSend = !sending && draft.text.isNotEmpty()
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(text, fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 17.sp, softWrap = false)
+        OutlinedTextField(
+            state = draft,
+            modifier = Modifier.weight(1f),
+            label = { Text(stringResource(R.string.pane_input)) },
+            textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+            // Commands, not prose: the keyboard neither corrects nor capitalises.
+            keyboardOptions =
+                KeyboardOptions(
+                    capitalization = KeyboardCapitalization.None,
+                    autoCorrectEnabled = false,
+                ),
+        )
+        if (sending) CircularProgressIndicator()
+        OutlinedButton(onClick = { actions.send(enter = false) }, enabled = canSend) {
+            Text(stringResource(R.string.pane_type))
+        }
+        Button(onClick = { actions.send(enter = true) }, enabled = canSend) {
+            Text(stringResource(R.string.pane_send))
+        }
     }
 }
 

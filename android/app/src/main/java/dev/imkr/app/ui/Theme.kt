@@ -1,33 +1,36 @@
 package dev.imkr.app.ui
 
-import android.os.Build
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.platform.LocalContext
 
-/** Material 3, in the phone's own colours where it has them (Android 12+). */
+private val colors =
+    darkColorScheme(
+        primary = Honey.accent,
+        onPrimary = Honey.onAccent,
+        primaryContainer = Honey.subtle,
+        onPrimaryContainer = Honey.accent,
+        secondary = Honey.cyan,
+        onSecondary = Honey.onAccent,
+        tertiary = Honey.magenta,
+        onTertiary = Honey.onAccent,
+        error = Honey.danger,
+        onError = Honey.onAccent,
+        background = Honey.background,
+        onBackground = Honey.text,
+        surface = Honey.background,
+        onSurface = Honey.text,
+        surfaceVariant = Honey.surface,
+        onSurfaceVariant = Honey.muted,
+        surfaceContainer = Honey.surface,
+        surfaceContainerHigh = Honey.surface,
+        surfaceContainerHighest = Honey.subtle,
+        outline = Honey.muted,
+        outlineVariant = Honey.subtle,
+    )
+
+/** Material 3 in imkr's colours, dark like the terminal it comes from. */
 @Composable
 fun ImkrTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
-    val context = LocalContext.current
-    val colors =
-        when {
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-                if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-            }
-
-            dark -> {
-                darkColorScheme()
-            }
-
-            else -> {
-                lightColorScheme()
-            }
-        }
     MaterialTheme(colorScheme = colors, content = content)
 }

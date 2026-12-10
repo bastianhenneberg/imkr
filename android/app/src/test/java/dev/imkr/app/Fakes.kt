@@ -4,7 +4,10 @@ import dev.imkr.app.core.Client
 import dev.imkr.app.core.Core
 import dev.imkr.app.pairing.PairingStore
 import dev.imkr.app.pairing.Stored
-import uniffi.imkr_mobile.Host
+import dev.imkr.app.sessions.FoldStore
+import uniffi.imkr_mobile.AgentDot
+import uniffi.imkr_mobile.AgentState
+import uniffi.imkr_mobile.Machine
 import uniffi.imkr_mobile.PairLink
 import uniffi.imkr_mobile.PairLinkException
 import uniffi.imkr_mobile.Paired
@@ -49,34 +52,124 @@ class FakeCore : Core {
     }
 }
 
-val CODEX = Pane(4u, "codex", "notes", "working", 7u, "", "")
+/** A pane of a fake session, running no agent. */
+fun pane(
+    id: Int,
+    program: String,
+    window: Int,
+    dir: String,
+) = Pane(id.toULong(), program, window.toUByte(), dir, null, 0u, "", "")
 
-/** A machine with an agent waiting, a shell, a stopped session, and another machine. */
+/** This pane, its agent [state] for [since] seconds, its title [title]. */
+fun Pane.doing(
+    state: AgentState,
+    since: Int,
+    title: String = "",
+) = copy(agent = state, since = since.toULong(), title = title)
+
+/** A fake session at the top of its machine, its dots from its agents. */
+fun session(
+    name: String,
+    vararg panes: Pane,
+) = Session(
+    host = null,
+    name = name,
+    dormant = null,
+    keeper = false,
+    questions = 0u,
+    depth = 0u,
+    elsewhere = null,
+    by = null,
+    dots = panes.mapNotNull { p -> p.agent?.let { AgentDot(it, p.window) } },
+    panes = panes.toList(),
+)
+
+/** The closed and stopped sessions of the fake state. */
+private val CLOSED = listOf("apple-shell", "brain-sync", "docs-build", "old-review", "web-port")
+
+/**
+ * The paired machine with a keeper, two bees under it and five closed
+ * sessions; another machine with an agent done and one failed; one that is
+ * off; one with no sessions. Every agent state shows once at least.
+ */
 val STATE =
     State(
-        machine = "proofbox",
-        version = "0.21.151",
-        sessions =
+        machine = "codingmachine",
+        version = "0.21.153",
+        machines =
             listOf(
-                Session(
-                    name = "work",
-                    dormant = null,
-                    panes =
+                Machine(
+                    host = null,
+                    name = "codingmachine",
+                    problem = null,
+                    sessions =
                         listOf(
-                            Pane(1u, "claude", "imkr", "blocked", 125u, "Reviewing the diff", "Allow? (y/n)"),
-                            Pane(2u, "zsh", "imkr", "", 0u, "", ""),
+                            session(
+                                "imkr",
+                                pane(0, "claude", 1, "imkr").doing(AgentState.WORKING, 75, "Orchestrating the bees"),
+                                pane(1, "zsh", 2, "imkr"),
+                            ).copy(keeper = true, questions = 1u),
+                            session(
+                                "android4-design",
+                                pane(0, "claude", 1, "android4-design").doing(AgentState.BLOCKED, 125, REVIEWING),
+                                pane(2, "zsh", 2, "android4-design"),
+                            ).copy(depth = 1u),
+                            session(
+                                "android4-review",
+                                pane(0, "codex", 1, "android4-review").doing(AgentState.IDLE, 3_700),
+                            ).copy(depth = 1u),
                         ),
+                    closed =
+                        CLOSED.mapIndexed { i, name ->
+                            session(name).copy(dormant = if (i % 2 == 0) "closed" else "stopped")
+                        },
                 ),
-                Session(name = "old", dormant = "stopped", panes = emptyList()),
-            ),
-        hosts =
-            listOf(
-                Host(
+                Machine(
                     host = "laptop",
-                    sessions = listOf(Session("notes", null, listOf(CODEX))),
+                    name = "laptop",
+                    problem = null,
+                    sessions =
+                        listOf(
+                            session(
+                                "site",
+                                pane(4, "claude", 2, "site").doing(AgentState.DONE, 30, "Ship the landing page"),
+                            ).copy(host = "laptop"),
+                            session(
+                                "notes",
+                                pane(5, "codex", 3, "notes").doing(AgentState.FAILED, 9),
+                            ).copy(host = "laptop", by = "by desktop:imker/0"),
+                        ),
+                    closed = emptyList(),
                 ),
+                empty("desktop", problem = OFFLINE),
+                empty("kiserver"),
             ),
     )
+
+/** What the core says of a machine that does not answer. */
+private const val OFFLINE = "offline"
+
+private const val REVIEWING = "Reviewing the diff"
+
+/** Another machine without sessions, that answered or said [problem]. */
+private fun empty(
+    name: String,
+    problem: String? = null,
+) = Machine(host = name, name = name, problem = problem, sessions = emptyList(), closed = emptyList())
+
+/** Folds kept in memory, as preferences keep them across restarts. */
+class FakeFoldStore : FoldStore {
+    val stored = mutableMapOf<String, Boolean>()
+
+    override fun load(): Map<String, Boolean> = stored.toMap()
+
+    override fun save(
+        key: String,
+        open: Boolean,
+    ) {
+        stored[key] = open
+    }
+}
 
 class FakeClient : Client {
     var answer: () -> State = { STATE }

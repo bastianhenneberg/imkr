@@ -13,6 +13,12 @@ interface SessionsActions {
         label: String,
     )
 
+    /** Opens or shuts a group of the list, by its [Folds] key. */
+    fun fold(
+        key: String,
+        open: Boolean,
+    )
+
     /** Forgets the pairing on this phone. */
     fun unpair()
 }

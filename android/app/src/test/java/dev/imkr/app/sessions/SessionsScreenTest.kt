@@ -1,15 +1,29 @@
+@file:OptIn(ExperimentalCoroutinesApi::class)
+
 package dev.imkr.app.sessions
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.imkr.app.FakeClient
+import dev.imkr.app.FakeFoldStore
 import dev.imkr.app.STATE
 import dev.imkr.app.core.Problem
 import dev.imkr.app.pane.PaneAddress
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -22,6 +36,7 @@ class SessionsScreenTest {
 
     private var refreshed = 0
     private val opened = mutableListOf<Pair<PaneAddress, String>>()
+    private val folded = mutableListOf<Pair<String, Boolean>>()
     private var unpaired = 0
 
     private val actions =
@@ -37,45 +52,114 @@ class SessionsScreenTest {
                 opened += at to label
             }
 
+            override fun fold(
+                key: String,
+                open: Boolean,
+            ) {
+                folded += key to open
+            }
+
             override fun unpair() {
                 unpaired++
             }
         }
 
     private fun show(state: SessionsUiState) {
-        compose.setContent { SessionsScreen("proofbox", "Pixel 8", state, actions) }
+        compose.setContent { SessionsScreen("codingmachine", "Pixel 8", state, actions) }
+    }
+
+    private fun shut(said: String) =
+        hasContentDescription(said) and SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "shut")
+
+    private fun open(said: String) =
+        hasContentDescription(said) and SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "open")
+
+    private fun scrollTo(said: String) {
+        compose.onNode(hasScrollAction()).performScrollToNode(hasContentDescription(said))
     }
 
     @Test
-    fun `sessions of every machine with their panes and agent states`() {
+    fun `machines, keepers and their bees as the sidebar lists them`() {
         show(SessionsUiState.Shown(STATE))
-        compose.onNodeWithText("work").assertExists()
-        compose.onNodeWithText("claude · imkr").assertExists()
-        compose.onNodeWithText("Reviewing the diff").assertExists()
-        // imkr's "blocked" reads as waiting, with how long.
-        compose.onNodeWithText("waiting").assertExists()
-        compose.onNodeWithText("for 2 minutes").assertExists()
-        compose.onNodeWithText("zsh · imkr").assertExists()
-        compose.onNodeWithText("(stopped)").assertExists()
-        compose.onNodeWithText("laptop").assertExists()
-        // Below the fold: scrolled to, as a person would.
-        compose.onNode(hasScrollAction()).performScrollToNode(hasText("codex · notes"))
-        compose.onNodeWithText("working").assertExists()
+        compose.onNode(open("⌂ codingmachine")).assertExists()
+        // The keeper first with ⚑ and its question, its bees under it with the arrow.
+        compose.onNode(hasText("    ⚑ ?1 imkr", substring = true)).assertExists()
+        compose.onNode(hasText("    ↳ android4-design", substring = true)).assertExists()
+        compose.onNode(hasText("    ↳ android4-review", substring = true)).assertExists()
+        compose.onNodeWithContentDescription("claude in android4-design, waiting, for 2 minutes").assertExists()
+        compose.onNodeWithContentDescription("codex in android4-review, idle, for 1 hour").assertExists()
+        scrollTo("codex in notes, failed, for 9 seconds")
+        compose.onNodeWithText("      by desktop:imker/0").assertExists()
+        compose.onNode(open("⇄ laptop")).assertExists()
+        scrollTo("⇄ kiserver, no sessions")
+        // Off: shut, greyed, and said so.
+        compose.onNode(shut("⇄ desktop, off")).assertExists()
+        compose.onNode(open("⇄ kiserver, no sessions")).assertExists()
     }
 
     @Test
     fun `a pane opens with its machine, session and number`() {
         show(SessionsUiState.Shown(STATE))
-        compose.onNodeWithText("zsh · imkr").performClick()
-        compose.onNode(hasScrollAction()).performScrollToNode(hasText("codex · notes"))
-        compose.onNodeWithText("codex · notes").performClick()
+        compose.onNodeWithContentDescription("zsh in imkr").performClick()
+        // A session's line opens its agent.
+        compose.onNode(hasText("  ↳ android4-design", substring = true)).performClick()
+        scrollTo("codex in notes, failed, for 9 seconds")
+        compose.onNodeWithContentDescription("codex in notes, failed, for 9 seconds").performClick()
         assertEquals(
             listOf(
-                PaneAddress(null, "work", 2u) to "zsh in work",
-                PaneAddress("laptop", "notes", 4u) to "codex in notes",
+                PaneAddress(null, "imkr", 1u) to "zsh in imkr",
+                PaneAddress(null, "android4-design", 0u) to "claude in android4-design",
+                PaneAddress("laptop", "notes", 5u) to "codex in notes",
             ),
             opened,
         )
+    }
+
+    @Test
+    fun `closed sessions start shut in a group of their own`() {
+        show(SessionsUiState.Shown(STATE))
+        scrollTo("Closed (5)")
+        compose.onNode(shut("Closed (5)")).performClick()
+        compose.onNodeWithText("apple-shell", substring = true).assertDoesNotExist()
+        assertEquals(listOf("closed:codingmachine" to true), folded)
+    }
+
+    @Test
+    fun `an open closed group lists them, a shut machine nothing`() {
+        show(SessionsUiState.Shown(STATE, folds = mapOf("closed:codingmachine" to true, "machine:laptop" to false)))
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("web-port", substring = true))
+        compose.onNodeWithText("    ◌ apple-shell").assertExists()
+        compose.onNode(shut("⇄ laptop")).assertExists()
+        compose.onNodeWithContentDescription("codex in notes, failed, for 9 seconds").assertDoesNotExist()
+    }
+
+    @Test
+    fun `what was folded stays folded after a restart`() {
+        val store = FakeFoldStore()
+        val client = FakeClient()
+
+        fun started() = SessionsViewModel(client, UnconfinedTestDispatcher(), store)
+        var vm by mutableStateOf(started())
+        compose.setContent {
+            val state by vm.state.collectAsStateWithLifecycle()
+            val actions =
+                object : SessionsActions by actions {
+                    override fun fold(
+                        key: String,
+                        open: Boolean,
+                    ) = vm.fold(key, open)
+                }
+            SessionsScreen("codingmachine", "Pixel 8", state, actions)
+        }
+        compose.onNode(open("⌂ codingmachine")).performClick()
+        compose.onNode(shut("⌂ codingmachine")).assertExists()
+        compose.onNode(hasText("imkr", substring = true)).assertDoesNotExist()
+        compose.runOnIdle { vm = started() }
+        compose.waitForIdle()
+        // A new screen with a new view model, the same preferences: still shut.
+        compose.onNode(shut("⌂ codingmachine")).assertExists()
+        compose.onNode(hasText("imkr", substring = true)).assertDoesNotExist()
+        assertEquals(mapOf("machine:codingmachine" to false), store.stored)
     }
 
     @Test
@@ -90,21 +174,21 @@ class SessionsScreenTest {
     fun `stale sessions say why`() {
         show(SessionsUiState.Shown(STATE, problem = Problem.Server(500, "broken")))
         compose.onNodeWithText("Not up to date: The machine said: broken (HTTP 500).").assertExists()
-        compose.onNodeWithText("work").assertExists()
+        compose.onNode(open("⌂ codingmachine")).assertExists()
     }
 
     @Test
     fun `unpairing asks first and says what the machine keeps`() {
         show(SessionsUiState.Shown(STATE))
         compose.onNodeWithText("Unpair").performClick()
-        compose.onNodeWithText("Unpair from proofbox?").assertExists()
+        compose.onNodeWithText("Unpair from codingmachine?").assertExists()
         compose
             .onNodeWithText(
                 "This phone forgets the pairing and its key. The machine keeps listing this device as " +
                     "“Pixel 8” until you run there: imkr remote forget 'Pixel 8'",
             ).assertExists()
         compose.onNodeWithText("Cancel").performClick()
-        compose.onNodeWithText("Unpair from proofbox?").assertDoesNotExist()
+        compose.onNodeWithText("Unpair from codingmachine?").assertDoesNotExist()
         assertEquals(0, unpaired)
         compose.onNodeWithText("Unpair").performClick()
         // The dialog's button, not the bar's: the bar's is the first in the tree.

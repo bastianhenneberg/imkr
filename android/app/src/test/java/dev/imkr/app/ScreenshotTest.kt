@@ -1,0 +1,176 @@
+package dev.imkr.app
+
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pinch
+import com.github.takahirom.roborazzi.captureRoboImage
+import dev.imkr.app.pane.PaneActions
+import dev.imkr.app.pane.PaneAddress
+import dev.imkr.app.pane.PaneScreen
+import dev.imkr.app.pane.PaneUiState
+import dev.imkr.app.sessions.SessionsActions
+import dev.imkr.app.sessions.SessionsScreen
+import dev.imkr.app.sessions.SessionsUiState
+import dev.imkr.app.ui.ImkrTheme
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import uniffi.imkr_mobile.PaneKey
+
+/**
+ * What the screens look like, compared with the PNGs in src/test/screenshots
+ * (`-Pscreenshots=record` draws them anew). A 412 dp wide phone, upright
+ * unless the test says landscape.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(qualifiers = PHONE)
+class ScreenshotTest {
+    @get:Rule val compose = createComposeRule()
+
+    private val sessionActions =
+        object : SessionsActions {
+            override fun refresh() = Unit
+
+            override fun open(
+                at: PaneAddress,
+                label: String,
+            ) = Unit
+
+            override fun fold(
+                key: String,
+                open: Boolean,
+            ) = Unit
+
+            override fun unpair() = Unit
+        }
+
+    private val paneActions =
+        object : PaneActions {
+            override fun send(enter: Boolean) = Unit
+
+            override fun key(key: PaneKey) = Unit
+
+            override fun back() = Unit
+        }
+
+    private fun capture(
+        name: String,
+        content: @Composable () -> Unit,
+    ) {
+        compose.setContent { ImkrTheme(content) }
+        compose.onRoot().captureRoboImage("src/test/screenshots/$name.png")
+    }
+
+    private fun showPane() =
+        compose.setContent {
+            ImkrTheme {
+                PaneScreen("claude in android4-design", PaneUiState(text = WIDE_PANE), TextFieldState(), paneActions)
+            }
+        }
+
+    private fun sessions(
+        name: String,
+        folds: Map<String, Boolean>,
+    ) = capture(name) {
+        SessionsScreen("codingmachine", "Pixel 9", SessionsUiState.Shown(STATE, folds = folds), sessionActions)
+    }
+
+    @Test
+    fun `sessions as they start`() = sessions("sessions_start", emptyMap())
+
+    @Test
+    fun `sessions all open`() = sessions("sessions_open", mapOf("closed:codingmachine" to true, "off:desktop" to true))
+
+    @Test
+    fun `sessions all shut`() =
+        sessions(
+            "sessions_shut",
+            mapOf("machine:codingmachine" to false, "machine:laptop" to false, "machine:kiserver" to false),
+        )
+
+    @Test
+    @Config(qualifiers = LANDSCAPE)
+    fun `sessions in landscape`() = sessions("sessions_landscape", mapOf("closed:codingmachine" to true))
+
+    @Test
+    fun `a 220 column pane fits the phone's width`() {
+        assertEquals(220, WIDE_PANE.lines().maxOf { it.codePointCount(0, it.length) })
+        showPane()
+        compose.onRoot().captureRoboImage("src/test/screenshots/pane_fitted.png")
+    }
+
+    @Test
+    fun `a pinch zooms in where the fingers are`() {
+        showPane()
+        // Two fingers in the text's lower left, spread to three times their distance.
+        compose.onNode(hasText("Welcome to Claude Code", substring = true)).performTouchInput {
+            val at = Offset(width * 0.15f, height * 0.4f)
+            val apart = Offset(width * 0.05f, 0f)
+            pinch(at - apart, at - apart * 3f, at + apart, at + apart * 3f)
+        }
+        compose.onRoot().captureRoboImage("src/test/screenshots/pane_zoomed.png")
+    }
+
+    @Test
+    @Config(qualifiers = LANDSCAPE)
+    fun `a pane in landscape`() {
+        showPane()
+        compose.onRoot().captureRoboImage("src/test/screenshots/pane_landscape.png")
+    }
+}
+
+private const val PHONE = "w412dp-h915dp-xxhdpi"
+private const val LANDSCAPE = "w915dp-h412dp-land-xxhdpi"
+
+/** A line of code in the screen of a pane. */
+private val ARRANGE =
+    listOf(
+        "fn arrange(machine: &str, listed: Vec<Listed>) -> Vec<Machine>",
+        "{ /* keepers first, bees under them, closed apart */ }",
+    ).joinToString(" ")
+
+/** A Claude Code screen in a pane 220 columns wide, with a prompt's Nerd Font icons. */
+private val WIDE_PANE: String =
+    buildList {
+        val inner = 218
+        add("╭" + "─".repeat(inner) + "╮")
+        add("│ ✻ Welcome to Claude Code!".padEnd(inner + 1) + "│")
+        add("│   cwd: /home/codingmachine/Development/.worktrees/imkr/android4-design".padEnd(inner + 1) + "│")
+        add("╰" + "─".repeat(inner) + "╯")
+        add("")
+        val briefing = "~/.local/state/imkr/keeper/imkr/briefings/android4-design.md"
+        add("> Read your briefing and work through it (task #11247): $briefing")
+        add("")
+        add(
+            "● I read the briefing: the session list like imkr's sidebar, the glyphs with a bundled symbols font, " +
+                "and the pane view fitted to the phone's width.",
+        )
+        add("  ⎿  Read android/app/src/main/java/dev/imkr/app/sessions/SessionsScreen.kt (251 lines)")
+        add("  ⎿  Read src/sidebar.rs (1288 lines)")
+        add("")
+        for (n in 1..18) {
+            val number = (n * 7).toString().padStart(3)
+            add("  $number  ${ARRANGE.padEnd(150)}// line $n of the diff, wide enough for the pane")
+        }
+        add("")
+        add("● Bash(cargo test -p imkr-mobile --locked)")
+        add("  ⎿  test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.41s")
+        add("")
+        add("✶ Compiling… (2m 14s · ↓ 3.1k tokens · esc to interrupt)")
+        add("")
+        add("─".repeat(220))
+        add("> ")
+        add("─".repeat(220))
+        val prompt = "\uF07B imkr on \uE0A0 android4-design [!] via \uE7A8 v1.100"
+        add("  $prompt  ⏵⏵ bypass permissions on (shift+tab to cycle)")
+    }.joinToString("\n") { it.take(220) }

@@ -83,6 +83,28 @@ POST /api/read   {"session", "pane", "lines"?, "host"?}  →  {"text": "…"}
 user may type (an agent's `imkr send --key ctrl-c` is refused). `/api/read` gives a pane's last
 `lines` lines (at most 2000, history included), or its screen without `lines`.
 
+`/api/state` lists every machine imkr knows under `hosts`, the ones that did not answer too:
+those carry a `problem` — `offline`, `imkr there is too old or missing`, or what went wrong — and
+no sessions. A device is named after itself: `/api/pair` refuses (422) a name that is this
+machine's, so the device list never shows the machine twice. Devices paired before keep their
+names.
+
+### The Android app
+
+The app shows the sessions as imkr's sidebar does: one heading per machine (⌂ this one, ⇄ the
+others), a machine that is off greyed and shut with *off* beside it, one without sessions saying
+so. Keepers come first with ⚑ and their questions (`?1`), their bees under them with the
+sidebar's arrow, and each session's agents as numbered dots in the colour of their state. Under
+a session, a line per pane: the state's glyph (a working agent's spins), window, directory,
+program and how long it has been so, then its title. Closed and stopped sessions (◌) wait in a
+*Closed (n)* group at the bottom of their machine, shut to begin with. What you open or shut
+stays so, also after the app restarts. Glyphs and colours are those of the TUI's built-in theme,
+on its dark background; Nerd Fonts' symbols are built in (Symbols Nerd Font Mono, MIT).
+
+A pane opens at its full width: its text is sized so its widest line fits the screen, and the
+pane itself keeps its size on the machine. Pinch to zoom in where your fingers are, drag to move,
+double-tap to fit again; upright and sideways, with the key bar and the line to type below.
+
 ### The same page in AI Brain
 
 AI Brain can show this page for a machine without `imkr remote` running there: ai-brain-harness

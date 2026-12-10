@@ -259,6 +259,24 @@ POST /api/read   {&quot;session&quot;, &quot;pane&quot;, &quot;lines&quot;?, &qu
 <p><code>/api/keys</code> types named keys as the user: those of <code>imkr send --key</code> and <code>ctrl-c</code>, which only the
 user may type (an agent's <code>imkr send --key ctrl-c</code> is refused). <code>/api/read</code> gives a pane's last
 <code>lines</code> lines (at most 2000, history included), or its screen without <code>lines</code>.</p>
+<p><code>/api/state</code> lists every machine imkr knows under <code>hosts</code>, the ones that did not answer too:
+those carry a <code>problem</code> — <code>offline</code>, <code>imkr there is too old or missing</code>, or what went wrong — and
+no sessions. A device is named after itself: <code>/api/pair</code> refuses (422) a name that is this
+machine's, so the device list never shows the machine twice. Devices paired before keep their
+names.</p>
+<h3 id="the-android-app">The Android app</h3>
+<p>The app shows the sessions as imkr's sidebar does: one heading per machine (⌂ this one, ⇄ the
+others), a machine that is off greyed and shut with <em>off</em> beside it, one without sessions saying
+so. Keepers come first with ⚑ and their questions (<code>?1</code>), their bees under them with the
+sidebar's arrow, and each session's agents as numbered dots in the colour of their state. Under
+a session, a line per pane: the state's glyph (a working agent's spins), window, directory,
+program and how long it has been so, then its title. Closed and stopped sessions (◌) wait in a
+<em>Closed (n)</em> group at the bottom of their machine, shut to begin with. What you open or shut
+stays so, also after the app restarts. Glyphs and colours are those of the TUI's built-in theme,
+on its dark background; Nerd Fonts' symbols are built in (Symbols Nerd Font Mono, MIT).</p>
+<p>A pane opens at its full width: its text is sized so its widest line fits the screen, and the
+pane itself keeps its size on the machine. Pinch to zoom in where your fingers are, drag to move,
+double-tap to fit again; upright and sideways, with the key bar and the line to type below.</p>
 <h3 id="the-same-page-in-ai-brain">The same page in AI Brain</h3>
 <p>AI Brain can show this page for a machine without <code>imkr remote</code> running there: ai-brain-harness
 asks imkr for it and carries what the page asks for over its own connection, so no address,
