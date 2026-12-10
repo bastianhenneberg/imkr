@@ -61,9 +61,16 @@ impl World {
 
     /// Puts the binary in place the way an install does: a new file, so
     /// running processes keep the old, now unlinked one.
+    ///
+    /// It is started once right away: macOS checks a binary file on its
+    /// first start and kills the process (SIGKILL, nothing said) if the
+    /// file is removed during that check — which the tests below do on
+    /// purpose, to a binary that is already running.
     fn install(&self) {
         let _ = std::fs::remove_file(self.imkr());
         std::fs::copy(env!("CARGO_BIN_EXE_imkr"), self.imkr()).unwrap();
+        let first = Command::new(self.imkr()).arg("version").output().unwrap();
+        assert!(first.status.success(), "{}", said(&first));
     }
 
     /// `sh -c script` in this world, `$IMKR` naming its imkr.

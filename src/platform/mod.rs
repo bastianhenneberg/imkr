@@ -253,10 +253,63 @@ mod tests {
         );
     }
 
+    /// Not a test: a copy of this binary that `exe_replaced` is asked in.
+    /// It says `ready`, waits for a line, then says what it sees.
     #[test]
-    fn a_running_binary_was_not_replaced() {
+    #[ignore = "a helper process, started by a_replaced_binary_is_noticed"]
+    fn answers_whether_replaced() {
+        if std::env::var_os("IMKR_PLATFORM_TEST").is_none() {
+            return;
+        }
         remember_exe();
-        assert!(!exe_replaced());
+        println!("ready");
+        let mut line = String::new();
+        let _ = std::io::stdin().read_line(&mut line);
+        println!("replaced={}", exe_replaced());
+    }
+
+    /// Runs a copy of this binary as `answers_whether_replaced`, replaces
+    /// the copy on disk (or not) while it runs, and returns its answer.
+    fn replaced_answer(replace: bool) -> String {
+        use std::io::{BufRead, BufReader, Write};
+        let dir = scratch(if replace { "replaced" } else { "kept" });
+        let copy = dir.join("imkr-test");
+        std::fs::copy(std::env::current_exe().unwrap(), &copy).unwrap();
+        let mut child = Running(
+            Command::new(&copy)
+                .args(["--exact", "platform::tests::answers_whether_replaced"])
+                .args(["--ignored", "--nocapture"])
+                .env("IMKR_PLATFORM_TEST", "1")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+        let mut out = BufReader::new(child.0.stdout.take().unwrap());
+        let mut line = String::new();
+        while out.read_line(&mut line).unwrap() > 0 && !line.contains("ready") {
+            line.clear();
+        }
+        if replace {
+            // As an install does it: a new file in the old one's place.
+            let staged = dir.join("staged");
+            std::fs::copy(std::env::current_exe().unwrap(), &staged).unwrap();
+            std::fs::rename(&staged, &copy).unwrap();
+        }
+        child.0.stdin.take().unwrap().write_all(b"go\n").unwrap();
+        let answer = out
+            .lines()
+            .map_while(Result::ok)
+            .find(|l| l.starts_with("replaced="))
+            .unwrap_or_default();
+        let _ = std::fs::remove_dir_all(dir);
+        answer
+    }
+
+    #[test]
+    fn a_replaced_binary_is_noticed() {
+        assert_eq!(replaced_answer(false), "replaced=false");
+        assert_eq!(replaced_answer(true), "replaced=true");
     }
 
     #[test]
