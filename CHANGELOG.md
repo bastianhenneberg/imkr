@@ -5,8 +5,9 @@
 - `imkr web` is gone; it is `imkr remote` since 0.21.152 (ai-brain-harness calls the new name
   since 0.12.6). `imkr web` now fails like any unknown command, and the usage it prints names
   `imkr remote`. A remote server still running under the old name (`imkr web --background`)
-  fails its restart after this upgrade once; the next imkr server brings it back as
-  `imkr remote` within a minute.
+  fails its restart after this upgrade. A running imkr session brings it back as
+  `imkr remote` within a minute; with no session running, nothing does until one starts —
+  start it by hand with `imkr remote --background`.
 
 ## 0.21.152 — 2026-12-10
 
