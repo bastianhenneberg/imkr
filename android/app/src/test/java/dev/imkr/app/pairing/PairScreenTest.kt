@@ -3,8 +3,12 @@ package dev.imkr.app.pairing
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -77,6 +81,14 @@ class PairScreenTest {
         compose.onNodeWithText("Pair").performClick()
         compose.onNodeWithText("Other link").performClick()
         assertEquals(listOf("confirm", "edit"), recorder.asked)
+    }
+
+    @Test
+    fun `the name field is no username to autofill`() {
+        recorder.state = recorder.state.copy(link = LINK)
+        show()
+        val hinted = SemanticsMatcher.expectValue(SemanticsProperties.ContentType, DEVICE_NAME)
+        compose.onNode(hasSetTextAction()).assert(hinted)
     }
 
     @Test

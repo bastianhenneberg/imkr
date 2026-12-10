@@ -21,7 +21,10 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentType
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -129,7 +132,8 @@ private fun Confirmation(
         supportingText = { Text(stringResource(R.string.pair_device_name_hint)) },
         enabled = !state.pairing,
         singleLine = true,
-        modifier = Modifier.fillMaxWidth(),
+        // Autofill offers usernames, here the machine's: a hint of its own says this is no username.
+        modifier = Modifier.fillMaxWidth().semantics { contentType = DEVICE_NAME },
     )
     state.problem?.let { Text(problemText(it), color = MaterialTheme.colorScheme.error) }
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -148,3 +152,6 @@ private fun Confirmation(
         }
     }
 }
+
+/** The autofill hint of the device's name: none of Android's own, so no service fills in a username. */
+internal val DEVICE_NAME = ContentType("imkrDeviceName")
