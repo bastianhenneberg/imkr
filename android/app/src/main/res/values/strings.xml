@@ -8,8 +8,8 @@
     <string name="pair_not_a_link">This is not an imkr pairing link.</string>
     <string name="pair_missing_code">The pairing link has no code.</string>
     <string name="pair_confirm_machine">Pair with the machine at %1$s, port %2$d?</string>
-    <string name="pair_device_name">This device\'s name</string>
-    <string name="pair_device_name_hint">The machine lists the device under this name.</string>
+    <string name="pair_device_name">Name for this phone</string>
+    <string name="pair_device_name_hint">The machine lists this phone under this name: the phone\'s, not the machine\'s.</string>
     <string name="pair_other_link">Other link</string>
     <string name="pair_confirm">Pair</string>
     <string name="pair_revoked">The machine does not know this device any more: pair it again.</string>

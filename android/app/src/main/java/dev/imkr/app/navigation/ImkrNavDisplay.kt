@@ -1,10 +1,10 @@
 package dev.imkr.app.navigation
 
-import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -16,6 +16,7 @@ import androidx.navigation3.ui.NavDisplay
 import dev.imkr.app.AppGraph
 import dev.imkr.app.pairing.PairScreen
 import dev.imkr.app.pairing.PairViewModel
+import dev.imkr.app.pairing.phoneName
 import dev.imkr.app.pane.PaneActions
 import dev.imkr.app.pane.PaneAddress
 import dev.imkr.app.pane.PaneScreen
@@ -47,9 +48,10 @@ fun ImkrNavDisplay(
                 entry<Route.Starting> { }
                 entry<Route.Pair> { route ->
                     SecureWindow()
+                    val context = LocalContext.current
                     val pairing =
                         viewModel {
-                            PairViewModel(graph.core, graph.store, graph.io, Build.MODEL, route.link)
+                            PairViewModel(graph.core, graph.store, graph.io, phoneName(context), route.link)
                         }
                     val state by pairing.state.collectAsStateWithLifecycle()
                     state.paired?.let { paired -> LaunchedEffect(paired) { navigation.onPaired(paired) } }
