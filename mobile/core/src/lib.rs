@@ -7,8 +7,10 @@
 uniffi::setup_scaffolding!();
 
 mod client;
+mod sessions;
 
-pub use client::{ClientError, Host, ImkrClient, Paired, Pane, PaneKey, Session, State, pair};
+pub use client::{ClientError, ImkrClient, Paired, PaneKey, State, pair};
+pub use sessions::{AgentDot, AgentState, Machine, Pane, Session};
 
 /// A pairing link as `imkr remote pair` shows it in its QR code:
 /// `http://<host>:<port>/pair?code=<code>`.

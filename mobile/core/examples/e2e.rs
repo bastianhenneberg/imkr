@@ -31,11 +31,14 @@ fn main() {
 
     let client = ImkrClient::new(paired.host.clone(), paired.port, paired.token.clone());
     let state = client.state().expect("state");
-    let found = state.sessions.iter().find(|s| s.name == *session);
+    let here = &state.machines[0];
+    let found = here.sessions.iter().find(|s| s.name == *session);
     println!(
         "{}",
         serde_json::json!({ "step": "state", "machine": state.machine, "version": state.version,
-            "sessions": state.sessions.iter().map(|s| &s.name).collect::<Vec<_>>(),
+            "sessions": here.sessions.iter().map(|s| &s.name).collect::<Vec<_>>(),
+            "machines": state.machines.iter().map(|m| serde_json::json!({
+                "name": m.name, "problem": m.problem })).collect::<Vec<_>>(),
             "panes": found.map(|s| s.panes.iter().map(|p| serde_json::json!({
                 "id": p.id, "program": p.program, "dir": p.dir })).collect::<Vec<_>>()) })
     );

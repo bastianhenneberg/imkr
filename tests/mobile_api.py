@@ -29,11 +29,14 @@ root = Path(folder)
 config = root / 'config.toml'
 config.write_text(f'notifications = "off"\nname = "{MACHINE}"\nremote = false\n'
                   f'remote_listen = "127.0.0.1:{PORT}"\nbrain_inbox = false\n'
-                  'revive_sessions = false\nrevive_at_boot = false\n')
+                  'revive_sessions = false\nrevive_at_boot = false\n'
+                  # A machine ssh never reaches (the shim fails): the state lists it as off.
+                  'hosts = ["offbox"]\n')
 notify_log = root / 'notify.log'
-for shim in ('notify-send', 'ssh'):
+ssh_log = root / 'ssh.log'
+for shim, log in (('notify-send', 'PROOF_NOTIFY_LOG'), ('ssh', 'PROOF_SSH_LOG')):
     path = root / 'bin' / shim
-    path.write_text(f'#!/bin/sh\necho "{shim} $*" >> "$PROOF_NOTIFY_LOG"\nexit 1\n')
+    path.write_text(f'#!/bin/sh\necho "{shim} $*" >> "${log}"\nexit 1\n')
     path.chmod(0o755)
 runtime = root / 'run'
 runtime.mkdir(mode=0o700)
@@ -43,7 +46,7 @@ env = {k: v for k, v in os.environ.items()
 env.update(HOME=folder, XDG_STATE_HOME=folder + '/state', XDG_CONFIG_HOME=folder + '/config',
            XDG_CACHE_HOME=folder + '/cache', XDG_RUNTIME_DIR=str(runtime),
            IMKR_CONFIG=str(config), IMKR_HOSTNAME=MACHINE, SHELL='/bin/sh',
-           PROOF_NOTIFY_LOG=str(notify_log), PATH=str(root / 'bin') + ':' + os.environ['PATH'],
+           PROOF_NOTIFY_LOG=str(notify_log), PROOF_SSH_LOG=str(ssh_log), PATH=str(root / 'bin') + ':' + os.environ['PATH'],
            DBUS_SESSION_BUS_ADDRESS='unix:path=' + folder + '/no-session-bus',
            DBUS_SYSTEM_BUS_ADDRESS='unix:path=' + folder + '/no-system-bus')
 assert tomllib.loads(config.read_text())['notifications'] == 'off'
@@ -105,6 +108,19 @@ try:
     check('state: machine and session', state.get('machine') == MACHINE
           and 'work' in state.get('sessions', []) and state.get('panes'), state)
     check('sent', 'sent' in steps, steps)
+    # The machine that does not answer is there, said to be off (once a session asked it).
+    offbox = {}
+    for _ in range(100):
+        hosts = json.loads(cli('remote', 'state').stdout).get('hosts', [])
+        offbox = next((h for h in hosts if h['host'] == 'offbox'), {})
+        if offbox:
+            break
+        time.sleep(0.2)
+    check('a machine that does not answer is listed as offline', offbox.get('problem') == 'offline'
+          and offbox.get('sessions') == [], offbox)
+    machines = state.get('machines', [])
+    check('the core groups by machine, this one first', machines[:1] == [{'name': MACHINE, 'problem': None}],
+          machines)
     check('a stranger\'s token: NotPaired', steps.get('stranger', {}).get('not_paired') is True,
           steps.get('stranger'))
     # Read back through the core (`Request::Read` on the pane, before Ctrl-C ends it): once
@@ -130,8 +146,10 @@ try:
         (OUT / 'e2e.jsonl').write_text(r.stdout)
     log = (root / 'remote.log').read_text()
     check('the remote log notes the pairing', 'paired device Pixel e2e' in log, log)
-    check('no notification and no ssh left the world', not notify_log.exists(),
+    check('no notification left the world', not notify_log.exists(),
           notify_log.read_text() if notify_log.exists() else '')
+    asked = ssh_log.read_text().splitlines() if ssh_log.exists() else []
+    check('ssh only tried offbox, through the shim', asked and all('offbox' in l for l in asked), asked)
 finally:
     if remote:
         remote.terminate()

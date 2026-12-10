@@ -22,8 +22,32 @@
       }
      ],
      "keeper": true
+    },
+    {
+     "name": "site",
+     "panes": 1,
+     "windows": 1,
+     "agents": {
+      "idle": 1
+     },
+     "all_panes": [
+      {
+       "pane": 0,
+       "program": "claude",
+       "workspace": 1,
+       "dir": "site",
+       "state": "idle",
+       "since": 9
+      }
+     ],
+     "by": "proofbox:work/2"
     }
    ]
+  },
+  {
+   "host": "desktop",
+   "sessions": [],
+   "problem": "offline"
   }
  ],
  "machine": "proofbox",
@@ -35,7 +59,7 @@
      "program": "claude",
      "workspace": 2,
      "dir": "imkr",
-     "state": "waiting",
+     "state": "blocked",
      "since": 42,
      "meta": "opus 5.5 · 300k",
      "tail": "Push the branch? (y/n)",
@@ -43,7 +67,7 @@
     }
    ],
    "agents": {
-    "waiting": 1
+    "blocked": 1
    },
    "all_panes": [
     {
@@ -67,7 +91,7 @@
      "program": "claude",
      "workspace": 2,
      "dir": "imkr",
-     "state": "waiting",
+     "state": "blocked",
      "since": 42,
      "meta": "opus 5.5 · 300k",
      "tail": "Push the branch? (y/n)",

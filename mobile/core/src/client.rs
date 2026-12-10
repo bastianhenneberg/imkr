@@ -8,6 +8,7 @@ use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
 use std::time::Duration;
 
 use crate::PairLink;
+use crate::sessions::Machine;
 
 /// How long calls may take, and how much a machine may answer.
 #[derive(Debug, Clone, Copy)]
@@ -84,47 +85,15 @@ impl std::fmt::Debug for Paired {
 /// What a `Debug` print shows for a token.
 const REDACTED: &str = "<redacted>";
 
-/// What a machine shows: its sessions and those of the machines it reaches.
+/// What a machine shows: its sessions and those of the machines it reaches,
+/// grouped as imkr's sidebar groups them.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct State {
     pub machine: String,
     /// The version of imkr there.
     pub version: String,
-    pub sessions: Vec<Session>,
-    pub hosts: Vec<Host>,
-}
-
-/// Another machine, by the name the machine asked reaches it by.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct Host {
-    pub host: String,
-    pub sessions: Vec<Session>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct Session {
-    pub name: String,
-    /// Not running: `stopped` (with the machine, or a crash) or `closed`.
-    pub dormant: Option<String>,
-    pub panes: Vec<Pane>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct Pane {
-    pub id: u64,
-    /// The program in it, e.g. `claude`, or the shell.
-    pub program: String,
-    /// Its window's name, else its directory's.
-    pub dir: String,
-    /// The agent's state (`working`, `waiting`, `done`, …), empty for a
-    /// pane without an agent.
-    pub state: String,
-    /// Seconds in this state.
-    pub since: u64,
-    /// What it says it does.
-    pub title: String,
-    /// For a waiting or finished agent, the bottom of its screen.
-    pub tail: String,
+    /// The machine asked first, then those it reaches.
+    pub machines: Vec<Machine>,
 }
 
 /// A key the apps' key bar types into a pane. Not `Key`: Compose has one.
@@ -474,6 +443,8 @@ fn reason(error: &ureq::Error) -> String {
 mod wire {
     use serde::Deserialize;
 
+    use crate::sessions::{Found, Listed, agent, arrange};
+
     #[derive(Deserialize)]
     pub struct Read {
         pub text: String,
@@ -493,21 +464,33 @@ mod wire {
         #[serde(default)]
         pub sessions: Vec<Session>,
         #[serde(default)]
-        pub hosts: Vec<Host>,
+        pub hosts: Vec<OtherMachine>,
     }
 
     #[derive(Deserialize)]
-    pub struct Host {
+    pub struct OtherMachine {
         pub host: String,
         #[serde(default)]
         pub sessions: Vec<Session>,
+        /// Why it did not answer; older versions left such a machine out.
+        #[serde(default)]
+        pub problem: Option<String>,
     }
 
     #[derive(Deserialize)]
     pub struct Session {
         pub name: String,
+        /// How many panes; none for a machine's stand-in.
+        #[serde(default)]
+        pub panes: usize,
         #[serde(default)]
         pub dormant: Option<String>,
+        #[serde(default)]
+        pub by: String,
+        #[serde(default)]
+        pub keeper: bool,
+        #[serde(default)]
+        pub questions: u32,
         /// Every pane; empty from older versions of imkr.
         #[serde(default)]
         pub all_panes: Vec<Pane>,
@@ -523,6 +506,8 @@ mod wire {
         #[serde(default)]
         pub program: String,
         #[serde(default)]
+        pub workspace: u8,
+        #[serde(default)]
         pub dir: String,
         #[serde(default)]
         pub state: String,
@@ -536,25 +521,25 @@ mod wire {
 
     impl From<State> for super::State {
         fn from(state: State) -> Self {
+            let here = Listed {
+                host: None,
+                problem: None,
+                sessions: state.sessions.into_iter().map(Into::into).collect(),
+            };
+            let hosts = state.hosts.into_iter().map(|host| Listed {
+                host: Some(host.host),
+                problem: host.problem,
+                sessions: host.sessions.into_iter().map(Into::into).collect(),
+            });
             Self {
+                machines: arrange(&state.machine, std::iter::once(here).chain(hosts).collect()),
                 machine: state.machine,
                 version: state.version,
-                sessions: state.sessions.into_iter().map(Into::into).collect(),
-                hosts: state.hosts.into_iter().map(Into::into).collect(),
             }
         }
     }
 
-    impl From<Host> for super::Host {
-        fn from(host: Host) -> Self {
-            Self {
-                host: host.host,
-                sessions: host.sessions.into_iter().map(Into::into).collect(),
-            }
-        }
-    }
-
-    impl From<Session> for super::Session {
+    impl From<Session> for Found {
         fn from(session: Session) -> Self {
             let panes = if session.all_panes.is_empty() {
                 session.agent_panes
@@ -564,18 +549,23 @@ mod wire {
             Self {
                 name: session.name,
                 dormant: session.dormant,
+                pane_count: session.panes,
+                by: session.by,
+                keeper: session.keeper,
+                questions: session.questions,
                 panes: panes.into_iter().map(Into::into).collect(),
             }
         }
     }
 
-    impl From<Pane> for super::Pane {
+    impl From<Pane> for crate::sessions::Pane {
         fn from(pane: Pane) -> Self {
             Self {
                 id: pane.id,
                 program: pane.program,
+                window: pane.workspace,
                 dir: pane.dir,
-                state: pane.state,
+                agent: agent(&pane.state),
                 since: pane.since,
                 title: pane.title,
                 tail: pane.tail,
@@ -587,6 +577,7 @@ mod wire {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sessions::{AgentDot, AgentState, Pane};
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
 
@@ -661,7 +652,11 @@ mod tests {
         assert!(head.starts_with("GET /api/state HTTP/1.1\r\n"), "{head}");
         assert_eq!(state.machine, "proofbox");
         assert_eq!(state.version, "0.21.151");
-        let work = &state.sessions[0];
+        let names: Vec<&str> = state.machines.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(names, ["proofbox", "laptop", "desktop"]);
+        let here = &state.machines[0];
+        assert_eq!(here.host, None);
+        let work = &here.sessions[0];
         assert_eq!(work.name, "work");
         assert_eq!(work.dormant, None);
         let programs: Vec<&str> = work.panes.iter().map(|p| p.program.as_str()).collect();
@@ -671,20 +666,39 @@ mod tests {
             Pane {
                 id: 2,
                 program: "claude".into(),
+                window: 2,
                 dir: "imkr".into(),
-                state: "waiting".into(),
+                agent: Some(AgentState::Blocked),
                 since: 42,
                 title: "Fix the pairing".into(),
                 tail: "Push the branch? (y/n)".into(),
             }
         );
-        assert_eq!(state.sessions[1].dormant.as_deref(), Some("stopped"));
-        assert_eq!(state.sessions[1].panes, []);
+        assert_eq!(
+            work.dots,
+            [AgentDot {
+                state: AgentState::Blocked,
+                window: 2
+            }]
+        );
+        // A bee on laptop, started from `work` here, sits under it.
+        let bee = &here.sessions[1];
+        assert_eq!((bee.name.as_str(), bee.depth), ("site", 1));
+        assert_eq!(bee.host.as_deref(), Some("laptop"));
+        assert_eq!(bee.elsewhere.as_deref(), Some("laptop"));
+        // The stopped session goes apart.
+        assert_eq!(here.closed[0].name, "old");
+        assert_eq!(here.closed[0].dormant.as_deref(), Some("stopped"));
+        assert_eq!(here.closed[0].panes, []);
         // An older imkr there lists only its agents.
-        let laptop = &state.hosts[0];
-        assert_eq!(laptop.host, "laptop");
+        let laptop = &state.machines[1];
+        assert_eq!(laptop.host.as_deref(), Some("laptop"));
+        assert_eq!(laptop.sessions[0].name, "main");
+        assert!(laptop.sessions[0].keeper);
         assert_eq!(laptop.sessions[0].panes[0].id, 4);
-        assert_eq!(laptop.sessions[0].panes[0].state, "working");
+        assert_eq!(laptop.sessions[0].panes[0].agent, Some(AgentState::Working));
+        // A machine that did not answer, with why.
+        assert_eq!(state.machines[2].problem.as_deref(), Some("offline"));
     }
 
     #[test]
