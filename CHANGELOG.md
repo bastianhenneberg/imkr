@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.154 — 2026-12-10
 
 - The Android app's session list looks like imkr's sidebar: grouped by machine (one that is off
   greyed and shut, one without sessions says so), keepers first with ⚑ and their bees under them,
