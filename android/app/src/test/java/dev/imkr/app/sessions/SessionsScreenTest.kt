@@ -178,6 +178,22 @@ class SessionsScreenTest {
     }
 
     @Test
+    fun `the name to forget is the one the machine uses now`() {
+        // Paired as "Pixel 8", renamed on the machine to "handy" since.
+        show(SessionsUiState.Shown(STATE.copy(device = "handy")))
+        compose.onNodeWithText("Unpair").performClick()
+        compose.onNodeWithText("“handy” until you run there: imkr remote forget handy", substring = true).assertExists()
+        compose.onNodeWithText("Pixel 8", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun `before the machine answers the name paired under is shown`() {
+        show(SessionsUiState.Loading)
+        compose.onNodeWithText("Unpair").performClick()
+        compose.onNodeWithText("imkr remote forget 'Pixel 8'", substring = true).assertExists()
+    }
+
+    @Test
     fun `unpairing asks first and says what the machine keeps`() {
         show(SessionsUiState.Shown(STATE))
         compose.onNodeWithText("Unpair").performClick()

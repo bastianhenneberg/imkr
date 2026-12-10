@@ -96,6 +96,7 @@ val STATE =
     State(
         machine = "codingmachine",
         version = "0.21.153",
+        device = null,
         machines =
             listOf(
                 Machine(

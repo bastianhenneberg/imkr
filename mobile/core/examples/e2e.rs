@@ -36,6 +36,7 @@ fn main() {
     println!(
         "{}",
         serde_json::json!({ "step": "state", "machine": state.machine, "version": state.version,
+            "device": state.device,
             "sessions": here.sessions.iter().map(|s| &s.name).collect::<Vec<_>>(),
             "machines": state.machines.iter().map(|m| serde_json::json!({
                 "name": m.name, "problem": m.problem })).collect::<Vec<_>>(),

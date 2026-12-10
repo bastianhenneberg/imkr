@@ -92,6 +92,9 @@ pub struct State {
     pub machine: String,
     /// The version of imkr there.
     pub version: String,
+    /// The name the machine knows this device by now: renamed there, it
+    /// changes here. None from an imkr too old to say.
+    pub device: Option<String>,
     /// The machine asked first, then those it reaches.
     pub machines: Vec<Machine>,
 }
@@ -462,6 +465,8 @@ mod wire {
         pub machine: String,
         pub version: String,
         #[serde(default)]
+        pub device: Option<String>,
+        #[serde(default)]
         pub sessions: Vec<Session>,
         #[serde(default)]
         pub hosts: Vec<OtherMachine>,
@@ -535,6 +540,7 @@ mod wire {
                 machines: arrange(&state.machine, std::iter::once(here).chain(hosts).collect()),
                 machine: state.machine,
                 version: state.version,
+                device: state.device,
             }
         }
     }
@@ -652,6 +658,8 @@ mod tests {
         assert!(head.starts_with("GET /api/state HTTP/1.1\r\n"), "{head}");
         assert_eq!(state.machine, "proofbox");
         assert_eq!(state.version, "0.21.151");
+        // Paired as something else, renamed on the machine since: its name now.
+        assert_eq!(state.device.as_deref(), Some("handy"));
         let names: Vec<&str> = state.machines.iter().map(|m| m.name.as_str()).collect();
         assert_eq!(names, ["proofbox", "laptop", "desktop"]);
         let here = &state.machines[0];

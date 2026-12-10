@@ -107,6 +107,7 @@ try:
     state = steps.get('state', {})
     check('state: machine and session', state.get('machine') == MACHINE
           and 'work' in state.get('sessions', []) and state.get('panes'), state)
+    check('the state names the device as the machine knows it', state.get('device') == 'Pixel e2e', state)
     check('sent', 'sent' in steps, steps)
     # The machine that does not answer is there, said to be off (once a session asked it).
     offbox = {}

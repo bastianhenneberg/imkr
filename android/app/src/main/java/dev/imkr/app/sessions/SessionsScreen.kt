@@ -57,8 +57,8 @@ import uniffi.imkr_mobile.Session
 
 /**
  * The sessions on the paired [machine] and on the machines it reaches, as
- * imkr's sidebar lists them; [device] is the name the machine knows this
- * phone by.
+ * imkr's sidebar lists them; [device] is the name this phone was paired
+ * under, shown until the machine says what it calls the phone now.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -71,7 +71,9 @@ fun SessionsScreen(
 ) {
     var asking by rememberSaveable { mutableStateOf(false) }
     if (asking) {
-        Unpair(machine, device, onConfirm = actions::unpair, onDismiss = { asking = false })
+        // Renamed on the machine, the phone is listed under its new name: that is the one to forget.
+        val named = (state as? SessionsUiState.Shown)?.state?.device ?: device
+        Unpair(machine, named, onConfirm = actions::unpair, onDismiss = { asking = false })
     }
     Scaffold(
         modifier = modifier,
