@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.21.155 — 2026-12-10
+
+- imkr builds and runs on macOS (Apple silicon, `aarch64-apple-darwin`). Everything that asks the
+  system about processes (working directory, command line, environment, children, the binary
+  that was replaced, open files, mounts) goes through one platform module: Linux reads `/proc` and
+  signals through a pidfd as before; macOS asks libproc, sysctl and kqueue. The release has a
+  `imkr-aarch64-apple-darwin.tar.gz` with its checksum; `install.sh`, `imkr upgrade` and
+  `imkr hosts sync` pick it on a Mac. CI runs fmt, clippy and the tests on macOS too.
+- What is weaker on macOS: a signal is sent after checking the process is still the one imkr
+  started (Linux's pidfd makes that exact); a passed descriptor gets close-on-exec just after it
+  arrives; the environment of Apple's own system binaries can't be read (agents such as Claude
+  are not affected); desktop notifications and images from the clipboard aren't there yet. The
+  Hyprland screen backend and the systemd boot unit stay Linux only.
+
 ## 0.21.154 — 2026-12-10
 
 - The Android app's session list looks like imkr's sidebar: grouped by machine (one that is off
