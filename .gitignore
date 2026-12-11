@@ -1,3 +1,4 @@
 /target
 # Private notes for local agents, never published.
 CLAUDE.local.md
+__pycache__/
