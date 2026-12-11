@@ -3,6 +3,7 @@
 package dev.imkr.app.pairing
 
 import dev.imkr.app.FakeCore
+import dev.imkr.app.FakeLog
 import dev.imkr.app.FakeStore
 import dev.imkr.app.GOOD_LINK
 import dev.imkr.app.LINK
@@ -26,9 +27,10 @@ class PairViewModelTest {
 
     private val core = FakeCore()
     private val store = FakeStore()
+    private val log = FakeLog()
 
     private fun viewModel(openedLink: String? = null) =
-        PairViewModel(core, store, main.dispatcher, deviceName = "Pixel 9", openedLink = openedLink)
+        PairViewModel(core, store, log, main.dispatcher, deviceName = "Pixel 9", openedLink = openedLink)
 
     @Test
     fun `a pasted link is read and asks to confirm`() {
@@ -136,5 +138,16 @@ class PairViewModelTest {
             vm.forgetCode()
             advanceUntilIdle()
             assertEquals(paired(), vm.state.value.paired)
+        }
+
+    @Test
+    fun `details show what the pairing log noted`() =
+        runTest(main.dispatcher) {
+            log.note("unreadable by main: javax.crypto.AEADBadTagException: null")
+            val vm = viewModel()
+            assertNull(vm.state.value.details)
+            vm.onDetails()
+            advanceUntilIdle()
+            assertEquals("unreadable by main: javax.crypto.AEADBadTagException: null", vm.state.value.details)
         }
 }

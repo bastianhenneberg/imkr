@@ -11,4 +11,7 @@ interface PairActions {
     fun onDeviceNameChange(name: String)
 
     fun onConfirm()
+
+    /** Shows why the stored pairing could not be read. */
+    fun onDetails()
 }

@@ -13,8 +13,11 @@ import dev.imkr.app.notify.ServiceLiveControl
 import dev.imkr.app.notify.SystemBackground
 import dev.imkr.app.notify.SystemNotifier
 import dev.imkr.app.notify.UnifiedPushPlatform
+import dev.imkr.app.pairing.FilePairingLog
 import dev.imkr.app.pairing.KeystorePairingStore
+import dev.imkr.app.pairing.PairingLog
 import dev.imkr.app.pairing.PairingStore
+import dev.imkr.app.pairing.SharedPairingStore
 import dev.imkr.app.pane.PhoneSizeStore
 import dev.imkr.app.pane.PreferencesPhoneSizeStore
 import dev.imkr.app.sessions.FoldStore
@@ -34,10 +37,16 @@ class AppGraph(
     context: Context,
     val core: Core = RustCore,
     val io: CoroutineDispatcher = Dispatchers.IO,
-    val store: PairingStore = KeystorePairingStore(File(context.noBackupFilesDir, "pairing")),
     val folds: FoldStore = PreferencesFoldStore(context),
     val appVersion: String = context.getString(R.string.app_version),
 ) {
+    /** What happened to the stored pairing, shown when it cannot be read. */
+    val pairingLog: PairingLog = FilePairingLog(File(context.noBackupFilesDir, "pairing-log"), appVersion)
+
+    /** The one store of the pairing every part of the app reads. */
+    val store: PairingStore =
+        SharedPairingStore(KeystorePairingStore(File(context.noBackupFilesDir, "pairing"), pairingLog))
+
     /** Whether panes take the phone's size, kept between starts. */
     val phoneSize: PhoneSizeStore = PreferencesPhoneSizeStore(context)
 

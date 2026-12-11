@@ -353,6 +353,12 @@ uninstall it first, and pair again, since the pairing goes with the app.</p>
 (<em>The machine runs imkr 0.21.157: get the app for it</em>); tapping it opens that release's APK in the
 browser. The app learns the version from the machine it already talks to (<code>/api/state</code>), and asks
 nobody else.</p>
+<p>The pairing is kept encrypted with a key in the phone's Keystore, and nothing in the app deletes
+it except <em>Unpair</em> or the machine refusing it. If the phone cannot read it (right after an update,
+a Keystore that does not answer yet), the app says so on the pairing screen and keeps reading it
+for an hour, moving on to the sessions as soon as it reads. <em>Details</em> on that screen shows why
+each read failed (the exception, which key, where the key lives: StrongBox, TEE or software) and
+<em>Copy</em> puts it on the clipboard for a bug report; it holds no token and no address.</p>
 <p>Building it yourself: <code>android/build.sh</code> builds the core, runs the app's checks and leaves
 <code>app-release-unsigned.apk</code> (not installable as is) and <code>app-debug.apk</code> in
 <code>android/app/build/outputs/apk/</code>. <code>android/release.sh VERSION</code> makes the signed

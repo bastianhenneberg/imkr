@@ -69,7 +69,14 @@ fun ImkrNavDisplay(
                     val context = LocalContext.current
                     val pairing =
                         viewModel {
-                            PairViewModel(graph.core, graph.store, graph.io, phoneName(context), route.link)
+                            PairViewModel(
+                                graph.core,
+                                graph.store,
+                                graph.pairingLog,
+                                graph.io,
+                                phoneName(context),
+                                route.link,
+                            )
                         }
                     val state by pairing.state.collectAsStateWithLifecycle()
                     state.paired?.let { paired -> LaunchedEffect(paired) { navigation.onPaired(paired) } }

@@ -6,6 +6,7 @@ import dev.imkr.app.core.Live
 import dev.imkr.app.core.Watch
 import dev.imkr.app.notify.NoticeChoice
 import dev.imkr.app.notify.NoticeStore
+import dev.imkr.app.pairing.PairingLog
 import dev.imkr.app.pairing.PairingStore
 import dev.imkr.app.pairing.Stored
 import dev.imkr.app.pane.PhoneSizeStore
@@ -414,6 +415,17 @@ class FakeClient : Client {
     override fun close() {
         closed = true
     }
+}
+
+/** A pairing log in memory. */
+class FakeLog : PairingLog {
+    private val lines = mutableListOf<String>()
+
+    override fun note(event: String) {
+        lines += event
+    }
+
+    override fun text(): String = lines.joinToString("\n")
 }
 
 /** A pairing store holding [stored]; its first [unreadable] reads find it [Stored.Lost]. */

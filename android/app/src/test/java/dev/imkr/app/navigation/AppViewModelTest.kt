@@ -11,6 +11,7 @@ import dev.imkr.app.pairedOverTls
 import dev.imkr.app.pairing.Stored
 import dev.imkr.app.pane.PaneAddress
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -92,24 +93,69 @@ class AppViewModelTest {
             val vm = started(store)
             advanceUntilIdle()
             assertEquals(listOf(Route.Pair(reason = PairAgain.Lost)), vm.backStack)
-            assertEquals(4, store.reads)
             assertEquals(0, store.cleared)
             assertEquals(Stored.Lost, store.stored)
         }
 
     @Test
-    fun `unreadable at every read, nothing is deleted and the next start is paired`() =
+    fun `after the pair again screen, the next start still asks for the same reason`() =
         runTest(main.dispatcher) {
-            // All four reads of this start fail; the next start (the same file) reads it.
-            val store = FakeStore(Stored.Found(pairedOverTls()), unreadable = 4)
-            val first = started(store)
+            // 0.21.159 deleted here: the next start found nothing and said nothing.
+            val store = FakeStore(Stored.Lost)
+            started(store)
             advanceUntilIdle()
-            assertEquals(listOf(Route.Pair(reason = PairAgain.Lost)), first.backStack)
-            assertEquals(0, store.cleared)
             val next = started(store)
             advanceUntilIdle()
-            assertEquals(listOf(Route.Sessions), next.backStack)
-            assertEquals(pairedOverTls(), next.paired)
+            assertEquals(listOf(Route.Pair(reason = PairAgain.Lost)), next.backStack)
+            assertEquals(0, store.cleared)
+            assertEquals(Stored.Lost, store.stored)
+        }
+
+    @Test
+    fun `unreadable for longer than the first reads, it is read on and the sessions come back`() =
+        runTest(main.dispatcher) {
+            // Measured on the phone after an update: the screen's first reads fail,
+            // the live service reads it minutes later. The screen reads on too.
+            val store = FakeStore(Stored.Found(pairedOverTls()), unreadable = 4 + 5)
+            val vm = started(store)
+            advanceTimeBy(2_000)
+            assertEquals(listOf(Route.Pair(reason = PairAgain.Lost)), vm.backStack)
+            advanceUntilIdle()
+            assertEquals(listOf(Route.Sessions), vm.backStack)
+            assertEquals(pairedOverTls(), vm.paired)
+            assertEquals(0, store.cleared)
+            assertEquals(4 + 5 + 1, store.reads)
+        }
+
+    @Test
+    fun `reading on stops after an hour, and when the person pairs anew`() =
+        runTest(main.dispatcher) {
+            val lost = FakeStore(Stored.Lost)
+            val vm = started(lost)
+            advanceUntilIdle()
+            val reads = lost.reads
+            advanceTimeBy(3_600_000)
+            assertEquals(reads, lost.reads)
+            assertEquals(listOf(Route.Pair(reason = PairAgain.Lost)), vm.backStack)
+
+            val store = FakeStore(Stored.Found(pairedOverTls()), unreadable = 4 + 3)
+            val pairing = started(store)
+            advanceTimeBy(2_000)
+            pairing.onPaired(paired())
+            advanceUntilIdle()
+            assertEquals(paired(), pairing.paired)
+            assertEquals(listOf(Route.Sessions), pairing.backStack)
+        }
+
+    @Test
+    fun `a link opened behind the pair again screen is not taken away by reading on`() =
+        runTest(main.dispatcher) {
+            val store = FakeStore(Stored.Found(pairedOverTls()), unreadable = 4 + 3)
+            val vm = started(store)
+            advanceTimeBy(2_000)
+            vm.openLink(GOOD_LINK)
+            advanceUntilIdle()
+            assertEquals(listOf(Route.Pair(link = GOOD_LINK)), vm.backStack)
         }
 
     @Test

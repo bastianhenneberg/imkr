@@ -14,7 +14,10 @@
     <string name="pair_other_link">Other link</string>
     <string name="pair_confirm">Pair</string>
     <string name="pair_revoked">The machine does not know this device any more: pair it again.</string>
-    <string name="pair_lost">The pairing stored on this phone cannot be read any more (a restore or a new screen lock): pair again.</string>
+    <string name="pair_details">Details</string>
+    <string name="pair_details_none">Nothing noted.</string>
+    <string name="pair_details_copy">Copy</string>
+    <string name="pair_lost">The pairing stored on this phone cannot be read right now. The app keeps trying for an hour; if it stays unreadable, pair again.</string>
 
     <string name="sessions_update">The machine runs imkr %1$s: get the app for it</string>
     <string name="sessions_retry">Try again</string>

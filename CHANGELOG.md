@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- Android app: a pairing the phone could not read right after an update stays usable. Every part
+  of the app (screens, live connection, pushes) shares one store that reads the Keystore one call
+  at a time, so the screen and the live service starting together no longer race for the key;
+  once read, the pairing is kept in memory and no later failed read takes it away from the screen
+  while the live service is using it.
+- Android app: the pairing screen that says the pairing cannot be read keeps reading it for an
+  hour and moves on to the sessions as soon as it reads. *Details* shows why each read failed (the
+  exception and its causes, which key, StrongBox, TEE or software) with *Copy* for a bug report.
+- Android app: a new pairing gets a key under a second alias, and the old key goes only once the
+  new file is in place: no moment, not even a crash while pairing, leaves a pairing without its
+  key. Pairings stored before keep working.
+
 ## 0.21.161 — 2026-12-11
 
 - The Android app draws a pane in its own font, Adwaita Mono (OFL-1.1, cut to about 350 KB a

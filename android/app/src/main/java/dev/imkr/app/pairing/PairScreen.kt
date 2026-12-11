@@ -1,5 +1,6 @@
 package dev.imkr.app.pairing
 
+import android.content.ClipData
 import android.view.View
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -20,20 +22,26 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.imkr.app.R
 import dev.imkr.app.navigation.PairAgain
 import dev.imkr.app.ui.problemText
+import kotlinx.coroutines.launch
 import uniffi.imkr_mobile.PairLink
 
 /**
@@ -66,6 +74,7 @@ fun PairScreen(
                         PairAgain.Revoked -> R.string.pair_revoked
                     }
                 Text(stringResource(text), color = MaterialTheme.colorScheme.error)
+                if (it == PairAgain.Lost) Details(state.details, actions)
             }
             val link = state.link
             if (link == null) {
@@ -74,6 +83,29 @@ fun PairScreen(
                 Confirmation(link, state, actions)
             }
         }
+    }
+}
+
+/** Why the stored pairing could not be read, to copy into a bug report: behind a button, it is for asking. */
+@Composable
+private fun Details(
+    details: String?,
+    actions: PairActions,
+) {
+    if (details == null) {
+        TextButton(onClick = actions::onDetails) { Text(stringResource(R.string.pair_details)) }
+        return
+    }
+    val shown = details.ifEmpty { stringResource(R.string.pair_details_none) }
+    SelectionContainer {
+        Text(shown, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+    }
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    OutlinedButton(
+        onClick = { scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("imkr pairing", shown))) } },
+    ) {
+        Text(stringResource(R.string.pair_details_copy))
     }
 }
 

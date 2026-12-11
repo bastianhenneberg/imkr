@@ -31,6 +31,8 @@ data class PairUiState(
     val problem: Problem? = null,
     /** Paired: the app moves on. */
     val paired: Paired? = null,
+    /** What happened to the stored pairing, once asked for: shown to copy. */
+    val details: String? = null,
 )
 
 /**
@@ -40,6 +42,7 @@ data class PairUiState(
 class PairViewModel(
     private val core: Core,
     private val store: PairingStore,
+    private val log: PairingLog,
     private val io: CoroutineDispatcher,
     deviceName: String,
     openedLink: String?,
@@ -72,6 +75,13 @@ class PairViewModel(
             } catch (_: PairLinkException.BadCertificate) {
                 it.copy(linkProblem = LinkProblem.BadCertificate)
             }
+        }
+    }
+
+    override fun onDetails() {
+        viewModelScope.launch {
+            val text = withContext(io) { log.text() }
+            mutableState.update { it.copy(details = text) }
         }
     }
 

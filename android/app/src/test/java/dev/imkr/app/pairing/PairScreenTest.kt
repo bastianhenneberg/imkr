@@ -54,6 +54,10 @@ class PairScreenTest {
         override fun onConfirm() {
             asked += "confirm"
         }
+
+        override fun onDetails() {
+            asked += "details"
+        }
     }
 
     private val recorder = Recorder()
@@ -148,7 +152,23 @@ class PairScreenTest {
     @Test
     fun `a lost pairing asks to pair again`() {
         show(PairAgain.Lost)
-        compose.onNodeWithText("cannot be read any more", substring = true).assertExists()
+        compose.onNodeWithText("cannot be read right now", substring = true).assertExists()
+    }
+
+    @Test
+    fun `a lost pairing offers its details, and shows them once asked`() {
+        show(PairAgain.Lost)
+        compose.onNodeWithText("Details").performClick()
+        assertEquals(listOf("details"), recorder.asked)
+        recorder.state = recorder.state.copy(details = "unreadable by main: javax.crypto.AEADBadTagException: null")
+        compose.onNodeWithText("AEADBadTagException", substring = true).assertExists()
+        compose.onNodeWithText("Copy").assertExists()
+    }
+
+    @Test
+    fun `a revoked pairing offers no details`() {
+        show(PairAgain.Revoked)
+        compose.onNodeWithText("Details").assertDoesNotExist()
     }
 
     @Test

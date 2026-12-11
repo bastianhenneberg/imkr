@@ -13,6 +13,7 @@ import dev.imkr.app.pairing.PairingStore
 import dev.imkr.app.pairing.Stored
 import dev.imkr.app.pane.PaneAddress
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -73,6 +74,9 @@ class AppViewModel(
     /** A notification tapped while the stored pairing was still being read. */
     private var paneEarly: Route.Pane? = null
 
+    /** Reading on behind the "pair again" screen. */
+    private var readingOn: Job? = null
+
     init {
         viewModelScope.launch {
             when (val stored = readStored()) {
@@ -88,6 +92,7 @@ class AppViewModel(
 
                 Stored.Lost -> {
                     showOnly(Route.Pair(reason = PairAgain.Lost))
+                    readingOn = launch { readOn() }
                 }
             }
             openedEarly?.let(::openLink)
@@ -109,6 +114,38 @@ class AppViewModel(
             stored = withContext(io) { store.load() }
         }
         return stored
+    }
+
+    /**
+     * The stored pairing, read on behind the "pair again" screen while it cannot
+     * be read, waits growing from [READ_ON_FIRST_MS] to [READ_ON_LONGEST_MS] for
+     * [READ_ON_FOR_MS]: a Keystore that does not answer for longer than the
+     * first reads, right after an update, still gives the pairing back, and the
+     * app moves on to the sessions. Ends when the person pairs or opens a link.
+     */
+    private suspend fun readOn() {
+        var wait = READ_ON_FIRST_MS
+        var waited = 0L
+        while (waited < READ_ON_FOR_MS) {
+            delay(wait)
+            waited += wait
+            wait = (wait * 2).coerceAtMost(READ_ON_LONGEST_MS)
+            when (val stored = withContext(io) { store.load() }) {
+                is Stored.Found -> {
+                    if (backStack.lastOrNull() == Route.Pair(reason = PairAgain.Lost)) {
+                        paired = stored.paired
+                        showOnly(Route.Sessions)
+                    }
+                    return
+                }
+
+                Stored.Nothing -> {
+                    return
+                }
+
+                Stored.Lost -> {}
+            }
+        }
     }
 
     /**
@@ -149,17 +186,20 @@ class AppViewModel(
             return
         }
         openedEarly = null
+        readingOn?.cancel()
         if (backStack.lastOrNull() is Route.Pair) backStack.removeAt(backStack.lastIndex)
         backStack.add(Route.Pair(link = link))
     }
 
     fun onPaired(now: Paired) {
+        readingOn?.cancel()
         paired = now
         showOnly(Route.Sessions)
     }
 
     /** Drops the pairing, its key included, and asks to pair again. */
     fun forget(reason: PairAgain?) {
+        readingOn?.cancel()
         paired?.let(onForget)
         paired = null
         showOnly(Route.Pair(reason = reason))
@@ -186,5 +226,13 @@ class AppViewModel(
 
         /** The wait between two reads. */
         const val READ_AGAIN_MS = 500L
+
+        /** The first wait when reading on, doubled each time up to [READ_ON_LONGEST_MS]. */
+        const val READ_ON_FIRST_MS = 2_000L
+
+        const val READ_ON_LONGEST_MS = 300_000L
+
+        /** How long it reads on: an unreadable pairing that stays so is a matter for pairing again. */
+        const val READ_ON_FOR_MS = 3_600_000L
     }
 }

@@ -198,6 +198,13 @@ When the paired machine runs a newer imkr than the app, the session list says so
 browser. The app learns the version from the machine it already talks to (`/api/state`), and asks
 nobody else.
 
+The pairing is kept encrypted with a key in the phone's Keystore, and nothing in the app deletes
+it except *Unpair* or the machine refusing it. If the phone cannot read it (right after an update,
+a Keystore that does not answer yet), the app says so on the pairing screen and keeps reading it
+for an hour, moving on to the sessions as soon as it reads. *Details* on that screen shows why
+each read failed (the exception, which key, where the key lives: StrongBox, TEE or software) and
+*Copy* puts it on the clipboard for a bug report; it holds no token and no address.
+
 Building it yourself: `android/build.sh` builds the core, runs the app's checks and leaves
 `app-release-unsigned.apk` (not installable as is) and `app-debug.apk` in
 `android/app/build/outputs/apk/`. `android/release.sh VERSION` makes the signed
