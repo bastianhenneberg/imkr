@@ -50,8 +50,9 @@ sessions across machines, is imkr's own.
 - **Nothing restarts.** `imkr update` swaps the binary under running shells and attached
   terminals. Windows move between sessions with their programs running. After a reboot the
   layout comes back and agents resume their conversations.
-- **On the phone.** `imkr remote` puts every machine's agents, an inbox and any pane into a browser,
-  in your VPN, paired once with a QR code.
+- **On the phone.** `imkr remote` puts every machine's agents, an inbox and any pane into a browser
+  or the Android app, in your VPN, paired once with a QR code; the app speaks TLS to the machine's
+  own certificate, whose fingerprint is in the QR code.
 - **A notepad per pane.** `Ctrl+B t` keeps the thoughts you do not want to throw at a working
   agent yet; one key hands a note over later, once it is idle. Saved with the pane.
 - **Plugins** are plain programs in a popup, from a file or a git catalog of your own.

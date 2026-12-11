@@ -217,11 +217,14 @@ request did not reach the machine.</p>
 addresses from 100.64.0.0/10), else only on 127.0.0.1, port 4657; <code>--listen</code> or <code>remote_listen</code>
 picks another address. Put it on a VPN, not the open internet: with the phone in the same
 tailnet or NetBird network, <code>http://&lt;address&gt;:4657</code> is all it takes. In the home Wi-Fi,
-<code>--listen 192.168.1.10</code> works too; <code>0.0.0.0</code> (every network) only with care.</p>
+<code>--listen 192.168.1.10</code> works too, but the page and its cookie then cross the Wi-Fi unencrypted;
+<code>0.0.0.0</code> (every network) only with care. The Android app needs neither: it speaks TLS to the
+machine's own certificate and can be let in from the Wi-Fi alone (<code>remote_tls_listen</code>, below).</p>
 <pre><code class="language-bash">imkr remote                 # serve; prints the address, and a code if no device is paired yet
 imkr remote pair            # a QR code and code to pair another device, ten minutes, five tries
 imkr remote devices         # the paired devices
 imkr remote forget phone    # unpair one (or `all`)
+imkr remote rotate-cert     # a new certificate for the apps (they pair again)
 </code></pre>
 <p><em>Whole session</em>, at the top of an opened session, shows imkr itself in the browser: every
 window, the sidebar, <code>Ctrl+B</code> and its menus, as in a terminal. With a Bluetooth keyboard (and
@@ -237,24 +240,64 @@ starts it when nothing answers on its address, after a reboot too, and it moves 
 by itself after an update.</p>
 <pre><code class="language-toml">remote = true
 remote_listen = &quot;100.64.56.232:4657&quot;   # optional
+remote_tls_listen = &quot;192.168.1.20&quot;     # optional: the apps from the home Wi-Fi, see below
 </code></pre>
 <p>Configs from 0.21.153 and earlier call these keys <code>web</code> and <code>web_listen</code>, and the state files
 <code>web-devices.json</code> and so on: the first imkr that runs renames them once, paired devices
 included. A key or file that already exists under the new name wins; the old one is left alone.</p>
 <p>Without HTTPS a browser will not install the page as an app; it works as a page all the same. For
 HTTPS put it behind <code>tailscale serve 4657</code> or the reverse proxy of your NetBird or other server.</p>
-<h3 id="for-the-apps">For the apps</h3>
-<p>The native apps pair through the same code, as JSON, and then send their token as
+<h3 id="for-the-apps-tls-with-the-machines-own-certificate">For the apps: TLS with the machine's own certificate</h3>
+<p>The apps talk to <code>imkr remote</code> over TLS (1.3 only, with post-quantum key exchange) on a port of
+their own: 4658 on the same address as the page, or where <code>remote_tls_listen</code> says. The page stays
+on plain HTTP: a self-signed certificate in a browser only teaches people to click its warning
+away, and the page has its VPN.</p>
+<p>The certificate is made the first time <code>imkr remote</code> or <code>imkr remote pair</code> runs, self-signed,
+and kept with the key in <code>~/.local/state/imkr/remote-tls.pem</code> (mode 0600); every restart uses it
+again. The pairing link carries its SHA-256 fingerprint next to the page's address:</p>
+<pre><code class="language-text">http://100.64.1.2:4657/pair?code=ABCD-EFGH&amp;tls=100.64.1.2:4658&amp;fp=3f9a…
+</code></pre>
+<p>A browser opens the page and ignores the rest; the app goes to <code>tls=</code> and trusts exactly the
+certificate <code>fp</code> names, and only a server that proves it holds that certificate's key (the TLS
+handshake's signature is checked, not just the certificate shown). <code>imkr remote pair</code> prints the
+fingerprint too (<code>SHA-256 3F:9A:…</code>), to compare by eye.</p>
+<p>What the fingerprint protects against: anyone between the phone and the machine — on the Wi-Fi,
+a router, a hijacked address — who answers in the machine's place. Without the machine's key they
+can't complete the handshake, so the app stops before it sends its token or a keystroke, and says
+the machine is not the one it was paired with. It does not protect a machine whose key file was
+copied: then <code>imkr remote rotate-cert</code>. The QR code on your own screen is the trust: no
+certificate authority, no name, no expiry is involved, and the app never takes a new certificate
+by itself.</p>
+<p><code>imkr remote rotate-cert</code> makes a new certificate. Every app paired before then refuses the
+machine (<em>not the machine this phone was paired with</em>) until it is paired again with
+<code>imkr remote pair</code>; <code>imkr remote forget</code> removes the old entries. A running <code>imkr remote</code> serves the
+new certificate from its next connection on.</p>
+<p><strong>In the home Wi-Fi.</strong> By default the TLS port listens where the page does: the VPN address, or
+127.0.0.1. To let the app in from the LAN without a VPN, opt in:</p>
+<pre><code class="language-toml">remote_tls_listen = &quot;192.168.1.20&quot;     # this machine's LAN address (port 4658), or &quot;0.0.0.0&quot;
+</code></pre>
+<p>Only the apps' API is served there (<code>/api/…</code>), never the page or its terminals, and every request
+still needs the device's token. Pair while the phone is on that network, so the link names the LAN
+address (with <code>0.0.0.0</code> it names the VPN address if there is one, else a private one). Let the port
+in on the firewall: <code>sudo ufw allow in on wlan0 to any port 4658 proto tcp</code>.</p>
+<p><strong>Phones paired before TLS</strong> keep working: their pairing has no fingerprint, so the app speaks
+plain HTTP to the page's port as before, and only to loopback or a VPN address (100.64.0.0/10,
+inside WireGuard). At its next start the app asks the machine, over that same WireGuard-protected
+connection and with its token, where the TLS port is and which certificate it shows
+(<code>GET /api/tls</code>), connects over TLS with that certificate pinned, and keeps the new pairing once
+that worked; if it doesn't (an older imkr, the port blocked), it stays as it was and tries at the
+next start. No re-pairing: the fingerprint comes over the channel that already carried the token.
+A new pairing link without <code>tls=</code>/<code>fp=</code> (from an older imkr) pairs the old way, VPN only.</p>
+<p>The apps pair through the same code as the page, as JSON, and then send their token as
 <code>Authorization: Bearer &lt;token&gt;</code> instead of a cookie. A code is good once and for five wrong tries,
-whether the page or an app tries it; a code that ran out is only said to have expired. The apps
-speak plain HTTP only to loopback and VPN addresses (100.64.0.0/10, Tailscale and NetBird, inside
-WireGuard) and refuse every other address before they connect.</p>
+whether the page or an app tries it; a code that ran out is only said to have expired.</p>
 <pre><code class="language-text">POST /api/pair   {&quot;code&quot;: &quot;ABCD-EFGH&quot;, &quot;name&quot;: &quot;Pixel&quot;}
               →  {&quot;token&quot;: &quot;…&quot;, &quot;name&quot;: &quot;Pixel&quot;, &quot;machine&quot;: &quot;laptop&quot;, &quot;version&quot;: &quot;…&quot;}
 GET  /api/state                        Authorization: Bearer &lt;token&gt;
 POST /api/send   {&quot;session&quot;, &quot;pane&quot;, &quot;text&quot;, &quot;enter&quot;, &quot;host&quot;?}   Authorization: Bearer &lt;token&gt;
 POST /api/keys   {&quot;session&quot;, &quot;pane&quot;, &quot;keys&quot;: [&quot;esc&quot;, &quot;ctrl-c&quot;, …], &quot;host&quot;?}
 POST /api/read   {&quot;session&quot;, &quot;pane&quot;, &quot;lines&quot;?, &quot;host&quot;?}  →  {&quot;text&quot;: &quot;…&quot;}
+GET  /api/tls    →  {&quot;host&quot;: null | &quot;192.168.1.20&quot;, &quot;port&quot;: 4658, &quot;fingerprint&quot;: &quot;3f9a…&quot;}
 </code></pre>
 <p><code>/api/keys</code> types named keys as the user: those of <code>imkr send --key</code> and <code>ctrl-c</code>, which only the
 user may type (an agent's <code>imkr send --key ctrl-c</code> is refused). <code>/api/read</code> gives a pane's last

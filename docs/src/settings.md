@@ -106,6 +106,7 @@ about *this* machine and would be wrong anywhere else, so they never go either w
 | `name` | what the other machines call this one |
 | `hosts` | the machines this one shows |
 | `remote`, `remote_listen` | whether and where `imkr remote` listens (`web`, `web_listen` before; renamed by themselves) |
+| `remote_tls_listen` | where `imkr remote` serves the apps over TLS; a LAN address opts in to the home Wi-Fi (default: `remote_listen`'s address, port 4658) |
 | `computer_use`, `computer_use_monitor` | whether agents may use this screen, and which one — see [seeing and driving the screen](computer-use.md) |
 
 A machine nobody sits at can stand on `computer_use = "on"` for good while your laptop keeps

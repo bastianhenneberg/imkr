@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- `imkr remote` serves the apps' API over TLS 1.3 (post-quantum key exchange) on a port of its
+  own, 4658 next to the page's 4657, with a self-signed certificate of the machine: made once,
+  kept in `remote-tls.pem` (0600) next to the other state, used again after restarts. The pairing
+  link and `imkr remote pair` carry its SHA-256 fingerprint; the app trusts exactly that
+  certificate and checks that the server holds its key, so whoever answers in the machine's place
+  gets neither the token nor a keystroke. The page stays on plain HTTP.
+- `imkr remote rotate-cert` makes a new certificate; apps paired before must pair again.
+- `remote_tls_listen` opts in to the apps from the home Wi-Fi (a LAN address, or `0.0.0.0`):
+  only the apps' API is served there, the token still required. Default: where the page listens.
+- Phones paired before TLS move to it by themselves at the app's next start: they ask for the
+  port and certificate over the VPN connection they already trust (`GET /api/tls`), prove it works
+  over TLS and keep it. Without it they keep plain HTTP, inside a VPN only, as before.
+- The app says when a machine shows another certificate (*not the machine this phone was paired
+  with*) and when a pairing link's certificate part is damaged. The core speaks HTTP itself now
+  (ureq is gone): one request, one deadline, one size limit, plain or pinned TLS.
+
 ## 0.21.155 — 2026-12-10
 
 - imkr builds and runs on macOS (Apple silicon, `aarch64-apple-darwin`). Everything that asks the
