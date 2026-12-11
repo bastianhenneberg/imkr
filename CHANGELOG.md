@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.160 — 2026-12-11
 
 - Android app: a stored pairing the phone cannot read for a moment (right after an update, while
   the live connection reads it too) is no longer deleted. The app reads it again a few times
