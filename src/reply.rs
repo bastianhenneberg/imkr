@@ -109,32 +109,28 @@ fn change<T>(file: &Path, f: impl FnOnce(&mut Replies) -> Result<T>) -> Result<T
     crate::question::locked(file, "answer list", f)
 }
 
-/// How many rows of an answer the pane shows before it cuts with `…`.
-pub const REPLY_ROWS: usize = 5;
-
-/// The lines that show the answers in a pane `width` wide, the latest
-/// first: number, time and the question on one line, then the answer, at
-/// most `rows` rows of it (all with `None`). With `last`, only that many.
-pub fn lines(
-    replies: &Replies,
-    session: &str,
-    width: usize,
-    last: Option<usize>,
-    rows: Option<usize>,
-) -> Vec<String> {
-    use crate::question::{LAST_ANSWERS, one_line, wrap};
-    let width = width.max(20);
-    let shown = replies.shown(false);
-    let head = match (shown.len(), last) {
+/// The heading over `n` answers of the keeper in `session`, `last` of
+/// them shown (all with `None`).
+pub fn head(n: usize, session: &str, last: Option<usize>) -> String {
+    use crate::question::LAST_ANSWERS;
+    match (n, last) {
         (0, _) => format!("keeper answers of {session}: none yet"),
         (n, Some(last)) if n > last => {
             format!("keeper answers of {session}: {n}, last {last} · a: all")
         }
         (n, Some(_)) => format!("keeper answers of {session}: {n}"),
         (n, None) => format!("keeper answers of {session}: {n}, all · a: last {LAST_ANSWERS}"),
-    };
-    let mut out = wrap(&head, width, "");
-    for reply in shown.into_iter().take(last.unwrap_or(usize::MAX)) {
+    }
+}
+
+/// The lines that show the answers `width` wide, the latest first:
+/// number, time and the question on one line, then the answer whole.
+pub fn lines(replies: &Replies, session: &str, width: usize) -> Vec<String> {
+    use crate::question::{one_line, wrap};
+    let width = width.max(20);
+    let shown = replies.shown(false);
+    let mut out = wrap(&head(shown.len(), session, None), width, "");
+    for reply in shown {
         let mut head = format!("A{}", reply.id);
         if let Some(at) = crate::protocol::chrono_like(reply.at) {
             let _ = write!(head, " {at}");
@@ -144,19 +140,7 @@ pub fn lines(
             Some(q) if room >= 8 => out.push(format!("{head} {}", one_line(q, room))),
             _ => out.push(head),
         }
-        let mut answer = wrap(&format!("→ {}", reply.text), width, "  ");
-        if let Some(rows) = rows
-            && answer.len() > rows
-        {
-            answer.truncate(rows);
-            let last = answer.last_mut().expect("rows > 0");
-            // Room for the mark: the row loses its last character if full.
-            if last.chars().count() >= width {
-                last.pop();
-            }
-            last.push('…');
-        }
-        out.extend(answer);
+        out.extend(wrap(&format!("→ {}", reply.text), width, "  "));
     }
     out
 }
@@ -164,6 +148,7 @@ pub fn lines(
 const USAGE: &str = "usage: imkr answer add --q QUESTION [--stdin | ANSWER]
        imkr answer add --stdin        first line the question, the rest the answer
        imkr answer drop A7
+       imkr answer show A7            whole, in a dialog on a terminal
        imkr answer ls [--all] [--json] [--follow]
   the keeper's answers to the user's questions, A1, A2 … per session (alias
   antwort); the bottom pane of the keeper's window shows them, Tab there the
@@ -224,7 +209,7 @@ pub fn cli(args: &[String]) -> Result<()> {
                 bail!(USAGE);
             }
             if follow {
-                return crate::question::follow_pane_of(&session, crate::question::Tab::Keeper);
+                return crate::board::follow_answers(&session, crate::board::Tab::Keeper);
             }
             let replies = read(&file)?;
             if json {
@@ -245,10 +230,16 @@ pub fn cli(args: &[String]) -> Result<()> {
                     println!("  → {}", reply.text);
                 }
             } else {
-                for line in lines(&replies, &session, 100, None, None) {
+                for line in lines(&replies, &session, 100) {
                     println!("{line}");
                 }
             }
+        }
+        "show" | "open" | "zeigen" => {
+            let [id] = rest.as_slice() else {
+                bail!(USAGE);
+            };
+            crate::dialog::show(&session, crate::board::Item::Answer(parse_id(id)?))?;
         }
         _ => bail!(USAGE),
     }
@@ -326,32 +317,21 @@ mod tests {
     }
 
     #[test]
-    fn the_pane_shows_the_latest_first_and_cuts_a_long_answer() {
+    fn the_list_shows_the_latest_first_and_a_long_answer_whole() {
         let mut replies = Replies::default();
         replies.add(reply("Kann Volker jetzt exportieren?", "Ja.", 100));
         replies.add(reply("wie weit sind wir?", &"wort ".repeat(60), 200));
-        let lines = lines(&replies, "s", 30, Some(10), Some(REPLY_ROWS));
-        assert_eq!(lines[0], "keeper answers of s: 2");
-        assert!(
-            lines[1].starts_with("A2 ") && lines[1].contains("wie weit"),
-            "{lines:?}"
-        );
-        let long: Vec<&String> = lines[2..]
+        let lines = lines(&replies, "s", 30);
+        assert!(lines[0].starts_with("keeper answers of s: 2"), "{lines:?}");
+        let first = lines.iter().position(|l| l.starts_with("A2 ")).unwrap();
+        let a1 = lines.iter().position(|l| l.starts_with("A1 ")).unwrap();
+        assert!(first < a1, "{lines:?}");
+        let words: usize = lines[first + 1..a1]
             .iter()
-            .take_while(|l| l.starts_with("  "))
-            .collect();
-        assert_eq!(long.len(), REPLY_ROWS, "{lines:?}");
-        assert!(long[REPLY_ROWS - 1].ends_with('…'));
-        assert!(long.iter().all(|l| l.chars().count() <= 30), "{lines:?}");
-        let rest = &lines[2 + REPLY_ROWS..];
-        assert!(
-            rest[0].starts_with("A1 ") && rest[0].contains("Volker"),
-            "{lines:?}"
-        );
-        assert_eq!(rest[1], "  → Ja.");
-        // The command line shows it whole.
-        let whole = super::lines(&replies, "s", 30, None, None);
-        assert!(whole.len() > lines.len());
+            .map(|l| l.matches("wort").count())
+            .sum();
+        assert_eq!(words, 60, "nothing cut: {lines:?}");
+        assert!(lines.iter().all(|l| l.chars().count() <= 30), "{lines:?}");
     }
 
     #[test]
@@ -360,8 +340,10 @@ mod tests {
         for i in 0..12 {
             replies.add(reply("q", "a", i));
         }
-        let lines = lines(&replies, "s", 80, Some(10), Some(REPLY_ROWS));
-        assert_eq!(lines[0], "keeper answers of s: 12, last 10 · a: all");
-        assert_eq!(lines.iter().filter(|l| l.starts_with('A')).count(), 10);
+        assert_eq!(
+            head(replies.shown(false).len(), "s", Some(10)),
+            "keeper answers of s: 12, last 10 · a: all"
+        );
+        assert_eq!(head(0, "s", Some(10)), "keeper answers of s: none yet");
     }
 }

@@ -143,7 +143,7 @@ try:
     check('(3) keeper tab first, latest first, dropped left out',
           "[keeper's]" in screen and pane_part.find('A3') < pane_part.find('A2') < pane_part.find('A1')
           and 'A4' not in pane_part and 'Typo' not in pane_part, screen)
-    check('(3) a long answer is cut after five rows', '…' in pane_part and 'Sentence39' not in pane_part, screen)
+    check('(3) a long answer is cut to its one row', '…' in pane_part and 'Sentence39' not in pane_part, screen)
     keep('old-window-keeper-tab.txt', screen)
     # (4) Tab switches to the user's answers and back.
     def read_pane():
@@ -154,7 +154,7 @@ try:
     time.sleep(1.5)
     shown = read_pane()
     check('(4) Tab shows your answers', '[yours]' in shown and 'answers of keeper: 1' in shown
-          and 'Yes, push' in shown and 'A1 ' not in shown, shown)
+          and 'F1 ' in shown and 'May the bee push' in shown and 'A1 ' not in shown, shown)
     keep('your-answers-tab.txt', shown)
     key('\t')
     time.sleep(1.5)

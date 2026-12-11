@@ -987,17 +987,28 @@ imkr question add --from "bee api-fix" --recommend "keep it" "Delete the old bra
 imkr question add --ref F1 --stdin < question.txt                                       # F2
 imkr question answer F1 "Keep it, delete after the release."     # your answer, word for word
 imkr question drop F2 --by F1                                     # taken over, or not needed
+imkr question show F2             # whole; on a terminal a dialog to answer it in
 imkr question ls [--all] [--json]
 imkr question ls --answers [--last 10] [--json]   # the answered ones, the latest first
 imkr question pane                # board and answers above the message pane, for a running keeper
 ```
 
-`imkr keeper` opens the board above the message pane: the open questions with where they come
-from, the recommendation and which questions they refer to, live. Answered and dropped ones leave
-it (`ls --all` keeps them, with the answer and its time). Under it, the **answers** pane shows the
-last ten answered questions, the latest first: number and time, the question cut to one line,
-your answer word for word. `a` there shows all of them and back; ↑↓ (`j`/`k`, PgUp/PgDn, `g`/`G`)
-scroll both panes. A keeper window from before gets the current answers pane with `imkr
+`imkr keeper` opens the board above the message pane: the open questions, live, each on one
+row — number, time, where it comes from and the question cut to the pane's width. Answered and
+dropped ones leave it (`ls --all` keeps them, with the answer and its time). Under it, the
+**answers** pane shows the last ten answered questions, the latest first, one row each: number,
+time, the question and your answer. `a` there shows all of them and back.
+
+↑↓ (`j`/`k`, PgUp/PgDn, `g`/`G`) move the selection in both panes, shown inverted. **Enter** (or
+`o`, for *open*) opens the selected entry whole in a popup over the window: the question with
+where it comes from, the recommendation, the questions it refers to and, once given, your answer.
+↑↓ and PgUp/PgDn scroll it, **Esc** closes it. An open question has an answer field under it:
+type your answer, **Alt+Enter** (or Ctrl+J) starts a new line, **Ctrl+R** takes the
+recommendation into the field, **Enter** sends it — word for word, the same as `imkr question
+answer F3 "…"`. If the question was answered meanwhile elsewhere (on the phone, by command), the
+dialog says so and keeps your text instead of overwriting that answer. Esc with an answer typed
+asks a second Esc before it throws it away. `imkr question show F3` without a terminal prints the
+entry whole. A keeper window from before gets the current answers pane with `imkr
 question pane` (or `imkr -s SESSION question pane` from elsewhere): it adds what is missing and
 opens the answers pane anew — it only shows, nothing is lost — and changes nothing else. Nothing is ever deleted from the board. Numbers count on per session and are
 never given twice. The sidebar shows `?2` before a session with two open questions, `imkr ls
@@ -1023,9 +1034,10 @@ imkr answer drop A2                  # mistyped or no longer true; kept for ls -
 imkr answer ls [--all] [--json]
 ```
 
-The bottom pane of the keeper window (named *answers*) shows them, the latest first: number,
-time, your question on one line, the answer under it, at most five rows of it in the pane (`imkr
-answer ls` shows it whole). `a` shows all of them and back. **Tab** switches the same pane to
+The bottom pane of the keeper window (named *answers*) shows them, the latest first, one row
+each: number, time, your question and the answer, cut to the pane. Enter (or `o`) opens the
+selected one whole in a popup, as on the board; `imkr answer show A2` and `imkr answer ls` print
+it whole. `a` shows all of them and back. **Tab** switches the same pane to
 *your* answers to the keeper's questions, as described above, and back; the top row says which
 one shows (`[keeper's] yours · Tab`). `imkr question ls --answers` keeps listing yours. The
 answers are a file of their own, `~/.local/state/imkr/answers/SESSION.json`, under a lock like

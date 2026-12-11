@@ -10,7 +10,6 @@
 //! conversation, between pings and answers.
 
 use std::fmt::Write as _;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -117,6 +116,17 @@ impl Board {
         q.closed_at = Some(at);
         q.by = None;
         Ok(())
+    }
+
+    /// Answers question `id` only while it is open: an answer typed in a
+    /// dialog or on the phone must not overwrite one given meanwhile
+    /// elsewhere, unseen.
+    pub fn answer_open(&mut self, id: u32, answer: &str, at: u64) -> Result<()> {
+        match self.get(id)?.state {
+            State::Open => self.answer(id, answer, at),
+            State::Answered => bail!("F{id} was answered meanwhile"),
+            State::Superseded => bail!("F{id} was taken off the board meanwhile"),
+        }
     }
 
     /// Takes question `id` off the board without an answer, taken over by
@@ -279,13 +289,7 @@ pub fn answer_lines(
 ) -> Vec<String> {
     let width = width.max(20);
     let answered = board.answered();
-    let head = match (answered.len(), last) {
-        (0, _) => format!("answers of {session}: none yet"),
-        (n, Some(last)) if n > last => format!("answers of {session}: {n}, last {last} · a: all"),
-        (n, Some(_)) => format!("answers of {session}: {n}"),
-        (n, None) => format!("answers of {session}: {n}, all · a: last {LAST_ANSWERS}"),
-    };
-    let mut out = wrap(&head, width, "");
+    let mut out = wrap(&answers_head(answered.len(), session, last), width, "");
     for q in answered.into_iter().take(last.unwrap_or(usize::MAX)) {
         let mut head = format!("F{}", q.id);
         if let Some(at) = q.closed_at.and_then(crate::protocol::chrono_like) {
@@ -302,6 +306,17 @@ pub fn answer_lines(
         }
     }
     out
+}
+
+/// The heading over `n` answered questions of `session`, `last` of them
+/// shown (all with `None`).
+pub fn answers_head(n: usize, session: &str, last: Option<usize>) -> String {
+    match (n, last) {
+        (0, _) => format!("answers of {session}: none yet"),
+        (n, Some(last)) if n > last => format!("answers of {session}: {n}, last {last} · a: all"),
+        (n, Some(_)) => format!("answers of {session}: {n}"),
+        (n, None) => format!("answers of {session}: {n}, all · a: last {LAST_ANSWERS}"),
+    }
 }
 
 /// `text` on one line of at most `room` characters, cut with `…`.
@@ -349,6 +364,7 @@ const USAGE: &str =
     "usage: imkr question add [--from WHERE] [--recommend TEXT] [--ref F3]… [--stdin | TEXT]
        imkr question answer F12 [--stdin | ANSWER]
        imkr question drop F12 [--by F14]
+       imkr question show F12          whole, in a dialog to answer it on a terminal
        imkr question ls [--all] [--json] [--follow]
        imkr question ls --answers [--last N] [--json] [--follow]
        imkr question pane
@@ -431,14 +447,14 @@ pub fn cli(args: &[String]) -> Result<()> {
             }
             if follow {
                 let view = if answers {
-                    View::Answers {
-                        tab: Tab::Yours,
+                    crate::board::View::Answers {
+                        tab: crate::board::Tab::Yours,
                         last: last.unwrap_or(LAST_ANSWERS),
                     }
                 } else {
-                    View::Questions { all }
+                    crate::board::View::Questions { all }
                 };
-                return follow_board(&session, view);
+                return crate::board::follow(&session, view);
             }
             let board = read(&file)?;
             if answers {
@@ -467,6 +483,12 @@ pub fn cli(args: &[String]) -> Result<()> {
                 }
             }
         }
+        "show" | "open" | "zeigen" => {
+            let [id] = rest.as_slice() else {
+                bail!(USAGE);
+            };
+            crate::dialog::show(&session, crate::board::Item::Question(parse_id(id)?))?;
+        }
         "pane" => open_pane(&session)?,
         _ => bail!(USAGE),
     }
@@ -493,191 +515,6 @@ fn text_of(rest: &mut Vec<String>) -> Result<String> {
         bail!("no text\n{USAGE}");
     }
     Ok(text)
-}
-
-/// The two tabs of the answers pane under the board.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Tab {
-    /// The keeper's answers to the user's questions (`imkr answer`).
-    Keeper,
-    /// The user's answers to the keeper's questions.
-    Yours,
-}
-
-impl Tab {
-    fn other(self) -> Tab {
-        match self {
-            Tab::Keeper => Tab::Yours,
-            Tab::Yours => Tab::Keeper,
-        }
-    }
-}
-
-/// The row over the answers pane that says which tab shows.
-pub fn tab_row(tab: Tab) -> &'static str {
-    match tab {
-        Tab::Keeper => "[keeper's] yours · Tab",
-        Tab::Yours => " keeper's [yours] · Tab",
-    }
-}
-
-/// What a following pane shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum View {
-    /// The open questions, or all of them.
-    Questions { all: bool },
-    /// The answers pane at `tab`, the latest `last` until `a` shows them
-    /// all; Tab switches.
-    Answers { tab: Tab, last: usize },
-}
-
-/// Follows the answers pane of `session`, starting at `tab`.
-pub fn follow_pane_of(session: &str, tab: Tab) -> Result<()> {
-    follow_board(
-        session,
-        View::Answers {
-            tab,
-            last: LAST_ANSWERS,
-        },
-    )
-}
-
-/// The lines of `view` in a pane `width` wide and how many of them on top
-/// are headings; `every` shows all answers instead of the last few.
-fn view_lines(session: &str, view: View, width: usize, every: bool) -> (Vec<String>, usize) {
-    let shown = |result: Result<Vec<String>>| result.unwrap_or_else(|e| vec![format!("{e:#}")]);
-    match view {
-        View::Questions { all } => (
-            shown(
-                path(session)
-                    .and_then(|f| read(&f))
-                    .map(|b| lines(&b, session, width, all)),
-            ),
-            1,
-        ),
-        View::Answers { tab, last } => {
-            let last = (!every).then_some(last);
-            let mut out = wrap(tab_row(tab), width.max(20), "");
-            let heads = out.len() + 1;
-            out.extend(shown(match tab {
-                Tab::Keeper => crate::reply::path(session)
-                    .and_then(|f| crate::reply::read(&f))
-                    .map(|r| {
-                        crate::reply::lines(
-                            &r,
-                            session,
-                            width,
-                            last,
-                            Some(crate::reply::REPLY_ROWS),
-                        )
-                    }),
-                Tab::Yours => path(session)
-                    .and_then(|f| read(&f))
-                    .map(|b| answer_lines(&b, session, width, last)),
-            }));
-            (out, heads)
-        }
-    }
-}
-
-/// Shows the board in a pane and draws it again when it changes or the
-/// pane gets another size, until the pane is closed. Only what fits is
-/// drawn; ↑↓ (j/k, PgUp/PgDn, g/G) scroll, `a` in the answers pane
-/// switches between the last few and all of them.
-fn follow_board(session: &str, mut view: View) -> Result<()> {
-    use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
-    let mut shown: Option<(Vec<String>, (u16, u16), usize)> = None;
-    let mut out = std::io::stdout().lock();
-    // Keys come one by one, without echo; without a terminal there are none.
-    let raw = crossterm::terminal::enable_raw_mode().is_ok();
-    // No cursor blinking in a board nobody types into.
-    let _ = write!(out, "\x1b[?25l");
-    let mut every = false;
-    let mut top = 0usize;
-    let result = loop {
-        let size = crossterm::terminal::size().unwrap_or((40, 20));
-        let (lines, heads) = view_lines(session, view, size.0 as usize, every);
-        let rows = (size.1 as usize).max(1);
-        top = top.min(lines.len().saturating_sub(rows));
-        if shown.as_ref() != Some(&(lines.clone(), size, top)) {
-            let screen = screen_of(&lines, heads, top, rows);
-            if write!(out, "{screen}").and_then(|()| out.flush()).is_err() {
-                break Ok(());
-            }
-            shown = Some((lines, size, top));
-        }
-        if !raw {
-            std::thread::sleep(std::time::Duration::from_millis(500));
-            continue;
-        }
-        if !crossterm::event::poll(std::time::Duration::from_millis(500)).unwrap_or(false) {
-            continue;
-        }
-        let Ok(Event::Key(key)) = crossterm::event::read() else {
-            continue;
-        };
-        if key.kind == KeyEventKind::Release {
-            continue;
-        }
-        let page = rows.saturating_sub(1).max(1);
-        match key.code {
-            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => break Ok(()),
-            KeyCode::Char('a') if matches!(view, View::Answers { .. }) => {
-                every = !every;
-                top = 0;
-            }
-            KeyCode::Tab | KeyCode::BackTab => {
-                if let View::Answers { tab, .. } = &mut view {
-                    *tab = tab.other();
-                    top = 0;
-                }
-            }
-            KeyCode::Up | KeyCode::Char('k') => top = top.saturating_sub(1),
-            KeyCode::Down | KeyCode::Char('j') => top += 1,
-            KeyCode::PageUp => top = top.saturating_sub(page),
-            KeyCode::PageDown | KeyCode::Char(' ') => top += page,
-            KeyCode::Home | KeyCode::Char('g') => top = 0,
-            KeyCode::End | KeyCode::Char('G') => top = usize::MAX,
-            _ => {}
-        }
-    };
-    if raw {
-        let _ = crossterm::terminal::disable_raw_mode();
-    }
-    result
-}
-
-/// The screen that shows `rows` of `lines` from `top` on: the `heads`
-/// heading rows and each question's or answer's number in bold. When more follows, the last row says
-/// how much instead of cutting it off unseen.
-fn screen_of(lines: &[String], heads: usize, top: usize, rows: usize) -> String {
-    let below = lines.len().saturating_sub(top + rows);
-    let shown = if below > 0 {
-        rows.saturating_sub(1)
-    } else {
-        rows
-    };
-    let mut screen = String::from("\x1b[H\x1b[2J");
-    for (i, line) in lines.iter().enumerate().skip(top).take(shown) {
-        if i > top {
-            screen.push_str("\r\n");
-        }
-        let numbered = matches!(line.chars().next(), Some('F' | 'A'))
-            && line.chars().nth(1).is_some_and(|c| c.is_ascii_digit());
-        if i < heads || numbered {
-            let _ = write!(screen, "\x1b[1m{line}\x1b[0m");
-        } else {
-            screen.push_str(line);
-        }
-    }
-    if below > 0 {
-        if shown > 0 {
-            screen.push_str("\r\n");
-        }
-        // Counted from what the last row would have shown.
-        let _ = write!(screen, "\x1b[2m↓ {} more rows · j/k\x1b[0m", below + 1);
-    }
-    screen
 }
 
 /// The share of the right column the question board leaves the message
@@ -848,6 +685,33 @@ mod tests {
     }
 
     #[test]
+    fn a_dialog_answers_only_an_open_question() {
+        let mut board = Board::default();
+        for text in ["one", "two"] {
+            board.add(Question {
+                text: text.to_owned(),
+                ..Question::default()
+            });
+        }
+        board.answer(1, "given in the terminal", 5).unwrap();
+        board.drop(2, None, 6).unwrap();
+        let late = board.answer_open(1, "typed on the phone", 7).unwrap_err();
+        assert_eq!(late.to_string(), "F1 was answered meanwhile");
+        assert!(board.answer_open(2, "x", 7).is_err());
+        assert_eq!(
+            board.questions[0].answer.as_deref(),
+            Some("given in the terminal")
+        );
+        assert_eq!(board.questions[1].state, State::Superseded);
+        let id = board.add(Question {
+            text: "three".to_owned(),
+            ..Question::default()
+        });
+        board.answer_open(id, "ja", 8).unwrap();
+        assert_eq!(board.questions[2].state, State::Answered);
+    }
+
+    #[test]
     fn question_numbers_are_read_with_or_without_the_f() {
         assert_eq!(parse_id("F12").unwrap(), 12);
         assert_eq!(parse_id("f3").unwrap(), 3);
@@ -955,30 +819,6 @@ mod tests {
         assert_eq!(
             answer_lines(&Board::default(), "keeper", 30, Some(10)),
             ["answers of keeper: none yet"]
-        );
-    }
-
-    #[test]
-    fn a_following_pane_draws_only_the_rows_it_has_from_where_it_is_scrolled() {
-        let lines: Vec<String> = (0..10).map(|i| format!("line {i}")).collect();
-        let screen = screen_of(&lines, 1, 3, 4);
-        assert_eq!(screen.matches("\r\n").count(), 3, "{screen:?}");
-        assert!(
-            screen.contains("line 3") && screen.contains("line 5"),
-            "{screen:?}"
-        );
-        assert!(
-            !screen.contains("line 6") && !screen.contains("line 2"),
-            "{screen:?}"
-        );
-        assert!(
-            screen.contains("↓ 4 more rows"),
-            "the cut is said: {screen:?}"
-        );
-        let end = screen_of(&lines, 1, 6, 4);
-        assert!(
-            end.contains("line 9") && !end.contains("more rows"),
-            "{end:?}"
         );
     }
 

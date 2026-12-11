@@ -144,8 +144,11 @@ try:
     key('G')
     time.sleep(1.5)
     shown = read_answers()
-    check('(2) scrolled down, the oldest answer word for word',
-          'F1 ' in shown and 'release.' in shown, shown)
+    check('(2) G selects the oldest answer, F1',
+          '\nF1 ' in shown, shown)
+    whole = q('show', 'F1').stdout
+    check('(2) question show gives it word for word', 'Keep, delete after release.' in whole,
+          whole)
     keep('all-answers.txt', shown)
 
     # (3) A fresh keeper window gets both at once.

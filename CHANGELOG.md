@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- The question board and the answers pane under it show each question or answer on one row:
+  number, time, where it comes from and the text cut to the pane, so a long one no longer pushes
+  the others out of sight. ↑↓ (`j`/`k`) select a row, shown inverted; **Enter** or `o` opens it
+  whole in a popup over the window. An open question can be answered right there, word for word
+  and over several lines (Alt+Enter or Ctrl+J for a new line, Enter sends, Ctrl+R takes the
+  recommendation); an answer given meanwhile elsewhere is not overwritten. Esc closes, and asks
+  a second time before it throws a typed answer away. `a`, Tab, PgUp/PgDn and `g`/`G` work as
+  before. `imkr question show F3` and `imkr answer show A2` print an entry whole.
+
 ## 0.21.163 — 2026-12-11
 
 - The Android app's session list tells the levels apart: a session behind a terminal symbol, a bee

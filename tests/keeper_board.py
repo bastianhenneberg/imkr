@@ -189,10 +189,13 @@ def run(binary):
             check('(5) question pane opens a pane named questions', board is not None,
                   (pane.stdout, pane.stderr, panes))
             shows = lambda text: text in cli('read', f'{MACHINE}:keeper/{board}').stdout
-            check('(5) it shows the open questions',
-                  board is not None and until(lambda: shows('F1') and shows('→ yes, push')
-                                              and shows('see F1'), 10),
+            check('(5) it shows the open questions, one row each',
+                  board is not None and until(lambda: shows('2 open') and shows('\nF1 ')
+                                              and shows('\nF2 '), 10),
                   cli('read', f'{MACHINE}:keeper/{board}').stdout)
+            whole = q('show', 'F1').stdout + q('show', 'F2').stdout
+            check('(5) question show has the recommendation and references whole',
+                  'Recommended:\n  yes, push' in whole and 'About:\n  F1 ' in whole, whole)
             q('answer', 'F1', 'Yes, push, but do not merge.')
             q('drop', 'F2', '--by', 'F1')
             check('(5) answered and dropped ones leave the pane',
