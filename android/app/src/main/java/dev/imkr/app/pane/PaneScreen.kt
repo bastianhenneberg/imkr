@@ -9,15 +9,18 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -26,10 +29,12 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -70,8 +75,8 @@ fun PaneScreen(
                 },
                 actions = {
                     PhoneSizeSwitch(state.phoneSize) { on ->
-                        // The zoom means something else at the other size: start over.
-                        view.fit()
+                        // The place in the text means something else at the other size: start over.
+                        view.reset()
                         actions.phoneSize(on)
                     }
                 },
@@ -91,7 +96,7 @@ fun PaneScreen(
                     CircularProgressIndicator()
                 }
             } else {
-                PaneText(text, view, state.phoneSize, actions::fit, Modifier.weight(1f).fillMaxWidth())
+                PaneText(text, view, actions::fit, Modifier.weight(1f).fillMaxWidth())
             }
             Column(
                 Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -124,7 +129,14 @@ private fun PhoneSizeSwitch(
     }
 }
 
-/** The text to type, and how: one row, so the pane keeps the height, upright and in landscape. */
+/**
+ * The text to type, and how, chat-like: the field grows with its text up to
+ * [INPUT_LINES] lines and scrolls inside after that, so the pane above keeps
+ * its room, with the keyboard open too. "Type" (without Enter) stays a word:
+ * no icon says "without Enter". "Send" (with Enter) is the usual send arrow,
+ * spinning while it types. Both sit at the field's bottom, next to its last
+ * line, 48 dp tall.
+ */
 @Composable
 private fun Input(
     draft: TextFieldState,
@@ -133,14 +145,16 @@ private fun Input(
 ) {
     val canSend = !sending && draft.text.isNotEmpty()
     Row(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.Bottom,
     ) {
         OutlinedTextField(
             state = draft,
-            modifier = Modifier.weight(1f),
-            label = { Text(stringResource(R.string.pane_input)) },
+            modifier = Modifier.weight(1f).testTag(INPUT_TAG),
+            placeholder = { Text(stringResource(R.string.pane_input)) },
+            lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = INPUT_LINES),
             textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+            shape = MaterialTheme.shapes.extraLarge,
             // Commands, not prose: the keyboard neither corrects nor capitalises.
             keyboardOptions =
                 KeyboardOptions(
@@ -148,15 +162,37 @@ private fun Input(
                     autoCorrectEnabled = false,
                 ),
         )
-        if (sending) CircularProgressIndicator()
-        OutlinedButton(onClick = { actions.send(enter = false) }, enabled = canSend) {
+        TextButton(
+            onClick = { actions.send(enter = false) },
+            enabled = canSend,
+            modifier = Modifier.heightIn(min = TOUCH),
+        ) {
             Text(stringResource(R.string.pane_type))
         }
-        Button(onClick = { actions.send(enter = true) }, enabled = canSend) {
-            Text(stringResource(R.string.pane_send))
+        // Named on the button: it stays "Send" for a screen reader while the spinner shows.
+        val send = stringResource(R.string.pane_send)
+        FilledIconButton(
+            onClick = { actions.send(enter = true) },
+            enabled = canSend,
+            modifier = Modifier.size(TOUCH).semantics { contentDescription = send },
+        ) {
+            if (sending) {
+                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            } else {
+                Icon(painterResource(R.drawable.ic_send), contentDescription = null)
+            }
         }
     }
 }
+
+/** The most lines the input shows before it scrolls inside. */
+const val INPUT_LINES = 4
+
+/** The input field, for tests. */
+const val INPUT_TAG = "pane-input"
+
+/** The smallest touch target Material asks for. */
+private val TOUCH = 48.dp
 
 @Composable
 private fun Problem(text: String) {

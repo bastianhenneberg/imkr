@@ -10,7 +10,8 @@ import kotlin.math.floor
  * Whether a pane opened here takes the phone's size ("Phone size"), kept
  * across restarts: on, the pane gets as many columns and rows as fit the
  * screen at a readable size and its programs draw for that; off, it keeps
- * the computer's size and is shown scaled to the screen's width.
+ * the computer's size and is shown at the same readable size, wider than
+ * the screen: moved sideways.
  */
 interface PhoneSizeStore {
     fun load(): Boolean

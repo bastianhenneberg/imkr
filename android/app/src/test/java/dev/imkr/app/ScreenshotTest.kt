@@ -12,7 +12,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.pinch
+import androidx.compose.ui.test.swipe
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.imkr.app.pane.PaneActions
 import dev.imkr.app.pane.PaneAddress
@@ -85,13 +85,13 @@ class ScreenshotTest {
     }
 
     /** The pane at the computer's size, "Phone size" off. */
-    private fun showPane() =
+    private fun showPane(draft: TextFieldState = TextFieldState()) =
         compose.setContent {
             ImkrTheme {
                 PaneScreen(
                     "claude in android4-design",
                     PaneUiState(text = WIDE_PANE, phoneSize = false),
-                    TextFieldState(),
+                    draft,
                     paneActions,
                 )
             }
@@ -146,29 +146,32 @@ class ScreenshotTest {
     fun `sessions in landscape`() = sessions("sessions_landscape", mapOf("closed:codingmachine" to true))
 
     @Test
-    fun `a 220 column pane fits the phone's width`() {
+    fun `a 220 column pane is read at its size, its left part in view`() {
         assertEquals(220, WIDE_PANE.lines().maxOf { it.codePointCount(0, it.length) })
         showPane()
-        compose.onRoot().captureRoboImage("src/test/screenshots/pane_fitted.png")
+        compose.onRoot().captureRoboImage("src/test/screenshots/pane_wide.png")
     }
 
     @Test
-    fun `a double tap makes the pane readable, at its left and bottom`() {
+    fun `a drag moves the pane sideways`() {
+        showPane()
+        compose.onNode(hasText("Welcome to Claude Code", substring = true)).performTouchInput {
+            swipe(Offset(width * 0.9f, height * 0.5f), Offset(width * 0.1f, height * 0.5f))
+        }
+        compose.onRoot().captureRoboImage("src/test/screenshots/pane_moved.png")
+    }
+
+    @Test
+    fun `a double tap shows the pane's whole width`() {
         showPane()
         compose.onNode(hasText("Welcome to Claude Code", substring = true)).performTouchInput { doubleClick() }
-        compose.onRoot().captureRoboImage("src/test/screenshots/pane_readable.png")
+        compose.onRoot().captureRoboImage("src/test/screenshots/pane_overview.png")
     }
 
     @Test
-    fun `a pinch zooms in where the fingers are`() {
-        showPane()
-        // Two fingers in the text's lower left, spread to three times their distance.
-        compose.onNode(hasText("Welcome to Claude Code", substring = true)).performTouchInput {
-            val at = Offset(width * 0.15f, height * 0.4f)
-            val apart = Offset(width * 0.05f, 0f)
-            pinch(at - apart, at - apart * 3f, at + apart, at + apart * 3f)
-        }
-        compose.onRoot().captureRoboImage("src/test/screenshots/pane_zoomed.png")
+    fun `a long draft scrolls in its field, the pane keeps its room`() {
+        showPane(draft = TextFieldState(List(12) { "echo line $it of a long draft" }.joinToString("\n")))
+        compose.onRoot().captureRoboImage("src/test/screenshots/pane_long_draft.png")
     }
 
     @Test

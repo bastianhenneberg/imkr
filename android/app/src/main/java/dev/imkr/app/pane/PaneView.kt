@@ -11,9 +11,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 
 /**
- * How a pane's text is shown: [zoom] times the size at which its full width
- * fits the screen, moved [x] from its left edge and [up] from its bottom line,
- * in pixels on screen. The bottom line stays in view as lines come in.
+ * How a pane's text is shown: [zoom] times the readable size it is laid out
+ * at, moved [x] from its left edge and [up] from its bottom line, in pixels
+ * on screen. The bottom line stays in view as lines come in. Below zoom 1
+ * only as far as the whole width: the overview.
  */
 @Stable
 class PaneView(
@@ -30,8 +31,8 @@ class PaneView(
 
     /**
      * A pinch by [zoomBy] around [centroid] and a drag by [pan], over text of
-     * [content] pixels at the fitted size in a [viewport]: the point under the
-     * fingers stays under them, and the text does not leave the screen.
+     * [content] pixels at the readable size in a [viewport]: the point under
+     * the fingers stays under them, and the text does not leave the screen.
      */
     fun transform(
         centroid: Offset,
@@ -41,8 +42,8 @@ class PaneView(
         viewport: Size,
     ) {
         val now = zoom
-        val next = (now * zoomBy).coerceIn(1f, MAX_ZOOM)
-        // The text's point under the fingers, at the fitted size.
+        val next = (now * zoomBy).coerceIn(overview(content, viewport), MAX_ZOOM)
+        // The text's point under the fingers, at the readable size.
         val atX = (x + centroid.x) / now
         val fromTop = (content.height * now - up - (viewport.height - centroid.y)) / now
         zoom = next
@@ -53,23 +54,24 @@ class PaneView(
     }
 
     /**
-     * A double tap: from the full width to [readable] times it, at the left
-     * edge and the bottom line, where an agent's prompt and cursor are (the
-     * pane's text comes without its cursor); from anything else, back to
-     * the full width. Already readable at the full width, it stays there.
+     * A double tap on text of [content] pixels at the readable size in a
+     * [viewport]: to the overview, the whole width on screen; from the
+     * overview back to the readable size. Either way at the left edge and the
+     * bottom line, where an agent's prompt and cursor are (the pane's text
+     * comes without its cursor). Text that fits only goes back there.
      */
-    fun toggle(readable: Float) {
-        if (zoom > 1f) {
-            fit()
-        } else {
-            zoom = readable.coerceIn(1f, MAX_ZOOM)
-            x = 0f
-            up = 0f
-        }
+    fun toggle(
+        content: Size,
+        viewport: Size,
+    ) {
+        val overview = overview(content, viewport)
+        zoom = if (zoom > overview) overview else 1f
+        x = 0f
+        up = 0f
     }
 
-    /** Back to the full width, the bottom line in view. */
-    fun fit() {
+    /** Back to the readable size, the left edge and the bottom line. */
+    fun reset() {
         zoom = 1f
         x = 0f
         up = 0f
@@ -77,6 +79,12 @@ class PaneView(
 
     companion object {
         const val MAX_ZOOM = 8f
+
+        /** The zoom at which text of [content] pixels fits the [viewport]'s width; never above 1. */
+        private fun overview(
+            content: Size,
+            viewport: Size,
+        ): Float = (viewport.width / content.width.coerceAtLeast(1f)).coerceAtMost(1f)
 
         val Saver = listSaver<PaneView, Float>({ listOf(it.zoom, it.x, it.up) }, { PaneView(it[0], it[1], it[2]) })
     }

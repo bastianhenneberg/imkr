@@ -1,17 +1,26 @@
 package dev.imkr.app.pane
 
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import dev.imkr.app.core.Problem
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -62,10 +71,10 @@ class PaneScreenTest {
     @Test
     fun `send and type need a draft`() {
         show(PaneUiState(text = ""))
-        compose.onNodeWithText("Send").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Send").assertIsNotEnabled()
         compose.onNodeWithText("Type").assertIsNotEnabled()
         draft.edit { append("yes") }
-        compose.onNodeWithText("Send").assertIsEnabled().performClick()
+        compose.onNodeWithContentDescription("Send").assertIsEnabled().performClick()
         compose.onNodeWithText("Type").performClick()
         assertEquals(listOf<Any>("send", "type"), asked)
     }
@@ -95,10 +104,36 @@ class PaneScreenTest {
     }
 
     @Test
+    fun `send and type are big enough to hit`() {
+        show(PaneUiState(text = ""))
+        compose.onNodeWithContentDescription("Send").assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+        compose.onNodeWithText("Type").assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+    }
+
+    @Test
+    fun `the field grows to four lines, then scrolls inside`() {
+        show(PaneUiState(text = "$ "))
+        val field = compose.onNodeWithTag(INPUT_TAG)
+        val pane = compose.onNodeWithText("$ ")
+
+        fun lines(count: Int): Pair<Dp, Dp> {
+            draft.setTextAndPlaceCursorAtEnd(List(count) { "line $it" }.joinToString("\n"))
+            compose.waitForIdle()
+            return field.getUnclippedBoundsInRoot().height to pane.getUnclippedBoundsInRoot().height
+        }
+        val one = lines(1)
+        val four = lines(INPUT_LINES)
+        assertTrue("$one, $four", four.first > one.first)
+        // Neither the field nor the pane above changes any more.
+        assertEquals(four, lines(40))
+    }
+
+    @Test
     fun `nothing more is typed while typing`() {
         draft.edit { append("ls") }
         show(PaneUiState(text = "", sending = true))
-        compose.onNodeWithText("Send").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Send").assertIsNotEnabled()
+        compose.onNodeWithText("Type").assertIsNotEnabled()
         compose.onNodeWithText("Esc").assertIsNotEnabled()
     }
 

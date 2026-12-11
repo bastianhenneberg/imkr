@@ -31,22 +31,20 @@ import dev.imkr.app.ui.withSymbols
 import uniffi.imkr_mobile.PaneFit
 
 /**
- * The pane's [text] as the terminal shows it, never wrapped. With
- * [phoneSize] the pane has the phone's size: the text is drawn at the size
- * the area's columns and rows were counted at ([onFit]), so the pane's width
- * is the screen's. Without, its widest line — the pane's width, which the
- * agents' full-width rules fill — fits the screen's width. A pinch zooms in,
- * a drag moves; a double tap switches between the full width and a readable
- * size, or with [phoneSize] back to the size it was laid out at.
- * Laid out once per text, at one size, and drawn on one canvas scaled to fit:
- * measured as drawn, wide glyphs (box rules, icons) included. Zooming and
- * moving only redraw.
+ * The pane's [text] as the terminal shows it, never wrapped, at a readable
+ * size: a drag moves it, sideways too, a pinch zooms, a double tap shows the
+ * whole width and, again, the readable size at the left edge and the bottom
+ * line. With "Phone size" the pane is as wide as the screen at that size
+ * ([onFit] tells the columns and rows that fit); without, it keeps the
+ * computer's width and is wider than the screen.
+ * Laid out once per text, at one size, and drawn on one canvas: measured as
+ * drawn, wide glyphs (box rules, icons) included. Zooming and moving only
+ * redraw.
  */
 @Composable
 fun PaneText(
     text: String,
     view: PaneView,
-    phoneSize: Boolean,
     onFit: (PaneFit) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -54,7 +52,6 @@ fun PaneText(
     val layout = remember(text) { measurer.measure(withSymbols(text), STYLE, softWrap = false) }
     val cell = remember(measurer) { measurer.cell() }
     val current by rememberUpdatedState(layout)
-    val fitsWidth by rememberUpdatedState(!phoneSize)
     val reportFit by rememberUpdatedState(onFit)
     Canvas(
         modifier
@@ -63,36 +60,19 @@ fun PaneText(
             .semantics { this.text = AnnotatedString(text) }
             .pointerInput(view) {
                 detectTransformGestures { centroid, pan, zoomBy, _ ->
-                    val base = base(fitsWidth, size.width.toFloat(), current.size.width)
-                    val content = Size(current.size.width * base, current.size.height * base)
-                    view.transform(centroid, pan, zoomBy, content, Size(size.width.toFloat(), size.height.toFloat()))
+                    view.transform(centroid, pan, zoomBy, current.size.toSize(), size.toSize())
                 }
             }.pointerInput(view) {
-                detectTapGestures(onDoubleTap = {
-                    // The zoom at which the text is READABLE sp: it is laid out at LAID_OUT_AT and fitted to the width.
-                    val readable = READABLE / LAID_OUT_AT * current.size.width / size.width.coerceAtLeast(1)
-                    view.toggle(if (fitsWidth) readable else 1f)
-                })
+                detectTapGestures(onDoubleTap = { view.toggle(current.size.toSize(), size.toSize()) })
             },
     ) {
-        val factor = base(!phoneSize, size.width, layout.size.width) * view.zoom
-        val height = layout.size.height * factor
+        val height = layout.size.height * view.zoom
         val top = if (height <= size.height) 0f else size.height - height + view.up
         translate(-view.x, top) {
-            scale(factor, Offset.Zero) { drawText(layout) }
+            scale(view.zoom, Offset.Zero) { drawText(layout) }
         }
     }
 }
-
-/**
- * How much the text, [laidOut] pixels wide, is scaled at zoom 1 in a [width]
- * pixels wide area: to fill its width, or with the phone's size not at all.
- */
-private fun base(
-    fitsWidth: Boolean,
-    width: Float,
-    laidOut: Int,
-): Float = if (fitsWidth) width / laidOut.coerceAtLeast(1) else 1f
 
 /** One character's width and one line's height as [STYLE] draws them, measured over many. */
 private fun TextMeasurer.cell(): Size {
@@ -102,14 +82,8 @@ private fun TextMeasurer.cell(): Size {
 
 private const val CELLS = 50
 
-/**
- * The size the text is laid out at, before it is scaled to the screen; with
- * the phone's size the size it is shown at: readable on a phone.
- */
+/** The size the text is laid out and read at, in sp: readable on a phone. */
 private const val LAID_OUT_AT = 12f
-
-/** The size, in sp, a double tap zooms to: small, still readable on a phone. */
-private const val READABLE = 11f
 
 /** The lines' height, in font sizes: close, as in a terminal. */
 private const val LINE_HEIGHT = 1.2f

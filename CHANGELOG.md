@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Android app: the line to type into a pane grows to four lines at most and scrolls inside after
+  that, so the pane stays in view, with the keyboard open too. Send is an arrow button (Enter
+  included), Type a word next to it (no Enter); both are 48 dp touch targets with names for
+  screen readers.
+- Android app: with *Phone size* off, a pane is shown at the readable 12 sp again and moved
+  sideways by dragging, as in the first version, instead of shrunk to the screen's width. A
+  double tap shows the whole width as an overview, another goes back to 12 sp at the left edge
+  and the bottom line; a pinch zooms out no further than the whole width.
+
 ## 0.21.158 — 2026-12-11
 
 - The Android app gets its notifications without another app: while notifications are on, a
