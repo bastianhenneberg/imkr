@@ -173,7 +173,7 @@ every 15 seconds.
 those carry a `problem` — `offline`, `imkr there is too old or missing`, or what went wrong — and
 no sessions. Each pane in a session's `all_panes` carries its `rect`, `{"x", "y", "w", "h"}`:
 where it sits in its window, in cells from the window's top left (floating panes come after the
-tiled ones, over them). The apps draw the window's layout small from it; an imkr before 0.21.162
+tiled ones, over them). The apps draw the window's layout small from it; an older imkr
 sends none, and older apps ignore it. A device is named after itself: `/api/pair` refuses (422) a name that is this
 machine's, so the device list never shows the machine twice. Devices paired before keep their
 names.
@@ -236,7 +236,7 @@ computer splits it: each pane a rectangle, the one on screen in honey, an agent'
 Tap a rectangle to open that pane, swipe sideways over the layout or use its arrows for the next or
 previous pane; *2 of 3* says where you are. Switching replaces the pane on screen, so Back still
 leads to the sessions. On a wide screen (sideways, a tablet) tabs and layout share one row. With a
-machine whose imkr is older than 0.21.162 the layout shows the panes side by side.
+machine whose imkr is older (no `rect`) the layout shows the panes side by side.
 
 A pane opens at the phone's size (*Phone size*: the phone symbol in the pane's bar, filled while
 on; on by default): it gets as many columns and rows as fit the screen at 12 sp, so Claude Code and

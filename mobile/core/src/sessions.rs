@@ -110,7 +110,7 @@ pub struct Pane {
     /// For a waiting or finished agent, the bottom of its screen.
     pub tail: String,
     /// Where it sits in its window, to draw the window's layout small;
-    /// `None` from an imkr before 0.21.162.
+    /// `None` from an older imkr, which does not send it.
     pub rect: Option<PaneRect>,
 }
 

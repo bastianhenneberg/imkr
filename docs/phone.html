@@ -335,7 +335,7 @@ every 15 seconds.</p>
 those carry a <code>problem</code> — <code>offline</code>, <code>imkr there is too old or missing</code>, or what went wrong — and
 no sessions. Each pane in a session's <code>all_panes</code> carries its <code>rect</code>, <code>{"x", "y", "w", "h"}</code>:
 where it sits in its window, in cells from the window's top left (floating panes come after the
-tiled ones, over them). The apps draw the window's layout small from it; an imkr before 0.21.162
+tiled ones, over them). The apps draw the window's layout small from it; an older imkr
 sends none, and older apps ignore it. A device is named after itself: <code>/api/pair</code> refuses (422) a name that is this
 machine's, so the device list never shows the machine twice. Devices paired before keep their
 names.</p>
@@ -388,7 +388,7 @@ computer splits it: each pane a rectangle, the one on screen in honey, an agent'
 Tap a rectangle to open that pane, swipe sideways over the layout or use its arrows for the next or
 previous pane; <em>2 of 3</em> says where you are. Switching replaces the pane on screen, so Back still
 leads to the sessions. On a wide screen (sideways, a tablet) tabs and layout share one row. With a
-machine whose imkr is older than 0.21.162 the layout shows the panes side by side.</p>
+machine whose imkr is older (no <code>rect</code>) the layout shows the panes side by side.</p>
 <p>A pane opens at the phone's size (<em>Phone size</em>: the phone symbol in the pane's bar, filled while
 on; on by default): it gets as many columns and rows as fit the screen at 12 sp, so Claude Code and
 other programs draw themselves for the phone and stay readable. Turning the phone or opening the keyboard gives it the new size at once. Leave the

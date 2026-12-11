@@ -191,8 +191,8 @@ private fun Step(
 
 /**
  * The window's panes as rectangles where the machine lays them out, in its
- * cells (twice as high as wide); a machine that does not say where (before
- * 0.21.162) gets them side by side. Each shows its agent's state as a dot.
+ * cells (twice as high as wide); a machine that does not say where (an
+ * older imkr) gets them side by side. Each shows its agent's state as a dot.
  */
 @Composable
 private fun Layout(

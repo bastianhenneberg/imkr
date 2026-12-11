@@ -133,7 +133,7 @@ pub enum PaneKey {
     /// Stops what runs in the pane: the user's key, not an agent's.
     CtrlC,
     /// Deletes the character before the cursor, typing straight into the
-    /// pane; the user's key too. An imkr before 0.21.162 refuses it.
+    /// pane; the user's key too. An older imkr refuses it.
     Backspace,
 }
 
@@ -659,7 +659,7 @@ mod wire {
         pub title: String,
         #[serde(default)]
         pub tail: String,
-        /// From imkr 0.21.162 on.
+        /// Not from an older imkr: then the apps place the panes side by side.
         #[serde(default)]
         pub rect: Option<Rect>,
     }
