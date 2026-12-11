@@ -9,6 +9,10 @@
 - Android app: no more crash ("imkr keeps stopping") when the live connection ends for good, for
   instance after the machine's certificate changed: the service no longer stops a connection it
   has closed already, which happened again at every start while notifications were on.
+- Android app: the live connection no longer stays off without a word when the phone cannot read
+  its pairing for a moment (right after an update). It reads it again as the app does, four
+  times half a second apart, then with a growing wait up to five minutes, says so in its quiet
+  notification, and listens as soon as it reads.
 - Android app: the bars show symbols instead of words. The session list has a bell (crossed out
   while notifications are off) and an unlink symbol for Unpair, which still asks first; a pane has
   a phone symbol for *Phone size*, filled while on, which leaves its title more room. Each is a

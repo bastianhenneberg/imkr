@@ -16,8 +16,29 @@ class LiveRunTest {
     private val core = FakeCore()
     private val store = FakeStore(Stored.Found(pairedOverTls()))
     private val statuses = mutableListOf<LiveStatus>()
+    private var unreadable = 0
+    private val waits = mutableListOf<Long>()
 
-    private fun liveRun() = LiveRun(store, FakeNoticeStore(), core, {}) { _, now -> statuses += now }
+    private fun liveRun(pause: ((Long) -> Unit)? = { waits += it }) =
+        LiveRun(
+            store,
+            FakeNoticeStore(),
+            core,
+            {},
+            object : LiveReport {
+                override fun status(
+                    machine: String,
+                    now: LiveStatus,
+                ) {
+                    statuses += now
+                }
+
+                override fun unreadable() {
+                    unreadable++
+                }
+            },
+            pause = pause,
+        )
 
     @Test
     fun `ended by the machine, the service's end afterwards does not touch the closed connection`() {
@@ -49,5 +70,58 @@ class LiveRunTest {
         store.stored = Stored.Nothing
         assertEquals(LiveEnd.Nothing, liveRun().run())
         assertEquals(emptyList<Any>(), core.listened)
+    }
+
+    @Test
+    fun `after an update, a pairing unreadable for a moment is read again and listened to`() {
+        store.unreadable(2)
+        val ended = liveRun().run()
+        assertTrue(ended is LiveEnd.Ended)
+        assertEquals(listOf(500L, 500L), waits)
+        assertEquals(1, core.listened.size)
+        assertEquals(0, unreadable)
+    }
+
+    @Test
+    fun `unreadable for long, it says so once and keeps reading with growing waits`() {
+        store.unreadable(LiveRun.FIRST_READS + 10)
+        val ended = liveRun().run()
+        assertTrue(ended is LiveEnd.Ended)
+        assertEquals(1, unreadable)
+        assertEquals(
+            listOf(500L, 500L, 500L, 2_000L, 4_000L, 8_000L, 16_000L, 32_000L, 64_000L, 128_000L, 256_000L) +
+                List(3) { 300_000L },
+            waits,
+        )
+        assertEquals(1, core.listened.size)
+        assertEquals(0, store.cleared)
+    }
+
+    @Test
+    fun `ended while it waits to read, it ends without listening`() {
+        store.unreadable(Int.MAX_VALUE)
+        lateinit var run: LiveRun
+        run =
+            liveRun { ms ->
+                waits += ms
+                if (waits.size == 6) run.end()
+            }
+        assertEquals(LiveEnd.Nothing, run.run())
+        assertEquals(6, waits.size)
+        assertEquals(emptyList<Any>(), core.listened)
+    }
+
+    @Test
+    fun `its own wait ends at once when the run is ended`() {
+        store.unreadable(Int.MAX_VALUE)
+        val run = liveRun(pause = null)
+        var ended: LiveEnd? = null
+        val thread = Thread { ended = run.run() }.apply { start() }
+        // Into the waits, which grow to minutes.
+        Thread.sleep(3_000)
+        assertTrue(thread.isAlive)
+        run.end()
+        thread.join(2_000)
+        assertEquals(LiveEnd.Nothing, ended)
     }
 }

@@ -96,14 +96,28 @@ class LiveService : Service() {
     /** The blocking calls of the connection ([LiveRun]), on a thread of its own until [end]. */
     private inner class Listening : Thread("imkr-live") {
         private val run =
-            LiveRun(graph.store, graph.notices, graph.core, graph.notifier) { machine, now ->
-                val text =
-                    when (now) {
-                        LiveStatus.Connected -> getString(R.string.live_connected, machine)
-                        is LiveStatus.Waiting -> getString(R.string.live_waiting, machine, now.reason)
+            LiveRun(
+                graph.store,
+                graph.notices,
+                graph.core,
+                graph.notifier,
+                object : LiveReport {
+                    override fun status(
+                        machine: String,
+                        now: LiveStatus,
+                    ) {
+                        val text =
+                            when (now) {
+                                LiveStatus.Connected -> getString(R.string.live_connected, machine)
+                                is LiveStatus.Waiting -> getString(R.string.live_waiting, machine, now.reason)
+                            }
+                        manager.notify(ONGOING, status(text))
                     }
-                manager.notify(ONGOING, status(text))
-            }
+
+                    // Said, not silent: the service keeps reading until the pairing reads.
+                    override fun unreadable() = manager.notify(ONGOING, status(getString(R.string.live_unreadable)))
+                },
+            )
 
         override fun run() {
             val ended = run.run()

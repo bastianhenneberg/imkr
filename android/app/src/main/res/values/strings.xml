@@ -58,6 +58,7 @@
     <string name="live_connecting">Connecting to the machine…</string>
     <string name="live_connected">Connected to %1$s</string>
     <string name="live_waiting">Reconnecting to %1$s: %2$s</string>
+    <string name="live_unreadable">Waiting until this phone\'s pairing can be read…</string>
     <string name="live_stopped">Stopped listening to %1$s</string>
     <string name="channel_waits">An agent waits for you</string>
     <string name="channel_failed">An agent failed</string>

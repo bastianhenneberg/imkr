@@ -408,6 +408,11 @@ class FakeStore(
         return Stored.Lost
     }
 
+    /** The next [times] reads find it [Stored.Lost]. */
+    fun unreadable(times: Int) {
+        unreadable = times
+    }
+
     override fun save(paired: Paired) {
         stored = Stored.Found(paired)
     }
