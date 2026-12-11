@@ -1935,16 +1935,8 @@ pub fn start_server_in(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(log);
-    // SAFETY: setsid is async-signal-safe. A new session detaches the server
-    // from this terminal, so closing the terminal does not kill it.
-    unsafe {
-        cmd.pre_exec(|| {
-            if libc::setsid() == -1 {
-                return Err(io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
+    // Closing this terminal must not kill the server.
+    crate::platform::detach(&mut cmd);
     if let Err(e) = cmd.spawn() {
         let why = format!("failed to start the imkr server {}: {e}", exe.display());
         let _ = writeln!(said, "{why}");

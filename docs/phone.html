@@ -236,8 +236,15 @@ set a longer screen timeout on the phone for that.</p>
 the pane or session it shows.</p>
 <p>Pairing gives the device a token in a cookie; only paired devices see anything or type into a
 pane. <em>Remote control for phones</em> in the settings (<code>remote = true</code>) keeps it running: every imkr server
-starts it when nothing answers on its address, after a reboot too, and it moves to a new binary
-by itself after an update.</p>
+looks every ten seconds and starts it when nothing answers on its address, after a reboot too, so
+one that ended or was killed is back within about ten seconds. After an update it moves to the new
+binary by itself within five seconds, in the same process (its process id stays): the phone only
+connects again. Each start writes <code>serving on … (imkr VERSION, process PID)</code> into
+<code>~/.local/state/imkr/remote.log</code>, so the log says which version serves since when; the log is
+added to, and moves to <code>remote.log.old</code> past 1 MiB.</p>
+<p><code>imkr remote --background</code> starts it the same way by hand: detached from the terminal in a session
+of its own, logging to <code>remote.log</code>, and returns once it serves. If one serves already, it says so
+and starts nothing; of two started at once one serves, the other ends and says so in the log.</p>
 <pre><code class="language-toml">remote = true
 remote_listen = &quot;100.64.56.232:4657&quot;   # optional
 remote_tls_listen = &quot;192.168.1.20&quot;     # optional: the apps from the home Wi-Fi, see below

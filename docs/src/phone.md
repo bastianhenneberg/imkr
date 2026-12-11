@@ -50,8 +50,16 @@ the pane or session it shows.
 
 Pairing gives the device a token in a cookie; only paired devices see anything or type into a
 pane. *Remote control for phones* in the settings (`remote = true`) keeps it running: every imkr server
-starts it when nothing answers on its address, after a reboot too, and it moves to a new binary
-by itself after an update.
+looks every ten seconds and starts it when nothing answers on its address, after a reboot too, so
+one that ended or was killed is back within about ten seconds. After an update it moves to the new
+binary by itself within five seconds, in the same process (its process id stays): the phone only
+connects again. Each start writes `serving on … (imkr VERSION, process PID)` into
+`~/.local/state/imkr/remote.log`, so the log says which version serves since when; the log is
+added to, and moves to `remote.log.old` past 1 MiB.
+
+`imkr remote --background` starts it the same way by hand: detached from the terminal in a session
+of its own, logging to `remote.log`, and returns once it serves. If one serves already, it says so
+and starts nothing; of two started at once one serves, the other ends and says so in the log.
 
 ```toml
 remote = true

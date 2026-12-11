@@ -204,3 +204,138 @@ fn old_web_settings_and_devices_are_renamed_once() {
     assert!(state.join("remote-devices.json").exists());
     assert!(!state.join("web-devices.json").exists());
 }
+
+/// Two free ports on loopback, for the page and the apps' TLS port.
+fn free_ports() -> (u16, u16) {
+    let page = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let tls = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    (
+        page.local_addr().unwrap().port(),
+        tls.local_addr().unwrap().port(),
+    )
+}
+
+/// Runs `imkr args` in `world`, failing the test if it has not ended
+/// within `secs`: a start that never returns must not hang the suite.
+fn within(world: &World, args: &[&str], secs: u64) -> Output {
+    let dir = &world.dir;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_imkr"))
+        .args(args)
+        .env_clear()
+        .env("PATH", world.path())
+        .env("HOME", dir.join("home"))
+        .env("XDG_STATE_HOME", dir.join("state"))
+        .env("XDG_CONFIG_HOME", dir.join("xdg-config"))
+        .env("XDG_RUNTIME_DIR", dir.join("run"))
+        .env("IMKR_CONFIG", dir.join("config.toml"))
+        .env("IMKR_HOSTNAME", "remote-test")
+        .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent")
+        .env("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/nonexistent")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let start = std::time::Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if start.elapsed() > std::time::Duration::from_secs(secs) {
+            let _ = child.kill();
+            panic!("`imkr {}` did not return within {secs}s", args.join(" "));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    child.wait_with_output().unwrap()
+}
+
+/// A process the test started, killed when the test ends, pass or fail.
+struct Killed(i32);
+
+impl Drop for Killed {
+    fn drop(&mut self) {
+        // SAFETY: kill only sends a signal to the process the test started.
+        unsafe { libc::kill(self.0, libc::SIGKILL) };
+    }
+}
+
+/// `imkr remote --background` returns once its remote serves, in a session
+/// of its own, logging to `remote.log` after what is there already; a second
+/// start finds it and says so.
+#[test]
+fn background_detaches_logs_and_starts_once() {
+    let world = World::new("background");
+    let (port, tls) = free_ports();
+    std::fs::write(
+        world.dir.join("config.toml"),
+        format!(
+            "notifications = \"off\"\nremote_listen = \"127.0.0.1:{port}\"\n\
+             remote_tls_listen = \"127.0.0.1:{tls}\"\n"
+        ),
+    )
+    .unwrap();
+    let log = world.dir.join("state/imkr/remote.log");
+    std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+    std::fs::write(&log, "an earlier line\n").unwrap();
+
+    let started = within(&world, &["remote", "--background"], 15);
+    assert!(started.status.success(), "{}", err(&started));
+    let said = out(&started);
+    let pid: i32 = said
+        .split("(process ")
+        .nth(1)
+        .and_then(|rest| rest.split(')').next())
+        .and_then(|pid| pid.parse().ok())
+        .unwrap_or_else(|| panic!("no process named: {said}"));
+    let _remote = Killed(pid);
+    assert!(
+        said.contains(&format!("serves on http://127.0.0.1:{port}/")),
+        "{said}"
+    );
+    std::net::TcpStream::connect(("127.0.0.1", port)).expect("the remote listens");
+    // SAFETY: getsid only asks about a process.
+    let session = unsafe { libc::getsid(pid) };
+    assert_eq!(session, pid, "the remote leads a session of its own");
+
+    let written = std::fs::read_to_string(&log).unwrap();
+    assert!(written.starts_with("an earlier line\n"), "{written}");
+    assert!(
+        written.contains(&format!(
+            "serving on http://127.0.0.1:{port}/ (imkr {}, process {pid})",
+            env!("CARGO_PKG_VERSION")
+        )),
+        "{written}"
+    );
+
+    let again = within(&world, &["remote", "--background"], 15);
+    assert!(again.status.success(), "{}", err(&again));
+    assert!(
+        out(&again).contains(&format!(
+            "imkr remote already serves on http://127.0.0.1:{port}/ (imkr {}, process {pid})",
+            env!("CARGO_PKG_VERSION")
+        )),
+        "{}",
+        out(&again)
+    );
+}
+
+/// A remote whose address is served already ends with its own status and
+/// says why, instead of quietly ending as if it had served.
+#[test]
+fn a_remote_on_a_served_address_ends_and_says_so() {
+    let world = World::new("taken");
+    let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = held.local_addr().unwrap().port();
+    std::fs::write(
+        world.dir.join("config.toml"),
+        format!("notifications = \"off\"\nremote_listen = \"127.0.0.1:{port}\"\n"),
+    )
+    .unwrap();
+    let ended = within(&world, &["remote", "--background", "--detached"], 15);
+    assert_eq!(ended.status.code(), Some(3), "{}", err(&ended));
+    assert!(
+        err(&ended).contains(&format!(
+            "127.0.0.1:{port} is served already, by another imkr remote: this one ends"
+        )),
+        "{}",
+        err(&ended)
+    );
+}

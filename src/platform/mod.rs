@@ -16,6 +16,31 @@ mod macos;
 #[cfg(target_os = "macos")]
 pub use macos::*;
 
+/// Makes `cmd` start detached from whoever started it: in a session of its
+/// own, without the caller's terminal or process group, so a hangup or a
+/// Ctrl-C there does not reach it.
+pub fn detach(cmd: &mut std::process::Command) {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: setsid is async-signal-safe, and nothing else runs between
+    // fork and exec.
+    unsafe {
+        cmd.pre_exec(|| {
+            if libc::setsid() == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+}
+
+/// Runs `cmd` in place of this process: the same process id, session and
+/// inherited files (a log on stderr stays the log). Returns only if that
+/// failed.
+pub fn restart_as(cmd: &mut std::process::Command) -> std::io::Error {
+    use std::os::unix::process::CommandExt;
+    cmd.exec()
+}
+
 /// The NUL-separated parts of a `cmdline` or `environ` as `cmdline` and
 /// `environ` return them, without empty ones.
 pub fn parts(raw: &[u8]) -> impl Iterator<Item = &[u8]> {

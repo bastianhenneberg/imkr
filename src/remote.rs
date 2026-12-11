@@ -100,7 +100,8 @@ pub fn main(args: &[String]) -> Result<()> {
     match args.as_slice() {
         [] => serve(None, false),
         ["--listen", addr] => serve(Some(addr), false),
-        ["--background"] => serve(None, true),
+        ["--background"] => background(),
+        ["--background", DETACHED] => serve(None, true),
         ["pair"] => {
             let addr = listen_addr(None)?;
             let tls = tls_listen_addr(addr)?;
@@ -404,11 +405,19 @@ fn serve(asked: Option<&str>, background: bool) -> Result<()> {
     }
     let listener = match TcpListener::bind(addr) {
         Ok(listener) => listener,
-        // Already served, by an earlier start.
-        Err(e) if background && e.kind() == std::io::ErrorKind::AddrInUse => return Ok(()),
+        // Two starts at once, or one while another restarts itself: the
+        // first one serves, this one says so and leaves it be.
+        Err(e) if background && e.kind() == std::io::ErrorKind::AddrInUse => {
+            log(
+                "-",
+                &format!("{addr} is served already, by another imkr remote: this one ends"),
+            );
+            std::process::exit(TAKEN);
+        }
         Err(e) => return Err(e).with_context(|| format!("cannot listen on {addr}")),
     };
     let dir = crate::persist::state_dir()?;
+    note_serving(&dir);
     // Without it the page is still served: an update that finds the port
     // taken must not take the page down with it.
     let tls = start_tls(addr, &dir)
@@ -431,7 +440,15 @@ fn serve(asked: Option<&str>, background: bool) -> Result<()> {
         .collect();
     restart_when_replaced();
     if background {
-        log("-", &format!("serving on {}", url(addr)));
+        log(
+            "-",
+            &format!(
+                "serving on {} (imkr {}, process {})",
+                url(addr),
+                env!("CARGO_PKG_VERSION"),
+                std::process::id()
+            ),
+        );
         if let Some(note) = &tls_note {
             log("-", note);
         }
@@ -566,10 +583,11 @@ fn serve_tls(listener: &TcpListener, certificate: &crate::remote_tls::Served, of
     }
 }
 
-/// After `imkr update` replaced the binary, runs the new one: open pages
-/// connect again by themselves.
+/// After `imkr update` replaced the binary, runs the new one in place of
+/// this process: same process id, same log; open pages and apps connect
+/// again by themselves.
 fn restart_when_replaced() {
-    let Ok(exe) = std::env::current_exe() else {
+    let Ok(exe) = crate::protocol::own_exe() else {
         return;
     };
     let _ = std::thread::Builder::new()
@@ -577,18 +595,166 @@ fn restart_when_replaced() {
         .spawn(move || {
             loop {
                 std::thread::sleep(Duration::from_secs(5));
-                let replaced = crate::platform::exe_replaced();
-                let path = exe.to_string_lossy();
-                let path = PathBuf::from(path.trim_end_matches(" (deleted)"));
-                if replaced && path.exists() {
-                    use std::os::unix::process::CommandExt;
+                if crate::platform::exe_replaced() && exe.exists() {
+                    log("-", "the binary was replaced: restarting as the new one");
                     let args: Vec<String> = std::env::args().skip(1).collect();
-                    let e = std::process::Command::new(&path).args(args).exec();
-                    eprintln!("imkr remote: could not restart: {e}");
+                    let e =
+                        crate::platform::restart_as(std::process::Command::new(&exe).args(args));
+                    log("-", &format!("could not restart: {e}"));
                     return;
                 }
             }
         });
+}
+
+/// The second argument of the `imkr remote --background` that serves,
+/// started by `background`: it serves instead of starting another.
+const DETACHED: &str = "--detached";
+/// How a detached remote ends when another serves its address already.
+const TAKEN: i32 = 3;
+/// How long `background` waits for the remote it started to serve.
+const STARTS_WITHIN: Duration = Duration::from_secs(10);
+/// Beyond this size the log moves to `remote.log.old` at the next start.
+const LOG_KEEPS: u64 = 1 << 20;
+
+/// Whether something answers on `addr`, the address `imkr remote` listens
+/// on (asked on loopback when that is every address).
+fn answers(addr: SocketAddr) -> bool {
+    let probe = if addr.ip().is_unspecified() {
+        SocketAddr::new(IpAddr::from([127, 0, 0, 1]), addr.port())
+    } else {
+        addr
+    };
+    TcpStream::connect_timeout(&probe, Duration::from_millis(500)).is_ok()
+}
+
+/// `imkr remote --background`: starts the remote detached from the caller,
+/// writing `<state>/remote.log`, and returns once it serves; at once when
+/// one serves already.
+fn background() -> Result<()> {
+    let addr = listen_addr(None)?;
+    let dir = crate::persist::state_dir()?;
+    if answers(addr) {
+        println!(
+            "imkr remote already serves on {}{}",
+            url(addr),
+            serving_said(serving(&dir))
+        );
+        return Ok(());
+    }
+    let log_path = dir.join("remote.log");
+    let (mut child, from) = start_detached(&log_path)?;
+    let ours = format!("process {})", child.id());
+    let since = std::time::Instant::now();
+    loop {
+        if let Some(status) = child.try_wait()? {
+            if status.code() == Some(TAKEN) {
+                // The one that came first notes itself right after it
+                // listens: a moment, at most.
+                let first = (0..40).find_map(|_| {
+                    serving(&dir).or_else(|| {
+                        std::thread::sleep(Duration::from_millis(50));
+                        None
+                    })
+                });
+                println!(
+                    "imkr remote already serves on {}{}: another start came first",
+                    url(addr),
+                    serving_said(first)
+                );
+                return Ok(());
+            }
+            bail!(
+                "imkr remote ended at once ({status}): see {}",
+                log_path.display()
+            );
+        }
+        let written = std::fs::read(&log_path).unwrap_or_default();
+        if String::from_utf8_lossy(written.get(from..).unwrap_or_default()).contains(&ours) {
+            println!(
+                "imkr remote serves on {} in the background (process {}), log in {}",
+                url(addr),
+                child.id(),
+                log_path.display()
+            );
+            return Ok(());
+        }
+        if since.elapsed() > STARTS_WITHIN {
+            bail!(
+                "imkr remote (process {}) does not serve on {addr} after {} seconds: see {}",
+                child.id(),
+                STARTS_WITHIN.as_secs(),
+                log_path.display()
+            );
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Which remote serves here, for a start that finds the address taken:
+/// noted in `remote-serving.json` as soon as it listens, again after a
+/// restart for a new binary.
+#[derive(Serialize, Deserialize)]
+struct Serving {
+    pid: u32,
+    version: String,
+}
+
+fn serving_path(dir: &Path) -> PathBuf {
+    dir.join("remote-serving.json")
+}
+
+/// Notes that this process serves here, with its version.
+fn note_serving(dir: &Path) {
+    let serving = Serving {
+        pid: std::process::id(),
+        version: env!("CARGO_PKG_VERSION").into(),
+    };
+    if let Ok(bytes) = serde_json::to_vec(&serving) {
+        let _ = write_private(&serving_path(dir), &bytes);
+    }
+}
+
+/// The remote noted as serving here, if that process still runs as imkr.
+fn serving(dir: &Path) -> Option<Serving> {
+    let noted: Serving = serde_json::from_slice(&std::fs::read(serving_path(dir)).ok()?).ok()?;
+    crate::platform::parent_and_name(noted.pid)
+        .is_some_and(|(_, name)| name.starts_with("imkr"))
+        .then_some(noted)
+}
+
+/// ` (imkr VERSION, process PID)`, or nothing when that is unknown.
+fn serving_said(serving: Option<Serving>) -> String {
+    serving.map_or_else(String::new, |s| {
+        format!(" (imkr {}, process {})", s.version, s.pid)
+    })
+}
+
+/// Starts the serving `imkr remote --background --detached`, its stderr
+/// appended to `log`; with the length the log had before, where its lines
+/// start.
+fn start_detached(log: &Path) -> Result<(std::process::Child, usize)> {
+    if let Some(dir) = log.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    if std::fs::metadata(log).is_ok_and(|meta| meta.len() > LOG_KEEPS) {
+        let _ = std::fs::rename(log, log.with_extension("log.old"));
+    }
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log)
+        .with_context(|| format!("cannot open {}", log.display()))?;
+    let from = usize::try_from(file.metadata()?.len()).unwrap_or(usize::MAX);
+    let mut cmd = std::process::Command::new(crate::protocol::own_exe()?);
+    cmd.args(["remote", "--background", DETACHED])
+        .env_remove("IMKR_SOCKET")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(file);
+    crate::platform::detach(&mut cmd);
+    let child = cmd.spawn().context("cannot start imkr remote")?;
+    Ok((child, from))
 }
 
 /// Starts `imkr remote --background` if it is switched on and nothing answers
@@ -600,40 +766,22 @@ pub fn keep_running() {
         return;
     }
     let Ok(addr) = listen_addr(None) else { return };
-    let probe = if addr.ip().is_unspecified() {
-        SocketAddr::new(IpAddr::from([127, 0, 0, 1]), addr.port())
-    } else {
-        addr
-    };
-    if TcpStream::connect_timeout(&probe, Duration::from_millis(500)).is_ok() {
+    if answers(addr) {
         return;
     }
     let Ok(exe) = crate::protocol::own_exe() else {
         return;
     };
-    let log = crate::persist::state_dir()
-        .ok()
-        .and_then(|dir| {
-            std::fs::create_dir_all(&dir).ok()?;
-            std::fs::File::create(dir.join("remote.log")).ok()
-        })
-        .map_or_else(std::process::Stdio::null, Into::into);
-    let mut cmd = std::process::Command::new(exe);
-    cmd.args(["remote", "--background"])
+    let started = std::process::Command::new(exe)
+        .args(["remote", "--background"])
         .env_remove("IMKR_SOCKET")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(log);
-    use std::os::unix::process::CommandExt;
-    // SAFETY: setsid is async-signal-safe; the server's end is not its end.
-    unsafe {
-        cmd.pre_exec(|| {
-            libc::setsid();
-            Ok(())
-        });
-    }
-    if let Ok(mut child) = cmd.spawn() {
-        // Waited for, so it does not linger as a zombie when it ends.
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    if let Ok(mut child) = started {
+        // Waited for, so it does not linger as a zombie when it ends: it
+        // ends once the remote it started serves.
         let _ = std::thread::Builder::new()
             .name("remote-wait".into())
             .spawn(move || child.wait());

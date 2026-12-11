@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- `imkr remote` comes back within about ten seconds after it ended or was killed: each server looks
+  every ten seconds, in a thread of its own, instead of every minute. (Bug #1789: a killed remote
+  left the phone without a connection for up to a minute.)
+- `imkr remote --background` detaches by itself: it starts the remote in a session of its own,
+  logging to `remote.log`, and returns once it serves, saying where; started from a terminal, the
+  remote no longer ends with it, and no longer writes its log into the terminal. With one serving
+  already it says so, naming its version and process id, and starts nothing.
+- Two remotes started at once: one serves, the other ends with its own exit status and a line in
+  the log, instead of ending quietly as if it had served.
+- `remote.log` is added to instead of being emptied at every start, and moves to `remote.log.old`
+  past 1 MiB. Each start logs the version and process id it serves with, and a restart for a new
+  binary says so: the log tells which version serves since when.
+
 ## 0.21.169 — 2026-12-11
 
 - Android app: dictation with the computer's speech recognition. When the paired machine has a
