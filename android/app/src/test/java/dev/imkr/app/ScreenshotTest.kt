@@ -52,6 +52,8 @@ class ScreenshotTest {
                 open: Boolean,
             ) = Unit
 
+            override fun notices() = Unit
+
             override fun unpair() = Unit
         }
 

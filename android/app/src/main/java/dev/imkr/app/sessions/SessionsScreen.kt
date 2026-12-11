@@ -81,7 +81,10 @@ fun SessionsScreen(
         topBar = {
             TopAppBar(
                 title = { Text(machine) },
-                actions = { TextButton(onClick = { asking = true }) { Text(stringResource(R.string.unpair)) } },
+                actions = {
+                    TextButton(onClick = actions::notices) { Text(stringResource(R.string.notices)) }
+                    TextButton(onClick = { asking = true }) { Text(stringResource(R.string.unpair)) }
+                },
             )
         },
     ) { padding ->

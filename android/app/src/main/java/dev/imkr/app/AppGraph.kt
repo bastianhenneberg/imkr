@@ -3,17 +3,27 @@ package dev.imkr.app
 import android.content.Context
 import dev.imkr.app.core.Core
 import dev.imkr.app.core.RustCore
+import dev.imkr.app.notify.LocalNotices
+import dev.imkr.app.notify.NoticeStore
+import dev.imkr.app.notify.PreferencesNoticeStore
+import dev.imkr.app.notify.PushPlatform
+import dev.imkr.app.notify.Pushes
+import dev.imkr.app.notify.SystemNotifier
+import dev.imkr.app.notify.UnifiedPushPlatform
 import dev.imkr.app.pairing.KeystorePairingStore
 import dev.imkr.app.pairing.PairingStore
 import dev.imkr.app.sessions.FoldStore
 import dev.imkr.app.sessions.PreferencesFoldStore
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import java.io.File
 
 /**
  * What the screens are built from: the core, the stored pairing, where blocking
- * calls run, the session list's open and shut groups, the app's own version.
+ * calls run, the session list's open and shut groups, the app's own version, and
+ * notifications.
  */
 class AppGraph(
     context: Context,
@@ -22,4 +32,19 @@ class AppGraph(
     val store: PairingStore = KeystorePairingStore(File(context.noBackupFilesDir, "pairing")),
     val folds: FoldStore = PreferencesFoldStore(context),
     val appVersion: String = context.getString(R.string.app_version),
-)
+) {
+    /** The notification choice and push target, kept between starts. */
+    val notices: NoticeStore = PreferencesNoticeStore(context)
+
+    /** The push distributors on the phone. */
+    val push: PushPlatform = UnifiedPushPlatform
+
+    val notifier = SystemNotifier(context, notices)
+
+    /** For calls that outlive a screen: telling the machine where notifications go. */
+    private val scope = CoroutineScope(SupervisorJob())
+
+    val pushes = Pushes(core, store, notices, notifier, scope, io)
+
+    val localNotices = LocalNotices(core, notices, notifier)
+}

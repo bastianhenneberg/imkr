@@ -187,6 +187,39 @@ A pane opens at its full width: its text is sized so its widest line fits the sc
 pane itself keeps its size on the machine. Pinch to zoom in where your fingers are, drag to move,
 double-tap to fit again; upright and sideways, with the key bar and the line to type below.
 
+### Notifications in the app
+
+The app tells you when an agent waits for you, fails, runs out of its account or (if you like)
+is done — also while it is closed. It uses [UnifiedPush](https://unifiedpush.org), the open
+standard for push without Google: a *distributor* app on the phone keeps the one connection,
+and imkr posts to the address it hands out. [ntfy](https://ntfy.sh) is one (open source, on
+F-Droid and the Play Store); no Google account, no Firebase. Three steps:
+
+1. Install ntfy on the phone and open it once. Its public server ntfy.sh works as it is; your
+   own ntfy server works too.
+2. In the imkr app, tap **Notifications** on the session list and turn on **Notify me**. Android
+   asks whether imkr may notify; the app then registers with ntfy and tells the paired machine
+   where to post. Pick the kinds you want: waiting, failed, account and — off to begin with —
+   done. Each kind is a notification channel of its own in Android's settings, too.
+3. On the machine, `imkr push test` sends a test to every phone that takes notifications.
+
+A tap opens the agent's pane. Without a distributor the app says so, and notifies only while it
+is open, from what it sees every few seconds.
+
+The machine keeps each device's address with its pairing (in the private
+`remote-devices.json`); `imkr remote forget` stops the notifications with the pairing, and
+turning them off in the app (or unpairing) tells the machine to stop. The rules of
+[Push to the phone](#push-to-the-phone) apply: nothing while you type in that session, the same
+pane at most every two minutes. The `[push]` settings are not needed for the app; what it
+chose counts, not `on`.
+
+What goes to the phone is who and where — `{"v": 1, "kind": "blocked", "machine": …,
+"session": …, "pane": …, "window": …, "agent": "claude", "text": "needs you"}` — and nothing of
+the pane: the push server (ntfy.sh, if you use it) reads it as it passes. The address the phone
+gets is a secret (whoever has it can show you a notification): imkr never logs more than its
+host. The apps' API for it: `POST /api/push` with `{"endpoint": "https://…", "on": [kinds]}`,
+or `{"endpoint": null}` to stop.
+
 ### The same page in AI Brain
 
 AI Brain can show this page for a machine without `imkr remote` running there: ai-brain-harness
@@ -221,7 +254,8 @@ A push names machine, session and agent (`workstation · php: claude needs you`)
 agent works on and, for a question or an error, the bottom of its screen. Each machine pushes
 for its own agents, so the setting belongs in every machine's config (`imkr hosts sync` takes it
 along). The same pane pushes the same thing at most every two minutes. `imkr push test` sends
-a test and says whether it went out.
+a test and says whether it went out. The imkr app can take these notifications itself, see
+[Notifications in the app](#notifications-in-the-app).
 
 With the AI Brain harness connected, the same events also go into AI Brain's shared inbox, where
 they stay until ticked off — see [AI Brain](ai-brain.md#events-in-the-shared-inbox). A push

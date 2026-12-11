@@ -19,6 +19,9 @@ interface SessionsActions {
         open: Boolean,
     )
 
+    /** Opens the notification settings. */
+    fun notices()
+
     /** Forgets the pairing on this phone. */
     fun unpair()
 }

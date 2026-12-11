@@ -43,6 +43,20 @@
     <string name="unpair_what">This phone forgets the pairing and its key. The machine keeps listing this device as “%1$s” until you run there: imkr remote forget %2$s</string>
     <string name="unpair_cancel">Cancel</string>
 
+    <string name="notices">Notifications</string>
+    <string name="notices_on">Notify me</string>
+    <string name="notices_close">Done</string>
+    <string name="notices_pushed">They arrive through the push distributor on this phone, also while the app is closed.</string>
+    <string name="notices_no_distributor">No push distributor on this phone: notifications come only while the app is open. For them to arrive while it is closed, install ntfy (F-Droid or Play Store) and open it once, then turn them on here again.</string>
+    <string name="channel_waits">An agent waits for you</string>
+    <string name="channel_failed">An agent failed</string>
+    <string name="channel_account">An agent\'s account ran out</string>
+    <string name="channel_done">An agent is done</string>
+    <string name="notice_title">%1$s %2$s</string>
+    <string name="notice_text">%1$s on %2$s, window %3$d</string>
+    <string name="notice_test_title">%1$s can reach this phone</string>
+    <string name="notice_test_text">A test from imkr push test.</string>
+
     <string name="pane_label">%1$s in %2$s</string>
     <string name="pane_back">Back</string>
     <string name="pane_stale">Not up to date: %1$s</string>

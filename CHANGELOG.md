@@ -25,6 +25,14 @@
   and stays `app-release-unsigned.apk`; the release job fails instead of attaching it.
 - The app says when the paired machine runs a newer imkr than itself, and links that release's
   APK. It reads the machine's version from `/api/state` and asks nobody else.
+- The Android app notifies you when an agent waits for you, fails, runs out of its account or
+  (if you turn it on) is done, also while the app is closed, through UnifiedPush — a distributor
+  such as ntfy, no Google Play Services or Firebase. A tap opens the agent's pane. Each kind has
+  its own switch and notification channel; without a distributor the open app notifies from its
+  own polling. `imkr push test` reaches the paired phones too.
+- `imkr remote` takes a device's push address with `POST /api/push` and keeps it with the
+  pairing: `imkr remote forget` ends it. What is sent is who and where, never the pane's content;
+  the address is logged by its host only. Same quiet rule and two-minute limit as `[push]`.
 
 ## 0.21.155 — 2026-12-10
 

@@ -42,6 +42,7 @@ class SessionsScreenTest {
     private val opened = mutableListOf<Pair<PaneAddress, String>>()
     private val folded = mutableListOf<Pair<String, Boolean>>()
     private var unpaired = 0
+    private var notices = 0
 
     private val actions =
         object : SessionsActions {
@@ -61,6 +62,10 @@ class SessionsScreenTest {
                 open: Boolean,
             ) {
                 folded += key to open
+            }
+
+            override fun notices() {
+                notices++
             }
 
             override fun unpair() {
@@ -252,5 +257,13 @@ class SessionsScreenTest {
         // The dialog's button, not the bar's: the bar's is the first in the tree.
         compose.onAllNodesWithText("Unpair")[1].performClick()
         assertEquals(1, unpaired)
+    }
+
+    @Test
+    fun `the bar opens the notification settings`() {
+        show(SessionsUiState.Shown(STATE))
+        assertEquals(0, notices)
+        compose.onNodeWithText("Notifications").performClick()
+        assertEquals(1, notices)
     }
 }

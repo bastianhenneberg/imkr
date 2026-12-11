@@ -58,6 +58,7 @@ class AppViewModel(
     private val store: PairingStore,
     private val core: Core,
     private val io: CoroutineDispatcher,
+    private val onForget: (Paired) -> Unit = {},
 ) : ViewModel() {
     val backStack = mutableStateListOf<Route>(Route.Starting)
 
@@ -67,6 +68,9 @@ class AppViewModel(
 
     /** A link opened while the stored pairing was still being read. */
     private var openedEarly: String? = null
+
+    /** A notification tapped while the stored pairing was still being read. */
+    private var paneEarly: Route.Pane? = null
 
     init {
         viewModelScope.launch {
@@ -87,6 +91,7 @@ class AppViewModel(
                 }
             }
             openedEarly?.let(::openLink)
+            paneEarly?.let(::openPane)
         }
     }
 
@@ -104,6 +109,21 @@ class AppViewModel(
                 }
             if (moved != null && paired == before) paired = moved
         }
+    }
+
+    /**
+     * A tapped notification's pane: over the sessions, so back leads there.
+     * Without a pairing there is nothing to open.
+     */
+    fun openPane(pane: Route.Pane) {
+        if (backStack.lastOrNull() == Route.Starting) {
+            paneEarly = pane
+            return
+        }
+        paneEarly = null
+        if (paired == null) return
+        showOnly(Route.Sessions)
+        backStack.add(pane)
     }
 
     /** A pairing link the app was opened with: always asks to confirm. */
@@ -124,6 +144,7 @@ class AppViewModel(
 
     /** Drops the pairing, its key included, and asks to pair again. */
     fun forget(reason: PairAgain?) {
+        paired?.let(onForget)
         paired = null
         showOnly(Route.Pair(reason = reason))
         viewModelScope.launch { withContext(io) { store.clear() } }

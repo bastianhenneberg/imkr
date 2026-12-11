@@ -18,6 +18,7 @@ import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import uniffi.imkr_mobile.ClientException
+import uniffi.imkr_mobile.Paired
 
 class AppViewModelTest {
     @get:Rule val main = MainDispatcherRule()
@@ -165,5 +166,47 @@ class AppViewModelTest {
             assertEquals(listOf<Route>(Route.Pair()), vm.backStack)
             assertNull(vm.paired)
             assertEquals(1, store.cleared)
+        }
+
+    private val tapped = Route.Pane(PaneAddress(null, "php", 7u), "claude in php")
+
+    @Test
+    fun `a tapped notification opens its pane over the sessions`() =
+        runTest(main.dispatcher) {
+            val vm = started(FakeStore(Stored.Found(paired())))
+            // Tapped while the app starts: shown once the pairing is read.
+            vm.openPane(tapped)
+            assertEquals(listOf(Route.Starting), vm.backStack)
+            advanceUntilIdle()
+            assertEquals(listOf(Route.Sessions, tapped), vm.backStack)
+            // Tapped again from another pane: that pane, over the sessions.
+            vm.open(Route.Pane(PaneAddress("laptop", "notes", 4u), "codex in notes"))
+            vm.openPane(tapped)
+            assertEquals(listOf(Route.Sessions, tapped), vm.backStack)
+            vm.back()
+            assertEquals(listOf<Route>(Route.Sessions), vm.backStack)
+        }
+
+    @Test
+    fun `a tapped notification without a pairing opens nothing`() =
+        runTest(main.dispatcher) {
+            val vm = started(FakeStore())
+            vm.openPane(tapped)
+            advanceUntilIdle()
+            assertEquals(listOf(Route.Pair()), vm.backStack)
+        }
+
+    @Test
+    fun `unpairing stops the notifications of that pairing`() =
+        runTest(main.dispatcher) {
+            val stopped = mutableListOf<Paired>()
+            val store = FakeStore(Stored.Found(paired()))
+            val vm = AppViewModel(store, core, main.dispatcher, onForget = { stopped += it })
+            advanceUntilIdle()
+            vm.forget(reason = null)
+            assertEquals(listOf(paired()), stopped)
+            // Already unpaired: nothing more to stop.
+            vm.forget(reason = null)
+            assertEquals(listOf(paired()), stopped)
         }
 }

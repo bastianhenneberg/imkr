@@ -2,12 +2,17 @@ package dev.imkr.app
 
 import dev.imkr.app.core.Client
 import dev.imkr.app.core.Core
+import dev.imkr.app.notify.NoticeChoice
+import dev.imkr.app.notify.NoticeStore
 import dev.imkr.app.pairing.PairingStore
 import dev.imkr.app.pairing.Stored
 import dev.imkr.app.sessions.FoldStore
 import uniffi.imkr_mobile.AgentDot
 import uniffi.imkr_mobile.AgentState
 import uniffi.imkr_mobile.Machine
+import uniffi.imkr_mobile.Notice
+import uniffi.imkr_mobile.NoticeException
+import uniffi.imkr_mobile.NoticeKind
 import uniffi.imkr_mobile.PairLink
 import uniffi.imkr_mobile.PairLinkException
 import uniffi.imkr_mobile.Paired
@@ -70,6 +75,47 @@ class FakeCore : Core {
     override fun upgradeToTls(paired: Paired): Paired? {
         upgraded += paired
         return upgrading(paired)
+    }
+
+    /** What the machine pushed, by its text: [NOTICE] for "blocked", else not a notice. */
+    override fun parseNotice(message: ByteArray): Notice =
+        if (message.decodeToString() == "blocked") NOTICE else throw NoticeException.NotANotice()
+
+    /** What `noticesBetween` gives, and what it was asked. */
+    var changes: List<Notice> = emptyList()
+    val compared = mutableListOf<Pair<List<Machine>, List<Machine>>>()
+
+    override fun noticesBetween(
+        before: List<Machine>,
+        after: List<Machine>,
+    ): List<Notice> {
+        compared += before to after
+        return changes
+    }
+}
+
+/** An agent waiting in pane 7 of session php on workstation, as the core reads it. */
+val NOTICE =
+    Notice(
+        kind = NoticeKind.WAITING,
+        machine = "workstation",
+        host = null,
+        session = "php",
+        pane = 7u,
+        window = 2u,
+        agent = "claude",
+        text = "needs you",
+    )
+
+/** Notification settings and endpoint kept in memory. */
+class FakeNoticeStore(
+    var choice: NoticeChoice = NoticeChoice(on = true),
+    override var endpoint: String? = null,
+) : NoticeStore {
+    override fun load(): NoticeChoice = choice
+
+    override fun save(choice: NoticeChoice) {
+        this.choice = choice
     }
 }
 
@@ -240,6 +286,17 @@ class FakeClient : Client {
     ): String {
         reads += listOf(host, session, pane)
         return screen()
+    }
+
+    /** What `setPush` was told: endpoint and kinds. */
+    val pushes = mutableListOf<Pair<String?, List<NoticeKind>>>()
+
+    override fun setPush(
+        endpoint: String?,
+        kinds: List<NoticeKind>,
+    ): List<NoticeKind> {
+        pushes += endpoint to kinds
+        return kinds
     }
 
     override fun close() {

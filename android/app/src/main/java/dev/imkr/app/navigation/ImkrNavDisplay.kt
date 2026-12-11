@@ -1,10 +1,21 @@
 package dev.imkr.app.navigation
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -14,6 +25,9 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import dev.imkr.app.AppGraph
+import dev.imkr.app.notify.NoticeActions
+import dev.imkr.app.notify.NoticesDialog
+import dev.imkr.app.notify.NoticesViewModel
 import dev.imkr.app.pairing.PairScreen
 import dev.imkr.app.pairing.PairViewModel
 import dev.imkr.app.pairing.phoneName
@@ -26,6 +40,8 @@ import dev.imkr.app.sessions.SessionsScreen
 import dev.imkr.app.sessions.SessionsUiState
 import dev.imkr.app.sessions.SessionsViewModel
 import dev.imkr.app.ui.SecureWindow
+import uniffi.imkr_mobile.NoticeKind
+import uniffi.imkr_mobile.Paired
 import uniffi.imkr_mobile.PaneKey
 
 /** The app's screens, by [AppViewModel.backStack]. */
@@ -60,34 +76,7 @@ fun ImkrNavDisplay(
                 }
                 entry<Route.Sessions> {
                     val paired = navigation.paired ?: return@entry
-                    val sessions =
-                        viewModel {
-                            SessionsViewModel(graph.core.connect(paired), graph.io, graph.folds, graph.appVersion)
-                        }
-                    // Collected only while the app is in the foreground: the polling stops behind it.
-                    val state by sessions.state.collectAsStateWithLifecycle()
-                    if (state == SessionsUiState.Unpaired) {
-                        LaunchedEffect(Unit) { navigation.forget(PairAgain.Revoked) }
-                    }
-                    val actions =
-                        remember(sessions) {
-                            object : SessionsActions {
-                                override fun refresh() = sessions.refresh()
-
-                                override fun open(
-                                    at: PaneAddress,
-                                    label: String,
-                                ) = navigation.open(Route.Pane(at, label))
-
-                                override fun fold(
-                                    key: String,
-                                    open: Boolean,
-                                ) = sessions.fold(key, open)
-
-                                override fun unpair() = navigation.forget(reason = null)
-                            }
-                        }
-                    SessionsScreen(paired.machine, paired.name, state, actions)
+                    Sessions(graph, navigation, paired)
                 }
                 entry<Route.Pane> { route ->
                     // Terminal content is private: no screenshots, no recents thumbnail.
@@ -113,3 +102,98 @@ fun ImkrNavDisplay(
             },
     )
 }
+
+/** The sessions of [paired]'s machine, and the notification settings over them. */
+@Composable
+private fun Sessions(
+    graph: AppGraph,
+    navigation: AppViewModel,
+    paired: Paired,
+) {
+    val sessions =
+        viewModel {
+            SessionsViewModel(
+                graph.core.connect(paired),
+                graph.io,
+                graph.folds,
+                graph.appVersion,
+                onState = graph.localNotices::seen,
+            )
+        }
+    var notifying by rememberSaveable { mutableStateOf(false) }
+    if (notifying) Notices(graph) { notifying = false }
+    // Collected only while the app is in the foreground: the polling stops behind it.
+    val state by sessions.state.collectAsStateWithLifecycle()
+    if (state == SessionsUiState.Unpaired) {
+        LaunchedEffect(Unit) { navigation.forget(PairAgain.Revoked) }
+    }
+    val actions =
+        remember(sessions) {
+            object : SessionsActions {
+                override fun refresh() = sessions.refresh()
+
+                override fun open(
+                    at: PaneAddress,
+                    label: String,
+                ) = navigation.open(Route.Pane(at, label))
+
+                override fun fold(
+                    key: String,
+                    open: Boolean,
+                ) = sessions.fold(key, open)
+
+                override fun notices() {
+                    notifying = true
+                }
+
+                override fun unpair() = navigation.forget(reason = null)
+            }
+        }
+    SessionsScreen(paired.machine, paired.name, state, actions)
+}
+
+/**
+ * The notification settings. Turning them on asks for the permission to
+ * notify first (Android 13 and later), at the moment it is needed.
+ */
+@Composable
+private fun Notices(
+    graph: AppGraph,
+    onClose: () -> Unit,
+) {
+    val context = LocalContext.current
+    val activity = LocalActivity.current ?: return
+    val notices = viewModel { NoticesViewModel(graph.notices, graph.push, graph.pushes, context) }
+    val setup by notices.state.collectAsStateWithLifecycle()
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { notices.recheck(context) }
+    val permission =
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) notices.turnOn(activity)
+        }
+    val actions =
+        remember(notices) {
+            object : NoticeActions {
+                override fun turn(on: Boolean) {
+                    when {
+                        !on -> notices.turnOff(context)
+                        needsPermission(context) -> permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        else -> notices.turnOn(activity)
+                    }
+                }
+
+                override fun switch(
+                    kind: NoticeKind,
+                    on: Boolean,
+                ) = notices.switch(kind, on)
+
+                override fun close() = onClose()
+            }
+        }
+    NoticesDialog(setup, actions)
+}
+
+/** Whether notifying needs a permission not given yet: from Android 13 on. */
+private fun needsPermission(context: Context): Boolean =
+    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+        PackageManager.PERMISSION_GRANTED

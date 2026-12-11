@@ -10,20 +10,22 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.imkr.app.navigation.AppViewModel
 import dev.imkr.app.navigation.ImkrNavDisplay
+import dev.imkr.app.notify.openedPane
 import dev.imkr.app.ui.ImkrTheme
+import uniffi.imkr_mobile.Paired
 
 class MainActivity : ComponentActivity() {
     private val graph get() = (application as ImkrApplication).graph
 
     private val navigation: AppViewModel by viewModels {
-        viewModelFactory { initializer { AppViewModel(graph.store, graph.core, graph.io) } }
+        viewModelFactory { initializer { AppViewModel(graph.store, graph.core, graph.io, onForget = ::stopNotices) } }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         // Once per launch, not again after a rotation.
-        if (savedInstanceState == null) openPairLink(intent)
+        if (savedInstanceState == null) opened(intent)
         setContent {
             ImkrTheme {
                 ImkrNavDisplay(graph, navigation)
@@ -33,14 +35,22 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        openPairLink(intent)
+        opened(intent)
     }
 
     /**
-     * A pairing link opened on the phone. Only its text is passed on: the
-     * core reads it, and the pairing screen asks before anything happens.
+     * A pairing link opened on the phone, or a tapped notification. Only a
+     * link's text is passed on: the core reads it, and the pairing screen
+     * asks before anything happens. A notification opens its pane.
      */
-    private fun openPairLink(intent: Intent) {
+    private fun opened(intent: Intent) {
         if (intent.action == Intent.ACTION_VIEW) intent.dataString?.let(navigation::openLink)
+        openedPane(intent)?.let(navigation::openPane)
+    }
+
+    /** Unpaired: the distributor forgets this app, and no notification is told any more. */
+    private fun stopNotices(paired: Paired) {
+        graph.push.unregister(this)
+        graph.pushes.unpaired(paired)
     }
 }
