@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.165 — 2026-12-11
 
 - One line of `config.toml` that imkr cannot use no longer costs every other setting: a bad
   value, a line that is not TOML or a broken `[[commands]]`/`[[hooks]]` entry is left out on its
