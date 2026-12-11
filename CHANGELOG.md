@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.159 — 2026-12-11
 
 - Android app: the line to type into a pane grows to four lines at most and scrolls inside after
   that, so the pane stays in view, with the keyboard open too. Send is an arrow button (Enter
