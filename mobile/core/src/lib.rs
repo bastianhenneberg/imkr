@@ -16,7 +16,7 @@ mod watch;
 
 pub use client::{
     BoardQuestion, ClientError, ImkrClient, KeeperAnswer, Paired, PaneFit, PaneKey, SessionBoard,
-    State, pair, upgrade_to_tls,
+    State, dictation_limit_seconds, pair, upgrade_to_tls,
 };
 pub use live::{Listener, LiveError, LiveEvent};
 pub use notice::{Notice, NoticeError, NoticeKind, PushTarget, parse_notice};

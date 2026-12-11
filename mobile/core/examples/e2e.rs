@@ -7,7 +7,9 @@
 //! Then it listens live and has IMKR (`imkr push test`) send events: one
 //! while connected, one while away that comes after, once. Last, a keeper's
 //! question arrives live by its number; the core reads it from the board
-//! and answers it, once.
+//! and answers it, once. And it dictates: a second of a tone goes to the
+//! machine as a recording, which hands it to the speech-to-text service the
+//! script set up, and its text comes back.
 //!
 //! `cargo run -p imkr-mobile --example e2e -- LINK SESSION PROGRAM TEXT IMKR`:
 //! types TEXT into the pane of SESSION that runs PROGRAM.
@@ -127,6 +129,26 @@ fn main() {
     upgrade(&paired, page_at);
     live(&paired, imkr);
     questions(&paired, imkr, session);
+    dictate(&paired);
+}
+
+/// Asks whether the machine dictates, then sends it a second of a square
+/// wave near 440 Hz at 16 kHz, as the app records it, over TLS.
+fn dictate(paired: &Paired) {
+    let client = ImkrClient::new(paired.clone());
+    let pcm: Vec<u8> = (0..16_000)
+        .flat_map(|i| {
+            let sample: i16 = if (i / 18) % 2 == 0 { 8000 } else { -8000 };
+            sample.to_le_bytes()
+        })
+        .collect();
+    let on = client.dictation();
+    let text = client.dictate(pcm, 16_000);
+    println!(
+        "{}",
+        serde_json::json!({ "step": "dictate", "on": on.ok(), "text": text.as_ref().ok(),
+                            "error": text.err().map(|e| e.to_string()) })
+    );
 }
 
 /// Listens for questions while IMKR adds one to SESSION's board, reads it

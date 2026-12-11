@@ -5,6 +5,8 @@ link's certificate pinned, reads the state, types into a pane; the pane then sho
 the core reads it back, and the user's Ctrl-C (which an agent may not type) stops the program
 in it. Another certificate pinned is refused; a pairing from before TLS moves to it. A phone
 reading a pane with its own size gives the pane that size until it leaves or its lease runs out.
+The core dictates: its recording goes over TLS to `imkr remote`, on to a fake speech-to-text
+service (`[transcribe]`), and the text comes back.
 
 Run: cargo build && cargo build -p imkr-mobile --example e2e && python3 tests/mobile_api.py
      [OUT_DIR]   (OUT_DIR keeps `imkr remote state` of the world, the shape the core reads)
@@ -29,6 +31,34 @@ def free_port():
 PORT = free_port()
 TLS_PORT = free_port()
 
+# A speech-to-text service in the form of a FastAPI Whisper service: what it got, and the
+# text it hears in everything.
+import http.server
+heard = []
+class FakeSpeech(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers['Content-Length']))
+        heard.append((self.path, self.headers.get('Content-Type', ''), body))
+        answer = json.dumps({'text': 'Der Keeper soll die Pane rebasen.', 'language': 'de',
+                             'duration': 1.0}).encode()
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(answer)))
+        self.end_headers()
+        self.wfile.write(answer)
+    def log_message(self, *args):
+        pass
+speech = http.server.HTTPServer(('127.0.0.1', 0), FakeSpeech)
+threading.Thread(target=speech.serve_forever, daemon=True).start()
+
+def form_field(body, name):
+    """The value of form field NAME in a multipart BODY."""
+    at = body.find(f'name="{name}"'.encode())
+    if at < 0:
+        return None
+    start = body.index(b'\r\n\r\n', at) + 4
+    return body[start:body.index(b'\r\n--', start)]
+
 folder = tempfile.mkdtemp(prefix='imkr-mobile-')
 root = Path(folder)
 (root / 'bin').mkdir()
@@ -38,7 +68,10 @@ config.write_text(f'notifications = "off"\nname = "{MACHINE}"\nremote = false\n'
                   f'remote_tls_listen = "127.0.0.1:{TLS_PORT}"\n'
                   'revive_sessions = false\nrevive_at_boot = false\n'
                   # A machine ssh never reaches (the shim fails): the state lists it as off.
-                  'hosts = ["offbox"]\n')
+                  'hosts = ["offbox"]\n'
+                  '[transcribe]\n'
+                  f'url = "http://127.0.0.1:{speech.server_port}/transcribe"\n'
+                  'api = "whisper-service"\nlanguage = "de"\n')
 notify_log = root / 'notify.log'
 ssh_log = root / 'ssh.log'
 for shim, log in (('notify-send', 'PROOF_NOTIFY_LOG'), ('ssh', 'PROOF_SSH_LOG')):
@@ -240,6 +273,19 @@ try:
           and board[-1].get('answered_by') == 'Pixel e2e', board)
     log = (root / 'remote.log').read_text()
     check('the remote log notes the pairing', 'paired device Pixel e2e' in log, log)
+    dictated = steps.get('dictate', {})
+    check('dictation: the machine offers it, the text comes back over TLS',
+          dictated.get('on') is True and dictated.get('text') == 'Der Keeper soll die Pane rebasen.',
+          dictated)
+    path, kind, form = heard[0] if len(heard) == 1 else ('', '', b'')
+    wav = form_field(form, 'audio') or b''
+    check('the service got the recording as WAV, 16 kHz mono, one second, and the language',
+          path == '/transcribe' and kind.startswith('multipart/form-data; boundary=')
+          and wav[:4] == b'RIFF' and wav[8:12] == b'WAVE' and len(wav) == 44 + 32000
+          and struct.unpack('<HHI', wav[20:28]) == (1, 1, 16000)
+          and form_field(form, 'language') == b'de', (len(heard), path, kind, wav[:44]))
+    check('the remote log says how much was dictated, never what',
+          'dictated 31 kB in ' in log and 'rebasen' not in log, log)
 
     # The phone's own size: a second device, paired over loopback, reads a pane that says its
     # size whenever it changes (SIGWINCH), as Claude Code redraws then.

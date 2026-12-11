@@ -25,6 +25,23 @@ const LIMITS: Limits = Limits {
     body: 4 * 1024 * 1024,
 };
 
+/// The longest recording dictated, in seconds: the machine takes no more.
+const DICTATION_SECONDS: u32 = 120;
+/// The sample rates a recording may come at: what speech-to-text services
+/// take (16 kHz is Whisper's own) and what every Android device records.
+const DICTATION_RATES: [u32; 3] = [16_000, 44_100, 48_000];
+/// A recording on its way and the service turning it into text: two
+/// minutes of speech over a slow uplink take their time, and the machine
+/// gives its service 90 seconds.
+const DICTATION_CALL: Duration = Duration::from_secs(150);
+
+/// The longest recording [`ImkrClient::dictate`] takes, in seconds: the
+/// apps stop recording there.
+#[uniffi::export]
+pub fn dictation_limit_seconds() -> u32 {
+    DICTATION_SECONDS
+}
+
 /// What went wrong, in words an app can show as they are.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
 pub enum ClientError {
@@ -64,6 +81,10 @@ pub enum ClientError {
     /// The machine answered, but with an error, or with what is no answer.
     #[error("The machine said: {detail}")]
     Server { status: u16, detail: String },
+    /// A recording to dictate that cannot be sent as it is: too long, empty,
+    /// or not 16-bit mono at a rate the core knows. Nothing was sent.
+    #[error("{detail}")]
+    Recording { detail: String },
 }
 
 /// A device paired with a machine: what the app keeps to talk to it.
@@ -361,6 +382,43 @@ impl ImkrClient {
         self.call("api/answer", Some(&body)).map(drop)
     }
 
+    /// Whether the machine turns speech into text for this device: it has a
+    /// speech-to-text service set up. A machine too old to know says no.
+    pub fn dictation(&self) -> Result<bool, ClientError> {
+        match self.call("api/dictate", None) {
+            Ok(body) => {
+                let wire: wire::Dictation =
+                    serde_json::from_str(&body).map_err(|e| not_understood(&e))?;
+                Ok(wire.on)
+            }
+            Err(ClientError::Server { status: 404, .. }) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// The text spoken in `pcm`, a recording of 16-bit little-endian mono
+    /// samples at `sample_rate`, as the machine's speech-to-text service hears
+    /// it. The recording goes to the machine as WAV and is kept nowhere.
+    pub fn dictate(&self, pcm: Vec<u8>, sample_rate: u32) -> Result<String, ClientError> {
+        let wav = wav(pcm, sample_rate)?;
+        let answer = request(
+            &Asking {
+                host: &self.host,
+                port: self.port,
+                fingerprint: self.fingerprint.as_deref(),
+                token: Some(&self.token),
+                limits: Limits {
+                    call: self.limits.call.max(DICTATION_CALL),
+                    ..self.limits
+                },
+            },
+            "api/dictate",
+            &Payload::Wav(&wav),
+        )?;
+        let wire: wire::Dictated = serde_json::from_str(&answer).map_err(|e| not_understood(&e))?;
+        Ok(wire.text)
+    }
+
     /// Tells the machine where this device takes notifications: a
     /// `UnifiedPush` endpoint and the kinds it wants; `None` stops them.
     /// The kinds the machine will send come back.
@@ -396,9 +454,52 @@ impl ImkrClient {
                 limits: self.limits,
             },
             path,
-            body,
+            &body.map_or(Payload::Nothing, Payload::Json),
         )
     }
+}
+
+/// `pcm` as a WAV file: the 44-byte header of 16-bit PCM, then the
+/// samples. Refused when it is no such recording, or longer than
+/// `DICTATION_SECONDS`.
+fn wav(pcm: Vec<u8>, sample_rate: u32) -> Result<Vec<u8>, ClientError> {
+    let refused = |detail: String| Err(ClientError::Recording { detail });
+    if !DICTATION_RATES.contains(&sample_rate) {
+        return refused(format!(
+            "A recording at {sample_rate} Hz: the app records at 16 000 Hz."
+        ));
+    }
+    if pcm.is_empty() {
+        return refused("The recording is empty: hold the microphone while speaking.".to_owned());
+    }
+    if !pcm.len().is_multiple_of(2) {
+        return refused("The recording is cut in the middle of a sample.".to_owned());
+    }
+    let bytes_per_second = sample_rate * 2;
+    let longest = u64::from(DICTATION_SECONDS) * u64::from(bytes_per_second);
+    if pcm.len() as u64 > longest {
+        return refused(format!(
+            "The recording is longer than {} minutes: dictate it in parts.",
+            DICTATION_SECONDS / 60
+        ));
+    }
+    // At most two minutes at 48 kHz: far below 4 GiB.
+    let data = u32::try_from(pcm.len()).expect("checked above");
+    let mut wav = Vec::with_capacity(44 + pcm.len());
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + data).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes()); // the size of what follows of "fmt "
+    wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    wav.extend_from_slice(&1u16.to_le_bytes()); // mono
+    wav.extend_from_slice(&sample_rate.to_le_bytes());
+    wav.extend_from_slice(&bytes_per_second.to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes()); // bytes per sample, all channels
+    wav.extend_from_slice(&16u16.to_le_bytes()); // bits per sample
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data.to_le_bytes());
+    wav.extend(pcm);
+    Ok(wav)
 }
 
 /// `/api/read`'s answer as the screen the apps draw.
@@ -425,7 +526,7 @@ fn pair_within(link: PairLink, device_name: &str, limits: Limits) -> Result<Pair
         token: None,
         limits,
     };
-    let body = request(&asking, "api/pair", Some(&body))?;
+    let body = request(&asking, "api/pair", &Payload::Json(&body))?;
     let wire: wire::Paired = serde_json::from_str(&body).map_err(|e| not_understood(&e))?;
     Ok(Paired {
         token: wire.token,
@@ -459,7 +560,7 @@ fn upgrade_within(paired: Paired, limits: Limits) -> Result<Option<Paired>, Clie
         token: Some(&paired.token),
         limits,
     };
-    let offer = match request(&asking, "api/tls", None) {
+    let offer = match request(&asking, "api/tls", &Payload::Nothing) {
         Ok(body) => body,
         Err(ClientError::Server { status: 404, .. }) => return Ok(None),
         Err(e) => return Err(e),
@@ -561,18 +662,25 @@ struct Asking<'a> {
     limits: Limits,
 }
 
-/// Asks `path` (a GET, or a POST of `body`) and gives the body of a good
+/// What a call sends: nothing (a GET), JSON, or a recording.
+enum Payload<'a> {
+    Nothing,
+    Json(&'a serde_json::Value),
+    Wav(&'a [u8]),
+}
+
+/// Asks `path` (a GET, or a POST of `payload`) and gives the body of a good
 /// answer, or what went wrong.
-fn request(
-    asking: &Asking,
-    path: &str,
-    body: Option<&serde_json::Value>,
-) -> Result<String, ClientError> {
+fn request(asking: &Asking, path: &str, payload: &Payload) -> Result<String, ClientError> {
     let endpoint = endpoint(asking.host, asking.port, asking.fingerprint)?;
     // `SocketAddr` puts an IPv6 address in brackets.
     let mut head = format!(
         "{} /{path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nAccept: application/json\r\n",
-        if body.is_some() { "POST" } else { "GET" },
+        if matches!(payload, Payload::Nothing) {
+            "GET"
+        } else {
+            "POST"
+        },
         endpoint.addr
     );
     if let Some(token) = asking.token {
@@ -580,13 +688,21 @@ fn request(
         head.push_str(token);
         head.push_str("\r\n");
     }
-    let body = body.map_or_else(String::new, ToString::to_string);
-    if !body.is_empty() {
-        head.push_str("Content-Type: application/json\r\n");
+    let json;
+    let (kind, body): (Option<&str>, &[u8]) = match payload {
+        Payload::Nothing => (None, &[]),
+        Payload::Json(value) => {
+            json = value.to_string();
+            (Some("application/json"), json.as_bytes())
+        }
+        Payload::Wav(wav) => (Some("audio/wav"), wav),
+    };
+    if let Some(kind) = kind {
+        let _ = write!(head, "Content-Type: {kind}\r\n");
     }
     let _ = write!(head, "Content-Length: {}\r\n\r\n", body.len());
     let mut wire = head.into_bytes();
-    wire.extend_from_slice(body.as_bytes());
+    wire.extend_from_slice(body);
     let answer = http::exchange(endpoint.addr, endpoint.transport, asking.limits, &wire).map_err(
         |failure| match failure {
             Failure::Io(e) => ClientError::Unreachable {
@@ -747,6 +863,18 @@ mod wire {
                 at: r.at,
             }
         }
+    }
+
+    /// `GET /api/dictate`: whether the machine has a speech-to-text service.
+    #[derive(Deserialize)]
+    pub struct Dictation {
+        pub on: bool,
+    }
+
+    /// `POST /api/dictate`: the text spoken.
+    #[derive(Deserialize)]
+    pub struct Dictated {
+        pub text: String,
     }
 
     /// The answer to `POST /api/push`: the kinds the machine will send.
@@ -956,7 +1084,8 @@ mod tests {
                 .unwrap_or(0);
             let mut body = vec![0; length];
             reader.read_exact(&mut body).unwrap();
-            let body = String::from_utf8(body).unwrap();
+            // A recording is no text: its bytes stand as they are where they can.
+            let body = String::from_utf8_lossy(&body).into_owned();
             let (status, answer) = reply(&head, &body);
             let mut stream = stream;
             write!(
@@ -1169,6 +1298,105 @@ mod tests {
         };
         assert_eq!((host.as_str(), at), ("127.0.0.1", port));
         assert_eq!(reason, "nothing listens there");
+    }
+
+    /// The WAV the core makes is the one Python's `wave` module writes for
+    /// the same samples, byte for byte.
+    #[test]
+    fn a_recording_becomes_the_wav_python_writes() {
+        let wav = wav(vec![1, 0, 255, 127], 16_000).unwrap();
+        let python = "524946462800000057415645666d74201000000001000100803e0000007d000002001000\
+                      64617461040000000100ff7f";
+        let hex = wav.iter().fold(String::new(), |mut hex, b| {
+            write!(hex, "{b:02x}").unwrap();
+            hex
+        });
+        assert_eq!(hex, python);
+    }
+
+    #[test]
+    fn a_recording_that_cannot_be_sent_is_refused_before_it_is() {
+        let limit = DICTATION_SECONDS as usize * 16_000 * 2;
+        assert!(wav(vec![0; limit], 16_000).is_ok());
+        for (pcm, rate, says) in [
+            (vec![0; limit + 2], 16_000, "longer than 2 minutes"),
+            (Vec::new(), 16_000, "empty"),
+            (vec![0; 3], 16_000, "middle of a sample"),
+            (vec![0; 4], 8_000, "8000 Hz"),
+        ] {
+            let bytes = pcm.len();
+            let Err(ClientError::Recording { detail }) = wav(pcm, rate) else {
+                panic!("{rate} Hz, {bytes} bytes taken")
+            };
+            assert!(detail.contains(says), "{detail}");
+        }
+        // Refused here: nothing goes to the machine (nothing listens there).
+        let refused = plain("127.0.0.1", 9, TOKEN).dictate(Vec::new(), 16_000);
+        assert!(
+            matches!(refused, Err(ClientError::Recording { .. })),
+            "{refused:?}"
+        );
+    }
+
+    #[test]
+    fn a_recording_goes_as_wav_and_its_text_comes_back() {
+        let (port, served) = machine(|head, _| {
+            checks_token(head, r#"{"text":"Der Keeper soll die Pane rebasen."}"#)
+        });
+        let pcm = vec![7u8; 32_000];
+        let text = plain("127.0.0.1", port, TOKEN)
+            .dictate(pcm, 16_000)
+            .unwrap();
+        assert_eq!(text, "Der Keeper soll die Pane rebasen.");
+        let (head, body) = served.join().unwrap();
+        assert!(head.starts_with("POST /api/dictate HTTP/1.1\r\n"), "{head}");
+        assert!(head.contains("Content-Type: audio/wav\r\n"), "{head}");
+        assert!(head.contains("Content-Length: 32044\r\n"), "{head}");
+        assert!(body.starts_with("RIFF") && body.ends_with(&"\u{7}".repeat(100)));
+    }
+
+    /// The microphone shows only when the machine says it may; an imkr too
+    /// old to know (404) says no, and so does one without a service.
+    #[test]
+    fn whether_to_dictate_is_the_machines_word() {
+        for (status, answer, expected) in [
+            (200, r#"{"on":true}"#, Ok(true)),
+            (200, r#"{"on":false}"#, Ok(false)),
+            (404, r#"{"error":"nothing here"}"#, Ok(false)),
+            (
+                401,
+                r#"{"error":"not paired"}"#,
+                Err(ClientError::NotPaired),
+            ),
+        ] {
+            let (port, served) = machine(move |_, _| (status, answer.to_owned()));
+            let said = plain("127.0.0.1", port, TOKEN).dictation();
+            let (head, _) = served.join().unwrap();
+            assert!(head.starts_with("GET /api/dictate HTTP/1.1\r\n"), "{head}");
+            assert_eq!(said, expected, "{status} {answer}");
+        }
+    }
+
+    /// The service's failure comes through in the machine's words, as a
+    /// server error the app can show.
+    #[test]
+    fn a_failed_dictation_says_why() {
+        let (port, served) = machine(|_, _| {
+            (
+                502,
+                r#"{"error":"the speech-to-text service at 127.0.0.1:8092 failed (502)"}"#
+                    .to_owned(),
+            )
+        });
+        let said = plain("127.0.0.1", port, TOKEN).dictate(vec![0; 3200], 16_000);
+        served.join().unwrap();
+        assert_eq!(
+            said,
+            Err(ClientError::Server {
+                status: 502,
+                detail: "the speech-to-text service at 127.0.0.1:8092 failed (502)".into()
+            })
+        );
     }
 
     #[test]
