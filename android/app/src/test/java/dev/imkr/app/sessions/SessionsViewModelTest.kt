@@ -11,6 +11,7 @@ import dev.imkr.app.FakeFoldStore
 import dev.imkr.app.MainDispatcherRule
 import dev.imkr.app.STATE
 import dev.imkr.app.core.Problem
+import dev.imkr.app.update.Release
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -32,7 +33,10 @@ class SessionsViewModelTest {
 
     private val folds = FakeFoldStore()
 
-    private fun viewModel() = SessionsViewModel(client, main.dispatcher, folds, pollEvery = 5.seconds)
+    /** The app's version: the machine's, unless a test says otherwise. */
+    private var appVersion = STATE.version
+
+    private fun viewModel() = SessionsViewModel(client, main.dispatcher, folds, appVersion, pollEvery = 5.seconds)
 
     /** Looks at the screen's state, as a visible screen does, and records it. */
     private fun TestScope.look(vm: SessionsViewModel): MutableList<SessionsUiState> {
@@ -47,6 +51,28 @@ class SessionsViewModelTest {
     @Test
     fun `shows what the machine has`() =
         runTest(main.dispatcher) {
+            val vm = viewModel()
+            look(vm)
+            assertEquals(SessionsUiState.Shown(STATE), vm.state.value)
+        }
+
+    @Test
+    fun `a machine on a newer imkr offers its release, and keeps offering it while stale`() =
+        runTest(main.dispatcher) {
+            appVersion = "0.21.152"
+            val vm = viewModel()
+            look(vm)
+            assertEquals(SessionsUiState.Shown(STATE, update = Release(0, 21, 153)), vm.state.value)
+            client.answer = { throw unreachable }
+            vm.refresh()
+            runCurrent()
+            assertEquals(Release(0, 21, 153), (vm.state.value as SessionsUiState.Shown).update)
+        }
+
+    @Test
+    fun `a machine on an older imkr offers nothing`() =
+        runTest(main.dispatcher) {
+            appVersion = "0.21.154"
             val vm = viewModel()
             look(vm)
             assertEquals(SessionsUiState.Shown(STATE), vm.state.value)

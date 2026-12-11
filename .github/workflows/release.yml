@@ -109,3 +109,57 @@ jobs:
             "imkr-${{ matrix.target }}.tar.gz" \
             "imkr-${{ matrix.target }}.tar.gz.sha256" \
             --clobber
+
+  # The Android app, signed with the release key, next to the binaries: the
+  # same version as imkr (from the tag), so the app can tell when the machine
+  # it shows runs a newer one. android/release.sh runs every gate of the app,
+  # fails without the four secrets (no unsigned APK under the release's name)
+  # and prints the signing certificate's SHA-256, which goes into the notes.
+  android:
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      RUST_VERSION: "1.100.1"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: toolchain
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update
+          rustup default "$RUST_VERSION"
+          rustup target add aarch64-linux-android x86_64-linux-android
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2
+        with:
+          tool: cargo-ndk
+      - name: build and sign the APK
+        env:
+          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: android/release.sh "${GITHUB_REF_NAME#v}" dist
+      - name: upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "$GITHUB_REF_NAME" \
+            dist/imkr-android.apk dist/imkr-android.apk.sha256 --clobber
+      # Once per release: a rerun finds the line already there.
+      - name: signing certificate into the release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          digest=$(cat dist/imkr-android.cert)
+          notes=$(gh release view "$GITHUB_REF_NAME" --json body --jq .body)
+          case $notes in
+            *"$digest"*) echo "the notes already name $digest" ;;
+            *)
+              printf '%s\n\nAndroid app: imkr-android.apk, signing certificate SHA-256\n%s\n(check: apksigner verify --print-certs imkr-android.apk)\n' \
+                "$notes" "$digest" > notes.md
+              gh release edit "$GITHUB_REF_NAME" --notes-file notes.md
+              ;;
+          esac

@@ -16,6 +16,7 @@
     <string name="pair_revoked">The machine does not know this device any more: pair it again.</string>
     <string name="pair_lost">The pairing stored on this phone cannot be read any more (a restore or a new screen lock): pair again.</string>
 
+    <string name="sessions_update">The machine runs imkr %1$s: get the app for it</string>
     <string name="sessions_retry">Try again</string>
     <string name="sessions_stale">Not up to date: %1$s</string>
     <string name="sessions_none">no sessions</string>

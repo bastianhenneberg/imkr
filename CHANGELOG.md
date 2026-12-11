@@ -17,6 +17,14 @@
 - The app says when a machine shows another certificate (*not the machine this phone was paired
   with*) and when a pairing link's certificate part is damaged. The core speaks HTTP itself now
   (ureq is gone): one request, one deadline, one size limit, plain or pinned TLS.
+- Each release has the Android app as `imkr-android.apk`, with a `.sha256` in `sha256sum`'s
+  format: built from the tag with every check of the app, signed with the project's release key,
+  versionName the tag's version and versionCode from it (0.21.156 is 21156). The release notes
+  and the workflow's log print the signing certificate's SHA-256; the README and *On the phone*
+  say how to check it with `apksigner verify --print-certs`. Without the key a build still works
+  and stays `app-release-unsigned.apk`; the release job fails instead of attaching it.
+- The app says when the paired machine runs a newer imkr than itself, and links that release's
+  APK. It reads the machine's version from `/api/state` and asks nobody else.
 
 ## 0.21.155 — 2026-12-10
 
