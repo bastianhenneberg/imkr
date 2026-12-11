@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.168 — 2026-12-11
 
 - The questions to you belong to the session, one board per session, not to two panes that
   always take room: the sidebar shows `?2` at every session with two open questions, and a click
