@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- The Android app draws a pane in its own font, Adwaita Mono (OFL-1.1, cut to about 350 KB a
+  weight): Claude Code's spinner, ⏵⏵, ⎿, box corners and other symbols no longer show as boxes,
+  and every one of them is one column wide, so boxes close where the terminal drew them instead
+  of a column off. Nerd Font icons take one column too.
+
 ## 0.21.160 — 2026-12-11
 
 - Android app: a stored pairing the phone cannot read for a moment (right after an update, while

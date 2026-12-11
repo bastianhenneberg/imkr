@@ -91,30 +91,42 @@ data class Look(
 /** Nerd Fonts' symbols, bundled: phones have no font with them (res/font, licence in assets/licenses). */
 val SymbolsFont = FontFamily(Font(R.font.symbols_nerd_font_mono))
 
+/** Nerd Font icons as they are drawn in running text. */
+private val ICON = SpanStyle(fontFamily = SymbolsFont)
+
 /** Whether [codePoint] is in a private use area, where Nerd Fonts put their icons. */
 private fun privateUse(codePoint: Int): Boolean = PRIVATE_USE.any { codePoint in it }
 
 /** Unicode's private use areas: the basic one and planes 15 and 16. */
 private val PRIVATE_USE = listOf(0xE000..0xF8FF, 0xF0000..0xFFFFD, 0x100000..0x10FFFD)
 
-/** [text] with its Nerd Font icons drawn in [SymbolsFont]: no other font a phone has knows them. */
-fun withSymbols(text: String): AnnotatedString =
+/**
+ * [text] with its Nerd Font icons drawn in [SymbolsFont]: no other font a phone has knows them.
+ * [icon] is how they are drawn, [SymbolsFont] at least.
+ */
+fun withSymbols(
+    text: String,
+    icon: SpanStyle = ICON,
+): AnnotatedString =
     buildAnnotatedString {
-        appendWithSymbols(text)
+        appendWithSymbols(text, icon)
     }
 
-/** Appends [text], its Nerd Font icons in [SymbolsFont]. */
-fun AnnotatedString.Builder.appendWithSymbols(text: String) {
+/** Appends [text], its Nerd Font icons in [icon]. */
+fun AnnotatedString.Builder.appendWithSymbols(
+    text: String,
+    icon: SpanStyle = ICON,
+) {
     // In runs: a pane's text is long, and has few icons.
     var at = 0
     while (at < text.length) {
-        val icon = privateUse(text.codePointAt(at))
+        val inIcon = privateUse(text.codePointAt(at))
         var end = at
-        while (end < text.length && privateUse(text.codePointAt(end)) == icon) {
+        while (end < text.length && privateUse(text.codePointAt(end)) == inIcon) {
             end += Character.charCount(text.codePointAt(end))
         }
-        if (icon) {
-            withStyle(SpanStyle(fontFamily = SymbolsFont)) { append(text, at, end) }
+        if (inIcon) {
+            withStyle(icon) { append(text, at, end) }
         } else {
             append(text, at, end)
         }

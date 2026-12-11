@@ -206,6 +206,12 @@ The line to type grows with its text up to four lines; longer text scrolls insid
 above keeps its room with the keyboard open too. **Type** types the text as it is; the send arrow
 types it and presses Enter.
 
+A pane is drawn in Adwaita Mono (OFL-1.1), built into the app and cut to the scripts and symbols
+a terminal shows: Claude Code's spinner (✢ ✶ ✻ ✽), ⏵⏵ before *bypass permissions on*, ⎿ and ❯, box
+rules and corners, arrows and block elements all take one column each, so boxes close where the
+terminal drew them. A phone's own monospace font has none of these, and the fonts it falls back to
+are wider. Nerd Font icons are drawn one column wide, as a terminal fits them.
+
 ### Notifications in the app
 
 The app tells you when an agent waits for you, fails, runs out of its account or (if you like)

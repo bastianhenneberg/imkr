@@ -21,7 +21,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -49,7 +48,7 @@ fun PaneText(
     modifier: Modifier = Modifier,
 ) {
     val measurer = rememberTextMeasurer(cacheSize = 0)
-    val layout = remember(text) { measurer.measure(withSymbols(text), STYLE, softWrap = false) }
+    val layout = remember(text) { measurer.measure(withSymbols(text, PaneIcon), STYLE, softWrap = false) }
     val cell = remember(measurer) { measurer.cell() }
     val current by rememberUpdatedState(layout)
     val reportFit by rememberUpdatedState(onFit)
@@ -90,7 +89,7 @@ private const val LINE_HEIGHT = 1.2f
 
 private val STYLE =
     TextStyle(
-        fontFamily = FontFamily.Monospace,
+        fontFamily = TerminalFont,
         fontSize = LAID_OUT_AT.sp,
         lineHeight = LINE_HEIGHT.em,
         color = Honey.text,
