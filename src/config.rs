@@ -259,6 +259,10 @@ pub struct Config {
     /// Push to the phone through ntfy or a webhook, see `push`.
     #[serde(skip_serializing_if = "crate::push::Push::is_default")]
     pub push: crate::push::Push,
+    /// The speech-to-text service the apps' microphone sends to, see
+    /// `transcribe`; without it the apps have no microphone.
+    #[serde(skip_serializing_if = "crate::transcribe::Transcribe::is_default")]
+    pub transcribe: crate::transcribe::Transcribe,
     /// Programs to treat as coding agents besides those imkr knows, by the
     /// name they run under, e.g. `my-agent`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -744,6 +748,7 @@ impl Default for Config {
             new_agent_in: "pane".into(),
             default_agent: "claude".into(),
             push: crate::push::Push::default(),
+            transcribe: crate::transcribe::Transcribe::default(),
             worktree: crate::worktree::Setup::default(),
             images: true,
             renumber_windows: false,

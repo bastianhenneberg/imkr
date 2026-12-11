@@ -1154,7 +1154,21 @@ impl Socket for rustls::StreamOwned<rustls::ServerConnection, TcpStream> {
 
 /// The request coming in, `None` when the connection closes before it.
 pub(crate) fn read_request<S: Socket>(reader: &mut BufReader<S>) -> Result<Option<HttpRequest>> {
-    read_request_within(reader, HEAD_WITHIN)
+    read_request_within(reader, HEAD_WITHIN, |_| false)
+}
+
+/// `read_request` for `imkr remote`: a paired device may also send a
+/// recording to dictate (`POST /api/dictate`), up to
+/// `transcribe::MAX_AUDIO`. Everyone else, and every other request, stays
+/// under `MAX_BODY`, so nobody unpaired makes the server hold megabytes.
+fn read_app_request<S: Socket>(
+    reader: &mut BufReader<S>,
+    dir: &Path,
+) -> Result<Option<HttpRequest>> {
+    read_request_within(reader, HEAD_WITHIN, |head| {
+        (head.method.as_str(), head.path.as_str()) == ("POST", "/api/dictate")
+            && head.device(dir).is_some()
+    })
 }
 
 /// `read_request`, with `within` for the whole head: the read timeout is set
@@ -1162,6 +1176,7 @@ pub(crate) fn read_request<S: Socket>(reader: &mut BufReader<S>) -> Result<Optio
 pub(crate) fn read_request_within<S: Socket>(
     reader: &mut BufReader<S>,
     within: Duration,
+    large: impl Fn(&HttpRequest) -> bool,
 ) -> Result<Option<HttpRequest>> {
     let deadline = std::time::Instant::now() + within;
     let before_timeout = reader.get_ref().tcp().read_timeout()?;
@@ -1213,19 +1228,25 @@ pub(crate) fn read_request_within<S: Socket>(
         .get("content-length")
         .and_then(|l| l.parse().ok())
         .unwrap_or(0);
-    if length > MAX_BODY {
-        bail!("body too long");
-    }
-    let mut body = vec![0; length];
-    reader.read_exact(&mut body)?;
-    Ok(Some(HttpRequest {
+    let mut request = HttpRequest {
         peer: String::new(),
         method,
         path: path.to_owned(),
         query: parse_query(query),
         headers,
-        body,
-    }))
+        body: Vec::new(),
+    };
+    let limit = if length > MAX_BODY && large(&request) {
+        crate::transcribe::MAX_AUDIO
+    } else {
+        MAX_BODY
+    };
+    if length > limit {
+        bail!("body too long");
+    }
+    request.body = vec![0; length];
+    reader.read_exact(&mut request.body)?;
+    Ok(Some(request))
 }
 
 fn parse_query(query: &str) -> HashMap<String, String> {
@@ -1369,6 +1390,8 @@ struct Here {
     /// Tells a session's keeper that a question was answered from a device
     /// (`question::tell_keeper`).
     tell: fn(&str, String),
+    /// The speech-to-text service recordings go to (`[transcribe]`).
+    dictation: crate::transcribe::Transcribe,
 }
 
 /// Answers one connection; what goes wrong goes into the log.
@@ -1379,17 +1402,19 @@ fn handle(stream: TcpStream, tls: Option<(TlsOffer, String)>) {
     let result = (|| -> Result<()> {
         stream.set_read_timeout(Some(Duration::from_secs(30)))?;
         let mut reader = BufReader::new(stream.try_clone()?);
+        let dir = crate::persist::state_dir()?;
         // Closed without a word: `keep_running` looking whether it runs.
-        let Some(mut request) = read_request(&mut reader)? else {
+        let Some(mut request) = read_app_request(&mut reader, &dir)? else {
             return Ok(());
         };
         request.peer.clone_from(&peer);
         let mut stream = stream;
         let here = Here {
-            dir: crate::persist::state_dir()?,
+            dir,
             state,
             tls,
             tell: crate::question::tell_keeper,
+            dictation: crate::config::Config::load().0.transcribe,
         };
         if (request.method.as_str(), request.path.as_str()) == ("GET", "/api/events") {
             stream.set_write_timeout(Some(Duration::from_secs(30)))?;
@@ -1445,15 +1470,17 @@ fn handle_tls(
         stream.set_write_timeout(Some(Duration::from_secs(30)))?;
         let connection = rustls::ServerConnection::new(config)?;
         let mut reader = BufReader::new(rustls::StreamOwned::new(connection, stream));
-        let Some(mut request) = read_request(&mut reader)? else {
+        let dir = crate::persist::state_dir()?;
+        let Some(mut request) = read_app_request(&mut reader, &dir)? else {
             return Ok(());
         };
         request.peer.clone_from(&peer);
         let here = Here {
-            dir: crate::persist::state_dir()?,
+            dir,
             state,
             tls: Some((offer, fingerprint)),
             tell: crate::question::tell_keeper,
+            dictation: crate::config::Config::load().0.transcribe,
         };
         if (request.method.as_str(), request.path.as_str()) == ("GET", "/api/events") {
             let stream = reader.get_mut();
@@ -1626,7 +1653,73 @@ fn route(here: &Here, request: &HttpRequest) -> Response {
             Some(device) => set_push(&here.dir, device, &request.body),
             None => Response::error("401 Unauthorized", "not paired"),
         },
+        // Whether the apps show a microphone: an imkr before this answers 404.
+        ("GET", "/api/dictate") => Response::json(&serde_json::json!({
+            "on": here.dictation.is_on(),
+        })),
+        ("POST", "/api/dictate") if request.same_origin() => dictate(
+            &here.dictation,
+            request,
+            &DICTATING,
+            crate::transcribe::transcribe,
+        ),
         _ => Response::error("404 Not Found", "nothing here"),
+    }
+}
+
+/// Recordings being turned into text now, from all devices.
+static DICTATING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// Recordings turned into text at once: the service often shares a GPU,
+/// and a third would only wait there.
+const MAX_DICTATING: usize = 2;
+
+/// `POST /api/dictate`: a WAV recording from an app, as its text from the
+/// speech-to-text service (`transcribe`), `{"text": "…"}`. The recording
+/// is neither kept nor logged, nor is its text.
+fn dictate(
+    setting: &crate::transcribe::Transcribe,
+    request: &HttpRequest,
+    busy: &'static std::sync::atomic::AtomicUsize,
+    transcribe: impl Fn(
+        &crate::transcribe::Transcribe,
+        &[u8],
+    ) -> Result<String, crate::transcribe::Failure>,
+) -> Response {
+    if !setting.is_on() {
+        let off = crate::transcribe::Failure::Off;
+        return Response::error(off.status(), &off.to_string());
+    }
+    let kind = request.header("content-type").unwrap_or_default();
+    if !kind.eq_ignore_ascii_case("audio/wav") {
+        return Response::error(
+            "415 Unsupported Media Type",
+            "a recording comes as audio/wav",
+        );
+    }
+    let wav = &request.body;
+    if wav.len() < 12 || &wav[..4] != b"RIFF" || &wav[8..12] != b"WAVE" {
+        return Response::error("400 Bad Request", "that is no WAV recording");
+    }
+    if wav.len() > crate::transcribe::MAX_AUDIO {
+        return Response::error(
+            "413 Content Too Large",
+            "the recording is longer than two minutes: dictate it in parts",
+        );
+    }
+    let Some(_slot) = Slot::take(busy, MAX_DICTATING) else {
+        return Response::error(
+            "503 Service Unavailable",
+            "two recordings are being turned into text already: try again in a moment",
+        );
+    };
+    let started = Instant::now();
+    match transcribe(setting, wav) {
+        Ok(text) => Response::json(&serde_json::json!({ "text": text })).noted(format!(
+            "dictated {} kB in {:.1} s",
+            wav.len() / 1024,
+            started.elapsed().as_secs_f32()
+        )),
+        Err(failure) => Response::error(failure.status(), &failure.to_string()),
     }
 }
 
@@ -2737,6 +2830,7 @@ mod tests {
             state: |device| serde_json::json!({ "machine": "test", "device": device }),
             tls: None,
             tell: |session, note| TOLD.lock_ok().push((session.to_owned(), note)),
+            dictation: crate::transcribe::Transcribe::default(),
         }
     }
 
@@ -2815,6 +2909,7 @@ mod tests {
                 state: |_| serde_json::Value::Null,
                 tls: None,
                 tell: |_, _| {},
+                dictation: crate::transcribe::Transcribe::default(),
             };
             let mut served = served;
             let _ = events(&here, &request, &mut served, || true);
@@ -3165,6 +3260,7 @@ mod tests {
                 state: |_| serde_json::Value::Null,
                 tls: None,
                 tell: |_, _| {},
+                dictation: crate::transcribe::Transcribe::default(),
             };
             let tcp = served.try_clone().unwrap();
             let mut served = served;
@@ -3584,7 +3680,7 @@ mod tests {
             .unwrap();
         let mut reader = BufReader::new(stream);
         let started = std::time::Instant::now();
-        let read = read_request_within(&mut reader, Duration::from_millis(400));
+        let read = read_request_within(&mut reader, Duration::from_millis(400), |_| false);
         assert!(read.is_err());
         assert!(
             started.elapsed() < Duration::from_secs(2),
@@ -3610,7 +3706,7 @@ mod tests {
             .set_read_timeout(Some(Duration::from_secs(30)))
             .unwrap();
         let mut reader = BufReader::new(stream);
-        let request = read_request_within(&mut reader, Duration::from_secs(5))
+        let request = read_request_within(&mut reader, Duration::from_secs(5), |_| false)
             .unwrap()
             .unwrap();
         assert_eq!(request.path, "/x");
@@ -3883,5 +3979,202 @@ mod tests {
         assert!(request(Some("https://100.64.1.2:4657/")).same_origin());
         assert!(!request(Some("https://evil.example")).same_origin());
         assert!(request(None).same_origin());
+    }
+
+    /// A WAV the way the apps send it: a header and a little silence.
+    fn recording() -> Vec<u8> {
+        let mut wav = b"RIFF\x2c\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x80\x3e\x00\x00\x00\x7d\x00\x00\x02\x00\x10\x00data\x08\x00\x00\x00".to_vec();
+        wav.extend_from_slice(&[0; 8]);
+        wav
+    }
+
+    fn dictating(here: &Here, token: &str, kind: &str, body: Vec<u8>) -> Response {
+        let bearer = format!("Bearer {token}");
+        let request = HttpRequest {
+            peer: "100.64.0.9".into(),
+            method: "POST".into(),
+            path: "/api/dictate".into(),
+            query: HashMap::new(),
+            headers: HashMap::from([
+                ("authorization".to_owned(), bearer),
+                ("content-type".to_owned(), kind.to_owned()),
+            ]),
+            body,
+        };
+        route(here, &request)
+    }
+
+    const PHONE: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    /// The apps show a microphone only when the machine says so; nobody
+    /// unpaired learns even that.
+    #[test]
+    fn the_microphone_is_offered_only_with_a_service() {
+        let mut here = here("dictate-offered");
+        with_device(&here, "phone", PHONE);
+        let auth = format!("Bearer {PHONE}");
+        let asked = |here: &Here| ask(here, "GET", "/api/dictate", &[("authorization", &auth)], "");
+        assert_eq!(body(&asked(&here)), serde_json::json!({ "on": false }));
+        here.dictation.url = Some("http://127.0.0.1:1/transcribe".into());
+        assert_eq!(body(&asked(&here)), serde_json::json!({ "on": true }));
+        let stranger = ask(&here, "GET", "/api/dictate", &[], "");
+        assert_eq!(stranger.status, "401 Unauthorized");
+        // Without a service, a recording gets the reason, not a guess.
+        here.dictation.url = None;
+        let off = dictating(&here, PHONE, "audio/wav", recording());
+        assert_eq!(off.status, "404 Not Found");
+        assert!(
+            body_text(&off).contains("[transcribe] url"),
+            "{}",
+            body_text(&off)
+        );
+    }
+
+    /// Both forms, through the route as the app calls it, against a fake
+    /// service: the recording goes on unchanged, its text comes back.
+    #[test]
+    fn a_recording_comes_back_as_text_in_both_forms() {
+        use crate::transcribe::{Api, tests::fake_service};
+        let mut here = here("dictate-forms");
+        with_device(&here, "phone", PHONE);
+        for (api, path, field) in [
+            (Api::Openai, "/v1/audio/transcriptions", "file"),
+            (Api::WhisperService, "/transcribe", "audio"),
+        ] {
+            let (url, served) = fake_service(
+                200,
+                r#"{"text":"Der Keeper soll die Pane rebasen."}"#,
+                Duration::ZERO,
+            );
+            here.dictation.url = Some(format!("{url}{path}"));
+            here.dictation.api = api;
+            let answer = dictating(&here, PHONE, "audio/wav", recording());
+            assert_eq!(answer.status, "200 OK", "{}", body_text(&answer));
+            assert_eq!(
+                body(&answer),
+                serde_json::json!({ "text": "Der Keeper soll die Pane rebasen." })
+            );
+            // The log says how much, never what.
+            let note = answer.note.unwrap();
+            assert!(note.starts_with("dictated 0 kB in "), "{note}");
+            let got = served.join().unwrap();
+            assert_eq!(got.line.trim(), format!("POST {path} HTTP/1.1"));
+            assert_eq!(got.field(field).unwrap(), recording());
+        }
+    }
+
+    /// A service that fails is said as the machine's gateway failing: a
+    /// 401 from it must not read as this phone being unpaired.
+    #[test]
+    fn a_failing_service_is_a_bad_gateway() {
+        use crate::transcribe::tests::fake_service;
+        let mut here = here("dictate-fails");
+        with_device(&here, "phone", PHONE);
+        for (status, said) in [
+            (502, r#"{"detail":"CUDA out of memory"}"#),
+            (401, r#"{"error":"bad key"}"#),
+        ] {
+            let (url, served) = fake_service(status, said, Duration::ZERO);
+            here.dictation.url = Some(url);
+            let answer = dictating(&here, PHONE, "audio/wav", recording());
+            served.join().unwrap();
+            assert_eq!(answer.status, "502 Bad Gateway", "{status}");
+            let text = body_text(&answer);
+            assert!(text.contains(&format!("failed ({status})")), "{text}");
+        }
+    }
+
+    #[test]
+    fn only_a_wav_recording_is_taken() {
+        let mut here = here("dictate-wav");
+        with_device(&here, "phone", PHONE);
+        here.dictation.url = Some("http://127.0.0.1:1/transcribe".into());
+        assert_eq!(
+            dictating(&here, PHONE, "audio/ogg", recording()).status,
+            "415 Unsupported Media Type"
+        );
+        assert_eq!(
+            dictating(&here, PHONE, "audio/wav", b"not a recording".to_vec()).status,
+            "400 Bad Request"
+        );
+        let mut long = recording();
+        long.resize(crate::transcribe::MAX_AUDIO + 1, 0);
+        let answer = dictating(&here, PHONE, "audio/wav", long);
+        assert_eq!(answer.status, "413 Content Too Large");
+        assert!(body_text(&answer).contains("two minutes"));
+        assert_eq!(
+            dictating(&here, "f".repeat(64).as_str(), "audio/wav", recording()).status,
+            "401 Unauthorized"
+        );
+    }
+
+    /// Two at once at most: a third is told to wait, and its turn comes
+    /// once one is done.
+    #[test]
+    fn no_more_than_two_recordings_at_once() {
+        static BUSY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let setting = crate::transcribe::Transcribe {
+            url: Some("http://127.0.0.1:1/".into()),
+            ..crate::transcribe::Transcribe::default()
+        };
+        let request = HttpRequest {
+            peer: String::new(),
+            method: "POST".into(),
+            path: "/api/dictate".into(),
+            query: HashMap::new(),
+            headers: HashMap::from([("content-type".to_owned(), "audio/wav".to_owned())]),
+            body: recording(),
+        };
+        let first = Slot::take(&BUSY, MAX_DICTATING).unwrap();
+        let _second = Slot::take(&BUSY, MAX_DICTATING).unwrap();
+        let said = dictate(&setting, &request, &BUSY, |_, _| Ok("x".into()));
+        assert_eq!(said.status, "503 Service Unavailable");
+        drop(first);
+        let said = dictate(&setting, &request, &BUSY, |_, _| Ok("x".into()));
+        assert_eq!(said.status, "200 OK");
+    }
+
+    /// Megabytes only from a paired device, and only to dictate: the same
+    /// size from anyone else is turned away before it is read.
+    #[test]
+    fn a_long_body_only_from_a_paired_device_to_dictate() {
+        let here = here("dictate-body");
+        with_device(&here, "phone", PHONE);
+        let size = MAX_BODY + 1;
+        let cases = [
+            ("/api/dictate", PHONE, true),
+            ("/api/dictate", "ffffffff", false),
+            ("/api/send", PHONE, false),
+        ];
+        for (path, token, taken) in cases {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let head = format!(
+                "POST {path} HTTP/1.1\r\nAuthorization: Bearer {token}\r\nContent-Type: audio/wav\r\n\
+                 Content-Length: {size}\r\n\r\n"
+            );
+            let client = std::thread::spawn(move || {
+                let mut stream = TcpStream::connect(addr).unwrap();
+                stream.write_all(head.as_bytes()).unwrap();
+                let _ = stream.write_all(&vec![0; size]);
+            });
+            let (stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            let mut reader = BufReader::new(stream);
+            let read = read_app_request(&mut reader, &here.dir);
+            assert_eq!(
+                read.is_ok(),
+                taken,
+                "{path} {token}: {:?}",
+                read.as_ref().err()
+            );
+            if let Ok(Some(request)) = read {
+                assert_eq!(request.body.len(), size);
+            }
+            drop(reader);
+            client.join().unwrap();
+        }
     }
 }

@@ -11,6 +11,7 @@
 //! link = "http://100.64.56.232:4657"     # opened by a tap; else imkr remote's
 //! ```
 
+use crate::curl::quote;
 use std::io::Write;
 use std::process::{Command, Stdio};
 
@@ -380,24 +381,6 @@ impl Drop for BodyFile {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
     }
-}
-
-/// `value` quoted the way curl's config reads it.
-fn quote(value: &str) -> String {
-    let mut out = String::with_capacity(value.len() + 2);
-    out.push('"');
-    for c in value.chars() {
-        match c {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
 }
 
 /// Where `address` goes, without path or query — what a log may say about a
