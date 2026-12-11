@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.161 — 2026-12-11
 
 - The Android app draws a pane in its own font, Adwaita Mono (OFL-1.1, cut to about 350 KB a
   weight): Claude Code's spinner, ⏵⏵, ⎿, box corners and other symbols no longer show as boxes,
