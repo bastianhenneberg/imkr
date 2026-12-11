@@ -245,6 +245,7 @@ impl App {
         let mut own = protocol::SessionInfo {
             name: current.clone(),
             keeper: self.keeper,
+            later: self.later.clone(),
             questions: self.places.lock_ok().own_questions,
             ..Default::default()
         };
@@ -280,6 +281,7 @@ impl App {
             offline: false,
             dormant: info.dormant.is_some(),
             keeper: info.keeper,
+            later: info.later.is_some(),
             questions: info.questions,
         };
         let mut rows: Vec<sidebar::SessionRow> = here.iter().map(|info| row(None, info)).collect();
@@ -307,6 +309,7 @@ impl App {
                         depth: 0,
                         elsewhere: None,
                         keeper: false,
+                        later: false,
                         questions: 0,
                     });
                 }
@@ -333,6 +336,7 @@ impl App {
                         depth: 0,
                         elsewhere: None,
                         keeper: false,
+                        later: false,
                         questions: 0,
                     });
                     // What ran there when it last answered, greyed out.
@@ -357,6 +361,7 @@ impl App {
                             depth: 0,
                             elsewhere: None,
                             keeper: false,
+                            later: false,
                             questions: 0,
                         });
                     }
@@ -792,6 +797,7 @@ mod tests {
                         tail: "x".repeat(tail),
                         title: format!("works on {s}"),
                         rect: None,
+                        notes: 0,
                     };
                     SessionInfo {
                         name: format!("{host}-{s}"),

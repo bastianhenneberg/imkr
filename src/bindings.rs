@@ -59,6 +59,8 @@ pub enum Command {
     AllowScreenNow,
     /// What the agents did while no terminal was attached.
     Recap,
+    /// Marks this session "later at the computer" (◷), or takes it off.
+    Later,
     PickPane,
     /// The list of every window, in every session on every machine.
     Windows,
@@ -1009,6 +1011,12 @@ pub const BINDINGS: &[Binding] = &[
         description: "while you were away…",
         group: Group::Sessions,
         keys: &[(Key::plain(Char('l')), C::Recap)],
+    },
+    Binding {
+        label: "L",
+        description: "later at the computer: mark this session",
+        group: Group::Sessions,
+        keys: &[(Key::plain(Char('L')), C::Later)],
     },
     Binding {
         label: "f",

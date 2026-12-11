@@ -1118,7 +1118,7 @@ impl App {
             Mode::Sessions(_) => (
                 "SESSIONS",
                 t.magenta,
-                "↑↓ choose · Enter switch · n new · x end · r rename · f keeper · o old · s save as hive · h hives · Esc",
+                "↑↓ choose · Enter switch · n new · x end · r rename · f keeper · l later · o old · s save as hive · h hives · Esc",
             ),
             Mode::Hives(_) => (
                 "HIVES",

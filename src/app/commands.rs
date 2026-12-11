@@ -100,6 +100,11 @@ impl App {
             Command::Notes => self.open_notes(),
             Command::Layouts => self.mode = Mode::Layouts(0),
             Command::Recap => self.open_recap(),
+            Command::Later => self.toggle_later(&crate::app::Place {
+                host: None,
+                name: protocol::session_name(),
+                ..Default::default()
+            }),
             Command::WorktreeWindow => {
                 self.prompt = Some(Prompt {
                     purpose: PromptFor::Worktree,

@@ -1080,6 +1080,9 @@ pub struct App {
     /// A keeper's session (`imkr keeper`): marked ⚑ in every list
     /// and first among its machine's sessions; kept through `Saved::keeper`.
     keeper: bool,
+    /// Marked "later at the computer" (`imkr later`, `Ctrl+B s L`): ◷ in
+    /// every list until taken off; kept through `Saved::later`.
+    later: Option<protocol::Later>,
     /// This session's id, kept in its layout: from the layout it
     /// came back from, else new.
     session_id: String,

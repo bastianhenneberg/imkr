@@ -1793,6 +1793,12 @@ fn route(here: &Here, request: &HttpRequest) -> Response {
             None => Response::error("401 Unauthorized", "not paired"),
         },
         ("POST", "/api/questions") if request.same_origin() => questions(&here.dir, &request.body),
+        // An imkr before these answers 404: the app says it is too old.
+        ("POST", "/api/later") if request.same_origin() => match &device {
+            Some(device) => later(&request.body, &device.name),
+            None => Response::error("401 Unauthorized", "not paired"),
+        },
+        ("POST", "/api/notes") if request.same_origin() => notes(&request.body),
         ("POST", "/api/answer") if request.same_origin() => match &device {
             Some(device) => answer(here, &request.body, &device.name),
             None => Response::error("401 Unauthorized", "not paired"),
@@ -2035,6 +2041,121 @@ fn send(body: &[u8]) -> Response {
     });
     match reply {
         Ok(value) => Response::json(&value),
+        Err(e) => Response::error("409 Conflict", &format!("{e:#}")),
+    }
+}
+
+#[derive(Deserialize)]
+struct MarkLater {
+    /// Another machine, by the name ssh reaches it by.
+    #[serde(default)]
+    host: Option<String>,
+    session: String,
+    set: bool,
+}
+
+/// Marks a session "later at the computer" from device `device`, or takes
+/// the mark off (`Request::Later`). An imkr on another machine too old for
+/// it does not know `imkr later` and says so; that is the answer.
+fn later(body: &[u8], device: &str) -> Response {
+    let Ok(later) = serde_json::from_slice::<MarkLater>(body) else {
+        return Response::error("400 Bad Request", "expected session, set");
+    };
+    let done = if let Some(host) = &later.host {
+        known_machine(host, &later.session).and_then(|()| {
+            let mut args = vec!["-s", later.session.as_str(), "later", "--by", device];
+            if !later.set {
+                args.push("--clear");
+            }
+            crate::client::remote_output(host, &args, "")
+                .map(drop)
+                .map_err(|e| older_there(host, e))
+        })
+    } else {
+        session_path(&later.session).and_then(|path| {
+            let by = Some(device.to_owned());
+            crate::client::request_at(&path, Request::Later { set: later.set, by }).map(drop)
+        })
+    };
+    match done {
+        Ok(()) => Response::json(&serde_json::json!({})).noted(format!(
+            "{device} {} {}",
+            if later.set { "marked" } else { "unmarked" },
+            later.session
+        )),
+        Err(e) => Response::error("409 Conflict", &format!("{e:#}")),
+    }
+}
+
+/// `e` from `host`, or that its imkr is too old for the command: one from
+/// before does not know `later` or `notepad` and answers with its whole help.
+fn older_there(host: &str, e: anyhow::Error) -> anyhow::Error {
+    if format!("{e:#}").contains("unknown arguments") {
+        anyhow::anyhow!("the imkr on {host} is too old for this: update it there")
+    } else {
+        e
+    }
+}
+
+#[derive(Deserialize)]
+struct EditNotes {
+    /// Another machine, by the name ssh reaches it by.
+    #[serde(default)]
+    host: Option<String>,
+    session: String,
+    pane: PaneId,
+    /// Without it the notes are only read.
+    #[serde(default)]
+    edit: Option<protocol::NoteEdit>,
+}
+
+/// A pane's notepad after an edit (`Request::Notepad`): `{"notes": […]}`.
+/// On another machine through `imkr notepad`, the text on stdin; an imkr
+/// there too old for it does not know the command and says so.
+fn notes(body: &[u8]) -> Response {
+    let Ok(asked) = serde_json::from_slice::<EditNotes>(body) else {
+        return Response::error("400 Bad Request", "expected session, pane");
+    };
+    let reply = if let Some(host) = &asked.host {
+        known_machine(host, &asked.session).and_then(|()| {
+            use protocol::NoteEdit;
+            let pane = asked.pane.to_string();
+            let mut args = vec!["-s", &asked.session, "notepad", "--json", "--pane", &pane];
+            let index;
+            let text = match &asked.edit {
+                None => "",
+                Some(NoteEdit::Add { text }) => {
+                    args.push("add");
+                    text
+                }
+                Some(NoteEdit::Send { index: i, text }) => {
+                    index = i.to_string();
+                    args.extend(["send", &index]);
+                    text
+                }
+                Some(NoteEdit::Remove { index: i, text }) => {
+                    index = i.to_string();
+                    args.extend(["rm", &index]);
+                    text
+                }
+            };
+            let out = crate::client::remote_output(host, &args, text)
+                .map_err(|e| older_there(host, e))?;
+            Ok(serde_json::from_str::<serde_json::Value>(&out)?)
+        })
+    } else {
+        session_path(&asked.session).and_then(|path| {
+            crate::client::request_at(
+                &path,
+                Request::Notepad {
+                    pane: Some(asked.pane),
+                    edit: asked.edit,
+                },
+            )
+        })
+    };
+    match reply {
+        Ok(value) => Response::json(&serde_json::json!({ "notes": value["notes"] })),
         Err(e) => Response::error("409 Conflict", &format!("{e:#}")),
     }
 }
@@ -3927,6 +4048,85 @@ mod tests {
             assert_eq!(reply.status, "401 Unauthorized", "{path}");
         }
         let _ = std::fs::remove_dir_all(&here.dir);
+    }
+
+    #[test]
+    fn later_and_notes_need_a_paired_device() {
+        let here = here("later-notes-guest");
+        for (path, body) in [
+            ("/api/later", r#"{"session":"work","set":true}"#),
+            ("/api/notes", r#"{"session":"work","pane":0}"#),
+        ] {
+            let reply = ask(&here, "POST", path, &[], body);
+            assert_eq!(reply.status, "401 Unauthorized", "{path}");
+        }
+        let _ = std::fs::remove_dir_all(&here.dir);
+    }
+
+    /// What is not a mark or an edit is refused before a session or ssh is
+    /// asked; a machine that is not one of those here never gets the call.
+    #[test]
+    fn later_and_notes_check_what_they_are_asked() {
+        let here = here("later-notes-check");
+        let token = "ce".repeat(32);
+        with_device(&here, "phone", &token);
+        let bearer = format!("Bearer {token}");
+        let auth = [("authorization", bearer.as_str())];
+        let asked = |path: &str, body: &str| ask(&here, "POST", path, &auth, body);
+        for (path, body) in [
+            ("/api/later", r#"{"session":"work"}"#),
+            ("/api/later", r#"{"session":"work","set":"yes"}"#),
+            ("/api/notes", r#"{"session":"work"}"#),
+            (
+                "/api/notes",
+                r#"{"session":"work","pane":0,"edit":{"op":"send","index":0}}"#,
+            ),
+            (
+                "/api/notes",
+                r#"{"session":"work","pane":0,"edit":{"op":"burn","text":"x"}}"#,
+            ),
+        ] {
+            assert_eq!(asked(path, body).status, "400 Bad Request", "{body}");
+        }
+        for (path, body) in [
+            ("/api/later", r#"{"session":"no/such","set":true}"#),
+            ("/api/notes", r#"{"session":"no/such","pane":0}"#),
+            (
+                "/api/later",
+                r#"{"host":"nowhere","session":"work","set":false}"#,
+            ),
+            (
+                "/api/notes",
+                r#"{"host":"nowhere","session":"work","pane":0,"edit":{"op":"add","text":"x"}}"#,
+            ),
+        ] {
+            let reply = asked(path, body);
+            assert_eq!(reply.status, "409 Conflict", "{body}");
+        }
+        let elsewhere = asked(
+            "/api/later",
+            r#"{"host":"nowhere","session":"work","set":true}"#,
+        );
+        assert!(
+            body_text(&elsewhere).contains("nowhere is not one of the machines here"),
+            "{}",
+            body_text(&elsewhere)
+        );
+        let _ = std::fs::remove_dir_all(&here.dir);
+    }
+
+    /// An imkr from before `later` and `notepad` answers with its whole
+    /// help; the app is told in one line that it is too old instead.
+    #[test]
+    fn an_older_imkr_there_is_named_too_old() {
+        let old = anyhow::anyhow!("ssh laptop: unknown arguments: -s work later\n\nimkr …");
+        let said = format!("{:#}", older_there("laptop", old));
+        assert_eq!(
+            said,
+            "the imkr on laptop is too old for this: update it there"
+        );
+        let other = format!("{:#}", older_there("laptop", anyhow::anyhow!("no pane 3")));
+        assert_eq!(other, "no pane 3");
     }
 
     #[test]

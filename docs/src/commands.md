@@ -316,6 +316,13 @@ For scripts and agents:
   note [--pane N] [<text> | ls]          put a thought on a pane's notepad
                                         (Ctrl+B t), or list it; its agent
                                         is not told
+  notepad [--pane N] [--json] [add | send I | rm I]
+                                        a pane's notepad, numbered: add a note
+                                        (text on stdin), hand note I to its
+                                        agent once it is idle, or remove it
+  later [--clear] [--by NAME]           mark this session ◷ later at the
+                                        computer in every list, or take the
+                                        mark off
   rename [--pane N | --window N] [--clear | <name>]
                                         name a pane or a window
   move-window [--window N] <session>    move a window with its running panes to

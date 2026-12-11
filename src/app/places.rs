@@ -188,8 +188,25 @@ impl App {
 
     /// The keepers' sessions, here and on every machine known.
     pub(super) fn keeper_places(&self, places: &Places) -> Vec<Place> {
+        self.places_where(places, self.keeper, |info| info.keeper)
+    }
+
+    /// The sessions marked "later at the computer", here and on every
+    /// machine known.
+    pub(super) fn later_places(&self, places: &Places) -> Vec<Place> {
+        self.places_where(places, self.later.is_some(), |info| info.later.is_some())
+    }
+
+    /// The sessions, here and on every machine known, that are `marked`:
+    /// this one when `own` says so.
+    fn places_where(
+        &self,
+        places: &Places,
+        own: bool,
+        marked: impl Fn(&protocol::SessionInfo) -> bool,
+    ) -> Vec<Place> {
         let mut found = Vec::new();
-        if self.keeper {
+        if own {
             found.push(Place {
                 host: None,
                 name: protocol::session_name(),
@@ -214,7 +231,7 @@ impl App {
                 .map(move |info| (Some(origin.host.clone()), info))
         });
         for (host, info) in infos.chain(origin) {
-            if info.keeper {
+            if marked(info) {
                 found.push(Place {
                     host,
                     name: info.name.clone(),

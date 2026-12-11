@@ -423,6 +423,7 @@ impl App {
             screen_use: crate::screen::Grant::default(),
             by: None,
             keeper: false,
+            later: None,
             session_id: persist::new_session_id(),
             noted: HashMap::new(),
             confirm_archive: None,
@@ -644,6 +645,7 @@ impl App {
         self.accounts = saved.accounts.clone();
         self.by.clone_from(&saved.by);
         self.keeper = saved.keeper;
+        self.later.clone_from(&saved.later);
         if let Some(id) = &saved.id {
             self.session_id.clone_from(id);
         }
@@ -897,6 +899,7 @@ impl App {
         self.accounts = saved.accounts.clone();
         self.by.clone_from(&saved.by);
         self.keeper = saved.keeper;
+        self.later.clone_from(&saved.later);
         if let Some(id) = &saved.id {
             self.session_id.clone_from(id);
         }
@@ -1087,6 +1090,7 @@ impl App {
         saved.accounts = self.accounts.clone();
         saved.by.clone_from(&self.by);
         saved.keeper = self.keeper;
+        saved.later.clone_from(&self.later);
         saved.id = Some(self.session_id.clone());
         saved
     }

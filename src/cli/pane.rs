@@ -1,5 +1,6 @@
 //! Commands on one pane or session: `ls`, `list`, `dirs`, `read`, `wait`,
-//! `rename`, `note`, `notify`, `popup`, `move-window` and `layout`.
+//! `rename`, `note`, `notepad`, `later`, `notify`, `popup`, `move-window`
+//! and `layout`.
 
 use std::fmt::Write as _;
 use std::io::Read;
@@ -51,6 +52,11 @@ pub fn ls(args: &[String]) -> Result<()> {
             format!("{} {}", crate::keeper::MARK, info.name)
         } else {
             info.name.clone()
+        };
+        let name = if info.later.is_some() {
+            format!("{} {name}", protocol::LATER_MARK)
+        } else {
+            name
         };
         if let Some(label) = info.dormant_label() {
             let by = if info.by.is_empty() {
@@ -389,6 +395,99 @@ pub fn note(args: &[String]) -> Result<()> {
     }
     if notes.is_empty() {
         println!("the notepad of pane {} is empty (Ctrl+B t)", reply["pane"]);
+    }
+    Ok(())
+}
+
+/// `imkr notepad [--pane N] [--json] [add | send I | rm I]`: a pane's
+/// notepad, numbered from 0, after an edit. The text of a note to add comes
+/// on stdin, never on the command line. `send` hands note `I` to the agent
+/// the way `Ctrl+B t` does: typed in once it is idle, never into a question.
+/// `send` and `rm` name the note by its number and its text, the text on
+/// stdin; from a terminal it is the text the note has now.
+///
+/// A command of its own and not more words for `imkr note`: an older imkr
+/// on another machine would put `send 2` on the pad as a note.
+pub fn notepad(args: &[String]) -> Result<()> {
+    use protocol::NoteEdit;
+    use std::io::IsTerminal as _;
+    const USAGE: &str =
+        "usage: imkr notepad [--pane N] [--json] [add | send I | rm I] (text on stdin)";
+    let mut rest = args.to_vec();
+    let pane = take_pane(&mut rest)?;
+    let json = take_flag(&mut rest, "--json");
+    let stdin = || -> Result<String> {
+        let mut text = String::new();
+        std::io::stdin().read_to_string(&mut text)?;
+        Ok(text.trim().to_owned())
+    };
+    // The text a note to send or remove has: on stdin, or from a terminal
+    // the one it has now.
+    let named = |index: &str| -> Result<(usize, String)> {
+        let index: usize = index
+            .parse()
+            .with_context(|| format!("{index:?} is no note number"))?;
+        let text = if std::io::stdin().is_terminal() {
+            let reply = client::request(Request::Notepad { pane, edit: None })?;
+            reply["notes"][index]["text"]
+                .as_str()
+                .with_context(|| format!("there is no note {index}"))?
+                .to_owned()
+        } else {
+            stdin()?
+        };
+        Ok((index, text))
+    };
+    let edit = match rest.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        [] | ["ls"] => None,
+        ["add"] => Some(NoteEdit::Add { text: stdin()? }),
+        ["send", index] => {
+            let (index, text) = named(index)?;
+            Some(NoteEdit::Send { index, text })
+        }
+        ["rm", index] => {
+            let (index, text) = named(index)?;
+            Some(NoteEdit::Remove { index, text })
+        }
+        _ => bail!(USAGE),
+    };
+    let reply = client::request(Request::Notepad { pane, edit })?;
+    if json {
+        println!("{reply}");
+        return Ok(());
+    }
+    let notes = reply["notes"].as_array().cloned().unwrap_or_default();
+    for (i, note) in notes.iter().enumerate() {
+        let sent = note["sent"].as_bool().unwrap_or(false);
+        let text = note["text"].as_str().unwrap_or("");
+        println!("{i} {} {text}", if sent { "✓" } else { "•" });
+    }
+    if notes.is_empty() {
+        println!("the notepad of pane {} is empty", reply["pane"]);
+    }
+    Ok(())
+}
+
+/// `imkr later [--clear] [--by NAME]`: marks the session "later at the
+/// computer" — ◷ in every list, on every machine, until taken off — or
+/// with `--clear` takes the mark off. `--by` says where it was set from
+/// (a paired phone's name); this machine's name without it.
+pub fn later(args: &[String]) -> Result<()> {
+    let mut rest = args.to_vec();
+    let clear = take_flag(&mut rest, "--clear");
+    let by = take_value(&mut rest, "--by")?;
+    if !rest.is_empty() {
+        bail!("usage: imkr later [--clear] [--by NAME]");
+    }
+    let reply = client::request(Request::Later { set: !clear, by })?;
+    let session = protocol::session_name();
+    if reply["later"].is_null() {
+        println!("{session} is not marked for later");
+    } else {
+        println!(
+            "{} {session} is marked: later at the computer",
+            protocol::LATER_MARK
+        );
     }
     Ok(())
 }

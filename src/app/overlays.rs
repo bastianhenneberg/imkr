@@ -501,12 +501,8 @@ impl App {
                 pad.selected = (i + 1 < count).then_some(i + 1);
             }
             (Some(i), KeyCode::Enter) => {
-                let (id, text) = (pad.pane, pane.notes[i].text.clone());
-                pane.notes[i].sent = true;
-                self.post_mail(id, "notes", &text.clone(), text);
-                self.flash = Some(format!(
-                    "note for pane {id}, typed in once its agent is idle"
-                ));
+                let id = pad.pane;
+                self.hand_note(id, i);
             }
             (Some(i), KeyCode::Char('y')) => {
                 let text = pane.notes[i].text.clone();
@@ -532,6 +528,21 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    /// Hands note `index` of pane `id`'s notepad to its agent through the
+    /// mailbox, which types it in once the agent is idle and never into a
+    /// question; the note stays, struck through.
+    pub(super) fn hand_note(&mut self, id: crate::layout::PaneId, index: usize) {
+        let Some(note) = self.panes.get_mut(&id).and_then(|p| p.notes.get_mut(index)) else {
+            return;
+        };
+        note.sent = true;
+        let text = note.text.clone();
+        self.post_mail(id, "notes", &text.clone(), text);
+        self.flash = Some(format!(
+            "note for pane {id}, typed in once its agent is idle"
+        ));
     }
 
     /// The notepad at the bottom of its pane: the notes, sent ones struck

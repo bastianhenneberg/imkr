@@ -512,6 +512,23 @@ const COMMANDS: &[Command] = &[
         &["--pane"],
         Nothing,
     ),
+    with_subs(
+        "notepad",
+        "a pane's notepad: add, hand to the agent, remove",
+        &["--pane", "--json"],
+        &[
+            sub("ls", Nothing),
+            sub("add", Nothing),
+            sub("send", Nothing),
+            sub("rm", Nothing),
+        ],
+    ),
+    cmd(
+        "later",
+        "mark this session later at the computer",
+        &["--clear", "--by"],
+        Nothing,
+    ),
     cmd(
         "outbox",
         "messages waiting for machines out of reach",

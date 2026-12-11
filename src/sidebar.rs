@@ -74,6 +74,8 @@ pub struct SessionRow {
     pub elsewhere: Option<String>,
     /// A keeper's session: ⚑ in front of its name.
     pub keeper: bool,
+    /// Marked "later at the computer": ◷ in front of its name.
+    pub later: bool,
     /// Its open questions to the user: `?N` before its name.
     pub questions: usize,
 }
@@ -365,11 +367,14 @@ pub fn lines(data: &Data, width: u16) -> Vec<(Line<'static>, Option<Target>)> {
             let parts = agent_dots(&session.dots);
             let right: String = parts.iter().map(|(_, part)| part.as_str()).collect();
             let lead = format!("{indent}{under}{marker}");
-            let flag = if session.keeper {
+            let mut flag = if session.keeper {
                 format!("{} ", crate::keeper::MARK)
             } else {
                 String::new()
             };
+            if session.later {
+                let _ = write!(flag, "{} ", crate::protocol::LATER_MARK);
+            }
             // A span of its own: a click on it opens the questions.
             let asks = if session.questions > 0 {
                 format!("?{} ", session.questions)
@@ -1128,6 +1133,7 @@ mod tests {
             depth: 0,
             elsewhere: None,
             keeper: false,
+            later: false,
             questions: 0,
         };
         let mut data = data();
@@ -1192,6 +1198,7 @@ mod tests {
                 depth: 0,
                 elsewhere: None,
                 keeper: true,
+                later: false,
                 questions: 2,
             },
             SessionRow {
@@ -1207,6 +1214,7 @@ mod tests {
                 depth: 1,
                 elsewhere: None,
                 keeper: false,
+                later: true,
                 questions: 0,
             },
             SessionRow {
@@ -1222,6 +1230,7 @@ mod tests {
                 depth: 0,
                 elsewhere: None,
                 keeper: false,
+                later: false,
                 questions: 0,
             },
         ];
@@ -1230,12 +1239,13 @@ mod tests {
             .map(|(line, target)| (line.to_string(), target))
             .collect();
         let find = |text: &str| rows.iter().find(|(line, _)| line.contains(text)).cloned();
-        assert!(find("↳ worker").is_some(), "{rows:#?}");
+        // One marked "later at the computer" carries ◷.
+        assert!(find("↳ ◷ worker").is_some(), "{rows:#?}");
         // A keeper's session carries its mark.
         // And its open questions to the user.
         // A click on them opens them.
         assert_eq!(find("▸ ⚑ ?2 imker").unwrap().1, Some(Target::Questions));
-        assert_eq!(find("↳ worker").unwrap().1, Some(Target::Session(1)));
+        assert_eq!(find("↳ ◷ worker").unwrap().1, Some(Target::Session(1)));
         // No arrow for the one whose orchestrator is not above it.
         assert!(find("  lonely").is_some());
         let orphan = find("by laptop:imker/0 — gone").unwrap();
@@ -1260,6 +1270,7 @@ mod tests {
             depth,
             elsewhere: elsewhere.map(str::to_owned),
             keeper: depth == 0,
+            later: false,
             questions: 0,
         };
         data.sessions = vec![
@@ -1433,6 +1444,7 @@ mod tests {
             depth: 0,
             elsewhere: None,
             keeper: false,
+            later: false,
             questions,
         };
         let mut data = data();

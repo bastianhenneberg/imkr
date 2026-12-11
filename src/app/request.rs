@@ -439,6 +439,14 @@ impl App {
                 self.load_plugins();
                 Ok(serde_json::json!({ "plugins": self.own_plugins.len() }))
             }
+            Request::Later { set, by } => {
+                self.later = set.then(|| protocol::Later {
+                    at: super::unix_now(),
+                    by: by.unwrap_or_else(protocol::machine_name),
+                });
+                Ok(serde_json::json!({ "later": self.later }))
+            }
+            Request::Notepad { pane, edit } => self.notepad(pane, edit),
             Request::Keeper { mark } => {
                 if self.keeper && !mark {
                     crate::brain::keeper_ended(&protocol::session_name());
@@ -586,6 +594,47 @@ impl App {
             pane.notes.push(crate::persist::Note { text, sent: false });
         }
         Ok(serde_json::json!({ "pane": id, "notes": pane.notes }))
+    }
+
+    /// `imkr notepad`, the phone's notepad: pane `pane`'s notes (the
+    /// focused pane's without one) after `edit`. A note to send or remove
+    /// is named by its place and its text, so an edit meant for a note
+    /// that moved in between does nothing to another one.
+    fn notepad(&mut self, pane: Option<PaneId>, edit: Option<protocol::NoteEdit>) -> Reply {
+        use protocol::NoteEdit;
+        let id = pane.unwrap_or(self.ws.focus);
+        let notes = &mut self
+            .panes
+            .get_mut(&id)
+            .ok_or(format!("no pane {id}"))?
+            .notes;
+        let named = |index: usize, text: &str| {
+            if notes.get(index).is_some_and(|n| n.text == text) {
+                Ok(index)
+            } else {
+                Err("that note is no longer there: the notepad changed, look again".to_owned())
+            }
+        };
+        match edit {
+            None => {}
+            Some(NoteEdit::Add { text }) => {
+                let text = text.trim().to_owned();
+                if text.is_empty() {
+                    return Err("an empty note".into());
+                }
+                notes.push(crate::persist::Note { text, sent: false });
+            }
+            Some(NoteEdit::Remove { index, text }) => {
+                let index = named(index, &text)?;
+                notes.remove(index);
+            }
+            Some(NoteEdit::Send { index, text }) => {
+                let index = named(index, &text)?;
+                self.hand_note(id, index);
+            }
+        }
+        let notes = self.panes.get(&id).map_or_default(|p| p.notes.clone());
+        Ok(serde_json::json!({ "pane": id, "notes": notes }))
     }
 
     /// `imkr kill`: closes pane `pane`, never the last one.
@@ -813,6 +862,10 @@ impl App {
                     // `client::local_sessions` reads session-wide things.
                     "by": self.by,
                     "keeper": self.keeper,
+                    "later": self.later,
+                    // Its notepad's notes not handed over yet: the phone
+                    // shows how many wait.
+                    "notes": pane.notes.iter().filter(|n| !n.sent).count(),
                     "meta": pane.meta().map(agent::Meta::label),
                     "title": Some(pane.title()).filter(|t| !t.is_empty()),
                     "account": pane.account(),
@@ -975,6 +1028,123 @@ impl App {
 #[cfg(test)]
 mod tests {
     use crate::agent::AgentState;
+    use crate::protocol::{NoteEdit, Request};
+
+    /// An app with one pane, 7, running a stand-in agent.
+    fn app_with_pane(name: &str) -> super::App {
+        let (mut app, _rx) = super::App::for_test();
+        let log = std::env::temp_dir()
+            .join(format!("imkr-notepad-{}-{name}", std::process::id()))
+            .join("got");
+        let _ = std::fs::remove_dir_all(log.parent().unwrap());
+        std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+        app.panes
+            .insert(7, crate::app::tests::stand_in("❯\u{a0}", &log));
+        app
+    }
+
+    fn texts(reply: &serde_json::Value) -> Vec<(String, bool)> {
+        reply["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| (n["text"].as_str().unwrap().to_owned(), n["sent"] == true))
+            .collect()
+    }
+
+    /// The phone's notepad: an edit names its note by place and text, so
+    /// one meant for a note that moved does nothing to another; handing a
+    /// note over goes through the mailbox, which types it in only once the
+    /// agent is idle and never into a question.
+    #[test]
+    fn the_notepad_names_a_note_by_place_and_text() {
+        let mut app = app_with_pane("edits");
+        let mut edit = |edit| {
+            app.request(Request::Notepad {
+                pane: Some(7),
+                edit,
+            })
+        };
+        let add = |text: &str| Some(NoteEdit::Add { text: text.into() });
+        edit(add("ask about the login tests")).unwrap();
+        let reply = edit(add("  run the slow suite  ")).unwrap();
+        assert_eq!(
+            texts(&reply),
+            [
+                ("ask about the login tests".to_owned(), false),
+                ("run the slow suite".to_owned(), false)
+            ]
+        );
+        assert!(edit(add("   ")).is_err(), "an empty note");
+        // The note at 0 is another one than the phone saw there.
+        let stale = edit(Some(NoteEdit::Remove {
+            index: 0,
+            text: "run the slow suite".into(),
+        }));
+        assert!(stale.unwrap_err().contains("no longer there"));
+        let stale = edit(Some(NoteEdit::Send {
+            index: 5,
+            text: "run the slow suite".into(),
+        }));
+        assert!(stale.is_err());
+        let reply = edit(Some(NoteEdit::Send {
+            index: 1,
+            text: "run the slow suite".into(),
+        }))
+        .unwrap();
+        assert_eq!(texts(&reply)[1], ("run the slow suite".to_owned(), true));
+        let reply = edit(Some(NoteEdit::Remove {
+            index: 0,
+            text: "ask about the login tests".into(),
+        }))
+        .unwrap();
+        assert_eq!(texts(&reply), [("run the slow suite".to_owned(), true)]);
+        // Handed over through the mailbox, not typed in on the spot.
+        let mail: Vec<_> = app
+            .mailbox
+            .iter()
+            .map(|m| (m.pane, m.text.as_str()))
+            .collect();
+        assert_eq!(mail, [(7, "run the slow suite")]);
+        assert!(
+            app.request(Request::Notepad {
+                pane: Some(8),
+                edit: None
+            })
+            .is_err()
+        );
+    }
+
+    /// Set from a phone it names the phone; set here, this machine. It
+    /// stays in the saved layout until taken off.
+    #[test]
+    fn later_marks_the_session_until_taken_off() {
+        let (mut app, _rx) = super::App::for_test();
+        let reply = app
+            .request(Request::Later {
+                set: true,
+                by: Some("pixel".into()),
+            })
+            .unwrap();
+        assert_eq!(reply["later"]["by"], "pixel");
+        assert!(reply["later"]["at"].as_u64().unwrap() > 1_700_000_000);
+        assert_eq!(app.saved().later.unwrap().by, "pixel");
+        let reply = app
+            .request(Request::Later {
+                set: true,
+                by: None,
+            })
+            .unwrap();
+        assert_eq!(reply["later"]["by"], crate::protocol::machine_name());
+        let reply = app
+            .request(Request::Later {
+                set: false,
+                by: None,
+            })
+            .unwrap();
+        assert!(reply["later"].is_null());
+        assert_eq!(app.saved().later, None);
+    }
 
     use super::super::imkrs_line;
     use super::{REPORT_IN_FULL, clear_hold, clearing_keys, handed_done, report_line, send_hold};

@@ -199,6 +199,11 @@ pub struct SessionInfo {
     /// A keeper's session. False from versions before.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub keeper: bool,
+    /// Marked "later at the computer" (`imkr later`): something here waits
+    /// for the user, who would rather do it at a keyboard. None from
+    /// versions before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub later: Option<Later>,
     /// Its open questions to the user (`imkr question`): a keeper
     /// that waits for an answer shows it in every list. 0 from versions
     /// before.
@@ -308,7 +313,24 @@ pub struct AgentInfo {
     /// layout small. `None` from versions before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rect: Option<Area>,
+    /// The notes on its notepad not handed to its agent yet (`Ctrl+B t`).
+    /// 0 from versions before.
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub notes: usize,
 }
+
+/// A session marked "later at the computer": when, and from where — a
+/// paired device's name or a machine's. It stays until taken off; opening
+/// the session does not take it off.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Later {
+    /// Seconds since 1970.
+    pub at: u64,
+    pub by: String,
+}
+
+/// The symbol of a session marked [`Later`], in every list.
+pub const LATER_MARK: &str = "◷";
 
 /// A pane's place in its window, in the cells of the screen the session
 /// is drawn on: `x` and `y` from the window's top left, `w` and `h` wide
@@ -684,6 +706,22 @@ pub enum Request {
     },
     /// Marks this session as a keeper's, or takes the mark off.
     Keeper { mark: bool },
+    /// Marks this session "later at the computer" (`set`), from `by` (this
+    /// machine without it), or takes the mark off. An older server refuses
+    /// it as unknown, which is the honest answer.
+    Later {
+        set: bool,
+        #[serde(default)]
+        by: Option<String>,
+    },
+    /// A pane's notepad (the focused pane's without `pane`), after `edit`.
+    /// `imkr note` stays `Note`: an older server took unknown fields of it
+    /// as nothing and would have answered an edit with the bare list.
+    Notepad {
+        pane: Option<PaneId>,
+        #[serde(default)]
+        edit: Option<NoteEdit>,
+    },
     /// Send the active client to `target` (`host:session`), e.g. once a
     /// session started from a template on another machine runs.
     Go { target: String },
@@ -1130,6 +1168,27 @@ pub struct Mail {
     /// When it arrived, seconds since 1970.
     #[serde(default)]
     pub at: u64,
+}
+
+/// A change to a pane's notepad. `Send` and `Remove` name the note by its
+/// place and its text: when the pad changed in between, the text no longer
+/// matches and nothing happens to another note.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "kebab-case")]
+pub enum NoteEdit {
+    Add {
+        text: String,
+    },
+    /// Hands the note to the pane's agent the way the mailbox does: typed
+    /// in once it is idle, never into a question. It stays, struck through.
+    Send {
+        index: usize,
+        text: String,
+    },
+    Remove {
+        index: usize,
+        text: String,
+    },
 }
 
 /// What a `MailNote` tells about a message.

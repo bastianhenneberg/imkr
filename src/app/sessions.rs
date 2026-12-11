@@ -41,6 +41,8 @@ type ArchiveKey = (Option<String>, String, Option<String>);
 struct SessionLook<'a> {
     bosses: &'a HashMap<String, Boss>,
     keepers: &'a [Place],
+    /// Marked "later at the computer": ◷ before the name.
+    later: &'a [Place],
     empty: &'a [Place],
 }
 
@@ -313,9 +315,11 @@ impl App {
         // A worker from another machine is listed in its orchestrator's
         // group and names its own machine after its name.
         let groups = root_hosts(&entries, |(place, ..)| place.host.clone());
+        let later = self.later_places(&places);
         let look = SessionLook {
             bosses: &bosses,
             keepers: &keepers,
+            later: &later,
             empty: &empty,
         };
         let (places, items): (Vec<Place>, Vec<menu::MenuItem>) = entries
@@ -563,11 +567,14 @@ impl App {
             format!(" · {}", self.machine_word(place.host.as_deref()))
         };
         let keeper = look.keepers.contains(&place);
-        let arrow = if keeper {
+        let mut arrow = if keeper {
             format!("{arrow}{} ", crate::keeper::MARK)
         } else {
             arrow.to_owned()
         };
+        if look.later.contains(&place) {
+            arrow = format!("{arrow}{} ", protocol::LATER_MARK);
+        }
         // A machine that runs nothing has no session to name: the
         // entry is the way to start one there, not a "default"
         // that looks as if it had been made already.
@@ -811,6 +818,13 @@ impl App {
                     if let Some(i) = self.session_items().0.iter().position(|p| *p == place) {
                         self.mode = Mode::Sessions(i);
                     }
+                }
+                return;
+            }
+            // "Later at the computer" on or off, the list stays open.
+            KeyCode::Char('l') if !self.show_archive => {
+                if let Some(place) = places.get(selected).cloned() {
+                    self.toggle_later(&place);
                 }
                 return;
             }
@@ -1299,6 +1313,69 @@ impl App {
         self.flash = Some(format!("{flag} {name} on {host} …"));
         thread::spawn(move || {
             let text = match crate::client::remote_output(&host, &["keeper", flag, &name], "") {
+                Ok(_) => format!("{} on {host}", said(&name)),
+                Err(e) => format!("{name} on {host}: {e:#}"),
+            };
+            let _ = crate::client::request_at(&socket, Request::Flash { text });
+        });
+    }
+
+    /// Marks the session at `place` "later at the computer", or takes the
+    /// mark off: this one at once, another here through its socket, one on
+    /// another machine through ssh, in the background.
+    pub(super) fn toggle_later(&mut self, place: &Place) {
+        let set = !self.later_places(&self.places.lock_ok()).contains(place);
+        let said = move |name: &str| {
+            if set {
+                format!("{} {name}: later at the computer", protocol::LATER_MARK)
+            } else {
+                format!("{name} is not marked for later any more")
+            }
+        };
+        if self.dormant_of(place).is_some() {
+            self.flash = Some(format!("{} does not run", place.name));
+            return;
+        }
+        let Some(host) = place.host.clone() else {
+            let mark = set.then(|| protocol::Later {
+                at: super::unix_now(),
+                by: protocol::machine_name(),
+            });
+            if place.name == protocol::session_name() {
+                self.later.clone_from(&mark);
+            } else {
+                let sent = protocol::session_socket(&place.name)
+                    .map_err(|e| format!("{e:#}"))
+                    .and_then(|socket| {
+                        crate::client::request_at(&socket, Request::Later { set, by: None })
+                            .map_err(|e| format!("{e:#}"))
+                    });
+                if let Err(e) = sent {
+                    self.flash = Some(format!("{}: {e}", place.name));
+                    return;
+                }
+            }
+            // Shown at once, not after the next look around.
+            let mut places = self.places.lock_ok();
+            if let Some(info) = Arc::make_mut(&mut places.local)
+                .iter_mut()
+                .find(|s| s.name == place.name)
+            {
+                info.later = mark;
+            }
+            drop(places);
+            self.flash = Some(said(&place.name));
+            return;
+        };
+        let socket = self.socket.clone();
+        let name = place.name.clone();
+        self.flash = Some(format!("marking {name} on {host} …"));
+        thread::spawn(move || {
+            let mut args = vec!["-s", &name, "later"];
+            if !set {
+                args.push("--clear");
+            }
+            let text = match crate::client::remote_output(&host, &args, "") {
                 Ok(_) => format!("{} on {host}", said(&name)),
                 Err(e) => format!("{name} on {host}: {e:#}"),
             };

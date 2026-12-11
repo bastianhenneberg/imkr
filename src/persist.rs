@@ -39,6 +39,10 @@ pub struct Saved {
     /// so the user sees which sessions they steer from.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub keeper: bool,
+    /// Marked "later at the computer" (`imkr later`): kept until taken off,
+    /// across restarts, updates and a revive.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub later: Option<crate::protocol::Later>,
     /// The session's own id: the name is a label, free again once
     /// the session ends, the id tells two sessions of one name apart in the
     /// hive `last` and the archive. None in layouts from before and in
@@ -100,6 +104,7 @@ impl Saved {
             accounts: BTreeMap::new(),
             by: None,
             keeper: false,
+            later: None,
             id: None,
         }
     }
@@ -1109,6 +1114,23 @@ mod tests {
             (5, SavedPane::default()),
         ]);
         Saved::new(3, workspaces, panes)
+    }
+
+    /// The "later" mark is kept with the layout, so a restart, an update and
+    /// a revive bring it back; a layout from before has none.
+    #[test]
+    fn the_later_mark_is_kept_with_the_layout() {
+        let mut saved = sample();
+        let before = to_json(&saved).unwrap();
+        assert!(!before.contains("later"), "{before}");
+        let old: Saved = serde_json::from_str(&before).unwrap();
+        assert_eq!(old.later, None);
+        saved.later = Some(crate::protocol::Later {
+            at: 1_790_000_000,
+            by: "pixel".into(),
+        });
+        let back: Saved = serde_json::from_str(&to_json(&saved).unwrap()).unwrap();
+        assert_eq!(back.later, saved.later);
     }
 
     #[test]

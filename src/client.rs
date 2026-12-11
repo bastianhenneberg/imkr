@@ -584,6 +584,9 @@ pub fn local_sessions() -> Vec<SessionInfo> {
                     .unwrap_or_default()
                     .clone_into(&mut info.by);
                 info.keeper = panes.first().and_then(|p| p["keeper"].as_bool()) == Some(true);
+                info.later = panes
+                    .first()
+                    .and_then(|p| serde_json::from_value(p["later"].clone()).ok());
                 info.questions = crate::question::open_count(&info.name);
                 for pane in &panes {
                     let state = pane["state"].as_str();
@@ -620,6 +623,10 @@ pub fn local_sessions() -> Vec<SessionInfo> {
                         meta: pane["meta"].as_str().unwrap_or_default().to_owned(),
                         title: pane["title"].as_str().unwrap_or_default().to_owned(),
                         rect: serde_json::from_value(pane["rect"].clone()).ok(),
+                        notes: pane["notes"]
+                            .as_u64()
+                            .and_then(|n| usize::try_from(n).ok())
+                            .unwrap_or(0),
                     };
                     if state.is_some() {
                         info.agent_panes.push(entry.clone());
@@ -641,6 +648,7 @@ pub fn local_sessions() -> Vec<SessionInfo> {
             dormant_since: dormant.since,
             by: dormant.layout.by.clone().unwrap_or_default(),
             keeper: dormant.layout.keeper,
+            later: dormant.layout.later.clone(),
             ..SessionInfo::default()
         });
     }

@@ -100,6 +100,34 @@ impl App {
                 });
             }
         }
+        // What waits for the user at the computer, a list of its own
+        // before the sessions, this one included: `later` finds them all.
+        let marked = self.later_places(&self.places.lock_ok());
+        for place in marked {
+            let later = if place.host.is_none() && place.name == protocol::session_name() {
+                self.later.clone()
+            } else {
+                self.session_info(&place).and_then(|info| info.later)
+            };
+            let Some(later) = later else {
+                continue;
+            };
+            let ago = crate::sidebar::age(std::time::Duration::from_secs(
+                super::unix_now().saturating_sub(later.at),
+            ));
+            all.push(Found {
+                kind: "later",
+                label: format!(
+                    "{} {}{}",
+                    protocol::LATER_MARK,
+                    place.name,
+                    place.host.as_ref().map_or_default(|h| format!(" · {h}"))
+                ),
+                hint: format!("marked {ago} ago from {}", later.by),
+                style: Style::new().fg(theme::current().accent),
+                go: Go::Place(place),
+            });
+        }
         let (places, items) = self.session_items();
         let current = protocol::session_name();
         for (place, item) in places.into_iter().zip(items) {
@@ -300,5 +328,41 @@ impl App {
             x.min(inner.right().saturating_sub(1)),
             inner.y,
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{App, Picker};
+
+    /// What waits for the user at the computer is a list of its own in the
+    /// search, this session included, and `later` finds only it.
+    #[test]
+    fn the_search_lists_what_is_marked_for_later() {
+        let (mut app, _rx) = App::for_test();
+        let search = |app: &mut App, query: &str| {
+            app.picker = Some(Picker {
+                query: query.into(),
+                selected: 0,
+                global: true,
+                hives: Vec::new(),
+            });
+            app.found()
+                .into_iter()
+                .filter(|f| f.kind == "later")
+                .map(|f| (f.label, f.hint))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(search(&mut app, ""), []);
+        app.later = Some(crate::protocol::Later {
+            at: super::super::unix_now() - 7200,
+            by: "pixel".into(),
+        });
+        let found = search(&mut app, "later");
+        let name = crate::protocol::session_name();
+        assert_eq!(
+            found,
+            [(format!("◷ {name}"), "marked 2h ago from pixel".to_owned())]
+        );
     }
 }
