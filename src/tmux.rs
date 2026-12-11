@@ -363,7 +363,11 @@ fn run_one(command: &[String]) -> Result<()> {
                         .unwrap_or(usize::MAX)
                         .saturating_add(200)
                 });
-            let reply = client::request(Request::Read { pane: at.id, lines })?;
+            let reply = client::request(Request::Read {
+                pane: at.id,
+                lines,
+                styled: false,
+            })?;
             println!("{}", reply["text"].as_str().unwrap_or_default());
             Ok(())
         }

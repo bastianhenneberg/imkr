@@ -24,6 +24,49 @@ pub enum Color {
     Rgb(u8, u8, u8),
 }
 
+/// How a cell looks: its colours and attributes as the program set them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Style {
+    pub fg: Color,
+    pub bg: Color,
+    /// `Style::BOLD`, `DIM`, `ITALIC`, `UNDERLINE`, `INVERSE`, or-ed.
+    pub attrs: u8,
+}
+
+impl Style {
+    /// A cell nothing was set for.
+    pub const PLAIN: Self = Self {
+        fg: Color::Default,
+        bg: Color::Default,
+        attrs: 0,
+    };
+    pub const BOLD: u8 = 1;
+    pub const DIM: u8 = 2;
+    pub const ITALIC: u8 = 4;
+    pub const UNDERLINE: u8 = 8;
+    pub const INVERSE: u8 = 16;
+
+    fn of(cell: &alacritty_terminal::term::cell::Cell) -> Self {
+        let mut attrs = 0;
+        for (flag, bit) in [
+            (Flags::BOLD, Self::BOLD),
+            (Flags::DIM, Self::DIM),
+            (Flags::ITALIC, Self::ITALIC),
+            (Flags::ALL_UNDERLINES, Self::UNDERLINE),
+            (Flags::INVERSE, Self::INVERSE),
+        ] {
+            if cell.flags.intersects(flag) {
+                attrs |= bit;
+            }
+        }
+        Self {
+            fg: convert(cell.fg),
+            bg: convert(cell.bg),
+            attrs,
+        }
+    }
+}
+
 /// Which mouse events a program asked for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MouseProtocolMode {
@@ -388,6 +431,40 @@ impl Parser {
         }
         let line = self.abs_line(abs);
         Some((self.line_text(line, from, to), self.line_wrapped(line)))
+    }
+
+    /// Like `abs_row`, with each cell's look: the text is appended to
+    /// `text`, and for each cell how many chars it added and its style to
+    /// `cells`. Whether the row goes on in the next, `None` past the end.
+    pub fn abs_row_styled(
+        &self,
+        abs: usize,
+        text: &mut String,
+        cells: &mut Vec<(usize, Style)>,
+    ) -> Option<bool> {
+        let (rows, cols) = self.size();
+        if abs >= self.history_len() + usize::from(rows) {
+            return None;
+        }
+        let line = self.abs_line(abs);
+        let row = &self.term.grid()[line];
+        for col in 0..usize::from(cols).min(self.term.columns()) {
+            let cell = &row[Column(col)];
+            if cell
+                .flags
+                .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+            {
+                continue;
+            }
+            let mut count = 1;
+            text.push(cell.c);
+            if let Some(extra) = cell.zerowidth() {
+                count += extra.len();
+                text.extend(extra);
+            }
+            cells.push((count, Style::of(cell)));
+        }
+        Some(self.line_wrapped(line))
     }
 
     /// The screen (not the history) as escape codes that draw it again in a

@@ -68,7 +68,7 @@ fn main() {
     // Typed, echoed and repeated by `cat`: the pane's text has it twice.
     let mut screen = String::new();
     for _ in 0..30 {
-        screen = client.read(None, session, pane, None).expect("read");
+        screen = client.read(None, session, pane, None).expect("read").text;
         if screen.matches(text.as_str()).count() >= 2 {
             break;
         }

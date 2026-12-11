@@ -472,16 +472,27 @@ impl App {
                 let pane = who.as_deref().map(|who| self.addressee(who)).transpose()?;
                 self.mail_state(pane)
             }
-            Request::Read { pane, lines } => {
+            Request::Read {
+                pane,
+                lines,
+                styled,
+            } => {
                 let p = self.panes.get(&pane).ok_or(format!("no pane {pane}"))?;
                 // `input`: what stands unsent in its input line, `null`
                 // where imkr cannot see one. `imkr send --clear`
                 // reads it back to know the line is empty.
-                Ok(serde_json::json!({
+                let mut reply = serde_json::json!({
                     "pane": pane,
-                    "text": p.read(lines),
                     "input": p.input_line(),
-                }))
+                });
+                if styled {
+                    let read = crate::styled::read(&p.screen(), lines);
+                    reply["text"] = read.text.into();
+                    reply["styles"] = serde_json::json!(read.styles);
+                } else {
+                    reply["text"] = p.read(lines).into();
+                }
+                Ok(reply)
             }
             Request::Fit { pane, holder, size } => {
                 let p = self.panes.get_mut(&pane).ok_or(format!("no pane {pane}"))?;

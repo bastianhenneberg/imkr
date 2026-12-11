@@ -50,6 +50,7 @@ mod shapes;
 mod share;
 mod sidebar;
 mod sittings;
+mod styled;
 mod template;
 mod term;
 mod theme;

@@ -6,6 +6,14 @@
   weight): Claude Code's spinner, ⏵⏵, ⎿, box corners and other symbols no longer show as boxes,
   and every one of them is one column wide, so boxes close where the terminal drew them instead
   of a column off. Nerd Font icons take one column too.
+- The Android app shows a pane in its colours: what the program set (16, 256 and colours of its
+  own), bold, dim, italic, underlined and inverse. Colours too dark for the app's background are
+  lifted until they read. The apps' core turns them into colours and offsets the app draws, for
+  the Apple app as well.
+- `POST /api/read` takes `"styled": true` and then also answers `styles`: per line, the stretches
+  that do not look plain, as `[start, end, fg, bg, attrs]`. Without it the answer is as before.
+  `imkr read --styled` prints the same as JSON; `imkr remote` uses it for another machine's pane,
+  and shows a pane of an older imkr plain.
 
 ## 0.21.160 — 2026-12-11
 

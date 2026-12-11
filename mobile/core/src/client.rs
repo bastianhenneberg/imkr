@@ -16,6 +16,7 @@ use std::time::Duration;
 use crate::PairLink;
 use crate::http::{self, Failure, Limits, Transport};
 use crate::notice::{NoticeKind, PushTarget};
+use crate::screen::PaneScreen;
 use crate::sessions::Machine;
 
 const LIMITS: Limits = Limits {
@@ -232,29 +233,29 @@ impl ImkrClient {
         self.call("api/keys", Some(&body)).map(drop)
     }
 
-    /// The text of a pane: its last lines, history included, the bottom
-    /// line last. With `fit` the pane takes this device's size first and
-    /// keeps it for a while; reading again renews it, `release` ends it.
-    /// A machine too old for it reads the pane at its own size.
+    /// The screen of a pane: its last lines, history included, the bottom
+    /// line last, and how they look (none from a machine too old to say).
+    /// With `fit` the pane takes this device's size first and keeps it for
+    /// a while; reading again renews it, `release` ends it. A machine too
+    /// old for it reads the pane at its own size.
     pub fn read(
         &self,
         host: Option<String>,
         session: &str,
         pane: u64,
         fit: Option<PaneFit>,
-    ) -> Result<String, ClientError> {
+    ) -> Result<PaneScreen, ClientError> {
         let mut body = serde_json::json!({
             "host": serde_json::Value::from(host),
             "session": session,
             "pane": pane,
             "lines": READ_LINES,
+            "styled": true,
         });
         if let Some(fit) = fit {
             body["fit"] = serde_json::json!({ "cols": fit.cols, "rows": fit.rows });
         }
-        let answer = self.call("api/read", Some(&body))?;
-        let wire: wire::Read = serde_json::from_str(&answer).map_err(|e| not_understood(&e))?;
-        Ok(wire.text)
+        pane_screen(&self.call("api/read", Some(&body))?)
     }
 
     /// Gives a pane read with `fit` its own size back: this device no
@@ -311,6 +312,15 @@ impl ImkrClient {
             body,
         )
     }
+}
+
+/// `/api/read`'s answer as the screen the apps draw.
+pub(crate) fn pane_screen(answer: &str) -> Result<PaneScreen, ClientError> {
+    let wire: wire::Read = serde_json::from_str(answer).map_err(|e| not_understood(&e))?;
+    Ok(crate::screen::screen(
+        wire.text,
+        wire.styles.as_deref().unwrap_or_default(),
+    ))
 }
 
 /// Pairs this device with the machine of `link`, as `device_name`.
@@ -555,6 +565,9 @@ mod wire {
     #[derive(Deserialize)]
     pub struct Read {
         pub text: String,
+        /// One list of runs per line, from an imkr that knows `styled`.
+        #[serde(default)]
+        pub styles: Option<Vec<Vec<crate::screen::Run>>>,
     }
 
     /// Where an imkr with TLS serves the apps (`GET /api/tls`).
@@ -952,6 +965,8 @@ mod tests {
         assert_eq!(body, serde_json::json!({ "endpoint": null, "on": [] }));
     }
 
+    /// Looks are asked for; a machine too old to send them gives the text,
+    /// which is drawn plain.
     #[test]
     fn a_pane_is_read_as_its_text() {
         let (port, served) =
@@ -964,9 +979,12 @@ mod tests {
         let body: serde_json::Value = serde_json::from_str(&body).unwrap();
         assert_eq!(
             body,
-            serde_json::json!({ "host": "laptop", "session": "work", "pane": 2, "lines": 200 })
+            serde_json::json!({
+                "host": "laptop", "session": "work", "pane": 2, "lines": 200, "styled": true,
+            })
         );
-        assert_eq!(text, "$ echo hi\nhi\n$ ");
+        assert_eq!(text.text, "$ echo hi\nhi\n$ ");
+        assert_eq!(text.spans, []);
     }
 
     #[test]
@@ -981,7 +999,7 @@ mod tests {
         assert_eq!(
             body,
             serde_json::json!({ "host": null, "session": "work", "pane": 2, "lines": 200,
-                                "fit": { "cols": 48, "rows": 40 } })
+                                "styled": true, "fit": { "cols": 48, "rows": 40 } })
         );
 
         let (port, served) = machine(|head, _| checks_token(head, "{}"));

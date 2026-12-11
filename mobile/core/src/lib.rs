@@ -10,11 +10,13 @@ mod client;
 mod http;
 mod live;
 mod notice;
+mod screen;
 mod sessions;
 
 pub use client::{ClientError, ImkrClient, Paired, PaneFit, PaneKey, State, pair, upgrade_to_tls};
 pub use live::{Listener, LiveError, LiveEvent};
 pub use notice::{Notice, NoticeError, NoticeKind, PushTarget, parse_notice};
+pub use screen::{PaneScreen, PaneSpan};
 pub use sessions::{AgentDot, AgentState, Machine, Pane, Session};
 
 /// A pairing link as `imkr remote pair` shows it in its QR code:

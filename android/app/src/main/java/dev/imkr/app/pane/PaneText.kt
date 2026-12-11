@@ -26,12 +26,11 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.toSize
 import dev.imkr.app.ui.Honey
-import dev.imkr.app.ui.withSymbols
 import uniffi.imkr_mobile.PaneFit
 
 /**
- * The pane's [text] as the terminal shows it, never wrapped, at a readable
- * size: a drag moves it, sideways too, a pinch zooms, a double tap shows the
+ * The pane's [text] as the terminal shows it ([paneText]: in its colours),
+ * never wrapped, at a readable size: a drag moves it, sideways too, a pinch zooms, a double tap shows the
  * whole width and, again, the readable size at the left edge and the bottom
  * line. With "Phone size" the pane is as wide as the screen at that size
  * ([onFit] tells the columns and rows that fit); without, it keeps the
@@ -42,13 +41,13 @@ import uniffi.imkr_mobile.PaneFit
  */
 @Composable
 fun PaneText(
-    text: String,
+    text: AnnotatedString,
     view: PaneView,
     onFit: (PaneFit) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val measurer = rememberTextMeasurer(cacheSize = 0)
-    val layout = remember(text) { measurer.measure(withSymbols(text, PaneIcon), STYLE, softWrap = false) }
+    val layout = remember(text) { measurer.measure(text, STYLE, softWrap = false) }
     val cell = remember(measurer) { measurer.cell() }
     val current by rememberUpdatedState(layout)
     val reportFit by rememberUpdatedState(onFit)
@@ -56,7 +55,7 @@ fun PaneText(
         modifier
             .clipToBounds()
             .onSizeChanged { reportFit(phoneFit(it.toSize(), cell)) }
-            .semantics { this.text = AnnotatedString(text) }
+            .semantics { this.text = AnnotatedString(text.text) }
             .pointerInput(view) {
                 detectTransformGestures { centroid, pan, zoomBy, _ ->
                     view.transform(centroid, pan, zoomBy, current.size.toSize(), size.toSize())

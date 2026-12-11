@@ -35,6 +35,7 @@ import uniffi.imkr_mobile.AgentState
 import uniffi.imkr_mobile.Machine
 import uniffi.imkr_mobile.PaneFit
 import uniffi.imkr_mobile.PaneKey
+import uniffi.imkr_mobile.PaneSpan
 import uniffi.imkr_mobile.State
 
 /**
@@ -205,6 +206,64 @@ class ScreenshotTest {
     fun `a pane in landscape`() {
         showPane()
         compose.onRoot().captureRoboImage("src/test/screenshots/pane_landscape.png")
+    }
+
+    /** Claude Code's looks as the core resolves them: its orange, dim hints, a highlighted choice. */
+    @Test
+    fun `a pane in its colours`() {
+        val text =
+            listOf(
+                "╭─── Claude Code ───╮",
+                "│ ✻ Welcome back!   │",
+                "╰───────────────────╯",
+                "",
+                "● Bash(cargo test)",
+                "  ⎿  test result: ok. 661 passed",
+                "",
+                "✶ Compiling… (esc to interrupt)",
+                "❯ Yes, and don't ask again",
+                "  ⏵⏵ accept edits on (shift+tab to cycle)",
+            ).joinToString("\n")
+
+        /** Chars [from] to [to] of [line], to its end without [to]. */
+        fun at(
+            line: Int,
+            from: Int,
+            to: Int = text.lines()[line].length,
+        ): Pair<UInt, UInt> {
+            val start = text.lines().take(line).sumOf { it.length + 1 } + from
+            return start.toUInt() to (start + to - from).toUInt()
+        }
+        val orange = 0xFFD77757u
+        val dim = 0xFF8F939Au
+
+        fun span(
+            range: Pair<UInt, UInt>,
+            color: UInt? = null,
+            background: UInt? = null,
+            bold: Boolean = false,
+        ) = PaneSpan(range.first, range.second, color, background, bold, italic = false, underline = false)
+        val spans =
+            listOf(
+                span(at(0, 0), orange),
+                span(at(1, 0, 2), orange),
+                span(at(1, 2, 4), orange, bold = true),
+                span(at(1, 19), orange),
+                span(at(2, 0), orange),
+                span(at(4, 0, 1), 0xFF98C379u),
+                span(at(4, 2, 6), bold = true),
+                span(at(5, 2), dim),
+                span(at(7, 0, 12), orange),
+                span(at(7, 12), dim),
+                span(at(8, 0), 0xFF1E2127u, 0xFF61AFEFu),
+                span(at(9, 2), 0xFFC678DDu),
+            )
+        compose.setContent {
+            ImkrTheme {
+                PaneScreen("claude in work", PaneUiState(text = text, spans = spans), TextFieldState(), paneActions)
+            }
+        }
+        compose.onRoot().captureRoboImage("src/test/screenshots/pane_colours.png")
     }
 
     @Test

@@ -130,7 +130,8 @@ POST /api/pair   {"code": "ABCD-EFGH", "name": "Pixel"}
 GET  /api/state                        Authorization: Bearer <token>
 POST /api/send   {"session", "pane", "text", "enter", "host"?}   Authorization: Bearer <token>
 POST /api/keys   {"session", "pane", "keys": ["esc", "ctrl-c", …], "host"?}
-POST /api/read   {"session", "pane", "lines"?, "host"?, "fit"?: {"cols", "rows"}}  →  {"text": "…"}
+POST /api/read   {"session", "pane", "lines"?, "host"?, "fit"?: {"cols", "rows"}, "styled"?}
+              →  {"text": "…", "styles"?: [[[start, end, fg, bg, attrs], …], …]}
 POST /api/release {"session", "pane", "host"?}
 GET  /api/tls    →  {"host": null | "192.168.1.20", "port": 4658, "fingerprint": "3f9a…"}
 ```
@@ -144,6 +145,14 @@ sizes, as the screen has the smallest client's; when the last one leaves or stop
 gets the size the layout has then. An attached client sees the pane at the phone's size meanwhile.
 On another machine the same goes through `imkr read --fit COLSxROWS|off --holder NAME` there; an
 older imkr ignores those options and reads the pane at its own size.
+
+With `"styled": true` the answer also says how the text looks: `styles` has one list per line of
+`text`, each entry a stretch `[start, end, fg, bg, attrs]` that does not look plain. `start` and
+`end` count characters (Unicode scalar values) of that line; `fg` and `bg` are `null` for the
+terminal's own colour, 0–255 for a palette colour, or `0x1000000 + 0xRRGGBB` for a colour of its
+own; `attrs` adds 1 bold, 2 dim, 4 italic, 8 underlined, 16 inverse. Without `styled` the answer
+is `{"text"}` as before, and a machine whose imkr is too old leaves `styles` out. For another
+machine's pane imkr asks `imkr read --styled` there, which prints the same as JSON.
 
 `/api/state` lists every machine imkr knows under `hosts`, the ones that did not answer too:
 those carry a `problem` — `offline`, `imkr there is too old or missing`, or what went wrong — and
@@ -211,6 +220,11 @@ a terminal shows: Claude Code's spinner (✢ ✶ ✻ ✽), ⏵⏵ before *bypass
 rules and corners, arrows and block elements all take one column each, so boxes close where the
 terminal drew them. A phone's own monospace font has none of these, and the fonts it falls back to
 are wider. Nerd Font icons are drawn one column wide, as a terminal fits them.
+
+A pane shows its colours: what the program set (16 colours, 256 colours, colours of its own) and
+bold, dim, italic, underlined and inverse text. The 16 colours are the app's theme's; text in a
+colour too dark for the app's background is lifted until it reads (a contrast of 3:1), unless the
+program gave it a background of its own. A machine whose imkr is older shows the pane plain.
 
 ### Notifications in the app
 

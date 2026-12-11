@@ -610,8 +610,14 @@ pub enum Request {
         who: Option<String>,
     },
     /// The text on a pane's screen, or its last `lines` lines including the
-    /// history.
-    Read { pane: PaneId, lines: Option<usize> },
+    /// history. With `styled` also how each line looks (`styles`, see
+    /// `crate::styled`); an older server leaves that out.
+    Read {
+        pane: PaneId,
+        lines: Option<usize>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        styled: bool,
+    },
     /// Name a pane or a workspace, or clear its name with `None`.
     Rename {
         target: RenameTarget,

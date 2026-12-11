@@ -1861,6 +1861,9 @@ struct ReadPane {
     /// pane takes it for `app::FIT_LEASE` (`Request::Fit`).
     #[serde(default)]
     fit: Option<FitSize>,
+    /// Also how each line looks: `styles`, see `crate::styled`.
+    #[serde(default)]
+    styled: bool,
 }
 
 #[derive(Deserialize)]
@@ -1870,8 +1873,10 @@ struct FitSize {
 }
 
 /// The text of a pane (`Request::Read`), for the app's pane view:
-/// `{"text": …}`. With `fit` the pane takes the size of `device`'s screen
-/// first, see `fit`.
+/// `{"text": …}`, with `styled` and `"styles": [[run, …], …]` one list per
+/// line (`crate::styled::Run`), left out where the pane's imkr is too old
+/// to tell. With `fit` the pane takes the size of `device`'s screen first,
+/// see `fit`.
 fn read(body: &[u8], device: &str) -> Response {
     let Ok(read) = serde_json::from_slice::<ReadPane>(body) else {
         return Response::error("400 Bad Request", "expected session, pane");
@@ -1891,13 +1896,14 @@ fn read(body: &[u8], device: &str) -> Response {
             if let Some(fit) = &fit {
                 args.extend(["--fit", fit, "--holder", device]);
             }
-            crate::client::remote_output(host, &args, "")
+            if read.styled {
+                args.push("--styled");
+            }
+            let text = crate::client::remote_output(host, &args, "")?;
+            Ok(styled_or_text(read.styled, &text))
         });
         return match reply {
-            // `imkr read` ends the text with a line break of its own.
-            Ok(text) => Response::json(
-                &serde_json::json!({ "text": text.strip_suffix('\n').unwrap_or(&text) }),
-            ),
+            Ok(value) => Response::json(&value),
             Err(e) => Response::error("409 Conflict", &format!("{e:#}")),
         };
     }
@@ -1910,13 +1916,33 @@ fn read(body: &[u8], device: &str) -> Response {
             Request::Read {
                 pane: read.pane,
                 lines,
+                styled: read.styled,
             },
         )
     });
     match reply {
+        Ok(value) if read.styled && !value["styles"].is_null() => {
+            Response::json(&serde_json::json!({ "text": value["text"], "styles": value["styles"] }))
+        }
         Ok(value) => Response::json(&serde_json::json!({ "text": value["text"] })),
         Err(e) => Response::error("409 Conflict", &format!("{e:#}")),
     }
+}
+
+/// What `imkr read [--styled]` printed on another machine, as `/api/read`
+/// answers: `{"text", "styles"}` as it printed them, or its text. An imkr
+/// there older than `--styled` ignores it and prints the text, which may
+/// itself look like JSON: only an object with both counts.
+fn styled_or_text(styled: bool, printed: &str) -> serde_json::Value {
+    if styled
+        && let Ok(value) = serde_json::from_str::<serde_json::Value>(printed)
+        && value["text"].is_string()
+        && value.get("styles").is_some()
+    {
+        return value;
+    }
+    // `imkr read` ends the text with a line break of its own.
+    serde_json::json!({ "text": printed.strip_suffix('\n').unwrap_or(printed) })
 }
 
 /// Gives pane `pane` of the session at `socket` the size of `device`'s
@@ -3244,6 +3270,28 @@ mod tests {
         let reply = keys(r#"{"session":"no/such","pane":0,"keys":["ctrl-c","esc"]}"#);
         assert_eq!(reply.status, "409 Conflict");
         let _ = std::fs::remove_dir_all(&here.dir);
+    }
+
+    /// Another machine's `imkr read --styled`: its JSON, or from an imkr
+    /// that ignores the option the text, also text that parses as JSON.
+    #[test]
+    fn a_read_from_another_machine_is_styled_only_when_it_says_so() {
+        let styled = r#"{"styles":[[[0,3,1,null,0]]],"text":"red"}"#;
+        assert_eq!(
+            styled_or_text(true, &format!("{styled}\n")),
+            serde_json::from_str::<serde_json::Value>(styled).unwrap()
+        );
+        for plain in ["$ ls\n", "42\n", "{\"text\":\"a\"}\n"] {
+            assert_eq!(
+                styled_or_text(true, plain),
+                serde_json::json!({ "text": plain.trim_end() }),
+                "{plain}"
+            );
+        }
+        assert_eq!(
+            styled_or_text(false, &format!("{styled}\n")),
+            serde_json::json!({ "text": styled })
+        );
     }
 
     #[test]

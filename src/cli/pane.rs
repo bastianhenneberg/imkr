@@ -148,23 +148,33 @@ pub fn notify(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// `imkr read [--pane N] [--lines N] [--fit COLSxROWS|off --holder NAME]`:
-/// what is on a pane's screen, or its last N lines with the history. With
-/// `--fit` the pane takes that size for `NAME` first, for a while
-/// (`Request::Fit`): how `imkr remote` reads a pane of another machine for
-/// a phone.
+/// `imkr read [--pane N] [--lines N] [--fit COLSxROWS|off --holder NAME]
+/// [--styled]`: what is on a pane's screen, or its last N lines with the
+/// history. With `--fit` the pane takes that size for `NAME` first, for a
+/// while (`Request::Fit`); `--styled` prints `{"text", "styles"}` as JSON,
+/// with how each line looks (`crate::styled`): how `imkr remote` reads a
+/// pane of another machine for a phone.
 pub fn read(args: &[String]) -> Result<()> {
-    const USAGE: &str =
-        "usage: imkr read [--pane N | ADDRESS] [--lines N] [--fit COLSxROWS|off --holder NAME]";
+    const USAGE: &str = "usage: imkr read [--pane N | ADDRESS] [--lines N] \
+                         [--fit COLSxROWS|off --holder NAME] [--styled]";
     // Without this, `--help` read the own pane.
     if wants_help(args) {
         println!("{USAGE}");
         return Ok(());
     }
     let mut rest = args.to_vec();
+    let styled = take_flag(&mut rest, "--styled");
     let lines = take_value(&mut rest, "--lines")?
         .map(|n| n.parse::<usize>().context("--lines takes a number"))
         .transpose()?;
+    let print = |value: &serde_json::Value| {
+        if styled {
+            let shown = serde_json::json!({ "text": value["text"], "styles": value["styles"] });
+            println!("{shown}");
+        } else {
+            println!("{}", value["text"].as_str().unwrap_or_default());
+        }
+    };
     let fit = take_value(&mut rest, "--fit")?
         .map(|fit| parse_fit(&fit))
         .transpose()?;
@@ -209,6 +219,9 @@ pub fn read(args: &[String]) -> Result<()> {
             if let (Some(value), Some((holder, _))) = (&fit_value, &fit) {
                 args.extend(["--fit", value, "--holder", holder]);
             }
+            if styled {
+                args.push("--styled");
+            }
             print!("{}", client::remote_output(&machine, &args, "")?);
             return Ok(());
         }
@@ -220,15 +233,26 @@ pub fn read(args: &[String]) -> Result<()> {
         let panes = client::request_at(&socket, Request::List)?;
         let pane = find_pane(&panes, &who).with_context(|| format!("no pane {address}"))?;
         fitted(&socket, pane);
-        let value = client::request_at(&socket, Request::Read { pane, lines })?;
-        println!("{}", value["text"].as_str().unwrap_or_default());
+        let value = client::request_at(
+            &socket,
+            Request::Read {
+                pane,
+                lines,
+                styled,
+            },
+        )?;
+        print(&value);
         return Ok(());
     }
     let pane =
         take_pane(&mut rest)?.context("which pane? `--pane N` or an address like api/claude")?;
     fitted(&protocol::socket_path()?, pane);
-    let value = client::request(Request::Read { pane, lines })?;
-    println!("{}", value["text"].as_str().unwrap_or_default());
+    let value = client::request(Request::Read {
+        pane,
+        lines,
+        styled,
+    })?;
+    print(&value);
     Ok(())
 }
 

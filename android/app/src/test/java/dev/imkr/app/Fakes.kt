@@ -23,6 +23,8 @@ import uniffi.imkr_mobile.Paired
 import uniffi.imkr_mobile.Pane
 import uniffi.imkr_mobile.PaneFit
 import uniffi.imkr_mobile.PaneKey
+import uniffi.imkr_mobile.PaneScreen
+import uniffi.imkr_mobile.PaneSpan
 import uniffi.imkr_mobile.PushTarget
 import uniffi.imkr_mobile.Session
 import uniffi.imkr_mobile.State
@@ -318,8 +320,9 @@ class FakeClient : Client {
     var closed = false
     val sent = mutableListOf<List<Any?>>()
 
-    /** What `read` gives: the pane's text, or throws. */
+    /** What `read` gives: the pane's text, or throws, and how it looks. */
     var screen: () -> String = { "$ ls\nREADME.md\n$ " }
+    var spans: List<PaneSpan> = emptyList()
     val reads = mutableListOf<List<Any?>>()
 
     /** What `send` and `keys` do besides noting the call: nothing, or throw. */
@@ -357,10 +360,10 @@ class FakeClient : Client {
         session: String,
         pane: ULong,
         fit: PaneFit?,
-    ): String {
+    ): PaneScreen {
         reads += listOf(host, session, pane)
         fits += fit
-        return screen()
+        return PaneScreen(screen(), spans)
     }
 
     /** The size asked for with each read, in step with [reads]. */

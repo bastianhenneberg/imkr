@@ -23,12 +23,15 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import uniffi.imkr_mobile.PaneFit
 import uniffi.imkr_mobile.PaneKey
+import uniffi.imkr_mobile.PaneSpan
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 data class PaneUiState(
     /** The pane's text, bottom line last; `null` until it was read once. */
     val text: String? = null,
+    /** How parts of [text] look: colours, bold, italic, underlined. */
+    val spans: List<PaneSpan> = emptyList(),
     /** The latest read failed: [text] may be old, or there is none. */
     val readProblem: Problem? = null,
     /** Something is being typed into the pane. */
@@ -101,6 +104,7 @@ class PaneViewModel(
         combine(reading, typing, phoneSize) { read, typed, phone ->
             PaneUiState(
                 text = read.text,
+                spans = read.spans,
                 readProblem = read.problem,
                 sending = typed.sending,
                 sendProblem = typed.problem,
@@ -201,7 +205,7 @@ class PaneViewModel(
         held = held || fit != null
         return when (answer) {
             is Answer.Ok -> {
-                Reading(text = withoutBlankEnd(answer.value))
+                Reading(text = withoutBlankEnd(answer.value.text), spans = answer.value.spans)
             }
 
             is Answer.Err -> {
@@ -218,6 +222,7 @@ class PaneViewModel(
 
     private data class Reading(
         val text: String? = null,
+        val spans: List<PaneSpan> = emptyList(),
         val problem: Problem? = null,
         val unpaired: Boolean = false,
     )

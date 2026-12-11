@@ -262,6 +262,37 @@ try:
     status, _ = api('/api/release', where)
     check('no release for a stranger', status == 401, status)
 
+    # Colours: asked with `styled`, each line's looks come as runs; an app that does not ask
+    # gets the answer it always got.
+    r = cli('-s', 'work', 'new', '--', 'sh', '-c',
+            r"printf 'plain \033[1;31mred\033[0m \033[38;2;215;119;87morange\033[0m\n'; "
+            "while :; do sleep 1; done")
+    coloured = max(p['pane'] for s in json.loads(cli('remote', 'state').stdout)['sessions']
+                   if s['name'] == 'work' for p in s['all_panes'])
+    painted = {'session': 'work', 'pane': coloured, 'lines': 20}
+    for _ in range(50):
+        status, plain = api('/api/read', painted, token)
+        if 'orange' in plain.get('text', ''):
+            break
+        time.sleep(0.1)
+    check('an app that does not ask for looks gets the text alone', status == 200
+          and set(plain) == {'text'} and 'plain red orange' in plain['text'], plain)
+    status, styled = api('/api/read', {**painted, 'styled': True}, token)
+    lines = styled.get('text', '').split('\n')
+    at = next((i for i, l in enumerate(lines) if l.startswith('plain red')), None)
+    check('styled: the same text, one list of runs per line, bold red and an own orange',
+          status == 200 and styled.get('text') == plain['text']
+          and len(styled.get('styles', [])) == len(lines) and at is not None
+          and styled['styles'][at] == [[6, 9, 1, None, 1], [10, 16, 0x1000000 | 215 << 16 | 119 << 8 | 87,
+                                                            None, 0]], styled)
+    r = cli('-s', 'work', 'read', '--pane', str(coloured), '--lines', '20', '--styled')
+    printed = json.loads(r.stdout or '{}')
+    check('imkr read --styled prints the same, as imkr remote asks another machine',
+          r.returncode == 0 and printed == {'text': styled.get('text'), 'styles': styled.get('styles')},
+          (r.stdout, r.stderr))
+    status, there = api('/api/read', {**painted, 'host': 'offbox', 'styled': True}, token)
+    check('styled on a machine that does not answer: refused as before', status == 409, (status, there))
+
     # A client attached at the computer, its window growing while the phone holds the pane:
     # given back, the pane has the new layout size. (That it gets it in one step, never the
     # old size in between, is Pane's unit test: the shell here folds two quick SIGWINCHs.)
