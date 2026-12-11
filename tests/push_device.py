@@ -241,7 +241,9 @@ try:
     check('it says who, where, and nothing of the screen',
           event == {'v': 1, 'kind': 'blocked', 'machine': MACHINE, 'session': 'work',
                     'pane': agent_pane, 'window': event.get('window'), 'agent': 'claude',
-                    'text': 'needs you'} and b'rm -rf' not in (opened or b''), event)
+                    'text': 'needs you', 'id': event.get('id')}
+          and isinstance(event.get('id'), int) and event['id'] > 0
+          and b'rm -rf' not in (opened or b''), event)
     check('the failing endpoint was tried too', until(lambda: any(FAILING in p['path'] for p in received), 15),
           received)
     # While both devices are registered: only the private devices file knows them.
