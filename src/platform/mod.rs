@@ -268,6 +268,24 @@ mod tests {
         println!("replaced={}", exe_replaced());
     }
 
+    /// Starts a binary this process has just written. Another test that
+    /// forks while the copy's write handle is open hands it to its child,
+    /// and until that child has exec'd, `exec` of the copy fails with
+    /// "Text file busy" (ETXTBSY, bug #1754). A lock cannot help here: every
+    /// test that starts a process forks. The window closes by itself, so wait
+    /// it out.
+    fn spawn_when_not_busy(command: &mut Command) -> Child {
+        for _ in 0..100 {
+            match command.spawn() {
+                Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                started => return started.unwrap(),
+            }
+        }
+        command.spawn().unwrap()
+    }
+
     /// Runs a copy of this binary as `answers_whether_replaced`, replaces
     /// the copy on disk (or not) while it runs, and returns its answer.
     fn replaced_answer(replace: bool) -> String {
@@ -275,16 +293,14 @@ mod tests {
         let dir = scratch(if replace { "replaced" } else { "kept" });
         let copy = dir.join("imkr-test");
         std::fs::copy(std::env::current_exe().unwrap(), &copy).unwrap();
-        let mut child = Running(
+        let mut child = Running(spawn_when_not_busy(
             Command::new(&copy)
                 .args(["--exact", "platform::tests::answers_whether_replaced"])
                 .args(["--ignored", "--nocapture"])
                 .env("IMKR_PLATFORM_TEST", "1")
                 .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .spawn()
-                .unwrap(),
-        );
+                .stdout(Stdio::piped()),
+        ));
         let mut out = BufReader::new(child.0.stdout.take().unwrap());
         let mut line = String::new();
         while out.read_line(&mut line).unwrap() > 0 && !line.contains("ready") {
