@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.21.157 — 2026-12-11
+
+- The release attaches the signed Android app: 0.21.156 signed it, but stopped before the upload
+  because the runner's apksigner names the certificate as `V2 Signer:` rather than `Signer #1`.
+
 ## 0.21.156 — 2026-12-11
 
 - `imkr remote` serves the apps' API over TLS 1.3 (post-quantum key exchange) on a port of its

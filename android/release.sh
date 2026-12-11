@@ -48,7 +48,9 @@ esac
 # Fails on an unsigned or broken APK; prints who signed it.
 certs=$("$tools/apksigner" verify --verbose --print-certs "$apk")
 echo "$certs"
-digest=$(echo "$certs" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+# apksigner prints "Signer #1 certificate ..." locally and "V2 Signer: certificate ..."
+# on GitHub's runners (another build-tools version); 0.21.156's release failed on the second.
+digest=$(echo "$certs" | sed -n -E 's/^(Signer #1|V[0-9.]+ Signer:) certificate SHA-256 digest: //p' | head -1)
 [ -n "$digest" ] || { echo "release.sh: no signing certificate in the APK" >&2; exit 1; }
 
 cp "$apk" "$out/imkr-android.apk"
