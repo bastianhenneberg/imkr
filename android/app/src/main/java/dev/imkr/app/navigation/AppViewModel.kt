@@ -13,6 +13,7 @@ import dev.imkr.app.pairing.PairingStore
 import dev.imkr.app.pairing.Stored
 import dev.imkr.app.pane.PaneAddress
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.imkr_mobile.Paired
@@ -74,8 +75,7 @@ class AppViewModel(
 
     init {
         viewModelScope.launch {
-            val stored = withContext(io) { store.load().also { if (it is Stored.Lost) store.clear() } }
-            when (stored) {
+            when (val stored = readStored()) {
                 is Stored.Found -> {
                     paired = stored.paired
                     showOnly(Route.Sessions)
@@ -93,6 +93,22 @@ class AppViewModel(
             openedEarly?.let(::openLink)
             paneEarly?.let(::openPane)
         }
+    }
+
+    /**
+     * The stored pairing, read again a few times while it cannot be read: right
+     * after an update the Keystore may not answer yet, and the live service reads
+     * it at the same moment. What cannot be read is never deleted here: a pairing
+     * goes only when the machine refuses it or the person unpairs.
+     */
+    private suspend fun readStored(): Stored {
+        var stored = withContext(io) { store.load() }
+        repeat(READS - 1) {
+            if (stored != Stored.Lost) return stored
+            delay(READ_AGAIN_MS)
+            stored = withContext(io) { store.load() }
+        }
+        return stored
     }
 
     /**
@@ -162,5 +178,13 @@ class AppViewModel(
     private fun showOnly(route: Route) {
         backStack.clear()
         backStack.add(route)
+    }
+
+    private companion object {
+        /** How often an unreadable pairing is read before pairing is asked again. */
+        const val READS = 4
+
+        /** The wait between two reads. */
+        const val READ_AGAIN_MS = 500L
     }
 }

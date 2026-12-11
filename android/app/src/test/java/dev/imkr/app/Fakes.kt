@@ -383,12 +383,20 @@ class FakeClient : Client {
     }
 }
 
+/** A pairing store holding [stored]; its first [unreadable] reads find it [Stored.Lost]. */
 class FakeStore(
     var stored: Stored = Stored.Nothing,
+    private var unreadable: Int = 0,
 ) : PairingStore {
     var cleared = 0
+    var reads = 0
 
-    override fun load(): Stored = stored
+    override fun load(): Stored {
+        reads++
+        if (unreadable == 0) return stored
+        unreadable--
+        return Stored.Lost
+    }
 
     override fun save(paired: Paired) {
         stored = Stored.Found(paired)

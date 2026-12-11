@@ -86,13 +86,44 @@ class AppViewModelTest {
         }
 
     @Test
-    fun `a pairing that cannot be read is dropped and asks to pair again`() =
+    fun `a pairing that cannot be read asks to pair again and is not deleted`() =
         runTest(main.dispatcher) {
             val store = FakeStore(Stored.Lost)
             val vm = started(store)
             advanceUntilIdle()
             assertEquals(listOf(Route.Pair(reason = PairAgain.Lost)), vm.backStack)
-            assertEquals(1, store.cleared)
+            assertEquals(4, store.reads)
+            assertEquals(0, store.cleared)
+            assertEquals(Stored.Lost, store.stored)
+        }
+
+    @Test
+    fun `unreadable at every read, nothing is deleted and the next start is paired`() =
+        runTest(main.dispatcher) {
+            // All four reads of this start fail; the next start (the same file) reads it.
+            val store = FakeStore(Stored.Found(pairedOverTls()), unreadable = 4)
+            val first = started(store)
+            advanceUntilIdle()
+            assertEquals(listOf(Route.Pair(reason = PairAgain.Lost)), first.backStack)
+            assertEquals(0, store.cleared)
+            val next = started(store)
+            advanceUntilIdle()
+            assertEquals(listOf(Route.Sessions), next.backStack)
+            assertEquals(pairedOverTls(), next.paired)
+        }
+
+    @Test
+    fun `after an update, a pairing unreadable for a moment stays paired`() =
+        runTest(main.dispatcher) {
+            // The new process: the live service has read the pairing, the
+            // screen's first read finds the Keystore not answering yet.
+            val store = FakeStore(Stored.Found(pairedOverTls()), unreadable = 1)
+            val vm = started(store)
+            advanceUntilIdle()
+            assertEquals(listOf(Route.Sessions), vm.backStack)
+            assertEquals(pairedOverTls(), vm.paired)
+            assertEquals(0, store.cleared)
+            assertEquals(Stored.Found(pairedOverTls()), store.stored)
         }
 
     @Test

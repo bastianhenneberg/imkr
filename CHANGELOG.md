@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Android app: a stored pairing the phone cannot read for a moment (right after an update, while
+  the live connection reads it too) is no longer deleted. The app reads it again a few times
+  before it asks to pair again, and even then keeps it: a pairing goes only when the machine
+  refuses it or you unpair.
+
 ## 0.21.159 — 2026-12-11
 
 - Android app: the line to type into a pane grows to four lines at most and scrolls inside after
