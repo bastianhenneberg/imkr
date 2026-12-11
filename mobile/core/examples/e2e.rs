@@ -9,14 +9,15 @@
 //! question arrives live by its number; the core reads it from the board
 //! and answers it, once. And it dictates: a second of a tone goes to the
 //! machine as a recording, which hands it to the speech-to-text service the
-//! script set up, and its text comes back.
+//! script set up, and its text comes back. Last it marks the session "later
+//! at the computer" and puts a note on the notepad of its shell.
 //!
 //! `cargo run -p imkr-mobile --example e2e -- LINK SESSION PROGRAM TEXT IMKR`:
 //! types TEXT into the pane of SESSION that runs PROGRAM.
 
 use imkr_mobile::{
-    ClientError, ImkrClient, Listener, LiveError, LiveEvent, NoticeKind, Paired, PaneKey,
-    PaneUpdate, PaneWatch, pair, parse_pair_link, upgrade_to_tls,
+    ClientError, ImkrClient, Listener, LiveError, LiveEvent, NotepadEdit, NoticeKind, Paired,
+    PaneKey, PaneUpdate, PaneWatch, pair, parse_pair_link, upgrade_to_tls,
 };
 
 fn main() {
@@ -130,6 +131,59 @@ fn main() {
     live(&paired, imkr);
     questions(&paired, imkr, session);
     dictate(&paired);
+    later_and_notes(&client, session);
+}
+
+/// Marks SESSION "later at the computer" from the device and reads the
+/// mark back in the state; it stays for the script to see in `imkr ls`.
+/// Puts a note on the notepad of SESSION's shell and reads the pad back.
+fn later_and_notes(client: &ImkrClient, session: &str) {
+    let marked = client.set_later(None, session, true);
+    let later = client.state().ok().and_then(|state| {
+        state.machines[0]
+            .sessions
+            .iter()
+            .find(|s| s.name == session)
+            .and_then(|s| s.later.clone())
+    });
+    println!(
+        "{}",
+        serde_json::json!({ "step": "later", "marked": marked.is_ok(),
+            "by": later.as_ref().map(|l| l.by.clone()), "at": later.map(|l| l.at) })
+    );
+    let shell = client.state().ok().and_then(|state| {
+        let found = state.machines[0]
+            .sessions
+            .iter()
+            .find(|s| s.name == session)?;
+        found.panes.iter().find(|p| p.program == "sh").map(|p| p.id)
+    });
+    let Some(shell) = shell else {
+        println!("{}", serde_json::json!({ "step": "notes", "shell": null }));
+        return;
+    };
+    let added = client.notepad(
+        None,
+        session,
+        shell,
+        Some(NotepadEdit::Add {
+            text: "note from the core".into(),
+        }),
+    );
+    let read = client.notepad(None, session, shell, None);
+    let counted = client.state().ok().and_then(|state| {
+        let found = state.machines[0]
+            .sessions
+            .iter()
+            .find(|s| s.name == session)?;
+        found.panes.iter().find(|p| p.id == shell).map(|p| p.notes)
+    });
+    println!(
+        "{}",
+        serde_json::json!({ "step": "notes", "shell": shell, "added": added.is_ok(),
+            "notes": read.map(|n| n.into_iter().map(|n| n.text).collect::<Vec<_>>()).ok(),
+            "counted": counted })
+    );
 }
 
 /// Asks whether the machine dictates, then sends it a second of a square

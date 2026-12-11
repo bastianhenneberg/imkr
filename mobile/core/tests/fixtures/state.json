@@ -25,6 +25,7 @@
     },
     {
      "name": "site",
+     "later": {"at": 1796000000, "by": "pixel"},
      "panes": 1,
      "windows": 1,
      "agents": {
@@ -98,6 +99,7 @@
      "meta": "opus 5.5 · 300k",
      "tail": "Push the branch? (y/n)",
      "title": "Fix the pairing",
+     "notes": 2,
      "rect": {"x": 0, "y": 0, "w": 120, "h": 40}
     }
    ],

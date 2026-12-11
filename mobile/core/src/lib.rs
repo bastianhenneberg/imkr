@@ -15,13 +15,13 @@ mod sessions;
 mod watch;
 
 pub use client::{
-    BoardQuestion, ClientError, ImkrClient, KeeperAnswer, Paired, PaneFit, PaneKey, SessionBoard,
-    State, dictation_limit_seconds, pair, upgrade_to_tls,
+    BoardQuestion, ClientError, ImkrClient, KeeperAnswer, NotepadEdit, Paired, PaneFit, PaneKey,
+    PaneNote, SessionBoard, State, dictation_limit_seconds, pair, upgrade_to_tls,
 };
 pub use live::{Listener, LiveError, LiveEvent};
 pub use notice::{Notice, NoticeError, NoticeKind, PushTarget, parse_notice};
 pub use screen::{PaneScreen, PaneSpan};
-pub use sessions::{AgentDot, AgentState, Machine, Pane, Session};
+pub use sessions::{AgentDot, AgentState, LaterMark, Machine, Pane, Session};
 pub use watch::{PaneUpdate, PaneWatch};
 
 /// A pairing link as `imkr remote pair` shows it in its QR code:

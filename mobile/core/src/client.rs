@@ -85,6 +85,53 @@ pub enum ClientError {
     /// or not 16-bit mono at a rate the core knows. Nothing was sent.
     #[error("{detail}")]
     Recording { detail: String },
+    /// The imkr on the machine does not know what was asked: it is older
+    /// than this. Nothing changed.
+    #[error("The imkr on the machine is too old for this: update it there.")]
+    TooOld,
+}
+
+/// A note on a pane's notepad, as the machine keeps it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PaneNote {
+    pub text: String,
+    /// Handed to the pane's agent already; kept, struck through.
+    pub sent: bool,
+}
+
+/// A change to a pane's notepad. A note to send or remove is named by its
+/// place in the list the app shows and its text: when the notepad changed
+/// in between, the machine refuses (`ClientError::Server`, 409) and touches
+/// no other note.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum NotepadEdit {
+    Add {
+        text: String,
+    },
+    /// Hands the note to the pane's agent: typed in once it is idle, never
+    /// into a question.
+    Send {
+        index: u32,
+        text: String,
+    },
+    Remove {
+        index: u32,
+        text: String,
+    },
+}
+
+impl NotepadEdit {
+    fn wire(&self) -> serde_json::Value {
+        match self {
+            Self::Add { text } => serde_json::json!({ "op": "add", "text": text }),
+            Self::Send { index, text } => {
+                serde_json::json!({ "op": "send", "index": index, "text": text })
+            }
+            Self::Remove { index, text } => {
+                serde_json::json!({ "op": "remove", "index": index, "text": text })
+            }
+        }
+    }
 }
 
 /// A device paired with a machine: what the app keeps to talk to it.
@@ -382,6 +429,51 @@ impl ImkrClient {
         self.call("api/answer", Some(&body)).map(drop)
     }
 
+    /// Marks `session` "later at the computer" from this device (`on`), or
+    /// takes the mark off. A machine too old for it: `ClientError::TooOld`.
+    pub fn set_later(
+        &self,
+        host: Option<String>,
+        session: &str,
+        on: bool,
+    ) -> Result<(), ClientError> {
+        let body = serde_json::json!({
+            "host": serde_json::Value::from(host),
+            "session": session,
+            "set": on,
+        });
+        newer(self.call("api/later", Some(&body))).map(drop)
+    }
+
+    /// The notepad of a pane after `edit`, or as it is without one. A
+    /// machine too old for it: `ClientError::TooOld`.
+    pub fn notepad(
+        &self,
+        host: Option<String>,
+        session: &str,
+        pane: u64,
+        edit: Option<NotepadEdit>,
+    ) -> Result<Vec<PaneNote>, ClientError> {
+        let mut body = serde_json::json!({
+            "host": serde_json::Value::from(host),
+            "session": session,
+            "pane": pane,
+        });
+        if let Some(edit) = edit {
+            body["edit"] = edit.wire();
+        }
+        let answer = newer(self.call("api/notes", Some(&body)))?;
+        let wire: wire::Notes = serde_json::from_str(&answer).map_err(|e| not_understood(&e))?;
+        Ok(wire
+            .notes
+            .into_iter()
+            .map(|n| PaneNote {
+                text: n.text,
+                sent: n.sent,
+            })
+            .collect())
+    }
+
     /// Whether the machine turns speech into text for this device: it has a
     /// speech-to-text service set up. A machine too old to know says no.
     pub fn dictation(&self) -> Result<bool, ClientError> {
@@ -456,6 +548,14 @@ impl ImkrClient {
             path,
             &body.map_or(Payload::Nothing, Payload::Json),
         )
+    }
+}
+
+/// `answer`, or `ClientError::TooOld` where the machine knows no such call.
+fn newer(answer: Result<String, ClientError>) -> Result<String, ClientError> {
+    match answer {
+        Err(ClientError::Server { status: 404, .. }) => Err(ClientError::TooOld),
+        other => other,
     }
 }
 
@@ -924,6 +1024,9 @@ mod wire {
         pub by: String,
         #[serde(default)]
         pub keeper: bool,
+        /// None from older versions of imkr.
+        #[serde(default)]
+        pub later: Option<Later>,
         #[serde(default)]
         pub questions: u32,
         /// Every pane; empty from older versions of imkr.
@@ -955,6 +1058,28 @@ mod wire {
         /// Not from an older imkr: then the apps place the panes side by side.
         #[serde(default)]
         pub rect: Option<Rect>,
+        #[serde(default)]
+        pub notes: u32,
+    }
+
+    #[derive(Deserialize)]
+    pub struct Later {
+        pub at: u64,
+        #[serde(default)]
+        pub by: String,
+    }
+
+    /// `/api/notes`'s answer.
+    #[derive(Deserialize)]
+    pub struct Notes {
+        pub notes: Vec<Note>,
+    }
+
+    #[derive(Deserialize)]
+    pub struct Note {
+        pub text: String,
+        #[serde(default)]
+        pub sent: bool,
     }
 
     #[derive(Deserialize)]
@@ -999,6 +1124,9 @@ mod wire {
                 pane_count: session.panes,
                 by: session.by,
                 keeper: session.keeper,
+                later: session
+                    .later
+                    .map(|l| crate::sessions::LaterMark { at: l.at, by: l.by }),
                 questions: session.questions,
                 panes: panes.into_iter().map(Into::into).collect(),
             }
@@ -1022,6 +1150,7 @@ mod wire {
                     w: r.w,
                     h: r.h,
                 }),
+                notes: pane.notes,
             }
         }
     }
@@ -1030,7 +1159,7 @@ mod wire {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sessions::{AgentDot, AgentState, Pane, PaneRect};
+    use crate::sessions::{AgentDot, AgentState, LaterMark, Pane, PaneRect};
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
 
@@ -1148,8 +1277,12 @@ mod tests {
                     w: 120,
                     h: 40
                 }),
+                notes: 2,
             }
         );
+        // The notes waiting on a notepad: none from an older imkr.
+        assert_eq!(work.panes[0].notes, 0);
+        assert_eq!(work.later, None);
         // Side by side in window 1, as the machine lays them out.
         let places: Vec<Option<PaneRect>> = work.panes.iter().map(|p| p.rect).collect();
         assert_eq!(
@@ -1181,6 +1314,14 @@ mod tests {
         assert_eq!((bee.name.as_str(), bee.depth), ("site", 1));
         assert_eq!(bee.host.as_deref(), Some("laptop"));
         assert_eq!(bee.elsewhere.as_deref(), Some("laptop"));
+        // Marked "later at the computer" from a phone.
+        assert_eq!(
+            bee.later,
+            Some(LaterMark {
+                at: 1_796_000_000,
+                by: "pixel".into()
+            })
+        );
         // The stopped session goes apart.
         assert_eq!(here.closed[0].name, "old");
         assert_eq!(here.closed[0].dormant.as_deref(), Some("stopped"));
@@ -1269,6 +1410,111 @@ mod tests {
             panic!("{refused:?}");
         };
         assert!(detail.contains("answered meanwhile"), "{detail}");
+    }
+
+    #[test]
+    fn a_session_is_marked_for_later_from_the_device() {
+        let (port, served) = machine(|head, _| checks_token(head, "{}"));
+        plain("127.0.0.1", port, TOKEN)
+            .set_later(Some("laptop".into()), "site", true)
+            .unwrap();
+        let (head, body) = served.join().unwrap();
+        assert!(head.starts_with("POST /api/later HTTP/1.1\r\n"), "{head}");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&body).unwrap(),
+            serde_json::json!({ "host": "laptop", "session": "site", "set": true })
+        );
+        // A machine from before the mark knows no such call.
+        let (port, served) = machine(|_, _| (404, r#"{"error":"nothing here"}"#.into()));
+        let old = plain("127.0.0.1", port, TOKEN).set_later(None, "work", false);
+        served.join().unwrap();
+        assert_eq!(old, Err(ClientError::TooOld));
+    }
+
+    /// The notepad: read, and edited by a note's place and text; the
+    /// machine's refusal of a note that moved reaches the app as it is.
+    #[test]
+    fn the_notepad_is_read_and_edited() {
+        let notes = r#"{"notes":[{"text":"ask about the tests"},{"text":"rebase","sent":true}]}"#;
+        let (port, served) = machine(|head, _| checks_token(head, notes));
+        let got = plain("127.0.0.1", port, TOKEN)
+            .notepad(None, "work", 2, None)
+            .unwrap();
+        let (head, body) = served.join().unwrap();
+        assert!(head.starts_with("POST /api/notes HTTP/1.1\r\n"), "{head}");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&body).unwrap(),
+            serde_json::json!({ "host": null, "session": "work", "pane": 2 })
+        );
+        assert_eq!(
+            got,
+            [
+                PaneNote {
+                    text: "ask about the tests".into(),
+                    sent: false
+                },
+                PaneNote {
+                    text: "rebase".into(),
+                    sent: true
+                }
+            ]
+        );
+        for (edit, wire) in [
+            (
+                NotepadEdit::Add {
+                    text: "a \"b\"".into(),
+                },
+                serde_json::json!({ "op": "add", "text": "a \"b\"" }),
+            ),
+            (
+                NotepadEdit::Send {
+                    index: 1,
+                    text: "rebase".into(),
+                },
+                serde_json::json!({ "op": "send", "index": 1, "text": "rebase" }),
+            ),
+            (
+                NotepadEdit::Remove {
+                    index: 0,
+                    text: "x".into(),
+                },
+                serde_json::json!({ "op": "remove", "index": 0, "text": "x" }),
+            ),
+        ] {
+            let (port, served) = machine(|head, _| checks_token(head, r#"{"notes":[]}"#));
+            plain("127.0.0.1", port, TOKEN)
+                .notepad(Some("laptop".into()), "site", 0, Some(edit))
+                .unwrap();
+            let (_, body) = served.join().unwrap();
+            let sent: serde_json::Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(sent["edit"], wire);
+            assert_eq!(sent["host"], "laptop");
+        }
+        let (port, served) = machine(|_, _| {
+            (
+                409,
+                r#"{"error":"that note is no longer there: the notepad changed, look again"}"#
+                    .into(),
+            )
+        });
+        let moved = plain("127.0.0.1", port, TOKEN).notepad(
+            None,
+            "work",
+            2,
+            Some(NotepadEdit::Remove {
+                index: 0,
+                text: "x".into(),
+            }),
+        );
+        served.join().unwrap();
+        assert!(
+            matches!(&moved, Err(ClientError::Server { status: 409, detail }) if detail.contains("no longer there")),
+            "{moved:?}"
+        );
+        let (port, served) = machine(|_, _| (404, r#"{"error":"nothing here"}"#.into()));
+        let old = plain("127.0.0.1", port, TOKEN).notepad(None, "work", 2, None);
+        served.join().unwrap();
+        assert_eq!(old, Err(ClientError::TooOld));
     }
 
     #[test]

@@ -68,6 +68,9 @@ pub struct Session {
     pub dormant: Option<String>,
     /// A keeper's session: ⚑ before its name.
     pub keeper: bool,
+    /// Marked "later at the computer", and when and from where; `None`
+    /// also from an imkr too old to know the mark.
+    pub later: Option<LaterMark>,
     /// Its open questions to the user: `?N` before its name.
     pub questions: u32,
     /// How far under the session that started it: 0 for one of its own,
@@ -82,6 +85,16 @@ pub struct Session {
     /// A dot per agent, those that need the user first.
     pub dots: Vec<AgentDot>,
     pub panes: Vec<Pane>,
+}
+
+/// A session marked "later at the computer": something there waits for the
+/// user, who would rather do it at a keyboard. It stays until taken off.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LaterMark {
+    /// Seconds since 1970.
+    pub at: u64,
+    /// Where it was set: a device's name, or a machine's.
+    pub by: String,
 }
 
 /// An agent of a session, for the dots after its name.
@@ -112,6 +125,9 @@ pub struct Pane {
     /// Where it sits in its window, to draw the window's layout small;
     /// `None` from an older imkr, which does not send it.
     pub rect: Option<PaneRect>,
+    /// The notes on its notepad not handed to its agent yet; 0 from an
+    /// older imkr.
+    pub notes: u32,
 }
 
 /// A pane's place in its window, in the cells of the screen the session is
@@ -142,6 +158,7 @@ pub(crate) struct Found {
     /// Who had it started, as an address (`laptop:imker/0`).
     pub by: String,
     pub keeper: bool,
+    pub later: Option<LaterMark>,
     pub questions: u32,
     pub panes: Vec<Pane>,
 }
@@ -178,6 +195,7 @@ pub(crate) fn arrange(machine: &str, listed: Vec<Listed>) -> Vec<Machine> {
                 name: session.name,
                 dormant: session.dormant,
                 keeper: session.keeper,
+                later: session.later,
                 questions: session.questions,
                 depth: 0,
                 elsewhere: None,
@@ -343,6 +361,7 @@ mod tests {
             title: String::new(),
             tail: String::new(),
             rect: None,
+            notes: 0,
         }
     }
 
@@ -353,6 +372,7 @@ mod tests {
             pane_count: 1,
             by: by.into(),
             keeper: false,
+            later: None,
             questions: 0,
             panes: Vec::new(),
         }

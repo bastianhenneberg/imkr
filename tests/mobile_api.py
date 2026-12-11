@@ -6,7 +6,9 @@ the core reads it back, and the user's Ctrl-C (which an agent may not type) stop
 in it. Another certificate pinned is refused; a pairing from before TLS moves to it. A phone
 reading a pane with its own size gives the pane that size until it leaves or its lease runs out.
 The core dictates: its recording goes over TLS to `imkr remote`, on to a fake speech-to-text
-service (`[transcribe]`), and the text comes back.
+service (`[transcribe]`), and the text comes back. The core marks a session "later at the
+computer" and puts a note on a pane's notepad; `imkr ls` shows the mark, `imkr note` the note
+and the API the terminal's; a note handed over is typed in only once the agent is idle.
 
 Run: cargo build && cargo build -p imkr-mobile --example e2e && python3 tests/mobile_api.py
      [OUT_DIR]   (OUT_DIR keeps `imkr remote state` of the world, the shape the core reads)
@@ -362,6 +364,103 @@ try:
           (r.stderr, seen()))
     status, _ = api('/api/release', where)
     check('no release for a stranger', status == 401, status)
+
+    # Later at the computer: the core marked `work` from the device; every list sees it until
+    # it is taken off.
+    marked = steps.get('later', {})
+    check('later: the core marks the session, the state names the device',
+          marked.get('marked') is True and marked.get('by') == 'Pixel e2e'
+          and (marked.get('at') or 0) > 1_700_000_000, marked)
+    def work_later():
+        return next(s for s in json.loads(cli('remote', 'state').stdout)['sessions']
+                    if s['name'] == 'work').get('later')
+    listed = cli('ls').stdout
+    check('later: imkr ls shows ◷ at the session', re.search(r'◷ work\b', listed), listed)
+    r = cli('-s', 'work', 'later', '--clear')
+    listed = cli('ls').stdout
+    check('later: imkr later --clear takes it off', r.returncode == 0 and '◷' not in listed
+          and work_later() is None, (r.stdout + r.stderr, listed))
+    status, _ = api('/api/later', {'session': 'work', 'set': True})
+    check('later: not for a stranger', status == 401 and work_later() is None, status)
+    status, _ = api('/api/later', {'session': 'work', 'set': True}, token)
+    check('later over plain HTTP: the state names the second device', status == 200
+          and (work_later() or {}).get('by') == 'Proof phone', (status, work_later()))
+    r = cli('-s', 'work', 'later')
+    check('later: imkr later from the machine names the machine', r.returncode == 0
+          and (work_later() or {}).get('by') == MACHINE, (r.stdout + r.stderr, work_later()))
+    status, _ = api('/api/later', {'session': 'work', 'set': False}, token)
+    check('later: taken off from the device', status == 200 and work_later() is None,
+          (status, work_later()))
+
+    # The notepad: the core's note is the terminal's, and the other way round.
+    noted = steps.get('notes', {})
+    shell = noted.get('shell')
+    check('notes: the core adds one, reads it back, the state counts it',
+          noted.get('added') is True and noted.get('notes') == ['note from the core']
+          and noted.get('counted') == 1, noted)
+    pad = cli('-s', 'work', 'note', '--pane', str(shell)).stdout
+    check('notes: imkr note shows the core\'s note', '• note from the core' in pad, pad)
+    cli('-s', 'work', 'note', '--pane', str(shell), 'from the terminal')
+    status, pad = api('/api/notes', {'session': 'work', 'pane': shell}, token)
+    check('notes: the API shows the terminal\'s note', status == 200
+          and [n['text'] for n in pad.get('notes', [])] == ['note from the core', 'from the terminal'],
+          (status, pad))
+    status, _ = api('/api/notes', {'session': 'work', 'pane': shell})
+    check('notes: not for a stranger', status == 401, status)
+    status, pad = api('/api/notes', {'session': 'work', 'pane': shell,
+                                     'edit': {'op': 'remove', 'index': 0, 'text': 'from the terminal'}},
+                      token)
+    check('notes: an edit for a note that moved is refused, nothing removed', status == 409
+          and 'no longer there' in pad.get('error', '')
+          and len(json.loads(cli('-s', 'work', 'notepad', '--pane', str(shell), '--json').stdout)['notes']) == 2,
+          (status, pad))
+    status, pad = api('/api/notes', {'session': 'work', 'pane': shell,
+                                     'edit': {'op': 'remove', 'index': 0, 'text': 'note from the core'}},
+                      token)
+    check('notes: removed by place and text', status == 200
+          and [n['text'] for n in pad.get('notes', [])] == ['from the terminal'], (status, pad))
+
+    # Handed to the agent: typed in only once it is idle, never while it works or asks.
+    got = root / 'agent.log'
+    stand_in = root / 'agent.py'
+    stand_in.write_text(
+        'import os, sys, tty\n'
+        'tty.setraw(0)\n'
+        'log = open(sys.argv[1], "wb", buffering=0)\n'
+        'rule = "\\u2500" * 40\n'
+        'os.write(1, ("\\x1b[H\\x1b[2J" + rule + "\\r\\n\\u276f \\r\\n" + rule + "\\r\\n").encode())\n'
+        'while True:\n'
+        '    got = os.read(0, 1024)\n'
+        '    if not got:\n'
+        '        break\n'
+        '    log.write(got)\n')
+    cli('-s', 'work', 'new', '--', 'python3', str(stand_in), str(got))
+    agent = max(p['pane'] for s in json.loads(cli('remote', 'state').stdout)['sessions']
+                if s['name'] == 'work' for p in s['all_panes'])
+    def report(state):
+        return cli('-s', 'work', 'status', state, '--pane', str(agent), '--agent', 'claude', stdin='')
+    report('working')
+    handed = 'hand this over 4711'
+    api('/api/notes', {'session': 'work', 'pane': agent, 'edit': {'op': 'add', 'text': handed}}, token)
+    status, pad = api('/api/notes', {'session': 'work', 'pane': agent,
+                                     'edit': {'op': 'send', 'index': 0, 'text': handed}}, token)
+    check('notes: handed over, kept struck through', status == 200
+          and pad.get('notes') == [{'text': handed, 'sent': True}], (status, pad))
+    def arrived(within):
+        end = time.time() + within
+        while time.time() < end:
+            if got.exists() and handed in got.read_text(errors='replace'):
+                return True
+            time.sleep(0.2)
+        return False
+    check('notes: not typed in while the agent works', not arrived(8),
+          got.read_text(errors='replace') if got.exists() else '')
+    report('blocked')
+    check('notes: not typed into a question', not arrived(8),
+          got.read_text(errors='replace') if got.exists() else '')
+    report('idle')
+    check('notes: typed in once the agent is idle', arrived(20),
+          got.read_text(errors='replace') if got.exists() else '')
 
     # Colours: asked with `styled`, each line's looks come as runs; an app that does not ask
     # gets the answer it always got.
