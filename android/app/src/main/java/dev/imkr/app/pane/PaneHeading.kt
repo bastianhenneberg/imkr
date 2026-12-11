@@ -15,3 +15,16 @@ data class PaneHeading(
     val layout: Boolean = false,
     val notes: Int = 0,
 )
+
+/**
+ * The notes of [pane] waiting for its agent: as its notepad was last [read]
+ * here, else as the machine counted them in [session]'s list.
+ */
+fun notesWaiting(
+    read: Int?,
+    session: Session?,
+    pane: ULong,
+): Int {
+    val counted = session?.panes?.firstOrNull { it.id == pane }
+    return read ?: counted?.notes?.toInt() ?: 0
+}

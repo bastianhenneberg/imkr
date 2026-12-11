@@ -46,6 +46,7 @@ import dev.imkr.app.pane.PaneScreen
 import dev.imkr.app.pane.PaneViewModel
 import dev.imkr.app.pane.Typed
 import dev.imkr.app.pane.WindowsViewModel
+import dev.imkr.app.pane.notesWaiting
 import dev.imkr.app.questions.Entry
 import dev.imkr.app.questions.QuestionsActions
 import dev.imkr.app.questions.QuestionsScreen
@@ -198,9 +199,7 @@ private fun PaneEntry(
         }
     // No recording in the background: leaving the app drops what is being recorded.
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { pane.dictation.cancel() }
-    // The notepad as last read here, else as the session list counted it.
-    val counted = session?.panes?.firstOrNull { it.id == route.at.pane }?.notes
-    val waiting = notepad.open ?: counted?.toInt() ?: 0
+    val waiting = notesWaiting(notepad.open, session, route.at.pane)
     val heading = PaneHeading(route.label, session, route.at.pane, navigation.paneLayout, waiting)
     PaneScreen(heading, state, pane.draft, actions)
     if (noting) {
