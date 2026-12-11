@@ -1,6 +1,13 @@
 # Changelog
 
-## 0.21.166 — 2026-12-11
+## 0.21.167 — 2026-12-11
+
+- The phone app of 0.21.166 did not reach the release: one of its tests waited for the step
+  before the one it checked and failed now and then. The test now waits for what it checks; the
+  app itself is the same as in 0.21.166, which this release delivers. A failing app test now
+  names itself in the build log.
+
+## 0.21.166 — 2026-12-11 (app not released, see 0.21.167)
 
 - Android app: the session list is denser: lower rows, the fold arrow closer to the session's
   symbol, and each tree line in the colour of what it leads to, dimmed (a window's colour, honey
