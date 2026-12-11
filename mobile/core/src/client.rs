@@ -655,6 +655,17 @@ mod wire {
         pub title: String,
         #[serde(default)]
         pub tail: String,
+        /// From imkr 0.21.162 on.
+        #[serde(default)]
+        pub rect: Option<Rect>,
+    }
+
+    #[derive(Deserialize)]
+    pub struct Rect {
+        pub x: u16,
+        pub y: u16,
+        pub w: u16,
+        pub h: u16,
     }
 
     impl From<State> for super::State {
@@ -708,6 +719,12 @@ mod wire {
                 since: pane.since,
                 title: pane.title,
                 tail: pane.tail,
+                rect: pane.rect.map(|r| crate::sessions::PaneRect {
+                    x: r.x,
+                    y: r.y,
+                    w: r.w,
+                    h: r.h,
+                }),
             }
         }
     }
@@ -716,7 +733,7 @@ mod wire {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sessions::{AgentDot, AgentState, Pane};
+    use crate::sessions::{AgentDot, AgentState, Pane, PaneRect};
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
 
@@ -827,7 +844,32 @@ mod tests {
                 since: 42,
                 title: "Fix the pairing".into(),
                 tail: "Push the branch? (y/n)".into(),
+                rect: Some(PaneRect {
+                    x: 0,
+                    y: 0,
+                    w: 120,
+                    h: 40
+                }),
             }
+        );
+        // Side by side in window 1, as the machine lays them out.
+        let places: Vec<Option<PaneRect>> = work.panes.iter().map(|p| p.rect).collect();
+        assert_eq!(
+            places[..2],
+            [
+                Some(PaneRect {
+                    x: 0,
+                    y: 0,
+                    w: 60,
+                    h: 40
+                }),
+                Some(PaneRect {
+                    x: 61,
+                    y: 0,
+                    w: 59,
+                    h: 40
+                })
+            ]
         );
         assert_eq!(
             work.dots,
@@ -852,6 +894,8 @@ mod tests {
         assert!(laptop.sessions[0].keeper);
         assert_eq!(laptop.sessions[0].panes[0].id, 4);
         assert_eq!(laptop.sessions[0].panes[0].agent, Some(AgentState::Working));
+        // Nor where they sit.
+        assert_eq!(laptop.sessions[0].panes[0].rect, None);
         // A machine that did not answer, with why.
         assert_eq!(state.machines[2].problem.as_deref(), Some("offline"));
     }

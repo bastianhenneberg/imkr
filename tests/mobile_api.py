@@ -76,6 +76,9 @@ remote = None
 try:
     r = cli('-s', 'work', 'new', '--start', '--', 'sh', '-c', 'echo READY; exec cat')
     assert r.returncode == 0, r.stderr
+    # A third pane in window 1: the state says where each sits.
+    r = cli('-s', 'work', 'new', '--window', '1', '--', 'sh')
+    assert r.returncode == 0, r.stderr
     remote = subprocess.Popen([IMKR, 'remote'], env=env, stdin=subprocess.DEVNULL,
                            stdout=open(root / 'remote.out', 'w'), stderr=open(root / 'remote.log', 'w'))
     for _ in range(50):
@@ -135,6 +138,14 @@ try:
     again = steps.get('pair again', {})
     check('the code is good once: WrongCode', again.get('wrong_code') is True, again)
     state = steps.get('state', {})
+    # Where each pane sits in its window comes along (the phone draws the layout small):
+    # the three panes of window 1 side by side from its top left, none over another.
+    split = [p for p in state.get('panes') or [] if p.get('window') == 1]
+    rects = sorted(p.get('rect') or [0, 0, 0, 0] for p in split)
+    check('the core gets each pane\'s place in its window: window 1 in three, side by side',
+          len(rects) == 3 and all(r[2] > 0 and r[3] > 0 and r[1] == 0 for r in rects)
+          and rects[0][0] == 0 and all(a[0] + a[2] <= b[0] for a, b in zip(rects, rects[1:]))
+          and len({r[3] for r in rects}) == 1, split)
     check('state: machine and session', state.get('machine') == MACHINE
           and 'work' in state.get('sessions', []) and state.get('panes'), state)
     check('the state names the device as the machine knows it', state.get('device') == 'Pixel e2e', state)

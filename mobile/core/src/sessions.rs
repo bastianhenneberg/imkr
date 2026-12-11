@@ -109,6 +109,20 @@ pub struct Pane {
     pub title: String,
     /// For a waiting or finished agent, the bottom of its screen.
     pub tail: String,
+    /// Where it sits in its window, to draw the window's layout small;
+    /// `None` from an imkr before 0.21.162.
+    pub rect: Option<PaneRect>,
+}
+
+/// A pane's place in its window, in the cells of the screen the session is
+/// drawn on: from the window's top left, `w` wide and `h` high. Floating
+/// panes come after the tiled ones of their window, over them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct PaneRect {
+    pub x: u16,
+    pub y: u16,
+    pub w: u16,
+    pub h: u16,
 }
 
 /// A machine as `/api/state` lists it, before it is arranged.
@@ -328,6 +342,7 @@ mod tests {
             since: 0,
             title: String::new(),
             tail: String::new(),
+            rect: None,
         }
     }
 

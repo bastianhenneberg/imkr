@@ -56,7 +56,8 @@ fn main() {
             "machines": state.machines.iter().map(|m| serde_json::json!({
                 "name": m.name, "problem": m.problem })).collect::<Vec<_>>(),
             "panes": found.map(|s| s.panes.iter().map(|p| serde_json::json!({
-                "id": p.id, "program": p.program, "dir": p.dir })).collect::<Vec<_>>()) })
+                "id": p.id, "program": p.program, "dir": p.dir, "window": p.window,
+                "rect": p.rect.map(|r| [r.x, r.y, r.w, r.h]) })).collect::<Vec<_>>()) })
     );
     let pane = found
         .and_then(|s| s.panes.iter().find(|p| p.program == *program))

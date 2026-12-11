@@ -784,7 +784,7 @@ impl App {
         all.push((self.workspace, &self.ws));
         all.sort_by_key(|(n, _)| *n);
         for (n, ws) in all {
-            for (id, _) in ws.rects(self.body) {
+            for (id, rect) in ws.rects(self.body) {
                 let Some(pane) = self.panes.get(&id) else {
                     continue;
                 };
@@ -800,6 +800,14 @@ impl App {
                     "session": pane.session,
                     "name": pane.name,
                     "workspace_name": ws.name,
+                    // Its place in the window, from the window's top left:
+                    // a phone draws the layout small from it.
+                    "rect": protocol::Area {
+                        x: rect.x.saturating_sub(self.body.x),
+                        y: rect.y.saturating_sub(self.body.y),
+                        w: rect.width,
+                        h: rect.height,
+                    },
                     // The session's, repeated per pane like its window's
                     // name: the reply is a list of panes, and this is how
                     // `client::local_sessions` reads session-wide things.

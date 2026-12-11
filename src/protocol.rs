@@ -304,6 +304,21 @@ pub struct AgentInfo {
     /// What it says it does, from its terminal title (`Pane::title`).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub title: String,
+    /// Where it sits in its window: what lets a phone draw the window's
+    /// layout small. `None` from versions before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rect: Option<Area>,
+}
+
+/// A pane's place in its window, in the cells of the screen the session
+/// is drawn on: `x` and `y` from the window's top left, `w` and `h` wide
+/// and high. Floating panes come after the tiled ones, over them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Area {
+    pub x: u16,
+    pub y: u16,
+    pub w: u16,
+    pub h: u16,
 }
 
 impl SessionInfo {
@@ -1267,6 +1282,36 @@ mod tests {
         assert!(check_own_dir(&base.join("link"), uid).is_err());
         assert!(check_own_dir(&base.join("real"), uid + 1).is_err());
         let _ = fs::remove_dir_all(&base);
+    }
+
+    /// A pane's place in its window goes to the phone with the pane, and a
+    /// list from a version before, without it, still reads.
+    #[test]
+    fn a_panes_place_travels_with_it_and_is_optional() {
+        let pane = AgentInfo {
+            pane: 4,
+            program: "claude".into(),
+            workspace: 2,
+            rect: Some(Area {
+                x: 40,
+                y: 0,
+                w: 39,
+                h: 24,
+            }),
+            ..AgentInfo::default()
+        };
+        let json = serde_json::to_value(&pane).unwrap();
+        assert_eq!(
+            json["rect"],
+            serde_json::json!({ "x": 40, "y": 0, "w": 39, "h": 24 })
+        );
+        assert_eq!(serde_json::from_value::<AgentInfo>(json).unwrap(), pane);
+        let before: AgentInfo = serde_json::from_value(serde_json::json!({
+            "pane": 4, "program": "sh", "workspace": 1, "dir": "", "state": ""
+        }))
+        .unwrap();
+        assert_eq!(before.rect, None);
+        assert!(serde_json::to_value(&before).unwrap().get("rect").is_none());
     }
 
     #[test]

@@ -76,7 +76,8 @@
      "program": "sh",
      "since": 0,
      "state": "",
-     "workspace": 1
+     "workspace": 1,
+     "rect": {"x": 0, "y": 0, "w": 60, "h": 40}
     },
     {
      "dir": "android2-api",
@@ -84,7 +85,8 @@
      "program": "cat",
      "since": 0,
      "state": "",
-     "workspace": 1
+     "workspace": 1,
+     "rect": {"x": 61, "y": 0, "w": 59, "h": 40}
     },
     {
      "pane": 2,
@@ -95,7 +97,8 @@
      "since": 42,
      "meta": "opus 5.5 · 300k",
      "tail": "Push the branch? (y/n)",
-     "title": "Fix the pairing"
+     "title": "Fix the pairing",
+     "rect": {"x": 0, "y": 0, "w": 120, "h": 40}
     }
    ],
    "name": "work",

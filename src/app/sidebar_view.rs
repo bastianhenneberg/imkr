@@ -732,6 +732,7 @@ mod tests {
                         meta: "opus 5.5 · 300k".into(),
                         tail: "x".repeat(tail),
                         title: format!("works on {s}"),
+                        rect: None,
                     };
                     SessionInfo {
                         name: format!("{host}-{s}"),
