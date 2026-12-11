@@ -16,7 +16,7 @@ class MainActivity : ComponentActivity() {
     private val graph get() = (application as ImkrApplication).graph
 
     private val navigation: AppViewModel by viewModels {
-        viewModelFactory { initializer { AppViewModel(graph.store, graph.io) } }
+        viewModelFactory { initializer { AppViewModel(graph.store, graph.core, graph.io) } }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

@@ -57,6 +57,15 @@ class PairViewModelTest {
     }
 
     @Test
+    fun `a link with a damaged certificate part says so`() {
+        val vm = viewModel()
+        vm.onLinkChange("$GOOD_LINK&tls=100.64.1.2:4658&fp=bad")
+        vm.onReadLink()
+        assertNull(vm.state.value.link)
+        assertEquals(LinkProblem.BadCertificate, vm.state.value.linkProblem)
+    }
+
+    @Test
     fun `an opened link goes straight to the confirmation, nothing paired yet`() {
         val vm = viewModel(openedLink = GOOD_LINK)
         assertEquals(LINK, vm.state.value.link)

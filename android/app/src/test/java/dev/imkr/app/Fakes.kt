@@ -18,10 +18,21 @@ import uniffi.imkr_mobile.State
 
 const val GOOD_LINK = "http://100.64.1.2:7681/pair?code=abc123"
 
-val LINK = PairLink(host = "100.64.1.2", port = 7681u, code = "abc123")
+val LINK = PairLink(host = "100.64.1.2", port = 7681u, code = "abc123", fingerprint = null)
 
+/** A pairing from before TLS: no certificate fingerprint. */
 fun paired(machine: String = "proofbox") =
-    Paired(token = "secret-token", name = "Pixel", machine = machine, host = "100.64.1.2", port = 7681u)
+    Paired(
+        token = "secret-token",
+        name = "Pixel",
+        machine = machine,
+        host = "100.64.1.2",
+        port = 7681u,
+        fingerprint = null,
+    )
+
+/** The same pairing over TLS, as the core moves it. */
+fun pairedOverTls() = paired().copy(port = 4658u, fingerprint = "ab".repeat(32))
 
 /** The core without the native library: answers as told. */
 class FakeCore : Core {
@@ -31,9 +42,14 @@ class FakeCore : Core {
     var client = FakeClient()
     val connected = mutableListOf<Paired>()
 
+    /** What `upgradeToTls` does: return the moved pairing, null, or throw. */
+    var upgrading: (Paired) -> Paired? = { null }
+    val upgraded = mutableListOf<Paired>()
+
     override fun parsePairLink(text: String): PairLink =
         when {
             text.trim() == GOOD_LINK -> LINK
+            text.contains("&fp=bad") -> throw PairLinkException.BadCertificate()
             text.startsWith("http://100.64.1.2:7681/pair") -> throw PairLinkException.MissingCode()
             else -> throw PairLinkException.NotAPairLink()
         }
@@ -49,6 +65,11 @@ class FakeCore : Core {
     override fun connect(paired: Paired): Client {
         connected += paired
         return client
+    }
+
+    override fun upgradeToTls(paired: Paired): Paired? {
+        upgraded += paired
+        return upgrading(paired)
     }
 }
 

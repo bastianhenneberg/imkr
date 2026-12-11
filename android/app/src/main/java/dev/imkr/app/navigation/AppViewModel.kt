@@ -6,6 +6,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.imkr.app.core.Answer
+import dev.imkr.app.core.Core
+import dev.imkr.app.core.asking
 import dev.imkr.app.pairing.PairingStore
 import dev.imkr.app.pairing.Stored
 import dev.imkr.app.pane.PaneAddress
@@ -53,6 +56,7 @@ enum class PairAgain {
  */
 class AppViewModel(
     private val store: PairingStore,
+    private val core: Core,
     private val io: CoroutineDispatcher,
 ) : ViewModel() {
     val backStack = mutableStateListOf<Route>(Route.Starting)
@@ -71,6 +75,7 @@ class AppViewModel(
                 is Stored.Found -> {
                     paired = stored.paired
                     showOnly(Route.Sessions)
+                    if (stored.paired.fingerprint == null) moveToTls(stored.paired)
                 }
 
                 Stored.Nothing -> {
@@ -82,6 +87,22 @@ class AppViewModel(
                 }
             }
             openedEarly?.let(::openLink)
+        }
+    }
+
+    /**
+     * A pairing from before TLS: the core asks the machine for its TLS port and
+     * certificate, over the VPN this pairing already trusts, and proves both work.
+     * Kept from then on; if it fails, the pairing stays as it was and the next
+     * start tries again.
+     */
+    private fun moveToTls(before: Paired) {
+        viewModelScope.launch {
+            val moved =
+                withContext(io) {
+                    (asking { core.upgradeToTls(before) } as? Answer.Ok)?.value?.also(store::save)
+                }
+            if (moved != null && paired == before) paired = moved
         }
     }
 

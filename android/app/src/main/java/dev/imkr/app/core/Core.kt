@@ -24,6 +24,12 @@ interface Core {
 
     /** A client for the paired machine; the caller closes it. */
     fun connect(paired: Paired): Client
+
+    /**
+     * Moves a pairing from before TLS to TLS: the pairing to store from now on, or
+     * `null` when there is nothing to move. Throws `ClientException`.
+     */
+    fun upgradeToTls(paired: Paired): Paired?
 }
 
 /** A connection to the paired machine, holding the core's object until closed. */
@@ -40,7 +46,9 @@ object RustCore : Core {
         deviceName: String,
     ): Paired = uniffi.imkr_mobile.pair(link, deviceName)
 
-    override fun connect(paired: Paired): Client = RustClient(ImkrClient(paired.host, paired.port, paired.token))
+    override fun connect(paired: Paired): Client = RustClient(ImkrClient(paired))
+
+    override fun upgradeToTls(paired: Paired): Paired? = uniffi.imkr_mobile.upgradeToTls(paired)
 }
 
 private class RustClient(

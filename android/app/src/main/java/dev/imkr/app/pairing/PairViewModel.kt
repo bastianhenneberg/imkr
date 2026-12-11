@@ -18,7 +18,7 @@ import uniffi.imkr_mobile.PairLinkException
 import uniffi.imkr_mobile.Paired
 
 /** Why a pasted or opened text is no pairing link. */
-enum class LinkProblem { NotAPairLink, MissingCode }
+enum class LinkProblem { NotAPairLink, MissingCode, BadCertificate }
 
 data class PairUiState(
     /** What was pasted, while it is not yet read. */
@@ -69,6 +69,8 @@ class PairViewModel(
                 it.copy(linkProblem = LinkProblem.NotAPairLink)
             } catch (_: PairLinkException.MissingCode) {
                 it.copy(linkProblem = LinkProblem.MissingCode)
+            } catch (_: PairLinkException.BadCertificate) {
+                it.copy(linkProblem = LinkProblem.BadCertificate)
             }
         }
     }

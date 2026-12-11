@@ -77,6 +77,16 @@ class PairScreenTest {
     }
 
     @Test
+    fun `a damaged certificate part is said under the field`() {
+        recorder.state =
+            recorder.state.copy(linkText = "http://x:1/pair?code=a&fp=0", linkProblem = LinkProblem.BadCertificate)
+        show()
+        compose
+            .onNodeWithText("The certificate part of this pairing link is damaged: scan or copy it again.")
+            .assertExists()
+    }
+
+    @Test
     fun `the machine is confirmed with the device name`() {
         recorder.state = recorder.state.copy(link = LINK)
         show()

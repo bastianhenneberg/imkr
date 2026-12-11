@@ -2,10 +2,12 @@
 
 package dev.imkr.app.navigation
 
+import dev.imkr.app.FakeCore
 import dev.imkr.app.FakeStore
 import dev.imkr.app.GOOD_LINK
 import dev.imkr.app.MainDispatcherRule
 import dev.imkr.app.paired
+import dev.imkr.app.pairedOverTls
 import dev.imkr.app.pairing.Stored
 import dev.imkr.app.pane.PaneAddress
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -15,11 +17,53 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
+import uniffi.imkr_mobile.ClientException
 
 class AppViewModelTest {
     @get:Rule val main = MainDispatcherRule()
 
-    private fun started(store: FakeStore) = AppViewModel(store, main.dispatcher)
+    private val core = FakeCore()
+
+    private fun started(store: FakeStore) = AppViewModel(store, core, main.dispatcher)
+
+    @Test
+    fun `a pairing from before TLS moves to it and is kept`() =
+        runTest(main.dispatcher) {
+            core.upgrading = { pairedOverTls() }
+            val store = FakeStore(Stored.Found(paired()))
+            val vm = started(store)
+            advanceUntilIdle()
+            assertEquals(listOf(paired()), core.upgraded)
+            assertEquals(pairedOverTls(), vm.paired)
+            assertEquals(Stored.Found(pairedOverTls()), store.stored)
+            assertEquals(listOf(Route.Sessions), vm.backStack)
+        }
+
+    @Test
+    fun `a pairing over TLS is not moved again`() =
+        runTest(main.dispatcher) {
+            val vm = started(FakeStore(Stored.Found(pairedOverTls())))
+            advanceUntilIdle()
+            assertEquals(emptyList<Any>(), core.upgraded)
+            assertEquals(pairedOverTls(), vm.paired)
+        }
+
+    @Test
+    fun `when moving fails or the machine has no TLS, the pairing stays as it was`() =
+        runTest(main.dispatcher) {
+            for (upgrade in listOf<() -> Nothing?>(
+                { throw ClientException.Unreachable("100.64.1.2", 4658u, "nothing listens there") },
+                { null },
+            )) {
+                core.upgrading = { upgrade() }
+                val store = FakeStore(Stored.Found(paired()))
+                val vm = started(store)
+                advanceUntilIdle()
+                assertEquals(paired(), vm.paired)
+                assertEquals(Stored.Found(paired()), store.stored)
+                assertEquals(listOf(Route.Sessions), vm.backStack)
+            }
+        }
 
     @Test
     fun `paired, it opens on the sessions`() =

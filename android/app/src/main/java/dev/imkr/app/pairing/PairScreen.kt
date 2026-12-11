@@ -96,6 +96,7 @@ private fun LinkEntry(
                             when (problem) {
                                 LinkProblem.NotAPairLink -> R.string.pair_not_a_link
                                 LinkProblem.MissingCode -> R.string.pair_missing_code
+                                LinkProblem.BadCertificate -> R.string.pair_bad_certificate
                             },
                         ),
                     )

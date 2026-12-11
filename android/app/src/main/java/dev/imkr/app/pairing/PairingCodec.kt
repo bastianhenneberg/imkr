@@ -9,8 +9,14 @@ import java.io.IOException
 
 /** A pairing as bytes, before encryption and after decryption. */
 internal object PairingCodec {
-    /** Bumped when the layout changes: an older layout reads as damaged. */
-    private const val VERSION = 1
+    /** Bumped when the layout changes: a layout not listed here reads as damaged. */
+    private const val VERSION = 2
+
+    /**
+     * The layout before TLS, without the certificate's fingerprint: still read, so a
+     * phone paired then stays paired, and moves to TLS once the machine offers it.
+     */
+    private const val VERSION_PLAIN = 1
 
     fun encode(paired: Paired): ByteArray {
         val bytes = ByteArrayOutputStream()
@@ -21,6 +27,9 @@ internal object PairingCodec {
             out.writeUTF(paired.machine)
             out.writeUTF(paired.host)
             out.writeShort(paired.port.toInt())
+            val fingerprint = paired.fingerprint
+            out.writeBoolean(fingerprint != null)
+            if (fingerprint != null) out.writeUTF(fingerprint)
         }
         return bytes.toByteArray()
     }
@@ -29,7 +38,8 @@ internal object PairingCodec {
     fun decode(bytes: ByteArray): Paired? =
         try {
             DataInputStream(ByteArrayInputStream(bytes)).use { input ->
-                if (input.readByte().toInt() != VERSION) return null
+                val version = input.readByte().toInt()
+                if (version != VERSION && version != VERSION_PLAIN) return null
                 val paired =
                     Paired(
                         token = input.readUTF(),
@@ -37,6 +47,7 @@ internal object PairingCodec {
                         machine = input.readUTF(),
                         host = input.readUTF(),
                         port = input.readShort().toUShort(),
+                        fingerprint = if (version == VERSION && input.readBoolean()) input.readUTF() else null,
                     )
                 paired.takeIf { input.read() == -1 }
             }

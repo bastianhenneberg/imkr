@@ -21,6 +21,11 @@ sealed interface Problem {
         val host: String,
     ) : Problem
 
+    /** The machine did not show the certificate it was paired with: stop, pair again. */
+    data class WrongCertificate(
+        val host: String,
+    ) : Problem
+
     data class Unreachable(
         val host: String,
         val port: Int,
@@ -68,6 +73,7 @@ fun ClientException.toProblem(): Problem =
         is ClientException.WrongCode -> Problem.WrongCode(detail)
         is ClientException.NameRefused -> Problem.NameRefused(detail)
         is ClientException.NotInVpn -> Problem.NotInVpn(host)
+        is ClientException.WrongCertificate -> Problem.WrongCertificate(host)
         is ClientException.Unreachable -> Problem.Unreachable(host, port.toInt(), reason)
         is ClientException.Server -> Problem.Server(status.toInt(), detail)
     }

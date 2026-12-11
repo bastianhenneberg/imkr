@@ -26,6 +26,10 @@ fun problemText(problem: Problem): String =
             stringResource(R.string.problem_not_in_vpn, problem.host)
         }
 
+        is Problem.WrongCertificate -> {
+            stringResource(R.string.problem_wrong_certificate, problem.host)
+        }
+
         is Problem.Unreachable -> {
             stringResource(R.string.problem_unreachable, problem.host, problem.port, problem.reason)
         }

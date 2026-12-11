@@ -171,6 +171,17 @@ class SessionsScreenTest {
     }
 
     @Test
+    fun `another certificate stops with what to do`() {
+        show(SessionsUiState.Failed(Problem.WrongCertificate("192.168.1.20")))
+        compose
+            .onNodeWithText(
+                "192.168.1.20 is not the machine this phone was paired with: it did not show the certificate " +
+                    "from the pairing. If the machine got a new one (imkr remote rotate-cert), pair again; " +
+                    "if not, someone may be in between.",
+            ).assertExists()
+    }
+
+    @Test
     fun `stale sessions say why`() {
         show(SessionsUiState.Shown(STATE, problem = Problem.Server(500, "broken")))
         compose.onNodeWithText("Not up to date: The machine said: broken (HTTP 500).").assertExists()
