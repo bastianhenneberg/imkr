@@ -434,6 +434,23 @@ that come within 30 ms go together, in their order. The same symbol switches bac
 always opens with the field. Backspace is the user's key, like Ctrl-C: <code>/api/keys</code> takes
 <code>backspace</code> from the phone, an agent's <code>imkr send --key</code> does not (an imkr before this version
 refuses it).</p>
+<p><strong>Dictation.</strong> When the machine has a speech-to-text service set up (<code>[transcribe]</code> in its
+config, see <a href="#a-whisper-service-for-dictation">below</a>), a microphone sits in the field before
+the send arrow; without one there is none, and the phone keyboard's own dictation works as
+before. Hold the microphone and speak, let go: the recording goes over the paired connection to
+<code>imkr remote</code>, which hands it to the service, and the text lands in the field at the cursor, a
+space apart from the words around it, to read and correct before you send it. It is never sent
+by itself. Above the field a line says <em>Listening 0:07, release to stop</em> while recording and
+<em>Turning speech into text…</em> after. A recording stops by itself at two minutes, and what was said
+goes. A screen reader starts with one activation and stops with the next.</p>
+<p>The app asks for the microphone at the first press, not before; refused, it says so, and once
+Android will not ask again it points to Android's settings. It records only while the button is
+held and the app is in front: leaving the app drops the recording. The recording lives in
+memory, on the phone and on the machine, and is never written to disk; neither its sound nor its
+text goes into a log (<code>remote.log</code> notes how many kB and how long). When the service is off,
+slow or out of memory, the line says what the machine said (<em>the speech-to-text service at
+127.0.0.1:8092 failed (502): …</em>) and the field stays as it was. At most two recordings are
+turned into text at once; a third is asked to wait a moment.</p>
 <p>A pane is drawn in Adwaita Mono (OFL-1.1), built into the app and cut to the scripts and symbols
 a terminal shows: Claude Code's spinner (✢ ✶ ✻ ✽), ⏵⏵ before <em>bypass permissions on</em>, ⎿ and ❯, box
 rules and corners, arrows and block elements all take one column each, so boxes close where the
@@ -556,7 +573,72 @@ a test and says whether it went out. The imkr app can take these notifications i
 <a href="#notifications-in-the-app">Notifications in the app</a>.</p>
 <p>With the AI Brain harness connected, the same events also go into AI Brain's shared inbox, where
 they stay until ticked off — see <a href="ai-brain.html#events-in-the-shared-inbox">AI Brain</a>. A push
-passes, a line in the inbox waits.</p></article>
+passes, a line in the inbox waits.</p>
+<h2 id="a-whisper-service-for-dictation">A Whisper service for dictation</h2>
+<p>imkr has no speech model of its own. The app's microphone works once the machine it is paired
+with names a speech-to-text service in <code>config.toml</code>; <code>imkr remote</code> reads it with each
+recording, so a change needs no restart:</p>
+<pre><code class="language-toml">[transcribe]
+url = &quot;http://127.0.0.1:8000/v1/audio/transcriptions&quot;   # without it: no microphone in the app
+api = &quot;openai&quot;           # the form: &quot;openai&quot; (default) or &quot;whisper-service&quot;
+model = &quot;Systran/faster-whisper-large-v3&quot;   # for &quot;openai&quot;; default &quot;whisper-1&quot;
+language = &quot;de&quot;          # what you speak; without it (or &quot;auto&quot;) the service finds out
+prompt = &quot;Keeper, Pane, rebase, commit, push&quot;   # words to expect, as you write them (&quot;openai&quot; only)
+api_key_file = &quot;~/.config/imkr/transcribe.key&quot;      # an API key, sent as Authorization: Bearer
+</code></pre>
+<p>Two forms are spoken. <code>openai</code> is <code>POST</code> with the fields <code>file</code>, <code>model</code>, <code>language</code> and
+<code>prompt</code>, as OpenAI's <code>/v1/audio/transcriptions</code> takes them, and with it speaches, whisper.cpp's
+server and LocalAI. <code>whisper-service</code> sends <code>audio</code> and <code>language</code>, the form of a small FastAPI
+Whisper service (<code>POST /transcribe</code>). Both answer <code>{"text": "…"}</code>. <code>prompt</code> helps Whisper with
+words of your trade: without it a spoken <em>Keeper</em> may come back as <em>Kiefer</em>, <em>Pane</em> as <em>pain</em>.
+The key lives in a file of its own, so <code>config.toml</code> can be shared without it; <code>[transcribe]</code>
+stays on its machine with <code>imkr settings sync</code>. imkr calls the service with curl, like every other
+address it calls: <code>https://</code> uses the system's certificates, and the key and address go to curl
+in its config, never on its command line.</p>
+<p>A service on the machine itself (<code>127.0.0.1</code>) is the simplest: the recording travels over the
+paired connection, TLS or the VPN, and no further. One elsewhere is fine with <code>https://</code>; plain
+<code>http://</code> to another machine carries the sound readable to anyone on the way.</p>
+<p><strong>Linux with an NVIDIA GPU, in Docker:</strong> <a href="https://speaches.ai/installation/">speaches</a>
+(formerly faster-whisper-server) with CUDA, on port 8000:</p>
+<pre><code class="language-bash">docker run \
+  --rm \
+  --detach \
+  --publish 8000:8000 \
+  --name speaches \
+  --volume hf-hub-cache:/home/ubuntu/.cache/huggingface/hub \
+  --gpus=all \
+  ghcr.io/speaches-ai/speaches:latest-cuda
+</code></pre>
+<p>Fetch a model once (<a href="https://speaches.ai/usage/model-discovery/">model discovery</a>), then name it
+as <code>model</code>:</p>
+<pre><code class="language-bash">curl &quot;http://localhost:8000/v1/models/Systran/faster-whisper-large-v3&quot; -X POST
+</code></pre>
+<p><code>url = "http://127.0.0.1:8000/v1/audio/transcriptions"</code>, <code>api = "openai"</code>.</p>
+<p><strong>Linux with an NVIDIA GPU, without Docker:</strong> <a href="https://github.com/ggml-org/whisper.cpp">whisper.cpp</a>'s
+server, built with CUDA (install CUDA from NVIDIA first):</p>
+<pre><code class="language-bash">git clone https://github.com/ggml-org/whisper.cpp
+cd whisper.cpp
+cmake -B build -DGGML_CUDA=1
+cmake --build build -j --config Release
+sh ./models/download-ggml-model.sh base   # multilingual; or a larger one of the list, e.g. large-v3-turbo
+./build/bin/whisper-server -m models/ggml-base.bin --host 127.0.0.1 --port 8080 -l de
+</code></pre>
+<p>Its <a href="https://github.com/ggml-org/whisper.cpp/blob/master/examples/server/README.md">server</a>
+listens at <code>/inference</code> and takes <code>file</code>, <code>prompt</code> and <code>response_format</code>: <code>url =
+"http://127.0.0.1:8080/inference"</code>, <code>api = "openai"</code>. The language is the server's <code>-l</code> (<code>auto</code> to
+detect it).</p>
+<p><strong>macOS:</strong> whisper.cpp's server natively. On Apple Silicon it runs fully on the GPU through
+Metal; Docker on a Mac has no GPU, so a container there would run on the CPU only:</p>
+<pre><code class="language-bash">git clone https://github.com/ggml-org/whisper.cpp
+cd whisper.cpp
+cmake -B build
+cmake --build build -j --config Release
+sh ./models/download-ggml-model.sh base   # multilingual; or a larger one of the list, e.g. large-v3-turbo
+./build/bin/whisper-server -m models/ggml-base.bin --host 127.0.0.1 --port 8080 -l de
+</code></pre>
+<p>and the same <code>[transcribe]</code> as above. A GPU that other programs share (a TTS, a second model)
+may run out of memory: the service then answers with an error (often 500 or 502), and the app
+shows it.</p></article>
 <div class="pager"><a href="hives.html"><span>← Back</span>Hives and templates</a><a href="plugins.html" style="text-align:right"><span>Next →</span>Plugins</a></div><p class="edit">Source: <a href="https://github.com/bastianhenneberg/imkr/blob/main/docs/src/phone.md">docs/src/phone.md</a></p>
 </main>
 </div>

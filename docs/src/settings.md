@@ -20,6 +20,11 @@ computer_use_monitor = "AGENT"  # which screen they mean; default: the focused o
 account_fallback = "ask"  # account used up: "ask" names the freest, "auto" moves there, "off"
 account_switch_at = 95    # a resting agent moves before its limit, from this % of week or 5h; 0 = off
 
+[transcribe]        # dictation in the app, off without url; see docs/phone.md
+# url = "http://127.0.0.1:8000/v1/audio/transcriptions"
+api = "openai"      # or "whisper-service"
+language = "de"     # default: the service finds out
+
 [which_key]
 enabled = true      # show the key menu after Ctrl+B
 position = "left"   # "left" or "right" bottom corner
@@ -132,6 +137,7 @@ about *this* machine and would be wrong anywhere else, so they never go either w
 | `hosts` | the machines this one shows |
 | `remote`, `remote_listen` | whether and where `imkr remote` listens (`web`, `web_listen` before; renamed by themselves) |
 | `remote_tls_listen` | where `imkr remote` serves the apps over TLS; a LAN address opts in to the home Wi-Fi (default: `remote_listen`'s address, port 4658) |
+| `transcribe` | the speech-to-text service for dictation in the app — see [a Whisper service for dictation](phone.md#a-whisper-service-for-dictation) |
 | `computer_use`, `computer_use_monitor` | whether agents may use this screen, and which one — see [seeing and driving the screen](computer-use.md) |
 
 A machine nobody sits at can stand on `computer_use = "on"` for good while your laptop keeps

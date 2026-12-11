@@ -212,6 +212,11 @@ computer_use_monitor = &quot;AGENT&quot;  # which screen they mean; default: the
 account_fallback = &quot;ask&quot;  # account used up: &quot;ask&quot; names the freest, &quot;auto&quot; moves there, &quot;off&quot;
 account_switch_at = 95    # a resting agent moves before its limit, from this % of week or 5h; 0 = off
 
+[transcribe]        # dictation in the app, off without url; see docs/phone.md
+# url = &quot;http://127.0.0.1:8000/v1/audio/transcriptions&quot;
+api = &quot;openai&quot;      # or &quot;whisper-service&quot;
+language = &quot;de&quot;     # default: the service finds out
+
 [which_key]
 enabled = true      # show the key menu after Ctrl+B
 position = &quot;left&quot;   # &quot;left&quot; or &quot;right&quot; bottom corner
@@ -319,6 +324,10 @@ about <em>this</em> machine and would be wrong anywhere else, so they never go e
 <tr>
 <td><code>remote_tls_listen</code></td>
 <td>where <code>imkr remote</code> serves the apps over TLS; a LAN address opts in to the home Wi-Fi (default: <code>remote_listen</code>'s address, port 4658)</td>
+</tr>
+<tr>
+<td><code>transcribe</code></td>
+<td>the speech-to-text service for dictation in the app — see <a href="phone.html#a-whisper-service-for-dictation">a Whisper service for dictation</a></td>
 </tr>
 <tr>
 <td><code>computer_use</code>, <code>computer_use_monitor</code></td>

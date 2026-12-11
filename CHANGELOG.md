@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+- Android app: dictation with the computer's speech recognition. When the paired machine has a
+  speech-to-text service set up, a microphone sits in the input before the send arrow: hold it
+  and speak, let go, and the text lands in the field at the cursor to check before sending —
+  never sent by itself. The recording goes over the paired connection to `imkr remote`, which
+  hands it to the service; it stays in memory on both sides and is never logged. The app asks
+  for the microphone at the first press, records only while held and in front, and stops at two
+  minutes. Without a service there is no microphone, and the keyboard's own dictation is as
+  before.
+- `[transcribe]` in `config.toml` names that service: a Whisper with OpenAI's form (speaches,
+  whisper.cpp's server, LocalAI, a cloud) or a FastAPI Whisper service's (`api =
+  "whisper-service"`), with `language`, `model`, a `prompt` of words to expect (Keeper, Pane,
+  rebase) and a `api_key_file`. imkr has no model of its own. The docs show how to set one up on
+  Linux with an NVIDIA GPU and on macOS.
+- `imkr remote`: `GET /api/dictate` says whether the machine dictates, `POST /api/dictate` takes a
+  WAV recording of up to two minutes from a paired device (4 MiB; everyone else stays under the
+  usual 256 KiB) and answers its text; two at a time. A failing service is a 502 or 504 with the
+  service's own words.
+- curl's config and the text it quotes are one helper now (`src/curl.rs`), for push and
+  dictation alike.
+
 ## 0.21.168 — 2026-12-11
 
 - The questions to you belong to the session, one board per session, not to two panes that
