@@ -385,24 +385,28 @@ each read failed (the exception, which key, where the key lives: StrongBox, TEE 
 <code>ANDROID_KEYSTORE_PASSWORD</code>, <code>ANDROID_KEY_ALIAS</code>, <code>ANDROID_KEY_PASSWORD</code>), and refuses without it.</p>
 <p>The app shows the sessions as imkr's sidebar does: one heading per machine (⌂ this one, ⇄ the
 others), a machine that is off greyed and shut with <em>off</em> beside it, one without sessions saying
-so. Each level has its own mark: a <strong>session</strong> is bold behind a terminal symbol, a <strong>bee</strong> (a
-session another one started) behind a bee, in honey. Keepers come first with their open
-questions (<code>?1</code>) and ⚑, their bees under them, and each session's agents as numbered dots in the colour
+so. Each level has its own mark, one symbol per session: a <strong>session</strong> is bold behind a terminal
+symbol, a <strong>keeper</strong> behind a hive, its name in honey too, and a <strong>bee</strong> (a session another one started) behind a bee,
+both in honey. Keepers come first with their open questions (<code>?1</code>), their bees under them, and each session's agents as numbered dots in the colour
 of their state. Under a session hang its <strong>windows</strong>, as imkr numbers them: a window symbol, the
 number and name in the window's colour, and how many panes it has; a tap opens its agent's pane.
 Under each window, a line per <strong>pane</strong>: the state's glyph (a working agent's spins; a prompt for a
 shell), the program and how long it has been so, then its title. Lines as in a file tree join
-machine, session, window and pane, and each bee to its session, down to a bee's bee's bee. The
+machine, session, window and pane, and each bee to its session, down to a bee's bee's bee; each
+line, a little dimmer, has the colour of what it leads to (a window's, honey to a keeper or a
+bee). Rows are 40 dp high so more fits; the arrow before a session and <code>?1</code> still take a tap
+within 48 dp. The
 arrow before a session shuts it: its windows and its bees go, the session stays. Closed and stopped sessions (◌) wait in a <em>Closed (n)</em> group
 at the bottom of their machine, shut to begin with. What you open or shut stays so, also after
 the app restarts. Glyphs and colours are those of the TUI's built-in theme,
 on its dark background; Nerd Fonts' symbols are built in (Symbols Nerd Font Mono, MIT).</p>
 <p>Over an open pane sit its session's windows as tabs (number and name, the one on screen
 underlined; they scroll sideways when there are many): a tap opens that window's agent, else its
-first pane. When the window has more than one pane, its layout shows under the tabs, small, as the
-computer splits it: each pane a rectangle, the one on screen in honey, an agent's state as a dot.
+first pane. When the window has more than one pane, the layout symbol in the pane's bar (beside
+the phone, honey while on) unfolds its layout under the tabs, small, as the computer splits it: each pane a rectangle, the one on screen in honey, an agent's state as a dot.
 Tap a rectangle to open that pane, swipe sideways over the layout or use its arrows for the next or
-previous pane; <em>2 of 3</em> says where you are. Switching replaces the pane on screen, so Back still
+previous pane; <em>2 of 3</em> says where you are. The layout is folded away to begin with and stays as
+you leave it from pane to pane, until the symbol folds it again or the app restarts. Switching replaces the pane on screen, so Back still
 leads to the sessions. On a wide screen (sideways, a tablet) tabs and layout share one row. With a
 machine whose imkr is older (no <code>rect</code>) the layout shows the panes side by side.</p>
 <p>A pane opens at the phone's size (<em>Phone size</em>: the phone symbol in the pane's bar, filled while
