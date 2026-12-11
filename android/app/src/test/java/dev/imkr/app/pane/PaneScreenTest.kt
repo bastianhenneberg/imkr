@@ -2,6 +2,10 @@ package dev.imkr.app.pane
 
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -85,6 +89,10 @@ class PaneScreenTest {
                 asked += if (on) "phone size on" else "phone size off"
             }
 
+            override fun showLayout(on: Boolean) {
+                asked += if (on) "layout on" else "layout off"
+            }
+
             override fun switchTo(pane: Pane) {
                 asked += "to ${pane.id}"
             }
@@ -94,14 +102,26 @@ class PaneScreenTest {
         compose.setContent { PaneScreen(PaneHeading("claude in work"), state, draft, actions) }
     }
 
-    /** Pane [pane] of [SPLIT] on screen, with its windows over it. */
+    /**
+     * Pane [pane] of [SPLIT] on screen, with its windows over it; its window's
+     * layout too while shown, from [layout] on, as its switch leaves it.
+     */
     private fun showIn(
         pane: Int,
         session: Session = SPLIT,
+        layout: Boolean = true,
     ) {
         compose.setContent {
-            val heading = PaneHeading("claude in android-fenster", session, pane.toULong())
-            PaneScreen(heading, PaneUiState(text = "$ "), draft, actions)
+            var shown by remember { mutableStateOf(layout) }
+            val switching =
+                object : PaneActions by actions {
+                    override fun showLayout(on: Boolean) {
+                        actions.showLayout(on)
+                        shown = on
+                    }
+                }
+            val heading = PaneHeading("claude in android-fenster", session, pane.toULong(), shown)
+            PaneScreen(heading, PaneUiState(text = "$ "), draft, switching)
         }
     }
 
@@ -160,6 +180,31 @@ class PaneScreenTest {
     }
 
     @Test
+    fun `the layout starts folded away, its switch in the bar shows and hides it`() {
+        showIn(pane = 1, layout = false)
+        compose.onNodeWithTag(MAP_TAG).assertDoesNotExist()
+        // Folded, the pane starts under the tabs, at 88 dp.
+        assertEquals(88.dp, compose.onNodeWithTag(TABS_TAG).getUnclippedBoundsInRoot().bottom)
+        val switch = compose.onNodeWithContentDescription("Panes of the window")
+        switch.assertIsOff().assertTouchWidthIsEqualTo(48.dp).performClick()
+        compose.onNodeWithTag(MAP_TAG).assertExists()
+        switch.assertIsOn()
+        // A pane picked from it: the layout stays until the switch folds it away.
+        compose.onNodeWithContentDescription("Pane 3, cargo, no agent").performClick()
+        compose.onNodeWithTag(MAP_TAG).assertExists()
+        switch.performClick()
+        compose.onNodeWithTag(MAP_TAG).assertDoesNotExist()
+        assertEquals(listOf<Any>("layout on", "to 2", "layout off"), asked)
+    }
+
+    @Test
+    fun `a window of one pane has no layout switch`() {
+        showIn(pane = 3, layout = false)
+        compose.onNodeWithTag(TABS_TAG).assertExists()
+        compose.onNodeWithContentDescription("Panes of the window").assertDoesNotExist()
+    }
+
+    @Test
     fun `the arrows and a swipe go to the window's next and previous pane`() {
         showIn(pane = 1)
         compose.onNodeWithContentDescription("Next pane").assertTouchWidthIsEqualTo(48.dp).performClick()
@@ -208,6 +253,7 @@ class PaneScreenTest {
         show(PaneUiState(text = "$ "))
         compose.onNodeWithTag(TABS_TAG).assertDoesNotExist()
         compose.onNodeWithTag(MAP_TAG).assertDoesNotExist()
+        compose.onNodeWithContentDescription("Panes of the window").assertDoesNotExist()
     }
 
     @Test

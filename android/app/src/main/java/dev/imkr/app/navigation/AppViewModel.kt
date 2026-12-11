@@ -75,6 +75,12 @@ class AppViewModel(
     var paired: Paired? by mutableStateOf(null)
         private set
 
+    /**
+     * Whether a pane screen shows its window's layout of panes: folded away
+     * to begin with, and as left from one pane to the next while the app runs.
+     */
+    var paneLayout: Boolean by mutableStateOf(false)
+
     /** A link opened while the stored pairing was still being read. */
     private var openedEarly: String? = null
 

@@ -281,6 +281,18 @@ class AppViewModelTest {
         }
 
     @Test
+    fun `the window's layout starts folded and stays as left from pane to pane`() =
+        runTest(main.dispatcher) {
+            val vm = started(FakeStore(Stored.Found(paired())))
+            advanceUntilIdle()
+            assertEquals(false, vm.paneLayout)
+            vm.open(tapped)
+            vm.paneLayout = true
+            vm.switchTo(Route.Pane(PaneAddress(null, "php", 8u), "zsh in php"))
+            assertEquals(true, vm.paneLayout)
+        }
+
+    @Test
     fun `a tapped question opens its board over the sessions`() =
         runTest(main.dispatcher) {
             val vm = started(FakeStore(Stored.Found(paired())))

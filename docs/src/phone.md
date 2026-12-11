@@ -251,10 +251,11 @@ on its dark background; Nerd Fonts' symbols are built in (Symbols Nerd Font Mono
 
 Over an open pane sit its session's windows as tabs (number and name, the one on screen
 underlined; they scroll sideways when there are many): a tap opens that window's agent, else its
-first pane. When the window has more than one pane, its layout shows under the tabs, small, as the
-computer splits it: each pane a rectangle, the one on screen in honey, an agent's state as a dot.
+first pane. When the window has more than one pane, the layout symbol in the pane's bar (beside
+the phone, honey while on) unfolds its layout under the tabs, small, as the computer splits it: each pane a rectangle, the one on screen in honey, an agent's state as a dot.
 Tap a rectangle to open that pane, swipe sideways over the layout or use its arrows for the next or
-previous pane; *2 of 3* says where you are. Switching replaces the pane on screen, so Back still
+previous pane; *2 of 3* says where you are. The layout is folded away to begin with and stays as
+you leave it from pane to pane, until the symbol folds it again or the app restarts. Switching replaces the pane on screen, so Back still
 leads to the sessions. On a wide screen (sideways, a tablet) tabs and layout share one row. With a
 machine whose imkr is older (no `rect`) the layout shows the panes side by side.
 

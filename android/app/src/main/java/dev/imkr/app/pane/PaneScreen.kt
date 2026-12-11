@@ -46,7 +46,7 @@ fun PaneScreen(
     val view = rememberPaneView()
     Scaffold(
         modifier = modifier,
-        topBar = { PaneBar(heading.label, state.phoneSize, view, actions) },
+        topBar = { PaneBar(heading, state.phoneSize, view, actions) },
     ) { padding ->
         Column(
             Modifier
@@ -55,7 +55,7 @@ fun PaneScreen(
                 .consumeWindowInsets(padding)
                 .imePadding(),
         ) {
-            heading.session?.let { Switcher(it, heading.pane, actions::switchTo) }
+            heading.session?.let { Switcher(it, heading.pane, heading.layout, actions::switchTo) }
             val text = state.text
             if (text == null) {
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -78,11 +78,14 @@ fun PaneScreen(
     }
 }
 
-/** The pane's title, back, and the phone size switch, in a low bar. */
+/**
+ * The pane's title, back, the switch that shows the window's layout (when
+ * the window has more than one pane) and the phone size switch, in a low bar.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PaneBar(
-    label: String,
+    heading: PaneHeading,
     phoneSizeOn: Boolean,
     view: PaneView,
     actions: PaneActions,
@@ -91,7 +94,7 @@ private fun PaneBar(
         // One line, a low bar: the pane below keeps its rows.
         title = {
             Text(
-                label,
+                heading.label,
                 style = MaterialTheme.typography.titleMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -107,6 +110,12 @@ private fun PaneBar(
             }
         },
         actions = {
+            val session = heading.session
+            val split = remember(session, heading.pane) { session != null && splitAt(session, heading.pane) }
+            if (split) {
+                val layout = stringResource(R.string.pane_layout)
+                BarToggle(R.drawable.ic_layout, layout, heading.layout, actions::showLayout)
+            }
             val phoneSize = stringResource(R.string.pane_phone_size)
             BarToggle(R.drawable.ic_phone_size, phoneSize, phoneSizeOn) { on ->
                 // The place in the text means something else at the other size: start over.

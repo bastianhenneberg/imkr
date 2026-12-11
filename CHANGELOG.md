@@ -8,7 +8,8 @@
   beside it), a bee for a bee. A keeper's name is in the honey of its hive. Every symbol is now
   from Material Symbols, Outlined, in one line weight.
 - Android app: over an open pane the title bar, the window tabs and the window's layout are
-  lower, so the terminal shows more lines.
+  lower, so the terminal shows more lines. The window's layout of panes is folded away to begin
+  with: a symbol beside the phone in the bar unfolds it to pick a pane, and folds it again.
 
 ## 0.21.165 — 2026-12-11
 

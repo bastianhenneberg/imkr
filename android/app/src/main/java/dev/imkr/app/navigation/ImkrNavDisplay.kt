@@ -151,6 +151,10 @@ private fun PaneEntry(
 
                 override fun phoneSize(on: Boolean) = pane.phoneSize(on)
 
+                override fun showLayout(on: Boolean) {
+                    navigation.paneLayout = on
+                }
+
                 override fun switchTo(pane: Pane) {
                     val at = route.at.copy(pane = pane.id)
                     val label = resources.getString(R.string.pane_label, pane.program, at.session)
@@ -158,7 +162,8 @@ private fun PaneEntry(
                 }
             }
         }
-    PaneScreen(PaneHeading(route.label, session, route.at.pane), state, pane.draft, actions)
+    val heading = PaneHeading(route.label, session, route.at.pane, navigation.paneLayout)
+    PaneScreen(heading, state, pane.draft, actions)
 }
 
 /** The question board of [route]'s session, read and answered through the pairing. */

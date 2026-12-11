@@ -101,6 +101,8 @@ class ScreenshotTest {
 
             override fun phoneSize(on: Boolean) = Unit
 
+            override fun showLayout(on: Boolean) = Unit
+
             override fun switchTo(pane: Pane) = Unit
         }
 
@@ -282,12 +284,12 @@ class ScreenshotTest {
         compose.onRoot().captureRoboImage("src/test/screenshots/pane_direct.png")
     }
 
-    /** The zsh pane of [SPLIT]'s window 1, with its session's windows and its window's layout over it. */
-    private fun showSplit() =
+    /** The zsh pane of [SPLIT]'s window 1, with its session's windows and, if [layout], its window's layout over it. */
+    private fun showSplit(layout: Boolean = true) =
         compose.setContent {
             ImkrTheme {
                 PaneScreen(
-                    PaneHeading("zsh in android-fenster", SPLIT, 1u),
+                    PaneHeading("zsh in android-fenster", SPLIT, 1u, layout),
                     PaneUiState(text = "$ cargo test\ntest result: ok. 753 passed\n$ ", phoneSize = true),
                     TextFieldState(),
                     paneActions,
@@ -299,6 +301,12 @@ class ScreenshotTest {
     fun `a pane with its windows as tabs and its window's layout`() {
         showSplit()
         compose.onRoot().captureRoboImage("src/test/screenshots/pane_windows.png")
+    }
+
+    @Test
+    fun `the window's layout folded away, its switch in the bar`() {
+        showSplit(layout = false)
+        compose.onRoot().captureRoboImage("src/test/screenshots/pane_windows_folded.png")
     }
 
     @Test

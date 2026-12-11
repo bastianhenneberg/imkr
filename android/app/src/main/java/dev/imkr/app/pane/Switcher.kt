@@ -55,45 +55,36 @@ import uniffi.imkr_mobile.Session
 
 /**
  * Where the pane [current] sits in its [session], and the way to the others:
- * the session's windows as tabs (a tap opens the window), and under them the
- * window's layout small, as the computer shows it, the pane on screen
- * highlighted (a tap on another opens it). A swipe sideways over the layout,
- * or its arrows, go to the window's next or previous pane. On a wide screen
- * both share one row.
+ * the session's windows as tabs (a tap opens the window), and under them,
+ * while [layout], the window's layout small, as the computer shows it, the
+ * pane on screen highlighted (a tap on another opens it). A swipe sideways
+ * over the layout, or its arrows, go to the window's next or previous pane.
+ * On a wide screen both share one row.
  */
 @Composable
 fun Switcher(
     session: Session,
     current: ULong,
+    layout: Boolean,
     onSwitch: (Pane) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val windows = remember(session) { windowsOf(session) }
     val window = windows.firstOrNull { w -> w.panes.any { it.id == current } }
+    val mapped = window?.takeIf { layout && it.panes.size > 1 }
     // Arrows as low as the tabs: see [SWITCHER_ROW].
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides SWITCHER_ROW) {
-        Switches(windows, window, current, onSwitch, modifier)
-    }
-}
-
-@Composable
-private fun Switches(
-    windows: List<Window>,
-    window: Window?,
-    current: ULong,
-    onSwitch: (Pane) -> Unit,
-    modifier: Modifier,
-) {
-    BoxWithConstraints(modifier) {
-        if (maxWidth >= WIDE) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                WindowTabs(windows, window, onSwitch, Modifier.weight(1f))
-                window?.takeIf { it.panes.size > 1 }?.let { PaneMap(it, current, onSwitch) }
-            }
-        } else {
-            Column {
-                WindowTabs(windows, window, onSwitch)
-                window?.takeIf { it.panes.size > 1 }?.let { PaneMap(it, current, onSwitch) }
+        BoxWithConstraints(modifier) {
+            if (maxWidth >= WIDE) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    WindowTabs(windows, window, onSwitch, Modifier.weight(1f))
+                    mapped?.let { PaneMap(it, current, onSwitch) }
+                }
+            } else {
+                Column {
+                    WindowTabs(windows, window, onSwitch)
+                    mapped?.let { PaneMap(it, current, onSwitch) }
+                }
             }
         }
     }
@@ -106,6 +97,12 @@ private fun Switches(
  * keep a 48 dp target.
  */
 internal val SWITCHER_ROW = 40.dp
+
+/** Whether the window of [session] that holds pane [current] has more panes than that one. */
+internal fun splitAt(
+    session: Session,
+    current: ULong,
+): Boolean = windowsOf(session).any { w -> w.panes.size > 1 && w.panes.any { it.id == current } }
 
 /** The screen width from which the tabs and the layout share a row: Material's medium width. */
 private val WIDE = 600.dp

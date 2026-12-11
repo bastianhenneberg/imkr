@@ -23,6 +23,9 @@ interface PaneActions {
     /** "Phone size" switched [on] or off. */
     fun phoneSize(on: Boolean)
 
+    /** The window's layout of panes shown ([on]) or folded away. */
+    fun showLayout(on: Boolean)
+
     /** Another pane of the session, from the window tabs or the layout. */
     fun switchTo(pane: Pane)
 }
