@@ -91,6 +91,33 @@ names.
 
 ### The Android app
 
+Each release has the app as `imkr-android.apk`, with `imkr-android.apk.sha256` beside it: built
+from the release's tag, signed with the project's release key, and of the same version as imkr
+(0.21.156 is versionName `0.21.156`, versionCode `21156`). Download it on the phone and open it;
+Android asks once to allow installing from the browser. Before that, check it on a machine:
+
+```bash
+sha256sum -c imkr-android.apk.sha256
+apksigner verify --print-certs imkr-android.apk | grep 'SHA-256 digest'
+```
+
+The certificate's SHA-256 must read
+`9184217a1b635d3c0eadb2439be58f93a2bee47db6b885c252962c34aeadf10e`; the release notes and the
+release workflow's log print it too. Android installs a newer APK over an older one only when both
+carry the same signature: a phone with an app built by hand (signed with a debug key) has to
+uninstall it first, and pair again, since the pairing goes with the app.
+
+When the paired machine runs a newer imkr than the app, the session list says so at the top
+(*The machine runs imkr 0.21.157: get the app for it*); tapping it opens that release's APK in the
+browser. The app learns the version from the machine it already talks to (`/api/state`), and asks
+nobody else.
+
+Building it yourself: `android/build.sh` builds the core, runs the app's checks and leaves
+`app-release-unsigned.apk` (not installable as is) and `app-debug.apk` in
+`android/app/build/outputs/apk/`. `android/release.sh VERSION` makes the signed
+`imkr-android.apk` when the key is in the environment (`ANDROID_KEYSTORE` as base64,
+`ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`), and refuses without it.
+
 The app shows the sessions as imkr's sidebar does: one heading per machine (⌂ this one, ⇄ the
 others), a machine that is off greyed and shut with *off* beside it, one without sessions saying
 so. Keepers come first with ⚑ and their questions (`?1`), their bees under them with the

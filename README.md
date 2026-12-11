@@ -85,6 +85,18 @@ This puts the latest release into `~/.local/bin`. With a Rust toolchain:
 `cargo install --git https://github.com/bastianhenneberg/imkr --locked`.
 More in [docs/src/install.md](docs/src/install.md).
 
+The Android app is `imkr-android.apk` on each [release](https://github.com/bastianhenneberg/imkr/releases),
+the same version as imkr. Check it before installing (`apksigner` is in the Android SDK's build-tools):
+
+```bash
+sha256sum -c imkr-android.apk.sha256
+apksigner verify --print-certs imkr-android.apk | grep 'SHA-256 digest'
+# Signer #1 certificate SHA-256 digest: 9184217a1b635d3c0eadb2439be58f93a2bee47db6b885c252962c34aeadf10e
+```
+
+That is the release key's certificate (`91:84:21:7A:1B:63:5D:3C:0E:AD:B2:43:9B:E5:8F:93:A2:BE:E4:7D:B6:B8:85:C2:52:96:2C:34:AE:AD:F1:0E`);
+any other means the APK is not from this project. More in [On the phone](docs/src/phone.md#the-android-app).
+
 ## First steps
 
 ```bash

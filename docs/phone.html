@@ -265,6 +265,27 @@ no sessions. A device is named after itself: <code>/api/pair</code> refuses (422
 machine's, so the device list never shows the machine twice. Devices paired before keep their
 names.</p>
 <h3 id="the-android-app">The Android app</h3>
+<p>Each release has the app as <code>imkr-android.apk</code>, with <code>imkr-android.apk.sha256</code> beside it: built
+from the release's tag, signed with the project's release key, and of the same version as imkr
+(0.21.156 is versionName <code>0.21.156</code>, versionCode <code>21156</code>). Download it on the phone and open it;
+Android asks once to allow installing from the browser. Before that, check it on a machine:</p>
+<pre><code class="language-bash">sha256sum -c imkr-android.apk.sha256
+apksigner verify --print-certs imkr-android.apk | grep 'SHA-256 digest'
+</code></pre>
+<p>The certificate's SHA-256 must read
+<code>9184217a1b635d3c0eadb2439be58f93a2bee47db6b885c252962c34aeadf10e</code>; the release notes and the
+release workflow's log print it too. Android installs a newer APK over an older one only when both
+carry the same signature: a phone with an app built by hand (signed with a debug key) has to
+uninstall it first, and pair again, since the pairing goes with the app.</p>
+<p>When the paired machine runs a newer imkr than the app, the session list says so at the top
+(<em>The machine runs imkr 0.21.157: get the app for it</em>); tapping it opens that release's APK in the
+browser. The app learns the version from the machine it already talks to (<code>/api/state</code>), and asks
+nobody else.</p>
+<p>Building it yourself: <code>android/build.sh</code> builds the core, runs the app's checks and leaves
+<code>app-release-unsigned.apk</code> (not installable as is) and <code>app-debug.apk</code> in
+<code>android/app/build/outputs/apk/</code>. <code>android/release.sh VERSION</code> makes the signed
+<code>imkr-android.apk</code> when the key is in the environment (<code>ANDROID_KEYSTORE</code> as base64,
+<code>ANDROID_KEYSTORE_PASSWORD</code>, <code>ANDROID_KEY_ALIAS</code>, <code>ANDROID_KEY_PASSWORD</code>), and refuses without it.</p>
 <p>The app shows the sessions as imkr's sidebar does: one heading per machine (⌂ this one, ⇄ the
 others), a machine that is off greyed and shut with <em>off</em> beside it, one without sessions saying
 so. Keepers come first with ⚑ and their questions (<code>?1</code>), their bees under them with the
