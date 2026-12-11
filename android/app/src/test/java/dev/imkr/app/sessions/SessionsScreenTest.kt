@@ -91,14 +91,15 @@ class SessionsScreenTest {
     fun `machines, keepers and their bees as the sidebar lists them`() {
         show(SessionsUiState.Shown(STATE))
         compose.onNode(open("⌂ codingmachine")).assertExists()
-        // The keeper first with ⚑ and its question, its bees under it with the arrow.
-        compose.onNode(hasText("    ⚑ ?1 imkr", substring = true)).assertExists()
-        compose.onNode(hasText("    ↳ android4-design", substring = true)).assertExists()
-        compose.onNode(hasText("    ↳ android4-review", substring = true)).assertExists()
+        // The keeper first with ⚑ and its question, its bee under it with the arrow, and that
+        // bee's own bee one character further in: flat enough for a phone.
+        compose.onNodeWithText("  ⚑ ?1 imkr").assertExists()
+        compose.onNodeWithText("  ↳ android4-design").assertExists()
+        compose.onNodeWithText("   ↳ android4-review").assertExists()
         compose.onNodeWithContentDescription("claude in android4-design, waiting, for 2 minutes").assertExists()
         compose.onNodeWithContentDescription("codex in android4-review, idle, for 1 hour").assertExists()
         scrollTo("codex in notes, failed, for 9 seconds")
-        compose.onNodeWithText("      by desktop:imker/0").assertExists()
+        compose.onNodeWithText("   by desktop:imker/0").assertExists()
         compose.onNode(open("⇄ laptop")).assertExists()
         scrollTo("⇄ kiserver, no sessions")
         // Off: shut, greyed, and said so.
@@ -137,7 +138,7 @@ class SessionsScreenTest {
     fun `an open closed group lists them, a shut machine nothing`() {
         show(SessionsUiState.Shown(STATE, folds = mapOf("closed:codingmachine" to true, "machine:laptop" to false)))
         compose.onNode(hasScrollAction()).performScrollToNode(hasText("web-port", substring = true))
-        compose.onNodeWithText("    ◌ apple-shell").assertExists()
+        compose.onNodeWithText("  ◌ apple-shell").assertExists()
         compose.onNode(shut("⇄ laptop")).assertExists()
         compose.onNodeWithContentDescription("codex in notes, failed, for 9 seconds").assertDoesNotExist()
     }

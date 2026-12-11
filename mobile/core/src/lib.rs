@@ -12,7 +12,7 @@ mod live;
 mod notice;
 mod sessions;
 
-pub use client::{ClientError, ImkrClient, Paired, PaneKey, State, pair, upgrade_to_tls};
+pub use client::{ClientError, ImkrClient, Paired, PaneFit, PaneKey, State, pair, upgrade_to_tls};
 pub use live::{Listener, LiveError, LiveEvent};
 pub use notice::{Notice, NoticeError, NoticeKind, PushTarget, parse_notice};
 pub use sessions::{AgentDot, AgentState, Machine, Pane, Session};

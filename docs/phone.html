@@ -296,12 +296,19 @@ whether the page or an app tries it; a code that ran out is only said to have ex
 GET  /api/state                        Authorization: Bearer &lt;token&gt;
 POST /api/send   {&quot;session&quot;, &quot;pane&quot;, &quot;text&quot;, &quot;enter&quot;, &quot;host&quot;?}   Authorization: Bearer &lt;token&gt;
 POST /api/keys   {&quot;session&quot;, &quot;pane&quot;, &quot;keys&quot;: [&quot;esc&quot;, &quot;ctrl-c&quot;, …], &quot;host&quot;?}
-POST /api/read   {&quot;session&quot;, &quot;pane&quot;, &quot;lines&quot;?, &quot;host&quot;?}  →  {&quot;text&quot;: &quot;…&quot;}
+POST /api/read   {&quot;session&quot;, &quot;pane&quot;, &quot;lines&quot;?, &quot;host&quot;?, &quot;fit&quot;?: {&quot;cols&quot;, &quot;rows&quot;}}  →  {&quot;text&quot;: &quot;…&quot;}
+POST /api/release {&quot;session&quot;, &quot;pane&quot;, &quot;host&quot;?}
 GET  /api/tls    →  {&quot;host&quot;: null | &quot;192.168.1.20&quot;, &quot;port&quot;: 4658, &quot;fingerprint&quot;: &quot;3f9a…&quot;}
 </code></pre>
 <p><code>/api/keys</code> types named keys as the user: those of <code>imkr send --key</code> and <code>ctrl-c</code>, which only the
 user may type (an agent's <code>imkr send --key ctrl-c</code> is refused). <code>/api/read</code> gives a pane's last
-<code>lines</code> lines (at most 2000, history included), or its screen without <code>lines</code>.</p>
+<code>lines</code> lines (at most 2000, history included), or its screen without <code>lines</code>. With <code>fit</code> the
+pane first takes that size for the device asking, for 12 seconds; every read renews it.
+<code>/api/release</code> gives the pane back at once. While devices hold a pane it has the smallest of their
+sizes, as the screen has the smallest client's; when the last one leaves or stops reading, the pane
+gets the size the layout has then. An attached client sees the pane at the phone's size meanwhile.
+On another machine the same goes through <code>imkr read --fit COLSxROWS|off --holder NAME</code> there; an
+older imkr ignores those options and reads the pane at its own size.</p>
 <p><code>/api/state</code> lists every machine imkr knows under <code>hosts</code>, the ones that did not answer too:
 those carry a <code>problem</code> — <code>offline</code>, <code>imkr there is too old or missing</code>, or what went wrong — and
 no sessions. A device is named after itself: <code>/api/pair</code> refuses (422) a name that is this
@@ -338,9 +345,14 @@ program and how long it has been so, then its title. Closed and stopped sessions
 <em>Closed (n)</em> group at the bottom of their machine, shut to begin with. What you open or shut
 stays so, also after the app restarts. Glyphs and colours are those of the TUI's built-in theme,
 on its dark background; Nerd Fonts' symbols are built in (Symbols Nerd Font Mono, MIT).</p>
-<p>A pane opens at its full width: its text is sized so its widest line fits the screen, and the
-pane itself keeps its size on the machine. Pinch to zoom in where your fingers are, drag to move,
-double-tap to fit again; upright and sideways, with the key bar and the line to type below.</p>
+<p>A pane opens at the phone's size (<em>Phone size</em>, on by default): it gets as many columns and rows
+as fit the screen at 12 sp, so Claude Code and other programs draw themselves for the phone and
+stay readable. Turning the phone or opening the keyboard gives it the new size at once. Leave the
+pane, or the app, and it gets its own size back; should the phone just vanish (no network, the app
+killed), it does so 12 seconds after the last read. Switched off, the pane keeps its size on the
+machine and opens at its full width: its text is sized so its widest line fits the screen. Pinch
+to zoom in where your fingers are, drag to move, double-tap to fit again (with <em>Phone size</em>:
+back to 12 sp); upright and sideways, with the key bar and the line to type below.</p>
 <h3 id="notifications-in-the-app">Notifications in the app</h3>
 <p>The app tells you when an agent waits for you, fails, runs out of its account or (if you like)
 is done — also while it is closed. Nothing else to install or set up: the app keeps a

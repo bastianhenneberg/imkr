@@ -67,6 +67,7 @@
 
     <string name="pane_label">%1$s in %2$s</string>
     <string name="pane_back">Back</string>
+    <string name="pane_phone_size">Phone size</string>
     <string name="pane_stale">Not up to date: %1$s</string>
     <string name="pane_input">Text for the pane</string>
     <string name="pane_type">Type</string>

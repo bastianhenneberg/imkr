@@ -483,6 +483,14 @@ impl App {
                     "input": p.input_line(),
                 }))
             }
+            Request::Fit { pane, holder, size } => {
+                let p = self.panes.get_mut(&pane).ok_or(format!("no pane {pane}"))?;
+                let size = size.map(|(rows, cols)| (rows.clamp(5, 500), cols.clamp(20, 1000)));
+                p.hold(&holder, size, Instant::now() + super::FIT_LEASE)
+                    .map_err(|e| format!("{e:#}"))?;
+                let (rows, cols) = p.size();
+                Ok(serde_json::json!({ "pane": pane, "rows": rows, "cols": cols }))
+            }
             Request::Send {
                 pane,
                 text,

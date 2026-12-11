@@ -775,6 +775,15 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         size: Option<(u16, u16)>,
     },
+    /// Shows pane `pane` on `holder`'s screen (a paired phone) at `size`,
+    /// rows and columns, for `app::FIT_LEASE`; asked again to keep it.
+    /// `None` ends it. See `Pane::hold`.
+    Fit {
+        pane: PaneId,
+        holder: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        size: Option<(u16, u16)>,
+    },
     /// An agent asks to see or drive this machine's screen, with
     /// `computer_use = "ask"`: the session puts the question in
     /// front of whoever is attached here, and its answer goes into
@@ -1365,6 +1374,16 @@ mod tests {
             ClientMsg::Request(Request::Tap {
                 pane: 4,
                 watch: true,
+                size: None,
+            }),
+            ClientMsg::Request(Request::Fit {
+                pane: 4,
+                holder: "Pixel 9".into(),
+                size: Some((40, 48)),
+            }),
+            ClientMsg::Request(Request::Fit {
+                pane: 4,
+                holder: "Pixel 9".into(),
                 size: None,
             }),
             ClientMsg::Input(b"\x1b[A\r".to_vec()),

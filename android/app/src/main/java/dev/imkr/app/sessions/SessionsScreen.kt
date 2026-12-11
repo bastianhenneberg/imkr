@@ -151,8 +151,14 @@ private fun Failure(
 /** The list's text: monospace, as in the terminal. */
 private val Mono = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 14.sp, lineHeight = 20.sp)
 
-/** How far a level of the tree goes in, as the sidebar's two spaces. */
+/** How far the sessions go in under their machine, and a pane's title under its window. */
 private const val INDENT = "  "
+
+/**
+ * How far each level of the tree goes in: one character, not the sidebar's
+ * two, so a bee's bee still has room on a phone.
+ */
+private const val LEVEL = " "
 
 @Composable
 private fun SessionList(
@@ -311,7 +317,8 @@ private fun SessionRows(
     frame: () -> Int,
     onOpen: (Pane, String) -> Unit,
 ) {
-    val lead = INDENT + INDENT.repeat(session.depth.toInt()) + if (session.depth > 0u) Glyphs.UNDER + " " else INDENT
+    val depth = session.depth.toInt()
+    val lead = INDENT + if (depth > 0) LEVEL.repeat(depth - 1) + Glyphs.UNDER + " " else ""
     val first = session.panes.firstOrNull { it.agent != null } ?: session.panes.firstOrNull()
     val firstLabel = first?.let { stringResource(R.string.pane_label, it.program, session.name) }
     Column(Modifier.fillMaxWidth()) {
@@ -351,7 +358,7 @@ private fun SessionRows(
         }
         session.by?.let {
             Text(
-                lead.replace(Glyphs.UNDER, " ") + INDENT + it,
+                lead.replace(Glyphs.UNDER, " ") + LEVEL + it,
                 style = Mono,
                 color = Honey.muted,
                 maxLines = 1,
@@ -359,7 +366,8 @@ private fun SessionRows(
                 modifier = Modifier.padding(horizontal = 12.dp),
             )
         }
-        val inset = lead.replace(Glyphs.UNDER, " ") + INDENT
+        // A pane one character in from its session's name.
+        val inset = lead.replace(Glyphs.UNDER, " ") + LEVEL
         for (pane in session.panes) {
             val label = stringResource(R.string.pane_label, pane.program, session.name)
             PaneRow(pane, inset, frame) { onOpen(pane, label) }
@@ -437,7 +445,7 @@ private fun PaneRow(
 private fun DormantRow(session: Session) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
         Text(
-            INDENT + INDENT + Glyphs.DORMANT + " " + session.name,
+            INDENT + Glyphs.DORMANT + " " + session.name,
             style = Mono,
             color = Honey.muted,
             maxLines = 1,

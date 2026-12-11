@@ -1,5 +1,6 @@
 package dev.imkr.app.pane
 
+import uniffi.imkr_mobile.PaneFit
 import uniffi.imkr_mobile.PaneKey
 
 /** What the pane screen asks for. */
@@ -11,4 +12,10 @@ interface PaneActions {
     fun key(key: PaneKey)
 
     fun back()
+
+    /** The pane's text area fits [fit] at the size the text is shown at. */
+    fun fit(fit: PaneFit)
+
+    /** "Phone size" switched [on] or off. */
+    fun phoneSize(on: Boolean)
 }

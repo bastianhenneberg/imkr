@@ -130,13 +130,20 @@ POST /api/pair   {"code": "ABCD-EFGH", "name": "Pixel"}
 GET  /api/state                        Authorization: Bearer <token>
 POST /api/send   {"session", "pane", "text", "enter", "host"?}   Authorization: Bearer <token>
 POST /api/keys   {"session", "pane", "keys": ["esc", "ctrl-c", …], "host"?}
-POST /api/read   {"session", "pane", "lines"?, "host"?}  →  {"text": "…"}
+POST /api/read   {"session", "pane", "lines"?, "host"?, "fit"?: {"cols", "rows"}}  →  {"text": "…"}
+POST /api/release {"session", "pane", "host"?}
 GET  /api/tls    →  {"host": null | "192.168.1.20", "port": 4658, "fingerprint": "3f9a…"}
 ```
 
 `/api/keys` types named keys as the user: those of `imkr send --key` and `ctrl-c`, which only the
 user may type (an agent's `imkr send --key ctrl-c` is refused). `/api/read` gives a pane's last
-`lines` lines (at most 2000, history included), or its screen without `lines`.
+`lines` lines (at most 2000, history included), or its screen without `lines`. With `fit` the
+pane first takes that size for the device asking, for 12 seconds; every read renews it.
+`/api/release` gives the pane back at once. While devices hold a pane it has the smallest of their
+sizes, as the screen has the smallest client's; when the last one leaves or stops reading, the pane
+gets the size the layout has then. An attached client sees the pane at the phone's size meanwhile.
+On another machine the same goes through `imkr read --fit COLSxROWS|off --holder NAME` there; an
+older imkr ignores those options and reads the pane at its own size.
 
 `/api/state` lists every machine imkr knows under `hosts`, the ones that did not answer too:
 those carry a `problem` — `offline`, `imkr there is too old or missing`, or what went wrong — and
@@ -183,9 +190,14 @@ program and how long it has been so, then its title. Closed and stopped sessions
 stays so, also after the app restarts. Glyphs and colours are those of the TUI's built-in theme,
 on its dark background; Nerd Fonts' symbols are built in (Symbols Nerd Font Mono, MIT).
 
-A pane opens at its full width: its text is sized so its widest line fits the screen, and the
-pane itself keeps its size on the machine. Pinch to zoom in where your fingers are, drag to move,
-double-tap to fit again; upright and sideways, with the key bar and the line to type below.
+A pane opens at the phone's size (*Phone size*, on by default): it gets as many columns and rows
+as fit the screen at 12 sp, so Claude Code and other programs draw themselves for the phone and
+stay readable. Turning the phone or opening the keyboard gives it the new size at once. Leave the
+pane, or the app, and it gets its own size back; should the phone just vanish (no network, the app
+killed), it does so 12 seconds after the last read. Switched off, the pane keeps its size on the
+machine and opens at its full width: its text is sized so its widest line fits the screen. Pinch
+to zoom in where your fingers are, drag to move, double-tap to fit again (with *Phone size*:
+back to 12 sp); upright and sideways, with the key bar and the line to type below.
 
 ### Notifications in the app
 

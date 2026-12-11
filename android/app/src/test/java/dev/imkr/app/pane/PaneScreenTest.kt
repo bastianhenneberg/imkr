@@ -3,6 +3,8 @@ package dev.imkr.app.pane
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -14,6 +16,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import uniffi.imkr_mobile.PaneFit
 import uniffi.imkr_mobile.PaneKey
 
 @RunWith(RobolectricTestRunner::class)
@@ -36,6 +39,12 @@ class PaneScreenTest {
 
             override fun back() {
                 backs++
+            }
+
+            override fun fit(fit: PaneFit) = Unit
+
+            override fun phoneSize(on: Boolean) {
+                asked += if (on) "phone size on" else "phone size off"
             }
         }
 
@@ -105,6 +114,20 @@ class PaneScreenTest {
         compose.onNodeWithText("Not up to date: The machine said: broken (HTTP 500).").assertExists()
         compose.onNodeWithText("Cannot reach 100.64.1.2, port 7681: no answer in time.").assertExists()
         compose.onNodeWithText("$ ").assertExists()
+    }
+
+    @Test
+    fun `the phone size switch shows the setting and switches it`() {
+        show(PaneUiState(text = "$ ", phoneSize = true))
+        compose.onNodeWithText("Phone size").assertIsOn().performClick()
+        assertEquals(listOf<Any>("phone size off"), asked)
+    }
+
+    @Test
+    fun `switched off, it says so and switches it on`() {
+        show(PaneUiState(text = "$ ", phoneSize = false))
+        compose.onNodeWithText("Phone size").assertIsOff().performClick()
+        assertEquals(listOf<Any>("phone size on"), asked)
     }
 
     @Test

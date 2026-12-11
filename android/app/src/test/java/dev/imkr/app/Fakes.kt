@@ -7,6 +7,7 @@ import dev.imkr.app.notify.NoticeChoice
 import dev.imkr.app.notify.NoticeStore
 import dev.imkr.app.pairing.PairingStore
 import dev.imkr.app.pairing.Stored
+import dev.imkr.app.pane.PhoneSizeStore
 import dev.imkr.app.sessions.FoldStore
 import uniffi.imkr_mobile.AgentDot
 import uniffi.imkr_mobile.AgentState
@@ -20,6 +21,7 @@ import uniffi.imkr_mobile.PairLink
 import uniffi.imkr_mobile.PairLinkException
 import uniffi.imkr_mobile.Paired
 import uniffi.imkr_mobile.Pane
+import uniffi.imkr_mobile.PaneFit
 import uniffi.imkr_mobile.PaneKey
 import uniffi.imkr_mobile.PushTarget
 import uniffi.imkr_mobile.Session
@@ -206,7 +208,7 @@ fun session(
 private val CLOSED = listOf("apple-shell", "brain-sync", "docs-build", "old-review", "web-port")
 
 /**
- * The paired machine with a keeper, two bees under it and five closed
+ * The paired machine with a keeper, a bee under it, that bee's own bee and five closed
  * sessions; another machine with an agent done and one failed; one that is
  * off; one with no sessions. Every agent state shows once at least.
  */
@@ -236,7 +238,7 @@ val STATE =
                             session(
                                 "android4-review",
                                 pane(0, "codex", 1, "android4-review").doing(AgentState.IDLE, 3_700),
-                            ).copy(depth = 1u),
+                            ).copy(depth = 2u),
                         ),
                     closed =
                         CLOSED.mapIndexed { i, name ->
@@ -277,6 +279,16 @@ private fun empty(
 ) = Machine(host = name, name = name, problem = problem, sessions = emptyList(), closed = emptyList())
 
 /** Folds kept in memory, as preferences keep them across restarts. */
+class FakePhoneSizeStore(
+    var on: Boolean = true,
+) : PhoneSizeStore {
+    override fun load(): Boolean = on
+
+    override fun save(on: Boolean) {
+        this.on = on
+    }
+}
+
 class FakeFoldStore : FoldStore {
     val stored = mutableMapOf<String, Boolean>()
 
@@ -334,9 +346,25 @@ class FakeClient : Client {
         host: String?,
         session: String,
         pane: ULong,
+        fit: PaneFit?,
     ): String {
         reads += listOf(host, session, pane)
+        fits += fit
         return screen()
+    }
+
+    /** The size asked for with each read, in step with [reads]. */
+    val fits = mutableListOf<PaneFit?>()
+
+    /** The panes given their own size back, and whether the client was closed by then. */
+    val released = mutableListOf<List<Any?>>()
+
+    override fun release(
+        host: String?,
+        session: String,
+        pane: ULong,
+    ) {
+        released += listOf(host, session, pane, closed)
     }
 
     /** What `setPush` was told: target and kinds. */
