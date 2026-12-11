@@ -490,6 +490,9 @@ struct Places {
     unreached: Vec<String>,
     /// The devices that have `imkr remote` of this machine open.
     remote_devices: Vec<crate::remote::Seen>,
+    /// This session's open questions to the user (`imkr question`), its
+    /// `?N` in the sidebar.
+    own_questions: usize,
     /// Whether the thread has filled this in once. Before it has, an
     /// empty `local` means "not asked yet" and not "nothing runs" —
     /// which is the difference between a session whose orchestrator is
@@ -617,6 +620,10 @@ impl Place {
 struct Popup {
     pane: PaneId,
     title: String,
+    /// The popup that was shown when this one was opened over it: shown
+    /// again when this one's program ends, as the question list is when
+    /// the dialog of one of its questions closes.
+    over: Option<String>,
 }
 
 /// A pane marked for Alt+1 … Alt+9, like Harpoon: where it runs and how
@@ -1678,8 +1685,33 @@ fn hosted_command(argv: &[String]) -> Option<String> {
     if !imkr || argv.get(1).map(String::as_str) != Some("hosted") {
         return None;
     }
+    Some(exec_line(argv))
+}
+
+/// For one of imkr's own following views, a pane that only shows what is
+/// kept in files: the question board, the answers, a mailbox (`imkr
+/// question ls --follow`, `imkr answer ls --follow`, `imkr mail --follow
+/// N`). The line that starts it again after a restart, as `hosted_command`
+/// does; without it the pane came back as a bare shell under its old name.
+fn view_command(argv: &[String]) -> Option<String> {
+    let imkr = argv.first()?.rsplit('/').next() == Some("imkr");
+    let words: Vec<&str> = argv.iter().skip(1).map(String::as_str).collect();
+    let follows = words.iter().any(|w| *w == "--follow" || *w == "-f");
+    let view = matches!(
+        words.as_slice(),
+        [
+            "question" | "frage" | "answer" | "antwort",
+            "ls" | "list",
+            ..
+        ] | ["mail", ..]
+    );
+    (imkr && follows && view).then(|| exec_line(argv))
+}
+
+/// `argv` as a shell line that replaces the shell with it.
+fn exec_line(argv: &[String]) -> String {
     let words: Vec<String> = argv.iter().map(|w| crate::client::sh_quote(w)).collect();
-    Some(format!("exec {}", words.join(" ")))
+    format!("exec {}", words.join(" "))
 }
 
 /// `label` with what the agent says it does after it, if anything.
@@ -2332,6 +2364,37 @@ while True:
         );
         let shell: Vec<String> = ["zsh"].map(String::from).to_vec();
         assert_eq!(hosted_command(&shell), None);
+    }
+
+    #[test]
+    fn following_views_start_again_after_a_restart() {
+        let argv = |words: &[&str]| words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
+        for (words, line) in [
+            (
+                &["/home/u/bin/imkr", "question", "ls", "--follow"][..],
+                "exec /home/u/bin/imkr question ls --follow",
+            ),
+            (
+                &["/home/u/bin/imkr", "answer", "ls", "--follow"][..],
+                "exec /home/u/bin/imkr answer ls --follow",
+            ),
+            (
+                &["imkr", "mail", "--follow", "0"][..],
+                "exec imkr mail --follow 0",
+            ),
+        ] {
+            assert_eq!(view_command(&argv(words)).as_deref(), Some(line));
+        }
+        // What does something, or does not follow, is not started again.
+        for words in [
+            &["imkr", "question", "ls"][..],
+            &["imkr", "question", "add", "--follow"][..],
+            &["imkr", "send", "--follow"][..],
+            &["vim", "mail", "--follow"][..],
+            &["zsh"][..],
+        ] {
+            assert_eq!(view_command(&argv(words)), None, "{words:?}");
+        }
     }
 
     #[test]

@@ -1,5 +1,6 @@
-//! The following panes of a keeper's window: the question board and the
-//! answers under it. Each entry stands on one row — number, time, where
+//! The keeper's question list, as a dialog over the window (`imkr question
+//! dialog`) or as the following panes of its window: the question board
+//! and the answers under it. Each entry stands on one row — number, time, where
 //! it comes from and its text cut to the width — so a long question does
 //! not push the others out of sight. ↑↓ (`j`/`k`) move a selection;
 //! Enter or `o` opens the selected entry whole in a dialog over the
@@ -37,6 +38,20 @@ fn tab_row(tab: Tab) -> &'static str {
     match tab {
         Tab::Keeper => "[keeper's] yours · Tab",
         Tab::Yours => " keeper's [yours] · Tab",
+    }
+}
+
+/// The row over the question list in a dialog: which of its three lists
+/// shows, and how to get to the next one and out.
+fn dialog_row(view: View) -> &'static str {
+    match view {
+        View::Questions { .. } => "[questions] yours · keeper's · Tab · Esc closes",
+        View::Answers {
+            tab: Tab::Yours, ..
+        } => " questions [yours] keeper's · Tab · Esc closes",
+        View::Answers {
+            tab: Tab::Keeper, ..
+        } => " questions · yours [keeper's] Tab · Esc closes",
     }
 }
 
@@ -246,6 +261,10 @@ pub struct Follow {
     top: usize,
     /// A line about what went wrong opening a dialog.
     pub note: Option<String>,
+    /// Shown as a dialog over the window (`imkr question list`), not as a
+    /// pane: Esc or `q` closes it, Tab goes from the open questions to
+    /// your answers and the keeper's and back.
+    pub dialog: bool,
 }
 
 impl Follow {
@@ -257,6 +276,7 @@ impl Follow {
             sel: 0,
             top: 0,
             note: None,
+            dialog: false,
         }
     }
 
@@ -278,6 +298,14 @@ impl Follow {
 
     fn heads(&self, rows: &Rows) -> Vec<String> {
         let mut heads = rows.heads.clone();
+        if self.dialog {
+            // The dialog's own row says the tab, in place of the
+            // answers pane's.
+            if matches!(self.view, View::Answers { .. }) && !heads.is_empty() {
+                heads.remove(0);
+            }
+            heads.insert(0, dialog_row(self.view).to_owned());
+        }
         heads.extend(self.note.clone());
         heads
     }
@@ -295,6 +323,36 @@ impl Follow {
         match key.code {
             KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 return Step::Quit;
+            }
+            KeyCode::Esc | KeyCode::Char('q') if self.dialog => return Step::Quit,
+            KeyCode::Tab | KeyCode::BackTab if self.dialog => {
+                let back = key.code == KeyCode::BackTab;
+                let last = question::LAST_ANSWERS;
+                let order = [
+                    View::Questions { all: false },
+                    View::Answers {
+                        tab: Tab::Yours,
+                        last,
+                    },
+                    View::Answers {
+                        tab: Tab::Keeper,
+                        last,
+                    },
+                ];
+                let at = match self.view {
+                    View::Questions { .. } => 0,
+                    View::Answers {
+                        tab: Tab::Yours, ..
+                    } => 1,
+                    View::Answers {
+                        tab: Tab::Keeper, ..
+                    } => 2,
+                };
+                self.view = order[if back { (at + 2) % 3 } else { (at + 1) % 3 }];
+                self.every = false;
+                self.selected = None;
+                self.sel = 0;
+                self.top = 0;
             }
             KeyCode::Enter | KeyCode::Char('o') => {
                 return rows
@@ -376,6 +434,7 @@ pub fn follow_answers(session: &str, tab: Tab) -> Result<()> {
             tab,
             last: question::LAST_ANSWERS,
         },
+        false,
     )
 }
 
@@ -383,8 +442,9 @@ pub fn follow_answers(session: &str, tab: Tab) -> Result<()> {
 /// gets another size, until the pane is closed. Only what fits is drawn;
 /// ↑↓ (j/k, PgUp/PgDn, g/G) move the selection, Enter or `o` opens it in
 /// a dialog, `a` in the answers pane switches between the last few and
-/// all of them, Tab between the keeper's answers and yours.
-pub fn follow(session: &str, view: View) -> Result<()> {
+/// all of them, Tab between the keeper's answers and yours. As a `dialog`
+/// Esc closes it and Tab goes through the questions and both answers.
+pub fn follow(session: &str, view: View, dialog: bool) -> Result<()> {
     use crossterm::event::{Event, KeyEventKind};
     let mut shown: Option<String> = None;
     let mut out = std::io::stdout().lock();
@@ -393,6 +453,7 @@ pub fn follow(session: &str, view: View) -> Result<()> {
     // No cursor blinking in a board nobody types into.
     let _ = write!(out, "\x1b[?25l");
     let mut pane = Follow::new(view);
+    pane.dialog = dialog;
     let result = loop {
         let (width, height) = crossterm::terminal::size().unwrap_or((40, 20));
         let (width, height) = (usize::from(width), usize::from(height).max(1));
@@ -466,6 +527,57 @@ mod tests {
             ..Question::default()
         });
         board
+    }
+
+    /// As a dialog Esc closes and Tab goes through the open questions,
+    /// your answers and the keeper's; as a pane neither does.
+    #[test]
+    fn the_dialog_closes_on_esc_and_tabs_through_questions_and_answers() {
+        let rows = questions_rows(&board(), "keeper", 60, false);
+        let mut pane = Follow::new(View::Questions { all: false });
+        assert_eq!(pane.key(key(KeyCode::Esc), &rows, 5), Step::Stay);
+        assert_eq!(pane.key(key(KeyCode::Tab), &rows, 5), Step::Stay);
+        assert_eq!(
+            pane.view,
+            View::Questions { all: false },
+            "a pane keeps its view"
+        );
+        pane.dialog = true;
+        assert!(pane.heads(&rows)[0].starts_with("[questions] yours"));
+        let last = question::LAST_ANSWERS;
+        for want in [
+            View::Answers {
+                tab: Tab::Yours,
+                last,
+            },
+            View::Answers {
+                tab: Tab::Keeper,
+                last,
+            },
+            View::Questions { all: false },
+        ] {
+            assert_eq!(pane.key(key(KeyCode::Tab), &rows, 5), Step::Stay);
+            assert_eq!(pane.view, want);
+        }
+        assert_eq!(pane.key(key(KeyCode::BackTab), &rows, 5), Step::Stay);
+        assert_eq!(
+            pane.view,
+            View::Answers {
+                tab: Tab::Keeper,
+                last
+            }
+        );
+        // The answers pane's own tab row gives way to the dialog's.
+        let answers = Rows {
+            heads: vec![tab_row(Tab::Keeper).to_owned(), "answers".to_owned()],
+            entries: Vec::new(),
+        };
+        assert_eq!(
+            pane.heads(&answers),
+            [dialog_row(pane.view).to_owned(), "answers".to_owned()]
+        );
+        assert_eq!(pane.key(key(KeyCode::Esc), &rows, 5), Step::Quit);
+        assert_eq!(pane.key(key(KeyCode::Char('q')), &rows, 5), Step::Quit);
     }
 
     #[test]

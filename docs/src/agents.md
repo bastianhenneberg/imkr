@@ -682,7 +682,9 @@ templates, a new session still asks for its directory right away.
 
 Beside the agent, `imkr keeper` opens a narrow second pane with `imkr mail --follow`: what comes
 in for the agent, what waits and what reached it. That way the agent's input line belongs to you
-alone — you write there, and read the mail next to it.
+alone — you write there, and read the mail next to it. The keeper's questions to you do not take a
+pane: they are `?N` at the session in the sidebar and open with Ctrl+B K (see [the question
+board](#the-question-board)).
 
 The keeper's agent (`default_agent`) starts with the skill `keeper` and its folder,
 `~/.local/state/imkr/keeper/NAME/` with `briefings/`, `befehle/` and `keeper-stand.md` for its notes.
@@ -990,16 +992,33 @@ imkr question drop F2 --by F1                                     # taken over, 
 imkr question show F2             # whole; on a terminal a dialog to answer it in
 imkr question ls [--all] [--json]
 imkr question ls --answers [--last 10] [--json]   # the answered ones, the latest first
-imkr question pane                # board and answers above the message pane, for a running keeper
+imkr question dialog [SESSION]    # questions and answers to read and answer, Esc closes
+imkr question pane                # the board as panes too, see below
 ```
 
-`imkr keeper` opens the board above the message pane: the open questions, live, each on one
-row — number, time, where it comes from and the question cut to the pane's width. Answered and
-dropped ones leave it (`ls --all` keeps them, with the answer and its time). Under it, the
-**answers** pane shows the last ten answered questions, the latest first, one row each: number,
-time, the question and your answer. `a` there shows all of them and back.
+The board belongs to the session, one per session, never to a window or a pane: a pane is a
+running program, the board is data. The sidebar shows **`?2`** at every session with two open
+questions — in practice mostly keepers — at its name among the sessions and at the heading of
+its agents, or, when it is the only session, on a line of its own (*?2 questions to you · Ctrl+B
+K*); a session without open questions shows nothing. A click on the mark, or **Ctrl+B K** for
+this session, opens the questions in a dialog over the window — another session's on this
+machine too, without going there; the rest of its row still goes there. For a session on
+another machine the click goes there, and Ctrl+B K opens them. The dialog shows the open ones, each on one row —
+number, time, where it comes from and the question cut to the width. **Tab** goes on to your
+answers (the latest ten first, `a` all of them), then to the keeper's answers (below), and back;
+**Esc** or `q` closes it. `imkr question dialog SESSION` opens a session's questions in a
+terminal. A new question also says so in the session and as
+a notification, the way `notifications` says (*imker asks F3: …*), and goes to a paired phone as
+before. After a restart of imkr the mark and everything on the board are there again: the board
+is a file, not a pane's screen. Answered and dropped questions leave the list (`ls --all` keeps
+them, with the answer and its time).
 
-↑↓ (`j`/`k`, PgUp/PgDn, `g`/`G`) move the selection in both panes, shown inverted. **Enter** (or
+`imkr keeper` opens no question panes any more. `imkr question pane` still puts the board above
+the message pane, and the **answers** pane under it, for whoever asks for it; panes like that in
+a session from before stay and, like the message pane, run again after a restart and show the
+board — until 0.21.165 they came back as empty shells under their old names.
+
+↑↓ (`j`/`k`, PgUp/PgDn, `g`/`G`) move the selection in the dialog and the panes, shown inverted. **Enter** (or
 `o`, for *open*) opens the selected entry whole in a popup over the window: the question with
 where it comes from, the recommendation, the questions it refers to and, once given, your answer.
 ↑↓ and PgUp/PgDn scroll it, **Esc** closes it. An open question has an answer field under it:
@@ -1007,7 +1026,10 @@ type your answer, **Alt+Enter** (or Ctrl+J) starts a new line, **Ctrl+R** takes 
 recommendation into the field, **Enter** sends it — word for word, the same as `imkr question
 answer F3 "…"`. If the question was answered meanwhile elsewhere (on the phone, by command), the
 dialog says so and keeps your text instead of overwriting that answer. Esc with an answer typed
-asks a second Esc before it throws it away. Once the answer is on the board, the keeper's agent
+asks a second Esc before it throws it away. Closing it shows the list again it was opened from.
+The board keeps when and where each answer was given (`answered_by`: *terminal on laptop*, or
+the paired phone's name; the keeper's own `imkr question answer` leaves it empty), and the
+dialog and the phone show it. Once the answer is on the board, the keeper's agent
 gets one message saying where it came from and the answer word for word: *F3 answered (dialog in
 the terminal on laptop): …* or *(paired device Pixel)*, with a pointer to `imkr question ls
 --answers`, so a keeper can check a passed-on message against the board. An answer that was
@@ -1038,7 +1060,8 @@ imkr answer drop A2                  # mistyped or no longer true; kept for ls -
 imkr answer ls [--all] [--json]
 ```
 
-The bottom pane of the keeper window (named *answers*) shows them, the latest first, one row
+The questions dialog (Tab, twice) shows them, as does the *answers* pane of `imkr question
+pane`: the latest first, one row
 each: number, time, your question and the answer, cut to the pane. Enter (or `o`) opens the
 selected one whole in a popup, as on the board; `imkr answer show A2` and `imkr answer ls` print
 it whole. `a` shows all of them and back. **Tab** switches the same pane to

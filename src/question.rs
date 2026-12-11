@@ -5,9 +5,11 @@
 //! A file per session, `<state>/questions/<session>.json`, written under a
 //! lock, so the board does not depend on the agent the keeper runs —
 //! Claude, Codex or one on Ollama write it the same way, with `imkr
-//! question`. The keeper's side pane shows the open ones
-//! (`imkr question ls --follow`), so they are not lost up in its
-//! conversation, between pings and answers.
+//! question`. The sidebar shows how many are open (`?N` at the session),
+//! and they open in a dialog over the window (`imkr question dialog`, Ctrl+B
+//! K), so they are not lost up in its conversation, between pings and
+//! answers. One board per session, never per window or pane: the panes
+//! only show it (`imkr question pane`, `imkr question ls --follow`).
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -44,8 +46,9 @@ pub struct Question {
     /// The user's answer, word for word.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer: Option<String>,
-    /// Where the answer was given when not on this machine's terminal:
-    /// the paired phone's name.
+    /// Where the answer was given when the keeper did not write it in
+    /// itself: the paired phone's name, or `terminal on MACHINE` for the
+    /// dialog over the keeper's window.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answered_by: Option<String>,
     /// Seconds since 1970.
@@ -383,6 +386,7 @@ const USAGE: &str =
        imkr question show F12          whole, in a dialog to answer it on a terminal
        imkr question ls [--all] [--json] [--follow]
        imkr question ls --answers [--last N] [--json] [--follow]
+       imkr question dialog [SESSION]  questions and answers to read and answer, Esc closes
        imkr question pane
   the questions this session's keeper still has to ask; -s picks another session";
 
@@ -406,6 +410,7 @@ pub fn cli(args: &[String]) -> Result<()> {
                 refs.push(parse_id(&r)?);
             }
             let text = text_of(&mut rest)?;
+            let said = text.clone();
             let id = change(&file, |board| {
                 for r in &refs {
                     board.get(*r)?;
@@ -420,6 +425,7 @@ pub fn cli(args: &[String]) -> Result<()> {
                 }))
             })?;
             println!("F{id}");
+            tell_desktop(&session, id, &said);
             announce(&session, id);
         }
         "answer" | "answered" | "beantwortet" => {
@@ -483,7 +489,7 @@ pub fn cli(args: &[String]) -> Result<()> {
                 } else {
                     crate::board::View::Questions { all }
                 };
-                return crate::board::follow(&session, view);
+                return crate::board::follow(&session, view, false);
             }
             let board = read(&file)?;
             if answers {
@@ -517,6 +523,16 @@ pub fn cli(args: &[String]) -> Result<()> {
                 bail!(USAGE);
             };
             crate::dialog::show(&session, crate::board::Item::Question(parse_id(id)?))?;
+        }
+        // The list a click on `?N` in the sidebar opens over the window;
+        // SESSION names whose, when not this one's.
+        "dialog" => {
+            let of = match rest.as_slice() {
+                [] => session,
+                [name] if crate::protocol::valid_session_name(name) => name.clone(),
+                _ => bail!(USAGE),
+            };
+            return crate::board::follow(&of, crate::board::View::Questions { all: false }, true);
         }
         "pane" => open_pane(&session)?,
         _ => bail!(USAGE),
@@ -569,23 +585,26 @@ pub fn answer_and_tell(
     tell: impl FnOnce(String),
 ) -> Result<()> {
     let by = match origin {
-        Origin::Dialog(_) => None,
-        Origin::Device(name) => Some(name.as_str()),
+        Origin::Dialog(machine) => format!("terminal on {machine}"),
+        Origin::Device(name) => name.clone(),
     };
-    change(file, |board| board.answer_open(id, answer, at, by))?;
+    change(file, |board| board.answer_open(id, answer, at, Some(&by)))?;
     tell(keeper_note(id, origin, answer));
     Ok(())
 }
 
 /// The keeper's agent among the panes `imkr list --json` gives: the one
-/// agent in the window of the question board — one the server shows a
-/// state of, or whose program is an agent (`extra_agents` included).
+/// agent in the window of a question board pane (`imkr question pane`),
+/// else of the message pane (`imkr keeper` makes it), else the one agent
+/// of the whole session —
+/// one the server shows a state of, or whose program is an agent
+/// (`extra_agents` included). Never a guess between two.
 pub fn keeper_agent(panes: &[serde_json::Value]) -> Option<crate::layout::PaneId> {
-    let board = panes
+    let anchor = ["questions", "mail"]
         .iter()
-        .find(|p| p["name"].as_str() == Some("questions"))?;
+        .find_map(|name| panes.iter().find(|p| p["name"].as_str() == Some(name)));
     let mut agents = panes.iter().filter(|p| {
-        p["workspace"] == board["workspace"]
+        anchor.is_none_or(|a| p["workspace"] == a["workspace"])
             && (!p["state"].is_null() || p["program"].as_str().is_some_and(crate::agent::is_agent))
             && p["floating"].as_bool() != Some(true)
     });
@@ -608,7 +627,7 @@ pub fn tell_keeper(session: &str, note: String) {
     let sent = crate::protocol::session_socket(session).and_then(|socket| {
         let panes = crate::client::request_at(&socket, Request::List)?;
         let list = panes.as_array().cloned().unwrap_or_default();
-        let agent = keeper_agent(&list).context("no keeper agent beside the board")?;
+        let agent = keeper_agent(&list).context("no single keeper agent in the session")?;
         crate::client::request_at(
             &socket,
             Request::Message {
@@ -620,6 +639,31 @@ pub fn tell_keeper(session: &str, note: String) {
     });
     if let Err(e) = sent {
         eprintln!("the keeper was not told: {e:#}");
+    }
+}
+
+/// Tells the user at this machine that session `session` asks question
+/// `id`: a notification the way the settings say (none with
+/// `notifications = "off"`) and a line in the session, through its
+/// server. Without the board panes nothing else would show it but the
+/// `?N` in the sidebar. A session without a server tells nobody.
+fn tell_desktop(session: &str, id: u32, text: &str) {
+    let Ok(socket) = crate::protocol::session_socket(session) else {
+        return;
+    };
+    if !socket.exists() {
+        return;
+    }
+    let told = crate::client::request_at(
+        &socket,
+        crate::protocol::Request::Notify {
+            text: format!("{} · Ctrl+B K answers", one_line(text, 160)),
+            title: Some(format!("{session} asks F{id}")),
+            pane: None,
+        },
+    );
+    if let Err(e) = told {
+        eprintln!("no notification about F{id}: {e:#}");
     }
 }
 
@@ -924,11 +968,23 @@ mod tests {
             keeper_note(2, &dialog, "ok")
                 .starts_with("F2 answered (dialog in the terminal on codingmachine): ok")
         );
+        // Kept with the answer: where and when, on the phone as here.
+        change(&file, |b| {
+            Ok(b.add(Question {
+                text: "Merge?".to_owned(),
+                ..Question::default()
+            }))
+        })
+        .unwrap();
+        answer_and_tell(&file, 2, "nein", 7, &dialog, |_| {}).unwrap();
+        let q = read(&file).unwrap().questions[1].clone();
+        assert_eq!(q.answered_by.as_deref(), Some("terminal on codingmachine"));
+        assert_eq!(q.closed_at, Some(7));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn the_keeper_agent_is_the_one_agent_beside_the_board() {
+    fn the_keeper_agent_is_the_one_agent_beside_the_board_or_the_mail() {
         let pane = |pane: u64, name: Option<&str>, state: Option<&str>, workspace: u64| {
             serde_json::json!({ "pane": pane, "name": name, "state": state,
                                 "workspace": workspace, "floating": false })
@@ -944,7 +1000,21 @@ mod tests {
         let mut two = window.clone();
         two.push(pane(5, None, Some("idle"), 1));
         assert_eq!(keeper_agent(&two), None, "never a guess between two agents");
-        assert_eq!(keeper_agent(&window[..1]), None, "no board, no keeper");
+        // Without the board panes (the default): beside the message pane.
+        let no_board: Vec<_> = window
+            .iter()
+            .filter(|p| p["name"] != "questions" && p["name"] != "answers")
+            .cloned()
+            .collect();
+        assert_eq!(keeper_agent(&no_board), Some(0));
+        // Without either: the one agent of the session, or none.
+        assert_eq!(keeper_agent(&window[..1]), Some(0));
+        let bare = vec![window[0].clone(), window[4].clone()];
+        assert_eq!(
+            keeper_agent(&bare),
+            None,
+            "two agents, no window to tell them apart"
+        );
         // Claude Code before the server saw its state: its program says it.
         let mut fresh = window.clone();
         fresh[0] = serde_json::json!({ "pane": 0, "program": "claude", "state": null,

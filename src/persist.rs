@@ -61,8 +61,10 @@ pub struct SavedPane {
     /// The name the user gave the pane.
     #[serde(default)]
     pub name: Option<String>,
-    /// Typed into the fresh shell, from a template. Running sessions never
-    /// save one: what ran before a crash is not started again on its own.
+    /// Typed into the fresh shell, from a template. Running sessions save
+    /// one only for imkr's own windows onto another machine and its
+    /// following views (question board, answers, mailbox): what else ran
+    /// before a crash is not started again on its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
     /// The accounts its agents use, by agent, see `Pane::accounts`.

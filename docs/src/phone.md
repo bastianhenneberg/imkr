@@ -147,7 +147,7 @@ questions, the oldest first, the last ten you answered and the keeper's last ten
 latest first, each as `imkr question ls --json` and `imkr answer ls --json` list them.
 `/api/answer` answers open question `id` (F*n*) word for word, the same as `imkr question
 answer` on the machine, and notes the device's name with it (`answered_by`; the board shows
-*answer (from Pixel): …*). A question answered meanwhile — in the terminal's dialog, by command,
+*answer (from Pixel): …*; one given in the terminal's dialog is noted as *terminal on laptop*). A question answered meanwhile — in the terminal's dialog, by command,
 from another phone — is not overwritten: the answer is refused with 409 and the machine's words.
 Once an answer is on the board, the keeper's agent is told in one message: *F3 answered (paired
 device Pixel): …*, word for word, with `imkr question ls --answers` as the source to check

@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+- The questions to you belong to the session, one board per session, not to two panes that
+  always take room: the sidebar shows `?2` at every session with two open questions, and a click
+  on it or **Ctrl+B K** opens them as a dialog over the window — another session's on this
+  machine too, without going there (one on another machine is gone to, Ctrl+B K there). Enter opens one to
+  answer it, Tab goes on to your answers and the keeper's, Esc closes; closing a question shows
+  the list again. A new question also says so in the session and as a notification. `imkr
+  question dialog [SESSION]` opens the same list in a terminal.
+- `imkr keeper` no longer opens the question and answers panes; `imkr question pane` still adds
+  them when asked for.
+- After a restart the question pane, the answers pane and the message pane run again and show
+  what they showed (#1780). Before, they came back under their old names as empty shells: a
+  restored session started every pane as a fresh shell and only resumed agents. As with a window
+  of `imkr hosted`, the line that starts it again stays visible at the top of the message pane.
+- An answer given in the dialog notes where it was given, as one from the phone does
+  (`answered_by`: *terminal on laptop*), with its time; the dialog, `imkr question ls` and the
+  app show it.
+- The keeper's agent learns of an answer without a question pane too: it is found beside the
+  message pane, or as the session's only agent.
+
 ## 0.21.167 — 2026-12-11
 
 - The phone app of 0.21.166 did not reach the release: one of its tests waited for the step

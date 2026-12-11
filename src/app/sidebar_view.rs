@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -177,6 +177,21 @@ impl App {
         let keepers = self.keeper_places(&self.places.lock_ok());
         let local = Arc::clone(&self.places.lock_ok().local);
         let hosts = self.known_hosts_shared();
+        // Each session's open questions, by machine and name: `?N` at its
+        // agents as at its row, whoever's session it is.
+        let mut asking: HashMap<(Option<String>, String), usize> = HashMap::new();
+        let infos =
+            local
+                .iter()
+                .map(|s| (None, s))
+                .chain(hosts.iter().flat_map(|(host, sessions)| {
+                    sessions.iter().flatten().map(|s| (Some(host.clone()), s))
+                }));
+        for (host, info) in infos {
+            if info.questions > 0 {
+                asking.insert((host, info.name.clone()), info.questions);
+            }
+        }
         sidebar::Data {
             phones,
             workspaces,
@@ -188,6 +203,10 @@ impl App {
                 .filter_map(|(index, (place, agent))| {
                     Some(sidebar::OtherAgentRow {
                         keeper: keepers.contains(&place),
+                        questions: asking
+                            .get(&(place.host.clone(), place.name.clone()))
+                            .copied()
+                            .unwrap_or(0),
                         machine: self.machine_label(place.host.as_deref()),
                         session: place.name,
                         index,
@@ -203,6 +222,7 @@ impl App {
             here: self.machine_label(None),
             session: protocol::session_name(),
             keeper: self.keeper,
+            questions: self.places.lock_ok().own_questions,
             popups: self.popup_rows(),
             agents,
             branch,
@@ -225,6 +245,7 @@ impl App {
         let mut own = protocol::SessionInfo {
             name: current.clone(),
             keeper: self.keeper,
+            questions: self.places.lock_ok().own_questions,
             ..Default::default()
         };
         for state in states {
@@ -495,6 +516,38 @@ impl App {
     }
 
     /// Switches to the session in row `i` of the sidebar.
+    /// The questions of the session in row `i` of the sessions, from a
+    /// click on its `?N`: see `questions_of`.
+    pub(super) fn questions_of_row(&mut self, i: usize) {
+        if let Some(row) = self.session_rows().get(i) {
+            let place = Place {
+                host: row.host.clone(),
+                name: row.name.clone(),
+                ..Default::default()
+            };
+            self.questions_of(&place);
+        }
+    }
+
+    /// The questions of the session of the other sessions' agent `i`,
+    /// from a click on the heading of its agents: see `questions_of`.
+    pub(super) fn questions_of_agent(&mut self, i: usize) {
+        if let Some((place, _)) = self.other_agents().into_iter().nth(i) {
+            self.questions_of(&place);
+        }
+    }
+
+    /// Opens the questions of session `place` in a dialog here, its board
+    /// being on this machine; one on another machine is gone to instead,
+    /// where Ctrl+B K opens them.
+    fn questions_of(&mut self, place: &Place) {
+        if place.host.is_none() {
+            self.open_questions(&place.name);
+        } else {
+            self.go_to(place);
+        }
+    }
+
     pub(super) fn go_to_row(&mut self, i: usize) {
         let rows = self.session_rows();
         if let Some(row) = rows.get(i) {
@@ -648,6 +701,9 @@ impl App {
                     sidebar::Target::OtherAgent(i) => self.go_to_other_agent(i),
                     sidebar::Target::Pane(id) => self.reveal(id),
                     sidebar::Target::Change(i) => self.open_change(i, false),
+                    sidebar::Target::Questions => self.open_questions(&protocol::session_name()),
+                    sidebar::Target::SessionQuestions(i) => self.questions_of_row(i),
+                    sidebar::Target::AgentQuestions(i) => self.questions_of_agent(i),
                     sidebar::Target::File(i) => {
                         if self.open_file(i) {
                             self.mode = Mode::Sidebar(selected);
@@ -687,7 +743,10 @@ impl App {
                 | sidebar::Target::File(_)
                 | sidebar::Target::Session(_)
                 | sidebar::Target::Popup(_)
-                | sidebar::Target::OtherAgent(_) => {}
+                | sidebar::Target::OtherAgent(_)
+                | sidebar::Target::Questions
+                | sidebar::Target::SessionQuestions(_)
+                | sidebar::Target::AgentQuestions(_) => {}
             },
             KeyCode::Char('x') => match target {
                 sidebar::Target::Pane(id) => self.mode = Mode::Confirm(Action::ClosePane(id)),

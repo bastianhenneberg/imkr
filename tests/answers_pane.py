@@ -130,7 +130,9 @@ try:
           None not in (rq, ra, rm) and rq < ra < rm, screen)
     check('(1) your answers: the latest first, last ten, dropped left out',
           'F14' in screen and 'F2 ' not in screen.split('answers of keeper')[1]
-          .split('messages of')[0] and 'F15' not in screen, screen)
+          .split('messages of')[0]
+          # Only in the panes: the status line may name F15 as just asked.
+          and 'F15' not in screen.split('answers of keeper')[1].split('messages of')[0], screen)
     check('(1) open question F3 still in the questions pane', 'F3' in screen, screen)
     keep('window.txt', screen)
 

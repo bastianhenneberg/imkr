@@ -111,6 +111,8 @@ pub struct OtherAgentRow {
     pub title: String,
     /// Its session is a keeper's.
     pub keeper: bool,
+    /// Its session's open questions to the user: `?N` at its name.
+    pub questions: usize,
 }
 
 pub struct Data {
@@ -129,6 +131,8 @@ pub struct Data {
     pub session: String,
     /// This session is a keeper's.
     pub keeper: bool,
+    /// This session's open questions to the user: `?N` at its name.
+    pub questions: usize,
     pub branch: Option<String>,
     /// Changed files in the focused pane's repository, as `git status`
     /// shows them: two status letters and the path from the repository root.
@@ -164,6 +168,15 @@ pub enum Target {
     Change(usize),
     /// The file tree's entry at this index.
     File(usize),
+    /// This session's questions and answers: its `?N`, opened in a
+    /// dialog over the window.
+    Questions,
+    /// The questions of the session at this index in `Data::sessions`: a
+    /// click on its `?N`, the rest of its row goes there.
+    SessionQuestions(usize),
+    /// The questions of the session of the agent at this index in
+    /// `Data::other_agents`: the heading of its agents.
+    AgentQuestions(usize),
 }
 
 /// The order agents are listed in: those that need the user first.
@@ -352,14 +365,18 @@ pub fn lines(data: &Data, width: u16) -> Vec<(Line<'static>, Option<Target>)> {
             let parts = agent_dots(&session.dots);
             let right: String = parts.iter().map(|(_, part)| part.as_str()).collect();
             let lead = format!("{indent}{under}{marker}");
-            let mut mark = if session.keeper {
+            let flag = if session.keeper {
                 format!("{} ", crate::keeper::MARK)
             } else {
                 String::new()
             };
-            if session.questions > 0 {
-                let _ = write!(mark, "?{} ", session.questions);
-            }
+            // A span of its own: a click on it opens the questions.
+            let asks = if session.questions > 0 {
+                format!("?{} ", session.questions)
+            } else {
+                String::new()
+            };
+            let mark = format!("{flag}{asks}");
             // A worker from another machine names it after its own name,
             // the name first when the width runs out.
             let room = width.saturating_sub(
@@ -388,7 +405,8 @@ pub fn lines(data: &Data, width: u16) -> Vec<(Line<'static>, Option<Target>)> {
             };
             let mut spans = vec![
                 Span::styled(lead, style),
-                Span::styled(mark, style.fg(t.accent)),
+                Span::styled(flag, style.fg(t.accent)),
+                Span::styled(asks, style.fg(t.accent)),
                 Span::styled(name, style),
                 Span::styled(place, dim),
                 Span::raw(" ".repeat(pad)),
@@ -396,7 +414,13 @@ pub fn lines(data: &Data, width: u16) -> Vec<(Line<'static>, Option<Target>)> {
             for (style, part) in parts {
                 spans.push(Span::styled(part, style));
             }
-            let target = (!session.current && !session.offline).then_some(Target::Session(i));
+            // This session's own row opens its questions, the others go
+            // there.
+            let target = if session.current {
+                (session.questions > 0).then_some(Target::Questions)
+            } else {
+                (!session.offline).then_some(Target::Session(i))
+            };
             out.push((Line::from(spans), target));
             // Its orchestrator is not above it: somewhere else, or gone.
             if let Some(by) = &session.by {
@@ -464,7 +488,18 @@ pub fn lines(data: &Data, width: u16) -> Vec<(Line<'static>, Option<Target>)> {
         ])
     };
     if data.other_agents.is_empty() {
-        // Just this session: no headings needed.
+        // Just this session: no headings needed, its questions on a line
+        // of their own.
+        if data.questions > 0 {
+            let line = fit(
+                &format!("?{} questions to you · Ctrl+B K", data.questions),
+                width,
+            );
+            out.push((
+                Line::styled(line, Style::new().fg(t.accent)),
+                Some(Target::Questions),
+            ));
+        }
         for agent in &data.agents {
             let line = agent_line(
                 "",
@@ -494,6 +529,11 @@ pub fn lines(data: &Data, width: u16) -> Vec<(Line<'static>, Option<Target>)> {
             session: &'a str,
             current: bool,
             keeper: bool,
+            /// Its session's open questions, `?N` after the mark.
+            questions: usize,
+            /// The first of its agents among `Data::other_agents`, for
+            /// another session.
+            first: Option<usize>,
             lines: Vec<(Line<'static>, Target)>,
         }
         let mut groups: Vec<Group> = Vec::new();
@@ -503,6 +543,8 @@ pub fn lines(data: &Data, width: u16) -> Vec<(Line<'static>, Option<Target>)> {
                 session: &data.session,
                 current: true,
                 keeper: data.keeper,
+                questions: data.questions,
+                first: None,
                 lines: data
                     .agents
                     .iter()
@@ -556,6 +598,8 @@ pub fn lines(data: &Data, width: u16) -> Vec<(Line<'static>, Option<Target>)> {
                     session: &agent.session,
                     current: false,
                     keeper: agent.keeper,
+                    questions: agent.questions,
+                    first: Some(agent.index),
                     lines,
                 }),
             }
@@ -586,11 +630,14 @@ pub fn lines(data: &Data, width: u16) -> Vec<(Line<'static>, Option<Target>)> {
             } else {
                 Style::new()
             };
-            let mark = if group.keeper {
+            let mut mark = if group.keeper {
                 format!("{} ", crate::keeper::MARK)
             } else {
                 String::new()
             };
+            if group.questions > 0 {
+                let _ = write!(mark, "?{} ", group.questions);
+            }
             let name = fit(
                 group.session,
                 width.saturating_sub(4 + mark.chars().count()),
@@ -601,7 +648,12 @@ pub fn lines(data: &Data, width: u16) -> Vec<(Line<'static>, Option<Target>)> {
                     Span::styled(mark, style.fg(t.accent)),
                     Span::styled(name, style),
                 ]),
-                None,
+                // A click opens its questions in a dialog here.
+                match (group.questions, group.first) {
+                    (0, _) => None,
+                    (_, None) => Some(Target::Questions),
+                    (_, Some(i)) => Some(Target::AgentQuestions(i)),
+                },
             ));
             for (line, target) in group.lines {
                 out.push((line, Some(target)));
@@ -827,9 +879,21 @@ pub fn target_at(data: &Data, area: Rect, pos: Position, scroll: usize) -> Optio
         return None;
     }
     let row = usize::from(pos.y - inner.y) + scroll;
-    lines(data, inner.width)
-        .get(row)
-        .and_then(|(_, target)| *target)
+    let lines = lines(data, inner.width);
+    let (line, target) = lines.get(row)?;
+    // On a session's `?N` its questions, beside it the session.
+    if let Some(Target::Session(i)) = target {
+        let col = usize::from(pos.x - inner.x);
+        let mut at = 0;
+        for span in &line.spans {
+            let width = span.width();
+            if span.content.contains('?') && (at..at + width).contains(&col) {
+                return Some(Target::SessionQuestions(*i));
+            }
+            at += width;
+        }
+    }
+    *target
 }
 
 /// `text` cut to `room` characters with an ellipsis.
@@ -898,6 +962,7 @@ mod tests {
             here: None,
             session: "default".into(),
             keeper: false,
+            questions: 0,
             workspaces: vec![
                 WorkspaceRow {
                     number: 1,
@@ -1168,7 +1233,8 @@ mod tests {
         assert!(find("↳ worker").is_some(), "{rows:#?}");
         // A keeper's session carries its mark.
         // And its open questions to the user.
-        assert!(find("▸ ⚑ ?2 imker").is_some(), "{rows:#?}");
+        // A click on them opens them.
+        assert_eq!(find("▸ ⚑ ?2 imker").unwrap().1, Some(Target::Questions));
         assert_eq!(find("↳ worker").unwrap().1, Some(Target::Session(1)));
         // No arrow for the one whose orchestrator is not above it.
         assert!(find("  lonely").is_some());
@@ -1234,6 +1300,7 @@ mod tests {
             since: Duration::from_secs(5),
             title: String::new(),
             keeper: false,
+            questions: 0,
         };
         let mut data = data();
         // On workstation, in deploy-tui, the user sitting at omarchy.
@@ -1275,6 +1342,7 @@ mod tests {
                 since: Duration::from_secs(5),
                 title: String::new(),
                 keeper: session == "zz-keeper",
+                questions: 0,
             })
             .collect();
         let text: Vec<String> = lines(&data, 30)
@@ -1284,5 +1352,109 @@ mod tests {
         let at = |needle: &str| text.iter().position(|l| l.contains(needle));
         let keeper = at("⚑ zz-keeper").expect("marked");
         assert!(keeper < at("  bee").unwrap(), "{text:#?}");
+    }
+
+    /// Every session's open questions stand at its group of agents as
+    /// `?N`, keeper or not; a click on this session's opens them. None, no
+    /// mark and no target.
+    #[test]
+    fn a_sessions_questions_stand_at_its_agents() {
+        let mut data = data();
+        data.session = "imker".into();
+        data.questions = 3;
+        let rows: Vec<(String, Option<Target>)> = lines(&data, 32)
+            .into_iter()
+            .map(|(line, target)| (line.to_string(), target))
+            .collect();
+        let line = rows
+            .iter()
+            .find(|(l, _)| l.starts_with("?3 questions to you"));
+        assert_eq!(
+            line.map(|r| r.1),
+            Some(Some(Target::Questions)),
+            "{rows:#?}"
+        );
+        // Beside other sessions' agents: at the heading of each session.
+        data.other_agents = vec![OtherAgentRow {
+            machine: None,
+            session: "bee".into(),
+            index: 0,
+            program: "claude".into(),
+            workspace: 1,
+            dir: "d".into(),
+            state: AgentState::Idle,
+            since: Duration::from_secs(5),
+            title: String::new(),
+            keeper: false,
+            questions: 2,
+        }];
+        let rows: Vec<(String, Option<Target>)> = lines(&data, 32)
+            .into_iter()
+            .map(|(line, target)| (line.to_string(), target))
+            .collect();
+        let head = rows.iter().find(|(l, _)| l.contains("▸ ?3 imker"));
+        assert_eq!(
+            head.map(|r| r.1),
+            Some(Some(Target::Questions)),
+            "{rows:#?}"
+        );
+        // Another session's heading opens its questions too, here.
+        let other = rows.iter().find(|(l, _)| l.contains("  ?2 bee"));
+        assert_eq!(
+            other.map(|r| r.1),
+            Some(Some(Target::AgentQuestions(0))),
+            "{rows:#?}"
+        );
+        data.questions = 0;
+        data.other_agents[0].questions = 0;
+        let rows: Vec<(String, Option<Target>)> = lines(&data, 32)
+            .into_iter()
+            .map(|(line, target)| (line.to_string(), target))
+            .collect();
+        let head = rows.iter().find(|(l, _)| l.contains("▸ imker"));
+        assert_eq!(head.map(|r| r.1), Some(None), "{rows:#?}");
+        assert!(!rows.iter().any(|(l, _)| l.contains('?')), "{rows:#?}");
+    }
+
+    /// In the list of sessions a click on another session's `?N` opens
+    /// its questions; the rest of its row goes there, as before.
+    #[test]
+    fn a_click_on_another_sessions_mark_opens_its_questions() {
+        let row = |name: &str, current, questions| SessionRow {
+            host: None,
+            machine: None,
+            name: name.into(),
+            current,
+            dots: Vec::new(),
+            problem: None,
+            offline: false,
+            dormant: false,
+            by: None,
+            depth: 0,
+            elsewhere: None,
+            keeper: false,
+            questions,
+        };
+        let mut data = data();
+        data.sessions = vec![row("default", true, 0), row("plain", false, 1)];
+        let area = Rect::new(0, 0, 34, 40);
+        let width = Block::bordered().inner(area).width;
+        let text: Vec<String> = lines(&data, width)
+            .into_iter()
+            .map(|(line, _)| line.to_string())
+            .collect();
+        let y = text
+            .iter()
+            .position(|l| l.contains("?1 plain"))
+            .expect("?1 plain");
+        let x = text[y].chars().position(|c| c == '?').unwrap();
+        let at = |x: usize| {
+            let pos = Position::new(u16::try_from(x + 1).unwrap(), u16::try_from(y + 1).unwrap());
+            target_at(&data, area, pos, 0)
+        };
+        assert_eq!(at(x), Some(Target::SessionQuestions(1)), "{text:#?}");
+        assert_eq!(at(x + 1), Some(Target::SessionQuestions(1)));
+        assert_eq!(at(x + 4), Some(Target::Session(1)), "the name goes there");
+        assert_eq!(at(1), Some(Target::Session(1)));
     }
 }

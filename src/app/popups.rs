@@ -18,7 +18,7 @@ use crate::sidebar;
 use crate::theme;
 use crate::workspace::Workspace;
 
-use super::{App, Mode, Popup, pane_inner};
+use super::{App, Mode, Popup, imkr_path, pane_inner};
 
 impl App {
     /// The popup shown now, if any.
@@ -86,11 +86,40 @@ impl App {
         self.next_id += 1;
         self.panes.insert(id, pane);
         let title = title.unwrap_or_else(|| name.to_owned());
-        self.popups
-            .insert(name.to_owned(), Popup { pane: id, title });
+        let over = self.popup.clone().filter(|_| self.popup_shown);
+        self.popups.insert(
+            name.to_owned(),
+            Popup {
+                pane: id,
+                title,
+                over,
+            },
+        );
         self.popup = Some(name.to_owned());
         self.popup_shown = true;
         Ok(())
+    }
+
+    /// The questions and answers of keeper session `session` on this
+    /// machine in a popup over the window (`imkr question dialog`), as
+    /// `Ctrl+B K` and a click on `?N` in the sidebar open them. A second
+    /// time hides it again, like every popup.
+    pub(super) fn open_questions(&mut self, session: &str) {
+        let name = if session == crate::protocol::session_name() {
+            "questions".to_owned()
+        } else {
+            format!("questions of {session}")
+        };
+        let command = [
+            imkr_path(),
+            "question".to_owned(),
+            "dialog".to_owned(),
+            session.to_owned(),
+        ];
+        let title = format!("{name} · Esc closes");
+        if let Err(e) = self.toggle_popup(&name, Some(title), &command, None) {
+            self.flash = Some(format!("no questions dialog: {e:#}"));
+        }
     }
 
     /// Turns the shown popup into the only pane of a new window, named
@@ -325,7 +354,14 @@ impl App {
             n += 1;
         }
         self.unplace(id);
-        self.popups.insert(name.clone(), Popup { pane: id, title });
+        self.popups.insert(
+            name.clone(),
+            Popup {
+                pane: id,
+                title,
+                over: None,
+            },
+        );
         self.popup = Some(name);
         self.popup_shown = true;
         // Back as a popup should look like one, not fill the screen like

@@ -91,6 +91,9 @@ pub enum Command {
     /// The agents everywhere that wait for the user or are done, with what
     /// they ask, to answer from the list.
     Inbox,
+    /// The keeper's questions and answers of this session, in a dialog
+    /// over the window.
+    Questions,
     /// A new window in a session chosen from all, on any machine.
     NewWindowElsewhere,
     /// A new window with an agent, asking for its account.
@@ -623,6 +626,12 @@ pub const BINDINGS: &[Binding] = &[
         description: "new agent…",
         group: Group::Session,
         keys: &[(Key::plain(Char('k')), C::NewAgent)],
+    },
+    Binding {
+        label: "K",
+        description: "questions…",
+        group: Group::Session,
+        keys: &[(Key::plain(Char('K')), C::Questions)],
     },
     Binding {
         label: "c",

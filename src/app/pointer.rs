@@ -342,12 +342,17 @@ impl App {
         match sidebar::target_at(&data, area, pos, self.sidebar_scroll) {
             Some(sidebar::Target::Workspace(n)) => self.switch_workspace(n),
             Some(sidebar::Target::Session(i)) => self.go_to_row(i),
+            Some(sidebar::Target::SessionQuestions(i)) => self.questions_of_row(i),
+            Some(sidebar::Target::AgentQuestions(i)) => self.questions_of_agent(i),
             Some(sidebar::Target::Popup(i)) => self.toggle_popup_at(i),
             Some(sidebar::Target::OtherAgent(i)) => self.go_to_other_agent(i),
             Some(sidebar::Target::Pane(id)) => self.reveal(id),
             Some(sidebar::Target::Change(i)) => self.open_change(i, false),
             Some(sidebar::Target::File(i)) => {
                 self.open_file(i);
+            }
+            Some(sidebar::Target::Questions) => {
+                self.open_questions(&crate::protocol::session_name());
             }
             None => {}
         }

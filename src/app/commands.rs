@@ -199,6 +199,7 @@ impl App {
             Command::MoveWorkspace => self.mode = Mode::MoveTo(self.workspace, 0),
             Command::Agents => self.mode = Mode::Agents(0),
             Command::Crew => self.mode = Mode::Crew(0),
+            Command::Questions => self.open_questions(&protocol::session_name()),
             Command::Inbox => {
                 self.inbox_answer.clear();
                 self.inbox_on = self.inbox_items().0.first().map(|(_, _, id)| id.clone());

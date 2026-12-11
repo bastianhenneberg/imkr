@@ -25,7 +25,7 @@ use crate::workspace::Workspace;
 
 use super::{
     AgentStart, App, AppEvent, Mark, Mode, Places, Popup, RemoteAlert, hosted_command, imkr_path,
-    marks_path, pane_inner, placements, screen_layout, unix_now,
+    marks_path, pane_inner, placements, screen_layout, unix_now, view_command,
 };
 
 /// How often the server looks at agent states without other events.
@@ -165,9 +165,11 @@ fn watch_places(places: Arc<Mutex<Places>>, hosts: Arc<Mutex<Vec<String>>>) {
                 }
             }
             let remote_devices = crate::remote::connected();
+            let own_questions = crate::question::open_count(&own);
             let mut known = places.lock_ok();
             known.local = Arc::new(local);
             known.remote_devices = remote_devices;
+            known.own_questions = own_questions;
             known.polled = true;
             drop(known);
 
@@ -919,7 +921,14 @@ impl App {
             match Pane::adopt(id, &rest, self.events.clone()) {
                 Ok(pane) => {
                     self.panes.insert(id, pane);
-                    self.popups.insert(name, Popup { pane: id, title });
+                    self.popups.insert(
+                        name,
+                        Popup {
+                            pane: id,
+                            title,
+                            over: None,
+                        },
+                    );
                 }
                 Err(e) => eprintln!("update: could not take over popup {name}: {e:#}"),
             }
@@ -1052,7 +1061,7 @@ impl App {
                         .or_else(|| self.resume_later.get(&id).map(|(a, _)| a.clone())),
                     session: pane.session.clone(),
                     name: pane.name.clone(),
-                    command: hosted_command(&argv),
+                    command: hosted_command(&argv).or_else(|| view_command(&argv)),
                     idle_since: self
                         .agents
                         .get(&id)

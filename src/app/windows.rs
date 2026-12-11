@@ -601,10 +601,15 @@ impl App {
             .iter()
             .find_map(|(name, p)| (p.pane == id).then(|| name.clone()))
         {
-            self.popups.remove(&name);
+            let over = self.popups.remove(&name).and_then(|p| p.over);
             if self.popup.as_deref() == Some(name.as_str()) {
-                self.popup = self.popups.keys().next().cloned();
-                self.popup_shown = false;
+                // Back to the popup it was opened over, if that still runs.
+                if let Some(over) = over.filter(|over| self.popups.contains_key(over)) {
+                    self.popup = Some(over);
+                } else {
+                    self.popup = self.popups.keys().next().cloned();
+                    self.popup_shown = false;
+                }
             }
             return;
         }
@@ -865,5 +870,25 @@ mod tests {
             "git asked more than once: {asked}"
         );
         let _ = std::fs::remove_dir_all(&world);
+    }
+
+    /// A popup opened over another, as a question's dialog over the
+    /// question list, gives the screen back to that one when it ends;
+    /// one opened alone leaves nothing shown.
+    #[test]
+    fn a_popup_ending_shows_the_one_it_was_opened_over() {
+        let (mut app, _rx) = App::for_test();
+        let wait = ["sleep".to_owned(), "5".to_owned()];
+        app.toggle_popup("questions", None, &wait, None).unwrap();
+        app.toggle_popup("F1", None, &wait, None).unwrap();
+        assert_eq!(app.popup.as_deref(), Some("F1"));
+        let dialog = app.popups["F1"].pane;
+        app.close(dialog);
+        assert_eq!(app.popup.as_deref(), Some("questions"));
+        assert!(app.popup_shown, "the list is back in sight");
+        let list = app.popups["questions"].pane;
+        app.close(list);
+        assert!(app.popups.is_empty());
+        assert!(!app.popup_shown);
     }
 }

@@ -433,6 +433,7 @@ const COMMANDS: &[Command] = &[
             sub("answer", Nothing),
             sub("drop", Nothing),
             sub("ls", Nothing),
+            sub("dialog", Sessions),
             sub("pane", Nothing),
         ],
     ),

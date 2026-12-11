@@ -807,8 +807,10 @@ const MAIL_SHARE: f32 = 0.74;
 
 /// Puts a narrow message pane beside the keeper's agent: what
 /// comes in for it, what waits and what reached it, live. The keeper
-/// writes in its agent undisturbed and reads the mail here. Only said
-/// when it fails: a keeper without it still works.
+/// writes in its agent undisturbed and reads the mail here. Its questions
+/// to the user take no pane: they are `?N` at the session in the sidebar
+/// and open in a dialog (`imkr question dialog`). Only said when it fails:
+/// a keeper without it still works.
 fn mail_pane(socket: &Path, agent: PaneId) {
     let imkr = crate::protocol::own_exe()
         .map_or_else(|_| "imkr".to_owned(), |exe| exe.display().to_string());
@@ -849,11 +851,6 @@ fn mail_pane(socket: &Path, agent: PaneId) {
                 name: Some("mail".to_owned()),
             },
         );
-        // The questions the keeper still has to ask the user, above it
-        //: always in sight, not up in the conversation.
-        if let Err(e) = crate::question::board_pane(socket, Some(pane)) {
-            eprintln!("no question pane: {e:#}");
-        }
     }
     // Back to the agent: the keeper types there, not in the message pane.
     let _ = client::request_at(socket, Request::Reveal { pane: agent });

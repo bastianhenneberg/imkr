@@ -453,16 +453,19 @@ For scripts and agents:
                                         A1, A2 … per session (alias antwort):
                                         add --q QUESTION ANSWER, or add --stdin
                                         (first line the question), drop A3, ls
-                                        [--all] [--json] [--follow]; the bottom
-                                        pane of the keeper's window shows them,
-                                        Tab there your answers to its questions
-  question add|answer|drop|ls|pane      the questions a keeper still has to ask
+                                        [--all] [--json] [--follow]; the
+                                        keeper's dialog (Ctrl+B K) shows them
+                                        after your answers, Tab there
+  question add|answer|drop|ls|dialog|pane
+                                        the questions a keeper still has to ask
                                         the user, F1, F2 … per session (alias
                                         frage): add [--from WHERE] [--recommend
                                         TEXT] [--ref F3] TEXT, answer F3 ANSWER
                                         (word for word), drop F3 [--by F5], ls
-                                        [--all] [--json] [--follow]; pane puts
-                                        the open ones above the keeper's
+                                        [--all] [--json] [--follow]; ?N at the
+                                        session in the sidebar, dialog [SESSION]
+                                        (Ctrl+B K) to read and answer them;
+                                        pane puts them above the keeper's
                                         message pane
   msg [--wait] [--confirm] &lt;to&gt; &lt;text&gt;  message an agent: &lt;to&gt; is a pane number,
                                         name or program, `session/&lt;to&gt;` or

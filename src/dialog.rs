@@ -404,11 +404,12 @@ impl Dialog {
     }
 }
 
-/// Opens `item` of `session` in a popup over its window: `imkr question
-/// show F3` or `imkr answer show A2`, one popup per entry, so a second
-/// Enter on the same entry shows the same dialog again.
+/// Opens `item` of `session` in a popup over the window the list runs in
+/// (the keeper's own, or another session's showing its questions): `imkr
+/// question show F3` or `imkr answer show A2`, one popup per entry, so a
+/// second Enter on the same entry shows the same dialog again.
 pub fn open(session: &str, item: Item) -> Result<()> {
-    let socket = crate::protocol::session_socket(session)?;
+    let socket = crate::protocol::socket_path()?;
     let imkr = crate::protocol::own_exe()
         .map_or_else(|_| "imkr".to_owned(), |exe| exe.display().to_string());
     let what = match item {
@@ -416,11 +417,17 @@ pub fn open(session: &str, item: Item) -> Result<()> {
         Item::Answer(_) => "answer",
     };
     let label = item.label();
+    // Another session's F3 is not this one's.
+    let name = if session == crate::protocol::session_name() {
+        label.clone()
+    } else {
+        format!("{session} {label}")
+    };
     crate::client::request_at(
         &socket,
         crate::protocol::Request::Popup {
-            name: label.clone(),
-            title: Some(format!("{label} · Esc closes")),
+            title: Some(format!("{name} · Esc closes")),
+            name,
             command: vec![
                 imkr,
                 "-s".to_owned(),
