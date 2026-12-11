@@ -42,6 +42,9 @@ sealed interface Problem {
         val detail: String,
     ) : Problem
 
+    /** The imkr on the machine is older than what was asked of it: nothing changed. */
+    data object TooOld : Problem
+
     /** The core failed (a Rust panic): a bug in imkr, not in the network. */
     data class Internal(
         val detail: String,
@@ -82,4 +85,5 @@ fun ClientException.toProblem(): Problem =
         is ClientException.Unreachable -> Problem.Unreachable(host, port.toInt(), reason)
         is ClientException.Server -> Problem.Server(status.toInt(), detail)
         is ClientException.Recording -> Problem.Recording(detail)
+        is ClientException.TooOld -> Problem.TooOld
     }

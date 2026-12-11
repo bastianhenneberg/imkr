@@ -17,9 +17,11 @@ import kotlinx.coroutines.delay
 import uniffi.imkr_mobile.AgentDot
 import uniffi.imkr_mobile.AgentState
 import uniffi.imkr_mobile.ClientException
+import uniffi.imkr_mobile.LaterMark
 import uniffi.imkr_mobile.LiveEvent
 import uniffi.imkr_mobile.LiveException
 import uniffi.imkr_mobile.Machine
+import uniffi.imkr_mobile.NotepadEdit
 import uniffi.imkr_mobile.Notice
 import uniffi.imkr_mobile.NoticeException
 import uniffi.imkr_mobile.NoticeKind
@@ -29,6 +31,7 @@ import uniffi.imkr_mobile.Paired
 import uniffi.imkr_mobile.Pane
 import uniffi.imkr_mobile.PaneFit
 import uniffi.imkr_mobile.PaneKey
+import uniffi.imkr_mobile.PaneNote
 import uniffi.imkr_mobile.PaneRect
 import uniffi.imkr_mobile.PaneScreen
 import uniffi.imkr_mobile.PaneSpan
@@ -204,7 +207,7 @@ fun pane(
     program: String,
     window: Int,
     dir: String,
-) = Pane(id.toULong(), program, window.toUByte(), dir, null, 0u, "", "", null)
+) = Pane(id.toULong(), program, window.toUByte(), dir, null, 0u, "", "", null, 0u)
 
 /** This pane, its agent [state] for [since] seconds, its title [title]. */
 fun Pane.doing(
@@ -226,8 +229,25 @@ fun session(
     depth = 0u,
     elsewhere = null,
     by = null,
+    later = null,
     dots = panes.mapNotNull { p -> p.agent?.let { AgentDot(it, p.window) } },
     panes = panes.toList(),
+)
+
+/** This state, its session [name] marked "later at the computer" from [by]. */
+fun State.markedLater(
+    name: String,
+    by: String = "pixel",
+) = copy(
+    machines =
+        machines.map { machine ->
+            machine.copy(
+                sessions =
+                    machine.sessions.map {
+                        if (it.name == name) it.copy(later = LaterMark(1_796_000_000u, by)) else it
+                    },
+            )
+        },
 )
 
 /** This pane, where the machine lays it out in its window. */
@@ -488,6 +508,41 @@ class FakeClient : Client {
     ): List<NoticeKind> {
         pushes += target to kinds
         return kinds
+    }
+
+    /** The marks set or taken off: host, session, on; what `setLater` does besides. */
+    val marked = mutableListOf<List<Any?>>()
+    var marking: () -> Unit = {}
+
+    override fun setLater(
+        host: String?,
+        session: String,
+        on: Boolean,
+    ) {
+        marked += listOf(host, session, on)
+        marking()
+    }
+
+    /** The notepad as the machine keeps it; the edits asked for; what `notepad` does before answering. */
+    val notes = mutableListOf<PaneNote>()
+    val edits = mutableListOf<NotepadEdit?>()
+    var noting: (NotepadEdit?) -> Unit = {}
+
+    override fun notepad(
+        host: String?,
+        session: String,
+        pane: ULong,
+        edit: NotepadEdit?,
+    ): List<PaneNote> {
+        edits += edit
+        noting(edit)
+        when (edit) {
+            is NotepadEdit.Add -> notes += PaneNote(edit.text, false)
+            is NotepadEdit.Send -> notes[edit.index.toInt()] = notes[edit.index.toInt()].copy(sent = true)
+            is NotepadEdit.Remove -> notes.removeAt(edit.index.toInt())
+            null -> Unit
+        }
+        return notes.toList()
     }
 
     override fun close() {

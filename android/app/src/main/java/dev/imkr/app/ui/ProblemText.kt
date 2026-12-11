@@ -43,6 +43,10 @@ fun problemText(problem: Problem): String =
             problem.detail
         }
 
+        Problem.TooOld -> {
+            stringResource(R.string.problem_too_old)
+        }
+
         is Problem.Internal -> {
             stringResource(R.string.problem_internal, problem.detail)
         }

@@ -1,6 +1,7 @@
 package dev.imkr.app.sessions
 
 import dev.imkr.app.pane.PaneAddress
+import uniffi.imkr_mobile.Session
 
 /** What the sessions screen asks for. */
 interface SessionsActions {
@@ -17,6 +18,12 @@ interface SessionsActions {
     fun questions(
         host: String?,
         session: String,
+    )
+
+    /** Marks [session] "later at the computer" ([on]), or takes the mark off. */
+    fun later(
+        session: Session,
+        on: Boolean,
     )
 
     /** Opens or shuts a group of the list, by its [Folds] key. */

@@ -53,6 +53,8 @@ class DictateScreenTest {
 
             override fun switchTo(pane: Pane) = Unit
 
+            override fun notes() = Unit
+
             override fun dictate(step: DictateStep) {
                 asked += step.toString()
             }

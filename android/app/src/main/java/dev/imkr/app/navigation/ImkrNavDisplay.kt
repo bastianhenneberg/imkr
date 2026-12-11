@@ -35,6 +35,9 @@ import dev.imkr.app.pairing.PairViewModel
 import dev.imkr.app.pairing.phoneName
 import dev.imkr.app.pane.DictateStep
 import dev.imkr.app.pane.Microphone
+import dev.imkr.app.pane.Notepad
+import dev.imkr.app.pane.NotesActions
+import dev.imkr.app.pane.NotesViewModel
 import dev.imkr.app.pane.OnThePhone
 import dev.imkr.app.pane.PaneActions
 import dev.imkr.app.pane.PaneAddress
@@ -61,6 +64,7 @@ import uniffi.imkr_mobile.Paired
 import uniffi.imkr_mobile.Pane
 import uniffi.imkr_mobile.PaneFit
 import uniffi.imkr_mobile.PaneKey
+import uniffi.imkr_mobile.Session
 
 /** The app's screens, by [AppViewModel.backStack]. */
 @Composable
@@ -150,10 +154,13 @@ private fun PaneEntry(
                 graph.seen,
             )
         }
+    val notes = viewModel { NotesViewModel(graph.core.connect(paired), graph.io, route.at) }
     val state by pane.state.collectAsStateWithLifecycle()
     val session by windows.session.collectAsStateWithLifecycle()
+    val notepad by notes.state.collectAsStateWithLifecycle()
+    var noting by rememberSaveable { mutableStateOf(false) }
     val resources = LocalResources.current
-    if (state.unpaired) {
+    if (state.unpaired || notepad.unpaired) {
         LaunchedEffect(Unit) { navigation.forget(PairAgain.Revoked) }
     }
     val actions =
@@ -181,13 +188,38 @@ private fun PaneEntry(
                     navigation.switchTo(Route.Pane(at, label))
                 }
 
+                override fun notes() {
+                    notes.refresh()
+                    noting = true
+                }
+
                 override fun dictate(step: DictateStep) = pane.dictation.take(step)
             }
         }
     // No recording in the background: leaving the app drops what is being recorded.
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { pane.dictation.cancel() }
-    val heading = PaneHeading(route.label, session, route.at.pane, navigation.paneLayout)
+    // The notepad as last read here, else as the session list counted it.
+    val counted = session?.panes?.firstOrNull { it.id == route.at.pane }?.notes
+    val waiting = notepad.open ?: counted?.toInt() ?: 0
+    val heading = PaneHeading(route.label, session, route.at.pane, navigation.paneLayout, waiting)
     PaneScreen(heading, state, pane.draft, actions)
+    if (noting) {
+        val noteActions =
+            remember(notes) {
+                object : NotesActions {
+                    override fun add() = notes.add()
+
+                    override fun send(index: Int) = notes.send(index)
+
+                    override fun remove(index: Int) = notes.remove(index)
+
+                    override fun close() {
+                        noting = false
+                    }
+                }
+            }
+        Notepad(notepad, notes.draft, noteActions)
+    }
 }
 
 /** The question board of [route]'s session, read and answered through the pairing. */
@@ -264,6 +296,11 @@ private fun Sessions(
                     host: String?,
                     session: String,
                 ) = navigation.open(Route.Questions(host, session))
+
+                override fun later(
+                    session: Session,
+                    on: Boolean,
+                ) = sessions.later(session.host, session.name, on)
 
                 override fun fold(
                     key: String,

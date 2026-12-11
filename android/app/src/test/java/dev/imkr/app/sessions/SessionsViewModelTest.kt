@@ -142,6 +142,38 @@ class SessionsViewModelTest {
         }
 
     @Test
+    fun `a mark for later goes to the machine, and the list is read again`() =
+        runTest(main.dispatcher) {
+            val vm = viewModel()
+            look(vm)
+            vm.later("laptop", "site", on = true)
+            runCurrent()
+            vm.later(null, "imkr", on = false)
+            runCurrent()
+            assertEquals(listOf(listOf<Any?>("laptop", "site", true), listOf<Any?>(null, "imkr", false)), client.marked)
+            assertEquals(3, client.calls)
+            assertEquals(SessionsUiState.Shown(STATE), vm.state.value)
+        }
+
+    @Test
+    fun `a mark an older machine cannot keep says so apart from the list`() =
+        runTest(main.dispatcher) {
+            val vm = viewModel()
+            look(vm)
+            client.marking = { throw ClientException.TooOld() }
+            vm.later(null, "imkr", on = true)
+            runCurrent()
+            val shown = vm.state.value as SessionsUiState.Shown
+            assertEquals(Problem.TooOld, shown.markProblem)
+            // The list itself is up to date.
+            assertEquals(null, shown.problem)
+            client.marking = {}
+            vm.later(null, "imkr", on = true)
+            runCurrent()
+            assertEquals(null, (vm.state.value as SessionsUiState.Shown).markProblem)
+        }
+
+    @Test
     fun `a revoked device stops asking`() =
         runTest(main.dispatcher) {
             client.answer = { throw ClientException.NotPaired() }

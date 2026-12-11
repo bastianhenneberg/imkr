@@ -9,13 +9,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.github.takahirom.roborazzi.captureScreenRoboImage
@@ -23,6 +28,9 @@ import dev.imkr.app.core.Problem
 import dev.imkr.app.pane.DictateStep
 import dev.imkr.app.pane.DictationPhase
 import dev.imkr.app.pane.DictationUi
+import dev.imkr.app.pane.Notepad
+import dev.imkr.app.pane.NotesActions
+import dev.imkr.app.pane.NotesViewModel
 import dev.imkr.app.pane.PaneActions
 import dev.imkr.app.pane.PaneAddress
 import dev.imkr.app.pane.PaneHeading
@@ -42,6 +50,8 @@ import dev.imkr.app.settings.SettingsActions
 import dev.imkr.app.settings.SettingsFacts
 import dev.imkr.app.settings.SettingsScreen
 import dev.imkr.app.ui.ImkrTheme
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -55,7 +65,9 @@ import uniffi.imkr_mobile.Machine
 import uniffi.imkr_mobile.Pane
 import uniffi.imkr_mobile.PaneFit
 import uniffi.imkr_mobile.PaneKey
+import uniffi.imkr_mobile.PaneNote
 import uniffi.imkr_mobile.PaneSpan
+import uniffi.imkr_mobile.Session
 import uniffi.imkr_mobile.State
 import java.util.TimeZone
 
@@ -90,6 +102,11 @@ class ScreenshotTest {
             ) = Unit
 
             override fun settings(device: String) = Unit
+
+            override fun later(
+                session: Session,
+                on: Boolean,
+            ) = Unit
         }
 
     private val paneActions =
@@ -111,6 +128,8 @@ class ScreenshotTest {
             override fun switchTo(pane: Pane) = Unit
 
             override fun dictate(step: DictateStep) = Unit
+
+            override fun notes() = Unit
         }
 
     private fun capture(
@@ -182,6 +201,83 @@ class ScreenshotTest {
 
     @Test
     fun `sessions as they start`() = sessions("sessions_start", emptyMap())
+
+    @Test
+    fun `sessions, two marked for later at the computer`() =
+        capture("sessions_later") {
+            val bar = SessionsBar("codingmachine", "Pixel 9")
+            SessionsScreen(bar, SessionsUiState.Shown(STATE.markedLater("imkr").markedLater("site")), sessionActions)
+        }
+
+    /** The long press's menu over the list: a window of its own, so the whole screen is captured. */
+    @Test
+    @OptIn(ExperimentalRoborazziApi::class)
+    fun `a long press on a session offers to mark it`() {
+        compose.setContent {
+            ImkrTheme {
+                SessionsScreen(SessionsBar("codingmachine", "Pixel 9"), SessionsUiState.Shown(STATE), sessionActions)
+            }
+        }
+        compose.onNode(hasText("android4-design") and hasClickAction()).performTouchInput { longClick() }
+        // Past the press's ripple, which would otherwise be caught at a different step each run.
+        compose.mainClock.advanceTimeBy(RIPPLE_DONE)
+        compose.waitForIdle()
+        captureScreenRoboImage("src/test/screenshots/sessions_later_menu.png")
+    }
+
+    /**
+     * The pane with its notepad over it, the notes as [client] keeps them;
+     * [then] taps on the sheet before the whole screen is captured.
+     */
+    @OptIn(ExperimentalRoborazziApi::class, ExperimentalCoroutinesApi::class)
+    private fun notepad(
+        name: String,
+        client: FakeClient,
+        then: () -> Unit = {},
+    ) {
+        val notes = NotesViewModel(client, UnconfinedTestDispatcher(), PaneAddress(null, "android4-design", 0u))
+        compose.setContent {
+            ImkrTheme {
+                val state by notes.state.collectAsStateWithLifecycle()
+                val heading = PaneHeading("claude in android4-design", notes = state.open ?: 0)
+                PaneScreen(heading, PaneUiState(text = WIDE_PANE, phoneSize = false), TextFieldState(), paneActions)
+                val actions =
+                    object : NotesActions {
+                        override fun add() = notes.add()
+
+                        override fun send(index: Int) = notes.send(index)
+
+                        override fun remove(index: Int) = notes.remove(index)
+
+                        override fun close() = Unit
+                    }
+                Notepad(state, notes.draft, actions)
+            }
+        }
+        compose.waitForIdle()
+        then()
+        compose.waitForIdle()
+        captureScreenRoboImage("src/test/screenshots/$name.png")
+    }
+
+    private fun withNotes() =
+        FakeClient().apply {
+            notes += PaneNote("Run the screenshot tests again once the icons are in", false)
+            notes += PaneNote("Check the landscape layout of the notepad", false)
+            notes += PaneNote("Look at the old idea about folds", true)
+        }
+
+    @Test
+    fun `the notepad, empty`() = notepad("notepad_empty", FakeClient())
+
+    @Test
+    fun `the notepad with notes, one handed over before`() = notepad("notepad_notes", withNotes())
+
+    @Test
+    fun `a note handed to the agent from the notepad`() =
+        notepad("notepad_handed", withNotes()) {
+            compose.onAllNodesWithContentDescription("Hand to the agent")[0].performClick()
+        }
 
     @Test
     fun `sessions all open`() = sessions("sessions_open", mapOf("closed:codingmachine" to true, "off:desktop" to true))
@@ -462,6 +558,9 @@ class ScreenshotTest {
 
 private const val PHONE = "w412dp-h915dp-xxhdpi"
 private const val LANDSCAPE = "w915dp-h412dp-land-xxhdpi"
+
+/** Milliseconds after which a press's ripple has faded. */
+private const val RIPPLE_DONE = 2_000L
 
 /** A line of code in the screen of a pane. */
 private val ARRANGE =

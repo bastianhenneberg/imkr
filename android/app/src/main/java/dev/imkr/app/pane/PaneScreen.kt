@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -22,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextOverflow
@@ -29,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import dev.imkr.app.R
 import dev.imkr.app.ui.BAR_HEIGHT
 import dev.imkr.app.ui.BarToggle
+import dev.imkr.app.ui.Tipped
 import dev.imkr.app.ui.problemText
 
 /**
@@ -82,7 +86,8 @@ fun PaneScreen(
 
 /**
  * The pane's title, back, the switch that shows the window's layout (when
- * the window has more than one pane) and the phone size switch, in a low bar.
+ * the window has more than one pane), the notepad with its number of notes
+ * and the phone size switch, in a low bar.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -118,6 +123,7 @@ private fun PaneBar(
                 val layout = stringResource(R.string.pane_layout)
                 BarToggle(R.drawable.ic_layout, layout, heading.layout, actions::showLayout)
             }
+            NotesButton(heading.notes, actions::notes)
             val phoneSize = stringResource(R.string.pane_phone_size)
             BarToggle(R.drawable.ic_phone_size, phoneSize, phoneSizeOn) { on ->
                 // The place in the text means something else at the other size: start over.
@@ -126,6 +132,22 @@ private fun PaneBar(
             }
         },
     )
+}
+
+/** The notepad's button: its notes waiting for the agent as a small number on it. */
+@Composable
+private fun NotesButton(
+    count: Int,
+    onClick: () -> Unit,
+) {
+    val label = pluralStringResource(R.plurals.pane_notes, count, count)
+    Tipped(label) {
+        IconButton(onClick = onClick) {
+            BadgedBox(badge = { if (count > 0) Badge { Text("$count") } }) {
+                Icon(painterResource(R.drawable.ic_notes), contentDescription = label)
+            }
+        }
+    }
 }
 
 @Composable

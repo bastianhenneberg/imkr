@@ -22,6 +22,10 @@
     <string name="sessions_update">The machine runs imkr %1$s: get the app for it</string>
     <string name="sessions_retry">Try again</string>
     <string name="sessions_stale">Not up to date: %1$s</string>
+    <string name="sessions_not_marked">Not marked: %1$s</string>
+    <string name="sessions_later">Later at the computer</string>
+    <string name="sessions_later_off">Not later any more</string>
+    <string name="sessions_later_said">Marked for later at the computer, from %1$s</string>
     <string name="sessions_none">no sessions</string>
     <string name="sessions_off">off</string>
     <string name="sessions_closed">Closed (%1$d)</string>
@@ -122,6 +126,18 @@
     <string name="pane_back">Back</string>
     <string name="pane_phone_size">Phone size</string>
     <string name="pane_layout">Panes of the window</string>
+    <plurals name="pane_notes">
+        <item quantity="one">Notepad, %1$d note waiting</item>
+        <item quantity="other">Notepad, %1$d notes waiting</item>
+    </plurals>
+    <string name="notes_title">Notes for the agent</string>
+    <string name="notes_how">A note waits here until you hand it over; then it is typed in once the agent is idle, never into a question.</string>
+    <string name="notes_none">No notes yet.</string>
+    <string name="notes_field">A note</string>
+    <string name="notes_add">Add</string>
+    <string name="notes_send">Hand to the agent</string>
+    <string name="notes_copy">Copy</string>
+    <string name="notes_remove">Remove</string>
     <string name="pane_stale">Not up to date: %1$s</string>
     <string name="pane_input">Text for the pane</string>
     <string name="pane_send">Send</string>
@@ -168,5 +184,6 @@
     <string name="problem_wrong_certificate">%1$s is not the machine this phone was paired with: it did not show the certificate from the pairing. If the machine got a new one (imkr remote rotate-cert), pair again; if not, someone may be in between.</string>
     <string name="problem_unreachable">Cannot reach %1$s, port %2$d: %3$s.</string>
     <string name="problem_server">The machine said: %1$s (HTTP %2$d).</string>
+    <string name="problem_too_old">The imkr on the machine is too old for this: update it there.</string>
     <string name="problem_internal">The app\'s core failed: %1$s. This is a bug in imkr.</string>
 </resources>

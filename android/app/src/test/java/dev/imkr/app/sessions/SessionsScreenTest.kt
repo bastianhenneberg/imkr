@@ -39,6 +39,7 @@ import dev.imkr.app.FakeClient
 import dev.imkr.app.FakeFoldStore
 import dev.imkr.app.STATE
 import dev.imkr.app.core.Problem
+import dev.imkr.app.markedLater
 import dev.imkr.app.pane.PaneAddress
 import dev.imkr.app.ui.Honey
 import dev.imkr.app.update.Release
@@ -49,6 +50,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import uniffi.imkr_mobile.Session
 
 @RunWith(RobolectricTestRunner::class)
 class SessionsScreenTest {
@@ -59,6 +61,7 @@ class SessionsScreenTest {
     private val folded = mutableListOf<Pair<String, Boolean>>()
     private val settingsFor = mutableListOf<String>()
     private val boards = mutableListOf<Pair<String?, String>>()
+    private val marks = mutableListOf<Pair<String, Boolean>>()
 
     private val actions =
         object : SessionsActions {
@@ -89,6 +92,13 @@ class SessionsScreenTest {
 
             override fun settings(device: String) {
                 settingsFor += device
+            }
+
+            override fun later(
+                session: Session,
+                on: Boolean,
+            ) {
+                marks += session.name to on
             }
         }
 
@@ -167,6 +177,35 @@ class SessionsScreenTest {
         compose.onNodeWithContentDescription("Window 1 imkr, 1 pane").assertExists()
         compose.onNodeWithContentDescription("Window 2 imkr, 1 pane").assertExists()
         compose.onNodeWithText("1 world", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun `a long press marks a session for later, and nothing is opened`() {
+        show(SessionsUiState.Shown(STATE))
+        compose.onNodeWithText("Later at the computer").assertDoesNotExist()
+        compose.onNode(hasText("android4-design") and hasClickAction()).performTouchInput { longClick() }
+        compose.onNodeWithText("Later at the computer").performClick()
+        assertEquals(listOf("android4-design" to true), marks)
+        assertEquals(emptyList<Pair<PaneAddress, String>>(), opened)
+        compose.onNodeWithText("Later at the computer").assertDoesNotExist()
+    }
+
+    @Test
+    fun `a marked session shows its mark, and the long press takes it off`() {
+        show(SessionsUiState.Shown(STATE.markedLater("imkr")))
+        compose.onNodeWithContentDescription("Marked for later at the computer, from pixel").assertExists()
+        compose.onNode(hasText("imkr") and hasClickAction()).performTouchInput { longClick() }
+        compose.onNodeWithText("Later at the computer").assertDoesNotExist()
+        compose.onNodeWithText("Not later any more").performClick()
+        assertEquals(listOf("imkr" to false), marks)
+    }
+
+    @Test
+    fun `a mark that failed says so over the list`() {
+        show(SessionsUiState.Shown(STATE, markProblem = Problem.TooOld))
+        val said = "Not marked: The imkr on the machine is too old for this: update it there."
+        compose.onNodeWithText(said).assertExists()
+        compose.onNodeWithText("Not up to date", substring = true).assertDoesNotExist()
     }
 
     @Test

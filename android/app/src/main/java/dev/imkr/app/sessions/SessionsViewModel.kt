@@ -30,7 +30,8 @@ sealed interface SessionsUiState {
     /**
      * What the machine showed last; [problem] if the latest look failed;
      * [folds] the groups opened or shut by hand, by [Folds] key; [update] the
-     * machine's imkr release when it is newer than this app.
+     * machine's imkr release when it is newer than this app; [markProblem] if
+     * marking a session "later at the computer" (or taking it off) failed.
      */
     data class Shown(
         val state: State,
@@ -38,6 +39,7 @@ sealed interface SessionsUiState {
         val refreshing: Boolean = false,
         val problem: Problem? = null,
         val folds: Map<String, Boolean> = emptyMap(),
+        val markProblem: Problem? = null,
     ) : SessionsUiState
 
     /** Nothing to show yet: the first look failed. */
@@ -68,6 +70,7 @@ class SessionsViewModel(
     private val refreshes = Channel<Unit>(Channel.CONFLATED)
     private var last: SessionsUiState = SessionsUiState.Loading
     private val folds = MutableStateFlow(emptyMap<String, Boolean>())
+    private val markProblem = MutableStateFlow<Problem?>(null)
 
     init {
         viewModelScope.launch {
@@ -90,11 +93,31 @@ class SessionsViewModel(
                 }
             }
         }.combine(folds) { shown, folds -> if (shown is SessionsUiState.Shown) shown.copy(folds = folds) else shown }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), last)
+            .combine(markProblem) { shown, problem ->
+                if (shown is SessionsUiState.Shown) shown.copy(markProblem = problem) else shown
+            }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), last)
 
     /** Pull to refresh, or retry after a failure. */
     fun refresh() {
         refreshes.trySend(Unit)
+    }
+
+    /**
+     * Marks [session] (on [host] behind the machine) "later at the computer"
+     * from this phone, or takes the mark off ([on] false); the list is read
+     * again, so it shows what the machine now says.
+     */
+    fun later(
+        host: String?,
+        session: String,
+        on: Boolean,
+    ) {
+        markProblem.value = null
+        viewModelScope.launch {
+            val marked = withContext(io) { asking { client.setLater(host, session, on) } }
+            markProblem.value = (marked as? Answer.Err)?.problem
+            refresh()
+        }
     }
 
     /** Opens or shuts the group [key], and keeps it so. */

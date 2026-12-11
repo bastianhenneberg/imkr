@@ -101,6 +101,10 @@ class PaneScreenTest {
             override fun dictate(step: DictateStep) {
                 asked += "dictate $step"
             }
+
+            override fun notes() {
+                asked += "notes"
+            }
         }
 
     private fun show(state: PaneUiState) {
@@ -475,6 +479,26 @@ class PaneScreenTest {
             .assertIsOn()
             .performClick()
         assertEquals(listOf<Any>("phone size off"), asked)
+    }
+
+    @Test
+    fun `the notepad's button counts the notes waiting and opens it`() {
+        val heading = PaneHeading("claude in work", notes = 2)
+        compose.setContent { PaneScreen(heading, PaneUiState(text = "$ "), draft, actions) }
+        compose
+            .onNodeWithContentDescription("Notepad, 2 notes waiting")
+            .assertTouchWidthIsEqualTo(48.dp)
+            .assertTouchHeightIsEqualTo(48.dp)
+            .performClick()
+        compose.onNodeWithText("2", useUnmergedTree = true).assertExists()
+        assertEquals(listOf<Any>("notes"), asked)
+    }
+
+    @Test
+    fun `without notes waiting the button carries no number`() {
+        show(PaneUiState(text = "$ "))
+        compose.onNodeWithContentDescription("Notepad, 0 notes waiting").assertExists()
+        compose.onNodeWithText("0", useUnmergedTree = true).assertDoesNotExist()
     }
 
     @Test

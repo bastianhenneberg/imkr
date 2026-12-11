@@ -29,6 +29,9 @@ interface PaneActions {
     /** Another pane of the session, from the window tabs or the layout. */
     fun switchTo(pane: Pane)
 
+    /** Opens the pane's notepad. */
+    fun notes()
+
     /** The microphone's [step]: pressed, let go, taken away, or its permission refused. */
     fun dictate(step: DictateStep)
 }
