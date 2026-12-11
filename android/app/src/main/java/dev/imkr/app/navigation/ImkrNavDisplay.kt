@@ -42,6 +42,7 @@ import dev.imkr.app.sessions.SessionsViewModel
 import dev.imkr.app.ui.SecureWindow
 import uniffi.imkr_mobile.NoticeKind
 import uniffi.imkr_mobile.Paired
+import uniffi.imkr_mobile.PaneFit
 import uniffi.imkr_mobile.PaneKey
 
 /** The app's screens, by [AppViewModel.backStack]. */
@@ -82,7 +83,10 @@ fun ImkrNavDisplay(
                     // Terminal content is private: no screenshots, no recents thumbnail.
                     SecureWindow()
                     val paired = navigation.paired ?: return@entry
-                    val pane = viewModel { PaneViewModel(graph.core.connect(paired), graph.io, route.at) }
+                    val pane =
+                        viewModel {
+                            PaneViewModel(graph.core.connect(paired), graph.io, route.at, graph.phoneSize, graph.scope)
+                        }
                     val state by pane.state.collectAsStateWithLifecycle()
                     if (state.unpaired) {
                         LaunchedEffect(Unit) { navigation.forget(PairAgain.Revoked) }
@@ -95,6 +99,10 @@ fun ImkrNavDisplay(
                                 override fun key(key: PaneKey) = pane.key(key)
 
                                 override fun back() = navigation.back()
+
+                                override fun fit(fit: PaneFit) = pane.fit(fit)
+
+                                override fun phoneSize(on: Boolean) = pane.phoneSize(on)
                             }
                         }
                     PaneScreen(route.label, state, pane.draft, actions)

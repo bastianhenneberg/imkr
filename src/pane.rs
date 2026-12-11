@@ -447,6 +447,12 @@ pub struct Pane {
     /// Connections showing this pane elsewhere (`imkr attach-pane`): they
     /// get its output as read, unchanged.
     taps: Taps,
+    /// Phones showing this pane at their own size (`Request::Fit`), each
+    /// until its lease runs out; see `hold`.
+    holds: Vec<Hold>,
+    /// The size the pane had before the first hold, given back when the
+    /// last one goes.
+    held_from: Option<(u16, u16)>,
     /// For a pane showing one of another machine: the agent running there
     /// and its state, as imkr there tells (`links::Piece::Remote`).
     remote: Arc<Mutex<Option<(String, AgentState)>>>,
@@ -466,6 +472,14 @@ const TAPPED_HISTORY: usize = 2000;
 /// See `Pane::taps`. Bounded: a tap that falls this far behind is cut off,
 /// rather than holding up the pane or filling memory.
 type Taps = Arc<Mutex<Vec<Tap>>>;
+
+/// A phone showing the pane at its size, see `Pane::hold`.
+struct Hold {
+    holder: String,
+    rows: u16,
+    cols: u16,
+    until: Instant,
+}
 
 /// See `Pane::tap`.
 struct Tap {
@@ -795,6 +809,8 @@ impl Pane {
             reader: None,
             released: false,
             taps: Arc::default(),
+            holds: Vec::new(),
+            held_from: None,
             remote: Arc::default(),
             accounts: std::collections::BTreeMap::default(),
             shown_account: None,
@@ -997,6 +1013,64 @@ impl Pane {
     /// keep the size of a terminal that no longer shows it.
     pub fn untap(&self, id: u64) {
         self.taps.lock_ok().retain(|tap| tap.id != id);
+    }
+
+    /// Shows the pane on `holder`'s screen at `size` (rows, columns) until
+    /// `until`, or with `None` stops showing it there. While held the pane
+    /// takes the smallest size held, as the screen takes the smallest
+    /// client's; once no hold is left it gets back the size it had before.
+    /// A phone can vanish without a word: its hold lasts only as long as it
+    /// keeps renewing it, see `expire_holds`.
+    pub fn hold(&mut self, holder: &str, size: Option<(u16, u16)>, until: Instant) -> Result<()> {
+        self.holds.retain(|hold| hold.holder != holder);
+        if let Some((rows, cols)) = size {
+            self.holds.push(Hold {
+                holder: holder.to_owned(),
+                rows,
+                cols,
+                until,
+            });
+        }
+        self.fit_holds()
+    }
+
+    /// Drops the holds whose lease ran out by `now`.
+    pub fn expire_holds(&mut self, now: Instant) -> Result<()> {
+        let before = self.holds.len();
+        self.holds.retain(|hold| hold.until > now);
+        if self.holds.len() == before {
+            return Ok(());
+        }
+        self.fit_holds()
+    }
+
+    /// Gives the pane the size its place in the layout has: now, or while
+    /// a phone holds it, once the last hold goes, so it comes back at the
+    /// size the layout has by then (a client's window grew meanwhile).
+    pub fn lay_out(&mut self, rows: u16, cols: u16) -> Result<()> {
+        match &mut self.held_from {
+            Some(own) => {
+                *own = (rows.max(1), cols.max(1));
+                Ok(())
+            }
+            None => self.resize(rows, cols),
+        }
+    }
+
+    fn fit_holds(&mut self) -> Result<()> {
+        let rows = self.holds.iter().map(|hold| hold.rows).min();
+        let cols = self.holds.iter().map(|hold| hold.cols).min();
+        match rows.zip(cols) {
+            Some((rows, cols)) => {
+                let size = self.size;
+                self.held_from.get_or_insert(size);
+                self.resize(rows, cols)
+            }
+            None => match self.held_from.take() {
+                Some((rows, cols)) => self.resize(rows, cols),
+                None => Ok(()),
+            },
+        }
     }
 
     /// Rows and columns.
@@ -1674,6 +1748,79 @@ fn wait_readable(pty: RawFd, wake: RawFd) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A pane of 12 rows and 60 columns running `cat`.
+    fn cat_pane() -> Pane {
+        let (events, rx) = std::sync::mpsc::channel();
+        // Kept alive by the reader thread for as long as the pane reads.
+        std::mem::forget(rx);
+        let command = ["cat".to_owned()];
+        Pane::spawn(
+            Spawn {
+                id: 3,
+                rows: 12,
+                cols: 60,
+                cwd: None,
+                command: &command,
+                socket: Path::new("/nonexistent/imkr-test.sock"),
+                accounts: &std::collections::BTreeMap::default(),
+            },
+            events,
+        )
+        .unwrap()
+    }
+
+    /// A phone's size holds the pane while its lease lasts; two phones
+    /// give the smaller one; when the last goes, by leaving or by its
+    /// lease running out, the pane has its own size again.
+    #[test]
+    fn a_phone_holds_its_size_until_it_leaves_or_its_lease_ends() {
+        let mut pane = cat_pane();
+        let now = Instant::now();
+        let lease = Duration::from_secs(12);
+        pane.hold("phone", Some((40, 48)), now + lease).unwrap();
+        assert_eq!(pane.size(), (40, 48));
+        // The pty itself, as the program asks it.
+        let pty = pane.master.get_size().unwrap();
+        assert_eq!((pty.rows, pty.cols), (40, 48));
+        // Turned: the same phone, a new size, no second hold.
+        pane.hold("phone", Some((20, 90)), now + lease).unwrap();
+        assert_eq!(pane.size(), (20, 90));
+        // A second phone: each side the smaller.
+        pane.hold("tablet", Some((30, 70)), now + lease * 2)
+            .unwrap();
+        assert_eq!(pane.size(), (20, 70));
+        // The first leaves: the second's size.
+        pane.hold("phone", None, now).unwrap();
+        assert_eq!(pane.size(), (30, 70));
+        // Not yet run out.
+        pane.expire_holds(now + lease).unwrap();
+        assert_eq!(pane.size(), (30, 70));
+        // Run out: the size from before the first hold.
+        pane.expire_holds(now + lease * 2).unwrap();
+        assert_eq!(pane.size(), (12, 60));
+        // Leaving gives it back at once too.
+        pane.hold("phone", Some((40, 48)), now + lease).unwrap();
+        pane.hold("phone", None, now).unwrap();
+        assert_eq!(pane.size(), (12, 60));
+    }
+
+    /// The layout changes while a phone holds the pane: the pane keeps the
+    /// phone's size, and comes back at the layout's new size, not the old.
+    #[test]
+    fn a_held_pane_comes_back_at_the_layouts_new_size() {
+        let mut pane = cat_pane();
+        let now = Instant::now();
+        pane.hold("phone", Some((40, 48)), now + Duration::from_secs(12))
+            .unwrap();
+        pane.lay_out(30, 100).unwrap();
+        assert_eq!(pane.size(), (40, 48));
+        pane.hold("phone", None, now).unwrap();
+        assert_eq!(pane.size(), (30, 100));
+        // Not held: the layout's size at once.
+        pane.lay_out(20, 80).unwrap();
+        assert_eq!(pane.size(), (20, 80));
+    }
 
     /// A screen of `cols` columns showing `bytes`.
     fn shown(bytes: &str, cols: u16) -> crate::term::Parser {

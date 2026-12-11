@@ -1575,7 +1575,11 @@ fn route(here: &Here, request: &HttpRequest) -> Response {
         }
         ("POST", "/api/send") if request.same_origin() => send(&request.body),
         ("POST", "/api/keys") if request.same_origin() => keys(&request.body),
-        ("POST", "/api/read") if request.same_origin() => read(&request.body),
+        ("POST", "/api/read" | "/api/release") if request.same_origin() => match &device {
+            Some(device) if request.path == "/api/read" => read(&request.body, &device.name),
+            Some(device) => release(&request.body, &device.name),
+            None => Response::error("401 Unauthorized", "not paired"),
+        },
         ("POST", "/api/push") if request.same_origin() => match &device {
             Some(device) => set_push(&here.dir, device, &request.body),
             None => Response::error("401 Unauthorized", "not paired"),
@@ -1779,22 +1783,39 @@ struct ReadPane {
     /// The last lines, history included; the screen alone without.
     #[serde(default)]
     lines: Option<usize>,
+    /// The device's own size for the pane, renewed with every read: the
+    /// pane takes it for `app::FIT_LEASE` (`Request::Fit`).
+    #[serde(default)]
+    fit: Option<FitSize>,
+}
+
+#[derive(Deserialize)]
+struct FitSize {
+    cols: u16,
+    rows: u16,
 }
 
 /// The text of a pane (`Request::Read`), for the app's pane view:
-/// `{"text": …}`.
-fn read(body: &[u8]) -> Response {
+/// `{"text": …}`. With `fit` the pane takes the size of `device`'s screen
+/// first, see `fit`.
+fn read(body: &[u8], device: &str) -> Response {
     let Ok(read) = serde_json::from_slice::<ReadPane>(body) else {
         return Response::error("400 Bad Request", "expected session, pane");
     };
     let lines = read.lines.map(|n| n.min(READ_LINES));
+    let size = read.fit.as_ref().map(|fit| (fit.rows, fit.cols));
     if let Some(host) = &read.host {
         let reply = known_machine(host, &read.session).and_then(|()| {
             let pane = read.pane.to_string();
             let lines = lines.map(|n| n.to_string());
+            let fit = size.map(|(rows, cols)| format!("{cols}x{rows}"));
             let mut args = vec!["-s", read.session.as_str(), "read", "--pane", &pane];
             if let Some(lines) = &lines {
                 args.extend(["--lines", lines]);
+            }
+            // An older imkr there reads on without these.
+            if let Some(fit) = &fit {
+                args.extend(["--fit", fit, "--holder", device]);
             }
             crate::client::remote_output(host, &args, "")
         });
@@ -1807,6 +1828,9 @@ fn read(body: &[u8]) -> Response {
         };
     }
     let reply = session_path(&read.session).and_then(|path| {
+        if size.is_some() {
+            fit(&path, read.pane, device, size);
+        }
         crate::client::request_at(
             &path,
             Request::Read {
@@ -1817,6 +1841,59 @@ fn read(body: &[u8]) -> Response {
     });
     match reply {
         Ok(value) => Response::json(&serde_json::json!({ "text": value["text"] })),
+        Err(e) => Response::error("409 Conflict", &format!("{e:#}")),
+    }
+}
+
+/// Gives pane `pane` of the session at `socket` the size of `device`'s
+/// screen, or with `None` its own size back (`Request::Fit`). Never in the
+/// way of reading: a session started by an older imkr does not know it,
+/// and its pane is read at its own size.
+fn fit(socket: &Path, pane: PaneId, device: &str, size: Option<(u16, u16)>) {
+    let asked = Request::Fit {
+        pane,
+        holder: device.to_owned(),
+        size,
+    };
+    if let Err(e) = crate::client::request_at(socket, asked) {
+        eprintln!("imkr remote: pane {pane} keeps its size: {e:#}");
+    }
+}
+
+#[derive(Deserialize)]
+struct ReleasePane {
+    #[serde(default)]
+    host: Option<String>,
+    session: String,
+    pane: PaneId,
+}
+
+/// `device` stops showing a pane at its size (`/api/read` with `fit`):
+/// it gets its own size back right away, not only when the lease ends.
+fn release(body: &[u8], device: &str) -> Response {
+    let Ok(release) = serde_json::from_slice::<ReleasePane>(body) else {
+        return Response::error("400 Bad Request", "expected session, pane");
+    };
+    let pane = release.pane.to_string();
+    let reply = match &release.host {
+        Some(host) => known_machine(host, &release.session).and_then(|()| {
+            let args = [
+                "-s",
+                &release.session,
+                "read",
+                "--pane",
+                &pane,
+                "--fit",
+                "off",
+                "--holder",
+                device,
+            ];
+            crate::client::remote_output(host, &args, "").map(drop)
+        }),
+        None => session_path(&release.session).map(|path| fit(&path, release.pane, device, None)),
+    };
+    match reply {
+        Ok(()) => Response::json(&serde_json::json!({})),
         Err(e) => Response::error("409 Conflict", &format!("{e:#}")),
     }
 }

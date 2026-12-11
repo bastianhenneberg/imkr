@@ -11,7 +11,7 @@ mod http;
 mod notice;
 mod sessions;
 
-pub use client::{ClientError, ImkrClient, Paired, PaneKey, State, pair, upgrade_to_tls};
+pub use client::{ClientError, ImkrClient, Paired, PaneFit, PaneKey, State, pair, upgrade_to_tls};
 pub use notice::{Notice, NoticeError, NoticeKind, PushTarget, notices_between, parse_notice};
 pub use sessions::{AgentDot, AgentState, Machine, Pane, Session};
 

@@ -148,10 +148,14 @@ pub fn notify(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// `imkr read [--pane N] [--lines N]`: what is on a pane's screen, or its
-/// last N lines with the history.
+/// `imkr read [--pane N] [--lines N] [--fit COLSxROWS|off --holder NAME]`:
+/// what is on a pane's screen, or its last N lines with the history. With
+/// `--fit` the pane takes that size for `NAME` first, for a while
+/// (`Request::Fit`): how `imkr remote` reads a pane of another machine for
+/// a phone.
 pub fn read(args: &[String]) -> Result<()> {
-    const USAGE: &str = "usage: imkr read [--pane N | ADDRESS] [--lines N]";
+    const USAGE: &str =
+        "usage: imkr read [--pane N | ADDRESS] [--lines N] [--fit COLSxROWS|off --holder NAME]";
     // Without this, `--help` read the own pane.
     if wants_help(args) {
         println!("{USAGE}");
@@ -161,6 +165,32 @@ pub fn read(args: &[String]) -> Result<()> {
     let lines = take_value(&mut rest, "--lines")?
         .map(|n| n.parse::<usize>().context("--lines takes a number"))
         .transpose()?;
+    let fit = take_value(&mut rest, "--fit")?
+        .map(|fit| parse_fit(&fit))
+        .transpose()?;
+    let holder = take_value(&mut rest, "--holder")?;
+    let fit = match (fit, holder) {
+        (Some(size), Some(holder)) => Some((holder, size)),
+        (None, None) => None,
+        _ => bail!("--fit and --holder go together\n{USAGE}"),
+    };
+    // Never in the way of reading: a session started by an older imkr
+    // does not know `Fit`, and its pane is read at its own size.
+    let fitted = |socket: &std::path::Path, pane: PaneId| {
+        if let Some((holder, size)) = &fit {
+            let holder = holder.clone();
+            if let Err(e) = client::request_at(
+                socket,
+                Request::Fit {
+                    pane,
+                    holder,
+                    size: *size,
+                },
+            ) {
+                eprintln!("pane {pane} keeps its size: {e:#}");
+            }
+        }
+    };
     // An address as for `msg`: another session here, or another machine.
     if let [address] = rest.as_slice()
         && !address.starts_with('-')
@@ -173,6 +203,12 @@ pub fn read(args: &[String]) -> Result<()> {
             if let Some(lines) = &lines {
                 args.extend(["--lines", lines]);
             }
+            let fit_value = fit.as_ref().map(|(_, size)| {
+                size.map_or_else(|| "off".to_owned(), |(rows, cols)| format!("{cols}x{rows}"))
+            });
+            if let (Some(value), Some((holder, _))) = (&fit_value, &fit) {
+                args.extend(["--fit", value, "--holder", holder]);
+            }
             print!("{}", client::remote_output(&machine, &args, "")?);
             return Ok(());
         }
@@ -183,15 +219,29 @@ pub fn read(args: &[String]) -> Result<()> {
         };
         let panes = client::request_at(&socket, Request::List)?;
         let pane = find_pane(&panes, &who).with_context(|| format!("no pane {address}"))?;
+        fitted(&socket, pane);
         let value = client::request_at(&socket, Request::Read { pane, lines })?;
         println!("{}", value["text"].as_str().unwrap_or_default());
         return Ok(());
     }
     let pane =
         take_pane(&mut rest)?.context("which pane? `--pane N` or an address like api/claude")?;
+    fitted(&protocol::socket_path()?, pane);
     let value = client::request(Request::Read { pane, lines })?;
     println!("{}", value["text"].as_str().unwrap_or_default());
     Ok(())
+}
+
+/// `--fit`'s value: `COLSxROWS` as rows and columns, or `off` for `None`.
+fn parse_fit(fit: &str) -> Result<Option<(u16, u16)>> {
+    if fit == "off" {
+        return Ok(None);
+    }
+    let (cols, rows) = fit
+        .split_once('x')
+        .and_then(|(cols, rows)| Some((cols.parse::<u16>().ok()?, rows.parse::<u16>().ok()?)))
+        .with_context(|| format!("--fit takes COLSxROWS or off, not {fit:?}"))?;
+    Ok(Some((rows, cols)))
 }
 
 /// The pane `who` means in a session's pane list (`Request::List`): its
@@ -394,5 +444,19 @@ pub fn layout(args: &[String]) -> Result<()> {
             Ok(())
         }
         _ => bail!("usage: imkr layout ls | save NAME | NAME"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_fit;
+
+    #[test]
+    fn fit_is_columns_by_rows_or_off() {
+        assert_eq!(parse_fit("48x40").unwrap(), Some((40, 48)));
+        assert_eq!(parse_fit("off").unwrap(), None);
+        for wrong in ["48", "x40", "48x", "-1x40", "48*40", ""] {
+            assert!(parse_fit(wrong).is_err(), "{wrong:?}");
+        }
     }
 }

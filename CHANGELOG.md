@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- The Android app shows a pane at the phone's size: the pane takes as many columns and rows as fit
+  the screen at a readable 12 sp, so Claude Code and other programs redraw for the phone, also
+  when it is turned or the keyboard opens. It gets its own size back when the phone leaves the
+  pane or the app, or 12 seconds after the phone's last read if it just vanishes; at the size the
+  layout has by then. *Phone size* in the pane's top bar turns it off for the full-width view.
+- `POST /api/read` takes `fit` (the device's columns and rows), `POST /api/release` gives the pane
+  back; `imkr read --fit COLSxROWS|off --holder NAME` does the same for another machine's pane.
+  Two phones on one pane: the smaller size of the two.
+
 ## 0.21.157 — 2026-12-11
 
 - The release attaches the signed Android app: 0.21.156 signed it, but stopped before the upload

@@ -3,7 +3,8 @@ page on loopback and the apps' API over TLS on a port of its own, `imkr remote p
 code, and the core of the apps (mobile/core, its `examples/e2e.rs`) pairs over TLS with the
 link's certificate pinned, reads the state, types into a pane; the pane then shows the text,
 the core reads it back, and the user's Ctrl-C (which an agent may not type) stops the program
-in it. Another certificate pinned is refused; a pairing from before TLS moves to it.
+in it. Another certificate pinned is refused; a pairing from before TLS moves to it. A phone
+reading a pane with its own size gives the pane that size until it leaves or its lease runs out.
 
 Run: cargo build && cargo build -p imkr-mobile --example e2e && python3 tests/mobile_api.py
      [OUT_DIR]   (OUT_DIR keeps `imkr remote state` of the world, the shape the core reads)
@@ -11,7 +12,7 @@ Run: cargo build && cargo build -p imkr-mobile --example e2e && python3 tests/mo
 Guard (AGENTS.md): notifications off, notify-send and ssh shims first on PATH, buses
 pointed at sockets that do not exist, no DISPLAY/WAYLAND, own HOME/XDG/runtime, no IMKR_*.
 """
-import hashlib, json, os, shutil, socket, ssl, stat, subprocess, sys, tempfile, time, tomllib
+import fcntl, hashlib, http.client, json, pty, re, signal, struct, termios, threading, os, shutil, socket, ssl, stat, subprocess, sys, tempfile, time, tomllib
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -183,6 +184,98 @@ try:
         (OUT / 'e2e.jsonl').write_text(r.stdout)
     log = (root / 'remote.log').read_text()
     check('the remote log notes the pairing', 'paired device Pixel e2e' in log, log)
+
+    # The phone's own size: a second device, paired over loopback, reads a pane that says its
+    # size whenever it changes (SIGWINCH), as Claude Code redraws then.
+    code = next(l for l in cli('remote', 'pair').stdout.splitlines()
+                if 'Open on the device' in l).split('code=', 1)[1].split('&', 1)[0]
+    def api(path, body, token=None):
+        conn = http.client.HTTPConnection('127.0.0.1', PORT, timeout=30)
+        headers = {'Content-Type': 'application/json'}
+        if token:
+            headers['Authorization'] = 'Bearer ' + token
+        conn.request('POST', path, json.dumps(body), headers)
+        answer = conn.getresponse()
+        return answer.status, json.loads(answer.read() or b'{}')
+    status, paired = api('/api/pair', {'code': code, 'name': 'Proof phone'})
+    token = paired.get('token')
+    check('a second device pairs', status == 200 and token, (status, paired))
+    r = cli('-s', 'work', 'new', '--', 'sh', '-c',
+            "stty size; trap 'stty size' WINCH; while :; do sleep 0.1; done")
+    check('a pane that says its size', r.returncode == 0, r.stdout + r.stderr)
+    sized = max(p['pane'] for s in json.loads(cli('remote', 'state').stdout)['sessions']
+                if s['name'] == 'work' for p in s['all_panes'])
+    where = {'session': 'work', 'pane': sized}
+    def seen():
+        text = cli('-s', 'work', 'read', '--pane', str(sized)).stdout
+        sizes = re.findall(r'^(\d+) (\d+)$', text, re.M)
+        return sizes[-1] if sizes else None
+    def settles(want, within=5):
+        end = time.time() + within
+        while time.time() < end and seen() != want:
+            time.sleep(0.1)
+        return seen()
+    own = settles('never', 2)
+    check('the pane has a size of its own', own is not None,
+          cli('-s', 'work', 'read', '--pane', str(sized)).stdout)
+    status, read = api('/api/read', {**where, 'lines': 50, 'fit': {'cols': 48, 'rows': 20}}, token)
+    check('read with the phone\'s size', status == 200 and 'text' in read, (status, read))
+    check('the pane takes the phone\'s size', settles(('20', '48')) == ('20', '48'), seen())
+    time.sleep(1.5)
+    check('the layout leaves it at that size (many loop turns later)', seen() == ('20', '48'), seen())
+    status, read = api('/api/release', where, token)
+    check('released', status == 200, (status, read))
+    check('released: the pane has its own size again', settles(own) == own, (seen(), own))
+    api('/api/read', {**where, 'fit': {'cols': 60, 'rows': 15}}, token)
+    check('held again', settles(('15', '60')) == ('15', '60'), seen())
+    # The phone vanishes without a word: 12 s lease, the loop looks at least every 0.5 s.
+    time.sleep(11)
+    check('still held just before the lease runs out', seen() == ('15', '60'), seen())
+    check('the lease ran out: its own size again', settles(own, 4) == own, (seen(), own))
+    status, _ = api('/api/read', {**where, 'fit': {'cols': 48, 'rows': 20}})
+    check('no size for a stranger', status == 401 and settles(('20', '48'), 1) == own, (status, seen()))
+    r = cli('-s', 'work', 'read', '--pane', str(sized), '--fit', '50x22', '--holder', 'cli')
+    check('imkr read --fit, as imkr remote asks another machine', r.returncode == 0
+          and settles(('22', '50')) == ('22', '50'), (r.stderr, seen()))
+    r = cli('-s', 'work', 'read', '--pane', str(sized), '--fit', 'off', '--holder', 'cli')
+    check('imkr read --fit off gives it back', r.returncode == 0 and settles(own) == own,
+          (r.stderr, seen()))
+    status, _ = api('/api/release', where)
+    check('no release for a stranger', status == 401, status)
+
+    # A client attached at the computer, its window growing while the phone holds the pane:
+    # given back, the pane has the new layout size. (That it gets it in one step, never the
+    # old size in between, is Pane's unit test: the shell here folds two quick SIGWINCHs.)
+    def window(fd, rows, cols):
+        fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack('HHHH', rows, cols, 0, 0))
+    attached, fd = pty.fork()
+    if attached == 0:
+        os.execve(IMKR, [IMKR, '-s', 'work', 'attach'], env)
+    def drain():
+        try:
+            while os.read(fd, 65536):
+                pass
+        except OSError:
+            pass
+    threading.Thread(target=drain, daemon=True).start()
+    try:
+        window(fd, 30, 100)
+        os.kill(attached, signal.SIGWINCH)
+        laid = settles('never', 3)
+        check('attached: the pane has the layout\'s size', laid not in (None, own), (laid, own))
+        api('/api/read', {**where, 'fit': {'cols': 48, 'rows': 20}}, token)
+        check('held while a client is attached', settles(('20', '48')) == ('20', '48'), seen())
+        window(fd, 45, 160)
+        os.kill(attached, signal.SIGWINCH)
+        time.sleep(1.5)
+        check('the window grew: still held', seen() == ('20', '48'), seen())
+        api('/api/release', where, token)
+        grown = settles('never', 3)
+        check('given back: the grown layout size, wider than before',
+              grown and int(grown[1]) > int(laid[1]), (grown, laid))
+    finally:
+        os.kill(attached, signal.SIGTERM)
+        os.waitpid(attached, 0)
     said = (root / 'remote.out').read_text()
     check('imkr remote says where the apps reach it over TLS, and the certificate',
           f'TLS on 127.0.0.1:{TLS_PORT}, certificate SHA-256 {shown}' in said, said)

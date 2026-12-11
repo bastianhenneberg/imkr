@@ -12,6 +12,8 @@ import dev.imkr.app.notify.SystemNotifier
 import dev.imkr.app.notify.UnifiedPushPlatform
 import dev.imkr.app.pairing.KeystorePairingStore
 import dev.imkr.app.pairing.PairingStore
+import dev.imkr.app.pane.PhoneSizeStore
+import dev.imkr.app.pane.PreferencesPhoneSizeStore
 import dev.imkr.app.sessions.FoldStore
 import dev.imkr.app.sessions.PreferencesFoldStore
 import kotlinx.coroutines.CoroutineDispatcher
@@ -22,8 +24,8 @@ import java.io.File
 
 /**
  * What the screens are built from: the core, the stored pairing, where blocking
- * calls run, the session list's open and shut groups, the app's own version, and
- * notifications.
+ * calls run, the session list's open and shut groups, whether panes take the
+ * phone's size, the app's own version, and notifications.
  */
 class AppGraph(
     context: Context,
@@ -33,6 +35,9 @@ class AppGraph(
     val folds: FoldStore = PreferencesFoldStore(context),
     val appVersion: String = context.getString(R.string.app_version),
 ) {
+    /** Whether panes take the phone's size, kept between starts. */
+    val phoneSize: PhoneSizeStore = PreferencesPhoneSizeStore(context)
+
     /** The notification choice and push target, kept between starts. */
     val notices: NoticeStore = PreferencesNoticeStore(context)
 
@@ -41,8 +46,11 @@ class AppGraph(
 
     val notifier = SystemNotifier(context, notices)
 
-    /** For calls that outlive a screen: telling the machine where notifications go. */
-    private val scope = CoroutineScope(SupervisorJob())
+    /**
+     * For calls that outlive a screen: telling the machine where notifications go,
+     * giving a pane its own size back.
+     */
+    val scope = CoroutineScope(SupervisorJob())
 
     val pushes = Pushes(core, store, notices, notifier, scope, io)
 

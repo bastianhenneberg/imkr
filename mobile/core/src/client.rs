@@ -113,6 +113,13 @@ pub struct State {
 }
 
 /// A key the apps' key bar types into a pane. Not `Key`: Compose has one.
+/// The size, in columns and rows, a pane is shown at on this device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct PaneFit {
+    pub cols: u16,
+    pub rows: u16,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum PaneKey {
     Esc,
@@ -226,22 +233,44 @@ impl ImkrClient {
     }
 
     /// The text of a pane: its last lines, history included, the bottom
-    /// line last.
+    /// line last. With `fit` the pane takes this device's size first and
+    /// keeps it for a while; reading again renews it, `release` ends it.
+    /// A machine too old for it reads the pane at its own size.
     pub fn read(
         &self,
         host: Option<String>,
         session: &str,
         pane: u64,
+        fit: Option<PaneFit>,
     ) -> Result<String, ClientError> {
-        let body = serde_json::json!({
+        let mut body = serde_json::json!({
             "host": serde_json::Value::from(host),
             "session": session,
             "pane": pane,
             "lines": READ_LINES,
         });
+        if let Some(fit) = fit {
+            body["fit"] = serde_json::json!({ "cols": fit.cols, "rows": fit.rows });
+        }
         let answer = self.call("api/read", Some(&body))?;
         let wire: wire::Read = serde_json::from_str(&answer).map_err(|e| not_understood(&e))?;
         Ok(wire.text)
+    }
+
+    /// Gives a pane read with `fit` its own size back: this device no
+    /// longer shows it.
+    pub fn release(
+        &self,
+        host: Option<String>,
+        session: &str,
+        pane: u64,
+    ) -> Result<(), ClientError> {
+        let body = serde_json::json!({
+            "host": serde_json::Value::from(host),
+            "session": session,
+            "pane": pane,
+        });
+        self.call("api/release", Some(&body)).map(drop)
     }
 
     /// Tells the machine where this device takes notifications: a
@@ -924,7 +953,7 @@ mod tests {
         let (port, served) =
             machine(|head, _| checks_token(head, r#"{"text":"$ echo hi\nhi\n$ "}"#));
         let text = plain("127.0.0.1", port, TOKEN)
-            .read(Some("laptop".into()), "work", 2)
+            .read(Some("laptop".into()), "work", 2, None)
             .unwrap();
         let (head, body) = served.join().unwrap();
         assert!(head.starts_with("POST /api/read HTTP/1.1\r\n"), "{head}");
@@ -934,6 +963,34 @@ mod tests {
             serde_json::json!({ "host": "laptop", "session": "work", "pane": 2, "lines": 200 })
         );
         assert_eq!(text, "$ echo hi\nhi\n$ ");
+    }
+
+    #[test]
+    fn a_pane_read_at_the_phones_size_says_the_size_and_is_released() {
+        let (port, served) = machine(|head, _| checks_token(head, r#"{"text":"$ "}"#));
+        let fit = PaneFit { cols: 48, rows: 40 };
+        plain("127.0.0.1", port, TOKEN)
+            .read(None, "work", 2, Some(fit))
+            .unwrap();
+        let (_, body) = served.join().unwrap();
+        let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(
+            body,
+            serde_json::json!({ "host": null, "session": "work", "pane": 2, "lines": 200,
+                                "fit": { "cols": 48, "rows": 40 } })
+        );
+
+        let (port, served) = machine(|head, _| checks_token(head, "{}"));
+        plain("127.0.0.1", port, TOKEN)
+            .release(Some("laptop".into()), "work", 2)
+            .unwrap();
+        let (head, body) = served.join().unwrap();
+        assert!(head.starts_with("POST /api/release HTTP/1.1\r\n"), "{head}");
+        let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(
+            body,
+            serde_json::json!({ "host": "laptop", "session": "work", "pane": 2 })
+        );
     }
 
     #[test]

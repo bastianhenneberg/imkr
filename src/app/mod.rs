@@ -403,6 +403,11 @@ enum Word {
 }
 
 /// The entries of the quit menu, in order.
+/// How long a phone holds a pane at its size without asking again
+/// (`Request::Fit`). It asks with every read, every 2 s while it shows the
+/// pane; reads through ssh to another machine take longer.
+pub(crate) const FIT_LEASE: Duration = Duration::from_secs(12);
+
 const MENU: [(char, MenuEntry); 3] = [
     ('d', MenuEntry::Detach),
     ('x', MenuEntry::ClosePane),

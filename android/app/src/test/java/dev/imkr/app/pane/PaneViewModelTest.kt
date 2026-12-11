@@ -8,9 +8,13 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.imkr.app.FakeClient
+import dev.imkr.app.FakePhoneSizeStore
 import dev.imkr.app.MainDispatcherRule
 import dev.imkr.app.core.Problem
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -24,6 +28,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import uniffi.imkr_mobile.ClientException
+import uniffi.imkr_mobile.PaneFit
 import uniffi.imkr_mobile.PaneKey
 import kotlin.time.Duration.Companion.seconds
 
@@ -33,7 +38,14 @@ class PaneViewModelTest {
     private val client = FakeClient()
     private val at = PaneAddress("laptop", "work", 3u)
 
-    private fun viewModel() = PaneViewModel(client, main.dispatcher, at, pollEvery = 2.seconds)
+    private val sizes = FakePhoneSizeStore()
+
+    /** Where the calls after the screen run: on the test's clock too. */
+    private val leaving = CoroutineScope(SupervisorJob() + main.dispatcher)
+
+    private fun viewModel() = PaneViewModel(client, main.dispatcher, at, sizes, leaving, pollEvery = 2.seconds)
+
+    private val phone = PaneFit(48u, 40u)
 
     /** Looks at the screen's state, as a visible screen does. */
     private fun TestScope.look(vm: PaneViewModel) {
@@ -171,6 +183,96 @@ class PaneViewModelTest {
         val store = ViewModelStore()
         ViewModelProvider.create(store, viewModelFactory { initializer { viewModel() } })[PaneViewModel::class]
         store.clear()
+        main.dispatcher.scheduler.advanceUntilIdle()
         assertTrue(client.closed)
+        // Never given the phone's size: nothing to give back.
+        assertTrue(client.released.isEmpty())
+    }
+
+    @Test
+    fun `with phone size every read asks for the size the screen fits, the new one at once`() =
+        runTest(main.dispatcher) {
+            val vm = viewModel()
+            look(vm)
+            assertTrue(vm.state.value.phoneSize)
+            // Not measured yet: read at the pane's own size.
+            assertEquals(listOf<PaneFit?>(null), client.fits)
+            vm.fit(phone)
+            runCurrent()
+            assertEquals(phone, client.fits.last())
+            advanceTimeBy(2.seconds + 1.seconds / 1000)
+            assertEquals(listOf(null, phone, phone), client.fits)
+            // Turned: read at once with the new size; the same size again asks nothing.
+            vm.fit(PaneFit(90u, 20u))
+            runCurrent()
+            vm.fit(PaneFit(90u, 20u))
+            runCurrent()
+            assertEquals(listOf(null, phone, phone, PaneFit(90u, 20u)), client.fits)
+            assertTrue(client.released.isEmpty())
+        }
+
+    @Test
+    fun `without phone size the pane is read at its own size`() =
+        runTest(main.dispatcher) {
+            sizes.on = false
+            val vm = viewModel()
+            look(vm)
+            vm.fit(phone)
+            advanceTimeBy(2.seconds + 1.seconds / 1000)
+            assertFalse(vm.state.value.phoneSize)
+            assertEquals(listOf<PaneFit?>(null, null), client.fits)
+        }
+
+    @Test
+    fun `switching phone size off gives the pane back, is kept, and on again asks at once`() =
+        runTest(main.dispatcher) {
+            val vm = viewModel()
+            look(vm)
+            vm.fit(phone)
+            runCurrent()
+            vm.phoneSize(false)
+            runCurrent()
+            assertEquals(listOf<Any?>("laptop", "work", 3uL, false), client.released.single())
+            assertFalse(sizes.on)
+            assertFalse(vm.state.value.phoneSize)
+            assertEquals(null, client.fits.last())
+            vm.phoneSize(true)
+            runCurrent()
+            assertTrue(sizes.on)
+            assertEquals(phone, client.fits.last())
+            assertEquals(1, client.released.size)
+        }
+
+    @Test
+    fun `when nobody looks any more the pane gets its own size back`() =
+        runTest(main.dispatcher) {
+            val vm = viewModel()
+            val looking = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect { } }
+            runCurrent()
+            vm.fit(phone)
+            runCurrent()
+            looking.cancel()
+            // Reading goes on a moment, for a rotation.
+            advanceTimeBy(4.seconds)
+            assertTrue(client.released.isEmpty())
+            advanceTimeBy(2.seconds)
+            assertEquals(listOf<Any?>("laptop", "work", 3uL, false), client.released.single())
+        }
+
+    @Test
+    fun `leaving the screen gives the pane back before the client closes`() {
+        val store = ViewModelStore()
+        val vm = ViewModelProvider.create(store, viewModelFactory { initializer { viewModel() } })[PaneViewModel::class]
+        val scope = CoroutineScope(main.dispatcher)
+        scope.launch { vm.state.collect { } }
+        main.dispatcher.scheduler.runCurrent()
+        vm.fit(phone)
+        main.dispatcher.scheduler.runCurrent()
+        assertEquals(phone, client.fits.last())
+        store.clear()
+        main.dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(listOf<Any?>("laptop", "work", 3uL, false), client.released.single())
+        assertTrue(client.closed)
+        scope.cancel()
     }
 }

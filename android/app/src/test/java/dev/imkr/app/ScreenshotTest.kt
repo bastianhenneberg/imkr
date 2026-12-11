@@ -2,6 +2,10 @@ package dev.imkr.app
 
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.hasText
@@ -19,12 +23,14 @@ import dev.imkr.app.sessions.SessionsScreen
 import dev.imkr.app.sessions.SessionsUiState
 import dev.imkr.app.ui.ImkrTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import uniffi.imkr_mobile.PaneFit
 import uniffi.imkr_mobile.PaneKey
 
 /**
@@ -64,6 +70,10 @@ class ScreenshotTest {
             override fun key(key: PaneKey) = Unit
 
             override fun back() = Unit
+
+            override fun fit(fit: PaneFit) = Unit
+
+            override fun phoneSize(on: Boolean) = Unit
         }
 
     private fun capture(
@@ -74,12 +84,42 @@ class ScreenshotTest {
         compose.onRoot().captureRoboImage("src/test/screenshots/$name.png")
     }
 
+    /** The pane at the computer's size, "Phone size" off. */
     private fun showPane() =
         compose.setContent {
             ImkrTheme {
-                PaneScreen("claude in android4-design", PaneUiState(text = WIDE_PANE), TextFieldState(), paneActions)
+                PaneScreen(
+                    "claude in android4-design",
+                    PaneUiState(text = WIDE_PANE, phoneSize = false),
+                    TextFieldState(),
+                    paneActions,
+                )
             }
         }
+
+    /**
+     * The pane at the phone's size: Claude Code drawn for exactly the columns
+     * and rows the screen says fit, as it does once the pane has that size.
+     */
+    private fun showPhoneSized(): PaneFit? {
+        var fitted: PaneFit? = null
+        compose.setContent {
+            var text by remember { mutableStateOf<String?>(null) }
+            val actions =
+                object : PaneActions by paneActions {
+                    override fun fit(fit: PaneFit) {
+                        fitted = fit
+                        text = claudeAt(fit)
+                    }
+                }
+            ImkrTheme {
+                val state = PaneUiState(text = text.orEmpty())
+                PaneScreen("claude in android-handygroesse", state, TextFieldState(), actions)
+            }
+        }
+        compose.waitForIdle()
+        return fitted
+    }
 
     private fun sessions(
         name: String,
@@ -137,6 +177,22 @@ class ScreenshotTest {
         showPane()
         compose.onRoot().captureRoboImage("src/test/screenshots/pane_landscape.png")
     }
+
+    @Test
+    fun `with phone size the pane is as wide as the phone, at a readable size`() {
+        val fit = showPhoneSized()
+        // 412 dp at 12 sp monospace: about 57 columns.
+        assertTrue("$fit", fit != null && fit.cols.toInt() in 50..64)
+        compose.onRoot().captureRoboImage("src/test/screenshots/pane_phone_size.png")
+    }
+
+    @Test
+    @Config(qualifiers = LANDSCAPE)
+    fun `with phone size turned, the pane is wider and lower`() {
+        val fit = showPhoneSized()
+        assertTrue("$fit", fit != null && fit.cols.toInt() > 100 && fit.rows.toInt() < 20)
+        compose.onRoot().captureRoboImage("src/test/screenshots/pane_phone_size_landscape.png")
+    }
 }
 
 private const val PHONE = "w412dp-h915dp-xxhdpi"
@@ -148,6 +204,49 @@ private val ARRANGE =
         "fn arrange(machine: &str, listed: Vec<Listed>) -> Vec<Machine>",
         "{ /* keepers first, bees under them, closed apart */ }",
     ).joinToString(" ")
+
+/** A Claude Code screen as it draws itself in a pane of [fit]'s columns and rows. */
+private fun claudeAt(fit: PaneFit): String {
+    val cols = fit.cols.toInt()
+    val inner = cols - 2
+    val said =
+        "● I read the briefing: the pane takes the phone's size while the phone shows it, " +
+            "and gets the computer's back when the phone leaves or its lease runs out."
+    val top =
+        listOf(
+            "╭" + "─".repeat(inner) + "╮",
+            "│ ✻ Welcome to Claude Code!".padEnd(inner + 1) + "│",
+            "│   cwd: ~/Development/imkr".padEnd(inner + 1) + "│",
+            "╰" + "─".repeat(inner) + "╯",
+            "",
+            "> Read your briefing and work through it",
+            "",
+        ) + wrapped(said, cols, "  ") +
+            listOf("", "● Bash(cargo test --workspace --locked)", "  ⎿  test result: ok. 661 passed; 0 failed", "")
+    val bottom =
+        listOf(
+            "✶ Compiling… (2m 14s · esc to interrupt)",
+            "",
+            "─".repeat(cols),
+            "> ",
+            "─".repeat(cols),
+            "  ⏵⏵ bypass permissions on",
+        )
+    val blank = List((fit.rows.toInt() - top.size - bottom.size).coerceAtLeast(0)) { "" }
+    return (top + blank + bottom).joinToString("\n") { it.take(cols) }
+}
+
+/** [text] broken into lines of at most [cols], the ones after the first indented by [indent]. */
+private fun wrapped(
+    text: String,
+    cols: Int,
+    indent: String,
+): List<String> =
+    text.split(" ").fold(listOf("")) { lines, word ->
+        val last = lines.last()
+        val joined = if (last.isEmpty() || last == indent) last + word else "$last $word"
+        if (joined.length <= cols) lines.dropLast(1) + joined else lines + (indent + word)
+    }
 
 /** A Claude Code screen in a pane 220 columns wide, with a prompt's Nerd Font icons. */
 private val WIDE_PANE: String =

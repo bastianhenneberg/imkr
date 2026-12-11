@@ -1204,18 +1204,27 @@ impl App {
         }
     }
 
-    /// Gives every pty the size of the area inside its pane's border.
+    /// Gives every pty the size of the area inside its pane's border, but
+    /// to those shown elsewhere: a tapped pane keeps the size of the
+    /// terminal showing it, a held one that of the phones holding it until
+    /// their lease runs out (and then gets the size the layout has then).
     fn sync_sizes(&mut self) {
+        let now = Instant::now();
+        for (id, pane) in &mut self.panes {
+            if let Err(e) = pane.expire_holds(now) {
+                eprintln!("failed to resize pane {id}: {e:#}");
+            }
+        }
         if let Some(id) = self.shown_popup() {
             let inner = pane_inner(self.popup_rect());
             if let Some(pane) = self.panes.get_mut(&id) {
-                let _ = pane.resize(inner.height, inner.width);
+                let _ = pane.lay_out(inner.height, inner.width);
             }
         }
         for (id, rect) in self.rects_of(&self.ws) {
             let inner = self.inner(rect);
             if let Some(pane) = self.panes.get_mut(&id).filter(|p| !p.tapped())
-                && let Err(e) = pane.resize(inner.height, inner.width)
+                && let Err(e) = pane.lay_out(inner.height, inner.width)
             {
                 eprintln!("failed to resize pane {id}: {e:#}");
             }
