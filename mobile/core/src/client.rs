@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use crate::PairLink;
 use crate::http::{self, Failure, Limits, Transport};
+use crate::notice::NoticeKind;
 use crate::sessions::Machine;
 
 const LIMITS: Limits = Limits {
@@ -241,6 +242,26 @@ impl ImkrClient {
         let answer = self.call("api/read", Some(&body))?;
         let wire: wire::Read = serde_json::from_str(&answer).map_err(|e| not_understood(&e))?;
         Ok(wire.text)
+    }
+
+    /// Tells the machine where this device takes notifications: a
+    /// `UnifiedPush` endpoint and the kinds it wants; `None` stops them.
+    /// The kinds the machine will send come back.
+    pub fn set_push(
+        &self,
+        endpoint: Option<String>,
+        kinds: Vec<NoticeKind>,
+    ) -> Result<Vec<NoticeKind>, ClientError> {
+        let body = serde_json::json!({
+            "endpoint": serde_json::Value::from(endpoint),
+            "on": kinds.iter().map(|k| k.name()).collect::<Vec<_>>(),
+        });
+        let answer = self.call("api/push", Some(&body))?;
+        let wire: wire::Pushes = serde_json::from_str(&answer).map_err(|e| not_understood(&e))?;
+        Ok(kinds
+            .into_iter()
+            .filter(|k| wire.on.iter().any(|on| on == k.name()))
+            .collect())
     }
 }
 
@@ -508,6 +529,12 @@ mod wire {
         pub host: Option<String>,
         pub port: u16,
         pub fingerprint: String,
+    }
+
+    /// The answer to `POST /api/push`: the kinds the machine will send.
+    #[derive(Deserialize)]
+    pub struct Pushes {
+        pub on: Vec<String>,
     }
 
     #[derive(Deserialize)]
@@ -853,6 +880,35 @@ mod tests {
             serde_json::json!({ "host": null, "session": "work", "pane": 4,
                 "keys": ["esc", "tab", "up", "down", "left", "right", "enter", "ctrl-c"] })
         );
+    }
+
+    #[test]
+    fn set_push_tells_the_machine_the_endpoint_and_kinds() {
+        let (port, served) = machine(|head, _| checks_token(head, r#"{"on":["blocked","done"]}"#));
+        let kept = plain("127.0.0.1", port, TOKEN)
+            .set_push(
+                Some("https://ntfy.example/upX?up=1".into()),
+                vec![NoticeKind::Waiting, NoticeKind::Failed, NoticeKind::Done],
+            )
+            .unwrap();
+        let (head, body) = served.join().unwrap();
+        assert!(head.starts_with("POST /api/push HTTP/1.1\r\n"), "{head}");
+        let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(
+            body,
+            serde_json::json!({ "endpoint": "https://ntfy.example/upX?up=1",
+                                "on": ["blocked", "failed", "done"] })
+        );
+        // What the machine took, in the app's words.
+        assert_eq!(kept, [NoticeKind::Waiting, NoticeKind::Done]);
+
+        let (port, served) = machine(|head, _| checks_token(head, r#"{"on":[]}"#));
+        plain("127.0.0.1", port, TOKEN)
+            .set_push(None, Vec::new())
+            .unwrap();
+        let (_, body) = served.join().unwrap();
+        let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(body, serde_json::json!({ "endpoint": null, "on": [] }));
     }
 
     #[test]

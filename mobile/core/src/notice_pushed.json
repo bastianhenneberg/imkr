@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "kind": "blocked",
+  "machine": "workstation",
+  "session": "php",
+  "pane": 7,
+  "window": 2,
+  "agent": "claude",
+  "text": "needs you"
+}
