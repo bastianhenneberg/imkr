@@ -177,6 +177,8 @@ class PaneWatchingTest {
             until { watches.last().closed }
             assertTrue(watches.last().stopped)
             assertEquals(2, watches.size)
+            // Given back after the watch is closed, by a call of its own on the core's thread.
+            until { client.released.isNotEmpty() }
             assertEquals(listOf<Any?>("laptop", "work", 3uL, false), client.released.single())
         }
 

@@ -1,3 +1,6 @@
+import org.gradle.api.tasks.testing.logging.TestExceptionFormat
+import org.gradle.api.tasks.testing.logging.TestLogEvent
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -105,6 +108,16 @@ android {
             // `-Pscreenshots=record` draws them anew, to look at and commit.
             val record = providers.gradleProperty("screenshots").orNull == "record"
             test.systemProperty(if (record) "roborazzi.test.record" else "roborazzi.test.verify", "true")
+            // A failed test is named in the log with its whole stack trace, also under
+            // build.sh's --quiet: otherwise CI says only "1 failed".
+            test.testLogging {
+                quiet {
+                    events(TestLogEvent.FAILED)
+                    exceptionFormat = TestExceptionFormat.FULL
+                }
+                events(TestLogEvent.FAILED)
+                exceptionFormat = TestExceptionFormat.FULL
+            }
         }
     }
 

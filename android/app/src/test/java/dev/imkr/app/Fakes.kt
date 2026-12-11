@@ -34,6 +34,7 @@ import uniffi.imkr_mobile.PushTarget
 import uniffi.imkr_mobile.Session
 import uniffi.imkr_mobile.SessionBoard
 import uniffi.imkr_mobile.State
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.LinkedBlockingQueue
 
 const val GOOD_LINK = "http://100.64.1.2:7681/pair?code=abc123"
@@ -420,8 +421,11 @@ class FakeClient : Client {
     /** The size asked for with each read, in step with [reads]. */
     val fits = mutableListOf<PaneFit?>()
 
-    /** The panes given their own size back, and whether the client was closed by then. */
-    val released = mutableListOf<List<Any?>>()
+    /**
+     * The panes given their own size back, and whether the client was closed by then;
+     * written on whatever thread runs the core's calls, so safe to read from the test's.
+     */
+    val released = CopyOnWriteArrayList<List<Any?>>()
 
     override fun release(
         host: String?,
