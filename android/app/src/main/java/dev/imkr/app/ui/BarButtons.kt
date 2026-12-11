@@ -1,0 +1,60 @@
+package dev.imkr.app.ui
+
+import androidx.annotation.DrawableRes
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedIconToggleButton
+import androidx.compose.material3.PlainTooltip
+import androidx.compose.material3.Text
+import androidx.compose.material3.TooltipAnchorPosition
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.painterResource
+
+/**
+ * A button of a top bar: an [icon] named [label] for screen readers, the
+ * label shown on a long press, and a 48 dp touch target.
+ */
+@Composable
+fun BarButton(
+    @DrawableRes icon: Int,
+    label: String,
+    onClick: () -> Unit,
+) {
+    Tipped(label) {
+        IconButton(onClick = onClick) { Icon(painterResource(icon), contentDescription = label) }
+    }
+}
+
+/** A switch of a top bar, as [BarButton]: outlined while off, filled while [checked]. */
+@Composable
+fun BarToggle(
+    @DrawableRes icon: Int,
+    label: String,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit,
+) {
+    Tipped(label) {
+        OutlinedIconToggleButton(checked = checked, onCheckedChange = onChange) {
+            Icon(painterResource(icon), contentDescription = label)
+        }
+    }
+}
+
+/** [content] with [label] as a tooltip on a long press, below it: above is the status bar. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Tipped(
+    label: String,
+    content: @Composable () -> Unit,
+) {
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Below),
+        tooltip = { PlainTooltip { Text(label) } },
+        state = rememberTooltipState(),
+        content = content,
+    )
+}

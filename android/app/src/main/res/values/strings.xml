@@ -44,6 +44,8 @@
     <string name="unpair_cancel">Cancel</string>
 
     <string name="notices">Notifications</string>
+    <string name="notices_are_on">Notifications: on</string>
+    <string name="notices_are_off">Notifications: off</string>
     <string name="notices_on">Notify me</string>
     <string name="notices_close">Done</string>
     <string name="notices_live">The app keeps a connection to the machine in the background, shown by a quiet notification. A push distributor on this phone (ntfy) delivers them too; each arrives once.</string>

@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.imkr.app.R
 import dev.imkr.app.pane.PaneAddress
+import dev.imkr.app.ui.BarButton
 import dev.imkr.app.ui.Glyphs
 import dev.imkr.app.ui.Honey
 import dev.imkr.app.ui.appendWithSymbols
@@ -57,15 +58,13 @@ import uniffi.imkr_mobile.Pane
 import uniffi.imkr_mobile.Session
 
 /**
- * The sessions on the paired [machine] and on the machines it reaches, as
- * imkr's sidebar lists them; [device] is the name this phone was paired
- * under, shown until the machine says what it calls the phone now.
+ * The sessions on the paired machine and on the machines it reaches, as
+ * imkr's sidebar lists them, under [bar].
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SessionsScreen(
-    machine: String,
-    device: String,
+    bar: SessionsBar,
     state: SessionsUiState,
     actions: SessionsActions,
     modifier: Modifier = Modifier,
@@ -73,17 +72,22 @@ fun SessionsScreen(
     var asking by rememberSaveable { mutableStateOf(false) }
     if (asking) {
         // Renamed on the machine, the phone is listed under its new name: that is the one to forget.
-        val named = (state as? SessionsUiState.Shown)?.state?.device ?: device
-        Unpair(machine, named, onConfirm = actions::unpair, onDismiss = { asking = false })
+        val named = (state as? SessionsUiState.Shown)?.state?.device ?: bar.device
+        Unpair(bar.machine, named, onConfirm = actions::unpair, onDismiss = { asking = false })
     }
     Scaffold(
         modifier = modifier,
         topBar = {
             TopAppBar(
-                title = { Text(machine) },
+                title = { Text(bar.machine) },
                 actions = {
-                    TextButton(onClick = actions::notices) { Text(stringResource(R.string.notices)) }
-                    TextButton(onClick = { asking = true }) { Text(stringResource(R.string.unpair)) }
+                    BarButton(
+                        icon = if (bar.notifying) R.drawable.ic_notice else R.drawable.ic_notices_off,
+                        label =
+                            stringResource(if (bar.notifying) R.string.notices_are_on else R.string.notices_are_off),
+                        onClick = actions::notices,
+                    )
+                    BarButton(R.drawable.ic_unpair, stringResource(R.string.unpair)) { asking = true }
                 },
             )
         },

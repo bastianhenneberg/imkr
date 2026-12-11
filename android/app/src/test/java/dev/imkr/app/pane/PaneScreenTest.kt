@@ -7,6 +7,8 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertTouchHeightIsEqualTo
+import androidx.compose.ui.test.assertTouchWidthIsEqualTo
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -154,14 +156,20 @@ class PaneScreenTest {
     @Test
     fun `the phone size switch shows the setting and switches it`() {
         show(PaneUiState(text = "$ ", phoneSize = true))
-        compose.onNodeWithText("Phone size").assertIsOn().performClick()
+        compose.onNodeWithText("Phone size").assertDoesNotExist()
+        compose
+            .onNodeWithContentDescription("Phone size")
+            .assertTouchWidthIsEqualTo(48.dp)
+            .assertTouchHeightIsEqualTo(48.dp)
+            .assertIsOn()
+            .performClick()
         assertEquals(listOf<Any>("phone size off"), asked)
     }
 
     @Test
     fun `switched off, it says so and switches it on`() {
         show(PaneUiState(text = "$ ", phoneSize = false))
-        compose.onNodeWithText("Phone size").assertIsOff().performClick()
+        compose.onNodeWithContentDescription("Phone size").assertIsOff().performClick()
         assertEquals(listOf<Any>("phone size on"), asked)
     }
 

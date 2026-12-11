@@ -36,6 +36,7 @@ import dev.imkr.app.pane.PaneAddress
 import dev.imkr.app.pane.PaneScreen
 import dev.imkr.app.pane.PaneViewModel
 import dev.imkr.app.sessions.SessionsActions
+import dev.imkr.app.sessions.SessionsBar
 import dev.imkr.app.sessions.SessionsScreen
 import dev.imkr.app.sessions.SessionsUiState
 import dev.imkr.app.sessions.SessionsViewModel
@@ -128,7 +129,14 @@ private fun Sessions(
             )
         }
     var notifying by rememberSaveable { mutableStateOf(false) }
-    if (notifying) Notices(graph) { notifying = false }
+    // Read again when the settings close: the bell in the bar shows whether they are on.
+    var noticesOn by remember { mutableStateOf(graph.notices.load().on) }
+    if (notifying) {
+        Notices(graph) {
+            notifying = false
+            noticesOn = graph.notices.load().on
+        }
+    }
     // Collected only while the app is in the foreground: the polling stops behind it.
     val state by sessions.state.collectAsStateWithLifecycle()
     if (state == SessionsUiState.Unpaired) {
@@ -156,7 +164,7 @@ private fun Sessions(
                 override fun unpair() = navigation.forget(reason = null)
             }
         }
-    SessionsScreen(paired.machine, paired.name, state, actions)
+    SessionsScreen(SessionsBar(paired.machine, paired.name, noticesOn), state, actions)
 }
 
 /**

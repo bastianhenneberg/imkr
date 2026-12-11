@@ -19,6 +19,7 @@ import dev.imkr.app.pane.PaneAddress
 import dev.imkr.app.pane.PaneScreen
 import dev.imkr.app.pane.PaneUiState
 import dev.imkr.app.sessions.SessionsActions
+import dev.imkr.app.sessions.SessionsBar
 import dev.imkr.app.sessions.SessionsScreen
 import dev.imkr.app.sessions.SessionsUiState
 import dev.imkr.app.ui.ImkrTheme
@@ -125,7 +126,8 @@ class ScreenshotTest {
         name: String,
         folds: Map<String, Boolean>,
     ) = capture(name) {
-        SessionsScreen("codingmachine", "Pixel 9", SessionsUiState.Shown(STATE, folds = folds), sessionActions)
+        val bar = SessionsBar("codingmachine", "Pixel 9", notifying = true)
+        SessionsScreen(bar, SessionsUiState.Shown(STATE, folds = folds), sessionActions)
     }
 
     @Test

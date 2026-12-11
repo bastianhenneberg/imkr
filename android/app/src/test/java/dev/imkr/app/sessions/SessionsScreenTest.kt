@@ -10,15 +10,21 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTouchHeightIsEqualTo
+import androidx.compose.ui.test.assertTouchWidthIsEqualTo
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.imkr.app.FakeClient
 import dev.imkr.app.FakeFoldStore
@@ -73,8 +79,11 @@ class SessionsScreenTest {
             }
         }
 
-    private fun show(state: SessionsUiState) {
-        compose.setContent { SessionsScreen("codingmachine", "Pixel 8", state, actions) }
+    private fun show(
+        state: SessionsUiState,
+        notifying: Boolean = false,
+    ) {
+        compose.setContent { SessionsScreen(SessionsBar("codingmachine", "Pixel 8", notifying), state, actions) }
     }
 
     private fun shut(said: String) =
@@ -159,7 +168,7 @@ class SessionsScreenTest {
                         open: Boolean,
                     ) = vm.fold(key, open)
                 }
-            SessionsScreen("codingmachine", "Pixel 8", state, actions)
+            SessionsScreen(SessionsBar("codingmachine", "Pixel 8", false), state, actions)
         }
         compose.onNode(open("⌂ codingmachine")).performClick()
         compose.onNode(shut("⌂ codingmachine")).assertExists()
@@ -184,7 +193,7 @@ class SessionsScreenTest {
         compose.setContent {
             CompositionLocalProvider(LocalUriHandler provides browser) {
                 val shown = SessionsUiState.Shown(STATE, update = Release(0, 21, 153))
-                SessionsScreen("codingmachine", "Pixel 8", shown, actions)
+                SessionsScreen(SessionsBar("codingmachine", "Pixel 8", false), shown, actions)
             }
         }
         compose.onNodeWithText("The machine runs imkr 0.21.153: get the app for it").performClick()
@@ -229,7 +238,7 @@ class SessionsScreenTest {
     fun `the name to forget is the one the machine uses now`() {
         // Paired as "Pixel 8", renamed on the machine to "handy" since.
         show(SessionsUiState.Shown(STATE.copy(device = "handy")))
-        compose.onNodeWithText("Unpair").performClick()
+        compose.onNodeWithContentDescription("Unpair").performClick()
         compose.onNodeWithText("“handy” until you run there: imkr remote forget handy", substring = true).assertExists()
         compose.onNodeWithText("Pixel 8", substring = true).assertDoesNotExist()
     }
@@ -237,14 +246,14 @@ class SessionsScreenTest {
     @Test
     fun `before the machine answers the name paired under is shown`() {
         show(SessionsUiState.Loading)
-        compose.onNodeWithText("Unpair").performClick()
+        compose.onNodeWithContentDescription("Unpair").performClick()
         compose.onNodeWithText("imkr remote forget 'Pixel 8'", substring = true).assertExists()
     }
 
     @Test
     fun `unpairing asks first and says what the machine keeps`() {
         show(SessionsUiState.Shown(STATE))
-        compose.onNodeWithText("Unpair").performClick()
+        compose.onNodeWithContentDescription("Unpair").performClick()
         compose.onNodeWithText("Unpair from codingmachine?").assertExists()
         compose
             .onNodeWithText(
@@ -254,9 +263,9 @@ class SessionsScreenTest {
         compose.onNodeWithText("Cancel").performClick()
         compose.onNodeWithText("Unpair from codingmachine?").assertDoesNotExist()
         assertEquals(0, unpaired)
+        compose.onNodeWithContentDescription("Unpair").performClick()
+        // The dialog's button: the bar's is a symbol without text.
         compose.onNodeWithText("Unpair").performClick()
-        // The dialog's button, not the bar's: the bar's is the first in the tree.
-        compose.onAllNodesWithText("Unpair")[1].performClick()
         assertEquals(1, unpaired)
     }
 
@@ -264,7 +273,38 @@ class SessionsScreenTest {
     fun `the bar opens the notification settings`() {
         show(SessionsUiState.Shown(STATE))
         assertEquals(0, notices)
-        compose.onNodeWithText("Notifications").performClick()
+        compose.onNodeWithContentDescription("Notifications: off").performClick()
         assertEquals(1, notices)
+    }
+
+    @Test
+    fun `the bell says whether notifications are on`() {
+        show(SessionsUiState.Shown(STATE), notifying = true)
+        compose.onNodeWithContentDescription("Notifications: on").assertExists()
+        compose.onNodeWithContentDescription("Notifications: off").assertDoesNotExist()
+    }
+
+    @Test
+    fun `the bar has symbols, not words, each a 48 dp touch target`() {
+        show(SessionsUiState.Shown(STATE))
+        compose.onNodeWithText("Notifications", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Unpair").assertDoesNotExist()
+        for (said in listOf("Notifications: off", "Unpair")) {
+            compose
+                .onNodeWithContentDescription(said)
+                .assertHasClickAction()
+                .assertTouchWidthIsEqualTo(48.dp)
+                .assertTouchHeightIsEqualTo(48.dp)
+        }
+    }
+
+    @Test
+    fun `a long press on a symbol shows its name`() {
+        show(SessionsUiState.Shown(STATE))
+        compose.onNodeWithContentDescription("Unpair").performTouchInput { longClick() }
+        compose.onNodeWithText("Unpair").assertIsDisplayed()
+        // Only shown: nothing was unpaired, and no question asked.
+        compose.onNodeWithText("Unpair from codingmachine?").assertDoesNotExist()
+        assertEquals(0, unpaired)
     }
 }

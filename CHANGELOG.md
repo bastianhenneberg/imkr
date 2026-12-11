@@ -6,6 +6,10 @@
   the live connection reads it too) is no longer deleted. The app reads it again a few times
   before it asks to pair again, and even then keeps it: a pairing goes only when the machine
   refuses it or you unpair.
+- Android app: the bars show symbols instead of words. The session list has a bell (crossed out
+  while notifications are off) and an unlink symbol for Unpair, which still asks first; a pane has
+  a phone symbol for *Phone size*, filled while on, which leaves its title more room. Each is a
+  48 dp touch target, named for screen readers, and shows its name on a long press.
 
 ## 0.21.159 — 2026-12-11
 

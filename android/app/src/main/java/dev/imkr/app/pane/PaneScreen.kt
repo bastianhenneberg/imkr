@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
@@ -27,7 +26,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -37,7 +35,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -45,6 +42,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.imkr.app.R
+import dev.imkr.app.ui.BarToggle
 import dev.imkr.app.ui.problemText
 import uniffi.imkr_mobile.PaneKey
 
@@ -74,7 +72,8 @@ fun PaneScreen(
                     }
                 },
                 actions = {
-                    PhoneSizeSwitch(state.phoneSize) { on ->
+                    val phoneSize = stringResource(R.string.pane_phone_size)
+                    BarToggle(R.drawable.ic_phone_size, phoneSize, state.phoneSize) { on ->
                         // The place in the text means something else at the other size: start over.
                         view.reset()
                         actions.phoneSize(on)
@@ -108,24 +107,6 @@ fun PaneScreen(
                 Input(draft, state.sending, actions)
             }
         }
-    }
-}
-
-/** "Phone size": the switch and its label, toggled as one. */
-@Composable
-private fun PhoneSizeSwitch(
-    on: Boolean,
-    onChange: (Boolean) -> Unit,
-) {
-    Row(
-        Modifier
-            .toggleable(value = on, role = Role.Switch, onValueChange = onChange)
-            .padding(horizontal = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(stringResource(R.string.pane_phone_size), style = MaterialTheme.typography.labelLarge)
-        Switch(checked = on, onCheckedChange = null)
     }
 }
 
