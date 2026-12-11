@@ -60,7 +60,10 @@ fun ImkrNavDisplay(
                 }
                 entry<Route.Sessions> {
                     val paired = navigation.paired ?: return@entry
-                    val sessions = viewModel { SessionsViewModel(graph.core.connect(paired), graph.io, graph.folds) }
+                    val sessions =
+                        viewModel {
+                            SessionsViewModel(graph.core.connect(paired), graph.io, graph.folds, graph.appVersion)
+                        }
                     // Collected only while the app is in the foreground: the polling stops behind it.
                     val state by sessions.state.collectAsStateWithLifecycle()
                     if (state == SessionsUiState.Unpaired) {

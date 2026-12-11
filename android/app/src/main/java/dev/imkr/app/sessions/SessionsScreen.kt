@@ -50,6 +50,7 @@ import dev.imkr.app.ui.Honey
 import dev.imkr.app.ui.appendWithSymbols
 import dev.imkr.app.ui.problemText
 import dev.imkr.app.ui.withSymbols
+import dev.imkr.app.update.UpdateHint
 import uniffi.imkr_mobile.AgentState
 import uniffi.imkr_mobile.Machine
 import uniffi.imkr_mobile.Pane
@@ -172,6 +173,9 @@ private fun SessionList(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 )
             }
+        }
+        shown.update?.let { release ->
+            item(key = "update") { UpdateHint(release) }
         }
         shown.state.machines.forEachIndexed { i, machine ->
             machine(machine, home = i == 0, shown.folds, actions, frame::value)

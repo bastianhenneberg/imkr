@@ -6,6 +6,8 @@ import dev.imkr.app.core.Answer
 import dev.imkr.app.core.Client
 import dev.imkr.app.core.Problem
 import dev.imkr.app.core.asking
+import dev.imkr.app.update.Release
+import dev.imkr.app.update.updateFor
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,10 +29,12 @@ sealed interface SessionsUiState {
 
     /**
      * What the machine showed last; [problem] if the latest look failed;
-     * [folds] the groups opened or shut by hand, by [Folds] key.
+     * [folds] the groups opened or shut by hand, by [Folds] key; [update] the
+     * machine's imkr release when it is newer than this app.
      */
     data class Shown(
         val state: State,
+        val update: Release? = null,
         val refreshing: Boolean = false,
         val problem: Problem? = null,
         val folds: Map<String, Boolean> = emptyMap(),
@@ -49,12 +53,14 @@ sealed interface SessionsUiState {
 /**
  * The sessions of the paired machine and the machines it reaches. Asks
  * again every [pollEvery] while the screen is collecting [state] — not in
- * the background — and at once on [refresh].
+ * the background — and at once on [refresh]. [appVersion] is this app's
+ * version, compared with the machine's imkr.
  */
 class SessionsViewModel(
     private val client: Client,
     private val io: CoroutineDispatcher,
     private val foldStore: FoldStore,
+    private val appVersion: String,
     pollEvery: Duration = 5.seconds,
 ) : ViewModel(client) {
     private val refreshes = Channel<Unit>(Channel.CONFLATED)
@@ -101,7 +107,7 @@ class SessionsViewModel(
     private suspend fun look(before: SessionsUiState): SessionsUiState =
         when (val answer = withContext(io) { asking { client.state() } }) {
             is Answer.Ok -> {
-                SessionsUiState.Shown(answer.value)
+                SessionsUiState.Shown(answer.value, update = updateFor(appVersion, answer.value.version))
             }
 
             is Answer.Err -> {

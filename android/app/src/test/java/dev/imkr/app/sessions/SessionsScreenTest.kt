@@ -2,9 +2,12 @@
 
 package dev.imkr.app.sessions
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasContentDescription
@@ -22,6 +25,7 @@ import dev.imkr.app.FakeFoldStore
 import dev.imkr.app.STATE
 import dev.imkr.app.core.Problem
 import dev.imkr.app.pane.PaneAddress
+import dev.imkr.app.update.Release
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.Assert.assertEquals
@@ -138,7 +142,7 @@ class SessionsScreenTest {
         val store = FakeFoldStore()
         val client = FakeClient()
 
-        fun started() = SessionsViewModel(client, UnconfinedTestDispatcher(), store)
+        fun started() = SessionsViewModel(client, UnconfinedTestDispatcher(), store, STATE.version)
         var vm by mutableStateOf(started())
         compose.setContent {
             val state by vm.state.collectAsStateWithLifecycle()
@@ -160,6 +164,33 @@ class SessionsScreenTest {
         compose.onNode(shut("⌂ codingmachine")).assertExists()
         compose.onNode(hasText("imkr", substring = true)).assertDoesNotExist()
         assertEquals(mapOf("machine:codingmachine" to false), store.stored)
+    }
+
+    @Test
+    fun `a machine on a newer imkr offers that release's app`() {
+        val links = mutableListOf<String>()
+        val browser =
+            object : UriHandler {
+                override fun openUri(uri: String) {
+                    links += uri
+                }
+            }
+        compose.setContent {
+            CompositionLocalProvider(LocalUriHandler provides browser) {
+                val shown = SessionsUiState.Shown(STATE, update = Release(0, 21, 153))
+                SessionsScreen("codingmachine", "Pixel 8", shown, actions)
+            }
+        }
+        compose.onNodeWithText("The machine runs imkr 0.21.153: get the app for it").performClick()
+        val apk = "https://github.com/bastianhenneberg/imkr/releases/download/v0.21.153/imkr-android.apk"
+        assertEquals(listOf(apk), links)
+    }
+
+    @Test
+    fun `without a newer imkr there is no hint`() {
+        show(SessionsUiState.Shown(STATE))
+        compose.onNodeWithText("get the app", substring = true).assertDoesNotExist()
+        compose.onNode(open("⌂ codingmachine")).assertExists()
     }
 
     @Test
