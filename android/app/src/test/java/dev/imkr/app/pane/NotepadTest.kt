@@ -1,9 +1,11 @@
 package dev.imkr.app.pane
 
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasProgressBarRangeInfo
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -82,8 +84,23 @@ class NotepadTest {
     }
 
     @Test
-    fun `an older machine says it is too old`() {
+    fun `while it is read for the first time, it says so`() {
+        show(NotesUiState())
+        compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)).assertExists()
+    }
+
+    @Test
+    fun `an older machine says it is too old, nothing turns and nothing can be written`() {
         show(NotesUiState(problem = Problem.TooOld))
         compose.onNodeWithText("The imkr on the machine is too old for this: update it there.").assertExists()
+        compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)).assertDoesNotExist()
+        compose.onNodeWithText("Add").assertDoesNotExist()
+    }
+
+    @Test
+    fun `a machine out of reach stops the turning, and the note can still be written`() {
+        show(NotesUiState(problem = Problem.Unreachable("100.64.1.2", 4658, "no answer in time")))
+        compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)).assertDoesNotExist()
+        compose.onNodeWithText("Add").assertExists()
     }
 }

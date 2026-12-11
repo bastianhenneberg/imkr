@@ -32,6 +32,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import dev.imkr.app.R
+import dev.imkr.app.core.Problem
 import dev.imkr.app.ui.Honey
 import dev.imkr.app.ui.problemText
 import kotlinx.coroutines.launch
@@ -77,7 +78,10 @@ internal fun NotepadContent(
         val notes = state.notes
         when {
             notes == null -> {
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                // Read for the first time; once that failed, the problem below says why.
+                if (state.problem == null) {
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                }
             }
 
             notes.isEmpty() -> {
@@ -96,16 +100,27 @@ internal fun NotepadContent(
             }
         }
         state.problem?.let { Text(problemText(it), color = MaterialTheme.colorScheme.error) }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(
-                state = draft,
-                label = { Text(stringResource(R.string.notes_field)) },
-                lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = FIELD_LINES),
-                modifier = Modifier.weight(1f),
-            )
-            TextButton(onClick = actions::add, enabled = !state.busy && draft.text.isNotBlank()) {
-                Text(stringResource(R.string.notes_add))
-            }
+        // A machine too old for the notepad takes no note either.
+        if (state.problem != Problem.TooOld) NewNote(state.busy, draft, actions::add)
+    }
+}
+
+/** The field for a new note, and its button. */
+@Composable
+private fun NewNote(
+    busy: Boolean,
+    draft: TextFieldState,
+    onAdd: () -> Unit,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(
+            state = draft,
+            label = { Text(stringResource(R.string.notes_field)) },
+            lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = FIELD_LINES),
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(onClick = onAdd, enabled = !busy && draft.text.isNotBlank()) {
+            Text(stringResource(R.string.notes_add))
         }
     }
 }
