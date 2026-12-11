@@ -57,6 +57,16 @@ class NotesViewModel(
     /** Reads the notepad again. */
     fun refresh() = edit(null)
 
+    /**
+     * The machine counted [waiting] notes on the pane (its session list):
+     * when that is not what this notepad knows, a note came or went at the
+     * computer, and the notepad is read again.
+     */
+    fun counted(waiting: Int) {
+        val now = shown.value
+        if (now.notes != null && !now.busy && waiting != now.open) refresh()
+    }
+
     /** Adds the draft as a note. */
     fun add() {
         val text = draft.text.toString().trim()

@@ -199,6 +199,8 @@ private fun PaneEntry(
         }
     // No recording in the background: leaving the app drops what is being recorded.
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { pane.dictation.cancel() }
+    val counted = notesWaiting(null, session, route.at.pane)
+    LaunchedEffect(counted) { notes.counted(counted) }
     val waiting = notesWaiting(notepad.open, session, route.at.pane)
     val heading = PaneHeading(route.label, session, route.at.pane, navigation.paneLayout, waiting)
     PaneScreen(heading, state, pane.draft, actions)

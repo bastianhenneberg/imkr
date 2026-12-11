@@ -40,6 +40,21 @@ class NotesViewModelTest {
         }
 
     @Test
+    fun `a note added at the computer is read when the machine counts it`() =
+        runTest(main.dispatcher) {
+            val vm = viewModel()
+            advanceUntilIdle()
+            vm.counted(1)
+            advanceUntilIdle()
+            assertEquals(1, client.edits.size)
+            client.notes += PaneNote("from the computer", false)
+            vm.counted(2)
+            advanceUntilIdle()
+            assertEquals(2, client.edits.size)
+            assertEquals(2, vm.state.value.open)
+        }
+
+    @Test
     fun `a note is added trimmed, and the field is emptied`() =
         runTest(main.dispatcher) {
             val vm = viewModel()
