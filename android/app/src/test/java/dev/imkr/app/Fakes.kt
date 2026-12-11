@@ -3,6 +3,7 @@ package dev.imkr.app
 import dev.imkr.app.core.Client
 import dev.imkr.app.core.Core
 import dev.imkr.app.core.Live
+import dev.imkr.app.core.Watch
 import dev.imkr.app.notify.NoticeChoice
 import dev.imkr.app.notify.NoticeStore
 import dev.imkr.app.pairing.PairingStore
@@ -11,6 +12,7 @@ import dev.imkr.app.pane.PhoneSizeStore
 import dev.imkr.app.sessions.FoldStore
 import uniffi.imkr_mobile.AgentDot
 import uniffi.imkr_mobile.AgentState
+import uniffi.imkr_mobile.ClientException
 import uniffi.imkr_mobile.LiveEvent
 import uniffi.imkr_mobile.LiveException
 import uniffi.imkr_mobile.Machine
@@ -25,9 +27,11 @@ import uniffi.imkr_mobile.PaneFit
 import uniffi.imkr_mobile.PaneKey
 import uniffi.imkr_mobile.PaneScreen
 import uniffi.imkr_mobile.PaneSpan
+import uniffi.imkr_mobile.PaneUpdate
 import uniffi.imkr_mobile.PushTarget
 import uniffi.imkr_mobile.Session
 import uniffi.imkr_mobile.State
+import java.util.concurrent.LinkedBlockingQueue
 
 const val GOOD_LINK = "http://100.64.1.2:7681/pair?code=abc123"
 
@@ -366,6 +370,22 @@ class FakeClient : Client {
         return PaneScreen(screen(), spans)
     }
 
+    /** The watches made, the newest last; each gets what [watching] puts in, and waits if [waits]. */
+    val watches = mutableListOf<FakeWatch>()
+    var watching: (FakeWatch) -> Unit = {}
+    var waits = false
+
+    override fun watch(
+        host: String?,
+        session: String,
+        pane: ULong,
+        fit: PaneFit?,
+    ): Watch =
+        FakeWatch(fit, waits).also {
+            watches += it
+            watching(it)
+        }
+
     /** The size asked for with each read, in step with [reads]. */
     val fits = mutableListOf<PaneFit?>()
 
@@ -423,5 +443,43 @@ class FakeStore(
     override fun clear() {
         cleared++
         stored = Stored.Nothing
+    }
+}
+
+/**
+ * A pane watched at [fit]: `next` gives what is put into [updates], one after
+ * the other. With nothing left it gives `null` (as if stopped), or with
+ * [waits] it waits for more or for `stop`, as the core does.
+ */
+class FakeWatch(
+    val fit: PaneFit?,
+    private val waits: Boolean = false,
+) : Watch {
+    val updates = LinkedBlockingQueue<() -> PaneUpdate?>()
+
+    @Volatile var stopped = false
+
+    @Volatile var closed = false
+
+    override fun next(): PaneUpdate? {
+        if (stopped) return null
+        val update = if (waits) updates.take() else updates.poll()
+        return update?.invoke()
+    }
+
+    override fun stop() {
+        stopped = true
+        updates.put { null }
+    }
+
+    override fun close() {
+        closed = true
+    }
+
+    companion object {
+        /** A machine whose imkr has no /api/watch. */
+        val TOO_OLD: () -> PaneUpdate? = {
+            throw ClientException.Server(404u, "the machine's imkr is too old to watch a pane")
+        }
     }
 }

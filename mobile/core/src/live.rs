@@ -295,7 +295,7 @@ impl Listener {
             since: Instant::now(),
         };
         // The first word is `ready`, with where the stream starts.
-        match next_frame(&mut open.reader) {
+        match next_frame(&mut open.reader, MAX_LINE) {
             Ok(frame) if frame.event == "ready" => {
                 let at = frame.id.or(after).unwrap_or_default();
                 lock(&self.state).after = Some(at);
@@ -312,7 +312,7 @@ impl Listener {
     /// not read; `Err` with why when the connection ends.
     fn read(&self, open: &mut Open) -> Result<Notice, String> {
         loop {
-            let frame = next_frame(&mut open.reader)?;
+            let frame = next_frame(&mut open.reader, MAX_LINE)?;
             if frame.event != "notice" {
                 continue;
             }
@@ -351,19 +351,20 @@ fn jitter() -> f64 {
 
 /// One Server-Sent Event.
 #[derive(Debug, Default, PartialEq, Eq)]
-struct Frame {
-    id: Option<u64>,
-    event: String,
-    data: String,
+pub(crate) struct Frame {
+    pub id: Option<u64>,
+    pub event: String,
+    pub data: String,
 }
 
-/// Reads the next event; comment lines (the heartbeat) are skipped.
-fn next_frame(reader: &mut impl BufRead) -> Result<Frame, String> {
+/// Reads the next event, no line longer than `max_line`; comment lines
+/// (the heartbeat) are skipped.
+pub(crate) fn next_frame(reader: &mut impl BufRead, max_line: u64) -> Result<Frame, String> {
     let mut frame = Frame::default();
     let mut any = false;
     loop {
         let mut line = String::new();
-        match reader.by_ref().take(MAX_LINE).read_line(&mut line) {
+        match reader.by_ref().take(max_line).read_line(&mut line) {
             Ok(0) => return Err("the machine closed the connection".into()),
             Ok(_) if !line.ends_with('\n') => return Err("a line too long".into()),
             Ok(_) => {}
@@ -409,15 +410,15 @@ mod tests {
             ":\n\nid: 7\nevent: ready\ndata: {}\n\n:\n\nid: 9\nevent: notice\ndata: {\"a\":1}\n\n";
         let mut reader = std::io::BufReader::new(text.as_bytes());
         assert_eq!(
-            next_frame(&mut reader).unwrap(),
+            next_frame(&mut reader, MAX_LINE).unwrap(),
             Frame {
                 id: Some(7),
                 event: "ready".into(),
                 data: "{}".into()
             }
         );
-        assert_eq!(next_frame(&mut reader).unwrap().id, Some(9));
-        assert!(next_frame(&mut reader).is_err());
+        assert_eq!(next_frame(&mut reader, MAX_LINE).unwrap().id, Some(9));
+        assert!(next_frame(&mut reader, MAX_LINE).is_err());
     }
 
     #[test]

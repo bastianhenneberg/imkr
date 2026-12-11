@@ -166,6 +166,9 @@ try:
     screen = steps.get('read', {}).get('screen', '')
     check('the core reads the pane: the text, and Enter reached it', screen.count(text) >= 2,
           screen)
+    watched = steps.get('watch', {})
+    check('the core watches the pane over TLS: the whole screen first, stop ends it',
+          watched.get('screen', '').count(text) >= 2 and watched.get('stopped') is True, watched)
     if OUT:
         (OUT / 'pane.txt').write_text(screen)
         (OUT / 'e2e.jsonl').write_text(r.stdout)
@@ -292,6 +295,83 @@ try:
           (r.stdout, r.stderr))
     status, there = api('/api/read', {**painted, 'host': 'offbox', 'styled': True}, token)
     check('styled on a machine that does not answer: refused as before', status == 409, (status, there))
+
+    # Live: `GET /api/watch` sends the screen once, then only what changed, at most ~10 a second,
+    # and nothing while nothing changes.
+    def watching(query, token=token, within=3.0):
+        conn = socket.create_connection(('127.0.0.1', PORT), timeout=within)
+        auth = f'Authorization: Bearer {token}\r\n' if token else ''
+        conn.sendall(f'GET /api/watch?{query} HTTP/1.1\r\nHost: x\r\n{auth}\r\n'.encode())
+        return conn, conn.makefile('rb')
+    def events_for(stream, seconds):
+        # Read until `seconds` are over: a socket file is done after its first timeout.
+        got, end, frame = [], time.time() + seconds, {}
+        while (left := end - time.time()) > 0:
+            stream.raw._sock.settimeout(left)
+            try:
+                line = stream.readline()
+            except (TimeoutError, socket.timeout):
+                break
+            if not line:
+                break
+            line = line.decode().rstrip('\r\n')
+            if not line:
+                if frame:
+                    got.append((frame.get('event'), json.loads(frame.get('data', 'null'))))
+                frame = {}
+            elif not line.startswith(':') and ':' in line:
+                k, v = line.split(':', 1)
+                frame[k] = v[1:] if v.startswith(' ') else v
+        return got
+    r = cli('-s', 'work', 'new', '--', 'sh', '-c',
+            "printf 'top\\n'; i=0; while :; do i=$((i+1)); printf '\\rtick %d ' $i; sleep 0.01; done")
+    ticking = max(p['pane'] for s in json.loads(cli('remote', 'state').stdout)['sessions']
+                  if s['name'] == 'work' for p in s['all_panes'])
+    conn, stream = watching(f'session=work&pane={ticking}&lines=20')
+    head = stream.readline()
+    while stream.readline() not in (b'\r\n', b''):
+        pass
+    got = events_for(stream, 2.0)
+    conn.close()
+    screens = [d for e, d in got if e == 'screen']
+    first = screens[0] if screens else {}
+    later = screens[1:]
+    check('watch: the first screen has every line, styled', head.startswith(b'HTTP/1.1 200')
+          and first.get('drop') == 0 and first.get('keep') == 0 and first.get('tail') == 0
+          and any(l[0] == 'top' for l in first.get('lines', [])), (head, first))
+    check('watch: then only the changed line', later and all(len(d['lines']) == 1
+          and d['lines'][0][0].startswith('tick') for d in later), later[:3])
+    check('watch: at most about 10 screens a second', 10 <= len(screens) <= 22, len(screens))
+    conn, stream = watching(f'session=work&pane={coloured}&lines=20')
+    while stream.readline() not in (b'\r\n', b''):
+        pass
+    still = events_for(stream, 1.5)
+    conn.close()
+    check('watch: a pane that does not change is sent once', [e for e, _ in still] == ['screen'], still)
+    cli('-s', 'work', 'new', '--', 'sh', '-c', 'seq 1 300; sleep 600')
+    counted = max(p['pane'] for s in json.loads(cli('remote', 'state').stdout)['sessions']
+                  if s['name'] == 'work' for p in s['all_panes'])
+    time.sleep(0.5)
+    conn, stream = watching(f'session=work&pane={counted}')
+    while stream.readline() not in (b'\r\n', b''):
+        pass
+    long = [d for e, d in events_for(stream, 1.0) if e == 'screen']
+    conn.close()
+    lines = [l[0] for l in long[0]['lines']] if long else []
+    check('watch: without lines the last 200', len(lines) == 200 and lines[-1] == '300', (len(lines), lines[-1:]))
+    conn, stream = watching(f'session=work&pane={ticking}', token=None)
+    check('watch: not for a stranger', stream.readline().startswith(b'HTTP/1.1 401'))
+    conn.close()
+    conn, stream = watching('session=work', token=token)
+    check('watch: wants a pane', stream.readline().startswith(b'HTTP/1.1 400'))
+    conn.close()
+    conn, stream = watching('session=no-such&pane=1')
+    while stream.readline() not in (b'\r\n', b''):
+        pass
+    gone = events_for(stream, 1.0)
+    conn.close()
+    check('watch: a session that does not run is a problem, said once',
+          [e for e, _ in gone] == ['problem'] and 'no-such' in gone[0][1]['error'], gone)
 
     # A client attached at the computer, its window growing while the phone holds the pane:
     # given back, the pane has the new layout size. (That it gets it in one step, never the

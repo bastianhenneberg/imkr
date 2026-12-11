@@ -3,12 +3,12 @@
 //! that do not look plain, as runs rather than per cell.
 
 use crate::term::{Color, Parser, Style};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// One stretch of a line that looks the same: chars `start..end` of the
 /// line, its colours (`None` the terminal's own, see `wire_color`) and
 /// `Style` attributes. On the wire an array, `[start, end, fg, bg, attrs]`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Run(
     pub usize,
     pub usize,
@@ -119,6 +119,76 @@ pub fn read(parser: &Parser, lines: Option<usize>) -> Styled {
     }
 }
 
+/// A line as the apps get it: its text and its runs. On the wire
+/// `[text, [run, …]]`.
+pub type Line = (String, Vec<Run>);
+
+impl Styled {
+    /// The lines one by one, each with its runs; a line the machine said
+    /// nothing about (an older imkr) has none.
+    pub fn into_lines(self) -> Vec<Line> {
+        let mut styles = self.styles.into_iter();
+        self.text
+            .split('\n')
+            .map(|line| (line.to_owned(), styles.next().unwrap_or_default()))
+            .collect()
+    }
+}
+
+/// How the lines a device has become the new ones, sending only what
+/// changed (`/api/watch`): drop `drop` lines from the top (scrolled into
+/// the history past what is read), keep the next `keep`, then `lines`,
+/// then the last `tail` of what was there.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Patch {
+    pub drop: usize,
+    pub keep: usize,
+    pub tail: usize,
+    pub lines: Vec<Line>,
+}
+
+/// The most places `patch` tries as the old top's new place: a screen of
+/// one line repeated (rules, blank lines) would else take long.
+const SHIFTS: usize = 64;
+
+/// The smallest `Patch` from `old` to `new` that `patch` finds: nothing
+/// dropped, or as many as make the new top line follow on.
+pub fn patch(old: &[Line], new: &[Line]) -> Patch {
+    let shifts = new.first().map_or_else(Vec::new, |top| {
+        (1..old.len())
+            .filter(|&d| &old[d] == top)
+            .take(SHIFTS)
+            .collect()
+    });
+    std::iter::once(0)
+        .chain(shifts)
+        .map(|drop| {
+            let rest = &old[drop..];
+            let keep = rest.iter().zip(new).take_while(|(a, b)| a == b).count();
+            let room = rest.len().min(new.len()) - keep;
+            let tail = rest
+                .iter()
+                .rev()
+                .zip(new.iter().rev())
+                .take(room)
+                .take_while(|(a, b)| a == b)
+                .count();
+            Patch {
+                drop,
+                keep,
+                tail,
+                lines: new[keep..new.len() - tail].to_vec(),
+            }
+        })
+        .min_by_key(|p| p.lines.len())
+        .unwrap_or(Patch {
+            drop: 0,
+            keep: 0,
+            tail: 0,
+            lines: new.to_vec(),
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -217,5 +287,73 @@ mod tests {
         assert_eq!(all.styles[0], vec![Run(0, 16, Some(1), None, 0)]);
         assert_eq!(all.styles[1], vec![Run(5, 6, None, None, Style::BOLD)]);
         assert_eq!(read(&p, None).text, p.contents());
+    }
+    fn plain(lines: &[&str]) -> Vec<Line> {
+        lines
+            .iter()
+            .map(|l| ((*l).to_owned(), Vec::new()))
+            .collect()
+    }
+
+    /// What the core does with a patch (mobile/core/src/watch.rs).
+    fn apply(old: &[Line], p: &Patch) -> Vec<Line> {
+        let rest = &old[p.drop..];
+        let mut out = rest[..p.keep].to_vec();
+        out.extend(p.lines.iter().cloned());
+        out.extend(rest[rest.len() - p.tail..].iter().cloned());
+        out
+    }
+
+    #[test]
+    fn a_spinner_sends_its_line_alone() {
+        let old = plain(&["$ make", "✻ Compiling… (1s)", "", "> "]);
+        let new = plain(&["$ make", "✶ Compiling… (2s)", "", "> "]);
+        let p = patch(&old, &new);
+        assert_eq!((p.drop, p.keep, p.tail), (0, 1, 2));
+        assert_eq!(p.lines, plain(&["✶ Compiling… (2s)"]));
+        assert_eq!(apply(&old, &p), new);
+    }
+
+    /// Read with a fixed number of lines, a new one at the bottom moves
+    /// all up by one: the top is dropped, nothing else sent again.
+    #[test]
+    fn scrolling_drops_the_top_and_sends_the_new_bottom() {
+        let old = plain(&["a", "b", "c", "d", "> "]);
+        let new = plain(&["b", "c", "d", "e", "> "]);
+        let p = patch(&old, &new);
+        assert_eq!(
+            (p.drop, p.keep, p.tail, p.lines.clone()),
+            (1, 3, 1, plain(&["e"]))
+        );
+        assert_eq!(apply(&old, &p), new);
+    }
+
+    #[test]
+    fn looks_count_as_change_and_anything_goes_back_together() {
+        let red = vec![Run(0, 1, Some(1), None, 0)];
+        let old = plain(&["x", "y"]);
+        let new = vec![("x".to_owned(), red), ("y".to_owned(), Vec::new())];
+        assert_eq!(patch(&old, &new).lines.len(), 1);
+        let cases: [(&[&str], &[&str]); 6] = [
+            (&[], &["a", "b"]),
+            (&["a", "b"], &[]),
+            (&["a", "a", "a"], &["a", "a"]),
+            (&["a", "b", "a", "b"], &["a", "b", "a", "b", "c"]),
+            (&["x", "a", "x"], &["x", "x", "a", "x"]),
+            (&["1", "2", "3"], &["9", "2", "3", "4"]),
+        ];
+        for (old, new) in cases {
+            let (old, new) = (plain(old), plain(new));
+            assert_eq!(apply(&old, &patch(&old, &new)), new, "{old:?} → {new:?}");
+        }
+    }
+
+    #[test]
+    fn lines_of_an_older_imkr_have_no_runs() {
+        let styled = Styled {
+            text: "a\nb".into(),
+            styles: Vec::new(),
+        };
+        assert_eq!(styled.into_lines(), plain(&["a", "b"]));
     }
 }

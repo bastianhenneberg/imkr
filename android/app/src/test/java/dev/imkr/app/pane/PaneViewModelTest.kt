@@ -9,6 +9,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.imkr.app.FakeClient
 import dev.imkr.app.FakePhoneSizeStore
+import dev.imkr.app.FakeWatch
 import dev.imkr.app.MainDispatcherRule
 import dev.imkr.app.core.Problem
 import kotlinx.coroutines.CoroutineScope
@@ -35,13 +36,15 @@ import kotlin.time.Duration.Companion.seconds
 class PaneViewModelTest {
     @get:Rule val main = MainDispatcherRule()
 
-    private val client = FakeClient()
     private val at = PaneAddress("laptop", "work", 3u)
 
     private val sizes = FakePhoneSizeStore()
 
     /** Where the calls after the screen run: on the test's clock too. */
     private val leaving = CoroutineScope(SupervisorJob() + main.dispatcher)
+
+    /** A machine too old to watch: these tests read, as before. */
+    private val client = FakeClient().apply { watching = { it.updates.put(FakeWatch.TOO_OLD) } }
 
     private fun viewModel() = PaneViewModel(client, main.dispatcher, at, sizes, leaving, pollEvery = 2.seconds)
 

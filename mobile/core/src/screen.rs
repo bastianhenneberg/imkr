@@ -34,7 +34,7 @@ pub struct PaneSpan {
 
 /// A line's run on the wire: `[start, end, fg, bg, attrs]`, chars of the
 /// line, colours as src/styled.rs `wire_color` writes them.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub(crate) struct Run(usize, usize, Option<u32>, Option<u32>, u8);
 
 const BOLD: u8 = 1;

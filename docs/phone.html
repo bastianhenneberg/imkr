@@ -298,6 +298,9 @@ POST /api/send   {&quot;session&quot;, &quot;pane&quot;, &quot;text&quot;, &quot
 POST /api/keys   {&quot;session&quot;, &quot;pane&quot;, &quot;keys&quot;: [&quot;esc&quot;, &quot;ctrl-c&quot;, …], &quot;host&quot;?}
 POST /api/read   {&quot;session&quot;, &quot;pane&quot;, &quot;lines&quot;?, &quot;host&quot;?, &quot;fit&quot;?: {&quot;cols&quot;, &quot;rows&quot;}, &quot;styled&quot;?}
               →  {&quot;text&quot;: &quot;…&quot;, &quot;styles&quot;?: [[[start, end, fg, bg, attrs], …], …]}
+GET  /api/watch?session=S&amp;pane=N[&amp;host=H][&amp;lines=N][&amp;cols=C&amp;rows=R]   (Server-Sent Events)
+              →  event: screen   data: {&quot;drop&quot;, &quot;keep&quot;, &quot;tail&quot;, &quot;lines&quot;: [[text, [run, …]], …]}
+              →  event: problem  data: {&quot;error&quot;: &quot;…&quot;}
 POST /api/release {&quot;session&quot;, &quot;pane&quot;, &quot;host&quot;?}
 GET  /api/tls    →  {&quot;host&quot;: null | &quot;192.168.1.20&quot;, &quot;port&quot;: 4658, &quot;fingerprint&quot;: &quot;3f9a…&quot;}
 </code></pre>
@@ -317,6 +320,17 @@ terminal's own colour, 0–255 for a palette colour, or <code>0x1000000 + 0xRRGG
 own; <code>attrs</code> adds 1 bold, 2 dim, 4 italic, 8 underlined, 16 inverse. Without <code>styled</code> the answer
 is <code>{"text"}</code> as before, and a machine whose imkr is too old leaves <code>styles</code> out. For another
 machine's pane imkr asks <code>imkr read --styled</code> there, which prints the same as JSON.</p>
+<p><code>/api/watch</code> shows a pane live, for as long as the device keeps the connection open and stays
+paired. imkr reads the pane (its last <code>lines</code> lines, 200 by default, at most 2000) up to ten times
+a second, on another machine once a second, and sends a <code>screen</code> event only when something
+changed: drop <code>drop</code> lines from the top of what the device has, keep the next <code>keep</code>, then the
+<code>lines</code> sent, then the last <code>tail</code> of what it had. The first event drops and keeps nothing and
+sends every line. Each line is its text and its runs, as <code>styles</code> has them. A spinner sends its
+own line, a new line at the bottom drops one at the top and sends the new one. A pane that cannot
+be read (its session ended) is one <code>problem</code> event; screens follow when it can be read again.
+With <code>cols</code> and <code>rows</code> the pane keeps that size for the device while it is watched, renewed
+every three seconds; <code>/api/release</code> gives it back. A comment line keeps a quiet connection open
+every 15 seconds.</p>
 <p><code>/api/state</code> lists every machine imkr knows under <code>hosts</code>, the ones that did not answer too:
 those carry a <code>problem</code> — <code>offline</code>, <code>imkr there is too old or missing</code>, or what went wrong — and
 no sessions. A device is named after itself: <code>/api/pair</code> refuses (422) a name that is this
@@ -372,6 +386,10 @@ a terminal shows: Claude Code's spinner (✢ ✶ ✻ ✽), ⏵⏵ before <em>byp
 rules and corners, arrows and block elements all take one column each, so boxes close where the
 terminal drew them. A phone's own monospace font has none of these, and the fonts it falls back to
 are wider. Nerd Font icons are drawn one column wide, as a terminal fits them.</p>
+<p>An open pane is live: the app watches it through <code>/api/watch</code>, so a spinner turns and text
+appears as it is typed, at up to ten screens a second. It does so only while the pane is on the
+screen: leave it, or the app, and the connection closes. With a machine whose imkr does not know
+<code>/api/watch</code> yet the app reads the pane every two seconds instead, and at once after you type.</p>
 <p>A pane shows its colours: what the program set (16 colours, 256 colours, colours of its own) and
 bold, dim, italic, underlined and inverse text. The 16 colours are the app's theme's; text in a
 colour too dark for the app's background is lifted until it reads (a contrast of 3:1), unless the

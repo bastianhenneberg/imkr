@@ -25,7 +25,7 @@ use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -1392,6 +1392,11 @@ fn handle(stream: TcpStream, tls: Option<(TlsOffer, String)>) {
             let tcp = stream.try_clone()?;
             return Ok(events(&here, &request, &mut stream, || still_open(&tcp))?);
         }
+        if (request.method.as_str(), request.path.as_str()) == ("GET", "/api/watch") {
+            stream.set_write_timeout(Some(Duration::from_secs(30)))?;
+            let tcp = stream.try_clone()?;
+            return Ok(watch(&here, &request, &mut stream, || still_open(&tcp))?);
+        }
         let response = if request.method == "GET" && request.path == "/ws" {
             match request.device(&here.dir) {
                 Some(_) if request.same_origin() => return Ok(terminal(stream, &here, &request)?),
@@ -1449,6 +1454,14 @@ fn handle_tls(
             let stream = reader.get_mut();
             let tcp = stream.sock.try_clone()?;
             events(&here, &request, stream, || still_open(&tcp))?;
+            stream.conn.send_close_notify();
+            stream.flush()?;
+            return Ok(());
+        }
+        if (request.method.as_str(), request.path.as_str()) == ("GET", "/api/watch") {
+            let stream = reader.get_mut();
+            let tcp = stream.sock.try_clone()?;
+            watch(&here, &request, stream, || still_open(&tcp))?;
             stream.conn.send_close_notify();
             stream.flush()?;
             return Ok(());
@@ -1881,10 +1894,23 @@ fn read(body: &[u8], device: &str) -> Response {
     let Ok(read) = serde_json::from_slice::<ReadPane>(body) else {
         return Response::error("400 Bad Request", "expected session, pane");
     };
+    match read_pane(&read, device, true) {
+        Ok(value) => Response::json(&value),
+        Err(e) => Response::error("409 Conflict", &format!("{e:#}")),
+    }
+}
+
+/// Reads a pane as `/api/read` answers; with `fitting` it takes `read.fit`
+/// for `device` first, else it is read as it is.
+fn read_pane(read: &ReadPane, device: &str, fitting: bool) -> Result<serde_json::Value> {
     let lines = read.lines.map(|n| n.min(READ_LINES));
-    let size = read.fit.as_ref().map(|fit| (fit.rows, fit.cols));
+    let size = read
+        .fit
+        .as_ref()
+        .filter(|_| fitting)
+        .map(|fit| (fit.rows, fit.cols));
     if let Some(host) = &read.host {
-        let reply = known_machine(host, &read.session).and_then(|()| {
+        return known_machine(host, &read.session).and_then(|()| {
             let pane = read.pane.to_string();
             let lines = lines.map(|n| n.to_string());
             let fit = size.map(|(rows, cols)| format!("{cols}x{rows}"));
@@ -1902,12 +1928,8 @@ fn read(body: &[u8], device: &str) -> Response {
             let text = crate::client::remote_output(host, &args, "")?;
             Ok(styled_or_text(read.styled, &text))
         });
-        return match reply {
-            Ok(value) => Response::json(&value),
-            Err(e) => Response::error("409 Conflict", &format!("{e:#}")),
-        };
     }
-    let reply = session_path(&read.session).and_then(|path| {
+    let value = session_path(&read.session).and_then(|path| {
         if size.is_some() {
             fit(&path, read.pane, device, size);
         }
@@ -1919,14 +1941,133 @@ fn read(body: &[u8], device: &str) -> Response {
                 styled: read.styled,
             },
         )
-    });
-    match reply {
-        Ok(value) if read.styled && !value["styles"].is_null() => {
-            Response::json(&serde_json::json!({ "text": value["text"], "styles": value["styles"] }))
-        }
-        Ok(value) => Response::json(&serde_json::json!({ "text": value["text"] })),
-        Err(e) => Response::error("409 Conflict", &format!("{e:#}")),
+    })?;
+    Ok(if read.styled && !value["styles"].is_null() {
+        serde_json::json!({ "text": value["text"], "styles": value["styles"] })
+    } else {
+        serde_json::json!({ "text": value["text"] })
+    })
+}
+
+/// How often `/api/watch` looks at a pane here, and at one on another
+/// machine, through ssh: at most 10 screens a second, or one.
+const WATCH_EVERY: Duration = Duration::from_millis(100);
+const WATCH_THERE_EVERY: Duration = Duration::from_secs(1);
+/// The lines `/api/watch` sends without `lines`: read ten times a second,
+/// more than a screen, less than the history.
+const WATCH_LINES: usize = 200;
+/// How often a watched pane's size is renewed for the device: well within
+/// `app::FIT_LEASE`.
+const FIT_EVERY: Duration = Duration::from_secs(3);
+/// A comment line this often while nothing changes: proxies keep the
+/// connection, and the device sees it is alive.
+const WATCH_HEARTBEAT: Duration = Duration::from_secs(15);
+
+/// `GET /api/watch?session=S&pane=N[&host=H][&lines=N][&cols=C&rows=R]`:
+/// a pane live, as Server-Sent Events, while the device keeps it open
+/// (`open`) and stays paired. The first `screen` event has every line as
+/// `/api/read` with `styled` would give them, each later one only what
+/// changed (`crate::styled::Patch`); nothing is sent while nothing
+/// changes. A pane that cannot be read is a `problem` event, once. With
+/// `cols` and `rows` the pane keeps the device's size while it is watched.
+fn watch(
+    here: &Here,
+    request: &HttpRequest,
+    out: &mut impl Write,
+    open: impl Fn() -> bool,
+) -> std::io::Result<()> {
+    let Some(device) = request.device(&here.dir) else {
+        return Response::error("401 Unauthorized", "not paired").write_to(out);
+    };
+    let query = &request.query;
+    fn number<T: std::str::FromStr>(query: &HashMap<String, String>, name: &str) -> Option<T> {
+        query.get(name).and_then(|n| n.parse().ok())
     }
+    let (Some(session), Some(pane)) = (query.get("session"), number(query, "pane")) else {
+        return Response::error("400 Bad Request", "expected session, pane").write_to(out);
+    };
+    let read = ReadPane {
+        host: query.get("host").filter(|h| !h.is_empty()).cloned(),
+        session: session.clone(),
+        pane,
+        lines: Some(number(query, "lines").map_or(WATCH_LINES, |n: usize| n.min(READ_LINES))),
+        fit: number(query, "cols")
+            .zip(number(query, "rows"))
+            .map(|(cols, rows)| FitSize { cols, rows }),
+        styled: true,
+    };
+    let every = if read.host.is_some() {
+        WATCH_THERE_EVERY
+    } else {
+        WATCH_EVERY
+    };
+    out.write_all(
+        b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\n\
+          Connection: close\r\nX-Content-Type-Options: nosniff\r\n\r\n",
+    )?;
+    out.flush()?;
+    let paired = || {
+        load_devices(&here.dir)
+            .iter()
+            .any(|d| same_secret(&d.token, &device.token))
+    };
+    log(
+        &request.peer,
+        &format!("{} watches {session} pane {pane}", device.name),
+    );
+    let mut shown: Option<Vec<crate::styled::Line>> = None;
+    let mut problem: Option<String> = None;
+    let (mut fitted, mut checked, mut beat) = (None::<Instant>, Instant::now(), Instant::now());
+    loop {
+        let began = Instant::now();
+        if !open() {
+            break;
+        }
+        if checked.elapsed() >= Duration::from_secs(1) {
+            if !paired() {
+                break;
+            }
+            checked = began;
+        }
+        let fitting = fitted.is_none_or(|at| at.elapsed() >= FIT_EVERY);
+        if fitting {
+            fitted = Some(began);
+        }
+        match read_pane(&read, &device.name, fitting) {
+            Ok(value) => {
+                problem = None;
+                let lines = crate::styled::Styled {
+                    text: value["text"].as_str().unwrap_or_default().to_owned(),
+                    styles: serde_json::from_value(value["styles"].clone()).unwrap_or_default(),
+                }
+                .into_lines();
+                if shown.as_ref() != Some(&lines) {
+                    let patch = crate::styled::patch(shown.as_deref().unwrap_or_default(), &lines);
+                    let data = serde_json::to_string(&patch).map_err(std::io::Error::other)?;
+                    write!(out, "event: screen\ndata: {data}\n\n")?;
+                    shown = Some(lines);
+                    beat = began;
+                }
+            }
+            Err(e) => {
+                let said = format!("{e:#}");
+                if problem.as_ref() != Some(&said) {
+                    let data = serde_json::json!({ "error": said });
+                    write!(out, "event: problem\ndata: {data}\n\n")?;
+                    problem = Some(said);
+                    beat = began;
+                }
+            }
+        }
+        if beat.elapsed() >= WATCH_HEARTBEAT {
+            out.write_all(b":\n\n")?;
+            beat = Instant::now();
+        }
+        out.flush()?;
+        std::thread::sleep(every.saturating_sub(began.elapsed()));
+    }
+    log(&request.peer, &format!("{} stopped watching", device.name));
+    Ok(())
 }
 
 /// What `imkr read [--styled]` printed on another machine, as `/api/read`

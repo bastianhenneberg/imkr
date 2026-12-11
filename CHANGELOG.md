@@ -14,6 +14,13 @@
   that do not look plain, as `[start, end, fg, bg, attrs]`. Without it the answer is as before.
   `imkr read --styled` prints the same as JSON; `imkr remote` uses it for another machine's pane,
   and shows a pane of an older imkr plain.
+- The Android app shows an open pane live: a spinner turns, text appears as it is typed, at up to
+  ten screens a second, instead of a new picture every two seconds. Only while the pane is on the
+  screen; with a machine whose imkr is older it reads every two seconds as before.
+- `GET /api/watch?session=S&pane=N` (also `host`, `lines`, `cols` and `rows`) sends a pane as
+  Server-Sent Events: its whole screen with its looks first, then only the lines that changed,
+  at most ten times a second and nothing while nothing changes. With `cols` and `rows` the pane
+  keeps the device's size while it is watched.
 
 ## 0.21.160 — 2026-12-11
 

@@ -8,6 +8,9 @@ import uniffi.imkr_mobile.Notice
 import uniffi.imkr_mobile.NoticeKind
 import uniffi.imkr_mobile.PairLink
 import uniffi.imkr_mobile.Paired
+import uniffi.imkr_mobile.PaneFit
+import uniffi.imkr_mobile.PaneWatch
+import uniffi.imkr_mobile.PaneWatchInterface
 
 /**
  * What the app asks of the Rust core outside a client: an interface, so the
@@ -52,6 +55,23 @@ interface Core {
 /** A connection to the paired machine, holding the core's object until closed. */
 interface Client :
     ImkrClientInterface,
+    AutoCloseable {
+    /**
+     * Pane [pane] of [session] on the machine (or on [host] behind it) watched
+     * live, at this device's size [fit] if given; it connects at its first
+     * `next()`. The caller closes it.
+     */
+    fun watch(
+        host: String?,
+        session: String,
+        pane: ULong,
+        fit: PaneFit?,
+    ): Watch
+}
+
+/** A pane watched live, holding the core's object until closed. */
+interface Watch :
+    PaneWatchInterface,
     AutoCloseable
 
 /** The live connection to a machine, holding the core's object until closed. */
@@ -68,7 +88,7 @@ object RustCore : Core {
         deviceName: String,
     ): Paired = uniffi.imkr_mobile.pair(link, deviceName)
 
-    override fun connect(paired: Paired): Client = RustClient(ImkrClient(paired))
+    override fun connect(paired: Paired): Client = RustClient(paired, ImkrClient(paired))
 
     override fun upgradeToTls(paired: Paired): Paired? = uniffi.imkr_mobile.upgradeToTls(paired)
 
@@ -82,13 +102,27 @@ object RustCore : Core {
 }
 
 private class RustClient(
+    private val paired: Paired,
     private val client: ImkrClient,
 ) : Client,
     ImkrClientInterface by client,
-    AutoCloseable by client
+    AutoCloseable by client {
+    override fun watch(
+        host: String?,
+        session: String,
+        pane: ULong,
+        fit: PaneFit?,
+    ): Watch = RustWatch(PaneWatch(paired, host, session, pane, fit))
+}
 
 private class RustLive(
     private val listener: Listener,
 ) : Live,
     ListenerInterface by listener,
     AutoCloseable by listener
+
+private class RustWatch(
+    private val watch: PaneWatch,
+) : Watch,
+    PaneWatchInterface by watch,
+    AutoCloseable by watch

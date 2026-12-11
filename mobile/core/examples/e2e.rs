@@ -1,6 +1,6 @@
 //! Drives the core against a real `imkr remote` as the apps do, for
 //! `tests/mobile_api.py`: pairs with the link over TLS, reads the state, types
-//! into a pane, reads the pane, stops it with Ctrl-C; a stranger's token and a
+//! into a pane, reads and watches the pane, stops it with Ctrl-C; a stranger's token and a
 //! wrong certificate are refused; a pairing from before TLS moves to it.
 //! Prints one JSON line per step for the script to check.
 //!
@@ -11,8 +11,8 @@
 //! types TEXT into the pane of SESSION that runs PROGRAM.
 
 use imkr_mobile::{
-    ClientError, ImkrClient, Listener, LiveError, LiveEvent, NoticeKind, Paired, PaneKey, pair,
-    parse_pair_link, upgrade_to_tls,
+    ClientError, ImkrClient, Listener, LiveError, LiveEvent, NoticeKind, Paired, PaneKey,
+    PaneUpdate, PaneWatch, pair, parse_pair_link, upgrade_to_tls,
 };
 
 fn main() {
@@ -77,6 +77,17 @@ fn main() {
     println!(
         "{}",
         serde_json::json!({ "step": "read", "screen": screen })
+    );
+    // Watched live over TLS: the whole screen first, the text typed on it.
+    let watch = PaneWatch::new(paired.clone(), None, session, pane, None);
+    let watched = match watch.next() {
+        Ok(Some(PaneUpdate::Screen { screen })) => screen.text,
+        other => format!("{other:?}"),
+    };
+    watch.stop();
+    println!(
+        "{}",
+        serde_json::json!({ "step": "watch", "screen": watched, "stopped": watch.next() == Ok(None) })
     );
     client
         .keys(None, session, pane, vec![PaneKey::CtrlC])

@@ -11,19 +11,24 @@ import dev.imkr.app.core.asking
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ProducerScope
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import uniffi.imkr_mobile.PaneFit
 import uniffi.imkr_mobile.PaneKey
 import uniffi.imkr_mobile.PaneSpan
+import uniffi.imkr_mobile.PaneUpdate
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -45,8 +50,10 @@ data class PaneUiState(
 )
 
 /**
- * One pane of a session: reads its text every [pollEvery] while the screen
- * collects [state], and at once after typing; types the [draft] or a key.
+ * One pane of a session: while the screen collects [state] it watches the
+ * pane live through [client]'s watch (each change as it happens, at most about ten
+ * a second); a machine too old for that is read every [pollEvery] and at
+ * once after typing. Types the [draft] or a key.
  *
  * With "Phone size" on, every read asks the machine to give the pane the
  * size the screen [fit]s, for a while: reading again keeps it. When reading
@@ -66,7 +73,14 @@ class PaneViewModel(
     /** What is about to be typed. */
     val draft = TextFieldState()
 
+    /** Something was typed: read again now (when reading, not watching). */
     private val rereads = Channel<Unit>(Channel.CONFLATED)
+
+    /** Another size to show the pane at: watch or read again with it now. */
+    private val refits = Channel<Unit>(Channel.CONFLATED)
+
+    /** The machine can watch a pane; false once it said it is too old. */
+    private var live = true
     private val typing = MutableStateFlow(Typing())
     private var last = Reading()
 
@@ -85,15 +99,26 @@ class PaneViewModel(
     private var outliving: Job? = null
 
     private val reading =
-        flow {
+        channelFlow {
             try {
                 while (!last.unpaired) {
-                    last = read(last)
-                    emit(last)
-                    if (last.unpaired) return@flow
-                    withTimeoutOrNull(pollEvery) { rereads.receive() }
+                    if (live) {
+                        // Watching ended for another size: again at once; failed: after a while
+                        // (a new size tries at once); the machine too old: read at once.
+                        if (!watch() && live) withTimeoutOrNull(pollEvery) { refits.receive() }
+                    } else {
+                        last = read(last)
+                        send(last)
+                        if (last.unpaired) break
+                        withTimeoutOrNull(pollEvery) {
+                            select {
+                                rereads.onReceive { }
+                                refits.onReceive { }
+                            }
+                        }
+                    }
                 }
-                emit(last)
+                send(last)
             } finally {
                 // Not looked at any more: the pane need not wait for the lease.
                 if (!cleared) release()
@@ -121,7 +146,7 @@ class PaneViewModel(
     fun fit(fit: PaneFit) {
         if (fit == measured) return
         measured = fit
-        if (phoneSize.value) rereads.trySend(Unit)
+        if (phoneSize.value) refits.trySend(Unit)
     }
 
     /** "Phone size" on or off, kept for the next pane; off gives the pane its own size back. */
@@ -130,7 +155,7 @@ class PaneViewModel(
         phoneSize.value = on
         sizes.save(on)
         if (!on) release()
-        rereads.trySend(Unit)
+        refits.trySend(Unit)
     }
 
     /** Types the draft, followed by Enter if [enter]. */
@@ -198,6 +223,76 @@ class PaneViewModel(
         later { client.close() }
     }
 
+    /**
+     * Watches the pane until a new size asks to watch again (true), or it
+     * ended: stopped, failed (said in [last]), or the machine is too old,
+     * which turns to reading from then on.
+     */
+    private suspend fun ProducerScope<Reading>.watch(): Boolean {
+        val fit = measured.takeIf { phoneSize.value }
+        val watch = client.watch(at.host, at.session, at.pane, fit)
+        // Asked for even when nothing comes: the machine may have taken it.
+        held = held || fit != null
+        var refitted = false
+        try {
+            coroutineScope {
+                // A new size, or the screen gone: `stop` ends a `next` that waits.
+                val stopping =
+                    launch {
+                        try {
+                            refits.receive()
+                            refitted = true
+                        } finally {
+                            watch.stop()
+                        }
+                    }
+                withContext(io) {
+                    do {
+                        val more = take(asking { watch.next() })
+                    } while (more)
+                }
+                stopping.cancel()
+            }
+        } finally {
+            withContext(NonCancellable + io) { watch.close() }
+        }
+        return refitted
+    }
+
+    /** Shows what watching gave; false when watching is over. */
+    private suspend fun ProducerScope<Reading>.take(answer: Answer<PaneUpdate?>): Boolean {
+        val more = answer is Answer.Ok && answer.value != null
+        when (answer) {
+            is Answer.Ok -> {
+                last =
+                    when (val update = answer.value) {
+                        null -> {
+                            last
+                        }
+
+                        is PaneUpdate.Screen -> {
+                            Reading(text = withoutBlankEnd(update.screen.text), spans = update.screen.spans)
+                        }
+
+                        // What /api/read says for the same: the machine's words.
+                        is PaneUpdate.Problem -> {
+                            last.copy(problem = Problem.Server(CONFLICT, update.detail))
+                        }
+                    }
+            }
+
+            is Answer.Err -> {
+                when (val problem = answer.problem) {
+                    Problem.NotPaired -> last = last.copy(unpaired = true)
+                    is Problem.Server if problem.status == TOO_OLD -> live = false
+                    else -> last = last.copy(problem = problem)
+                }
+            }
+        }
+        if (more || answer is Answer.Err) send(last)
+        return more
+    }
+
     private suspend fun read(before: Reading): Reading {
         val fit = measured.takeIf { phoneSize.value }
         val answer = withContext(io) { asking { client.read(at.host, at.session, at.pane, fit) } }
@@ -234,6 +329,12 @@ class PaneViewModel(
     )
 
     private companion object {
+        /** A machine without /api/watch answers it with Not Found. */
+        const val TOO_OLD = 404
+
+        /** The status /api/read answers a pane it cannot read with. */
+        const val CONFLICT = 409
+
         /** Reading stops this long after the screen stops looking (a rotation is shorter). */
         const val STOP_AFTER_MS = 5_000L
     }
