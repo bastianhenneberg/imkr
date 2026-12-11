@@ -14,6 +14,9 @@
   notifications (on or off; opens them), unpairing set apart at the bottom (it still asks
   first), and the app's version and the machine it is paired with. The bell and the unpair
   symbol are gone from the bar.
+- Android app: the key bar and the line to type under a pane are slimmer: smaller keys with a
+  thinner outline, a lower field with smaller text and a smaller send circle. They are as easy
+  to hit as before.
 
 ## 0.21.165 — 2026-12-11
 

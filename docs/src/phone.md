@@ -276,7 +276,8 @@ text up to four lines, and longer text scrolls inside it, so the pane above keep
 keyboard open too. The round send arrow in its bottom right corner types the text and presses
 Enter; a long press on it offers **Type only, without Enter**. Above it, the key bar has the keys a
 phone keyboard lacks: Tab, the arrows and Enter as their keyboard symbols, Esc and Ctrl-C by name
-(no symbol says them without doubt). A long press on a key shows its name.
+(no symbol says them without doubt). A long press on a key shows its name. Keys, the field and
+its two round controls are drawn slim, but each still takes a tap within 48 dp.
 
 The keyboard symbol at the start of the field switches to typing straight into the pane: the
 keyboard opens, and every key goes on at once (letters, Backspace, Enter), as in a terminal; the

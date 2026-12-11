@@ -2,16 +2,23 @@ package dev.imkr.app.pane
 
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -46,31 +53,59 @@ private val KEYS =
         KeyButton(PaneKey.CTRL_C, R.string.key_ctrl_c),
     )
 
-/** The keys a phone's keyboard lacks, in a row that scrolls sideways; each 48 dp, named on a long press. */
+/** How high a key is drawn; a tap still lands within 48 dp, by Compose's touch target. */
+internal val KEY_HEIGHT = 34.dp
+
+/** How wide a key is drawn at least. */
+private val KEY_WIDTH = 40.dp
+
+/** A key's symbol. */
+private val KEY_ICON = 18.dp
+
+/** A key's outline: thinner than a button's own. */
+private val KEY_BORDER = 0.5.dp
+
+/**
+ * The keys a phone's keyboard lacks, in a row that scrolls sideways: drawn
+ * small, each a 48 dp target all the same, named on a long press.
+ */
 @Composable
 internal fun KeyBar(
     enabled: Boolean,
     onKey: (PaneKey) -> Unit,
 ) {
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        for (button in KEYS) {
-            val label = stringResource(button.label)
-            Tipped(label, above = true) {
-                OutlinedButton(
-                    onClick = { onKey(button.key) },
-                    enabled = enabled,
-                    modifier =
-                        Modifier
-                            .heightIn(min = TOUCH)
-                            .widthIn(min = TOUCH)
-                            .semantics { contentDescription = label },
-                ) {
-                    if (button.icon != null) {
-                        Icon(painterResource(button.icon), contentDescription = null)
-                    } else {
-                        Text(label)
-                    }
-                }
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides KEY_HEIGHT) {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (button in KEYS) {
+                Key(button, enabled, onKey)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Key(
+    button: KeyButton,
+    enabled: Boolean,
+    onKey: (PaneKey) -> Unit,
+) {
+    val label = stringResource(button.label)
+    Tipped(label, above = true) {
+        OutlinedButton(
+            onClick = { onKey(button.key) },
+            enabled = enabled,
+            border = BorderStroke(KEY_BORDER, ButtonDefaults.outlinedButtonBorder(enabled).brush),
+            contentPadding = PaddingValues(horizontal = 10.dp),
+            modifier =
+                Modifier
+                    .height(KEY_HEIGHT)
+                    .widthIn(min = KEY_WIDTH)
+                    .semantics { contentDescription = label },
+        ) {
+            if (button.icon != null) {
+                Icon(painterResource(button.icon), contentDescription = null, modifier = Modifier.size(KEY_ICON))
+            } else {
+                Text(label, style = MaterialTheme.typography.labelMedium)
             }
         }
     }

@@ -7,6 +7,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -19,9 +20,11 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconToggleButton
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,6 +64,8 @@ internal fun Input(
     var direct by remember { mutableStateOf(false) }
     val shape = MaterialTheme.shapes.extraLarge
     val colors = MaterialTheme.colorScheme
+    // One line sits centred beside the controls; more grow the field.
+    val text = Modifier.heightIn(min = CONTROL).padding(vertical = TEXT_PADDING)
     Row(
         Modifier
             .fillMaxWidth()
@@ -68,21 +73,21 @@ internal fun Input(
             .clip(shape)
             .background(colors.surfaceContainerHigh)
             .border(1.dp, colors.outline, shape)
-            .padding(4.dp),
+            .padding(FIELD_PADDING),
         verticalAlignment = Alignment.Bottom,
     ) {
         DirectSwitch(direct) { direct = it }
         if (direct) {
-            DirectField(actions::direct, Modifier.weight(1f).padding(end = 12.dp, top = 14.dp, bottom = 14.dp))
+            DirectField(actions::direct, Modifier.weight(1f).padding(end = 12.dp).then(text))
             return@Row
         }
-        Box(Modifier.weight(1f).padding(end = 4.dp, top = 14.dp, bottom = 14.dp)) {
+        Box(Modifier.weight(1f).padding(end = 4.dp).then(text), contentAlignment = Alignment.CenterStart) {
             BasicTextField(
                 state = draft,
                 modifier = Modifier.fillMaxWidth(),
                 lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = INPUT_LINES),
                 textStyle =
-                    MaterialTheme.typography.bodyLarge.copy(
+                    MaterialTheme.typography.bodyMedium.copy(
                         fontFamily = FontFamily.Monospace,
                         color = colors.onSurface,
                     ),
@@ -97,7 +102,7 @@ internal fun Input(
                     if (draft.text.isEmpty()) {
                         Text(
                             stringResource(R.string.pane_input),
-                            style = MaterialTheme.typography.bodyLarge,
+                            style = MaterialTheme.typography.bodyMedium,
                             color = colors.onSurfaceVariant,
                         )
                     }
@@ -117,12 +122,15 @@ private fun DirectSwitch(
 ) {
     val label = stringResource(if (on) R.string.pane_direct_off else R.string.pane_direct_on)
     Tipped(label, above = true) {
-        IconToggleButton(
-            checked = on,
-            onCheckedChange = onSwitch,
-            modifier = Modifier.size(TOUCH).semantics { contentDescription = label },
-        ) {
-            Icon(painterResource(R.drawable.ic_keyboard), contentDescription = null)
+        // Drawn small: without this the button would lay itself out 48 dp.
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides CONTROL) {
+            IconToggleButton(
+                checked = on,
+                onCheckedChange = onSwitch,
+                modifier = Modifier.size(CONTROL).semantics { contentDescription = label },
+            ) {
+                Icon(painterResource(R.drawable.ic_keyboard), contentDescription = null, modifier = Modifier.size(ICON))
+            }
         }
     }
 }
@@ -146,7 +154,7 @@ private fun SendButton(
     Box {
         Box(
             Modifier
-                .size(TOUCH)
+                .size(CONTROL)
                 .clip(CircleShape)
                 .background(if (enabled) colors.primary else colors.onSurface.copy(alpha = DISABLED))
                 .combinedClickable(
@@ -164,6 +172,7 @@ private fun SendButton(
                 Icon(
                     painterResource(R.drawable.ic_send),
                     contentDescription = null,
+                    modifier = Modifier.size(ICON),
                     tint = if (enabled) colors.onPrimary else colors.onSurface.copy(alpha = DISABLED),
                 )
             }
@@ -189,5 +198,14 @@ const val INPUT_LINES = 4
 /** The input field, for tests. */
 const val INPUT_TAG = "pane-input"
 
-/** The smallest touch target Material asks for. */
-internal val TOUCH = 48.dp
+/** The send circle and the keyboard symbol, drawn; a tap still lands within 48 dp, by Compose's touch target. */
+internal val CONTROL = 36.dp
+
+/** Between the field's edge and its controls: one line high, the field is [CONTROL] and twice this high. */
+private val FIELD_PADDING = 4.dp
+
+/** Above and below the text, within the controls' height while it is one line. */
+private val TEXT_PADDING = 4.dp
+
+/** The controls' symbols. */
+private val ICON = 20.dp

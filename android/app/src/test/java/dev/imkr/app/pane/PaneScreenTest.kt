@@ -6,13 +6,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
-import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
@@ -23,7 +23,7 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTouchHeightIsEqualTo
 import androidx.compose.ui.test.assertTouchWidthIsEqualTo
-import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
@@ -52,6 +52,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.GraphicsMode
 import uniffi.imkr_mobile.Pane
 import uniffi.imkr_mobile.PaneFit
 import uniffi.imkr_mobile.PaneKey
@@ -296,7 +297,10 @@ class PaneScreenTest {
     fun `the keyboard symbol types straight into the pane, and back`() {
         show(PaneUiState(text = "$ "))
         compose.onNodeWithTag(DIRECT_TAG).assertDoesNotExist()
-        compose.onNodeWithContentDescription("Type straight into the pane").assertHeightIsAtLeast(48.dp).performClick()
+        compose
+            .onNodeWithContentDescription("Type straight into the pane")
+            .assertTouchHeightIsEqualTo(48.dp)
+            .performClick()
         compose.onNodeWithTag(DIRECT_TAG).assertIsFocused()
         // Nothing to send: each key went already.
         compose.onNodeWithContentDescription("Send").assertDoesNotExist()
@@ -364,16 +368,46 @@ class PaneScreenTest {
     }
 
     @Test
-    fun `send and every key are big enough to hit`() {
+    fun `keys, send and the keyboard symbol are drawn small and still 48 dp targets`() {
         show(PaneUiState(text = ""))
-        compose.onNodeWithContentDescription("Send").assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+        draft.setTextAndPlaceCursorAtEnd("ls")
+        for (said in listOf("Send", "Type straight into the pane")) {
+            compose
+                .onNodeWithContentDescription(said)
+                .assertHeightIsEqualTo(36.dp)
+                .assertTouchWidthIsEqualTo(48.dp)
+                .assertTouchHeightIsEqualTo(48.dp)
+        }
         for (said in listOf("Esc", "Tab", "Up", "Down", "Left", "Right", "Enter", "Ctrl-C")) {
             compose
                 .onNodeWithContentDescription(said)
                 .performScrollTo()
-                .assertWidthIsAtLeast(48.dp)
-                .assertHeightIsAtLeast(48.dp)
+                .assertHeightIsEqualTo(34.dp)
+                .assertTouchHeightIsEqualTo(48.dp)
         }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) // real font metrics: the default mode's make one line 36 dp
+    fun `one line high, the field is 44 dp, the controls' 36 and 4 around them`() {
+        show(PaneUiState(text = ""))
+        for (typed in listOf("", "ls")) {
+            draft.setTextAndPlaceCursorAtEnd(typed)
+            compose.waitForIdle()
+            assertEquals(44.dp, compose.onNodeWithTag(INPUT_TAG).getUnclippedBoundsInRoot().height)
+        }
+    }
+
+    @Test
+    fun `a tap just beside a small key or send still hits it`() {
+        show(PaneUiState(text = ""))
+        draft.setTextAndPlaceCursorAtEnd("ls")
+        // 6 dp above the drawn key, 3 dp below the drawn circle: outside each, inside its 48 dp.
+        compose.onNodeWithContentDescription("Tab").performTouchInput { click(Offset(centerX, -6.dp.toPx())) }
+        compose.onNodeWithContentDescription("Send").performTouchInput {
+            click(Offset(centerX, height + 3.dp.toPx()))
+        }
+        assertEquals(listOf<Any>(PaneKey.TAB, "send"), asked)
     }
 
     @Test

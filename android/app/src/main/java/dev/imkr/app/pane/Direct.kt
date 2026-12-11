@@ -67,7 +67,7 @@ internal fun DirectField(
         inputTransformation = takeBack,
         lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = 1),
         textStyle =
-            MaterialTheme.typography.bodyLarge.copy(
+            MaterialTheme.typography.bodyMedium.copy(
                 fontFamily = FontFamily.Monospace,
                 color = colors.onSurface,
             ),
@@ -81,7 +81,7 @@ internal fun DirectField(
         decorator = { field ->
             Text(
                 stringResource(R.string.pane_direct_hint),
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.bodyMedium,
                 color = colors.onSurfaceVariant,
             )
             field()
