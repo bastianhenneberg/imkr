@@ -1,0 +1,165 @@
+package dev.imkr.app.pane
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.unit.dp
+import dev.imkr.app.R
+
+/**
+ * What to type, as chat apps take it: one rounded field over the whole width
+ * that grows with its text up to [INPUT_LINES] lines and scrolls inside after
+ * that, so the pane above keeps its room, with the keyboard open too. The send
+ * arrow sits in it, at its bottom right next to the last line: a tap types the
+ * text and presses Enter, a long press offers to type it without Enter.
+ */
+@Composable
+internal fun Input(
+    draft: TextFieldState,
+    sending: Boolean,
+    actions: PaneActions,
+) {
+    val canSend = !sending && draft.text.isNotEmpty()
+    val shape = MaterialTheme.shapes.extraLarge
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .testTag(INPUT_TAG)
+            .clip(shape)
+            .background(colors.surfaceContainerHigh)
+            .border(1.dp, colors.outline, shape)
+            .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.Bottom,
+    ) {
+        Box(Modifier.weight(1f).padding(vertical = 14.dp)) {
+            BasicTextField(
+                state = draft,
+                modifier = Modifier.fillMaxWidth(),
+                lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = INPUT_LINES),
+                textStyle =
+                    MaterialTheme.typography.bodyLarge.copy(
+                        fontFamily = FontFamily.Monospace,
+                        color = colors.onSurface,
+                    ),
+                cursorBrush = SolidColor(colors.primary),
+                // Commands, not prose: the keyboard neither corrects nor capitalises.
+                keyboardOptions =
+                    KeyboardOptions(
+                        capitalization = KeyboardCapitalization.None,
+                        autoCorrectEnabled = false,
+                    ),
+                decorator = { field ->
+                    if (draft.text.isEmpty()) {
+                        Text(
+                            stringResource(R.string.pane_input),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+                    field()
+                },
+            )
+        }
+        SendButton(canSend, sending, actions)
+    }
+}
+
+/**
+ * The round send arrow: a tap types the draft with Enter; a long press opens a
+ * menu to type it as it is, without Enter. It spins while typing and keeps
+ * its name for a screen reader meanwhile.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun SendButton(
+    enabled: Boolean,
+    sending: Boolean,
+    actions: PaneActions,
+) {
+    var menu by remember { mutableStateOf(false) }
+    val send = stringResource(R.string.pane_send)
+    val more = stringResource(R.string.pane_send_more)
+    val colors = MaterialTheme.colorScheme
+    Box {
+        Box(
+            Modifier
+                .size(TOUCH)
+                .clip(CircleShape)
+                .background(if (enabled) colors.primary else colors.onSurface.copy(alpha = DISABLED))
+                .combinedClickable(
+                    enabled = enabled,
+                    role = Role.Button,
+                    onLongClickLabel = more,
+                    onLongClick = { menu = true },
+                    onClick = { actions.send(enter = true) },
+                ).semantics { contentDescription = send },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (sending) {
+                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            } else {
+                Icon(
+                    painterResource(R.drawable.ic_send),
+                    contentDescription = null,
+                    tint = if (enabled) colors.onPrimary else colors.onSurface.copy(alpha = DISABLED),
+                )
+            }
+        }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.pane_type_only)) },
+                onClick = {
+                    menu = false
+                    actions.send(enter = false)
+                },
+            )
+        }
+    }
+}
+
+/** How faint a disabled control is, as Material's own. */
+private const val DISABLED = 0.12f
+
+/** The most lines the input shows before it scrolls inside. */
+const val INPUT_LINES = 4
+
+/** The input field, for tests. */
+const val INPUT_TAG = "pane-input"
+
+/** The smallest touch target Material asks for. */
+internal val TOUCH = 48.dp

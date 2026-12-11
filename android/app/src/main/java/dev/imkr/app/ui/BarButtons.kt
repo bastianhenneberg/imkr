@@ -44,15 +44,22 @@ fun BarToggle(
     }
 }
 
-/** [content] with [label] as a tooltip on a long press, below it: above is the status bar. */
+/**
+ * [content] with [label] as a tooltip on a long press: below it in a top bar,
+ * where the status bar is above, or [above] it near the bottom of the screen.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Tipped(
+fun Tipped(
     label: String,
+    above: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     TooltipBox(
-        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Below),
+        positionProvider =
+            TooltipDefaults.rememberTooltipPositionProvider(
+                if (above) TooltipAnchorPosition.Above else TooltipAnchorPosition.Below,
+            ),
         tooltip = { PlainTooltip { Text(label) } },
         state = rememberTooltipState(),
         content = content,

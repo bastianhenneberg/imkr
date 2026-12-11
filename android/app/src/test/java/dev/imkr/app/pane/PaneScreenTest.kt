@@ -2,6 +2,10 @@ package dev.imkr.app.pane
 
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -14,9 +18,11 @@ import androidx.compose.ui.test.assertTouchWidthIsEqualTo
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
@@ -25,6 +31,7 @@ import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
+import androidx.compose.ui.unit.width
 import dev.imkr.app.SPLIT
 import dev.imkr.app.core.Problem
 import org.junit.Assert.assertEquals
@@ -182,23 +189,50 @@ class PaneScreenTest {
     }
 
     @Test
-    fun `send and type need a draft`() {
+    fun `send needs a draft, and types it with Enter`() {
         show(PaneUiState(text = ""))
         compose.onNodeWithContentDescription("Send").assertIsNotEnabled()
-        compose.onNodeWithText("Type").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Send").performTouchInput { longClick() }
+        compose.onNodeWithText("Type only, without Enter").assertDoesNotExist()
         draft.edit { append("yes") }
         compose.onNodeWithContentDescription("Send").assertIsEnabled().performClick()
-        compose.onNodeWithText("Type").performClick()
-        assertEquals(listOf<Any>("send", "type"), asked)
+        assertEquals(listOf<Any>("send"), asked)
+        compose.onNodeWithText("Type only, without Enter").assertDoesNotExist()
+    }
+
+    @Test
+    fun `a long press on send types without Enter, and says so to a screen reader`() {
+        draft.edit { append("yes") }
+        show(PaneUiState(text = ""))
+        compose
+            .onNodeWithContentDescription("Send")
+            .assert(
+                SemanticsMatcher("its long press named") {
+                    it.config.getOrNull(SemanticsActions.OnLongClick)?.label == "Type without Enter"
+                },
+            )
+        compose.onNodeWithContentDescription("Send").performTouchInput { longClick() }
+        compose.onNodeWithText("Type only, without Enter").performClick()
+        assertEquals(listOf<Any>("type"), asked)
+        compose.onNodeWithText("Type only, without Enter").assertDoesNotExist()
+    }
+
+    @Test
+    fun `the field takes the whole width, the send arrow inside it`() {
+        show(PaneUiState(text = "$ "))
+        val root = compose.onRoot().getUnclippedBoundsInRoot()
+        val field = compose.onNodeWithTag(INPUT_TAG).getUnclippedBoundsInRoot()
+        val send = compose.onNodeWithContentDescription("Send").getUnclippedBoundsInRoot()
+        // 12 dp from each edge, as the key bar above.
+        assertEquals(root.width - 24.dp, field.width)
+        assertTrue("$send in $field", send.left >= field.left && send.right <= field.right)
+        assertTrue("$send in $field", send.bottom <= field.bottom && send.top >= field.top)
     }
 
     @Test
     fun `every key of the bar types its key`() {
         show(PaneUiState(text = ""))
-        for (label in listOf("Esc", "Tab", "Enter", "Ctrl-C")) {
-            compose.onNodeWithText(label).performScrollTo().performClick()
-        }
-        for (said in listOf("Up", "Down", "Left", "Right")) {
+        for (said in listOf("Esc", "Tab", "Enter", "Ctrl-C", "Up", "Down", "Left", "Right")) {
             compose.onNodeWithContentDescription(said).performScrollTo().performClick()
         }
         assertEquals(
@@ -217,10 +251,26 @@ class PaneScreenTest {
     }
 
     @Test
-    fun `send and type are big enough to hit`() {
+    fun `send and every key are big enough to hit`() {
         show(PaneUiState(text = ""))
         compose.onNodeWithContentDescription("Send").assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
-        compose.onNodeWithText("Type").assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+        for (said in listOf("Esc", "Tab", "Up", "Down", "Left", "Right", "Enter", "Ctrl-C")) {
+            compose
+                .onNodeWithContentDescription(said)
+                .performScrollTo()
+                .assertWidthIsAtLeast(48.dp)
+                .assertHeightIsAtLeast(48.dp)
+        }
+    }
+
+    @Test
+    fun `keys with an unmistakable symbol show it, the others their name`() {
+        show(PaneUiState(text = ""))
+        for (symbol in listOf("Tab", "Up", "Down", "Left", "Right", "Enter")) {
+            compose.onNodeWithText(symbol).assertDoesNotExist()
+        }
+        compose.onNodeWithText("Esc").assertExists()
+        compose.onNodeWithText("Ctrl-C").performScrollTo().assertExists()
     }
 
     @Test
@@ -246,8 +296,7 @@ class PaneScreenTest {
         draft.edit { append("ls") }
         show(PaneUiState(text = "", sending = true))
         compose.onNodeWithContentDescription("Send").assertIsNotEnabled()
-        compose.onNodeWithText("Type").assertIsNotEnabled()
-        compose.onNodeWithText("Esc").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Esc").assertIsNotEnabled()
     }
 
     @Test

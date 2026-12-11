@@ -248,9 +248,12 @@ sideways (and up into its history). Pinch to zoom where your fingers are; double
 overview — the whole width on the screen — and again for 12 sp at the left edge and the bottom
 line, where the prompt is. Upright and sideways, with the key bar and the line to type below.
 
-The line to type grows with its text up to four lines; longer text scrolls inside it, so the pane
-above keeps its room with the keyboard open too. **Type** types the text as it is; the send arrow
-types it and presses Enter.
+The line to type is one rounded field over the whole width, as in chat apps; it grows with its
+text up to four lines, and longer text scrolls inside it, so the pane above keeps its room with the
+keyboard open too. The round send arrow in its bottom right corner types the text and presses
+Enter; a long press on it offers **Type only, without Enter**. Above it, the key bar has the keys a
+phone keyboard lacks: Tab, the arrows and Enter as their keyboard symbols, Esc and Ctrl-C by name
+(no symbol says them without doubt). A long press on a key shows its name.
 
 A pane is drawn in Adwaita Mono (OFL-1.1), built into the app and cut to the scripts and symbols
 a terminal shows: Claude Code's spinner (✢ ✶ ✻ ✽), ⏵⏵ before *bypass permissions on*, ⎿ and ❯, box

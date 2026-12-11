@@ -9,6 +9,10 @@
 - Over an open pane the Android app shows the session's windows as tabs and, for a split window,
   its layout small as the computer has it: tap a tab for another window, tap a pane, swipe over the
   layout or use its arrows for another pane. Back still leads to the sessions.
+- The Android app's input is one rounded field over the whole width, as in chat apps, with the
+  round send arrow inside it; a long press on the arrow types without Enter (the separate Type
+  button is gone). The key bar shows Tab, the arrows and Enter as symbols, each named on a long
+  press.
 - `/api/state`, `imkr ls --json` and the pane list give each pane its `rect` in its window (x, y,
   w, h in cells). Optional: older apps ignore it, and the apps' core reads it as `Pane.rect` for
   the Apple app too.
