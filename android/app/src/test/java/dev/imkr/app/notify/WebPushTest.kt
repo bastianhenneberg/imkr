@@ -36,7 +36,8 @@ class WebPushTest {
               "pane": 7,
               "window": 2,
               "agent": "claude",
-              "text": "needs you"
+              "text": "needs you",
+              "id": 1765432100000
             }
             """.trimIndent() + "\n"
         assertEquals(notice, opened.decodeToString())

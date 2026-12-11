@@ -79,13 +79,14 @@ pub fn push(args: &[String]) -> Result<()> {
     }
     let push = &config.push;
     let devices = crate::remote::push_targets("test");
-    if !push.enabled() && devices.is_empty() {
+    let live = crate::remote::any_device();
+    if !push.enabled() && devices.is_empty() && !live {
         bail!(
             "nothing to push to: set ntfy or webhook under [push] in the config, \
              or turn notifications on in the imkr app of a paired phone"
         );
     }
-    let event = crate::push::Event {
+    let mut event = crate::push::Event {
         kind: "test".into(),
         machine: protocol::machine_name(),
         session: protocol::session_name(),
@@ -96,6 +97,19 @@ pub fn push(args: &[String]) -> Result<()> {
         ..crate::push::Event::default()
     };
     let mut failed = false;
+    if live {
+        // `imkr remote` hands it to the phones listening live.
+        match crate::persist::state_dir().and_then(|dir| crate::live::spool(&dir, &event)) {
+            Ok(id) => {
+                event.id = Some(id);
+                println!("live: handed to the paired devices that listen");
+            }
+            Err(e) => {
+                failed = true;
+                println!("live: {e:#}");
+            }
+        }
+    }
     if let Some(address) = &push.ntfy {
         let Some((server, topic)) = crate::push::ntfy_parts(address) else {
             bail!("not an ntfy topic address: {address} (e.g. https://ntfy.sh/a-topic)");

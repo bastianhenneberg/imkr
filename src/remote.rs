@@ -693,6 +693,12 @@ pub(crate) fn push_targets(kind: &str) -> Vec<crate::push::Target> {
     crate::persist::state_dir().map_or_default(|dir| targets_in(&dir, kind))
 }
 
+/// Whether a device is paired here: it may keep a live connection open
+/// (`GET /api/events`), so events go into the live spool.
+pub(crate) fn any_device() -> bool {
+    crate::persist::state_dir().is_ok_and(|dir| !load_devices(&dir).is_empty())
+}
+
 fn targets_in(dir: &Path, kind: &str) -> Vec<crate::push::Target> {
     load_devices(dir)
         .into_iter()
@@ -1381,6 +1387,11 @@ fn handle(stream: TcpStream, tls: Option<(TlsOffer, String)>) {
             state,
             tls,
         };
+        if (request.method.as_str(), request.path.as_str()) == ("GET", "/api/events") {
+            stream.set_write_timeout(Some(Duration::from_secs(30)))?;
+            let tcp = stream.try_clone()?;
+            return Ok(events(&here, &request, &mut stream, || still_open(&tcp))?);
+        }
         let response = if request.method == "GET" && request.path == "/ws" {
             match request.device(&here.dir) {
                 Some(_) if request.same_origin() => return Ok(terminal(stream, &here, &request)?),
@@ -1434,6 +1445,14 @@ fn handle_tls(
             state,
             tls: Some((offer, fingerprint)),
         };
+        if (request.method.as_str(), request.path.as_str()) == ("GET", "/api/events") {
+            let stream = reader.get_mut();
+            let tcp = stream.sock.try_clone()?;
+            events(&here, &request, stream, || still_open(&tcp))?;
+            stream.conn.send_close_notify();
+            stream.flush()?;
+            return Ok(());
+        }
         let response = route_tls(&here, &request);
         if let Some(note) = &response.note {
             log(
@@ -1582,6 +1601,61 @@ fn route(here: &Here, request: &HttpRequest) -> Response {
         },
         _ => Response::error("404 Not Found", "nothing here"),
     }
+}
+
+/// Whether the app at the other end of `tcp` is still there. It sends
+/// nothing after its request: anything to read is its end, or a reset.
+fn still_open(tcp: &TcpStream) -> bool {
+    if tcp.set_nonblocking(true).is_err() {
+        return false;
+    }
+    let open =
+        matches!(tcp.peek(&mut [0u8; 1]), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock);
+    let _ = tcp.set_nonblocking(false);
+    open
+}
+
+/// `GET /api/events?on=blocked,failed`: the live connection of a paired
+/// device (`live`), until it goes (`open`) or is forgotten.
+/// `Last-Event-ID` is the last event it got.
+fn events(
+    here: &Here,
+    request: &HttpRequest,
+    out: &mut impl Write,
+    open: impl Fn() -> bool,
+) -> std::io::Result<()> {
+    let Some(device) = request.device(&here.dir) else {
+        return Response::error("401 Unauthorized", "not paired").write_to(out);
+    };
+    let after = match request.header("last-event-id").map(str::parse::<u64>) {
+        None => None,
+        Some(Ok(id)) => Some(id),
+        Some(Err(_)) => {
+            return Response::error("400 Bad Request", "Last-Event-ID is not an event's id")
+                .write_to(out);
+        }
+    };
+    let on = request.query.get("on").map_or_else(Vec::new, |on| {
+        on.split(',')
+            .filter(|k| PUSH_KINDS.contains(k))
+            .map(str::to_owned)
+            .collect()
+    });
+    let asked = crate::live::Asked {
+        device: &device.name,
+        on,
+        after,
+    };
+    let paired = || {
+        load_devices(&here.dir)
+            .iter()
+            .any(|d| same_secret(&d.token, &device.token))
+    };
+    log(&request.peer, &format!("{} listens live", device.name));
+    let go_on = || open() && paired();
+    let ended = crate::live::serve(out, &here.dir, &devices_path(&here.dir), &asked, go_on);
+    log(&request.peer, &format!("{} stopped listening", device.name));
+    ended
 }
 
 /// The page, for this machine.
@@ -2350,6 +2424,252 @@ mod tests {
     fn registration(endpoint: &str) -> serde_json::Value {
         let (p256dh, auth, _) = crate::webpush::TEST_DEVICE;
         serde_json::json!({ "endpoint": endpoint, "p256dh": p256dh, "auth": auth })
+    }
+
+    /// A live connection to `here` as the app opens it, served on a
+    /// thread; the end the app reads.
+    fn listen_live(here: &Here, headers: &[(&str, &str)], on: &str) -> LiveEnd {
+        let (app, served) = UnixStream::pair().unwrap();
+        app.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let request = HttpRequest {
+            peer: "100.64.0.9".into(),
+            method: "GET".into(),
+            path: "/api/events".into(),
+            query: HashMap::from([("on".to_owned(), on.to_owned())]),
+            headers: headers
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect(),
+            body: Vec::new(),
+        };
+        let dir = here.dir.clone();
+        let served = std::thread::spawn(move || {
+            let here = Here {
+                dir,
+                state: |_| serde_json::Value::Null,
+                tls: None,
+            };
+            let mut served = served;
+            let _ = events(&here, &request, &mut served, || true);
+        });
+        LiveEnd {
+            reader: BufReader::new(app),
+            served,
+        }
+    }
+
+    struct LiveEnd {
+        reader: BufReader<UnixStream>,
+        served: std::thread::JoinHandle<()>,
+    }
+
+    impl LiveEnd {
+        /// The status line and the headers.
+        fn head(&mut self) -> String {
+            let mut head = String::new();
+            loop {
+                let mut line = String::new();
+                self.reader.read_line(&mut line).unwrap();
+                head.push_str(&line);
+                if line == "\r\n" || line.is_empty() {
+                    return head;
+                }
+            }
+        }
+
+        /// The next event: its `id`, `event` and `data` lines, without
+        /// heartbeats; `None` when the connection ended.
+        fn next(&mut self) -> Option<(u64, String, String)> {
+            let (mut id, mut event, mut data) = (None, None, None);
+            loop {
+                let mut line = String::new();
+                if self.reader.read_line(&mut line).ok()? == 0 {
+                    return None;
+                }
+                let line = line.trim_end_matches('\n');
+                if line.is_empty() {
+                    if let (Some(id), Some(event), Some(data)) = (id, event.take(), data.take()) {
+                        return Some((id, event, data));
+                    }
+                    continue;
+                }
+                if let Some(v) = line.strip_prefix("id: ") {
+                    id = v.parse().ok();
+                } else if let Some(v) = line.strip_prefix("event: ") {
+                    event = Some(v.to_owned());
+                } else if let Some(v) = line.strip_prefix("data: ") {
+                    data = Some(v.to_owned());
+                }
+            }
+        }
+
+        /// Whether the server ended the connection by itself.
+        fn ended(mut self) -> bool {
+            let mut rest = Vec::new();
+            let closed = self.reader.read_to_end(&mut rest).is_ok();
+            closed && self.served.join().is_ok()
+        }
+    }
+
+    fn live_event(kind: &str, pane: u64) -> crate::push::Event {
+        crate::push::Event {
+            kind: kind.into(),
+            machine: "workstation".into(),
+            session: "php".into(),
+            pane,
+            agent: "claude".into(),
+            text: "needs you".into(),
+            ..crate::push::Event::default()
+        }
+    }
+
+    #[test]
+    fn a_device_listening_live_gets_what_it_asked_for_at_once() {
+        let here = here("live-gets");
+        let token = "ab".repeat(32);
+        with_device(&here, "phone", &token);
+        let bearer = format!("Bearer {token}");
+        let mut live = listen_live(&here, &[("authorization", &bearer)], "blocked,nonsense");
+        let head = live.head();
+        assert!(head.starts_with("HTTP/1.1 200 OK"), "{head}");
+        assert!(head.contains("text/event-stream"), "{head}");
+        let (ready, kind, _) = live.next().unwrap();
+        assert_eq!((ready, kind.as_str()), (0, "ready"));
+        // A kind it did not ask for passes it by; the one it did arrives.
+        crate::live::spool(&here.dir, &live_event("failed", 1)).unwrap();
+        let id = crate::live::spool(&here.dir, &live_event("blocked", 2)).unwrap();
+        let (got, kind, data) = live.next().unwrap();
+        assert_eq!((got, kind.as_str()), (id, "notice"));
+        let data: serde_json::Value = serde_json::from_str(&data).unwrap();
+        assert_eq!(data["pane"], 2);
+        assert_eq!(data["id"], id);
+        assert_eq!(data["kind"], "blocked");
+        // `imkr push test` reaches every device listening.
+        let test = crate::live::spool(&here.dir, &live_event("test", 0)).unwrap();
+        assert_eq!(live.next().unwrap().0, test);
+    }
+
+    #[test]
+    fn a_device_that_comes_back_gets_what_it_missed_once() {
+        let here = here("live-back");
+        let token = "ef".repeat(32);
+        with_device(&here, "phone", &token);
+        let bearer = format!("Bearer {token}");
+        let seen = crate::live::spool(&here.dir, &live_event("blocked", 1)).unwrap();
+        // Gone: two events happen meanwhile, one of them before it went.
+        let missed = [
+            crate::live::spool(&here.dir, &live_event("blocked", 2)).unwrap(),
+            crate::live::spool(&here.dir, &live_event("blocked", 3)).unwrap(),
+        ];
+        let after = seen.to_string();
+        let mut live = listen_live(
+            &here,
+            &[("authorization", &bearer), ("last-event-id", &after)],
+            "blocked",
+        );
+        live.head();
+        assert_eq!(live.next().unwrap(), (seen, "ready".into(), "{}".into()));
+        assert_eq!(live.next().unwrap().0, missed[0]);
+        assert_eq!(live.next().unwrap().0, missed[1]);
+        // And nothing again: the next is the next event.
+        let next = crate::live::spool(&here.dir, &live_event("blocked", 4)).unwrap();
+        assert_eq!(live.next().unwrap().0, next);
+
+        // Back once more with the last id it got: nothing of it again.
+        let after = next.to_string();
+        let mut again = listen_live(
+            &here,
+            &[("authorization", &bearer), ("last-event-id", &after)],
+            "blocked",
+        );
+        again.head();
+        assert_eq!(again.next().unwrap(), (next, "ready".into(), "{}".into()));
+        assert!(live.ended(), "the newer connection ends the older");
+        let newer = crate::live::spool(&here.dir, &live_event("blocked", 5)).unwrap();
+        assert_eq!(again.next().unwrap().0, newer);
+        let live = again;
+
+        // Without an id it starts at the newest: nothing old again.
+        let mut fresh = listen_live(&here, &[("authorization", &bearer)], "blocked");
+        fresh.head();
+        assert_eq!(fresh.next().unwrap(), (newer, "ready".into(), "{}".into()));
+        // The newer connection of the same device ended the older one.
+        assert!(live.ended());
+    }
+
+    #[test]
+    fn a_phone_that_goes_ends_its_live_connection_without_a_write() {
+        let here = here("live-gone");
+        let token = "56".repeat(32);
+        with_device(&here, "phone", &token);
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut app = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (served, _) = listener.accept().unwrap();
+        let request = HttpRequest {
+            peer: "100.64.0.9".into(),
+            method: "GET".into(),
+            path: "/api/events".into(),
+            query: HashMap::new(),
+            headers: HashMap::from([("authorization".to_owned(), format!("Bearer {token}"))]),
+            body: Vec::new(),
+        };
+        let dir = here.dir.clone();
+        let (done, ended) = mpsc::channel();
+        std::thread::spawn(move || {
+            let here = Here {
+                dir,
+                state: |_| serde_json::Value::Null,
+                tls: None,
+            };
+            let tcp = served.try_clone().unwrap();
+            let mut served = served;
+            let _ = events(&here, &request, &mut served, || still_open(&tcp));
+            done.send(()).unwrap();
+        });
+        let mut head = [0u8; 12];
+        app.read_exact(&mut head).unwrap();
+        assert_eq!(&head, b"HTTP/1.1 200");
+        // Still there: it goes on.
+        assert!(ended.recv_timeout(Duration::from_secs(6)).is_err());
+        app.shutdown(std::net::Shutdown::Both).unwrap();
+        assert!(ended.recv_timeout(Duration::from_secs(7)).is_ok(), "ended");
+    }
+
+    #[test]
+    fn only_a_paired_device_listens_live_and_forgetting_it_ends_that() {
+        let here = here("live-paired");
+        let token = "12".repeat(32);
+        with_device(&here, "phone", &token);
+        for headers in [
+            vec![],
+            vec![("authorization", format!("Bearer {}", "34".repeat(32)))],
+        ] {
+            let headers: Vec<(&str, &str)> =
+                headers.iter().map(|(k, v)| (*k, v.as_str())).collect();
+            let mut live = listen_live(&here, &headers, "blocked");
+            let head = live.head();
+            assert!(head.starts_with("HTTP/1.1 401"), "{head}");
+            assert!(live.ended());
+        }
+        let bearer = format!("Bearer {token}");
+        let mut live = listen_live(
+            &here,
+            &[("authorization", &bearer), ("last-event-id", "soon")],
+            "blocked",
+        );
+        assert!(live.head().starts_with("HTTP/1.1 400"));
+        let mut live = listen_live(&here, &[("authorization", &bearer)], "blocked");
+        live.head();
+        assert_eq!(live.next().unwrap().1, "ready");
+        assert_eq!(forget(&here.dir, "phone").unwrap(), 1);
+        // Ended by the server, within the watch's half second.
+        let start = std::time::Instant::now();
+        assert!(live.ended());
+        assert!(
+            start.elapsed() < Duration::from_secs(4),
+            "{:?}",
+            start.elapsed()
+        );
     }
 
     #[test]

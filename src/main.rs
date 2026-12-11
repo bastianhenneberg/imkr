@@ -20,6 +20,7 @@ mod keeper;
 mod keys;
 mod layout;
 mod links;
+mod live;
 mod locks;
 mod login;
 mod machines;

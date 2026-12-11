@@ -231,7 +231,9 @@ impl App {
         let to_brain = self.config.brain_inbox && crate::brain::connected();
         // The phones paired with `imkr remote` that asked for this kind.
         let devices = crate::remote::push_targets(kind);
-        let wants_phone = self.config.push.wants(kind) || !devices.is_empty();
+        // A paired phone may listen live (`live`), with or without an endpoint.
+        let live = crate::remote::any_device();
+        let wants_phone = self.config.push.wants(kind) || !devices.is_empty() || live;
         if !wants_phone && !to_brain {
             return;
         }
@@ -281,6 +283,7 @@ impl App {
             task: pane.title(),
             screen,
             link,
+            id: None,
         };
         if to_brain {
             // The same event, told differently: the phone gets machine and
@@ -299,7 +302,7 @@ impl App {
             });
         }
         if to_phone {
-            crate::push::send(push, event, devices);
+            crate::push::send(push, event, devices, live);
         }
     }
 

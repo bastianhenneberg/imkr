@@ -85,6 +85,10 @@ pub struct Event {
     pub screen: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub link: String,
+    /// Its number in the live connections' spool (`live::spool`): a phone
+    /// that gets it both live and pushed shows it once.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<u64>,
 }
 
 impl Event {
@@ -123,7 +127,7 @@ impl Event {
     /// pane's content. The endpoint usually belongs to a public push
     /// server (ntfy.sh), which reads the body as it passes.
     pub fn for_device(&self) -> serde_json::Value {
-        serde_json::json!({
+        let mut device = serde_json::json!({
             "v": DEVICE_V,
             "kind": self.kind,
             "machine": self.machine,
@@ -132,7 +136,11 @@ impl Event {
             "window": self.window,
             "agent": self.agent,
             "text": cut(&self.text, 120),
-        })
+        });
+        if let Some(id) = self.id {
+            device["id"] = id.into();
+        }
+        device
     }
 }
 
@@ -216,10 +224,12 @@ pub fn ntfy_body(topic: &str, event: &Event) -> serde_json::Value {
 }
 
 /// Sends `event` to what `push` names when it wants the kind, and to the
-/// `devices`' endpoints (`remote::push_endpoints`), in the background:
-/// the loop never waits on the network. Failures go to the server's log,
-/// with the host of the address only.
-pub fn send(push: &Push, event: Event, devices: Vec<Target>) {
+/// `devices`' endpoints (`remote::push_targets`), in the background:
+/// the loop never waits on the network. With `live` (a device is paired)
+/// it goes into the live connections' spool first, whose id the devices
+/// get with it. Failures go to the server's log, with the host of the
+/// address only.
+pub fn send(push: &Push, mut event: Event, devices: Vec<Target>, live: bool) {
     let mut posts: Vec<(String, serde_json::Value)> = Vec::new();
     if push.wants(&event.kind) {
         if let Some(address) = &push.ntfy {
@@ -236,6 +246,12 @@ pub fn send(push: &Push, event: Event, devices: Vec<Target>) {
         }
     }
     std::thread::spawn(move || {
+        if live {
+            match crate::persist::state_dir().and_then(|dir| crate::live::spool(&dir, &event)) {
+                Ok(id) => event.id = Some(id),
+                Err(e) => eprintln!("push to the live connections: {e:#}"),
+            }
+        }
         for device in devices {
             if let Err(e) = post_to_device(&device, &event) {
                 eprintln!("push to {}: {e:#}", host_of(&device.endpoint));
@@ -499,6 +515,7 @@ mod tests {
             task: "the secret plan".into(),
             screen: "password: hunter2".into(),
             link: "http://x".into(),
+            id: Some(1_765_432_100_000),
         }
     }
 
@@ -519,6 +536,7 @@ mod tests {
             &Push::default(),
             blocked(),
             vec![device(port, "/upTopic?up=1")],
+            false,
         );
         let got = server
             .join()
@@ -563,7 +581,7 @@ mod tests {
             kind: "done".into(),
             ..blocked()
         };
-        send(&push, done, vec![device(port, "/up")]);
+        send(&push, done, vec![device(port, "/up")], false);
         let got = device_got.join().unwrap().expect("the device was told");
         assert!(
             got.head.lines().any(|l| l == "Urgency: normal"),
