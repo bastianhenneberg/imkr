@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.170 — 2026-12-11
 
 - `imkr remote` comes back within about ten seconds after it ended or was killed: each server looks
   every ten seconds, in a thread of its own, instead of every minute. (Bug #1789: a killed remote
