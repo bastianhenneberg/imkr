@@ -229,7 +229,10 @@ impl App {
     /// would leave out exactly the lines they go through afterwards.
     pub(super) fn push(&mut self, id: PaneId, kind: &str, who: &str, what: &str) {
         let to_brain = self.config.brain_inbox && crate::brain::connected();
-        if !self.config.push.wants(kind) && !to_brain {
+        // The phones paired with `imkr remote` that asked for this kind.
+        let devices = crate::remote::push_endpoints(kind);
+        let wants_phone = self.config.push.wants(kind) || !devices.is_empty();
+        if !wants_phone && !to_brain {
             return;
         }
         let key = (id, kind.to_owned());
@@ -240,10 +243,12 @@ impl App {
         {
             return;
         }
-        let quiet = Duration::from_secs(self.config.push.quiet);
-        let typing =
-            !self.clients.is_empty() && self.user_at.is_some_and(|at| at.elapsed() < quiet);
-        let to_phone = self.config.push.wants(kind) && !typing;
+        let typing = crate::push::quiet_now(
+            !self.clients.is_empty(),
+            self.user_at,
+            self.config.push.quiet,
+        );
+        let to_phone = wants_phone && !typing;
         if !to_phone && !to_brain {
             return;
         }
@@ -294,7 +299,7 @@ impl App {
             });
         }
         if to_phone {
-            crate::push::send(push, event);
+            crate::push::send(push, event, devices);
         }
     }
 

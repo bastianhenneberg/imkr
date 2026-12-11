@@ -113,6 +113,35 @@ impl Event {
     }
 }
 
+/// The version of what a paired device gets (`Event::for_device`): the
+/// app reads it with `mobile/core/src/notice.rs`.
+pub const DEVICE_V: u32 = 1;
+
+impl Event {
+    /// What a paired device's `UnifiedPush` endpoint gets: who and where,
+    /// for the notification and the pane a tap opens — and nothing of the
+    /// pane's content. The endpoint usually belongs to a public push
+    /// server (ntfy.sh), which reads the body as it passes.
+    pub fn for_device(&self) -> serde_json::Value {
+        serde_json::json!({
+            "v": DEVICE_V,
+            "kind": self.kind,
+            "machine": self.machine,
+            "session": self.session,
+            "pane": self.pane,
+            "window": self.window,
+            "agent": self.agent,
+            "text": cut(&self.text, 120),
+        })
+    }
+}
+
+/// Whether the phone stays silent now: someone is attached and typed
+/// within `quiet` — they are looking at it.
+pub fn quiet_now(attached: bool, last_key: Option<std::time::Instant>, quiet: u64) -> bool {
+    attached && last_key.is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(quiet))
+}
+
 /// The ntfy server and topic of a topic address: `https://ntfy.sh/x` →
 /// (`https://ntfy.sh`, `x`).
 pub fn ntfy_parts(address: &str) -> Option<(String, String)> {
@@ -146,21 +175,28 @@ pub fn ntfy_body(topic: &str, event: &Event) -> serde_json::Value {
     body
 }
 
-/// Sends `event` to what `push` names, in the background: the loop never
-/// waits on the network. Failures go to the server's log.
-pub fn send(push: &Push, event: Event) {
-    let mut posts: Vec<(String, serde_json::Value)> = Vec::new();
-    if let Some(address) = &push.ntfy {
-        match ntfy_parts(address) {
-            Some((server, topic)) => posts.push((server, ntfy_body(&topic, &event))),
-            None => eprintln!("push: not an ntfy topic address: {address}"),
+/// Sends `event` to what `push` names when it wants the kind, and to the
+/// `devices`' endpoints (`remote::push_endpoints`), in the background:
+/// the loop never waits on the network. Failures go to the server's log,
+/// with the host of the address only.
+pub fn send(push: &Push, event: Event, devices: Vec<String>) {
+    let mut posts: Vec<(String, serde_json::Value)> = devices
+        .into_iter()
+        .map(|endpoint| (endpoint, event.for_device()))
+        .collect();
+    if push.wants(&event.kind) {
+        if let Some(address) = &push.ntfy {
+            match ntfy_parts(address) {
+                Some((server, topic)) => posts.push((server, ntfy_body(&topic, &event))),
+                None => eprintln!("push: not an ntfy topic address: {address}"),
+            }
         }
-    }
-    if let Some(address) = &push.webhook {
-        posts.push((
-            address.clone(),
-            serde_json::to_value(&event).unwrap_or_default(),
-        ));
+        if let Some(address) = &push.webhook {
+            posts.push((
+                address.clone(),
+                serde_json::to_value(&event).unwrap_or_default(),
+            ));
+        }
     }
     std::thread::spawn(move || {
         for (address, body) in posts {
@@ -287,6 +323,132 @@ mod tests {
             serde_json::from_str::<serde_json::Value>(sent).unwrap(),
             body
         );
+    }
+
+    /// A one-shot HTTP listener: the request it got, or `None` when
+    /// nothing came within `wait`.
+    fn listener(wait: std::time::Duration) -> (u16, std::thread::JoinHandle<Option<String>>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let until = std::time::Instant::now() + wait;
+            let mut stream = loop {
+                match listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(_) if std::time::Instant::now() < until => {
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                    }
+                    Err(_) => return None,
+                }
+            };
+            stream.set_nonblocking(false).unwrap();
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
+            let mut got = Vec::new();
+            let mut buf = [0; 4096];
+            while let Ok(n) = stream.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                got.extend_from_slice(&buf[..n]);
+                let text = String::from_utf8_lossy(&got);
+                if let Some((head, body)) = text.split_once("\r\n\r\n")
+                    && head
+                        .lines()
+                        .find_map(|l| l.strip_prefix("Content-Length: "))
+                        .and_then(|l| l.trim().parse::<usize>().ok())
+                        == Some(body.len())
+                {
+                    break;
+                }
+            }
+            stream
+                .write_all(b"HTTP/1.1 201 Created\r\nContent-Length: 0\r\n\r\n")
+                .unwrap();
+            Some(String::from_utf8(got).unwrap())
+        });
+        (port, server)
+    }
+
+    fn blocked() -> Event {
+        Event {
+            kind: "blocked".into(),
+            machine: "workstation".into(),
+            session: "php".into(),
+            pane: 7,
+            window: 2,
+            agent: "claude".into(),
+            text: "needs you".into(),
+            task: "the secret plan".into(),
+            screen: "password: hunter2".into(),
+            link: "http://x".into(),
+        }
+    }
+
+    #[test]
+    fn a_device_gets_who_and_where_and_nothing_of_the_pane() {
+        // The apps' core reads the same file in its tests (`notice.rs`).
+        let pushed: serde_json::Value =
+            serde_json::from_str(include_str!("../mobile/core/src/notice_pushed.json")).unwrap();
+        assert_eq!(blocked().for_device(), pushed);
+    }
+
+    #[test]
+    fn a_blocked_agent_reaches_a_device_without_any_push_config() {
+        let (port, server) = listener(std::time::Duration::from_secs(10));
+        // `[push]` as it comes: no ntfy, no webhook.
+        assert!(!Push::default().enabled());
+        send(
+            &Push::default(),
+            blocked(),
+            vec![format!("http://127.0.0.1:{port}/upTopic?up=1")],
+        );
+        let request = server
+            .join()
+            .unwrap()
+            .expect("the device's endpoint was posted to");
+        assert!(
+            request.starts_with("POST /upTopic?up=1 HTTP/1.1"),
+            "{request}"
+        );
+        let sent = request.split_once("\r\n\r\n").unwrap().1;
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(sent).unwrap(),
+            blocked().for_device()
+        );
+    }
+
+    #[test]
+    fn a_kind_the_config_does_not_want_still_reaches_a_device_that_does() {
+        // `on` without "done": ntfy is not told, the device that asked is.
+        let (ntfy_port, ntfy) = listener(std::time::Duration::from_secs(2));
+        let (port, device) = listener(std::time::Duration::from_secs(10));
+        let push = Push {
+            ntfy: Some(format!("http://127.0.0.1:{ntfy_port}/topic")),
+            ..Push::default()
+        };
+        let done = Event {
+            kind: "done".into(),
+            ..blocked()
+        };
+        send(&push, done, vec![format!("http://127.0.0.1:{port}/up")]);
+        assert!(device.join().unwrap().is_some());
+        assert_eq!(ntfy.join().unwrap(), None);
+    }
+
+    #[test]
+    fn the_phone_is_quiet_only_while_someone_attached_types() {
+        let now = std::time::Instant::now();
+        let long_ago = now.checked_sub(std::time::Duration::from_secs(120));
+        assert!(quiet_now(true, Some(now), 60));
+        assert!(!quiet_now(true, long_ago, 60));
+        assert!(!quiet_now(true, None, 60));
+        // Detached: nobody looks, whenever the last key was.
+        assert!(!quiet_now(false, Some(now), 60));
+        assert!(!quiet_now(true, Some(now), 0));
     }
 
     #[test]

@@ -149,15 +149,8 @@ pub fn main(args: &[String]) -> Result<()> {
             Ok(())
         }
         ["forget", name] => {
-            let dir = crate::persist::state_dir()?;
-            let mut devices = load_devices(&dir);
-            let before = devices.len();
-            devices.retain(|d| *name != "all" && d.name != *name);
-            if devices.len() == before {
-                bail!("no paired device {name}, see `imkr remote devices`");
-            }
-            save_devices(&dir, &devices)?;
-            println!("forgot {} device(s)", before - devices.len());
+            let gone = forget(&crate::persist::state_dir()?, name)?;
+            println!("forgot {gone} device(s)");
             Ok(())
         }
         // For ai-brain-harness, which shows this page in AI Brain and
@@ -655,6 +648,105 @@ struct Device {
     token: String,
     /// Seconds since 1970.
     paired: u64,
+    /// Where the device takes its notifications, `POST /api/push`. Kept
+    /// with the pairing, so `imkr remote forget` stops them too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    push: Option<DevicePush>,
+}
+
+/// A device's `UnifiedPush` endpoint and the kinds of events it wants.
+///
+/// The endpoint is a capability: whoever has it can show this device a
+/// notification. It is kept in the private devices file and never logged;
+/// the log names its host at most (`push::host_of`).
+#[derive(Clone, Serialize, Deserialize)]
+struct DevicePush {
+    endpoint: String,
+    on: Vec<String>,
+}
+
+impl std::fmt::Debug for DevicePush {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DevicePush")
+            .field("host", &crate::push::host_of(&self.endpoint))
+            .field("on", &self.on)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The kinds a device may ask for, as `push::Push::on` names them.
+const PUSH_KINDS: [&str; 4] = ["blocked", "failed", "account", "done"];
+/// The longest endpoint taken: distributors give well under this.
+const MAX_ENDPOINT: usize = 2048;
+
+/// The endpoints of the devices paired here that want events of `kind`
+/// (`test` reaches every one), for `push::send`.
+pub(crate) fn push_endpoints(kind: &str) -> Vec<String> {
+    crate::persist::state_dir().map_or_default(|dir| endpoints_in(&dir, kind))
+}
+
+fn endpoints_in(dir: &Path, kind: &str) -> Vec<String> {
+    load_devices(dir)
+        .into_iter()
+        .filter_map(|d| d.push)
+        .filter(|p| kind == "test" || p.on.iter().any(|k| k == kind))
+        .map(|p| p.endpoint)
+        .collect()
+}
+
+/// `POST /api/push` from `device`: `{"endpoint": "https://…", "on": [kinds]}`
+/// keeps where it takes notifications, `{"endpoint": null}` stops them.
+fn set_push(dir: &Path, device: &Device, body: &[u8]) -> Response {
+    #[derive(Deserialize)]
+    struct Asked {
+        endpoint: Option<String>,
+        #[serde(default)]
+        on: Option<Vec<String>>,
+    }
+    let Ok(asked) = serde_json::from_slice::<Asked>(body) else {
+        return Response::error("400 Bad Request", "expected endpoint and on");
+    };
+    let push = match asked.endpoint {
+        None => None,
+        Some(endpoint) => {
+            let plain = endpoint.len() <= MAX_ENDPOINT
+                && (endpoint.starts_with("https://") || endpoint.starts_with("http://"))
+                && !endpoint
+                    .chars()
+                    .any(|c| c.is_whitespace() || c.is_control());
+            if !plain {
+                return Response::error("400 Bad Request", "the endpoint is no http(s) address");
+            }
+            let on: Vec<String> = asked
+                .on
+                .unwrap_or_else(|| crate::push::Push::default().on)
+                .into_iter()
+                .filter(|k| PUSH_KINDS.contains(&k.as_str()))
+                .collect();
+            Some(DevicePush { endpoint, on })
+        }
+    };
+    let mut devices = load_devices(dir);
+    let Some(entry) = devices.iter_mut().find(|d| d.name == device.name) else {
+        return Response::error("401 Unauthorized", "not paired");
+    };
+    entry.push.clone_from(&push);
+    if save_devices(dir, &devices).is_err() {
+        return Response::error("500 Internal Server Error", "could not save the device");
+    }
+    let note = match &push {
+        Some(p) => format!(
+            "device {} takes {} by {}",
+            device.name,
+            p.on.join(","),
+            crate::push::host_of(&p.endpoint)
+        ),
+        None => format!("device {} takes no notifications", device.name),
+    };
+    Response::json(&serde_json::json!({
+        "on": push.map_or_default(|p| p.on),
+    }))
+    .noted(note)
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -754,6 +846,19 @@ fn load_devices(dir: &Path) -> Vec<Device> {
 #[cfg(test)]
 pub fn device_names(dir: &Path) -> Vec<String> {
     load_devices(dir).into_iter().map(|d| d.name).collect()
+}
+
+/// Forgets the device `name` (or `all`): its token and where it took
+/// notifications. How many went.
+fn forget(dir: &Path, name: &str) -> Result<usize> {
+    let mut devices = load_devices(dir);
+    let before = devices.len();
+    devices.retain(|d| name != "all" && d.name != name);
+    if devices.len() == before {
+        bail!("no paired device {name}, see `imkr remote devices`");
+    }
+    save_devices(dir, &devices)?;
+    Ok(before - devices.len())
 }
 
 fn save_devices(dir: &Path, devices: &[Device]) -> Result<()> {
@@ -895,6 +1000,7 @@ fn pair(dir: &Path, code: &str, name: &str) -> Result<(String, String), &'static
         name: name.clone(),
         token: token.clone(),
         paired: now(),
+        push: None,
     });
     save_devices(dir, &devices).map_err(|_| "could not save the device")?;
     Ok((token, name))
@@ -1400,6 +1506,10 @@ fn route(here: &Here, request: &HttpRequest) -> Response {
         ("POST", "/api/send") if request.same_origin() => send(&request.body),
         ("POST", "/api/keys") if request.same_origin() => keys(&request.body),
         ("POST", "/api/read") if request.same_origin() => read(&request.body),
+        ("POST", "/api/push") if request.same_origin() => match &device {
+            Some(device) => set_push(&here.dir, device, &request.body),
+            None => Response::error("401 Unauthorized", "not paired"),
+        },
         _ => Response::error("404 Not Found", "nothing here"),
     }
 }
@@ -2154,8 +2264,64 @@ mod tests {
             name: name.into(),
             token: token.into(),
             paired: now(),
+            push: None,
         };
         save_devices(&here.dir, &[device]).unwrap();
+    }
+
+    #[test]
+    fn a_device_takes_notifications_until_it_is_forgotten() {
+        let here = here("push");
+        let token = "cd".repeat(32);
+        with_device(&here, "phone", &token);
+        let bearer = format!("Bearer {token}");
+        let auth = [("authorization", bearer.as_str())];
+        let endpoint = "https://ntfy.example/upSecretTopic123?up=1";
+        let asked =
+            serde_json::json!({ "endpoint": endpoint, "on": ["blocked", "done", "nonsense"] });
+        let reply = ask(&here, "POST", "/api/push", &auth, &asked.to_string());
+        assert_eq!(reply.status, "200 OK", "{}", body_text(&reply));
+        assert_eq!(body(&reply)["on"], serde_json::json!(["blocked", "done"]));
+        // The log line names the host, never the endpoint, which is the secret.
+        let note = reply.note.clone().unwrap();
+        assert!(note.contains("ntfy.example"), "{note}");
+        assert!(!note.contains("upSecretTopic123"), "{note}");
+        assert_eq!(endpoints_in(&here.dir, "blocked"), [endpoint]);
+        assert_eq!(endpoints_in(&here.dir, "done"), [endpoint]);
+        assert_eq!(endpoints_in(&here.dir, "failed"), Vec::<String>::new());
+        assert_eq!(endpoints_in(&here.dir, "test"), [endpoint]);
+        assert!(!format!("{:?}", load_devices(&here.dir)).contains("upSecretTopic123"));
+
+        // Without kinds: the default of `[push]`.
+        let asked = serde_json::json!({ "endpoint": endpoint });
+        let reply = ask(&here, "POST", "/api/push", &auth, &asked.to_string());
+        assert_eq!(
+            body(&reply)["on"],
+            serde_json::json!(["blocked", "failed", "account"])
+        );
+
+        // Nothing but an http(s) address, and only from a paired device.
+        for bad in ["file:///etc/passwd", "https://x/ y", "ntfy.sh/topic"] {
+            let asked = serde_json::json!({ "endpoint": bad });
+            let reply = ask(&here, "POST", "/api/push", &auth, &asked.to_string());
+            assert_eq!(reply.status, "400 Bad Request", "{bad}");
+        }
+        let asked = serde_json::json!({ "endpoint": "https://evil.example/x" });
+        let reply = ask(&here, "POST", "/api/push", &[], &asked.to_string());
+        assert_eq!(reply.status, "401 Unauthorized");
+        assert_eq!(endpoints_in(&here.dir, "blocked"), [endpoint]);
+
+        // `null` stops them; so does forgetting the device.
+        let reply = ask(&here, "POST", "/api/push", &auth, r#"{"endpoint": null}"#);
+        assert_eq!(reply.status, "200 OK");
+        assert_eq!(endpoints_in(&here.dir, "test"), Vec::<String>::new());
+        let asked = serde_json::json!({ "endpoint": endpoint });
+        ask(&here, "POST", "/api/push", &auth, &asked.to_string());
+        assert_eq!(endpoints_in(&here.dir, "blocked"), [endpoint]);
+        assert_eq!(forget(&here.dir, "phone").unwrap(), 1);
+        assert_eq!(endpoints_in(&here.dir, "test"), Vec::<String>::new());
+        let reply = ask(&here, "POST", "/api/push", &auth, &asked.to_string());
+        assert_eq!(reply.status, "401 Unauthorized");
     }
 
     #[test]
@@ -2220,6 +2386,7 @@ mod tests {
             name: name.into(),
             token: token.into(),
             paired: now(),
+            push: None,
         });
         save_devices(&here.dir, &devices).unwrap();
         for header in [
