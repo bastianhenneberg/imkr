@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.162 — 2026-12-11
 
 - Android app: a pairing the phone could not read right after an update stays usable. Every part
   of the app (screens, live connection, pushes) shares one store that reads the Keystore one call
