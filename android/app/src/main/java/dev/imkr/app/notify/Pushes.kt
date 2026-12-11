@@ -11,6 +11,7 @@ import kotlinx.coroutines.launch
 import uniffi.imkr_mobile.Machine
 import uniffi.imkr_mobile.NoticeException
 import uniffi.imkr_mobile.Paired
+import uniffi.imkr_mobile.PushTarget
 import uniffi.imkr_mobile.State
 
 /**
@@ -26,17 +27,17 @@ class Pushes(
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher,
 ) {
-    /** The distributor gave an endpoint (new, or the same again): the machine is told. */
-    fun endpoint(url: String): Job =
+    /** The distributor gave an endpoint and keys (new, or the same again): the machine is told. */
+    fun endpoint(target: PushTarget): Job =
         scope.launch(io) {
-            store.endpoint = url
-            tell(url)
+            store.target = target
+            tell(target)
         }
 
     /** No endpoint any more (unregistered, or refused): the machine stops sending. */
     fun gone(): Job =
         scope.launch(io) {
-            store.endpoint = null
+            store.target = null
             tell(null)
         }
 
@@ -46,15 +47,23 @@ class Pushes(
      */
     fun unpaired(paired: Paired): Job =
         scope.launch(io) {
-            store.endpoint = null
+            store.target = null
             tell(null, paired)
         }
 
     /** The kinds changed: the machine is told, with the endpoint it has. */
-    fun kindsChanged(): Job = scope.launch(io) { store.endpoint?.let { tell(it) } }
+    fun kindsChanged(): Job = scope.launch(io) { store.target?.let { tell(it) } }
 
-    /** A message from the machine; what is not one is dropped. */
-    fun message(content: ByteArray) {
+    /**
+     * A message from the machine; what is not one is dropped. The machine
+     * encrypts everything for this phone (RFC 8291): a message the connector
+     * did not [decrypted] came from someone else who knows the endpoint.
+     */
+    fun message(
+        content: ByteArray,
+        decrypted: Boolean,
+    ) {
+        if (!decrypted) return
         val notice =
             try {
                 core.parseNotice(content)
@@ -65,13 +74,13 @@ class Pushes(
     }
 
     private fun tell(
-        endpoint: String?,
+        target: PushTarget?,
         paired: Paired? = (pairing.load() as? Stored.Found)?.paired,
     ) {
         paired ?: return
         val kinds = store.load().kinds.toList()
         // Unreachable now: told again with the next endpoint the distributor gives.
-        core.connect(paired).use { client -> asking { client.setPush(endpoint, kinds) } }
+        core.connect(paired).use { client -> asking { client.setPush(target, kinds) } }
     }
 }
 
@@ -91,7 +100,7 @@ class LocalNotices(
     fun seen(state: State) {
         val was = before
         before = state.machines
-        if (was == null || store.endpoint != null) return
+        if (was == null || store.target != null) return
         core.noticesBetween(was, state.machines).forEach(notifier::show)
     }
 }

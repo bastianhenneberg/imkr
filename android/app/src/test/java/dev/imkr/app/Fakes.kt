@@ -18,6 +18,7 @@ import uniffi.imkr_mobile.PairLinkException
 import uniffi.imkr_mobile.Paired
 import uniffi.imkr_mobile.Pane
 import uniffi.imkr_mobile.PaneKey
+import uniffi.imkr_mobile.PushTarget
 import uniffi.imkr_mobile.Session
 import uniffi.imkr_mobile.State
 
@@ -107,10 +108,10 @@ val NOTICE =
         text = "needs you",
     )
 
-/** Notification settings and endpoint kept in memory. */
+/** Notification settings and push target kept in memory. */
 class FakeNoticeStore(
     var choice: NoticeChoice = NoticeChoice(on = true),
-    override var endpoint: String? = null,
+    override var target: PushTarget? = null,
 ) : NoticeStore {
     override fun load(): NoticeChoice = choice
 
@@ -288,14 +289,14 @@ class FakeClient : Client {
         return screen()
     }
 
-    /** What `setPush` was told: endpoint and kinds. */
-    val pushes = mutableListOf<Pair<String?, List<NoticeKind>>>()
+    /** What `setPush` was told: target and kinds. */
+    val pushes = mutableListOf<Pair<PushTarget?, List<NoticeKind>>>()
 
     override fun setPush(
-        endpoint: String?,
+        target: PushTarget?,
         kinds: List<NoticeKind>,
     ): List<NoticeKind> {
-        pushes += endpoint to kinds
+        pushes += target to kinds
         return kinds
     }
 

@@ -230,7 +230,7 @@ impl App {
     pub(super) fn push(&mut self, id: PaneId, kind: &str, who: &str, what: &str) {
         let to_brain = self.config.brain_inbox && crate::brain::connected();
         // The phones paired with `imkr remote` that asked for this kind.
-        let devices = crate::remote::push_endpoints(kind);
+        let devices = crate::remote::push_targets(kind);
         let wants_phone = self.config.push.wants(kind) || !devices.is_empty();
         if !wants_phone && !to_brain {
             return;

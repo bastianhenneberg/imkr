@@ -136,6 +136,46 @@ impl Event {
     }
 }
 
+/// A paired device to notify: where, and the keys to encrypt for.
+#[derive(Clone)]
+pub struct Target {
+    pub endpoint: String,
+    pub keys: crate::webpush::DeviceKeys,
+}
+
+/// The endpoint is the device's secret: a print names its host only.
+impl std::fmt::Debug for Target {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Target")
+            .field("host", &host_of(&self.endpoint))
+            .finish_non_exhaustive()
+    }
+}
+
+impl Event {
+    /// How soon a push server should wake the device (RFC 8030 §5.3).
+    fn urgency(&self) -> &'static str {
+        if matches!(self.kind.as_str(), "blocked" | "failed") {
+            "high"
+        } else {
+            "normal"
+        }
+    }
+}
+
+/// Sends `event` to `to`, encrypted for it (RFC 8291), and waits.
+pub fn post_to_device(to: &Target, event: &Event) -> anyhow::Result<()> {
+    let body = crate::webpush::encrypt(&to.keys, event.for_device().to_string().as_bytes())?;
+    let headers = [
+        "Content-Type: application/octet-stream",
+        "Content-Encoding: aes128gcm",
+        // A day: a phone that is off gets it when it is back, not later.
+        "TTL: 86400",
+        &format!("Urgency: {}", event.urgency()),
+    ];
+    curl(&to.endpoint, &headers, &Body::Bytes(&body))
+}
+
 /// Whether the phone stays silent now: someone is attached and typed
 /// within `quiet` — they are looking at it.
 pub fn quiet_now(attached: bool, last_key: Option<std::time::Instant>, quiet: u64) -> bool {
@@ -179,11 +219,8 @@ pub fn ntfy_body(topic: &str, event: &Event) -> serde_json::Value {
 /// `devices`' endpoints (`remote::push_endpoints`), in the background:
 /// the loop never waits on the network. Failures go to the server's log,
 /// with the host of the address only.
-pub fn send(push: &Push, event: Event, devices: Vec<String>) {
-    let mut posts: Vec<(String, serde_json::Value)> = devices
-        .into_iter()
-        .map(|endpoint| (endpoint, event.for_device()))
-        .collect();
+pub fn send(push: &Push, event: Event, devices: Vec<Target>) {
+    let mut posts: Vec<(String, serde_json::Value)> = Vec::new();
     if push.wants(&event.kind) {
         if let Some(address) = &push.ntfy {
             match ntfy_parts(address) {
@@ -199,6 +236,11 @@ pub fn send(push: &Push, event: Event, devices: Vec<String>) {
         }
     }
     std::thread::spawn(move || {
+        for device in devices {
+            if let Err(e) = post_to_device(&device, &event) {
+                eprintln!("push to {}: {e:#}", host_of(&device.endpoint));
+            }
+        }
         for (address, body) in posts {
             if let Err(e) = post(&address, &body) {
                 eprintln!("push to {}: {e:#}", host_of(&address));
@@ -208,11 +250,42 @@ pub fn send(push: &Push, event: Event, devices: Vec<String>) {
 }
 
 /// POSTs `body` as JSON to `address` with curl and waits for it.
+pub fn post(address: &str, body: &serde_json::Value) -> anyhow::Result<()> {
+    curl(
+        address,
+        &["Content-Type: application/json"],
+        &Body::Text(&body.to_string()),
+    )
+}
+
+/// What a POST carries: text goes in curl's config, bytes through a file
+/// only this user reads (curl's config is text).
+enum Body<'a> {
+    Text(&'a str),
+    Bytes(&'a [u8]),
+}
+
+/// POSTs `body` to `address` with `headers` and waits for it.
 ///
 /// Address and body go to curl on stdin as a config, not on its command
 /// line: a webhook address is often the secret itself (Slack, Discord, ntfy
 /// topics), and every account on the machine can read argv with `ps`.
-pub fn post(address: &str, body: &serde_json::Value) -> anyhow::Result<()> {
+fn curl(address: &str, headers: &[&str], body: &Body) -> anyhow::Result<()> {
+    use std::fmt::Write as _;
+    let file = match body {
+        Body::Text(_) => None,
+        Body::Bytes(bytes) => Some(BodyFile::write(bytes)?),
+    };
+    let data = match (body, &file) {
+        (Body::Text(text), _) => quote(text),
+        (Body::Bytes(_), Some(file)) => quote(&format!("@{}", file.0.display())),
+        (Body::Bytes(_), None) => unreachable!("written above"),
+    };
+    let mut config = String::from("silent\nshow-error\nfail-with-body\nmax-time = 15\n");
+    for header in headers {
+        let _ = writeln!(config, "header = {}", quote(header));
+    }
+    let _ = writeln!(config, "url = {}\ndata-binary = {data}", quote(address));
     let mut child = Command::new("curl")
         .args(["--config", "-"])
         .stdin(Stdio::piped())
@@ -223,7 +296,7 @@ pub fn post(address: &str, body: &serde_json::Value) -> anyhow::Result<()> {
         .stdin
         .take()
         .expect("piped")
-        .write_all(curl_config(address, &body.to_string()).as_bytes())?;
+        .write_all(config.as_bytes())?;
     let out = child.wait_with_output()?;
     if !out.status.success() {
         anyhow::bail!(
@@ -234,29 +307,50 @@ pub fn post(address: &str, body: &serde_json::Value) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// curl's config for one JSON POST; values quoted the way curl reads them.
-fn curl_config(address: &str, body: &str) -> String {
-    let quote = |value: &str| {
-        let mut out = String::with_capacity(value.len() + 2);
-        out.push('"');
-        for c in value.chars() {
-            match c {
-                '\\' => out.push_str("\\\\"),
-                '"' => out.push_str("\\\""),
-                '\n' => out.push_str("\\n"),
-                '\r' => out.push_str("\\r"),
-                '\t' => out.push_str("\\t"),
-                c => out.push(c),
-            }
+/// An encrypted message on its way to curl, removed when dropped.
+struct BodyFile(std::path::PathBuf);
+
+impl BodyFile {
+    fn write(bytes: &[u8]) -> anyhow::Result<Self> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let name = format!(
+            "imkr-push-{}-{}",
+            std::process::id(),
+            crate::remote::random_token()?
+        );
+        let path = std::env::temp_dir().join(name);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)?
+            .write_all(bytes)?;
+        Ok(Self(path))
+    }
+}
+
+impl Drop for BodyFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// `value` quoted the way curl's config reads it.
+fn quote(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for c in value.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c => out.push(c),
         }
-        out.push('"');
-        out
-    };
-    format!(
-        "silent\nshow-error\nfail-with-body\nmax-time = 15\nheader = \"Content-Type: application/json\"\nurl = {}\ndata-binary = {}\n",
-        quote(address),
-        quote(body)
-    )
+    }
+    out.push('"');
+    out
 }
 
 /// Where `address` goes, without path or query — what a log may say about a
@@ -325,9 +419,15 @@ mod tests {
         );
     }
 
+    /// A request as a listener got it: its head as text, its body as bytes.
+    struct Got {
+        head: String,
+        body: Vec<u8>,
+    }
+
     /// A one-shot HTTP listener: the request it got, or `None` when
     /// nothing came within `wait`.
-    fn listener(wait: std::time::Duration) -> (u16, std::thread::JoinHandle<Option<String>>) {
+    fn listener(wait: std::time::Duration) -> (u16, std::thread::JoinHandle<Option<Got>>) {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
@@ -349,28 +449,42 @@ mod tests {
                 .unwrap();
             let mut got = Vec::new();
             let mut buf = [0; 4096];
+            let mut split = None;
             while let Ok(n) = stream.read(&mut buf) {
                 if n == 0 {
                     break;
                 }
                 got.extend_from_slice(&buf[..n]);
-                let text = String::from_utf8_lossy(&got);
-                if let Some((head, body)) = text.split_once("\r\n\r\n")
-                    && head
+                split = split.or_else(|| got.windows(4).position(|w| w == b"\r\n\r\n"));
+                if let Some(at) = split {
+                    let head = String::from_utf8_lossy(&got[..at]).into_owned();
+                    let length = head
                         .lines()
                         .find_map(|l| l.strip_prefix("Content-Length: "))
-                        .and_then(|l| l.trim().parse::<usize>().ok())
-                        == Some(body.len())
-                {
-                    break;
+                        .and_then(|l| l.trim().parse::<usize>().ok());
+                    if length == Some(got.len() - at - 4) {
+                        break;
+                    }
                 }
             }
             stream
                 .write_all(b"HTTP/1.1 201 Created\r\nContent-Length: 0\r\n\r\n")
                 .unwrap();
-            Some(String::from_utf8(got).unwrap())
+            let at = split.expect("a request head");
+            Some(Got {
+                head: String::from_utf8_lossy(&got[..at]).into_owned(),
+                body: got[at + 4..].to_vec(),
+            })
         });
         (port, server)
+    }
+
+    fn device(port: u16, path: &str) -> Target {
+        let (p256dh, auth, _) = crate::webpush::TEST_DEVICE;
+        Target {
+            endpoint: format!("http://127.0.0.1:{port}{path}"),
+            keys: crate::webpush::DeviceKeys::parse(p256dh, auth).unwrap(),
+        }
     }
 
     fn blocked() -> Event {
@@ -397,26 +511,41 @@ mod tests {
     }
 
     #[test]
-    fn a_blocked_agent_reaches_a_device_without_any_push_config() {
+    fn a_blocked_agent_reaches_a_device_encrypted_without_any_push_config() {
         let (port, server) = listener(std::time::Duration::from_secs(10));
         // `[push]` as it comes: no ntfy, no webhook.
         assert!(!Push::default().enabled());
         send(
             &Push::default(),
             blocked(),
-            vec![format!("http://127.0.0.1:{port}/upTopic?up=1")],
+            vec![device(port, "/upTopic?up=1")],
         );
-        let request = server
+        let got = server
             .join()
             .unwrap()
             .expect("the device's endpoint was posted to");
         assert!(
-            request.starts_with("POST /upTopic?up=1 HTTP/1.1"),
-            "{request}"
+            got.head.starts_with("POST /upTopic?up=1 HTTP/1.1"),
+            "{}",
+            got.head
         );
-        let sent = request.split_once("\r\n\r\n").unwrap().1;
+        for header in [
+            "Content-Encoding: aes128gcm",
+            "Content-Type: application/octet-stream",
+            "TTL: 86400",
+            "Urgency: high",
+        ] {
+            assert!(
+                got.head.lines().any(|l| l == header),
+                "{header} in {}",
+                got.head
+            );
+        }
+        // Nothing readable on the way: not even the machine's name.
+        assert!(!String::from_utf8_lossy(&got.body).contains("workstation"));
+        let opened = crate::webpush::open_as_test_device(&got.body).expect("opens for the device");
         assert_eq!(
-            serde_json::from_str::<serde_json::Value>(sent).unwrap(),
+            serde_json::from_slice::<serde_json::Value>(&opened).unwrap(),
             blocked().for_device()
         );
     }
@@ -425,7 +554,7 @@ mod tests {
     fn a_kind_the_config_does_not_want_still_reaches_a_device_that_does() {
         // `on` without "done": ntfy is not told, the device that asked is.
         let (ntfy_port, ntfy) = listener(std::time::Duration::from_secs(2));
-        let (port, device) = listener(std::time::Duration::from_secs(10));
+        let (port, device_got) = listener(std::time::Duration::from_secs(10));
         let push = Push {
             ntfy: Some(format!("http://127.0.0.1:{ntfy_port}/topic")),
             ..Push::default()
@@ -434,9 +563,14 @@ mod tests {
             kind: "done".into(),
             ..blocked()
         };
-        send(&push, done, vec![format!("http://127.0.0.1:{port}/up")]);
-        assert!(device.join().unwrap().is_some());
-        assert_eq!(ntfy.join().unwrap(), None);
+        send(&push, done, vec![device(port, "/up")]);
+        let got = device_got.join().unwrap().expect("the device was told");
+        assert!(
+            got.head.lines().any(|l| l == "Urgency: normal"),
+            "{}",
+            got.head
+        );
+        assert!(ntfy.join().unwrap().is_none());
     }
 
     #[test]

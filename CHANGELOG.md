@@ -30,9 +30,12 @@
   such as ntfy, no Google Play Services or Firebase. A tap opens the agent's pane. Each kind has
   its own switch and notification channel; without a distributor the open app notifies from its
   own polling. `imkr push test` reaches the paired phones too.
-- `imkr remote` takes a device's push address with `POST /api/push` and keeps it with the
-  pairing: `imkr remote forget` ends it. What is sent is who and where, never the pane's content;
-  the address is logged by its host only. Same quiet rule and two-minute limit as `[push]`.
+- `imkr remote` takes a device's push address and Web Push keys with `POST /api/push` and keeps
+  them with the pairing: unpairing in the app or `imkr remote forget` ends it. What is sent is
+  who and where, never the pane's content, encrypted for the phone (RFC 8291, `aes128gcm`), so
+  the push server in between cannot read it. Only HTTPS addresses (plain HTTP to loopback or a
+  VPN's 100.64.0.0/10); the address is logged by its host only. Same quiet rule and two-minute
+  limit as `[push]`.
 
 ## 0.21.155 — 2026-12-10
 

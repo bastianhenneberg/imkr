@@ -45,6 +45,23 @@ impl NoticeKind {
     }
 }
 
+/// Where this phone takes its notifications: the `UnifiedPush` endpoint
+/// and the Web Push keys the connector made for it (base64url), so that
+/// only this phone can read what the machine sends (RFC 8291). The
+/// endpoint and `auth` are secrets: never logged.
+#[derive(Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PushTarget {
+    pub endpoint: String,
+    pub p256dh: String,
+    pub auth: String,
+}
+
+impl std::fmt::Debug for PushTarget {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PushTarget(<redacted>)")
+    }
+}
+
 /// One notification: who, where, and the pane a tap opens.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct Notice {

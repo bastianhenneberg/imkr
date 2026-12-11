@@ -206,19 +206,27 @@ F-Droid and the Play Store); no Google account, no Firebase. Three steps:
 A tap opens the agent's pane. Without a distributor the app says so, and notifies only while it
 is open, from what it sees every few seconds.
 
-The machine keeps each device's address with its pairing (in the private
-`remote-devices.json`); `imkr remote forget` stops the notifications with the pairing, and
-turning them off in the app (or unpairing) tells the machine to stop. The rules of
+The machine keeps each device's address with its pairing; `imkr remote forget` stops the
+notifications with the pairing, and turning them off in the app or unpairing there makes the
+machine drop the address and keys at once. The rules of
 [Push to the phone](#push-to-the-phone) apply: nothing while you type in that session, the same
 pane at most every two minutes. The `[push]` settings are not needed for the app; what it
 chose counts, not `on`.
 
 What goes to the phone is who and where — `{"v": 1, "kind": "blocked", "machine": …,
 "session": …, "pane": …, "window": …, "agent": "claude", "text": "needs you"}` — and nothing of
-the pane: the push server (ntfy.sh, if you use it) reads it as it passes. The address the phone
-gets is a secret (whoever has it can show you a notification): imkr never logs more than its
-host. The apps' API for it: `POST /api/push` with `{"endpoint": "https://…", "on": [kinds]}`,
-or `{"endpoint": null}` to stop.
+the pane, encrypted for that phone as Web Push does it (RFC 8291, `aes128gcm`): the app's
+connector makes a key pair and a secret when it registers, and only the phone can read the
+message. The push server in between (ntfy.sh, if you use it) sees that something came and how
+big it is, not what it says. Messages for waiting and failed agents go as urgent, the others as
+normal; a phone that is off gets them for a day.
+
+The address the phone gets is a secret too (whoever has it can wake your phone): imkr never
+logs more than its host, and keeps it and the keys in the private `remote-devices.json`. It
+takes only HTTPS addresses — plain HTTP only to the machine itself or inside a VPN
+(100.64.0.0/10, Tailscale's range), for your own ntfy. The apps' API for it: `POST /api/push`
+with `{"endpoint": "https://…", "p256dh": …, "auth": …, "on": [kinds]}`, or
+`{"endpoint": null}` to stop.
 
 ### The same page in AI Brain
 

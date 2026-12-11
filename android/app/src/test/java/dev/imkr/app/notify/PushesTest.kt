@@ -20,6 +20,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.imkr_mobile.Notice
 import uniffi.imkr_mobile.NoticeKind
+import uniffi.imkr_mobile.PushTarget
 
 class PushesTest {
     private val dispatcher = StandardTestDispatcher()
@@ -28,16 +29,18 @@ class PushesTest {
     private val store = FakeNoticeStore()
     private val shown = mutableListOf<Notice>()
 
+    private val target = PushTarget("https://ntfy.example/upX?up=1", "BKey", "Auth")
+
     private fun TestScope.pushes() = Pushes(core, pairing, store, { shown += it }, this, dispatcher)
 
     @Test
-    fun `an endpoint is kept and told to the paired machine with the chosen kinds`() =
+    fun `an endpoint and its keys are kept and told to the paired machine with the chosen kinds`() =
         runTest(dispatcher) {
-            pushes().endpoint("https://ntfy.example/upX?up=1")
+            pushes().endpoint(target)
             advanceUntilIdle()
-            assertEquals("https://ntfy.example/upX?up=1", store.endpoint)
+            assertEquals(target, store.target)
             assertEquals(listOf(paired()), core.connected)
-            assertEquals(listOf("https://ntfy.example/upX?up=1" to DEFAULT_KINDS.toList()), core.client.pushes)
+            assertEquals(listOf(target to DEFAULT_KINDS.toList()), core.client.pushes)
             assertTrue("the client is closed after the call", core.client.closed)
         }
 
@@ -45,9 +48,9 @@ class PushesTest {
     fun `not paired, the endpoint is kept and nobody is told`() =
         runTest(dispatcher) {
             pairing.stored = Stored.Nothing
-            pushes().endpoint("https://ntfy.example/upX")
+            pushes().endpoint(target)
             advanceUntilIdle()
-            assertEquals("https://ntfy.example/upX", store.endpoint)
+            assertEquals(target, store.target)
             assertEquals(emptyList<Any>(), core.client.pushes)
         }
 
@@ -59,21 +62,21 @@ class PushesTest {
             advanceUntilIdle()
             // No endpoint yet: nothing to tell.
             assertEquals(emptyList<Any>(), core.client.pushes)
-            store.endpoint = "https://ntfy.example/upX"
+            store.target = target
             store.choice = NoticeChoice(on = true, kinds = setOf(NoticeKind.DONE))
             pushes.kindsChanged()
             advanceUntilIdle()
-            assertEquals(listOf("https://ntfy.example/upX" to listOf(NoticeKind.DONE)), core.client.pushes)
+            assertEquals(listOf(target to listOf(NoticeKind.DONE)), core.client.pushes)
         }
 
     @Test
     fun `gone or unpaired, the machine is told to stop`() =
         runTest(dispatcher) {
-            store.endpoint = "https://ntfy.example/upX"
+            store.target = target
             val pushes = pushes()
             pushes.gone()
             advanceUntilIdle()
-            assertNull(store.endpoint)
+            assertNull(store.target)
             assertEquals(listOf(null to DEFAULT_KINDS.toList()), core.client.pushes)
             // Unpairing clears the store at the same time: the pairing in hand is told.
             pairing.stored = Stored.Nothing
@@ -87,8 +90,10 @@ class PushesTest {
     fun `a message from the machine is shown, anything else is dropped`() =
         runTest(dispatcher) {
             val pushes = pushes()
-            pushes.message("blocked".encodeToByteArray())
-            pushes.message("someone who knows the endpoint".encodeToByteArray())
+            pushes.message("blocked".encodeToByteArray(), decrypted = true)
+            pushes.message("someone who knows the endpoint".encodeToByteArray(), decrypted = true)
+            // Readable, but not encrypted for this phone: not from the machine.
+            pushes.message("blocked".encodeToByteArray(), decrypted = false)
             assertEquals(listOf(NOTICE), shown)
         }
 
@@ -103,7 +108,7 @@ class PushesTest {
         assertEquals(listOf(STATE.machines to STATE.machines), core.compared)
         assertEquals(listOf(NOTICE), shown)
         // With an endpoint the pushes tell it: not twice.
-        store.endpoint = "https://ntfy.example/upX"
+        store.target = target
         local.seen(STATE)
         assertEquals(listOf(NOTICE), shown)
     }

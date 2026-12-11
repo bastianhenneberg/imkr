@@ -3,6 +3,7 @@ package dev.imkr.app.notify
 import android.content.Context
 import androidx.core.content.edit
 import uniffi.imkr_mobile.NoticeKind
+import uniffi.imkr_mobile.PushTarget
 
 /** The kinds that have a switch, in the order the settings show them. */
 val SWITCHED = listOf(NoticeKind.WAITING, NoticeKind.FAILED, NoticeKind.ACCOUNT, NoticeKind.DONE)
@@ -19,18 +20,18 @@ data class NoticeChoice(
     fun shows(kind: NoticeKind): Boolean = on && (kind == NoticeKind.TEST || kind in kinds)
 }
 
-/** Where the choice and the push endpoint are kept between starts of the app. */
+/** Where the choice and the push target are kept between starts of the app. */
 interface NoticeStore {
     fun load(): NoticeChoice
 
     fun save(choice: NoticeChoice)
 
     /**
-     * The `UnifiedPush` endpoint the machine was told, `null` without one.
-     * Whoever has it can show this phone a notification: it never goes
+     * The `UnifiedPush` endpoint and Web Push keys the machine was told,
+     * `null` without them. The endpoint and the auth secret never go
      * anywhere but to the paired machine, and never into a log.
      */
-    var endpoint: String?
+    var target: PushTarget?
 }
 
 /**
@@ -55,12 +56,23 @@ class PreferencesNoticeStore(
         }
     }
 
-    override var endpoint: String?
-        get() = prefs.getString(ENDPOINT, null)
-        set(value) = prefs.edit { putString(ENDPOINT, value) }
+    override var target: PushTarget?
+        get() {
+            val endpoint = prefs.getString(ENDPOINT, null) ?: return null
+            val p256dh = prefs.getString(P256DH, null) ?: return null
+            return prefs.getString(AUTH, null)?.let { PushTarget(endpoint, p256dh, it) }
+        }
+        set(value) =
+            prefs.edit {
+                putString(ENDPOINT, value?.endpoint)
+                putString(P256DH, value?.p256dh)
+                putString(AUTH, value?.auth)
+            }
 
     private companion object {
         const val ON = "on"
         const val ENDPOINT = "endpoint"
+        const val P256DH = "p256dh"
+        const val AUTH = "auth"
     }
 }

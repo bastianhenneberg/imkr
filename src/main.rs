@@ -55,6 +55,7 @@ mod theme;
 mod tmux;
 mod upgrade;
 mod usage;
+mod webpush;
 mod workspace;
 mod worktree;
 

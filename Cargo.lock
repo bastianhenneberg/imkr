@@ -1016,6 +1016,7 @@ dependencies = [
  "alacritty_terminal",
  "anyhow",
  "aws-lc-rs",
+ "base64 0.22.1",
  "crossterm 0.29.0",
  "libc",
  "portable-pty",

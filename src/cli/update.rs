@@ -78,7 +78,7 @@ pub fn push(args: &[String]) -> Result<()> {
         eprintln!("config: {problem}");
     }
     let push = &config.push;
-    let devices = crate::remote::push_endpoints("test");
+    let devices = crate::remote::push_targets("test");
     if !push.enabled() && devices.is_empty() {
         bail!(
             "nothing to push to: set ntfy or webhook under [push] in the config, \
@@ -117,10 +117,10 @@ pub fn push(args: &[String]) -> Result<()> {
             }
         }
     }
-    for endpoint in &devices {
+    for device in &devices {
         // The endpoint is the device's secret: its host only.
-        let host = crate::push::host_of(endpoint);
-        match crate::push::post(endpoint, &event.for_device()) {
+        let host = crate::push::host_of(&device.endpoint);
+        match crate::push::post_to_device(device, &event) {
             Ok(()) => println!("device: sent by {host}"),
             Err(e) => {
                 failed = true;

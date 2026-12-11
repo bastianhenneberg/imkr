@@ -1,19 +1,27 @@
 """End to end for notifications to a paired phone: in a test world, `imkr remote` serves on
 loopback, a device pairs over the apps' API (`POST /api/pair`) and gives its UnifiedPush
-endpoint (`POST /api/push`); the endpoint is a local HTTP listener standing in for ntfy.
-An agent in that world starts asking (a fake `claude` printing Claude Code's permission
-prompt): the listener gets the event as JSON. A second device's endpoint answers 500: the
-server's log names its host, not its address. After `imkr remote forget`, the next waiting
-agent posts nothing. Nowhere in the world but the private devices file holds an endpoint.
+endpoint and Web Push keys (`POST /api/push`); the endpoint is a local HTTP listener standing
+in for ntfy. An agent in that world starts asking (a fake `claude` printing Claude Code's
+permission prompt): the listener gets the event encrypted for the device (RFC 8291), which
+opens here with Python's `cryptography`, not imkr's code. A second device's endpoint answers
+500: the server's log names its host, not its address. When the phone unpairs the way the app
+does (`"endpoint": null`) its push data is gone at once and the next waiting agent posts
+nothing to it; `imkr remote forget` drops the other's. Nowhere in the world but the private
+devices file holds an endpoint or a device's auth secret.
 
 Run: cargo build && python3 tests/push_device.py [OUT_DIR]   (OUT_DIR keeps what arrived)
 
 Guard (AGENTS.md): notifications off, notify-send and ssh shims first on PATH, buses
 pointed at sockets that do not exist, no DISPLAY/WAYLAND, own HOME/XDG/runtime, no IMKR_*.
 """
-import http.server, json, os, shutil, socket, subprocess, sys, tempfile, threading, time, tomllib
-import urllib.request
+import base64, http.server, json, os, shutil, socket, subprocess, sys, tempfile, threading, time
+import tomllib, urllib.request
 from pathlib import Path
+
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 REPO = Path(__file__).resolve().parent.parent
 IMKR = str(REPO / 'target/debug/imkr')
@@ -35,6 +43,42 @@ def free_port():
         return s.getsockname()[1]
 
 
+def b64(data):
+    return base64.urlsafe_b64encode(data).rstrip(b'=').decode()
+
+
+def hkdf(salt, ikm, info, length):
+    return HKDF(hashes.SHA256(), length, salt=salt, info=info).derive(ikm)
+
+
+class Device:
+    """A phone's Web Push keys, as the UnifiedPush connector makes them, and its decryption."""
+
+    def __init__(self):
+        self.key = ec.generate_private_key(ec.SECP256R1())
+        self.public = self.key.public_key().public_bytes(
+            serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+        self.auth = os.urandom(16)
+
+    def registration(self, endpoint):
+        return {'endpoint': endpoint, 'p256dh': b64(self.public), 'auth': b64(self.auth)}
+
+    def open(self, body):
+        """RFC 8291 / 8188: one aes128gcm record; None if it does not open."""
+        try:
+            salt, id_len = body[:16], body[20]
+            sender = body[21:21 + id_len]
+            shared = self.key.exchange(ec.ECDH(), ec.EllipticCurvePublicKey.from_encoded_point(
+                ec.SECP256R1(), sender))
+            ikm = hkdf(self.auth, shared, b'WebPush: info\0' + self.public + sender, 32)
+            cek = hkdf(salt, ikm, b'Content-Encoding: aes128gcm\0', 16)
+            nonce = hkdf(salt, ikm, b'Content-Encoding: nonce\0', 12)
+            record = AESGCM(cek).decrypt(nonce, body[21 + id_len:], None)
+        except Exception:
+            return None
+        return record[:-1] if record.endswith(b'\x02') else None
+
+
 PORT = free_port()
 received = []
 
@@ -44,7 +88,7 @@ class Endpoint(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get('Content-Length', 0)))
-        received.append({'path': self.path, 'body': body.decode()})
+        received.append({'path': self.path, 'body': body, 'headers': dict(self.headers)})
         status = 500 if FAILING in self.path else 201
         self.send_response(status)
         self.send_header('Content-Length', '0')
@@ -137,13 +181,13 @@ def until(predicate, seconds):
     return predicate()
 
 
-def secret_holders():
-    """Every file in the world whose bytes hold an endpoint's secret part."""
+def secret_holders(*secrets):
+    """Every file in the world whose bytes hold one of `secrets`."""
     found = []
     for path in root.rglob('*'):
         if path.is_file() and path != claude:
             data = path.read_bytes()
-            if SECRET.encode() in data or FAILING.encode() in data:
+            if any(secret.encode() in data for secret in secrets):
                 found.append(str(path.relative_to(root)))
     return sorted(found)
 
@@ -156,37 +200,64 @@ try:
                               stdout=subprocess.DEVNULL, stderr=open(root / 'remote.log', 'w'))
     assert until(lambda: socket.socket().connect_ex(('127.0.0.1', PORT)) == 0, 10), 'imkr remote'
 
-    phone = pair('Pixel push')
-    status, answer = api('/api/push', {'endpoint': ENDPOINT, 'on': ['blocked', 'failed']}, phone)
-    check('the phone registers its endpoint', status == 200 and answer == {'on': ['blocked', 'failed']},
-          (status, answer))
-    other = pair('Tablet push')
-    status, _ = api('/api/push', {'endpoint': FAILING_ENDPOINT}, other)
+    phone, tablet = Device(), Device()
+    phone_token = pair('Pixel push')
+    status, answer = api('/api/push', {**phone.registration(ENDPOINT), 'on': ['blocked', 'failed']},
+                         phone_token)
+    check('the phone registers its endpoint and keys',
+          status == 200 and answer == {'on': ['blocked', 'failed']}, (status, answer))
+    tablet_token = pair('Tablet push')
+    status, _ = api('/api/push', tablet.registration(FAILING_ENDPOINT), tablet_token)
     check('a second device registers one that fails', status == 200, status)
-    status, _ = api('/api/push', {'endpoint': 'http://127.0.0.1:1/x'}, '00' * 32)
+    status, _ = api('/api/push', tablet.registration('http://127.0.0.1:1/x'), '00' * 32)
     check('a stranger cannot register', status == 401, status)
+    status, answer = api('/api/push', {'endpoint': ENDPOINT}, phone_token)
+    check('an endpoint without keys is refused', status == 400 and 'Web Push keys' in str(answer),
+          (status, answer))
+    status, answer = api('/api/push', phone.registration('http://push.example/upTopic'), phone_token)
+    check('plain http outside loopback and the VPN is refused',
+          status == 400 and 'must be an https address' in str(answer), (status, answer))
 
     r = cli('-s', 'work', 'new', '--', str(claude))
     assert r.returncode == 0, r.stderr
     check('the waiting agent reaches the phone\'s endpoint',
           until(lambda: any(SECRET in p['path'] for p in received), 30), received)
-    got = next((p for p in received if SECRET in p['path']), {'body': '{}'})
-    event = json.loads(got['body'])
-    print('     received at', got.get('path', '').replace(SECRET, '<endpoint>'), ':', got['body'])
+    got = next((p for p in received if SECRET in p['path']),
+               {'path': '', 'body': b'', 'headers': {}})
+    headers = got['headers']
+    check('it goes as Web Push: aes128gcm, a day to live, urgent',
+          headers.get('Content-Encoding') == 'aes128gcm' and headers.get('TTL') == '86400'
+          and headers.get('Urgency') == 'high', headers)
+    check('nothing of it is readable on the way', MACHINE.encode() not in got['body']
+          and b'claude' not in got['body'], got['body'][:80])
+    opened = phone.open(got['body'])
+    check('it opens with the phone\'s keys, and only with them',
+          opened is not None and tablet.open(got['body']) is None, opened)
+    event = json.loads(opened or b'{}')
+    print('     received at', got['path'].replace(SECRET, '<endpoint>'), ':',
+          len(got['body']), 'bytes, opened:', (opened or b'').decode())
     panes = json.loads(cli('-s', 'work', 'list', '--json').stdout)
     agent_pane = next(p['pane'] for p in panes if p.get('program') == 'claude')
     check('it says who, where, and nothing of the screen',
           event == {'v': 1, 'kind': 'blocked', 'machine': MACHINE, 'session': 'work',
                     'pane': agent_pane, 'window': event.get('window'), 'agent': 'claude',
-                    'text': 'needs you'} and 'rm -rf' not in got['body'], event)
+                    'text': 'needs you'} and b'rm -rf' not in (opened or b''), event)
     check('the failing endpoint was tried too', until(lambda: any(FAILING in p['path'] for p in received), 15),
           received)
+    # While both devices are registered: only the private devices file knows them.
+    holders = secret_holders(SECRET, FAILING, b64(phone.auth), b64(tablet.auth))
+    check('no file but the private devices file holds an endpoint or auth secret',
+          holders == ['state/imkr/remote-devices.json'], holders)
     if OUT:
         OUT.mkdir(parents=True, exist_ok=True)
-        (OUT / 'received.json').write_text(got['body'] + '\n')
+        (OUT / 'received.json').write_bytes((opened or b'') + b'\n')
 
-    r = cli('remote', 'forget', 'Pixel push')
-    check('forget drops the phone', r.returncode == 0, r.stdout + r.stderr)
+    # Unpairing in the app: it tells the machine to stop, then forgets the pairing.
+    status, answer = api('/api/push', {'endpoint': None}, phone_token)
+    devices = next(root.rglob('remote-devices.json'))
+    check('unpaired in the app, the machine drops the phone\'s push data at once',
+          status == 200 and SECRET not in devices.read_text()
+          and b64(phone.auth) not in devices.read_text(), (status, answer))
     before = len([p for p in received if SECRET in p['path']])
     r = cli('-s', 'work', 'new', '--', str(claude))
     assert r.returncode == 0, r.stderr
@@ -194,18 +265,17 @@ try:
     tablet_before = len([p for p in received if FAILING in p['path']])
     until(lambda: len([p for p in received if FAILING in p['path']]) > tablet_before, 30)
     time.sleep(2)
-    check('after forget, the phone hears nothing (the other device did)',
+    check('after that, the phone hears nothing (the other device did)',
           len([p for p in received if SECRET in p['path']]) == before
           and len([p for p in received if FAILING in p['path']]) > tablet_before, received)
+    r = cli('remote', 'forget', 'Tablet push')
+    check('forget drops the tablet and its push data', r.returncode == 0
+          and FAILING not in devices.read_text(), r.stdout + r.stderr)
 
     server_logs = [p for p in runtime.rglob('*.log')] + [root / 'remote.log']
     text = '\n'.join(p.read_text(errors='replace') for p in server_logs if p.exists())
     check('the server\'s log says the push failed, by host', 'push to 127.0.0.1' in text, text[-2000:])
     check('the remote log notes the endpoints by host', 'takes blocked,failed by 127.0.0.1' in text, text[-2000:])
-    holders = secret_holders()
-    check('no file but the private devices file holds an endpoint',
-          holders in ([], ['state/imkr/remote-devices.json']), holders)
-    devices = next(root.rglob('remote-devices.json'))
     check('the devices file is private', oct(devices.stat().st_mode & 0o777) == '0o600',
           oct(devices.stat().st_mode))
     check('no notification left the world', not notify_log.exists(),

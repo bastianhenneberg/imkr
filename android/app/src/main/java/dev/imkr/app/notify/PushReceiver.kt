@@ -5,6 +5,7 @@ import org.unifiedpush.android.connector.FailedReason
 import org.unifiedpush.android.connector.PushService
 import org.unifiedpush.android.connector.data.PushEndpoint
 import org.unifiedpush.android.connector.data.PushMessage
+import uniffi.imkr_mobile.PushTarget
 
 /**
  * Where the `UnifiedPush` distributor (ntfy, or another) hands over what it
@@ -18,16 +19,23 @@ class PushReceiver : PushService() {
         endpoint: PushEndpoint,
         instance: String,
     ) {
-        pushes.endpoint(endpoint.url)
+        // Without keys the machine could not encrypt for this phone, and
+        // sends nothing unencrypted: as good as no endpoint.
+        val keys = endpoint.pubKeySet
+        if (keys == null) {
+            pushes.gone()
+        } else {
+            pushes.endpoint(PushTarget(endpoint.url, keys.pubKey, keys.auth))
+        }
     }
 
-    // Unencrypted messages arrive as they were sent (decrypted = false): the
-    // machine sends no content to hide, see src/push.rs `Event::for_device`.
+    // The connector opens what the machine encrypted with this phone's keys
+    // (RFC 8291); anything else arrives with decrypted = false.
     override fun onMessage(
         message: PushMessage,
         instance: String,
     ) {
-        pushes.message(message.content)
+        pushes.message(message.content, message.decrypted)
     }
 
     override fun onRegistrationFailed(

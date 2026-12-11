@@ -12,7 +12,7 @@ mod notice;
 mod sessions;
 
 pub use client::{ClientError, ImkrClient, Paired, PaneKey, State, pair, upgrade_to_tls};
-pub use notice::{Notice, NoticeError, NoticeKind, notices_between, parse_notice};
+pub use notice::{Notice, NoticeError, NoticeKind, PushTarget, notices_between, parse_notice};
 pub use sessions::{AgentDot, AgentState, Machine, Pane, Session};
 
 /// A pairing link as `imkr remote pair` shows it in its QR code:

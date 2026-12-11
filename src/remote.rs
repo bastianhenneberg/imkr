@@ -654,14 +654,22 @@ struct Device {
     push: Option<DevicePush>,
 }
 
-/// A device's `UnifiedPush` endpoint and the kinds of events it wants.
+/// A device's `UnifiedPush` endpoint, its Web Push keys and the kinds of
+/// events it wants.
 ///
 /// The endpoint is a capability: whoever has it can show this device a
-/// notification. It is kept in the private devices file and never logged;
-/// the log names its host at most (`push::host_of`).
+/// notification. With the keys it is kept in the private devices file and
+/// never logged; the log names the endpoint's host at most
+/// (`push::host_of`).
 #[derive(Clone, Serialize, Deserialize)]
 struct DevicePush {
     endpoint: String,
+    /// The device's P-256 public key and auth secret, base64url, as the
+    /// connector gives them (`webpush::DeviceKeys`).
+    #[serde(default)]
+    p256dh: String,
+    #[serde(default)]
+    auth: String,
     on: Vec<String>,
 }
 
@@ -679,19 +687,65 @@ const PUSH_KINDS: [&str; 4] = ["blocked", "failed", "account", "done"];
 /// The longest endpoint taken: distributors give well under this.
 const MAX_ENDPOINT: usize = 2048;
 
-/// The endpoints of the devices paired here that want events of `kind`
-/// (`test` reaches every one), for `push::send`.
-pub(crate) fn push_endpoints(kind: &str) -> Vec<String> {
-    crate::persist::state_dir().map_or_default(|dir| endpoints_in(&dir, kind))
+/// The devices paired here that want events of `kind` (`test` reaches
+/// every one), for `push::send`.
+pub(crate) fn push_targets(kind: &str) -> Vec<crate::push::Target> {
+    crate::persist::state_dir().map_or_default(|dir| targets_in(&dir, kind))
 }
 
-fn endpoints_in(dir: &Path, kind: &str) -> Vec<String> {
+fn targets_in(dir: &Path, kind: &str) -> Vec<crate::push::Target> {
     load_devices(dir)
         .into_iter()
         .filter_map(|d| d.push)
         .filter(|p| kind == "test" || p.on.iter().any(|k| k == kind))
-        .map(|p| p.endpoint)
+        .filter_map(|p| {
+            // Kept only once checked: a file edited by hand is skipped.
+            let keys = crate::webpush::DeviceKeys::parse(&p.p256dh, &p.auth).ok()?;
+            Some(crate::push::Target {
+                endpoint: p.endpoint,
+                keys,
+            })
+        })
         .collect()
+}
+
+/// Whether notifications may go to `endpoint`: HTTPS, or plain HTTP only
+/// to this machine or into a VPN (100.64.0.0/10), where nobody on the way
+/// reads it. An address with a user in it is refused: it hides the host.
+fn endpoint_allowed(endpoint: &str) -> bool {
+    if endpoint.len() > MAX_ENDPOINT
+        || endpoint
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control())
+    {
+        return false;
+    }
+    let (secure, rest) = if let Some(rest) = endpoint.strip_prefix("https://") {
+        (true, rest)
+    } else if let Some(rest) = endpoint.strip_prefix("http://") {
+        (false, rest)
+    } else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.is_empty() || authority.contains('@') {
+        return false;
+    }
+    if secure {
+        return true;
+    }
+    let host = authority
+        .strip_prefix('[')
+        .and_then(|h| h.split_once(']').map(|(h, _)| h))
+        .unwrap_or_else(|| authority.rsplit_once(':').map_or(authority, |(h, _)| h));
+    match host.parse::<IpAddr>().map(|ip| ip.to_canonical()) {
+        Ok(IpAddr::V4(v4)) => {
+            let [a, b, ..] = v4.octets();
+            v4.is_loopback() || (a == 100 && (64..128).contains(&b))
+        }
+        Ok(IpAddr::V6(v6)) => v6.is_loopback(),
+        Err(_) => false,
+    }
 }
 
 /// `POST /api/push` from `device`: `{"endpoint": "https://…", "on": [kinds]}`
@@ -701,21 +755,32 @@ fn set_push(dir: &Path, device: &Device, body: &[u8]) -> Response {
     struct Asked {
         endpoint: Option<String>,
         #[serde(default)]
+        p256dh: String,
+        #[serde(default)]
+        auth: String,
+        #[serde(default)]
         on: Option<Vec<String>>,
     }
     let Ok(asked) = serde_json::from_slice::<Asked>(body) else {
-        return Response::error("400 Bad Request", "expected endpoint and on");
+        return Response::error("400 Bad Request", "expected endpoint, p256dh, auth and on");
     };
     let push = match asked.endpoint {
         None => None,
         Some(endpoint) => {
-            let plain = endpoint.len() <= MAX_ENDPOINT
-                && (endpoint.starts_with("https://") || endpoint.starts_with("http://"))
-                && !endpoint
-                    .chars()
-                    .any(|c| c.is_whitespace() || c.is_control());
-            if !plain {
-                return Response::error("400 Bad Request", "the endpoint is no http(s) address");
+            if !endpoint_allowed(&endpoint) {
+                return Response::error(
+                    "400 Bad Request",
+                    "the endpoint must be an https address (plain http only to this machine \
+                     or inside a VPN, 100.64.0.0/10)",
+                );
+            }
+            // Messages are encrypted for the device (RFC 8291): without its
+            // keys nothing is sent at all.
+            if let Err(why) = crate::webpush::DeviceKeys::parse(&asked.p256dh, &asked.auth) {
+                return Response::error(
+                    "400 Bad Request",
+                    &format!("the endpoint needs the device's Web Push keys: {why}"),
+                );
             }
             let on: Vec<String> = asked
                 .on
@@ -723,7 +788,12 @@ fn set_push(dir: &Path, device: &Device, body: &[u8]) -> Response {
                 .into_iter()
                 .filter(|k| PUSH_KINDS.contains(&k.as_str()))
                 .collect();
-            Some(DevicePush { endpoint, on })
+            Some(DevicePush {
+                endpoint,
+                p256dh: asked.p256dh,
+                auth: asked.auth,
+                on,
+            })
         }
     };
     let mut devices = load_devices(dir);
@@ -2269,6 +2339,19 @@ mod tests {
         save_devices(&here.dir, &[device]).unwrap();
     }
 
+    fn endpoints(dir: &Path, kind: &str) -> Vec<String> {
+        targets_in(dir, kind)
+            .into_iter()
+            .map(|t| t.endpoint)
+            .collect()
+    }
+
+    /// What the app sends: an endpoint and the device's Web Push keys.
+    fn registration(endpoint: &str) -> serde_json::Value {
+        let (p256dh, auth, _) = crate::webpush::TEST_DEVICE;
+        serde_json::json!({ "endpoint": endpoint, "p256dh": p256dh, "auth": auth })
+    }
+
     #[test]
     fn a_device_takes_notifications_until_it_is_forgotten() {
         let here = here("push");
@@ -2277,8 +2360,8 @@ mod tests {
         let bearer = format!("Bearer {token}");
         let auth = [("authorization", bearer.as_str())];
         let endpoint = "https://ntfy.example/upSecretTopic123?up=1";
-        let asked =
-            serde_json::json!({ "endpoint": endpoint, "on": ["blocked", "done", "nonsense"] });
+        let mut asked = registration(endpoint);
+        asked["on"] = serde_json::json!(["blocked", "done", "nonsense"]);
         let reply = ask(&here, "POST", "/api/push", &auth, &asked.to_string());
         assert_eq!(reply.status, "200 OK", "{}", body_text(&reply));
         assert_eq!(body(&reply)["on"], serde_json::json!(["blocked", "done"]));
@@ -2286,42 +2369,128 @@ mod tests {
         let note = reply.note.clone().unwrap();
         assert!(note.contains("ntfy.example"), "{note}");
         assert!(!note.contains("upSecretTopic123"), "{note}");
-        assert_eq!(endpoints_in(&here.dir, "blocked"), [endpoint]);
-        assert_eq!(endpoints_in(&here.dir, "done"), [endpoint]);
-        assert_eq!(endpoints_in(&here.dir, "failed"), Vec::<String>::new());
-        assert_eq!(endpoints_in(&here.dir, "test"), [endpoint]);
-        assert!(!format!("{:?}", load_devices(&here.dir)).contains("upSecretTopic123"));
+        assert_eq!(endpoints(&here.dir, "blocked"), [endpoint]);
+        assert_eq!(endpoints(&here.dir, "done"), [endpoint]);
+        assert_eq!(endpoints(&here.dir, "failed"), Vec::<String>::new());
+        assert_eq!(endpoints(&here.dir, "test"), [endpoint]);
+        let debug = format!(
+            "{:?} {:?}",
+            load_devices(&here.dir),
+            targets_in(&here.dir, "test")
+        );
+        assert!(!debug.contains("upSecretTopic123"), "{debug}");
+        assert!(!debug.contains(crate::webpush::TEST_DEVICE.1), "{debug}");
 
         // Without kinds: the default of `[push]`.
-        let asked = serde_json::json!({ "endpoint": endpoint });
-        let reply = ask(&here, "POST", "/api/push", &auth, &asked.to_string());
+        let reply = ask(
+            &here,
+            "POST",
+            "/api/push",
+            &auth,
+            &registration(endpoint).to_string(),
+        );
         assert_eq!(
             body(&reply)["on"],
             serde_json::json!(["blocked", "failed", "account"])
         );
 
-        // Nothing but an http(s) address, and only from a paired device.
-        for bad in ["file:///etc/passwd", "https://x/ y", "ntfy.sh/topic"] {
-            let asked = serde_json::json!({ "endpoint": bad });
+        // Not without the keys: nothing is sent unencrypted.
+        for missing in ["p256dh", "auth"] {
+            let mut asked = registration(endpoint);
+            asked.as_object_mut().unwrap().remove(missing);
             let reply = ask(&here, "POST", "/api/push", &auth, &asked.to_string());
-            assert_eq!(reply.status, "400 Bad Request", "{bad}");
+            assert_eq!(reply.status, "400 Bad Request", "{missing}");
+            assert!(
+                body_text(&reply).contains("Web Push keys"),
+                "{}",
+                body_text(&reply)
+            );
         }
-        let asked = serde_json::json!({ "endpoint": "https://evil.example/x" });
-        let reply = ask(&here, "POST", "/api/push", &[], &asked.to_string());
+        // Nothing but an allowed address, and only from a paired device.
+        let reply = ask(
+            &here,
+            "POST",
+            "/api/push",
+            &auth,
+            &registration("http://ntfy.example/x").to_string(),
+        );
+        assert_eq!(reply.status, "400 Bad Request");
+        assert!(
+            body_text(&reply).contains("must be an https address"),
+            "{}",
+            body_text(&reply)
+        );
+        let reply = ask(
+            &here,
+            "POST",
+            "/api/push",
+            &[],
+            &registration("https://evil.example/x").to_string(),
+        );
         assert_eq!(reply.status, "401 Unauthorized");
-        assert_eq!(endpoints_in(&here.dir, "blocked"), [endpoint]);
+        assert_eq!(endpoints(&here.dir, "blocked"), [endpoint]);
 
         // `null` stops them; so does forgetting the device.
         let reply = ask(&here, "POST", "/api/push", &auth, r#"{"endpoint": null}"#);
         assert_eq!(reply.status, "200 OK");
-        assert_eq!(endpoints_in(&here.dir, "test"), Vec::<String>::new());
-        let asked = serde_json::json!({ "endpoint": endpoint });
-        ask(&here, "POST", "/api/push", &auth, &asked.to_string());
-        assert_eq!(endpoints_in(&here.dir, "blocked"), [endpoint]);
+        assert_eq!(endpoints(&here.dir, "test"), Vec::<String>::new());
+        assert!(
+            !std::fs::read_to_string(devices_path(&here.dir))
+                .unwrap()
+                .contains("p256dh")
+        );
+        ask(
+            &here,
+            "POST",
+            "/api/push",
+            &auth,
+            &registration(endpoint).to_string(),
+        );
+        assert_eq!(endpoints(&here.dir, "blocked"), [endpoint]);
         assert_eq!(forget(&here.dir, "phone").unwrap(), 1);
-        assert_eq!(endpoints_in(&here.dir, "test"), Vec::<String>::new());
-        let reply = ask(&here, "POST", "/api/push", &auth, &asked.to_string());
+        assert_eq!(endpoints(&here.dir, "test"), Vec::<String>::new());
+        let reply = ask(
+            &here,
+            "POST",
+            "/api/push",
+            &auth,
+            &registration(endpoint).to_string(),
+        );
         assert_eq!(reply.status, "401 Unauthorized");
+    }
+
+    #[test]
+    fn notifications_go_over_https_or_stay_inside() {
+        for good in [
+            "https://ntfy.sh/upAbc?up=1",
+            "https://push.example:8443/x",
+            "http://127.0.0.1:8080/up",
+            "http://[::1]:80/up",
+            "http://100.64.0.1/up",
+            "http://100.127.255.254:2586/up",
+        ] {
+            assert!(endpoint_allowed(good), "{good}");
+        }
+        for bad in [
+            "http://ntfy.sh/upAbc",
+            "http://localhost/up",
+            "http://10.0.0.2/up",
+            "http://100.128.0.1/up",
+            "http://192.168.1.5:2586/up",
+            "http://127.0.0.1@evil.example/up",
+            "https://user@ntfy.sh/up",
+            "ftp://ntfy.sh/x",
+            "file:///etc/passwd",
+            "https://",
+            "https://x/ y",
+            "ntfy.sh/topic",
+        ] {
+            assert!(!endpoint_allowed(bad), "{bad}");
+        }
+        assert!(!endpoint_allowed(&format!(
+            "https://x/{}",
+            "a".repeat(MAX_ENDPOINT)
+        )));
     }
 
     #[test]

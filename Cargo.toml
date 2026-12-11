@@ -17,6 +17,7 @@ members = ["mobile/core", "mobile/bindgen"]
 [dependencies]
 alacritty_terminal = "0.26.0"
 anyhow = "1.0.104"
+base64 = "0.22"
 crossterm = { version = "0.29", features = ["serde"] }
 libc = "0.2.189"
 portable-pty = "0.9.0"

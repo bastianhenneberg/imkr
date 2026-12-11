@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use crate::PairLink;
 use crate::http::{self, Failure, Limits, Transport};
-use crate::notice::NoticeKind;
+use crate::notice::{NoticeKind, PushTarget};
 use crate::sessions::Machine;
 
 const LIMITS: Limits = Limits {
@@ -249,13 +249,16 @@ impl ImkrClient {
     /// The kinds the machine will send come back.
     pub fn set_push(
         &self,
-        endpoint: Option<String>,
+        target: Option<PushTarget>,
         kinds: Vec<NoticeKind>,
     ) -> Result<Vec<NoticeKind>, ClientError> {
-        let body = serde_json::json!({
-            "endpoint": serde_json::Value::from(endpoint),
-            "on": kinds.iter().map(|k| k.name()).collect::<Vec<_>>(),
-        });
+        let on = kinds.iter().map(|k| k.name()).collect::<Vec<_>>();
+        let body = match target {
+            Some(t) => serde_json::json!({
+                "endpoint": t.endpoint, "p256dh": t.p256dh, "auth": t.auth, "on": on,
+            }),
+            None => serde_json::json!({ "endpoint": null, "on": on }),
+        };
         let answer = self.call("api/push", Some(&body))?;
         let wire: wire::Pushes = serde_json::from_str(&answer).map_err(|e| not_understood(&e))?;
         Ok(kinds
@@ -887,7 +890,11 @@ mod tests {
         let (port, served) = machine(|head, _| checks_token(head, r#"{"on":["blocked","done"]}"#));
         let kept = plain("127.0.0.1", port, TOKEN)
             .set_push(
-                Some("https://ntfy.example/upX?up=1".into()),
+                Some(PushTarget {
+                    endpoint: "https://ntfy.example/upX?up=1".into(),
+                    p256dh: "BKey".into(),
+                    auth: "Auth".into(),
+                }),
                 vec![NoticeKind::Waiting, NoticeKind::Failed, NoticeKind::Done],
             )
             .unwrap();
@@ -897,6 +904,7 @@ mod tests {
         assert_eq!(
             body,
             serde_json::json!({ "endpoint": "https://ntfy.example/upX?up=1",
+                                "p256dh": "BKey", "auth": "Auth",
                                 "on": ["blocked", "failed", "done"] })
         );
         // What the machine took, in the app's words.

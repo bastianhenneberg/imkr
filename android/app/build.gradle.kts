@@ -157,6 +157,9 @@ dependencies {
 
     testImplementation(bom)
     testImplementation("junit:junit:4.13.2")
+    // The connector's own decryption (Tink, Apache-2.0) opens what the machine encrypts in
+    // WebPushTest: the version the connector brings at runtime, now also to compile the test.
+    testImplementation("com.google.crypto.tink:tink:1.24.0")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
     testImplementation("org.robolectric:robolectric:4.18.1")
     testImplementation("androidx.compose.ui:ui-test-junit4")
