@@ -2,6 +2,7 @@ package dev.imkr.app.settings
 
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -78,6 +79,16 @@ class SettingsScreenTest {
         compose.onNodeWithText("Unpair from codingmachine").performClick()
         compose.onNodeWithText("Unpair").performClick()
         assertEquals(listOf("unpair"), asked)
+    }
+
+    @Test
+    fun `only a divider lies between notifications and unpairing, no empty space`() {
+        show()
+
+        fun row(text: String) = compose.onNode(hasText(text) and hasClickAction()).getUnclippedBoundsInRoot()
+        val notices = row("Notifications")
+        val unpair = row("Unpair from codingmachine")
+        assertTrue("${notices.bottom} ${unpair.top}", unpair.top - notices.bottom <= 1.dp)
     }
 
     @Test
