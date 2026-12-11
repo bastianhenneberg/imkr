@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+- The Android app gets its notifications without another app: while notifications are on, a
+  foreground service keeps a connection to the paired machine over the apps' TLS port
+  (`GET /api/events`, Server-Sent Events) and shows each event at once. Nothing to set up on the
+  machine. It reconnects by itself (at once on a new network, else backing off up to five
+  minutes), starts again after a reboot or an app update, and comes back with the last event it
+  got: what it missed comes after, once, up to a day old. A quiet notification says whether it is
+  connected. The settings lead to Android's battery exemption and say what Xiaomi and Samsung
+  phones need besides.
+- Each event has a number, the same on the live connection and pushed through UnifiedPush: a
+  phone with ntfy too shows it once. The servers hand their events to `imkr remote` in
+  `live-events.jsonl` in the state directory (0600, the last 64, nothing of a screen).
+- A device has one live connection: a newer one ends the older; `imkr remote forget` ends it.
+- `imkr push test` reaches the phones that listen live too.
+- The app no longer compares its own looks at the machine to notify while it is open: the live
+  connection does that, open or closed.
+- The apps' core (`mobile/core`) has `Listener`, the live connection with its reconnecting, for
+  the Apple app to use as well.
+
 ## 0.21.157 — 2026-12-11
 
 - The release attaches the signed Android app: 0.21.156 signed it, but stopped before the upload

@@ -343,21 +343,40 @@ pane itself keeps its size on the machine. Pinch to zoom in where your fingers a
 double-tap to fit again; upright and sideways, with the key bar and the line to type below.</p>
 <h3 id="notifications-in-the-app">Notifications in the app</h3>
 <p>The app tells you when an agent waits for you, fails, runs out of its account or (if you like)
-is done — also while it is closed. It uses <a href="https://unifiedpush.org">UnifiedPush</a>, the open
-standard for push without Google: a <em>distributor</em> app on the phone keeps the one connection,
-and imkr posts to the address it hands out. <a href="https://ntfy.sh">ntfy</a> is one (open source, on
-F-Droid and the Play Store); no Google account, no Firebase. Three steps:</p>
+is done — also while it is closed. Nothing else to install or set up: the app keeps a
+connection to the paired machine, the same TLS connection through your VPN it uses for
+everything else, and the machine sends each event down it the moment it happens.</p>
 <ol>
-<li>Install ntfy on the phone and open it once. Its public server ntfy.sh works as it is; your
-   own ntfy server works too.</li>
 <li>In the imkr app, tap <strong>Notifications</strong> on the session list and turn on <strong>Notify me</strong>. Android
-   asks whether imkr may notify; the app then registers with ntfy and tells the paired machine
-   where to post. Pick the kinds you want: waiting, failed, account and — off to begin with —
-   done. Each kind is a notification channel of its own in Android's settings, too.</li>
+   asks whether imkr may notify. Pick the kinds you want: waiting, failed, account and — off to
+   begin with — done. Each kind is a notification channel of its own in Android's settings, too.</li>
+<li>Let it run in the background: the settings show <strong>Allow in the background</strong> while Android
+   still limits imkr's battery use. It opens Android's list; choose imkr, then <em>Don't optimize</em>
+   (or <em>Unrestricted</em>). Phone makers add a setting of their own:</li>
+<li><strong>Xiaomi</strong> (HyperOS, MIUI): Settings → Apps → imkr → <strong>Autostart</strong> on, and its battery
+     saver → <em>No restrictions</em>. Without Autostart it does not start again after a reboot.</li>
+<li><strong>Samsung</strong>: Settings → Battery → Background usage limits → <strong>Never sleeping apps</strong> → add
+     imkr.</li>
 <li>On the machine, <code>imkr push test</code> sends a test to every phone that takes notifications.</li>
 </ol>
-<p>A tap opens the agent's pane. Without a distributor the app says so, and notifies only while it
-is open, from what it sees every few seconds.</p>
+<p>While it runs, a quiet notification says <em>Connected to …</em> (or <em>Reconnecting to …</em> and why).
+Android 14 and later lets you swipe it away; the connection stays. It starts again after the
+phone restarts and after an app update; turning notifications off ends it. A tap on a
+notification opens the agent's pane.</p>
+<p>How it holds up: the app reconnects by itself — at once when a network comes (Wi-Fi to mobile,
+the VPN back), else after a wait that doubles from a second up to five minutes. Inside the VPN a
+change of network usually does not even break the connection. The machine says it is there
+every minute; after two and a half minutes of silence the app counts the connection as gone.
+Events the phone missed while away — the machine restarted, the phone was in a tunnel — come
+when it is back, each once, up to a day old.</p>
+<p><strong>Only the paired machine.</strong> The app listens to the machine it is paired with. Agents on the
+machines that one reaches over ssh (<code>hosts</code>) are in its session list, but their events do not
+come down this connection: pair the app with the machine whose agents should notify you.</p>
+<p><strong>With ntfy too.</strong> If a <a href="https://unifiedpush.org">UnifiedPush</a> distributor such as
+<a href="https://ntfy.sh">ntfy</a> is on the phone, the app also registers with it, and the machine posts
+each event there as well (encrypted, below). Every event has a number, so one that arrives both
+ways is shown once. A distributor helps where a phone maker ends background connections however
+they are set up.</p>
 <p>The machine keeps each device's address with its pairing; <code>imkr remote forget</code> stops the
 notifications with the pairing, and turning them off in the app or unpairing there makes the
 machine drop the address and keys at once. The rules of
@@ -365,8 +384,9 @@ machine drop the address and keys at once. The rules of
 pane at most every two minutes. The <code>[push]</code> settings are not needed for the app; what it
 chose counts, not <code>on</code>.</p>
 <p>What goes to the phone is who and where — <code>{"v": 1, "kind": "blocked", "machine": …,
-"session": …, "pane": …, "window": …, "agent": "claude", "text": "needs you"}</code> — and nothing of
-the pane, encrypted for that phone as Web Push does it (RFC 8291, <code>aes128gcm</code>): the app's
+"session": …, "pane": …, "window": …, "agent": "claude", "text": "needs you", "id": …}</code> — and
+nothing of the pane. On the live connection it is that, over the pinned TLS. To a distributor it
+goes encrypted for that phone as Web Push does it (RFC 8291, <code>aes128gcm</code>): the app's
 connector makes a key pair and a secret when it registers, and only the phone can read the
 message. The push server in between (ntfy.sh, if you use it) sees that something came and how
 big it is, not what it says. Messages for waiting and failed agents go as urgent, the others as
@@ -377,6 +397,14 @@ takes only HTTPS addresses — plain HTTP only to the machine itself or inside a
 (100.64.0.0/10, Tailscale's range), for your own ntfy. The apps' API for it: <code>POST /api/push</code>
 with <code>{"endpoint": "https://…", "p256dh": …, "auth": …, "on": [kinds]}</code>, or
 <code>{"endpoint": null}</code> to stop.</p>
+<p>The live connection is Server-Sent Events: <code>GET /api/events?on=blocked,failed</code> with the
+device's token, on the apps' TLS port (or the page's port inside a VPN, for a pairing from before
+TLS). It begins with <code>event: ready</code> and the number the phone is at, then sends <code>event: notice</code>
+with the JSON above, and a comment line every minute. Coming back, the phone sends
+<code>Last-Event-ID</code> and gets what came after. A device has one connection: a newer one ends the
+older, and <code>imkr remote forget</code> ends it within a second. The servers of the sessions hand their
+events to <code>imkr remote</code> in <code>live-events.jsonl</code> (0600) in the state directory: the last 64, the
+same JSON as above with the time, nothing of a screen.</p>
 <h3 id="the-same-page-in-ai-brain">The same page in AI Brain</h3>
 <p>AI Brain can show this page for a machine without <code>imkr remote</code> running there: ai-brain-harness
 asks imkr for it and carries what the page asks for over its own connection, so no address,
