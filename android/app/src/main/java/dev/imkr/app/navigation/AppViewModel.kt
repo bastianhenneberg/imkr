@@ -40,6 +40,13 @@ sealed interface Route {
         val at: PaneAddress,
         val label: String,
     ) : Route
+
+    /** The question board of [session] (on [host] behind the machine), with question F[open] open. */
+    data class Questions(
+        val host: String?,
+        val session: String,
+        val open: UInt? = null,
+    ) : Route
 }
 
 /** Why the app asks to pair again. */
@@ -72,7 +79,7 @@ class AppViewModel(
     private var openedEarly: String? = null
 
     /** A notification tapped while the stored pairing was still being read. */
-    private var paneEarly: Route.Pane? = null
+    private var tappedEarly: Route? = null
 
     /** Reading on behind the "pair again" screen. */
     private var readingOn: Job? = null
@@ -96,7 +103,7 @@ class AppViewModel(
                 }
             }
             openedEarly?.let(::openLink)
-            paneEarly?.let(::openPane)
+            tappedEarly?.let(::openTapped)
         }
     }
 
@@ -165,18 +172,18 @@ class AppViewModel(
     }
 
     /**
-     * A tapped notification's pane: over the sessions, so back leads there.
-     * Without a pairing there is nothing to open.
+     * A tapped notification's pane or question: over the sessions, so back
+     * leads there. Without a pairing there is nothing to open.
      */
-    fun openPane(pane: Route.Pane) {
+    fun openTapped(route: Route) {
         if (backStack.lastOrNull() == Route.Starting) {
-            paneEarly = pane
+            tappedEarly = route
             return
         }
-        paneEarly = null
+        tappedEarly = null
         if (paired == null) return
         showOnly(Route.Sessions)
-        backStack.add(pane)
+        backStack.add(route)
     }
 
     /** A pairing link the app was opened with: always asks to confirm. */
@@ -206,8 +213,8 @@ class AppViewModel(
         viewModelScope.launch { withContext(io) { store.clear() } }
     }
 
-    fun open(pane: Route.Pane) {
-        backStack.add(pane)
+    fun open(route: Route) {
+        backStack.add(route)
     }
 
     /** Another pane in place of the one on screen: back still leads to the sessions. */

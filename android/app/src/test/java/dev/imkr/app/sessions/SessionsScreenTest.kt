@@ -51,6 +51,7 @@ class SessionsScreenTest {
     private val folded = mutableListOf<Pair<String, Boolean>>()
     private var unpaired = 0
     private var notices = 0
+    private val boards = mutableListOf<Pair<String?, String>>()
 
     private val actions =
         object : SessionsActions {
@@ -70,6 +71,13 @@ class SessionsScreenTest {
                 open: Boolean,
             ) {
                 folded += key to open
+            }
+
+            override fun questions(
+                host: String?,
+                session: String,
+            ) {
+                boards += host to session
             }
 
             override fun notices() {
@@ -102,9 +110,10 @@ class SessionsScreenTest {
     fun `machines, keepers and their bees as the sidebar lists them`() {
         show(SessionsUiState.Shown(STATE))
         compose.onNode(open("⌂ codingmachine")).assertExists()
-        // The keeper first with ⚑ and its question, then its bee and that bee's own bee,
+        // The keeper first with its question and ⚑, then its bee and that bee's own bee,
         // each with an arrow to fold it; the tree lines say what hangs under what.
-        compose.onNodeWithText("⚑ ?1 imkr").assertExists()
+        compose.onNodeWithText("⚑ imkr").assertExists()
+        compose.onNodeWithContentDescription("1 open question of imkr").assertExists()
         compose.onNodeWithText("android4-design").assertExists()
         for (name in listOf("imkr", "android4-design", "android4-review")) {
             scrollTo("Session $name")
@@ -149,6 +158,18 @@ class SessionsScreenTest {
             listOf(PaneAddress(null, "imkr", 0u) to "claude in imkr", PaneAddress(null, "imkr", 1u) to "zsh in imkr"),
             opened,
         )
+    }
+
+    @Test
+    fun `a keeper's question mark is a 48 dp target that opens its board`() {
+        show(SessionsUiState.Shown(STATE))
+        val mark = compose.onNodeWithContentDescription("1 open question of imkr")
+        mark.assertHasClickAction().assertTouchHeightIsEqualTo(48.dp)
+        mark.performClick()
+        assertEquals(listOf<Pair<String?, String>>(null to "imkr"), boards)
+        // Opening the board opens no pane, and sessions without questions have no mark.
+        assertEquals(emptyList<Pair<PaneAddress, String>>(), opened)
+        compose.onNodeWithContentDescription("open question of android4-design", substring = true).assertDoesNotExist()
     }
 
     @Test
@@ -244,7 +265,7 @@ class SessionsScreenTest {
         compose.onNodeWithContentDescription(bee).assertDoesNotExist()
         compose.onNodeWithText("android4-review").assertDoesNotExist()
         // Its keeper and that keeper's panes stay.
-        compose.onNodeWithText("⚑ ?1 imkr").assertExists()
+        compose.onNodeWithText("⚑ imkr").assertExists()
         compose.onNodeWithContentDescription("zsh in imkr").assertExists()
         compose.runOnIdle { vm = started() }
         compose.waitForIdle()

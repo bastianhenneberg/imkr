@@ -252,13 +252,13 @@ class AppViewModelTest {
         runTest(main.dispatcher) {
             val vm = started(FakeStore(Stored.Found(paired())))
             // Tapped while the app starts: shown once the pairing is read.
-            vm.openPane(tapped)
+            vm.openTapped(tapped)
             assertEquals(listOf(Route.Starting), vm.backStack)
             advanceUntilIdle()
             assertEquals(listOf(Route.Sessions, tapped), vm.backStack)
             // Tapped again from another pane: that pane, over the sessions.
             vm.open(Route.Pane(PaneAddress("laptop", "notes", 4u), "codex in notes"))
-            vm.openPane(tapped)
+            vm.openTapped(tapped)
             assertEquals(listOf(Route.Sessions, tapped), vm.backStack)
             vm.back()
             assertEquals(listOf<Route>(Route.Sessions), vm.backStack)
@@ -281,10 +281,20 @@ class AppViewModelTest {
         }
 
     @Test
+    fun `a tapped question opens its board over the sessions`() =
+        runTest(main.dispatcher) {
+            val vm = started(FakeStore(Stored.Found(paired())))
+            val question = Route.Questions("laptop", "keeper", 7u)
+            vm.openTapped(question)
+            advanceUntilIdle()
+            assertEquals(listOf(Route.Sessions, question), vm.backStack)
+        }
+
+    @Test
     fun `a tapped notification without a pairing opens nothing`() =
         runTest(main.dispatcher) {
             val vm = started(FakeStore())
-            vm.openPane(tapped)
+            vm.openTapped(tapped)
             advanceUntilIdle()
             assertEquals(listOf(Route.Pair()), vm.backStack)
         }

@@ -28,6 +28,10 @@
     <string name="sessions_open">open</string>
     <string name="sessions_shut">shut</string>
     <string name="sessions_session">Session %1$s</string>
+    <plurals name="sessions_questions">
+        <item quantity="one">%1$d open question of %2$s</item>
+        <item quantity="other">%1$d open questions of %2$s</item>
+    </plurals>
     <string name="sessions_pane_said">%1$s in %2$s, %3$s, %4$s</string>
     <string name="sessions_kind">Session</string>
     <string name="sessions_bee">Bee, started by the session above</string>
@@ -74,10 +78,38 @@
     <string name="channel_failed">An agent failed</string>
     <string name="channel_account">An agent\'s account ran out</string>
     <string name="channel_done">An agent is done</string>
+    <string name="channel_questions">A keeper asks you something</string>
+    <string name="notice_question_title">Keeper %1$s asks: %2$s</string>
+    <string name="notice_question_number">Keeper %1$s asks F%2$d</string>
+    <string name="notice_question_text">F%1$d on %2$s</string>
     <string name="notice_title">%1$s %2$s</string>
     <string name="notice_text">%1$s on %2$s, window %3$d</string>
     <string name="notice_test_title">%1$s can reach this phone</string>
     <string name="notice_test_text">A test from imkr push test.</string>
+
+    <string name="questions_title">Questions of %1$s</string>
+    <string name="questions_open">Open</string>
+    <string name="questions_none">No open questions.</string>
+    <string name="questions_answered">Your answers</string>
+    <string name="questions_replies">The keeper\'s answers</string>
+    <string name="questions_question">F%1$d · %2$s</string>
+    <string name="questions_is_open">open</string>
+    <string name="questions_is_answered">answered</string>
+    <string name="questions_is_closed">taken off the board</string>
+    <string name="questions_from">From %1$s, asked %2$s</string>
+    <string name="questions_asked">Asked %1$s</string>
+    <string name="questions_about">About %1$s</string>
+    <string name="questions_recommend">Recommended: %1$s</string>
+    <string name="questions_your_answer">Your answer (%1$s):</string>
+    <string name="questions_your_answer_by">Your answer (%1$s, from %2$s):</string>
+    <string name="questions_reply">A%1$d · %2$s</string>
+    <string name="questions_your_question">Your question:</string>
+    <string name="questions_keeper_answer">The keeper\'s answer:</string>
+    <string name="questions_field">Your answer</string>
+    <string name="questions_take">Take the recommendation</string>
+    <string name="questions_send">Send</string>
+    <string name="questions_close">Close</string>
+    <string name="questions_too_old">The imkr on this machine is too old for questions: update it there.</string>
 
     <string name="pane_label">%1$s in %2$s</string>
     <string name="pane_back">Back</string>

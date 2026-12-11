@@ -16,13 +16,20 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
+import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureRoboImage
+import com.github.takahirom.roborazzi.captureScreenRoboImage
 import dev.imkr.app.pane.PaneActions
 import dev.imkr.app.pane.PaneAddress
 import dev.imkr.app.pane.PaneHeading
 import dev.imkr.app.pane.PaneScreen
 import dev.imkr.app.pane.PaneUiState
 import dev.imkr.app.pane.Typed
+import dev.imkr.app.questions.BOARD
+import dev.imkr.app.questions.Entry
+import dev.imkr.app.questions.QuestionsActions
+import dev.imkr.app.questions.QuestionsScreen
+import dev.imkr.app.questions.QuestionsUiState
 import dev.imkr.app.sessions.SessionsActions
 import dev.imkr.app.sessions.SessionsBar
 import dev.imkr.app.sessions.SessionsScreen
@@ -43,6 +50,7 @@ import uniffi.imkr_mobile.PaneFit
 import uniffi.imkr_mobile.PaneKey
 import uniffi.imkr_mobile.PaneSpan
 import uniffi.imkr_mobile.State
+import java.util.TimeZone
 
 /**
  * What the screens look like, compared with the PNGs in src/test/screenshots
@@ -67,6 +75,11 @@ class ScreenshotTest {
             override fun fold(
                 key: String,
                 open: Boolean,
+            ) = Unit
+
+            override fun questions(
+                host: String?,
+                session: String,
             ) = Unit
 
             override fun notices() = Unit
@@ -160,6 +173,54 @@ class ScreenshotTest {
     @Test
     @Config(qualifiers = LANDSCAPE)
     fun `sessions in landscape`() = sessions("sessions_landscape", mapOf("closed:codingmachine" to true))
+
+    private val questionActions =
+        object : QuestionsActions {
+            override fun refresh() = Unit
+
+            override fun open(entry: Entry) = Unit
+
+            override fun close() = Unit
+
+            override fun recommend() = Unit
+
+            override fun answer() = Unit
+
+            override fun back() = Unit
+        }
+
+    /** A keeper's board, [opened] in its dialog, the whole screen with the dialog's window. Times in UTC. */
+    @OptIn(ExperimentalRoborazziApi::class)
+    private fun questions(
+        name: String,
+        opened: Entry?,
+        draft: String = "",
+    ) {
+        val zone = TimeZone.getDefault()
+        TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+        try {
+            compose.setContent {
+                ImkrTheme {
+                    val state = QuestionsUiState(board = BOARD, opened = opened)
+                    QuestionsScreen("keeper", state, TextFieldState(draft), questionActions)
+                }
+            }
+            compose.waitForIdle()
+            captureScreenRoboImage("src/test/screenshots/$name.png")
+        } finally {
+            TimeZone.setDefault(zone)
+        }
+    }
+
+    @Test
+    fun `a keeper's board, one row each`() = questions("questions_list", opened = null)
+
+    @Test
+    fun `an open question whole, an answer typed`() =
+        questions("questions_dialog", Entry.Question(3u), draft = "Keep it until Friday,\nthen delete it.")
+
+    @Test
+    fun `an answered question, from the phone`() = questions("questions_answered", Entry.Question(1u))
 
     /** A keeper and its bees down to depth 3, each with an agent, in the tree as [folds] leave it. */
     private fun deep(

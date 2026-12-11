@@ -40,6 +40,10 @@ import dev.imkr.app.pane.PaneScreen
 import dev.imkr.app.pane.PaneViewModel
 import dev.imkr.app.pane.Typed
 import dev.imkr.app.pane.WindowsViewModel
+import dev.imkr.app.questions.Entry
+import dev.imkr.app.questions.QuestionsActions
+import dev.imkr.app.questions.QuestionsScreen
+import dev.imkr.app.questions.QuestionsViewModel
 import dev.imkr.app.sessions.SessionsActions
 import dev.imkr.app.sessions.SessionsBar
 import dev.imkr.app.sessions.SessionsScreen
@@ -99,6 +103,7 @@ fun ImkrNavDisplay(
                     val paired = navigation.paired ?: return@entry
                     PaneEntry(graph, navigation, paired, route)
                 }
+                entry<Route.Questions> { route -> Questions(graph, navigation, route) }
             },
     )
 }
@@ -156,6 +161,44 @@ private fun PaneEntry(
     PaneScreen(PaneHeading(route.label, session, route.at.pane), state, pane.draft, actions)
 }
 
+/** The question board of [route]'s session, read and answered through the pairing. */
+@Composable
+private fun Questions(
+    graph: AppGraph,
+    navigation: AppViewModel,
+    route: Route.Questions,
+) {
+    // The questions and answers are as private as the panes they come from.
+    SecureWindow()
+    val paired = navigation.paired ?: return
+    val board =
+        viewModel {
+            QuestionsViewModel(graph.core.connect(paired), graph.io, route.host, route.session, route.open)
+        }
+    val state by board.state.collectAsStateWithLifecycle()
+    if (state.unpaired) {
+        LaunchedEffect(Unit) { navigation.forget(PairAgain.Revoked) }
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { board.refresh() }
+    val actions =
+        remember(board) {
+            object : QuestionsActions {
+                override fun refresh() = board.refresh()
+
+                override fun open(entry: Entry) = board.open(entry)
+
+                override fun close() = board.close()
+
+                override fun recommend() = board.recommend()
+
+                override fun answer() = board.answer()
+
+                override fun back() = navigation.back()
+            }
+        }
+    QuestionsScreen(route.session, state, board.draft, actions)
+}
+
 /** The sessions of [paired]'s machine, and the notification settings over them. */
 @Composable
 private fun Sessions(
@@ -196,6 +239,11 @@ private fun Sessions(
                     at: PaneAddress,
                     label: String,
                 ) = navigation.open(Route.Pane(at, label))
+
+                override fun questions(
+                    host: String?,
+                    session: String,
+                ) = navigation.open(Route.Questions(host, session))
 
                 override fun fold(
                     key: String,

@@ -13,6 +13,7 @@ import dev.imkr.app.notify.ServiceLiveControl
 import dev.imkr.app.notify.SystemBackground
 import dev.imkr.app.notify.SystemNotifier
 import dev.imkr.app.notify.UnifiedPushPlatform
+import dev.imkr.app.notify.askedText
 import dev.imkr.app.pairing.FilePairingLog
 import dev.imkr.app.pairing.KeystorePairingStore
 import dev.imkr.app.pairing.PairingLog
@@ -62,13 +63,13 @@ class AppGraph(
     /** The push distributors on the phone. */
     val push: PushPlatform = UnifiedPushPlatform
 
-    val notifier = SystemNotifier(context, notices)
-
     /**
      * For calls that outlive a screen: telling the machine where notifications go,
-     * giving a pane its own size back.
+     * giving a pane its own size back, reading a keeper's question for its notification.
      */
     val scope = CoroutineScope(SupervisorJob())
+
+    val notifier = SystemNotifier(context, notices, scope, io) { askedText(core, store, it) }
 
     val pushes = Pushes(core, store, notices, notifier, scope, io)
 

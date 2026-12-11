@@ -10,7 +10,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.imkr.app.navigation.AppViewModel
 import dev.imkr.app.navigation.ImkrNavDisplay
-import dev.imkr.app.notify.openedPane
+import dev.imkr.app.notify.tapped
 import dev.imkr.app.ui.ImkrTheme
 import uniffi.imkr_mobile.Paired
 
@@ -45,11 +45,11 @@ class MainActivity : ComponentActivity() {
     /**
      * A pairing link opened on the phone, or a tapped notification. Only a
      * link's text is passed on: the core reads it, and the pairing screen
-     * asks before anything happens. A notification opens its pane.
+     * asks before anything happens. A notification opens its pane or question.
      */
     private fun opened(intent: Intent) {
         if (intent.action == Intent.ACTION_VIEW) intent.dataString?.let(navigation::openLink)
-        openedPane(intent)?.let(navigation::openPane)
+        tapped(intent)?.let(navigation::openTapped)
     }
 
     /** Unpaired: the distributor forgets this app, the live connection ends, and no notification is told any more. */

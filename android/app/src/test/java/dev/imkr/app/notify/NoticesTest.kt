@@ -23,6 +23,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import uniffi.imkr_mobile.LiveEvent
+import uniffi.imkr_mobile.Notice
 import uniffi.imkr_mobile.NoticeKind
 
 @RunWith(RobolectricTestRunner::class)
@@ -48,7 +49,7 @@ class NoticesTest {
                 NoticeKind.ACCOUNT to NoticeChannel.ACCOUNT,
                 NoticeKind.DONE to NoticeChannel.DONE,
                 NoticeKind.TEST to NoticeChannel.WAITS,
-                NoticeKind.QUESTION to NoticeChannel.WAITS,
+                NoticeKind.QUESTION to NoticeChannel.QUESTIONS,
             ),
             channels,
         )
@@ -70,23 +71,82 @@ class NoticesTest {
         val shown = shown(context, NOTICE.copy(host = "laptop"))
         val tap = tapIntent(context, shown)
         assertEquals(MainActivity::class.java.name, tap.component?.className)
-        assertEquals(shown.open, openedPane(tap))
-        assertEquals(Route.Pane(PaneAddress("laptop", "php", 7u), "claude in php"), openedPane(tap))
-        assertNull(openedPane(tapIntent(context, shown(context, NOTICE.copy(kind = NoticeKind.TEST)))))
+        assertEquals(shown.open, tapped(tap))
+        assertEquals(Route.Pane(PaneAddress("laptop", "php", 7u), "claude in php"), tapped(tap))
+        assertNull(tapped(tapIntent(context, shown(context, NOTICE.copy(kind = NoticeKind.TEST)))))
         // The same extras under another action (a pairing link) open no pane.
-        assertNull(openedPane(Intent(tap).setAction(Intent.ACTION_VIEW)))
-        assertNull(openedPane(Intent(ACTION_OPEN_PANE)))
+        assertNull(tapped(Intent(tap).setAction(Intent.ACTION_VIEW)))
+        assertNull(tapped(Intent(ACTION_OPEN_PANE)))
     }
 
     private val manager get() = context.getSystemService(NotificationManager::class.java)
 
+    private val io = StandardTestDispatcher()
+
+    /** What the notifier reads of a keeper's question: the notices asked about. */
+    private val asked = mutableListOf<Notice>()
+    private var askedText: String? = "Delete the old branch?\nOr keep it until Friday?"
+
+    private fun notifier(store: NoticeStore) =
+        SystemNotifier(context, store, TestScope(io), io) {
+            asked += it
+            askedText
+        }
+
+    private val question =
+        NOTICE.copy(
+            kind = NoticeKind.QUESTION,
+            session = "keeper",
+            host = "laptop",
+            agent = "keeper",
+            text = "asks F7",
+            question = 7u,
+        )
+
+    @Test
+    fun `a keeper's question is shown with its text, read over the pairing, and taps into it`() {
+        val store = FakeNoticeStore()
+        val notifier = notifier(store)
+        notifier.createChannels()
+        notifier.show(question)
+        // Read off the caller's thread: nothing until the reading ran.
+        assertEquals(0, shadowOf(manager).allNotifications.size)
+        io.scheduler.advanceUntilIdle()
+        assertEquals(listOf(question), asked)
+        val posted = shadowOf(manager).allNotifications.single()
+        assertEquals("questions", posted.channelId)
+        assertEquals("Keeper keeper asks: Delete the old branch?", shadowOf(posted).contentTitle)
+        assertEquals("F7 on workstation", shadowOf(posted).contentText)
+        assertEquals(Route.Questions("laptop", "keeper", 7u), tapped(shadowOf(posted.contentIntent).savedIntent))
+    }
+
+    @Test
+    fun `a question that cannot be read is named by its number`() {
+        askedText = null
+        val shown = shown(context, question)
+        assertEquals("Keeper keeper asks F7", shown.title)
+        assertNull(shown.whole)
+        val whole = shown(context, question, "Delete?\nOr keep?")
+        assertEquals("Delete?\nOr keep?", whole.whole)
+        // One notification per question, not per pane.
+        assert(shown(context, question.copy(question = 8u)).id != shown.id)
+        // A tap without a number still opens the board.
+        val bare = Intent(ACTION_OPEN_QUESTION).putExtra("session", "keeper")
+        assertEquals(Route.Questions(null, "keeper", null), tapped(bare))
+        // Switched off, a question is not even read.
+        val off = FakeNoticeStore(NoticeChoice(on = true, kinds = DEFAULT_KINDS - NoticeKind.QUESTION))
+        notifier(off).show(question)
+        io.scheduler.advanceUntilIdle()
+        assertEquals(emptyList<Notice>(), asked)
+    }
+
     @Test
     fun `shown as chosen, on its channel, tapping into the pane`() {
         val store = FakeNoticeStore()
-        val notifier = SystemNotifier(context, store)
+        val notifier = notifier(store)
         notifier.createChannels()
         assertEquals(
-            setOf("waits", "failed", "account", "done", "live"),
+            setOf("waits", "failed", "account", "done", "questions", "live"),
             manager.notificationChannels.map { it.id }.toSet(),
         )
         notifier.show(NOTICE)
@@ -94,13 +154,13 @@ class NoticesTest {
         assertEquals("waits", posted.channelId)
         assertEquals("claude needs you", shadowOf(posted).contentTitle)
         val tap = shadowOf(posted.contentIntent).savedIntent
-        assertEquals(Route.Pane(PaneAddress(null, "php", 7u), "claude in php"), openedPane(tap))
+        assertEquals(Route.Pane(PaneAddress(null, "php", 7u), "claude in php"), tapped(tap))
     }
 
     @Test
     fun `nothing is shown while off, or of a kind switched off`() {
         val store = FakeNoticeStore(NoticeChoice(on = false))
-        val notifier = SystemNotifier(context, store)
+        val notifier = notifier(store)
         notifier.createChannels()
         notifier.show(NOTICE)
         // Done is off unless chosen.
@@ -115,7 +175,7 @@ class NoticesTest {
     @Test
     fun `an event that comes pushed and live is shown once`() {
         val store = FakeNoticeStore()
-        val notifier = SystemNotifier(context, store)
+        val notifier = notifier(store)
         notifier.createChannels()
         val event = NOTICE.copy(id = 1_765_432_100_000u)
         // Live first; the person swipes it away; then the same event pushed.

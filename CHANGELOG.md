@@ -23,6 +23,13 @@
   message, once it is on the board: *F3 answered (paired device Pixel): …*, word for word, with
   `imkr question ls --answers` named as the source. A refused answer sends nothing.
 
+- Android app: a keeper's open questions (`?1` before its name) are a tap of their own and open
+  its board: open questions, your last answers and the keeper's, one row each. A row opens whole
+  in a dialog; an open question is answered there, word for word and over several lines, or with
+  the keeper's recommendation, and lands on the board from this phone. A new question arrives as
+  a notification of its own kind (*Keeper imkr asks: …*, on by default) that opens it ready to
+  answer. A machine whose imkr is too old says so.
+
 ## 0.21.163 — 2026-12-11
 
 - The Android app's session list tells the levels apart: a session behind a terminal symbol, a bee

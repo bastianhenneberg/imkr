@@ -234,8 +234,8 @@ Building it yourself: `android/build.sh` builds the core, runs the app's checks 
 The app shows the sessions as imkr's sidebar does: one heading per machine (⌂ this one, ⇄ the
 others), a machine that is off greyed and shut with *off* beside it, one without sessions saying
 so. Each level has its own mark: a **session** is bold behind a terminal symbol, a **bee** (a
-session another one started) behind a bee, in honey. Keepers come first with ⚑ and their
-questions (`?1`), their bees under them, and each session's agents as numbered dots in the colour
+session another one started) behind a bee, in honey. Keepers come first with their open
+questions (`?1`) and ⚑, their bees under them, and each session's agents as numbered dots in the colour
 of their state. Under a session hang its **windows**, as imkr numbers them: a window symbol, the
 number and name in the window's colour, and how many panes it has; a tap opens its agent's pane.
 Under each window, a line per **pane**: the state's glyph (a working agent's spins; a prompt for a
@@ -291,6 +291,17 @@ appears as it is typed, at up to ten screens a second. It does so only while the
 screen: leave it, or the app, and the connection closes. With a machine whose imkr does not know
 `/api/watch` yet the app reads the pane every two seconds instead, and at once after you type.
 
+A keeper's open questions show as `?1` before its name; tap it (a target of its own, not the
+row) for the keeper's board: its open questions, your last answers and its last answers, one row
+each, cut to the screen. Tap a row to read it whole in a dialog: where it comes from, when it was
+asked, what it is about, the recommendation and, once given, your answer and where you gave it.
+An open question has a field under it: write the answer, over several lines if you like, or
+**Take the recommendation** into the field, then **Send** — it lands on the board word for word,
+as typed in the terminal, noted as from this phone, and the keeper's agent is told. One answered
+meanwhile (in the terminal, from another phone) is not overwritten: the dialog says so and keeps
+your text. Pull down to read the board again. The board, like a pane, is kept out of screenshots
+and the recent apps. With a machine whose imkr is older the board says so instead.
+
 A pane shows its colours: what the program set (16 colours, 256 colours, colours of its own) and
 bold, dim, italic, underlined and inverse text. The 16 colours are the app's theme's; text in a
 colour too dark for the app's background is lifted until it reads (a contrast of 3:1), unless the
@@ -305,8 +316,8 @@ everything else, and the machine sends each event down it the moment it happens.
 
 1. In the imkr app, tap the bell in the session list's bar (crossed out while notifications are
    off; a long press on any symbol in a bar shows its name) and turn on **Notify me**. Android
-   asks whether imkr may notify. Pick the kinds you want: waiting, failed, account and — off to
-   begin with — done. Each kind is a notification channel of its own in Android's settings, too.
+   asks whether imkr may notify. Pick the kinds you want: waiting, a keeper's question, failed,
+   account and — off to begin with — done. Each kind is a notification channel of its own in Android's settings, too.
 2. Let it run in the background: the settings show **Allow in the background** while Android
    still limits imkr's battery use. It opens Android's list; choose imkr, then *Don't optimize*
    (or *Unrestricted*). Phone makers add a setting of their own:
@@ -319,7 +330,9 @@ everything else, and the machine sends each event down it the moment it happens.
 While it runs, a quiet notification says *Connected to …* (or *Reconnecting to …* and why).
 Android 14 and later lets you swipe it away; the connection stays. It starts again after the
 phone restarts and after an app update; turning notifications off ends it. A tap on a
-notification opens the agent's pane.
+notification opens the agent's pane. A keeper's question arrives as *Keeper imkr asks: …* with
+the question whole when you expand it; a tap opens it in its dialog, ready to answer. The machine
+sends only the question's number: the app reads the text over its own connection.
 
 How it holds up: the app reconnects by itself — at once when a network comes (Wi-Fi to mobile,
 the VPN back), else after a wait that doubles from a second up to five minutes. Inside the VPN a

@@ -6,10 +6,10 @@ import uniffi.imkr_mobile.NoticeKind
 import uniffi.imkr_mobile.PushTarget
 
 /** The kinds that have a switch, in the order the settings show them. */
-val SWITCHED = listOf(NoticeKind.WAITING, NoticeKind.FAILED, NoticeKind.ACCOUNT, NoticeKind.DONE)
+val SWITCHED = listOf(NoticeKind.WAITING, NoticeKind.QUESTION, NoticeKind.FAILED, NoticeKind.ACCOUNT, NoticeKind.DONE)
 
 /** What the machine's `[push]` sends by default: everything but done. */
-val DEFAULT_KINDS = setOf(NoticeKind.WAITING, NoticeKind.FAILED, NoticeKind.ACCOUNT)
+val DEFAULT_KINDS = setOf(NoticeKind.WAITING, NoticeKind.QUESTION, NoticeKind.FAILED, NoticeKind.ACCOUNT)
 
 /** Whether notifications are [on], and of which [kinds]. */
 data class NoticeChoice(

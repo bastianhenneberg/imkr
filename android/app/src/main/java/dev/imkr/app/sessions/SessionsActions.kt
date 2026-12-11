@@ -13,6 +13,12 @@ interface SessionsActions {
         label: String,
     )
 
+    /** Opens the question board of [session] (on [host] behind the machine). */
+    fun questions(
+        host: String?,
+        session: String,
+    )
+
     /** Opens or shuts a group of the list, by its [Folds] key. */
     fun fold(
         key: String,

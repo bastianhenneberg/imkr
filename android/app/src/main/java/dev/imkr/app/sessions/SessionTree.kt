@@ -274,6 +274,9 @@ private fun SessionRow(
                     val (key, _) = Folds.session(session)
                     actions.fold(key, !row.open)
                 }
+                if (session.questions > 0u) {
+                    QuestionsMark(session) { actions.questions(session.host, session.name) }
+                }
                 SessionName(session, Modifier.weight(1f))
             }
         }
@@ -297,7 +300,7 @@ private fun SessionRow(
 
 /**
  * A terminal for a session, a bee for one another session started; ⚑ for a
- * keeper, `?N` for its questions, the name in bold, then its agents' dots.
+ * keeper, the name in bold, then its agents' dots.
  */
 @Composable
 private fun SessionName(
@@ -315,7 +318,6 @@ private fun SessionName(
         buildAnnotatedString {
             withStyle(SpanStyle(color = Honey.accent)) {
                 if (session.keeper) append(Glyphs.KEEPER + " ")
-                if (session.questions > 0u) append("?${session.questions} ")
             }
             withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(session.name) }
             session.elsewhere?.let { withStyle(SpanStyle(color = Honey.muted)) { append(" · $it") } }
