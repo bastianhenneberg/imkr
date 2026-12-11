@@ -11,6 +11,7 @@ import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTouchHeightIsEqualTo
 import androidx.compose.ui.test.assertTouchWidthIsEqualTo
@@ -22,6 +23,7 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
@@ -104,10 +106,12 @@ class SessionsScreenTest {
         // each with an arrow to fold it; the tree lines say what hangs under what.
         compose.onNodeWithText("⚑ ?1 imkr").assertExists()
         compose.onNodeWithText("android4-design").assertExists()
-        compose.onNodeWithText("android4-review").assertExists()
         for (name in listOf("imkr", "android4-design", "android4-review")) {
+            scrollTo("Session $name")
             compose.onNode(open("Session $name")).assertExists()
         }
+        compose.onNodeWithText("android4-review").assertExists()
+        scrollTo("claude in android4-design, waiting, for 2 minutes")
         compose.onNodeWithContentDescription("claude in android4-design, waiting, for 2 minutes").assertExists()
         scrollTo("codex in android4-review, idle, for 1 hour")
         compose.onNodeWithContentDescription("codex in android4-review, idle, for 1 hour").assertExists()
@@ -118,6 +122,33 @@ class SessionsScreenTest {
         // Off: shut, greyed, and said so.
         compose.onNode(shut("⇄ desktop, off")).assertExists()
         compose.onNode(open("⇄ kiserver, no sessions")).assertExists()
+    }
+
+    @Test
+    fun `a session, a bee and a window each say what they are`() {
+        show(SessionsUiState.Shown(STATE))
+        // The keeper is a session; the two under it are bees.
+        val bee = "Bee, started by the session above"
+        compose.onNode(hasText("imkr", substring = true) and hasContentDescription("Session")).assertExists()
+        compose.onNode(hasText("android4-design", substring = true) and hasContentDescription(bee)).assertExists()
+        scrollTo("Session android4-review")
+        compose.onNode(hasText("android4-review", substring = true) and hasContentDescription(bee)).assertExists()
+        compose.onNode(hasScrollAction()).performScrollToIndex(0)
+        // Its panes hang under their windows: window 1 holds the agent, window 2 the shell.
+        compose.onNodeWithContentDescription("Window 1 imkr, 1 pane").assertExists()
+        compose.onNodeWithContentDescription("Window 2 imkr, 1 pane").assertExists()
+        compose.onNodeWithText("1 world", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun `a window opens its agent's pane`() {
+        show(SessionsUiState.Shown(STATE))
+        compose.onNodeWithContentDescription("Window 1 imkr, 1 pane").assertHeightIsAtLeast(48.dp).performClick()
+        compose.onNodeWithContentDescription("Window 2 imkr, 1 pane").performClick()
+        assertEquals(
+            listOf(PaneAddress(null, "imkr", 0u) to "claude in imkr", PaneAddress(null, "imkr", 1u) to "zsh in imkr"),
+            opened,
+        )
     }
 
     @Test
@@ -222,7 +253,9 @@ class SessionsScreenTest {
         compose.onNodeWithText("android4-review").assertDoesNotExist()
         assertEquals(mapOf("session::android4-design" to false), store.stored)
         compose.onNode(shut("Session android4-design")).performClick()
+        scrollTo(bee)
         compose.onNodeWithContentDescription(bee).assertExists()
+        scrollTo("Session android4-review")
         compose.onNodeWithText("android4-review").assertExists()
     }
 

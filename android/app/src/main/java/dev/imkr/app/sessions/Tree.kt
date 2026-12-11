@@ -43,6 +43,13 @@ sealed interface Row {
         val byLines: Lines?,
     ) : Row
 
+    /** A window of a session, the group its panes hang from. */
+    data class WindowRow(
+        val session: Session,
+        val window: Window,
+        override val lines: Lines,
+    ) : Row
+
     data class PaneRow(
         val session: Session,
         val pane: Pane,
@@ -63,9 +70,26 @@ sealed interface Row {
 }
 
 /**
+ * A window of a session, as imkr numbers it: its [name] (the window's own, else
+ * its first pane's directory) and its [panes] in the machine's order.
+ */
+data class Window(
+    val number: Int,
+    val name: String,
+    val panes: List<Pane>,
+)
+
+/** [session]'s windows, by number, each with its panes. */
+fun windowsOf(session: Session): List<Window> =
+    session.panes
+        .groupBy { it.window.toInt() }
+        .toSortedMap()
+        .map { (number, panes) -> Window(number, panes.first().dir, panes) }
+
+/**
  * The session list as a tree, as far as [folds] open it: a machine, under it
- * its sessions, under each its panes and then the sessions it started (its
- * bees), and the machine's closed group last.
+ * its sessions, under each its windows with their panes and then the sessions
+ * it started (its bees), and the machine's closed group last.
  */
 fun treeRows(
     machines: List<Machine>,
@@ -117,9 +141,9 @@ private fun MutableList<Row>.addSession(
     val session = node.session
     val (key, starts) = Folds.session(session)
     val open = folds[key] ?: starts
-    val panes = if (open) session.panes else emptyList()
+    val windows = if (open) windowsOf(session) else emptyList()
     val kids = if (open) node.kids else emptyList()
-    val down = panes.isNotEmpty() || kids.isNotEmpty()
+    val down = windows.isNotEmpty() || kids.isNotEmpty()
     val under = rails + !last
     add(
         Row.SessionRow(
@@ -129,8 +153,13 @@ private fun MutableList<Row>.addSession(
             byLines = session.by?.let { Lines(under + down) },
         ),
     )
-    panes.forEachIndexed { i, pane ->
-        add(Row.PaneRow(session, pane, Lines(under, joint(kids.isEmpty() && i == panes.lastIndex))))
+    windows.forEachIndexed { i, window ->
+        val lastWindow = kids.isEmpty() && i == windows.lastIndex
+        add(Row.WindowRow(session, window, Lines(under, joint(lastWindow), down = true)))
+        val inWindow = under + !lastWindow
+        window.panes.forEachIndexed { j, pane ->
+            add(Row.PaneRow(session, pane, Lines(inWindow, joint(j == window.panes.lastIndex))))
+        }
     }
     kids.forEachIndexed { i, kid -> addSession(kid, under, last = i == kids.lastIndex, folds) }
 }

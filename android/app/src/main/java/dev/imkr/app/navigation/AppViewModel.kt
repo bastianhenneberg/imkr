@@ -210,6 +210,12 @@ class AppViewModel(
         backStack.add(pane)
     }
 
+    /** Another pane in place of the one on screen: back still leads to the sessions. */
+    fun switchTo(pane: Route.Pane) {
+        if (backStack.lastOrNull() is Route.Pane) backStack.removeAt(backStack.lastIndex)
+        backStack.add(pane)
+    }
+
     /** Back. With one screen left, Navigation 3 lets the system close the app instead. */
     fun back() {
         if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)

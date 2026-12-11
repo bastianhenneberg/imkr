@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- The Android app's session list tells the levels apart: a session behind a terminal symbol, a bee
+  (a session another one started) behind a bee, and under each session its windows — number and
+  name in the window's colour, how many panes — with their panes under them. A pane's line no
+  longer repeats its window.
+- Over an open pane the Android app shows the session's windows as tabs and, for a split window,
+  its layout small as the computer has it: tap a tab for another window, tap a pane, swipe over the
+  layout or use its arrows for another pane. Back still leads to the sessions.
+- `/api/state`, `imkr ls --json` and the pane list give each pane its `rect` in its window (x, y,
+  w, h in cells). Optional: older apps ignore it, and the apps' core reads it as `Pane.rect` for
+  the Apple app too.
+
 ## 0.21.162 — 2026-12-11
 
 - Android app: a pairing the phone could not read right after an update stays usable. Every part

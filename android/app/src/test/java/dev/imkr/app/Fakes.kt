@@ -26,6 +26,7 @@ import uniffi.imkr_mobile.Paired
 import uniffi.imkr_mobile.Pane
 import uniffi.imkr_mobile.PaneFit
 import uniffi.imkr_mobile.PaneKey
+import uniffi.imkr_mobile.PaneRect
 import uniffi.imkr_mobile.PaneScreen
 import uniffi.imkr_mobile.PaneSpan
 import uniffi.imkr_mobile.PaneUpdate
@@ -195,7 +196,7 @@ fun pane(
     program: String,
     window: Int,
     dir: String,
-) = Pane(id.toULong(), program, window.toUByte(), dir, null, 0u, "", "")
+) = Pane(id.toULong(), program, window.toUByte(), dir, null, 0u, "", "", null)
 
 /** This pane, its agent [state] for [since] seconds, its title [title]. */
 fun Pane.doing(
@@ -220,6 +221,28 @@ fun session(
     dots = panes.mapNotNull { p -> p.agent?.let { AgentDot(it, p.window) } },
     panes = panes.toList(),
 )
+
+/** This pane, where the machine lays it out in its window. */
+fun Pane.at(
+    x: Int,
+    y: Int,
+    w: Int,
+    h: Int,
+) = copy(rect = PaneRect(x.toUShort(), y.toUShort(), w.toUShort(), h.toUShort()))
+
+/**
+ * A session as the computer shows it: window 1 split in three (an agent on the
+ * left, a shell and a build on the right, one above the other), window 2 with
+ * one agent waiting.
+ */
+val SPLIT =
+    session(
+        "android-fenster",
+        pane(0, "claude", 1, "fenster").doing(AgentState.WORKING, 40).at(0, 0, 100, 50),
+        pane(1, "zsh", 1, "fenster").at(101, 0, 99, 24),
+        pane(2, "cargo", 1, "fenster").at(101, 25, 99, 25),
+        pane(3, "codex", 2, "docs").doing(AgentState.BLOCKED, 12).at(0, 0, 200, 50),
+    )
 
 /** The closed and stopped sessions of the fake state. */
 private val CLOSED = listOf("apple-shell", "brain-sync", "docs-build", "old-review", "web-port")

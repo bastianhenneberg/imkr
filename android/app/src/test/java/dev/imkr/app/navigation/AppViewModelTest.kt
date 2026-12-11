@@ -265,6 +265,22 @@ class AppViewModelTest {
         }
 
     @Test
+    fun `another pane of the session takes the place of the one on screen`() =
+        runTest(main.dispatcher) {
+            val vm = started(FakeStore(Stored.Found(paired())))
+            advanceUntilIdle()
+            vm.open(tapped)
+            val next = Route.Pane(PaneAddress(null, "php", 8u), "zsh in php")
+            vm.switchTo(next)
+            vm.switchTo(tapped)
+            vm.switchTo(next)
+            // However many panes were looked at, back leads to the sessions.
+            assertEquals(listOf(Route.Sessions, next), vm.backStack)
+            vm.back()
+            assertEquals(listOf<Route>(Route.Sessions), vm.backStack)
+        }
+
+    @Test
     fun `a tapped notification without a pairing opens nothing`() =
         runTest(main.dispatcher) {
             val vm = started(FakeStore())

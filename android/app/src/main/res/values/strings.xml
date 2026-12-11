@@ -29,6 +29,13 @@
     <string name="sessions_shut">shut</string>
     <string name="sessions_session">Session %1$s</string>
     <string name="sessions_pane_said">%1$s in %2$s, %3$s, %4$s</string>
+    <string name="sessions_kind">Session</string>
+    <string name="sessions_bee">Bee, started by the session above</string>
+    <string name="sessions_window_said">Window %1$d %2$s, %3$s</string>
+    <plurals name="sessions_panes">
+        <item quantity="one">%d pane</item>
+        <item quantity="other">%d panes</item>
+    </plurals>
     <plurals name="since_seconds">
         <item quantity="one">for %d second</item>
         <item quantity="other">for %d seconds</item>
@@ -79,6 +86,12 @@
     <string name="pane_input">Text for the pane</string>
     <string name="pane_type">Type</string>
     <string name="pane_send">Send</string>
+    <string name="pane_window_said">Window %1$d %2$s</string>
+    <string name="pane_previous">Previous pane</string>
+    <string name="pane_next">Next pane</string>
+    <string name="pane_of">%1$d of %2$d</string>
+    <string name="pane_map_said">Pane %1$d, %2$s, %3$s</string>
+    <string name="pane_no_agent">no agent</string>
     <string name="key_esc">Esc</string>
     <string name="key_tab">Tab</string>
     <string name="key_up">↑</string>

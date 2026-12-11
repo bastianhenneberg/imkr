@@ -15,6 +15,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -25,6 +26,7 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import dev.imkr.app.AppGraph
+import dev.imkr.app.R
 import dev.imkr.app.notify.NoticeActions
 import dev.imkr.app.notify.NoticesDialog
 import dev.imkr.app.notify.NoticesViewModel
@@ -33,8 +35,10 @@ import dev.imkr.app.pairing.PairViewModel
 import dev.imkr.app.pairing.phoneName
 import dev.imkr.app.pane.PaneActions
 import dev.imkr.app.pane.PaneAddress
+import dev.imkr.app.pane.PaneHeading
 import dev.imkr.app.pane.PaneScreen
 import dev.imkr.app.pane.PaneViewModel
+import dev.imkr.app.pane.WindowsViewModel
 import dev.imkr.app.sessions.SessionsActions
 import dev.imkr.app.sessions.SessionsBar
 import dev.imkr.app.sessions.SessionsScreen
@@ -43,6 +47,7 @@ import dev.imkr.app.sessions.SessionsViewModel
 import dev.imkr.app.ui.SecureWindow
 import uniffi.imkr_mobile.NoticeKind
 import uniffi.imkr_mobile.Paired
+import uniffi.imkr_mobile.Pane
 import uniffi.imkr_mobile.PaneFit
 import uniffi.imkr_mobile.PaneKey
 
@@ -91,32 +96,61 @@ fun ImkrNavDisplay(
                     // Terminal content is private: no screenshots, no recents thumbnail.
                     SecureWindow()
                     val paired = navigation.paired ?: return@entry
-                    val pane =
-                        viewModel {
-                            PaneViewModel(graph.core.connect(paired), graph.io, route.at, graph.phoneSize, graph.scope)
-                        }
-                    val state by pane.state.collectAsStateWithLifecycle()
-                    if (state.unpaired) {
-                        LaunchedEffect(Unit) { navigation.forget(PairAgain.Revoked) }
-                    }
-                    val actions =
-                        remember(pane) {
-                            object : PaneActions {
-                                override fun send(enter: Boolean) = pane.send(enter)
-
-                                override fun key(key: PaneKey) = pane.key(key)
-
-                                override fun back() = navigation.back()
-
-                                override fun fit(fit: PaneFit) = pane.fit(fit)
-
-                                override fun phoneSize(on: Boolean) = pane.phoneSize(on)
-                            }
-                        }
-                    PaneScreen(route.label, state, pane.draft, actions)
+                    PaneEntry(graph, navigation, paired, route)
                 }
             },
     )
+}
+
+/** One pane of [paired]'s machine, with its session's windows over it. */
+@Composable
+private fun PaneEntry(
+    graph: AppGraph,
+    navigation: AppViewModel,
+    paired: Paired,
+    route: Route.Pane,
+) {
+    val pane =
+        viewModel {
+            PaneViewModel(graph.core.connect(paired), graph.io, route.at, graph.phoneSize, graph.scope)
+        }
+    val windows =
+        viewModel {
+            WindowsViewModel(
+                graph.core.connect(paired),
+                graph.io,
+                route.at.host,
+                route.at.session,
+                graph.seen,
+            )
+        }
+    val state by pane.state.collectAsStateWithLifecycle()
+    val session by windows.session.collectAsStateWithLifecycle()
+    val resources = LocalResources.current
+    if (state.unpaired) {
+        LaunchedEffect(Unit) { navigation.forget(PairAgain.Revoked) }
+    }
+    val actions =
+        remember(pane, resources) {
+            object : PaneActions {
+                override fun send(enter: Boolean) = pane.send(enter)
+
+                override fun key(key: PaneKey) = pane.key(key)
+
+                override fun back() = navigation.back()
+
+                override fun fit(fit: PaneFit) = pane.fit(fit)
+
+                override fun phoneSize(on: Boolean) = pane.phoneSize(on)
+
+                override fun switchTo(pane: Pane) {
+                    val at = route.at.copy(pane = pane.id)
+                    val label = resources.getString(R.string.pane_label, pane.program, at.session)
+                    navigation.switchTo(Route.Pane(at, label))
+                }
+            }
+        }
+    PaneScreen(PaneHeading(route.label, session, route.at.pane), state, pane.draft, actions)
 }
 
 /** The sessions of [paired]'s machine, and the notification settings over them. */
@@ -133,6 +167,7 @@ private fun Sessions(
                 graph.io,
                 graph.folds,
                 graph.appVersion,
+                graph.seen,
             )
         }
     var notifying by rememberSaveable { mutableStateOf(false) }

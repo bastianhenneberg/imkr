@@ -34,6 +34,7 @@ class TreeTest {
                 when (row) {
                     is Row.MachineRow -> row.machine.name
                     is Row.SessionRow -> row.session.name
+                    is Row.WindowRow -> "window ${row.window.number} ${row.window.name}"
                     is Row.PaneRow -> row.pane.program
                     is Row.ClosedRow -> "closed"
                     is Row.DormantRow -> row.session.name
@@ -51,22 +52,28 @@ class TreeTest {
             } + if (lines.down) "┬ " else "  "
 
     @Test
-    fun `sessions, panes and bees down to depth 3 hang from their parents`() {
+    fun `sessions, their windows, panes and bees down to depth 3 hang from their parents`() {
         assertEquals(
             """
             ┬ box
             ├─┬ keeper
-            │ ├─  claude
-            │ ├─  zsh
+            │ ├─┬ window 1 k
+            │ │ └─  claude
+            │ ├─┬ window 2 k
+            │ │ └─  zsh
             │ └─┬ bee
-            │   ├─  claude
+            │   ├─┬ window 1 b
+            │   │ └─  claude
             │   └─┬ bee2
             │     │   by
-            │     ├─  codex
+            │     ├─┬ window 1 c
+            │     │ └─  codex
             │     └─┬ bee3
-            │       └─  claude
+            │       └─┬ window 1 d
+            │         └─  claude
             ├─┬ other
-            │ └─  zsh
+            │ └─┬ window 1 o
+            │   └─  zsh
             └─  closed
             """.trimIndent(),
             drawn(),
@@ -79,11 +86,14 @@ class TreeTest {
             """
             ┬ box
             ├─┬ keeper
-            │ ├─  claude
-            │ ├─  zsh
+            │ ├─┬ window 1 k
+            │ │ └─  claude
+            │ ├─┬ window 2 k
+            │ │ └─  zsh
             │ └─  bee
             ├─┬ other
-            │ └─  zsh
+            │ └─┬ window 1 o
+            │   └─  zsh
             └─┬ closed
               ├─  old
               └─  older
@@ -100,11 +110,28 @@ class TreeTest {
             ┬ box
             ├─  keeper
             ├─┬ other
-            │ └─  zsh
+            │ └─┬ window 1 o
+            │   └─  zsh
             └─  closed
             """.trimIndent(),
             drawn(mapOf(Folds.session(machine.sessions[0]).first to false)),
         )
+    }
+
+    @Test
+    fun `panes of one window hang together under it, windows in their numbers' order`() {
+        val split =
+            session(
+                "split",
+                pane(7, "zsh", 2, "docs"),
+                pane(3, "claude", 1, "web"),
+                pane(4, "cargo", 1, "web"),
+                pane(9, "claude", 2, "docs"),
+            )
+        val windows = windowsOf(split)
+        assertEquals(listOf(1, 2), windows.map { it.number })
+        assertEquals(listOf("web", "docs"), windows.map { it.name })
+        assertEquals(listOf(listOf(3uL, 4uL), listOf(7uL, 9uL)), windows.map { w -> w.panes.map { it.id } })
     }
 
     @Test

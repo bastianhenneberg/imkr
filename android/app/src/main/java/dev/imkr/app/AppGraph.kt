@@ -26,12 +26,15 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import uniffi.imkr_mobile.State
 import java.io.File
 
 /**
  * What the screens are built from: the core, the stored pairing, where blocking
- * calls run, the session list's open and shut groups, whether panes take the
- * phone's size, the app's own version, and notifications.
+ * calls run, the session list's open and shut groups, the machine's latest
+ * answer, whether panes take the phone's size, the app's own version, and
+ * notifications.
  */
 class AppGraph(
     context: Context,
@@ -46,6 +49,9 @@ class AppGraph(
     /** The one store of the pairing every part of the app reads. */
     val store: PairingStore =
         SharedPairingStore(KeystorePairingStore(File(context.noBackupFilesDir, "pairing"), pairingLog))
+
+    /** The machine's latest answer, for the session list and the window tabs over a pane. */
+    val seen = MutableStateFlow<State?>(null)
 
     /** Whether panes take the phone's size, kept between starts. */
     val phoneSize: PhoneSizeStore = PreferencesPhoneSizeStore(context)

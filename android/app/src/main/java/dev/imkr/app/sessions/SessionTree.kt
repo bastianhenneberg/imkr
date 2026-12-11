@@ -1,12 +1,15 @@
 package dev.imkr.app.sessions
 
 import androidx.annotation.StringRes
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -19,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -49,8 +53,14 @@ import uniffi.imkr_mobile.Session
 /** The list's text: monospace, as in the terminal. */
 internal val Mono = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 14.sp, lineHeight = 20.sp)
 
-/** How far a pane's title goes in under its pane. */
-private const val INDENT = "  "
+/** How far a pane's title goes in under its pane: under its program, past its state. */
+private const val INDENT = "   "
+
+/** The size of a row's icon: a line of [Mono] high. */
+private val ICON = 18.dp
+
+/** The smallest touch target Material asks for. */
+private val TOUCH = 48.dp
 
 /** The vertical padding of a pane's row, above its first line. */
 private val PANE_TOP = 2.dp
@@ -101,6 +111,7 @@ private val Row.key: String
         when (this) {
             is Row.MachineRow -> Folds.machine(machine).first
             is Row.SessionRow -> Folds.session(session).first
+            is Row.WindowRow -> "window:${session.host.orEmpty()}:${session.name}:${window.number}"
             is Row.PaneRow -> "pane:${session.host.orEmpty()}:${session.name}:${pane.id}"
             is Row.ClosedRow -> Folds.closed(machine).first
             is Row.DormantRow -> "dormant:${session.host.orEmpty()}:${session.name}"
@@ -121,6 +132,14 @@ private fun TreeRow(
 
         is Row.SessionRow -> {
             SessionRow(row, look, actions)
+        }
+
+        is Row.WindowRow -> {
+            val first = row.window.panes.firstOrNull { it.agent != null } ?: row.window.panes.first()
+            val label = stringResource(R.string.pane_label, first.program, row.session.name)
+            WindowRow(row, look) {
+                actions.open(PaneAddress(row.session.host, row.session.name, first.id), label)
+            }
         }
 
         is Row.PaneRow -> {
@@ -276,12 +295,22 @@ private fun SessionRow(
     }
 }
 
-/** ⚑ for a keeper, `?N` for its questions, the name, then its agents' dots. */
+/**
+ * A terminal for a session, a bee for one another session started; ⚑ for a
+ * keeper, `?N` for its questions, the name in bold, then its agents' dots.
+ */
 @Composable
 private fun SessionName(
     session: Session,
     modifier: Modifier,
 ) {
+    val bee = session.depth > 0u
+    Icon(
+        painterResource(if (bee) R.drawable.ic_bee else R.drawable.ic_session),
+        contentDescription = stringResource(if (bee) R.string.sessions_bee else R.string.sessions_kind),
+        tint = if (bee) Honey.accent else Honey.text,
+        modifier = Modifier.padding(end = 6.dp).size(ICON),
+    )
     Text(
         buildAnnotatedString {
             withStyle(SpanStyle(color = Honey.accent)) {
@@ -335,9 +364,60 @@ private fun FoldButton(
 }
 
 /**
- * A pane, as the sidebar's agents section draws an agent: its state, its
- * window's number in the window's colour, the window's name, the program,
- * and how long; what it says it does underneath.
+ * A window of a session: its number and name in the window's colour, as the
+ * TUI's status bar shows its windows, and how many panes it has. A tap opens
+ * its first agent's pane, else its first pane.
+ */
+@Composable
+private fun WindowRow(
+    row: Row.WindowRow,
+    look: TreeLook,
+    onClick: () -> Unit,
+) {
+    val window = row.window
+    val count = window.panes.size
+    val panes = pluralStringResource(R.plurals.sessions_panes, count, count)
+    val said = stringResource(R.string.sessions_window_said, window.number, window.name, panes)
+    val color = Honey.window(window.number)
+    Surface(
+        onClick = onClick,
+        color = Color.Transparent,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = TOUCH)
+                .treeLines(row.lines, look)
+                .clearAndSetSemantics { contentDescription = said },
+    ) {
+        Row(
+            Modifier.padding(start = look.textStart(row.lines), end = EDGE),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                painterResource(R.drawable.ic_window),
+                contentDescription = null,
+                tint = color,
+                modifier = Modifier.padding(end = 6.dp).size(ICON),
+            )
+            Text(
+                buildAnnotatedString {
+                    withStyle(SpanStyle(color = color, fontWeight = FontWeight.Bold)) { append("${window.number}") }
+                    if (window.name.isNotEmpty()) withStyle(SpanStyle(color = color)) { append(" ${window.name}") }
+                },
+                style = Mono,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(panes, style = Mono, color = Honey.muted, maxLines = 1)
+        }
+    }
+}
+
+/**
+ * A pane, as the sidebar's agents section draws an agent: its state (a
+ * shell's prompt without an agent), the program, and how long; what it says
+ * it does underneath. Its window is the row above.
  */
 @Composable
 private fun PaneRow(
@@ -391,7 +471,7 @@ private fun PaneRow(
     }
 }
 
-/** A pane's first line: its state, window, directory, program and how long. */
+/** A pane's first line: its state, what runs in it, and how long. */
 @Composable
 private fun PaneLine(
     pane: Pane,
@@ -400,20 +480,24 @@ private fun PaneLine(
     val agent = pane.agent
     val state = agent?.let { Glyphs.look(it) }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        when {
-            state == null -> Text(" ", style = Mono)
-            agent == AgentState.WORKING -> Spinner(frame, Mono.merge(state.style))
-            else -> Text(state.glyph, style = Mono.merge(state.style))
+        // One column for what runs: an agent's state, else a shell's prompt.
+        Box(Modifier.padding(end = 6.dp).size(ICON), contentAlignment = Alignment.Center) {
+            when {
+                state == null -> {
+                    Icon(painterResource(R.drawable.ic_shell), contentDescription = null, tint = Honey.muted)
+                }
+
+                agent == AgentState.WORKING -> {
+                    Spinner(frame, Mono.merge(state.style))
+                }
+
+                else -> {
+                    Text(state.glyph, style = Mono.merge(state.style))
+                }
+            }
         }
         Text(
-            buildAnnotatedString {
-                append(" ")
-                withStyle(SpanStyle(color = Honey.window(pane.window.toInt()))) {
-                    append("${pane.window} ")
-                    if (pane.dir.isNotEmpty()) append("${pane.dir} › ")
-                }
-                withStyle(state?.style ?: SpanStyle()) { append(pane.program) }
-            },
+            buildAnnotatedString { withStyle(state?.style ?: SpanStyle()) { append(pane.program) } },
             style = Mono,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -449,7 +533,7 @@ private fun DormantRow(
 
 /** What a screen reader says for a state. */
 @get:StringRes
-private val AgentState.label: Int
+internal val AgentState.label: Int
     get() =
         when (this) {
             AgentState.WORKING -> R.string.agent_working

@@ -16,6 +16,7 @@ import androidx.compose.ui.test.swipe
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.imkr.app.pane.PaneActions
 import dev.imkr.app.pane.PaneAddress
+import dev.imkr.app.pane.PaneHeading
 import dev.imkr.app.pane.PaneScreen
 import dev.imkr.app.pane.PaneUiState
 import dev.imkr.app.sessions.SessionsActions
@@ -33,6 +34,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import uniffi.imkr_mobile.AgentState
 import uniffi.imkr_mobile.Machine
+import uniffi.imkr_mobile.Pane
 import uniffi.imkr_mobile.PaneFit
 import uniffi.imkr_mobile.PaneKey
 import uniffi.imkr_mobile.PaneSpan
@@ -79,6 +81,8 @@ class ScreenshotTest {
             override fun fit(fit: PaneFit) = Unit
 
             override fun phoneSize(on: Boolean) = Unit
+
+            override fun switchTo(pane: Pane) = Unit
         }
 
     private fun capture(
@@ -94,7 +98,7 @@ class ScreenshotTest {
         compose.setContent {
             ImkrTheme {
                 PaneScreen(
-                    "claude in android4-design",
+                    PaneHeading("claude in android4-design"),
                     PaneUiState(text = WIDE_PANE, phoneSize = false),
                     draft,
                     paneActions,
@@ -119,7 +123,7 @@ class ScreenshotTest {
                 }
             ImkrTheme {
                 val state = PaneUiState(text = text.orEmpty())
-                PaneScreen("claude in android-handygroesse", state, TextFieldState(), actions)
+                PaneScreen(PaneHeading("claude in android-handygroesse"), state, TextFieldState(), actions)
             }
         }
         compose.waitForIdle()
@@ -201,6 +205,32 @@ class ScreenshotTest {
         compose.onRoot().captureRoboImage("src/test/screenshots/pane_long_draft.png")
     }
 
+    /** The zsh pane of [SPLIT]'s window 1, with its session's windows and its window's layout over it. */
+    private fun showSplit() =
+        compose.setContent {
+            ImkrTheme {
+                PaneScreen(
+                    PaneHeading("zsh in android-fenster", SPLIT, 1u),
+                    PaneUiState(text = "$ cargo test\ntest result: ok. 753 passed\n$ ", phoneSize = true),
+                    TextFieldState(),
+                    paneActions,
+                )
+            }
+        }
+
+    @Test
+    fun `a pane with its windows as tabs and its window's layout`() {
+        showSplit()
+        compose.onRoot().captureRoboImage("src/test/screenshots/pane_windows.png")
+    }
+
+    @Test
+    @Config(qualifiers = LANDSCAPE)
+    fun `in landscape the tabs and the layout share a row`() {
+        showSplit()
+        compose.onRoot().captureRoboImage("src/test/screenshots/pane_windows_landscape.png")
+    }
+
     @Test
     @Config(qualifiers = LANDSCAPE)
     fun `a pane in landscape`() {
@@ -260,7 +290,8 @@ class ScreenshotTest {
             )
         compose.setContent {
             ImkrTheme {
-                PaneScreen("claude in work", PaneUiState(text = text, spans = spans), TextFieldState(), paneActions)
+                val state = PaneUiState(text = text, spans = spans)
+                PaneScreen(PaneHeading("claude in work"), state, TextFieldState(), paneActions)
             }
         }
         compose.onRoot().captureRoboImage("src/test/screenshots/pane_colours.png")

@@ -47,16 +47,21 @@ import dev.imkr.app.ui.BarToggle
 import dev.imkr.app.ui.problemText
 import uniffi.imkr_mobile.PaneKey
 
-/** A pane's text, and what to type into it. */
+/**
+ * A pane's text, and what to type into it; over it, once its session is known,
+ * the session's windows and the layout of its window ([Switcher]) to go to
+ * another pane.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PaneScreen(
-    label: String,
+    heading: PaneHeading,
     state: PaneUiState,
     draft: TextFieldState,
     actions: PaneActions,
     modifier: Modifier = Modifier,
 ) {
+    val label = heading.label
     val view = rememberPaneView()
     Scaffold(
         modifier = modifier,
@@ -90,6 +95,7 @@ fun PaneScreen(
                 .consumeWindowInsets(padding)
                 .imePadding(),
         ) {
+            heading.session?.let { Switcher(it, heading.pane, actions::switchTo) }
             val text = state.text
             if (text == null) {
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {

@@ -5,8 +5,10 @@ import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTouchHeightIsEqualTo
 import androidx.compose.ui.test.assertTouchWidthIsEqualTo
 import androidx.compose.ui.test.assertWidthIsAtLeast
@@ -17,9 +19,13 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
+import dev.imkr.app.SPLIT
 import dev.imkr.app.core.Problem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -27,8 +33,10 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import uniffi.imkr_mobile.Pane
 import uniffi.imkr_mobile.PaneFit
 import uniffi.imkr_mobile.PaneKey
+import uniffi.imkr_mobile.Session
 
 @RunWith(RobolectricTestRunner::class)
 class PaneScreenTest {
@@ -57,10 +65,113 @@ class PaneScreenTest {
             override fun phoneSize(on: Boolean) {
                 asked += if (on) "phone size on" else "phone size off"
             }
+
+            override fun switchTo(pane: Pane) {
+                asked += "to ${pane.id}"
+            }
         }
 
     private fun show(state: PaneUiState) {
-        compose.setContent { PaneScreen("claude in work", state, draft, actions) }
+        compose.setContent { PaneScreen(PaneHeading("claude in work"), state, draft, actions) }
+    }
+
+    /** Pane [pane] of [SPLIT] on screen, with its windows over it. */
+    private fun showIn(
+        pane: Int,
+        session: Session = SPLIT,
+    ) {
+        compose.setContent {
+            val heading = PaneHeading("claude in android-fenster", session, pane.toULong())
+            PaneScreen(heading, PaneUiState(text = "$ "), draft, actions)
+        }
+    }
+
+    @Test
+    fun `the session's windows are tabs, the one on screen selected`() {
+        showIn(pane = 1)
+        compose.onNodeWithContentDescription("Window 1 fenster").assertIsSelected()
+        compose.onNodeWithContentDescription("Window 2 docs").assertIsNotSelected().performClick()
+        // The window's agent, as on the session list.
+        assertEquals(listOf<Any>("to 3"), asked)
+        // The window on screen is not opened again.
+        compose.onNodeWithContentDescription("Window 1 fenster").performClick()
+        assertEquals(listOf<Any>("to 3"), asked)
+    }
+
+    @Test
+    fun `the window's layout shows its panes, the one on screen selected, a tap opens another`() {
+        showIn(pane = 1)
+        compose.onNodeWithContentDescription("Pane 2, zsh, no agent").assertIsSelected()
+        compose.onNodeWithContentDescription("Pane 1, claude, working").assertIsNotSelected().performClick()
+        compose.onNodeWithContentDescription("Pane 3, cargo, no agent").performClick()
+        compose.onNodeWithText("2 of 3").assertExists()
+        assertEquals(listOf<Any>("to 0", "to 2"), asked)
+    }
+
+    @Test
+    fun `the layout draws the panes where the machine lays them out`() {
+        showIn(pane = 0)
+
+        fun box(said: String) = compose.onNodeWithContentDescription(said).getUnclippedBoundsInRoot()
+        val claude = box("Pane 1, claude, working")
+        val zsh = box("Pane 2, zsh, no agent")
+        val cargo = box("Pane 3, cargo, no agent")
+        // The agent on the left, all the way down; the two others on its right, one above the other.
+        assertTrue("$claude $zsh", claude.right <= zsh.left)
+        assertEquals(zsh.left, cargo.left)
+        assertTrue("$zsh $cargo", zsh.bottom <= cargo.top)
+        assertTrue("$claude $cargo", claude.bottom >= cargo.bottom - 1.dp)
+    }
+
+    @Test
+    fun `the arrows and a swipe go to the window's next and previous pane`() {
+        showIn(pane = 1)
+        compose.onNodeWithContentDescription("Next pane").assertTouchWidthIsEqualTo(48.dp).performClick()
+        compose.onNodeWithContentDescription("Previous pane").performClick()
+        compose.onNodeWithTag(MAP_TAG).performTouchInput { swipeLeft() }
+        compose.onNodeWithTag(MAP_TAG).performTouchInput { swipeRight() }
+        assertEquals(listOf<Any>("to 2", "to 0", "to 2", "to 0"), asked)
+    }
+
+    @Test
+    fun `the first pane has no previous`() {
+        showIn(pane = 0)
+        compose.onNodeWithContentDescription("Previous pane").assertIsNotEnabled()
+        compose.onNodeWithTag(MAP_TAG).performTouchInput { swipeRight() }
+        assertEquals(emptyList<Any>(), asked)
+    }
+
+    @Test
+    fun `the last pane has no next`() {
+        showIn(pane = 2)
+        compose.onNodeWithContentDescription("Next pane").assertIsNotEnabled()
+        compose.onNodeWithTag(MAP_TAG).performTouchInput { swipeLeft() }
+        assertEquals(emptyList<Any>(), asked)
+    }
+
+    @Test
+    fun `a window of one pane has tabs but no layout`() {
+        showIn(pane = 3)
+        compose.onNodeWithTag(TABS_TAG).assertExists()
+        compose.onNodeWithContentDescription("Window 2 docs").assertIsSelected()
+        compose.onNodeWithTag(MAP_TAG).assertDoesNotExist()
+    }
+
+    @Test
+    fun `a machine that does not say where panes sit gets them side by side`() {
+        val older = SPLIT.copy(panes = SPLIT.panes.map { it.copy(rect = null) })
+        showIn(pane = 0, session = older)
+        val boxes =
+            listOf("Pane 1, claude, working", "Pane 2, zsh, no agent", "Pane 3, cargo, no agent")
+                .map { compose.onNodeWithContentDescription(it).getUnclippedBoundsInRoot() }
+        assertTrue("$boxes", boxes.zipWithNext().all { (a, b) -> a.right <= b.left && a.top == b.top })
+    }
+
+    @Test
+    fun `without its session known yet, the pane shows no tabs`() {
+        show(PaneUiState(text = "$ "))
+        compose.onNodeWithTag(TABS_TAG).assertDoesNotExist()
+        compose.onNodeWithTag(MAP_TAG).assertDoesNotExist()
     }
 
     @Test

@@ -171,7 +171,10 @@ every 15 seconds.
 
 `/api/state` lists every machine imkr knows under `hosts`, the ones that did not answer too:
 those carry a `problem` — `offline`, `imkr there is too old or missing`, or what went wrong — and
-no sessions. A device is named after itself: `/api/pair` refuses (422) a name that is this
+no sessions. Each pane in a session's `all_panes` carries its `rect`, `{"x", "y", "w", "h"}`:
+where it sits in its window, in cells from the window's top left (floating panes come after the
+tiled ones, over them). The apps draw the window's layout small from it; an imkr before 0.21.162
+sends none, and older apps ignore it. A device is named after itself: `/api/pair` refuses (422) a name that is this
 machine's, so the device list never shows the machine twice. Devices paired before keep their
 names.
 
@@ -213,15 +216,27 @@ Building it yourself: `android/build.sh` builds the core, runs the app's checks 
 
 The app shows the sessions as imkr's sidebar does: one heading per machine (⌂ this one, ⇄ the
 others), a machine that is off greyed and shut with *off* beside it, one without sessions saying
-so. Keepers come first with ⚑ and their questions (`?1`), their bees under them, and each
-session's agents as numbered dots in the colour of their state. Under a session, a line per pane:
-the state's glyph (a working agent's spins), window, directory, program and how long it has been
-so, then its title. Lines as in a file tree join each session to its machine and each pane and
-bee to its session, down to a bee's bee's bee. The arrow before a session shuts it: its panes
-and its bees go, the session stays. Closed and stopped sessions (◌) wait in a *Closed (n)* group
+so. Each level has its own mark: a **session** is bold behind a terminal symbol, a **bee** (a
+session another one started) behind a bee, in honey. Keepers come first with ⚑ and their
+questions (`?1`), their bees under them, and each session's agents as numbered dots in the colour
+of their state. Under a session hang its **windows**, as imkr numbers them: a window symbol, the
+number and name in the window's colour, and how many panes it has; a tap opens its agent's pane.
+Under each window, a line per **pane**: the state's glyph (a working agent's spins; a prompt for a
+shell), the program and how long it has been so, then its title. Lines as in a file tree join
+machine, session, window and pane, and each bee to its session, down to a bee's bee's bee. The
+arrow before a session shuts it: its windows and its bees go, the session stays. Closed and stopped sessions (◌) wait in a *Closed (n)* group
 at the bottom of their machine, shut to begin with. What you open or shut stays so, also after
 the app restarts. Glyphs and colours are those of the TUI's built-in theme,
 on its dark background; Nerd Fonts' symbols are built in (Symbols Nerd Font Mono, MIT).
+
+Over an open pane sit its session's windows as tabs (number and name, the one on screen
+underlined; they scroll sideways when there are many): a tap opens that window's agent, else its
+first pane. When the window has more than one pane, its layout shows under the tabs, small, as the
+computer splits it: each pane a rectangle, the one on screen in honey, an agent's state as a dot.
+Tap a rectangle to open that pane, swipe sideways over the layout or use its arrows for the next or
+previous pane; *2 of 3* says where you are. Switching replaces the pane on screen, so Back still
+leads to the sessions. On a wide screen (sideways, a tablet) tabs and layout share one row. With a
+machine whose imkr is older than 0.21.162 the layout shows the panes side by side.
 
 A pane opens at the phone's size (*Phone size*: the phone symbol in the pane's bar, filled while
 on; on by default): it gets as many columns and rows as fit the screen at 12 sp, so Claude Code and

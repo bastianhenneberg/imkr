@@ -1,5 +1,6 @@
 package dev.imkr.app.pane
 
+import uniffi.imkr_mobile.Pane
 import uniffi.imkr_mobile.PaneFit
 import uniffi.imkr_mobile.PaneKey
 
@@ -18,4 +19,7 @@ interface PaneActions {
 
     /** "Phone size" switched [on] or off. */
     fun phoneSize(on: Boolean)
+
+    /** Another pane of the session, from the window tabs or the layout. */
+    fun switchTo(pane: Pane)
 }

@@ -54,13 +54,15 @@ sealed interface SessionsUiState {
  * The sessions of the paired machine and the machines it reaches. Asks
  * again every [pollEvery] while the screen is collecting [state] — not in
  * the background — and at once on [refresh]. [appVersion] is this app's
- * version, compared with the machine's imkr.
+ * version, compared with the machine's imkr. Each answer is kept in [seen]
+ * for the window tabs over a pane.
  */
 class SessionsViewModel(
     private val client: Client,
     private val io: CoroutineDispatcher,
     private val foldStore: FoldStore,
     private val appVersion: String,
+    private val seen: MutableStateFlow<State?> = MutableStateFlow(null),
     pollEvery: Duration = 5.seconds,
 ) : ViewModel(client) {
     private val refreshes = Channel<Unit>(Channel.CONFLATED)
@@ -107,6 +109,7 @@ class SessionsViewModel(
     private suspend fun look(before: SessionsUiState): SessionsUiState =
         when (val answer = withContext(io) { asking { client.state() } }) {
             is Answer.Ok -> {
+                seen.value = answer.value
                 SessionsUiState.Shown(answer.value, update = updateFor(appVersion, answer.value.version))
             }
 
