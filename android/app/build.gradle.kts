@@ -17,6 +17,43 @@ detekt {
     // No baseline: findings are fixed, not recorded.
 }
 
+/**
+ * One version with imkr. The release workflow passes the tag's
+ * (`-PimkrVersion=0.21.156`, or ORG_GRADLE_PROJECT_imkrVersion); without it,
+ * the version in the repository's Cargo.toml. Only MAJOR.MINOR.PATCH: the app
+ * compares it with the machine's to offer an update.
+ */
+val imkrVersion: String =
+    providers.gradleProperty("imkrVersion").orNull ?: run {
+        val cargo = rootProject.file("../Cargo.toml").readText()
+        Regex("""(?m)^version\s*=\s*"([^"]+)"""").find(cargo)?.groupValues?.get(1)
+            ?: error("no version in Cargo.toml")
+    }
+val versionParts: List<Int> =
+    Regex("""(\d+)\.(\d+)\.(\d+)""")
+        .matchEntire(imkrVersion)
+        ?.groupValues
+        ?.drop(1)
+        ?.map(String::toInt)
+        ?.takeIf { (_, minor, patch) -> minor < 1000 && patch < 1000 }
+        ?: error("imkrVersion must be MAJOR.MINOR.PATCH with MINOR and PATCH below 1000, not \"$imkrVersion\"")
+
+/**
+ * The release key, from the environment (never from a file in the repository
+ * or a command line): ANDROID_KEYSTORE_FILE is the path of the decoded
+ * keystore, the other three are the GitHub secrets of the same names. With
+ * none of them the release APK stays unsigned (app-release-unsigned.apk) —
+ * forks, pull requests, local builds. With only some, the build fails: a
+ * half-configured release must not pass as a signed one.
+ */
+val releaseKey: Map<String, String> =
+    listOf("ANDROID_KEYSTORE_FILE", "ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEY_ALIAS", "ANDROID_KEY_PASSWORD")
+        .associateWith { providers.environmentVariable(it).orNull.orEmpty() }
+        .also { key ->
+            val missing = key.filterValues(String::isEmpty).keys
+            check(missing.isEmpty() || missing.size == key.size) { "release signing: $missing not set" }
+        }.filterValues(String::isNotEmpty)
+
 ktlint {
     version.set("2.0.0") // the engine, not just the plugin
     android.set(true)
@@ -30,8 +67,10 @@ android {
         applicationId = "dev.imkr.app"
         minSdk = 29
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        // 0.21.156 is 21156: a later imkr always has a higher code.
+        versionCode = versionParts.let { (major, minor, patch) -> major * 1_000_000 + minor * 1_000 + patch }
+        versionName = imkrVersion
+        resValue("string", "app_version", imkrVersion)
 
         // Only the architectures build.sh builds the Rust core for: a device
         // outside them would install the app and crash at the first call.
@@ -42,6 +81,20 @@ android {
 
     buildFeatures {
         compose = true
+        // R.string.app_version, compared with the machine's imkr. A resource,
+        // not BuildConfig: detekt's type resolution does not see BuildConfig.
+        resValues = true
+    }
+
+    if (releaseKey.isNotEmpty()) {
+        signingConfigs {
+            create("release") {
+                storeFile = file(releaseKey.getValue("ANDROID_KEYSTORE_FILE"))
+                storePassword = releaseKey.getValue("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = releaseKey.getValue("ANDROID_KEY_ALIAS")
+                keyPassword = releaseKey.getValue("ANDROID_KEY_PASSWORD")
+            }
+        }
     }
 
     testOptions {
@@ -60,6 +113,7 @@ android {
             optimization {
                 enable = true // R8: code and resource shrinking
             }
+            if (releaseKey.isNotEmpty()) signingConfig = signingConfigs.getByName("release")
             // No rules of our own: :core brings those JNA and the bindings
             // need, every other library its own.
         }
