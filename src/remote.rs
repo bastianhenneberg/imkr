@@ -10,6 +10,12 @@
 //! on 127.0.0.1. Only paired devices get in: `imkr remote pair` makes a code
 //! that is good for ten minutes and five tries, the device keeps a token
 //! in a cookie, `imkr remote forget` takes it away again.
+//!
+//! The apps' API is also served over TLS, on a port of its own
+//! (`remote_tls::TLS_PORT`, or `remote_tls_listen`), with a certificate of
+//! this machine whose fingerprint the pairing link carries (`remote_tls`).
+//! The page stays on plain HTTP: a self-signed certificate in a browser
+//! only teaches people to click its warning away.
 
 use crate::locks::Recover;
 use std::collections::HashMap;
@@ -97,14 +103,38 @@ pub fn main(args: &[String]) -> Result<()> {
         ["--background"] => serve(None, true),
         ["pair"] => {
             let addr = listen_addr(None)?;
-            let code = new_code(&crate::persist::state_dir()?)?;
-            let url = pair_url(addr, &code);
+            let tls = tls_listen_addr(addr)?;
+            let dir = crate::persist::state_dir()?;
+            let fingerprint = crate::remote_tls::load_or_create(&dir)?.fingerprint();
+            let code = new_code(&dir)?;
+            let url = pair_url(addr, &code, Some((app_address(tls), &fingerprint)));
             print_qr(&url);
             println!("Pairing code: {code} (good for {} minutes)", PAIR_FOR / 60);
             println!("Open on the device: {url}");
-            if let Some(hint) = firewall_hint(addr) {
-                println!("{hint}");
+            println!(
+                "The app checks this machine's certificate: SHA-256 {}",
+                crate::remote_tls::shown(&fingerprint)
+            );
+            for at in [addr, tls] {
+                if let Some(hint) = firewall_hint(at) {
+                    println!("{hint}");
+                }
             }
+            Ok(())
+        }
+        ["rotate-cert"] => {
+            let dir = crate::persist::state_dir()?;
+            let fingerprint = crate::remote_tls::rotate(&dir)?.fingerprint();
+            println!(
+                "New certificate for the apps: SHA-256 {}",
+                crate::remote_tls::shown(&fingerprint)
+            );
+            println!(
+                "Every app paired before now refuses this machine (its certificate is not the \
+                 one it was paired with): pair each phone again with `imkr remote pair`, and \
+                 `imkr remote forget NAME` the old entries. A running imkr remote serves the \
+                 new certificate from its next connection on."
+            );
             Ok(())
         }
         ["devices"] => {
@@ -151,7 +181,7 @@ pub fn main(args: &[String]) -> Result<()> {
             Ok(())
         }
         _ => bail!(
-            "usage: imkr remote [--listen ADDR[:PORT]] | imkr remote pair | imkr remote devices | imkr remote forget NAME|all | imkr remote page|state|send"
+            "usage: imkr remote [--listen ADDR[:PORT]] | imkr remote pair | imkr remote devices | imkr remote forget NAME|all | imkr remote rotate-cert | imkr remote page|state|send"
         ),
     }
 }
@@ -173,6 +203,50 @@ pub fn listen_addr(asked: Option<&str>) -> Result<SocketAddr> {
         .parse()
         .with_context(|| format!("{wanted} is no address to listen on, e.g. 100.64.1.2:{PORT}"))?;
     Ok(SocketAddr::new(ip, PORT))
+}
+
+/// Where the apps' TLS port listens: the setting `remote_tls_listen`, else
+/// the address of the plain listener `plain`, on `TLS_PORT` unless one is
+/// given. A LAN address there is the opt-in to phones in the home Wi-Fi.
+pub fn tls_listen_addr(plain: SocketAddr) -> Result<SocketAddr> {
+    let configured = crate::config::Config::load().0.remote_tls_listen;
+    tls_addr_from(plain, configured.as_deref())
+}
+
+fn tls_addr_from(plain: SocketAddr, configured: Option<&str>) -> Result<SocketAddr> {
+    let port = crate::remote_tls::TLS_PORT;
+    let Some(wanted) = configured.map(str::trim).filter(|w| !w.is_empty()) else {
+        return Ok(SocketAddr::new(plain.ip(), port));
+    };
+    if let Ok(addr) = wanted.parse::<SocketAddr>() {
+        return Ok(addr);
+    }
+    let ip: IpAddr = wanted.parse().with_context(|| {
+        format!("remote_tls_listen: {wanted} is no address to listen on, e.g. 192.168.1.20:{port}")
+    })?;
+    Ok(SocketAddr::new(ip, port))
+}
+
+/// The address the apps are told to use for the TLS port `tls`: the one it
+/// listens on, or for every address (`0.0.0.0`) the VPN address, else one in
+/// a private network (the home Wi-Fi), else loopback.
+fn app_address(tls: SocketAddr) -> SocketAddr {
+    if !tls.ip().is_unspecified() {
+        return tls;
+    }
+    let lan = || {
+        interfaces()
+            .into_iter()
+            .map(|(_, ip)| ip)
+            .find(|ip| match ip {
+                IpAddr::V4(v4) => v4.is_private(),
+                IpAddr::V6(_) => false,
+            })
+    };
+    let ip = vpn_address()
+        .or_else(lan)
+        .unwrap_or(IpAddr::from([127, 0, 0, 1]));
+    SocketAddr::new(ip, tls.port())
 }
 
 /// This machine's address in a Tailscale or `NetBird` network: both hand out
@@ -296,8 +370,16 @@ pub(crate) fn url(addr: SocketAddr) -> String {
     format!("http://{addr}/")
 }
 
-fn pair_url(addr: SocketAddr, code: &str) -> String {
-    format!("http://{addr}/pair?code={code}")
+/// The pairing link: the page's address, so a browser opens the page, and
+/// for the apps the address of the TLS port and its certificate's
+/// fingerprint (`tls=HOST:PORT&fp=HEX`), which browsers leave alone.
+fn pair_url(addr: SocketAddr, code: &str, tls: Option<(SocketAddr, &str)>) -> String {
+    match tls {
+        Some((at, fingerprint)) => {
+            format!("http://{addr}/pair?code={code}&tls={at}&fp={fingerprint}")
+        }
+        None => format!("http://{addr}/pair?code={code}"),
+    }
 }
 
 /// Said when the server listens where its plain HTTP leaves the machine
@@ -333,15 +415,54 @@ fn serve(asked: Option<&str>, background: bool) -> Result<()> {
         Err(e) if background && e.kind() == std::io::ErrorKind::AddrInUse => return Ok(()),
         Err(e) => return Err(e).with_context(|| format!("cannot listen on {addr}")),
     };
+    let dir = crate::persist::state_dir()?;
+    // Without it the page is still served: an update that finds the port
+    // taken must not take the page down with it.
+    let tls = start_tls(addr, &dir)
+        .inspect_err(|e| {
+            log(
+                "-",
+                &format!("the apps' TLS port is off, only the page is served: {e:#}"),
+            );
+        })
+        .ok();
+    let tls_note = tls.as_ref().map(|tls| {
+        format!(
+            "the apps over TLS on {}, certificate SHA-256 {}",
+            tls.addr,
+            crate::remote_tls::shown(&tls.fingerprint)
+        )
+    });
+    let listening: Vec<SocketAddr> = std::iter::once(addr)
+        .chain(tls.as_ref().map(|tls| tls.addr))
+        .collect();
     restart_when_replaced();
     if background {
         log("-", &format!("serving on {}", url(addr)));
-        if let Some(hint) = firewall_hint(addr) {
-            log("-", &hint.replace('\n', ""));
+        if let Some(note) = &tls_note {
+            log("-", note);
+        }
+        for at in &listening {
+            if let Some(hint) = firewall_hint(*at) {
+                log("-", &hint.replace('\n', ""));
+            }
         }
     }
     if !background {
         println!("imkr remote on {}", url(addr));
+        if let Some(note) = &tls_note {
+            println!("{}{}", note[..1].to_uppercase(), &note[1..]);
+        }
+        if let Some(tls) = tls
+            .as_ref()
+            .filter(|tls| !tls.addr.ip().is_loopback() && vpn_address() != Some(tls.addr.ip()))
+        {
+            println!(
+                "The apps reach it outside the VPN too ({}): over TLS, with the certificate \
+                 checked and the token still required.",
+                tls.addr
+            );
+        }
         if addr.ip().is_loopback() {
             println!(
                 "Only this machine reaches it: on a phone, use a VPN (Tailscale, NetBird) \
@@ -350,13 +471,17 @@ fn serve(asked: Option<&str>, background: bool) -> Result<()> {
         } else if addr.ip().is_unspecified() {
             println!("Warning: every network this machine is on reaches it.");
         }
-        if let Some(hint) = firewall_hint(addr) {
-            println!("{hint}");
+        for at in &listening {
+            if let Some(hint) = firewall_hint(*at) {
+                println!("{hint}");
+            }
         }
-        let dir = crate::persist::state_dir()?;
         if load_devices(&dir).is_empty() {
             let code = new_code(&dir)?;
-            let url = pair_url(addr, &code);
+            let app = tls
+                .as_ref()
+                .map(|tls| (tls.offer.app_address, tls.fingerprint.as_str()));
+            let url = pair_url(addr, &code, app);
             print_qr(&url);
             println!("No device paired yet. Code: {code}, or open {url}");
         } else {
@@ -369,14 +494,83 @@ fn serve(asked: Option<&str>, background: bool) -> Result<()> {
         let Some(slot) = Slot::take(&OPEN, MAX_CONNECTIONS) else {
             continue;
         };
+        let offered = tls.as_ref().and_then(|tls| {
+            let (_, fingerprint) = tls.certificate.current().ok()?;
+            Some((tls.offer, fingerprint))
+        });
         let _ = std::thread::Builder::new()
             .name("remote".into())
             .spawn(move || {
                 let _slot = slot;
-                handle(stream);
+                handle(stream, offered);
             });
     }
     Ok(())
+}
+
+/// The apps' TLS port, serving.
+struct TlsPort {
+    addr: SocketAddr,
+    certificate: std::sync::Arc<crate::remote_tls::Served>,
+    /// The certificate's at the start, for what is printed.
+    fingerprint: String,
+    offer: TlsOffer,
+}
+
+/// Starts the apps' TLS port next to the page at `addr`, with the
+/// certificate in `dir` (made now if there is none).
+fn start_tls(addr: SocketAddr, dir: &Path) -> Result<TlsPort> {
+    let tls_addr = tls_listen_addr(addr)?;
+    let certificate = std::sync::Arc::new(crate::remote_tls::Served::new(dir)?);
+    let listener = TcpListener::bind(tls_addr).with_context(|| {
+        format!("cannot listen on {tls_addr} for the apps (TLS): see `remote_tls_listen`")
+    })?;
+    let (_, fingerprint) = certificate.current()?;
+    let offer = TlsOffer {
+        app_address: app_address(tls_addr),
+        same_ip: tls_addr.ip() == addr.ip() || tls_addr.ip().is_unspecified(),
+    };
+    let serving = certificate.clone();
+    std::thread::Builder::new()
+        .name("remote-tls".into())
+        .spawn(move || serve_tls(&listener, &serving, offer))?;
+    Ok(TlsPort {
+        addr: tls_addr,
+        certificate,
+        fingerprint,
+        offer,
+    })
+}
+
+/// Where the apps find the TLS port, for `/api/tls`.
+#[derive(Debug, Clone, Copy)]
+struct TlsOffer {
+    /// What a pairing link would say.
+    app_address: SocketAddr,
+    /// Whether the TLS port takes connections on the address of the page
+    /// too: then an app asking there is told to stay at that address.
+    same_ip: bool,
+}
+
+/// Serves the apps' API over TLS, one thread a connection, within the same
+/// `MAX_CONNECTIONS` as the page.
+fn serve_tls(listener: &TcpListener, certificate: &crate::remote_tls::Served, offer: TlsOffer) {
+    for stream in listener.incoming() {
+        let Ok(stream) = stream else { continue };
+        let Some(slot) = Slot::take(&OPEN, MAX_CONNECTIONS) else {
+            continue;
+        };
+        let served = certificate.current();
+        let _ = std::thread::Builder::new()
+            .name("remote-tls".into())
+            .spawn(move || {
+                let _slot = slot;
+                match served {
+                    Ok((config, fingerprint)) => handle_tls(stream, config, fingerprint, offer),
+                    Err(e) => log("-", &format!("TLS: {e:#}")),
+                }
+            });
+    }
 }
 
 /// After `imkr update` replaced the binary, runs the new one: open pages
@@ -758,19 +952,37 @@ impl HttpRequest {
     }
 }
 
+/// A connection a request comes in on: plain, or TLS over TCP. Either way
+/// its socket's timeouts are what keep a slow client from holding a thread.
+pub(crate) trait Socket: Read + Write {
+    fn tcp(&self) -> &TcpStream;
+}
+
+impl Socket for TcpStream {
+    fn tcp(&self) -> &TcpStream {
+        self
+    }
+}
+
+impl Socket for rustls::StreamOwned<rustls::ServerConnection, TcpStream> {
+    fn tcp(&self) -> &TcpStream {
+        &self.sock
+    }
+}
+
 /// The request coming in, `None` when the connection closes before it.
-pub(crate) fn read_request(reader: &mut BufReader<TcpStream>) -> Result<Option<HttpRequest>> {
+pub(crate) fn read_request<S: Socket>(reader: &mut BufReader<S>) -> Result<Option<HttpRequest>> {
     read_request_within(reader, HEAD_WITHIN)
 }
 
 /// `read_request`, with `within` for the whole head: the read timeout is set
 /// to what is left before every read, so a trickle of bytes cannot stretch it.
-pub(crate) fn read_request_within(
-    reader: &mut BufReader<TcpStream>,
+pub(crate) fn read_request_within<S: Socket>(
+    reader: &mut BufReader<S>,
     within: Duration,
 ) -> Result<Option<HttpRequest>> {
     let deadline = std::time::Instant::now() + within;
-    let before_timeout = reader.get_ref().read_timeout()?;
+    let before_timeout = reader.get_ref().tcp().read_timeout()?;
     let mut head = Vec::new();
     let mut line_start = 0;
     loop {
@@ -778,7 +990,7 @@ pub(crate) fn read_request_within(
         if left.is_zero() {
             bail!("request head not complete within {} s", within.as_secs());
         }
-        reader.get_ref().set_read_timeout(Some(left))?;
+        reader.get_ref().tcp().set_read_timeout(Some(left))?;
         let buffer = reader.fill_buf()?;
         if buffer.is_empty() {
             if head.is_empty() {
@@ -801,7 +1013,7 @@ pub(crate) fn read_request_within(
             line_start = head.len();
         }
     }
-    reader.get_ref().set_read_timeout(before_timeout)?;
+    reader.get_ref().tcp().set_read_timeout(before_timeout)?;
     let head = String::from_utf8_lossy(&head);
     let mut lines = head.lines();
     let first = lines.next().unwrap_or_default();
@@ -912,7 +1124,7 @@ impl Response {
         self
     }
 
-    pub(crate) fn write_to(self, stream: &mut TcpStream) -> std::io::Result<()> {
+    pub(crate) fn write_to(self, stream: &mut impl Write) -> std::io::Result<()> {
         let mut head = format!(
             "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\
              X-Content-Type-Options: nosniff\r\nReferrer-Policy: same-origin\r\n\
@@ -970,10 +1182,12 @@ fn stamp() -> String {
 struct Here {
     dir: PathBuf,
     state: fn(Option<String>) -> serde_json::Value,
+    /// The apps' TLS port and its certificate's fingerprint, for `/api/tls`.
+    tls: Option<(TlsOffer, String)>,
 }
 
 /// Answers one connection; what goes wrong goes into the log.
-fn handle(stream: TcpStream) {
+fn handle(stream: TcpStream, tls: Option<(TlsOffer, String)>) {
     let peer = stream
         .peer_addr()
         .map_or("?".into(), |addr| addr.ip().to_string());
@@ -989,6 +1203,7 @@ fn handle(stream: TcpStream) {
         let here = Here {
             dir: crate::persist::state_dir()?,
             state,
+            tls,
         };
         let response = if request.method == "GET" && request.path == "/ws" {
             match request.device(&here.dir) {
@@ -1013,6 +1228,63 @@ fn handle(stream: TcpStream) {
     })();
     if let Err(e) = &result {
         log(&peer, &format!("{e:#}"));
+    }
+}
+
+/// Answers one connection on the apps' TLS port: the handshake with this
+/// machine's certificate, then only the apps' API (`/api/…`). The page and
+/// its terminals stay on the plain port.
+fn handle_tls(
+    stream: TcpStream,
+    config: std::sync::Arc<rustls::ServerConfig>,
+    fingerprint: String,
+    offer: TlsOffer,
+) {
+    let peer = stream
+        .peer_addr()
+        .map_or("?".into(), |addr| addr.ip().to_string());
+    let result = (|| -> Result<()> {
+        // The handshake runs inside the first read, within `HEAD_WITHIN`.
+        stream.set_read_timeout(Some(Duration::from_secs(30)))?;
+        stream.set_write_timeout(Some(Duration::from_secs(30)))?;
+        let connection = rustls::ServerConnection::new(config)?;
+        let mut reader = BufReader::new(rustls::StreamOwned::new(connection, stream));
+        let Some(mut request) = read_request(&mut reader)? else {
+            return Ok(());
+        };
+        request.peer.clone_from(&peer);
+        let here = Here {
+            dir: crate::persist::state_dir()?,
+            state,
+            tls: Some((offer, fingerprint)),
+        };
+        let response = route_tls(&here, &request);
+        if let Some(note) = &response.note {
+            log(
+                &peer,
+                &format!(
+                    "TLS {} {} → {}: {note}",
+                    request.method, request.path, response.status
+                ),
+            );
+        }
+        let stream = reader.get_mut();
+        response.write_to(stream)?;
+        stream.conn.send_close_notify();
+        stream.flush()?;
+        Ok(())
+    })();
+    if let Err(e) = &result {
+        log(&peer, &format!("TLS: {e:#}"));
+    }
+}
+
+/// What the TLS port answers: the apps' API, nothing of the page.
+fn route_tls(here: &Here, request: &HttpRequest) -> Response {
+    if request.path.starts_with("/api/") {
+        route(here, request)
+    } else {
+        Response::error("404 Not Found", "only the apps' API is served over TLS")
     }
 }
 
@@ -1107,6 +1379,18 @@ fn route(here: &Here, request: &HttpRequest) -> Response {
         (_, path) if path.starts_with("/api/") && device.is_none() => {
             Response::error("401 Unauthorized", "not paired")
         }
+        // For an app paired before there was TLS: where the TLS port is and
+        // which certificate it shows, asked over the plain HTTP it was
+        // paired with (loopback or inside the VPN, the core checks). The
+        // host is left out when it is the one asked.
+        ("GET", "/api/tls") => match &here.tls {
+            Some((offer, fingerprint)) => Response::json(&serde_json::json!({
+                "host": (!offer.same_ip).then(|| offer.app_address.ip().to_string()),
+                "port": offer.app_address.port(),
+                "fingerprint": fingerprint,
+            })),
+            None => Response::error("404 Not Found", "no TLS here"),
+        },
         ("GET", "/api/state") => {
             if let Some(device) = &device {
                 note_seen(&here.dir, &device.name, &request.peer, None);
@@ -1832,6 +2116,7 @@ mod tests {
         Here {
             dir,
             state: |device| serde_json::json!({ "machine": "test", "device": device }),
+            tls: None,
         }
     }
 
@@ -2246,6 +2531,104 @@ mod tests {
         );
         assert_eq!(reply.status, "409 Conflict");
         let _ = std::fs::remove_dir_all(&here.dir);
+    }
+
+    #[test]
+    fn an_app_paired_before_tls_learns_the_port_and_certificate() {
+        let mut here = here("api-tls");
+        let token = "cd".repeat(32);
+        with_device(&here, "phone", &token);
+        let bearer = format!("Bearer {token}");
+        let offer = |ip: [u8; 4], same_ip| TlsOffer {
+            app_address: SocketAddr::new(IpAddr::from(ip), 4658),
+            same_ip,
+        };
+        here.tls = Some((offer([100, 64, 1, 2], true), "ab".repeat(32)));
+        let asked = ask(&here, "GET", "/api/tls", &[("authorization", &bearer)], "");
+        assert_eq!(asked.status, "200 OK");
+        assert_eq!(
+            body(&asked),
+            serde_json::json!({ "host": null, "port": 4658, "fingerprint": "ab".repeat(32) })
+        );
+        // Listening on a LAN address only: the app is told where.
+        here.tls = Some((offer([192, 168, 1, 20], false), "ab".repeat(32)));
+        let asked = ask(&here, "GET", "/api/tls", &[("authorization", &bearer)], "");
+        assert_eq!(body(&asked)["host"], "192.168.1.20");
+        // Only a paired device is told anything.
+        let stranger = ask(&here, "GET", "/api/tls", &[], "");
+        assert_eq!(stranger.status, "401 Unauthorized");
+        let _ = std::fs::remove_dir_all(&here.dir);
+    }
+
+    #[test]
+    fn the_tls_port_serves_only_the_apps_api() {
+        let here = here("tls-only-api");
+        let token = "ef".repeat(32);
+        with_device(&here, "phone", &token);
+        let bearer = format!("Bearer {token}");
+        let request = |path: &str| HttpRequest {
+            peer: "192.168.1.30".into(),
+            method: "GET".into(),
+            path: path.into(),
+            query: HashMap::new(),
+            headers: [("authorization".to_owned(), bearer.clone())].into(),
+            body: Vec::new(),
+        };
+        let state = route_tls(&here, &request("/api/state"));
+        assert_eq!(state.status, "200 OK");
+        assert_eq!(body(&state)["device"], "phone");
+        for path in ["/", "/pair", "/ws", "/xterm.js", "/contact/join"] {
+            assert_eq!(
+                route_tls(&here, &request(path)).status,
+                "404 Not Found",
+                "{path}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&here.dir);
+    }
+
+    #[test]
+    fn the_pairing_link_carries_the_tls_port_and_fingerprint() {
+        let page = SocketAddr::new(IpAddr::from([100, 64, 1, 2]), PORT);
+        let tls = SocketAddr::new(IpAddr::from([192, 168, 1, 20]), 4658);
+        let fingerprint = "0f".repeat(32);
+        assert_eq!(
+            pair_url(page, "ABCD-EFGH", Some((tls, &fingerprint))),
+            format!(
+                "http://100.64.1.2:4657/pair?code=ABCD-EFGH&tls=192.168.1.20:4658&fp={fingerprint}"
+            )
+        );
+        assert_eq!(
+            pair_url(page, "ABCD-EFGH", None),
+            "http://100.64.1.2:4657/pair?code=ABCD-EFGH"
+        );
+    }
+
+    #[test]
+    fn the_tls_port_follows_the_page_unless_set() {
+        let page = SocketAddr::new(IpAddr::from([100, 64, 1, 2]), PORT);
+        let port = crate::remote_tls::TLS_PORT;
+        assert_eq!(port, 4658);
+        assert_eq!(
+            tls_addr_from(page, None).unwrap(),
+            SocketAddr::new(page.ip(), port)
+        );
+        assert_eq!(tls_addr_from(page, Some(" ")).unwrap().ip(), page.ip());
+        // The LAN opt-in.
+        assert_eq!(
+            tls_addr_from(page, Some("192.168.1.20")).unwrap(),
+            SocketAddr::new(IpAddr::from([192, 168, 1, 20]), port)
+        );
+        assert_eq!(
+            tls_addr_from(page, Some("0.0.0.0:9000")).unwrap().port(),
+            9000
+        );
+        assert!(tls_addr_from(page, Some("wifi")).is_err());
+        // Every address: the link names one a phone can reach.
+        let everywhere = SocketAddr::new(IpAddr::from([0, 0, 0, 0]), port);
+        let told = app_address(everywhere);
+        assert!(!told.ip().is_unspecified(), "{told}");
+        assert_eq!(told.port(), port);
     }
 
     #[test]

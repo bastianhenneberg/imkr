@@ -22,6 +22,12 @@ libc = "0.2.189"
 portable-pty = "0.9.0"
 qrcode = { version = "0.14.1", default-features = false }
 ratatui = { version = "0.30.2", features = ["serde"] }
+# `imkr remote` serves the apps over TLS with a certificate of its own
+# (rcgen makes it once). aws-lc-rs is rustls' default crypto, the one with
+# post-quantum key exchange (X25519MLKEM768); it hashes the fingerprint too.
+aws-lc-rs = "1.19.0"
+rcgen = { version = "0.14.10", default-features = false, features = ["aws_lc_rs", "pem"] }
+rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 toml = "1.1.6"

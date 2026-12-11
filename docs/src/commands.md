@@ -92,6 +92,9 @@ Commands:
                 127.0.0.1
   remote pair | devices | forget NAME|all
                 pair a phone (a code for ten minutes), list or remove them
+  remote rotate-cert
+                a new certificate for the apps' TLS port: every app
+                paired before has to pair again
   remote page | state | send
                 the page, what it shows (JSON), type into a pane (JSON on
                 stdin): for ai-brain-harness, which shows it in AI Brain

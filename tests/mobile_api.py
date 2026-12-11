@@ -1,8 +1,9 @@
-"""End to end for the apps' way into `imkr remote`: in a test world, `imkr remote` serves on
-loopback, `imkr remote pair` opens a code, and the core of the apps (mobile/core, its
-`examples/e2e.rs`) pairs with the link, reads the state, types into a pane; the pane then
-shows the text, the core reads it back, and the user's Ctrl-C (which an agent may not
-type) stops the program in it.
+"""End to end for the apps' way into `imkr remote`: in a test world, `imkr remote` serves the
+page on loopback and the apps' API over TLS on a port of its own, `imkr remote pair` opens a
+code, and the core of the apps (mobile/core, its `examples/e2e.rs`) pairs over TLS with the
+link's certificate pinned, reads the state, types into a pane; the pane then shows the text,
+the core reads it back, and the user's Ctrl-C (which an agent may not type) stops the program
+in it. Another certificate pinned is refused; a pairing from before TLS moves to it.
 
 Run: cargo build && cargo build -p imkr-mobile --example e2e && python3 tests/mobile_api.py
      [OUT_DIR]   (OUT_DIR keeps `imkr remote state` of the world, the shape the core reads)
@@ -10,7 +11,7 @@ Run: cargo build && cargo build -p imkr-mobile --example e2e && python3 tests/mo
 Guard (AGENTS.md): notifications off, notify-send and ssh shims first on PATH, buses
 pointed at sockets that do not exist, no DISPLAY/WAYLAND, own HOME/XDG/runtime, no IMKR_*.
 """
-import json, os, shutil, socket, subprocess, sys, tempfile, time, tomllib
+import hashlib, json, os, shutil, socket, ssl, stat, subprocess, sys, tempfile, time, tomllib
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -19,9 +20,13 @@ E2E = str(REPO / 'target/debug/examples/e2e')
 OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else None
 MACHINE = 'proofbox'
 
-with socket.socket() as s:
-    s.bind(('127.0.0.1', 0))
-    PORT = s.getsockname()[1]
+def free_port():
+    with socket.socket() as s:
+        s.bind(('127.0.0.1', 0))
+        return s.getsockname()[1]
+
+PORT = free_port()
+TLS_PORT = free_port()
 
 folder = tempfile.mkdtemp(prefix='imkr-mobile-')
 root = Path(folder)
@@ -29,6 +34,7 @@ root = Path(folder)
 config = root / 'config.toml'
 config.write_text(f'notifications = "off"\nname = "{MACHINE}"\nremote = false\n'
                   f'remote_listen = "127.0.0.1:{PORT}"\nbrain_inbox = false\n'
+                  f'remote_tls_listen = "127.0.0.1:{TLS_PORT}"\n'
                   'revive_sessions = false\nrevive_at_boot = false\n'
                   # A machine ssh never reaches (the shim fails): the state lists it as off.
                   'hosts = ["offbox"]\n')
@@ -70,10 +76,11 @@ try:
     r = cli('-s', 'work', 'new', '--start', '--', 'sh', '-c', 'echo READY; exec cat')
     assert r.returncode == 0, r.stderr
     remote = subprocess.Popen([IMKR, 'remote'], env=env, stdin=subprocess.DEVNULL,
-                           stdout=subprocess.DEVNULL, stderr=open(root / 'remote.log', 'w'))
+                           stdout=open(root / 'remote.out', 'w'), stderr=open(root / 'remote.log', 'w'))
     for _ in range(50):
         try:
             socket.create_connection(('127.0.0.1', PORT), timeout=0.2).close()
+            socket.create_connection(('127.0.0.1', TLS_PORT), timeout=0.2).close()
             break
         except OSError:
             time.sleep(0.1)
@@ -81,6 +88,26 @@ try:
     r = cli('remote', 'pair')
     link = next(l.split('device: ', 1)[1] for l in r.stdout.splitlines() if 'Open on the device' in l)
     check('pairing link on loopback', link.startswith(f'http://127.0.0.1:{PORT}/pair?code='), r.stdout)
+    pem = root / 'state' / 'imkr' / 'remote-tls.pem'
+    cert_pem = pem.read_text().split('-----END CERTIFICATE-----')[0] + '-----END CERTIFICATE-----\n'
+    fingerprint = hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert_pem)).hexdigest()
+    check('the link carries the TLS port and the certificate\'s SHA-256',
+          link.endswith(f'&tls=127.0.0.1:{TLS_PORT}&fp={fingerprint}'), link)
+    check('the certificate file is private (0600)', stat.S_IMODE(pem.stat().st_mode) == 0o600,
+          oct(pem.stat().st_mode))
+    shown = ':'.join(fingerprint[i:i + 2] for i in range(0, 64, 2)).upper()
+    check('imkr remote pair shows the fingerprint', shown in r.stdout, r.stdout)
+    # The TLS port is no second page: a browser stays on plain HTTP.
+    tls = ssl.create_default_context(cadata=cert_pem)
+    tls.check_hostname = False
+    with socket.create_connection(('127.0.0.1', TLS_PORT)) as raw, \
+            tls.wrap_socket(raw) as conn:
+        conn.sendall(b'GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')
+        answer = b''
+        while chunk := conn.recv(4096):
+            answer += chunk
+        check('over TLS: TLS 1.3, and no page', conn.version() == 'TLSv1.3'
+              and answer.startswith(b'HTTP/1.1 404'), (conn.version(), answer[:80]))
     if OUT:
         OUT.mkdir(parents=True, exist_ok=True)
         (OUT / 'state.json').write_text(cli('remote', 'state').stdout)
@@ -100,6 +127,8 @@ try:
     paired = steps.get('paired', {})
     check('paired: token, name, machine', paired.get('token_len') == 64
           and paired.get('name') == 'Pixel e2e' and paired.get('machine') == MACHINE, paired)
+    check('paired over TLS, the certificate kept', paired.get('port') == TLS_PORT
+          and paired.get('fingerprint') == fingerprint, paired)
     devices = cli('remote', 'devices').stdout
     check('the machine lists the device', 'Pixel e2e' in devices, devices)
     again = steps.get('pair again', {})
@@ -124,6 +153,13 @@ try:
           machines)
     check('a stranger\'s token: NotPaired', steps.get('stranger', {}).get('not_paired') is True,
           steps.get('stranger'))
+    wrong = steps.get('wrong certificate', {})
+    check('another certificate pinned: WrongCertificate', wrong.get('refused') is True, wrong)
+    moved = steps.get('upgrade', {})
+    check('a pairing from before TLS moves to it: same certificate, TLS port',
+          moved.get('plain_state') == MACHINE and moved.get('port') == TLS_PORT
+          and moved.get('same_as_link') is True and moved.get('tls_state') == MACHINE
+          and moved.get('again') is False, moved)
     # Read back through the core (`Request::Read` on the pane, before Ctrl-C ends it): once
     # as typed (the terminal echoes it), once from `cat` — so Enter arrived too.
     screen = steps.get('read', {}).get('screen', '')
@@ -147,6 +183,45 @@ try:
         (OUT / 'e2e.jsonl').write_text(r.stdout)
     log = (root / 'remote.log').read_text()
     check('the remote log notes the pairing', 'paired device Pixel e2e' in log, log)
+    said = (root / 'remote.out').read_text()
+    check('imkr remote says where the apps reach it over TLS, and the certificate',
+          f'TLS on 127.0.0.1:{TLS_PORT}, certificate SHA-256 {shown}' in said, said)
+    # Restarted, it shows the same certificate: paired phones keep working.
+    remote.terminate()
+    remote.wait(timeout=5)
+    remote = subprocess.Popen([IMKR, 'remote'], env=env, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    seen = None
+    for _ in range(50):
+        try:
+            with socket.create_connection(('127.0.0.1', TLS_PORT), timeout=0.5) as raw, \
+                    tls.wrap_socket(raw) as conn:
+                seen = hashlib.sha256(conn.getpeercert(binary_form=True)).hexdigest()
+            break
+        except OSError:
+            time.sleep(0.1)
+    check('after a restart the same certificate', seen == fingerprint, (seen, fingerprint))
+    # The TLS port taken by something else: the page is served all the same.
+    remote.terminate()
+    remote.wait(timeout=5)
+    with socket.socket() as squatter:
+        squatter.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        squatter.bind(('127.0.0.1', TLS_PORT))
+        squatter.listen()
+        remote = subprocess.Popen([IMKR, 'remote'], env=env, stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.DEVNULL, stderr=open(root / 'remote2.log', 'w'))
+        page = b''
+        for _ in range(50):
+            try:
+                with socket.create_connection(('127.0.0.1', PORT), timeout=0.5) as conn:
+                    conn.sendall(b'GET /manifest.json HTTP/1.1\r\nHost: x\r\n\r\n')
+                    page = conn.recv(64)
+                break
+            except OSError:
+                time.sleep(0.1)
+        said = (root / 'remote2.log').read_text()
+        check('with the TLS port taken the page is still served, and the log says why',
+              page.startswith(b'HTTP/1.1 200') and "the apps' TLS port is off" in said, (page, said))
     check('no notification left the world', not notify_log.exists(),
           notify_log.read_text() if notify_log.exists() else '')
     asked = ssh_log.read_text().splitlines() if ssh_log.exists() else []

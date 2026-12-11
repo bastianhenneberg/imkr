@@ -341,6 +341,10 @@ pub struct Config {
     /// Where `imkr remote` listens, e.g. `100.64.56.232:4657`; without it on
     /// this machine's Tailscale/NetBird address, else only on 127.0.0.1.
     pub remote_listen: Option<String>,
+    /// Where `imkr remote` serves the apps over TLS, e.g. `192.168.1.20` to
+    /// let them in from the home Wi-Fi; without it on `remote_listen`'s
+    /// address, port 4658. The page stays on plain HTTP at `remote_listen`.
+    pub remote_tls_listen: Option<String>,
     /// This machine's name for you and your other machines, e.g. how they
     /// reach it by ssh (`laptop`). Without it, its hostname, which machines
     /// set up alike may share.
@@ -736,6 +740,7 @@ impl Default for Config {
             remote: false,
             brain_inbox: true,
             remote_listen: None,
+            remote_tls_listen: None,
             name: None,
             hosts: Vec::new(),
             plugin_catalogs: Vec::new(),

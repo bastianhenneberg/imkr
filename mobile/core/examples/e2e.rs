@@ -1,12 +1,15 @@
 //! Drives the core against a real `imkr remote` as the apps do, for
-//! `tests/mobile_api.py`: pairs with the link, reads the state, types into a
-//! pane, reads the pane, stops it with Ctrl-C. Prints one JSON line per step
-//! for the script to check.
+//! `tests/mobile_api.py`: pairs with the link over TLS, reads the state, types
+//! into a pane, reads the pane, stops it with Ctrl-C; a stranger's token and a
+//! wrong certificate are refused; a pairing from before TLS moves to it.
+//! Prints one JSON line per step for the script to check.
 //!
 //! `cargo run -p imkr-mobile --example e2e -- LINK SESSION PROGRAM TEXT`: types
 //! TEXT into the pane of SESSION that runs PROGRAM.
 
-use imkr_mobile::{ClientError, ImkrClient, PaneKey, pair, parse_pair_link};
+use imkr_mobile::{
+    ClientError, ImkrClient, Paired, PaneKey, pair, parse_pair_link, upgrade_to_tls,
+};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -14,12 +17,20 @@ fn main() {
         eprintln!("usage: e2e LINK SESSION PROGRAM TEXT");
         std::process::exit(2);
     };
+    // The page's address, in front of the link: where an app paired before TLS talks to.
+    let page_at = link
+        .strip_prefix("http://")
+        .and_then(|rest| rest.split_once('/'))
+        .and_then(|(authority, _)| authority.rsplit_once(':'))
+        .map(|(host, port)| (host.to_owned(), port.parse::<u16>().expect("a port")))
+        .expect("the page's address");
     let link = parse_pair_link(link).expect("a pairing link");
     let paired = pair(link.clone(), "Pixel e2e").expect("paired");
     println!(
         "{}",
         serde_json::json!({ "step": "paired", "name": paired.name, "machine": paired.machine,
-                            "token_len": paired.token.len() })
+                            "token_len": paired.token.len(), "host": paired.host,
+                            "port": paired.port, "fingerprint": paired.fingerprint })
     );
     // The code was good once.
     let again = pair(link, "again");
@@ -29,7 +40,7 @@ fn main() {
                             "error": again.err().map(|e| e.to_string()) })
     );
 
-    let client = ImkrClient::new(paired.host.clone(), paired.port, paired.token.clone());
+    let client = ImkrClient::new(paired.clone());
     let state = client.state().expect("state");
     let here = &state.machines[0];
     let found = here.sessions.iter().find(|s| s.name == *session);
@@ -67,11 +78,58 @@ fn main() {
         .keys(None, session, pane, vec![PaneKey::CtrlC])
         .expect("keys");
     println!("{}", serde_json::json!({ "step": "ctrl-c", "pane": pane }));
+    refusals(&paired);
+    upgrade(&paired, page_at);
+}
 
-    let stranger = ImkrClient::new(paired.host, paired.port, "00".repeat(32));
+/// A stranger's token, and the right token with another certificate pinned.
+fn refusals(paired: &Paired) {
+    let stranger = ImkrClient::new(Paired {
+        token: "00".repeat(32),
+        ..paired.clone()
+    });
     let refused = stranger.state();
     println!(
         "{}",
         serde_json::json!({ "step": "stranger", "not_paired": matches!(refused, Err(ClientError::NotPaired)) })
+    );
+
+    // The right token, but another certificate pinned: refused before a byte is sent.
+    let other = ImkrClient::new(Paired {
+        fingerprint: Some("00".repeat(32)),
+        ..paired.clone()
+    });
+    let refused = other.state();
+    println!(
+        "{}",
+        serde_json::json!({ "step": "wrong certificate",
+            "refused": matches!(refused, Err(ClientError::WrongCertificate { .. })),
+            "error": refused.err().map(|e| e.to_string()) })
+    );
+}
+
+/// A phone paired before TLS, as it keeps the pairing: the page's address
+/// `page_at`, no fingerprint. It moves to TLS, to the certificate of the link.
+fn upgrade(paired: &Paired, page_at: (String, u16)) {
+    let before = Paired {
+        host: page_at.0,
+        port: page_at.1,
+        fingerprint: None,
+        ..paired.clone()
+    };
+    let plain = ImkrClient::new(before.clone()).state().map(|s| s.machine);
+    let moved = upgrade_to_tls(before)
+        .expect("moved")
+        .expect("an imkr with TLS");
+    let state = ImkrClient::new(moved.clone())
+        .state()
+        .expect("state over TLS");
+    println!(
+        "{}",
+        serde_json::json!({ "step": "upgrade", "plain_state": plain.ok(),
+            "host": moved.host, "port": moved.port, "fingerprint": moved.fingerprint,
+            "same_as_link": moved.fingerprint == paired.fingerprint,
+            "tls_state": state.machine,
+            "again": upgrade_to_tls(moved).expect("nothing to do").is_some() })
     );
 }

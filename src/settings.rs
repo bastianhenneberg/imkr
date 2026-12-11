@@ -20,6 +20,7 @@ pub const LOCAL_KEYS: &[&str] = &[
     "hosts",
     "remote",
     "remote_listen",
+    "remote_tls_listen",
     "computer_use",
     "computer_use_monitor",
     "revive_at_boot",

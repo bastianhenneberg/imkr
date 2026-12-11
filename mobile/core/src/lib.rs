@@ -7,20 +7,28 @@
 uniffi::setup_scaffolding!();
 
 mod client;
+mod http;
 mod sessions;
 
-pub use client::{ClientError, ImkrClient, Paired, PaneKey, State, pair};
+pub use client::{ClientError, ImkrClient, Paired, PaneKey, State, pair, upgrade_to_tls};
 pub use sessions::{AgentDot, AgentState, Machine, Pane, Session};
 
 /// A pairing link as `imkr remote pair` shows it in its QR code:
-/// `http://<host>:<port>/pair?code=<code>`.
+/// `http://<host>:<port>/pair?code=<code>&tls=<host>:<port>&fp=<sha-256>`.
+/// The address in front is the page's, for a browser; the app goes to the
+/// one after `tls=`, trusting the certificate `fp` names. A link from an
+/// imkr before TLS has neither: the app speaks plain HTTP to the page's
+/// address, and only inside a VPN.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct PairLink {
-    /// Address of the machine running `imkr remote`, without the scheme.
+    /// Address of the machine running `imkr remote`, without the scheme:
+    /// its TLS port's when the link has one.
     pub host: String,
     pub port: u16,
     /// The one-time pairing code.
     pub code: String,
+    /// The SHA-256 of the machine's certificate, 64 lowercase hex digits.
+    pub fingerprint: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
@@ -29,6 +37,10 @@ pub enum PairLinkError {
     NotAPairLink,
     #[error("The pairing link has no code.")]
     MissingCode,
+    /// The certificate part is there but damaged: half of it, or not a
+    /// SHA-256. Never read as a link without one.
+    #[error("The pairing link's certificate part is damaged: scan or copy it again.")]
+    BadCertificate,
 }
 
 /// Version of the core, shown in the app.
@@ -49,15 +61,28 @@ pub fn parse_pair_link(text: &str) -> Result<PairLink, PairLinkError> {
         .strip_prefix("pair?")
         .ok_or(PairLinkError::NotAPairLink)?;
     let (host, port) = split_host_port(authority).ok_or(PairLinkError::NotAPairLink)?;
-    let code = query
-        .split('&')
-        .find_map(|pair| pair.strip_prefix("code="))
+    let param = |name: &str| {
+        query
+            .split('&')
+            .find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))
+    };
+    let code = param("code")
         .filter(|code| !code.is_empty())
         .ok_or(PairLinkError::MissingCode)?;
+    let (host, port, fingerprint) = match (param("tls"), param("fp")) {
+        (None, None) => (host, port, None),
+        (Some(tls), Some(fp)) => {
+            let (host, port) = split_host_port(tls).ok_or(PairLinkError::BadCertificate)?;
+            let fingerprint = http::parse_fingerprint(fp).ok_or(PairLinkError::BadCertificate)?;
+            (host, port, Some(http::fingerprint_text(&fingerprint)))
+        }
+        _ => return Err(PairLinkError::BadCertificate),
+    };
     Ok(PairLink {
         host,
         port,
         code: code.to_owned(),
+        fingerprint,
     })
 }
 
@@ -86,9 +111,58 @@ mod tests {
             PairLink {
                 host: "100.97.56.10".into(),
                 port: 7681,
-                code: "ab12cd".into()
+                code: "ab12cd".into(),
+                fingerprint: None,
             }
         );
+    }
+
+    /// As `imkr remote pair` prints it (`pair_url` in src/remote.rs).
+    const FP: &str = "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0";
+
+    #[test]
+    fn reads_the_tls_port_and_certificate() {
+        let text =
+            format!("http://100.64.1.2:4657/pair?code=ABCD-EFGH&tls=192.168.1.20:4658&fp={FP}");
+        assert_eq!(
+            parse_pair_link(&text).unwrap(),
+            PairLink {
+                host: "192.168.1.20".into(),
+                port: 4658,
+                code: "ABCD-EFGH".into(),
+                fingerprint: Some(FP.into()),
+            }
+        );
+        // Typed by hand, as `imkr remote pair` shows it to people: still one.
+        let shown: String = FP
+            .to_uppercase()
+            .as_bytes()
+            .chunks(2)
+            .map(|p| std::str::from_utf8(p).unwrap())
+            .collect::<Vec<_>>()
+            .join(":");
+        let text = format!("http://h:1/pair?fp={shown}&code=X&tls=[fd00::1]:4658");
+        let link = parse_pair_link(&text).unwrap();
+        assert_eq!(link.fingerprint.as_deref(), Some(FP));
+        assert_eq!((link.host.as_str(), link.port), ("fd00::1", 4658));
+    }
+
+    #[test]
+    fn a_damaged_certificate_part_is_refused_not_dropped() {
+        for query in [
+            format!("code=X&fp={FP}"),
+            "code=X&tls=192.168.1.20:4658".to_owned(),
+            format!("code=X&tls=192.168.1.20:4658&fp={}", &FP[..62]),
+            format!("code=X&tls=192.168.1.20:4658&fp={}zz", &FP[..62]),
+            format!("code=X&tls=192.168.1.20:4658&fp=+{}", &FP[..63]),
+            format!("code=X&tls=192.168.1.20&fp={FP}"),
+        ] {
+            assert_eq!(
+                parse_pair_link(&format!("http://100.64.1.2:4657/pair?{query}")),
+                Err(PairLinkError::BadCertificate),
+                "{query}"
+            );
+        }
     }
 
     #[test]

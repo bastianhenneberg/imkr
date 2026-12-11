@@ -1,26 +1,21 @@
 //! Talking to `imkr remote` on a machine: pairing, its sessions, typing into a
 //! pane. Every call blocks; the apps make them off their UI thread.
 //!
+//! A pairing with a certificate fingerprint speaks HTTPS to that certificate
+//! and no other, wherever the machine is (the VPN, the home Wi-Fi). One
+//! without, from an imkr before TLS, speaks plain HTTP, and only to this
+//! device or inside a VPN; [`upgrade_to_tls`] moves it to TLS.
+//!
 //! The token goes only into the `Authorization` header: never into an
 //! address, an error or a `Debug` print.
 
+use std::fmt::Write as _;
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
 use std::time::Duration;
 
 use crate::PairLink;
+use crate::http::{self, Failure, Limits, Transport};
 use crate::sessions::Machine;
-
-/// How long calls may take, and how much a machine may answer.
-#[derive(Debug, Clone, Copy)]
-struct Limits {
-    /// To accept the connection.
-    connect: Duration,
-    /// For the whole call, reading included: typing into a pane on another
-    /// machine goes through ssh from the machine asked.
-    call: Duration,
-    /// Bytes of an answer: a state with every session is far below.
-    body: u64,
-}
 
 const LIMITS: Limits = Limits {
     connect: Duration::from_secs(5),
@@ -49,6 +44,14 @@ pub enum ClientError {
          without one the app does not connect."
     )]
     NotInVpn { host: String },
+    /// What answered did not show the certificate the device was paired
+    /// with, or could not prove it holds its key. Nothing was sent.
+    #[error(
+        "{host} is not the machine this device was paired with: it did not show the certificate \
+         from the pairing. If the machine got a new one (imkr remote rotate-cert), pair again; \
+         if not, someone may be in between."
+    )]
+    WrongCertificate { host: String },
     /// Nothing answered at the address, or not in time.
     #[error("{host}:{port} cannot be reached: {reason}")]
     Unreachable {
@@ -61,7 +64,7 @@ pub enum ClientError {
     Server { status: u16, detail: String },
 }
 
-/// A device just paired with a machine: what the app keeps to talk to it.
+/// A device paired with a machine: what the app keeps to talk to it.
 #[derive(Clone, PartialEq, Eq, uniffi::Record)]
 pub struct Paired {
     pub token: String,
@@ -72,6 +75,10 @@ pub struct Paired {
     pub machine: String,
     pub host: String,
     pub port: u16,
+    /// The SHA-256 of the machine's certificate, 64 lowercase hex digits:
+    /// with it, calls go over TLS to that certificate only. None for a
+    /// pairing from before TLS: plain HTTP, inside a VPN only.
+    pub fingerprint: Option<String>,
 }
 
 impl std::fmt::Debug for Paired {
@@ -82,6 +89,7 @@ impl std::fmt::Debug for Paired {
             .field("machine", &self.machine)
             .field("host", &self.host)
             .field("port", &self.port)
+            .field("fingerprint", &self.fingerprint)
             .finish()
     }
 }
@@ -142,6 +150,7 @@ pub struct ImkrClient {
     host: String,
     port: u16,
     token: String,
+    fingerprint: Option<String>,
     limits: Limits,
 }
 
@@ -151,18 +160,22 @@ impl std::fmt::Debug for ImkrClient {
             .field("host", &self.host)
             .field("port", &self.port)
             .field("token", &REDACTED)
+            .field("fingerprint", &self.fingerprint)
             .finish_non_exhaustive()
     }
 }
 
 #[uniffi::export]
 impl ImkrClient {
+    /// A client for `paired`: over TLS to its certificate if it has a
+    /// fingerprint, else plain HTTP inside a VPN.
     #[uniffi::constructor]
-    pub fn new(host: String, port: u16, token: String) -> Self {
+    pub fn new(paired: Paired) -> Self {
         Self {
-            host,
-            port,
-            token,
+            host: paired.host,
+            port: paired.port,
+            token: paired.token,
+            fingerprint: paired.fingerprint,
             limits: LIMITS,
         }
     }
@@ -237,6 +250,7 @@ impl ImkrClient {
             &Asking {
                 host: &self.host,
                 port: self.port,
+                fingerprint: self.fingerprint.as_deref(),
                 token: Some(&self.token),
                 limits: self.limits,
             },
@@ -257,6 +271,7 @@ fn pair_within(link: PairLink, device_name: &str, limits: Limits) -> Result<Pair
     let asking = Asking {
         host: &link.host,
         port: link.port,
+        fingerprint: link.fingerprint.as_deref(),
         token: None,
         limits,
     };
@@ -268,7 +283,56 @@ fn pair_within(link: PairLink, device_name: &str, limits: Limits) -> Result<Pair
         machine: wire.machine,
         host: link.host,
         port: link.port,
+        fingerprint: link.fingerprint,
     })
+}
+
+/// Moves a pairing from before TLS to TLS: asks the machine, over the plain
+/// HTTP inside the VPN this pairing already trusts with its token, where its
+/// TLS port is and which certificate it shows, then reads the state over
+/// TLS with that certificate pinned. The pairing to keep from now on, or
+/// None when there is nothing to move: it has a fingerprint already, or the
+/// imkr there is too old to serve TLS.
+#[uniffi::export]
+pub fn upgrade_to_tls(paired: Paired) -> Result<Option<Paired>, ClientError> {
+    upgrade_within(paired, LIMITS)
+}
+
+fn upgrade_within(paired: Paired, limits: Limits) -> Result<Option<Paired>, ClientError> {
+    if paired.fingerprint.is_some() {
+        return Ok(None);
+    }
+    let asking = Asking {
+        host: &paired.host,
+        port: paired.port,
+        fingerprint: None,
+        token: Some(&paired.token),
+        limits,
+    };
+    let offer = match request(&asking, "api/tls", None) {
+        Ok(body) => body,
+        Err(ClientError::Server { status: 404, .. }) => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let wire: wire::Tls = serde_json::from_str(&offer).map_err(|e| not_understood(&e))?;
+    let fingerprint =
+        http::parse_fingerprint(&wire.fingerprint).ok_or_else(|| ClientError::Server {
+            status: 200,
+            detail: "a certificate fingerprint this app does not understand".to_owned(),
+        })?;
+    let moved = Paired {
+        host: wire.host.unwrap_or_else(|| paired.host.clone()),
+        port: wire.port,
+        fingerprint: Some(http::fingerprint_text(&fingerprint)),
+        ..paired
+    };
+    // Kept only once it works: the certificate shown, the token taken.
+    ImkrClient {
+        limits,
+        ..ImkrClient::new(moved.clone())
+    }
+    .state()?;
+    Ok(Some(moved))
 }
 
 fn not_understood(e: &serde_json::Error) -> ClientError {
@@ -276,14 +340,6 @@ fn not_understood(e: &serde_json::Error) -> ClientError {
         status: 200,
         detail: format!("an answer this app does not understand: {e}"),
     }
-}
-
-/// How a machine is spoken to. For now plain HTTP, and only where that
-/// stays inside this device or a VPN; HTTPS with a pinned certificate
-/// becomes another kind here, chosen by `endpoint`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Transport {
-    PlainInVpn,
 }
 
 /// The address a call goes to: resolved and checked once, then used as
@@ -294,17 +350,18 @@ struct Endpoint {
     transport: Transport,
 }
 
-impl Endpoint {
-    fn url(&self, path: &str) -> String {
-        match self.transport {
-            // `SocketAddr` puts an IPv6 address in brackets.
-            Transport::PlainInVpn => format!("http://{}/{path}", self.addr),
-        }
-    }
-}
-
-/// Where `host` is, if plain HTTP may go there.
-fn endpoint(host: &str, port: u16) -> Result<Endpoint, ClientError> {
+/// Where `host` is, and how to speak to it: over TLS to the certificate
+/// `fingerprint` names, anywhere; without one, plain HTTP, only where that
+/// stays on this device or inside a VPN.
+fn endpoint(host: &str, port: u16, fingerprint: Option<&str>) -> Result<Endpoint, ClientError> {
+    let transport = match fingerprint {
+        Some(text) => Transport::Pinned(http::parse_fingerprint(text).ok_or_else(|| {
+            ClientError::WrongCertificate {
+                host: host.to_owned(),
+            }
+        })?),
+        None => Transport::PlainInVpn,
+    };
     let host_only = host
         .strip_prefix('[')
         .and_then(|h| h.strip_suffix(']'))
@@ -322,11 +379,8 @@ fn endpoint(host: &str, port: u16) -> Result<Endpoint, ClientError> {
     };
     addrs
         .into_iter()
-        .find(|addr| inside(addr.ip()))
-        .map(|addr| Endpoint {
-            addr,
-            transport: Transport::PlainInVpn,
-        })
+        .find(|addr| transport != Transport::PlainInVpn || inside(addr.ip()))
+        .map(|addr| Endpoint { addr, transport })
         .ok_or_else(|| ClientError::NotInVpn {
             host: host.to_owned(),
         })
@@ -348,6 +402,7 @@ fn inside(ip: IpAddr) -> bool {
 struct Asking<'a> {
     host: &'a str,
     port: u16,
+    fingerprint: Option<&'a str>,
     token: Option<&'a str>,
     limits: Limits,
 }
@@ -359,62 +414,54 @@ fn request(
     path: &str,
     body: Option<&serde_json::Value>,
 ) -> Result<String, ClientError> {
-    let endpoint = endpoint(asking.host, asking.port)?;
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        // Error answers carry their reason as JSON: read it.
-        .http_status_as_error(false)
-        .timeout_connect(Some(asking.limits.connect))
-        .timeout_global(Some(asking.limits.call))
-        .build()
-        .into();
-    let url = endpoint.url(path);
-    let bearer = asking.token.map(|token| format!("Bearer {token}"));
-    let response = match body {
-        None => {
-            let mut get = agent.get(&url);
-            if let Some(bearer) = &bearer {
-                get = get.header("Authorization", bearer);
-            }
-            get.call()
-        }
-        Some(body) => {
-            let mut post = agent.post(&url).header("Content-Type", "application/json");
-            if let Some(bearer) = &bearer {
-                post = post.header("Authorization", bearer);
-            }
-            post.send(body.to_string())
-        }
-    };
-    let unreachable = |e: &ureq::Error| ClientError::Unreachable {
-        host: asking.host.to_owned(),
-        port: asking.port,
-        reason: reason(e),
-    };
-    let mut response = response.map_err(|e| unreachable(&e))?;
-    let status = response.status().as_u16();
-    let body = match response
-        .body_mut()
-        .with_config()
-        .limit(asking.limits.body)
-        .read_to_string()
-    {
-        Ok(body) => body,
-        Err(ureq::Error::BodyExceedsLimit(limit)) => {
-            return Err(ClientError::Server {
+    let endpoint = endpoint(asking.host, asking.port, asking.fingerprint)?;
+    // `SocketAddr` puts an IPv6 address in brackets.
+    let mut head = format!(
+        "{} /{path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nAccept: application/json\r\n",
+        if body.is_some() { "POST" } else { "GET" },
+        endpoint.addr
+    );
+    if let Some(token) = asking.token {
+        head.push_str("Authorization: Bearer ");
+        head.push_str(token);
+        head.push_str("\r\n");
+    }
+    let body = body.map_or_else(String::new, ToString::to_string);
+    if !body.is_empty() {
+        head.push_str("Content-Type: application/json\r\n");
+    }
+    let _ = write!(head, "Content-Length: {}\r\n\r\n", body.len());
+    let mut wire = head.into_bytes();
+    wire.extend_from_slice(body.as_bytes());
+    let answer = http::exchange(endpoint.addr, endpoint.transport, asking.limits, &wire).map_err(
+        |failure| match failure {
+            Failure::Io(e) => ClientError::Unreachable {
+                host: asking.host.to_owned(),
+                port: asking.port,
+                reason: reason(&e),
+            },
+            Failure::WrongCertificate => ClientError::WrongCertificate {
+                host: asking.host.to_owned(),
+            },
+            Failure::TooLarge { status, limit } => ClientError::Server {
                 status,
                 detail: format!("an answer larger than {limit} bytes"),
-            });
-        }
-        Err(e) => return Err(unreachable(&e)),
-    };
+            },
+            Failure::NotUnderstood { status, detail } => ClientError::Server {
+                status,
+                detail: format!("an answer this app does not understand: {detail}"),
+            },
+        },
+    )?;
+    let status = answer.status;
     if (200..300).contains(&status) {
-        return Ok(body);
+        return Ok(answer.body);
     }
     // `imkr remote` says why as `{"error": "..."}`.
-    let mut detail: String = serde_json::from_str::<serde_json::Value>(&body)
+    let mut detail: String = serde_json::from_str::<serde_json::Value>(&answer.body)
         .ok()
         .and_then(|v| v["error"].as_str().map(str::to_owned))
-        .unwrap_or_else(|| body.trim().to_owned())
+        .unwrap_or_else(|| answer.body.trim().to_owned())
         .chars()
         .take(200)
         .collect();
@@ -430,19 +477,14 @@ fn request(
     })
 }
 
-/// A transport error in a few words: the connection, not the request, failed.
-fn reason(error: &ureq::Error) -> String {
-    match error {
-        ureq::Error::Io(e) => match e.kind() {
-            std::io::ErrorKind::ConnectionRefused => "nothing listens there".to_owned(),
-            std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock => {
-                "no answer in time".to_owned()
-            }
-            _ => e.to_string(),
-        },
-        ureq::Error::Timeout(_) => "no answer in time".to_owned(),
-        ureq::Error::HostNotFound => "no such host".to_owned(),
-        other => other.to_string(),
+/// A connection that failed, in a few words.
+fn reason(error: &std::io::Error) -> String {
+    use std::io::ErrorKind;
+    match error.kind() {
+        ErrorKind::ConnectionRefused => "nothing listens there".to_owned(),
+        ErrorKind::TimedOut | ErrorKind::WouldBlock => "no answer in time".to_owned(),
+        ErrorKind::UnexpectedEof => "the connection closed before an answer".to_owned(),
+        _ => error.to_string(),
     }
 }
 
@@ -456,6 +498,16 @@ mod wire {
     #[derive(Deserialize)]
     pub struct Read {
         pub text: String,
+    }
+
+    /// Where an imkr with TLS serves the apps (`GET /api/tls`).
+    #[derive(Deserialize)]
+    pub struct Tls {
+        /// None: the host asked.
+        #[serde(default)]
+        pub host: Option<String>,
+        pub port: u16,
+        pub fingerprint: String,
     }
 
     #[derive(Deserialize)]
@@ -597,6 +649,22 @@ mod tests {
     const STATE: &str = include_str!("../tests/fixtures/state.json");
     const TOKEN: &str = "5f3a0c9e1b7d4a2f8e6c0b1a9d7f3e5c2b4a6d8f0e1c3b5a7d9f2e4c6b8a0d1f";
 
+    /// A pairing from before TLS, as an app keeps it.
+    fn paired(host: &str, port: u16, token: &str) -> Paired {
+        Paired {
+            token: token.into(),
+            name: "Pixel".into(),
+            machine: "proofbox".into(),
+            host: host.into(),
+            port,
+            fingerprint: None,
+        }
+    }
+
+    fn plain(host: &str, port: u16, token: &str) -> ImkrClient {
+        ImkrClient::new(paired(host, port, token))
+    }
+
     /// A machine that answers one request: `reply` gets the request head
     /// and body and says status and body. The request comes back from `join`.
     fn machine(
@@ -656,9 +724,7 @@ mod tests {
     #[test]
     fn the_state_is_read_into_the_cores_own_records() {
         let (port, served) = machine(|head, _| checks_token(head, STATE));
-        let state = ImkrClient::new("127.0.0.1".into(), port, TOKEN.into())
-            .state()
-            .unwrap();
+        let state = plain("127.0.0.1", port, TOKEN).state().unwrap();
         let (head, _) = served.join().unwrap();
         assert!(head.starts_with("GET /api/state HTTP/1.1\r\n"), "{head}");
         assert_eq!(state.machine, "proofbox");
@@ -717,7 +783,7 @@ mod tests {
     #[test]
     fn a_token_the_machine_does_not_know_is_not_paired() {
         let (port, served) = machine(|head, _| checks_token(head, STATE));
-        let reply = ImkrClient::new("127.0.0.1".into(), port, "00".repeat(32)).state();
+        let reply = plain("127.0.0.1", port, &"00".repeat(32)).state();
         served.join().unwrap();
         assert_eq!(reply, Err(ClientError::NotPaired));
     }
@@ -730,7 +796,7 @@ mod tests {
             .local_addr()
             .unwrap()
             .port();
-        let reply = ImkrClient::new("127.0.0.1".into(), port, TOKEN.into()).state();
+        let reply = plain("127.0.0.1", port, TOKEN).state();
         let Err(ClientError::Unreachable {
             host,
             port: at,
@@ -746,7 +812,7 @@ mod tests {
     #[test]
     fn send_posts_what_the_page_posts() {
         let (port, served) = machine(|head, _| checks_token(head, r#"{"ok":true}"#));
-        ImkrClient::new("127.0.0.1".into(), port, TOKEN.into())
+        plain("127.0.0.1", port, TOKEN)
             .send(Some("laptop".into()), "main", 4, "yes", true)
             .unwrap();
         let (head, body) = served.join().unwrap();
@@ -762,7 +828,7 @@ mod tests {
     #[test]
     fn keys_go_by_the_names_imkr_web_knows() {
         let (port, served) = machine(|head, _| checks_token(head, r#"{"pane":4}"#));
-        ImkrClient::new("127.0.0.1".into(), port, TOKEN.into())
+        plain("127.0.0.1", port, TOKEN)
             .keys(
                 None,
                 "work",
@@ -793,7 +859,7 @@ mod tests {
     fn a_pane_is_read_as_its_text() {
         let (port, served) =
             machine(|head, _| checks_token(head, r#"{"text":"$ echo hi\nhi\n$ "}"#));
-        let text = ImkrClient::new("127.0.0.1".into(), port, TOKEN.into())
+        let text = plain("127.0.0.1", port, TOKEN)
             .read(Some("laptop".into()), "work", 2)
             .unwrap();
         let (head, body) = served.join().unwrap();
@@ -810,8 +876,7 @@ mod tests {
     fn what_the_machine_says_comes_through() {
         let (port, served) =
             machine(|_, _| (409, r#"{"error":"session gone does not run"}"#.to_owned()));
-        let reply = ImkrClient::new("127.0.0.1".into(), port, TOKEN.into())
-            .send(None, "gone", 0, "x", false);
+        let reply = plain("127.0.0.1", port, TOKEN).send(None, "gone", 0, "x", false);
         served.join().unwrap();
         let error = reply.unwrap_err();
         assert_eq!(
@@ -841,6 +906,7 @@ mod tests {
             host: "127.0.0.1".into(),
             port,
             code: "ABCD-EFGH".into(),
+            fingerprint: None,
         };
         let paired = pair(link, "Pixel").unwrap();
         let (head, body) = served.join().unwrap();
@@ -862,6 +928,7 @@ mod tests {
                 machine: "laptop".into(),
                 host: "127.0.0.1".into(),
                 port,
+                fingerprint: None,
             }
         );
     }
@@ -873,6 +940,7 @@ mod tests {
             host: "127.0.0.1".into(),
             port,
             code: "ZZZZ-ZZZZ".into(),
+            fingerprint: None,
         };
         let reply = pair(link, "Pixel");
         served.join().unwrap();
@@ -894,6 +962,7 @@ mod tests {
             host: "127.0.0.1".into(),
             port,
             code: "ABCD-EFGH".into(),
+            fingerprint: None,
         };
         let reply = pair(link, "proofbox");
         served.join().unwrap();
@@ -931,11 +1000,12 @@ mod tests {
         ] {
             assert!(!inside(ip.parse().unwrap()), "{ip}");
         }
-        let at = endpoint("[::1]", 4657).unwrap();
-        assert_eq!(at.url("api/state"), "http://[::1]:4657/api/state");
-        let at = endpoint("100.64.1.2", 4657).unwrap();
-        assert_eq!(at.url("api/state"), "http://100.64.1.2:4657/api/state");
-        assert!(endpoint("localhost", 4657).is_ok());
+        let at = endpoint("[::1]", 4657, None).unwrap();
+        assert_eq!(at.addr, "[::1]:4657".parse().unwrap());
+        assert_eq!(at.transport, Transport::PlainInVpn);
+        let at = endpoint("100.64.1.2", 4657, None).unwrap();
+        assert_eq!(at.addr, "100.64.1.2:4657".parse().unwrap());
+        assert!(endpoint("localhost", 4657, None).is_ok());
     }
 
     #[test]
@@ -945,7 +1015,7 @@ mod tests {
         let refused = ClientError::NotInVpn {
             host: "192.0.2.7".into(),
         };
-        let client = ImkrClient::new("192.0.2.7".into(), 4657, TOKEN.into());
+        let client = plain("192.0.2.7", 4657, TOKEN);
         assert_eq!(client.state(), Err(refused.clone()));
         assert_eq!(
             client.send(None, "main", 0, "x", true),
@@ -955,6 +1025,7 @@ mod tests {
             host: "192.0.2.7".into(),
             port: 4657,
             code: "ABCD-EFGH".into(),
+            fingerprint: None,
         };
         assert_eq!(pair(link, "Pixel"), Err(refused.clone()));
         assert!(refused.to_string().contains("VPN"), "{refused}");
@@ -962,7 +1033,7 @@ mod tests {
 
     #[test]
     fn the_token_shows_nowhere_but_in_its_header() {
-        let client = ImkrClient::new("127.0.0.1".into(), 1, TOKEN.into());
+        let client = plain("127.0.0.1", 1, TOKEN);
         let debug = format!("{client:?}");
         assert!(
             !debug.contains(TOKEN) && debug.contains(REDACTED),
@@ -974,6 +1045,7 @@ mod tests {
             machine: "laptop".into(),
             host: "100.64.1.2".into(),
             port: 4657,
+            fingerprint: None,
         };
         let debug = format!("{paired:?}");
         assert!(!debug.contains(TOKEN) && debug.contains("Pixel"), "{debug}");
@@ -981,14 +1053,14 @@ mod tests {
         let (port, served) = machine(|head, _| {
             let said = head
                 .lines()
-                .find(|l| l.starts_with("authorization"))
+                .find(|l| l.to_ascii_lowercase().starts_with("authorization"))
                 .unwrap_or_default();
             (
                 409,
                 serde_json::json!({ "error": format!("got {said}") }).to_string(),
             )
         });
-        let client = ImkrClient::new("127.0.0.1".into(), port, TOKEN.into());
+        let client = plain("127.0.0.1", port, TOKEN);
         let error = client.send(None, "main", 0, "x", true).unwrap_err();
         let (head, body) = served.join().unwrap();
         assert!(!format!("{error} {error:?}").contains(TOKEN), "{error:?}");
@@ -1002,6 +1074,298 @@ mod tests {
         assert_eq!(head.matches(TOKEN).count(), 1, "{head}");
     }
 
+    /// A certificate and its key, as `imkr remote` makes them.
+    struct Identity {
+        cert: rustls::pki_types::CertificateDer<'static>,
+        key: rustls::pki_types::PrivateKeyDer<'static>,
+    }
+
+    impl Identity {
+        fn new() -> Self {
+            let made = rcgen::generate_simple_self_signed(vec!["imkr-remote".into()]).unwrap();
+            Identity {
+                cert: made.cert.der().clone(),
+                key: rustls::pki_types::PrivatePkcs8KeyDer::from(made.signing_key.serialize_der())
+                    .into(),
+            }
+        }
+
+        fn fingerprint(&self) -> String {
+            http::fingerprint_text(&http::fingerprint(&self.cert))
+        }
+    }
+
+    /// Shows a server's certificate and signs its handshake with `key`,
+    /// whether that is the certificate's key or not.
+    #[derive(Debug)]
+    struct Shows(std::sync::Arc<rustls::sign::CertifiedKey>);
+
+    impl rustls::server::ResolvesServerCert for Shows {
+        fn resolve(
+            &self,
+            _: rustls::server::ClientHello<'_>,
+        ) -> Option<std::sync::Arc<rustls::sign::CertifiedKey>> {
+            Some(self.0.clone())
+        }
+    }
+
+    /// A machine on TLS that shows `shown`'s certificate, signs with the key
+    /// of `signs`, and answers one request as `reply` says. `join` gives the
+    /// request, or None when no request came through the handshake.
+    fn tls_machine(
+        shown: &Identity,
+        signs: &Identity,
+        reply: impl FnOnce(&str, &str) -> (u16, String) + Send + 'static,
+    ) -> (u16, std::thread::JoinHandle<Option<(String, String)>>) {
+        let provider = std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let key = provider
+            .key_provider
+            .load_private_key(signs.key.clone_key())
+            .unwrap();
+        let certified = rustls::sign::CertifiedKey::new(vec![shown.cert.clone()], key);
+        let config = std::sync::Arc::new(
+            rustls::ServerConfig::builder_with_provider(provider)
+                .with_protocol_versions(&[&rustls::version::TLS13])
+                .unwrap()
+                .with_no_client_auth()
+                .with_cert_resolver(std::sync::Arc::new(Shows(std::sync::Arc::new(certified)))),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let served = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let connection = rustls::ServerConnection::new(config).unwrap();
+            let mut reader = BufReader::new(rustls::StreamOwned::new(connection, stream));
+            let mut head = String::new();
+            loop {
+                let mut line = String::new();
+                // A refused handshake ends here: no request came.
+                reader.read_line(&mut line).ok()?;
+                if line == "\r\n" || line.is_empty() {
+                    break;
+                }
+                head.push_str(&line);
+            }
+            let length = head
+                .lines()
+                .find_map(|l| {
+                    let (k, v) = l.split_once(':')?;
+                    k.eq_ignore_ascii_case("content-length")
+                        .then(|| v.trim().parse::<usize>().ok())?
+                })
+                .unwrap_or(0);
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).ok()?;
+            let body = String::from_utf8(body).unwrap();
+            let (status, answer) = reply(&head, &body);
+            let stream = reader.get_mut();
+            write!(
+                stream,
+                "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\n\
+                 Content-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+                answer.len()
+            )
+            .ok()?;
+            stream.conn.send_close_notify();
+            stream.flush().ok()?;
+            Some((head, body))
+        });
+        (port, served)
+    }
+
+    fn pinned(port: u16, fingerprint: &str) -> ImkrClient {
+        ImkrClient::new(Paired {
+            fingerprint: Some(fingerprint.into()),
+            ..paired("127.0.0.1", port, TOKEN)
+        })
+    }
+
+    #[test]
+    fn the_pinned_certificate_connects() {
+        let machine = Identity::new();
+        let (port, served) = tls_machine(&machine, &machine, |head, _| checks_token(head, STATE));
+        let state = pinned(port, &machine.fingerprint()).state().unwrap();
+        assert_eq!(state.machine, "proofbox");
+        let (head, _) = served.join().unwrap().expect("a request over TLS");
+        assert!(head.starts_with("GET /api/state HTTP/1.1\r\n"), "{head}");
+        // The pairing keeps the fingerprint as text in any form a link had.
+        let shown = machine.fingerprint().to_uppercase();
+        let (port, served) = tls_machine(&machine, &machine, |head, _| checks_token(head, STATE));
+        assert!(pinned(port, &shown).state().is_ok());
+        served.join().unwrap();
+    }
+
+    #[test]
+    fn another_certificate_is_refused_before_anything_is_sent() {
+        let machine = Identity::new();
+        let impostor = Identity::new();
+        let (port, served) = tls_machine(&impostor, &impostor, |head, _| checks_token(head, STATE));
+        let refused = pinned(port, &machine.fingerprint()).state();
+        assert_eq!(
+            refused,
+            Err(ClientError::WrongCertificate {
+                host: "127.0.0.1".into()
+            })
+        );
+        let said = refused.unwrap_err().to_string();
+        assert!(
+            said.contains("pair again") && said.contains("in between"),
+            "{said}"
+        );
+        // Neither the request nor the token reached it.
+        assert_eq!(served.join().unwrap(), None);
+    }
+
+    #[test]
+    fn the_right_certificate_without_its_key_is_refused() {
+        // The certificate is public: an impostor can show it, but cannot sign
+        // the handshake with its key. Only the signature check tells.
+        let machine = Identity::new();
+        let impostor = Identity::new();
+        let (port, served) = tls_machine(&machine, &impostor, |head, _| checks_token(head, STATE));
+        let refused = pinned(port, &machine.fingerprint()).state();
+        assert_eq!(
+            refused,
+            Err(ClientError::WrongCertificate {
+                host: "127.0.0.1".into()
+            })
+        );
+        assert_eq!(served.join().unwrap(), None);
+    }
+
+    #[test]
+    fn a_damaged_fingerprint_never_falls_back_to_plain_http() {
+        let (port, served) = machine(|head, _| checks_token(head, STATE));
+        let refused = pinned(port, "not a fingerprint").state();
+        assert_eq!(
+            refused,
+            Err(ClientError::WrongCertificate {
+                host: "127.0.0.1".into()
+            })
+        );
+        // The machine takes one connection: if the client had made one, it
+        // would have been the first. It is this probe instead.
+        let mut probe = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        probe.write_all(b"GET /probe HTTP/1.1\r\n\r\n").unwrap();
+        let (head, _) = served.join().unwrap();
+        assert!(head.starts_with("GET /probe "), "{head}");
+    }
+
+    #[test]
+    fn with_a_pinned_certificate_a_lan_address_is_tried() {
+        // Plain HTTP refuses it before connecting; TLS goes there. TEST-NET-1
+        // answers nobody: the attempt itself is what shows.
+        let lan = ImkrClient {
+            limits: QUICK,
+            ..ImkrClient::new(Paired {
+                fingerprint: Some("ab".repeat(32)),
+                ..paired("192.0.2.7", 4658, TOKEN)
+            })
+        };
+        let Err(ClientError::Unreachable { host, .. }) = lan.state() else {
+            panic!("tried and failed to connect");
+        };
+        assert_eq!(host, "192.0.2.7");
+        assert_eq!(
+            plain("192.0.2.7", 4658, TOKEN).state(),
+            Err(ClientError::NotInVpn {
+                host: "192.0.2.7".into()
+            })
+        );
+    }
+
+    #[test]
+    fn pairing_over_tls_keeps_the_certificate() {
+        let machine = Identity::new();
+        let (port, served) = tls_machine(&machine, &machine, |_, _| {
+            (
+                200,
+                format!(r#"{{"token":"{TOKEN}","name":"Pixel","machine":"proofbox"}}"#),
+            )
+        });
+        let link = PairLink {
+            host: "127.0.0.1".into(),
+            port,
+            code: "ABCD-EFGH".into(),
+            fingerprint: Some(machine.fingerprint()),
+        };
+        let paired = pair(link, "Pixel").unwrap();
+        assert_eq!(paired.fingerprint, Some(machine.fingerprint()));
+        assert_eq!(paired.port, port);
+        let (head, body) = served.join().unwrap().unwrap();
+        assert!(head.starts_with("POST /api/pair HTTP/1.1\r\n"), "{head}");
+        assert!(body.contains("ABCD-EFGH"), "{body}");
+    }
+
+    #[test]
+    fn a_pairing_from_before_tls_moves_to_it() {
+        let machine = Identity::new();
+        let (tls_port, over_tls) =
+            tls_machine(&machine, &machine, |head, _| checks_token(head, STATE));
+        let offer = format!(
+            r#"{{"host":null,"port":{tls_port},"fingerprint":"{}"}}"#,
+            machine.fingerprint().to_uppercase()
+        );
+        let (port, asked) = machine_answering(offer);
+        let moved = upgrade_to_tls(paired("127.0.0.1", port, TOKEN))
+            .unwrap()
+            .expect("moved");
+        assert_eq!(
+            moved,
+            Paired {
+                port: tls_port,
+                fingerprint: Some(machine.fingerprint()),
+                ..paired("127.0.0.1", port, TOKEN)
+            }
+        );
+        let (head, _) = asked.join().unwrap();
+        assert!(head.starts_with("GET /api/tls HTTP/1.1\r\n"), "{head}");
+        // Proven over TLS before it was handed back.
+        let (head, _) = over_tls.join().unwrap().expect("state over TLS");
+        assert!(head.starts_with("GET /api/state HTTP/1.1\r\n"), "{head}");
+        // Nothing more to move.
+        assert_eq!(upgrade_to_tls(moved), Ok(None));
+    }
+
+    #[test]
+    fn an_imkr_without_tls_stays_plain_and_a_wrong_offer_is_not_kept() {
+        let (port, served) = machine(|_, _| (404, r#"{"error":"nothing here"}"#.to_owned()));
+        assert_eq!(upgrade_to_tls(paired("127.0.0.1", port, TOKEN)), Ok(None));
+        served.join().unwrap();
+        // Offered a certificate the TLS port does not show: not moved.
+        let machine = Identity::new();
+        let impostor = Identity::new();
+        let (tls_port, over_tls) =
+            tls_machine(&impostor, &impostor, |head, _| checks_token(head, STATE));
+        let offer = format!(
+            r#"{{"port":{tls_port},"fingerprint":"{}"}}"#,
+            machine.fingerprint()
+        );
+        let (port, asked) = machine_answering(offer);
+        assert_eq!(
+            upgrade_to_tls(paired("127.0.0.1", port, TOKEN)),
+            Err(ClientError::WrongCertificate {
+                host: "127.0.0.1".into()
+            })
+        );
+        asked.join().unwrap();
+        assert_eq!(over_tls.join().unwrap(), None);
+        // Asked only over plain HTTP inside a VPN: not from a LAN address.
+        assert_eq!(
+            upgrade_to_tls(paired("192.0.2.7", 4657, TOKEN)),
+            Err(ClientError::NotInVpn {
+                host: "192.0.2.7".into()
+            })
+        );
+    }
+
+    fn machine_answering(answer: String) -> (u16, std::thread::JoinHandle<(String, String)>) {
+        machine(move |head, _| checks_token(head, &answer))
+    }
+
     const QUICK: Limits = Limits {
         connect: Duration::from_millis(500),
         call: Duration::from_millis(400),
@@ -1011,7 +1375,7 @@ mod tests {
     fn quick(port: u16) -> ImkrClient {
         ImkrClient {
             limits: QUICK,
-            ..ImkrClient::new("127.0.0.1".into(), port, TOKEN.into())
+            ..plain("127.0.0.1", port, TOKEN)
         }
     }
 
@@ -1081,7 +1445,7 @@ mod tests {
                 body: 1024,
                 ..LIMITS
             },
-            ..ImkrClient::new("127.0.0.1".into(), port, TOKEN.into())
+            ..plain("127.0.0.1", port, TOKEN)
         }
         .state();
         assert_eq!(

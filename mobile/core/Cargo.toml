@@ -16,11 +16,17 @@ crate-type = ["lib", "cdylib", "staticlib"]
 # mobile/bindgen, and does not need to be built for every Android ABI.
 uniffi = { version = "0.33.0", default-features = false, features = ["macro-scaffolding"] }
 thiserror = "2"
-# Plain HTTP to `imkr remote`: the app reaches machines over a VPN or the LAN,
-# so no TLS stack and no compression.
-ureq = { version = "3.5.0", default-features = false }
+# HTTPS to `imkr remote`, trusting exactly the certificate of the pairing
+# link: TLS 1.3 only, with aws-lc-rs, rustls' default crypto and the one with
+# post-quantum key exchange (also the fingerprint's SHA-256).
+aws-lc-rs = "1.19.0"
+rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
+
+[dev-dependencies]
+# Certificates for the tests' TLS servers.
+rcgen = { version = "0.14.10", default-features = false, features = ["aws_lc_rs"] }
 
 [lints.clippy]
 pedantic = { level = "warn", priority = -1 }
