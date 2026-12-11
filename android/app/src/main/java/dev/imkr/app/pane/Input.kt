@@ -52,12 +52,14 @@ import dev.imkr.app.ui.Tipped
  * arrow sits in it, at its bottom right next to the last line: a tap types the
  * text and presses Enter, a long press offers to type it without Enter. The
  * keyboard symbol at its start switches to typing straight into the pane
- * ([DirectField]) and back; each visit starts with the field.
+ * ([DirectField]) and back; each visit starts with the field. When the machine
+ * turns speech into text, a microphone sits before the arrow ([DictateButton]).
  */
 @Composable
 internal fun Input(
     draft: TextFieldState,
     sending: Boolean,
+    dictation: DictationUi,
     actions: PaneActions,
 ) {
     val canSend = !sending && draft.text.isNotEmpty()
@@ -110,6 +112,7 @@ internal fun Input(
                 },
             )
         }
+        if (dictation.offered) DictateButton(dictation, actions)
         SendButton(canSend, sending, actions)
     }
 }

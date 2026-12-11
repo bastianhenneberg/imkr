@@ -9,8 +9,11 @@ import dev.imkr.app.notify.NoticeStore
 import dev.imkr.app.pairing.PairingLog
 import dev.imkr.app.pairing.PairingStore
 import dev.imkr.app.pairing.Stored
+import dev.imkr.app.pane.Microphone
+import dev.imkr.app.pane.MicrophoneException
 import dev.imkr.app.pane.PhoneSizeStore
 import dev.imkr.app.sessions.FoldStore
+import kotlinx.coroutines.delay
 import uniffi.imkr_mobile.AgentDot
 import uniffi.imkr_mobile.AgentState
 import uniffi.imkr_mobile.ClientException
@@ -95,6 +98,8 @@ class FakeCore : Core {
 
     /** What a push of "blocked" reads as; anything else is not a notice. */
     var pushed = NOTICE
+
+    override fun dictationLimitSeconds(): Int = 120
 
     override fun parseNotice(message: ByteArray): Notice =
         if (message.decodeToString() == "blocked") pushed else throw NoticeException.NotANotice()
@@ -457,6 +462,23 @@ class FakeClient : Client {
         answering()
     }
 
+    /** Whether the machine turns speech into text, or throws. */
+    var dictating: () -> Boolean = { false }
+
+    /** The recordings sent and their rate; what `dictate` answers, or throws. */
+    val dictated = mutableListOf<Pair<ByteArray, UInt>>()
+    var spoken: () -> String = { "" }
+
+    override fun dictation(): Boolean = dictating()
+
+    override fun dictate(
+        pcm: ByteArray,
+        sampleRate: UInt,
+    ): String {
+        dictated += pcm to sampleRate
+        return spoken()
+    }
+
     /** What `setPush` was told: target and kinds. */
     val pushes = mutableListOf<Pair<PushTarget?, List<NoticeKind>>>()
 
@@ -551,3 +573,38 @@ class FakeWatch(
         }
     }
 }
+
+/**
+ * A microphone that hears [heard] while held: it records until the button is let go
+ * (checked as often as the test's clock moves), or throws [failure].
+ */
+class FakeMicrophone : Microphone {
+    var heard = ByteArray(Microphone.BYTES_PER_SECOND)
+    var failure: MicrophoneException? = null
+
+    /** Recordings started, and how many of them are still running. */
+    var started = 0
+    var running = 0
+
+    override suspend fun record(
+        limitBytes: Int,
+        keepGoing: () -> Boolean,
+    ): ByteArray {
+        started++
+        failure?.let { throw it }
+        running++
+        try {
+            while (keepGoing() && heard.size < limitBytes) delay(POLL_MS)
+        } finally {
+            running--
+        }
+        return heard.copyOf(minOf(heard.size, limitBytes))
+    }
+
+    private companion object {
+        const val POLL_MS = 10L
+    }
+}
+
+/** Two minutes at the microphone's rate, as the core limits a recording. */
+const val DICTATION_BYTES = 120 * Microphone.BYTES_PER_SECOND

@@ -33,6 +33,9 @@ import dev.imkr.app.notify.NoticesViewModel
 import dev.imkr.app.pairing.PairScreen
 import dev.imkr.app.pairing.PairViewModel
 import dev.imkr.app.pairing.phoneName
+import dev.imkr.app.pane.DictateStep
+import dev.imkr.app.pane.Microphone
+import dev.imkr.app.pane.OnThePhone
 import dev.imkr.app.pane.PaneActions
 import dev.imkr.app.pane.PaneAddress
 import dev.imkr.app.pane.PaneHeading
@@ -125,7 +128,17 @@ private fun PaneEntry(
 ) {
     val pane =
         viewModel {
-            PaneViewModel(graph.core.connect(paired), graph.io, route.at, graph.phoneSize, graph.scope)
+            PaneViewModel(
+                graph.core.connect(paired),
+                graph.io,
+                route.at,
+                OnThePhone(
+                    graph.phoneSize,
+                    graph.microphone,
+                    graph.core.dictationLimitSeconds() * Microphone.BYTES_PER_SECOND,
+                ),
+                graph.scope,
+            )
         }
     val windows =
         viewModel {
@@ -167,8 +180,12 @@ private fun PaneEntry(
                     val label = resources.getString(R.string.pane_label, pane.program, at.session)
                     navigation.switchTo(Route.Pane(at, label))
                 }
+
+                override fun dictate(step: DictateStep) = pane.dictation.take(step)
             }
         }
+    // No recording in the background: leaving the app drops what is being recorded.
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { pane.dictation.cancel() }
     val heading = PaneHeading(route.label, session, route.at.pane, navigation.paneLayout)
     PaneScreen(heading, state, pane.draft, actions)
 }

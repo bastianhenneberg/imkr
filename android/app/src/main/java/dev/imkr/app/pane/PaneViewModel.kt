@@ -47,6 +47,18 @@ data class PaneUiState(
     val unpaired: Boolean = false,
     /** The pane takes the phone's size ("Phone size"), see [PhoneSizeStore]. */
     val phoneSize: Boolean = true,
+    /** The microphone in the input: shown or not, recording, and what to say. */
+    val dictation: DictationUi = DictationUi(),
+)
+
+/**
+ * What a pane uses of the phone itself: the stored "phone size" choice
+ * ([sizes]) and the [microphone], recording at most [dictationBytes].
+ */
+class OnThePhone(
+    val sizes: PhoneSizeStore,
+    val microphone: Microphone,
+    val dictationBytes: Int,
 )
 
 /**
@@ -61,17 +73,25 @@ data class PaneUiState(
  * its own size back at once; should the phone vanish without a word, the
  * machine gives it back when that while is over. [leaving] runs this last
  * call after the screen is gone, and closes [client] after it.
+ *
+ * When the machine turns speech into text, [dictation] records from the
+ * [phone]'s microphone while its button is held and puts the text into the draft.
  */
 class PaneViewModel(
     private val client: Client,
     private val io: CoroutineDispatcher,
     private val at: PaneAddress,
-    private val sizes: PhoneSizeStore,
+    phone: OnThePhone,
     private val leaving: CoroutineScope,
     pollEvery: Duration = 2.seconds,
 ) : ViewModel() {
     /** What is about to be typed. */
     val draft = TextFieldState()
+
+    /** Dictating into [draft]. */
+    val dictation = Dictation(viewModelScope, io, client, phone.microphone, draft, phone.dictationBytes)
+
+    private val sizes = phone.sizes
 
     /** Something was typed: read again now (when reading, not watching). */
     private val rereads = Channel<Unit>(Channel.CONFLATED)
@@ -146,15 +166,16 @@ class PaneViewModel(
         }
 
     val state: StateFlow<PaneUiState> =
-        combine(reading, typing, phoneSize) { read, typed, phone ->
+        combine(reading, typing, phoneSize, dictation.state) { read, typed, phone, spoken ->
             PaneUiState(
                 text = read.text,
                 spans = read.spans,
                 readProblem = read.problem,
                 sending = typed.sending,
                 sendProblem = typed.problem,
-                unpaired = read.unpaired || typed.unpaired,
+                unpaired = read.unpaired || typed.unpaired || spoken.problem == Problem.NotPaired,
                 phoneSize = phone,
+                dictation = spoken,
             )
         }.stateIn(
             viewModelScope,

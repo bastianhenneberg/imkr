@@ -38,6 +38,9 @@ interface Core {
      */
     fun upgradeToTls(paired: Paired): Paired?
 
+    /** The longest recording a client dictates, in seconds. */
+    fun dictationLimitSeconds(): Int
+
     /** Reads a message the machine pushed; throws `NoticeException`. */
     fun parseNotice(message: ByteArray): Notice
 
@@ -91,6 +94,8 @@ object RustCore : Core {
     override fun connect(paired: Paired): Client = RustClient(paired, ImkrClient(paired))
 
     override fun upgradeToTls(paired: Paired): Paired? = uniffi.imkr_mobile.upgradeToTls(paired)
+
+    override fun dictationLimitSeconds(): Int = uniffi.imkr_mobile.dictationLimitSeconds().toInt()
 
     override fun parseNotice(message: ByteArray): Notice = uniffi.imkr_mobile.parseNotice(message)
 

@@ -2,7 +2,9 @@
 
 package dev.imkr.app.pane
 
+import dev.imkr.app.DICTATION_BYTES
 import dev.imkr.app.FakeClient
+import dev.imkr.app.FakeMicrophone
 import dev.imkr.app.FakePhoneSizeStore
 import dev.imkr.app.FakeWatch
 import dev.imkr.app.MainDispatcherRule
@@ -61,7 +63,7 @@ class PaneWatchingTest {
             client,
             io,
             at,
-            sizes,
+            OnThePhone(sizes, FakeMicrophone(), DICTATION_BYTES),
             leaving,
             pollEvery = 2.seconds,
         )

@@ -97,6 +97,10 @@ class PaneScreenTest {
             override fun switchTo(pane: Pane) {
                 asked += "to ${pane.id}"
             }
+
+            override fun dictate(step: DictateStep) {
+                asked += "dictate $step"
+            }
         }
 
     private fun show(state: PaneUiState) {

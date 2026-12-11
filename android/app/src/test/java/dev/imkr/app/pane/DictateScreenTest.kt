@@ -1,0 +1,153 @@
+package dev.imkr.app.pane
+
+import android.Manifest
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertTouchHeightIsEqualTo
+import androidx.compose.ui.test.assertTouchWidthIsEqualTo
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
+import dev.imkr.app.core.Problem
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import uniffi.imkr_mobile.Pane
+import uniffi.imkr_mobile.PaneFit
+import uniffi.imkr_mobile.PaneKey
+
+@RunWith(RobolectricTestRunner::class)
+class DictateScreenTest {
+    @get:Rule val compose = createComposeRule()
+
+    private val asked = mutableListOf<String>()
+
+    private val actions =
+        object : PaneActions {
+            override fun send(enter: Boolean) {
+                asked += "send"
+            }
+
+            override fun key(key: PaneKey) = Unit
+
+            override fun direct(typed: List<Typed>) = Unit
+
+            override fun back() = Unit
+
+            override fun fit(fit: PaneFit) = Unit
+
+            override fun phoneSize(on: Boolean) = Unit
+
+            override fun showLayout(on: Boolean) = Unit
+
+            override fun switchTo(pane: Pane) = Unit
+
+            override fun dictate(step: DictateStep) {
+                asked += step.toString()
+            }
+        }
+
+    private val offered = DictationUi(offered = true, limitSeconds = 120)
+
+    /** What the screen shows of dictation now: changed in place, the screen set up once. */
+    private var dictation by mutableStateOf(DictationUi())
+    private var shown = false
+
+    private fun show(now: DictationUi) {
+        dictation = now
+        if (!shown) {
+            shown = true
+            compose.setContent {
+                val state = PaneUiState(text = "$ ", dictation = dictation)
+                PaneScreen(PaneHeading("claude in work"), state, TextFieldState(), actions)
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    private fun allowMicrophone() {
+        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.RECORD_AUDIO)
+    }
+
+    @Test
+    fun `without a service at the machine there is no microphone`() {
+        show(DictationUi())
+        compose.onNodeWithTag(DICTATE_TAG).assertDoesNotExist()
+    }
+
+    @Test
+    fun `held it records, let go it stops, and a tap still lands within 48 dp`() {
+        allowMicrophone()
+        show(offered)
+        val microphone = compose.onNodeWithTag(DICTATE_TAG)
+        microphone.assertTouchWidthIsEqualTo(48.dp).assertTouchHeightIsEqualTo(48.dp)
+        microphone.performTouchInput {
+            down(center)
+            advanceEventTime(800)
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(listOf("Start", "Stop"), asked)
+    }
+
+    @Test
+    fun `a press taken away by another gesture is dropped, not sent`() {
+        allowMicrophone()
+        show(offered)
+        compose.onNodeWithTag(DICTATE_TAG).performTouchInput {
+            down(center)
+            advanceEventTime(300)
+            cancel()
+        }
+        compose.waitForIdle()
+        assertEquals(listOf("Start", "Cancel"), asked)
+    }
+
+    @Test
+    fun `without the permission a press records nothing`() {
+        show(offered)
+        compose.onNodeWithTag(DICTATE_TAG).performTouchInput {
+            down(center)
+            advanceEventTime(800)
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(emptyList<String>(), asked)
+    }
+
+    @Test
+    fun `a screen reader starts with one activation and stops with the next`() {
+        allowMicrophone()
+        show(offered)
+        compose.onNodeWithContentDescription("Hold to dictate").performSemanticsAction(SemanticsActions.OnClick)
+        show(offered.copy(phase = DictationPhase.Recording))
+        compose.onNodeWithContentDescription("Hold to dictate").performSemanticsAction(SemanticsActions.OnClick)
+        assertEquals(listOf("Start", "Stop"), asked)
+    }
+
+    @Test
+    fun `the line over the input says what dictation does and what went wrong`() {
+        show(offered.copy(phase = DictationPhase.Recording))
+        compose.onNodeWithText("Listening 0:00, release to stop").assertExists()
+        show(offered.copy(phase = DictationPhase.Turning))
+        compose.onNodeWithText("Turning speech into text…").assertExists()
+        val failed = "the speech-to-text service at 127.0.0.1:8092 failed (502)"
+        show(offered.copy(problem = Problem.Server(502, failed)))
+        compose.onNodeWithText("The machine said: $failed (HTTP 502).").assertExists()
+        show(offered.copy(note = DictationNote.RefusedForGood))
+        compose.onNodeWithText("allow it for imkr in Android's settings", substring = true).assertExists()
+        show(offered.copy(note = DictationNote.LimitReached))
+        compose.onNodeWithText("Stopped at 2 minutes: the text so far is in the field.").assertExists()
+    }
+}

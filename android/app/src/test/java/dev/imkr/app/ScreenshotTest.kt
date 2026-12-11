@@ -19,6 +19,10 @@ import androidx.compose.ui.test.swipe
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.github.takahirom.roborazzi.captureScreenRoboImage
+import dev.imkr.app.core.Problem
+import dev.imkr.app.pane.DictateStep
+import dev.imkr.app.pane.DictationPhase
+import dev.imkr.app.pane.DictationUi
 import dev.imkr.app.pane.PaneActions
 import dev.imkr.app.pane.PaneAddress
 import dev.imkr.app.pane.PaneHeading
@@ -105,6 +109,8 @@ class ScreenshotTest {
             override fun showLayout(on: Boolean) = Unit
 
             override fun switchTo(pane: Pane) = Unit
+
+            override fun dictate(step: DictateStep) = Unit
         }
 
     private fun capture(
@@ -396,6 +402,46 @@ class ScreenshotTest {
         }
         compose.onRoot().captureRoboImage("src/test/screenshots/pane_colours.png")
     }
+
+    /** A shell pane with the microphone in its input, dictation as [dictation] says, [draft] in the field. */
+    private fun dictating(
+        name: String,
+        dictation: DictationUi,
+        draft: String = "",
+    ) = capture(name) {
+        val text = listOf("$ git status", "On branch diktieren", "nothing to commit", "$ ").joinToString("\n")
+        val state = PaneUiState(text = text, dictation = dictation)
+        PaneScreen(PaneHeading("zsh in work"), state, TextFieldState(draft), paneActions)
+    }
+
+    private val offered = DictationUi(offered = true, limitSeconds = 120)
+
+    private companion object {
+        const val FAILED_SERVICE = "the speech-to-text service at 127.0.0.1:8092 failed (502): CUDA out of memory"
+    }
+
+    @Test
+    fun `the microphone sits before the send arrow when the machine dictates`() = dictating("dictate_offered", offered)
+
+    @Test
+    fun `held, the microphone records and the line says so`() =
+        dictating("dictate_recording", offered.copy(phase = DictationPhase.Recording))
+
+    @Test
+    fun `let go, the text waits in the field`() =
+        dictating("dictate_text", offered, draft = "Der Keeper soll die Pane rebasen und den Commit pushen.")
+
+    @Test
+    fun `a failing service is said over the input`() =
+        dictating(
+            "dictate_failed",
+            offered.copy(
+                problem = Problem.Server(502, FAILED_SERVICE),
+            ),
+        )
+
+    @Test
+    fun `without a service there is no microphone`() = dictating("dictate_none", DictationUi())
 
     @Test
     fun `with phone size the pane is as wide as the phone, at a readable size`() {

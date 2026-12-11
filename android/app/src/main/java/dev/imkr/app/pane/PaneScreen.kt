@@ -72,8 +72,9 @@ fun PaneScreen(
             ) {
                 state.readProblem?.let { Problem(stringResource(R.string.pane_stale, problemText(it))) }
                 state.sendProblem?.let { Problem(problemText(it)) }
+                DictationLine(state.dictation)
                 KeyBar(enabled = !state.sending, onKey = actions::key)
-                Input(draft, state.sending, actions)
+                Input(draft, state.sending, state.dictation, actions)
             }
         }
     }

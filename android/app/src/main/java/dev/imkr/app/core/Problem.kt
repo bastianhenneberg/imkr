@@ -37,6 +37,11 @@ sealed interface Problem {
         val detail: String,
     ) : Problem
 
+    /** A recording to dictate that the core would not send: too long, empty. */
+    data class Recording(
+        val detail: String,
+    ) : Problem
+
     /** The core failed (a Rust panic): a bug in imkr, not in the network. */
     data class Internal(
         val detail: String,
@@ -76,4 +81,5 @@ fun ClientException.toProblem(): Problem =
         is ClientException.WrongCertificate -> Problem.WrongCertificate(host)
         is ClientException.Unreachable -> Problem.Unreachable(host, port.toInt(), reason)
         is ClientException.Server -> Problem.Server(status.toInt(), detail)
+        is ClientException.Recording -> Problem.Recording(detail)
     }

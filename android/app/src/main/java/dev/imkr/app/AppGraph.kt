@@ -19,6 +19,8 @@ import dev.imkr.app.pairing.KeystorePairingStore
 import dev.imkr.app.pairing.PairingLog
 import dev.imkr.app.pairing.PairingStore
 import dev.imkr.app.pairing.SharedPairingStore
+import dev.imkr.app.pane.AudioMicrophone
+import dev.imkr.app.pane.Microphone
 import dev.imkr.app.pane.PhoneSizeStore
 import dev.imkr.app.pane.PreferencesPhoneSizeStore
 import dev.imkr.app.sessions.FoldStore
@@ -53,6 +55,9 @@ class AppGraph(
 
     /** The machine's latest answer, for the session list and the window tabs over a pane. */
     val seen = MutableStateFlow<State?>(null)
+
+    /** What dictation records with. */
+    val microphone: Microphone = AudioMicrophone(context, io)
 
     /** Whether panes take the phone's size, kept between starts. */
     val phoneSize: PhoneSizeStore = PreferencesPhoneSizeStore(context)

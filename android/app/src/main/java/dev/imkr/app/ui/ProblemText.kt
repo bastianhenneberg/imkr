@@ -38,6 +38,11 @@ fun problemText(problem: Problem): String =
             stringResource(R.string.problem_server, problem.detail, problem.status)
         }
 
+        // The core's own words: what to do with the recording.
+        is Problem.Recording -> {
+            problem.detail
+        }
+
         is Problem.Internal -> {
             stringResource(R.string.problem_internal, problem.detail)
         }
