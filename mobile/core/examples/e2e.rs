@@ -95,33 +95,7 @@ fn main() {
         "{}",
         serde_json::json!({ "step": "watch", "screen": watched, "stopped": watch.next() == Ok(None) })
     );
-    // Typed straight in, as the phone's direct mode does: text, a Backspace
-    // that takes its last character back, Enter. `cat` repeats the line.
-    // Shorter than the pane is wide: at its edge a terminal erases the
-    // character before the last (pending wrap), xterm as well.
-    client
-        .send(None, session, pane, "bs-ok-x", false)
-        .expect("typed");
-    client
-        .keys(
-            None,
-            session,
-            pane,
-            vec![PaneKey::Backspace, PaneKey::Enter],
-        )
-        .expect("backspace, enter");
-    let mut direct = String::new();
-    for _ in 0..30 {
-        direct = client.read(None, session, pane, None).expect("read").text;
-        if direct.lines().filter(|l| l.trim_end() == "bs-ok-").count() >= 2 {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(200));
-    }
-    println!(
-        "{}",
-        serde_json::json!({ "step": "direct", "screen": direct })
-    );
+    typed_direct(&client, session, pane);
     client
         .keys(None, session, pane, vec![PaneKey::CtrlC])
         .expect("keys");
@@ -352,5 +326,35 @@ fn upgrade(paired: &Paired, page_at: (String, u16)) {
             "same_as_link": moved.fingerprint == paired.fingerprint,
             "tls_state": state.machine,
             "again": upgrade_to_tls(moved).expect("nothing to do").is_some() })
+    );
+}
+
+/// Typed straight in, as the phone's direct mode does: text, a Backspace
+/// that takes its last character back, Enter. `cat` repeats the line.
+/// Shorter than the pane is wide: at its edge a terminal erases the
+/// character before the last (pending wrap), xterm as well.
+fn typed_direct(client: &ImkrClient, session: &str, pane: u64) {
+    client
+        .send(None, session, pane, "bs-ok-x", false)
+        .expect("typed");
+    client
+        .keys(
+            None,
+            session,
+            pane,
+            vec![PaneKey::Backspace, PaneKey::Enter],
+        )
+        .expect("backspace, enter");
+    let mut direct = String::new();
+    for _ in 0..30 {
+        direct = client.read(None, session, pane, None).expect("read").text;
+        if direct.lines().filter(|l| l.trim_end() == "bs-ok-").count() >= 2 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    println!(
+        "{}",
+        serde_json::json!({ "step": "direct", "screen": direct })
     );
 }
