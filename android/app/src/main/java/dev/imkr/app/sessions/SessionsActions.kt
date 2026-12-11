@@ -25,9 +25,6 @@ interface SessionsActions {
         open: Boolean,
     )
 
-    /** Opens the notification settings. */
-    fun notices()
-
-    /** Forgets the pairing on this phone. */
-    fun unpair()
+    /** Opens the settings; the machine lists this phone as [device]. */
+    fun settings(device: String)
 }

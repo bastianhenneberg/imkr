@@ -49,6 +49,9 @@ import dev.imkr.app.sessions.SessionsBar
 import dev.imkr.app.sessions.SessionsScreen
 import dev.imkr.app.sessions.SessionsUiState
 import dev.imkr.app.sessions.SessionsViewModel
+import dev.imkr.app.settings.SettingsActions
+import dev.imkr.app.settings.SettingsFacts
+import dev.imkr.app.settings.SettingsScreen
 import dev.imkr.app.ui.SecureWindow
 import uniffi.imkr_mobile.NoticeKind
 import uniffi.imkr_mobile.Paired
@@ -104,6 +107,10 @@ fun ImkrNavDisplay(
                     PaneEntry(graph, navigation, paired, route)
                 }
                 entry<Route.Questions> { route -> Questions(graph, navigation, route) }
+                entry<Route.Settings> { route ->
+                    val paired = navigation.paired ?: return@entry
+                    Settings(graph, navigation, paired, route)
+                }
             },
     )
 }
@@ -221,15 +228,6 @@ private fun Sessions(
                 graph.seen,
             )
         }
-    var notifying by rememberSaveable { mutableStateOf(false) }
-    // Read again when the settings close: the bell in the bar shows whether they are on.
-    var noticesOn by remember { mutableStateOf(graph.notices.load().on) }
-    if (notifying) {
-        Notices(graph) {
-            notifying = false
-            noticesOn = graph.notices.load().on
-        }
-    }
     // Collected only while the app is in the foreground: the polling stops behind it.
     val state by sessions.state.collectAsStateWithLifecycle()
     if (state == SessionsUiState.Unpaired) {
@@ -255,6 +253,34 @@ private fun Sessions(
                     open: Boolean,
                 ) = sessions.fold(key, open)
 
+                override fun settings(device: String) = navigation.open(Route.Settings(device))
+            }
+        }
+    SessionsScreen(SessionsBar(paired.machine, paired.name), state, actions)
+}
+
+/** The settings, with the notification settings over them when opened. */
+@Composable
+private fun Settings(
+    graph: AppGraph,
+    navigation: AppViewModel,
+    paired: Paired,
+    route: Route.Settings,
+) {
+    var notifying by rememberSaveable { mutableStateOf(false) }
+    // Read again when the notification settings close: the row says whether they are on.
+    var noticesOn by remember { mutableStateOf(graph.notices.load().on) }
+    if (notifying) {
+        Notices(graph) {
+            notifying = false
+            noticesOn = graph.notices.load().on
+        }
+    }
+    val actions =
+        remember(navigation) {
+            object : SettingsActions {
+                override fun back() = navigation.back()
+
                 override fun notices() {
                     notifying = true
                 }
@@ -262,7 +288,7 @@ private fun Sessions(
                 override fun unpair() = navigation.forget(reason = null)
             }
         }
-    SessionsScreen(SessionsBar(paired.machine, paired.name, noticesOn), state, actions)
+    SettingsScreen(SettingsFacts(paired.machine, route.device, noticesOn, graph.appVersion), actions)
 }
 
 /**

@@ -47,6 +47,11 @@ sealed interface Route {
         val session: String,
         val open: UInt? = null,
     ) : Route
+
+    /** The app's settings; the machine lists this phone as [device]. */
+    data class Settings(
+        val device: String,
+    ) : Route
 }
 
 /** Why the app asks to pair again. */

@@ -1,4 +1,4 @@
-package dev.imkr.app.sessions
+package dev.imkr.app.settings
 
 private val PLAIN = Regex("[A-Za-z0-9._+-]+")
 

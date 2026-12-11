@@ -34,6 +34,9 @@ import dev.imkr.app.sessions.SessionsActions
 import dev.imkr.app.sessions.SessionsBar
 import dev.imkr.app.sessions.SessionsScreen
 import dev.imkr.app.sessions.SessionsUiState
+import dev.imkr.app.settings.SettingsActions
+import dev.imkr.app.settings.SettingsFacts
+import dev.imkr.app.settings.SettingsScreen
 import dev.imkr.app.ui.ImkrTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -82,9 +85,7 @@ class ScreenshotTest {
                 session: String,
             ) = Unit
 
-            override fun notices() = Unit
-
-            override fun unpair() = Unit
+            override fun settings(device: String) = Unit
         }
 
     private val paneActions =
@@ -155,9 +156,23 @@ class ScreenshotTest {
         name: String,
         folds: Map<String, Boolean>,
     ) = capture(name) {
-        val bar = SessionsBar("codingmachine", "Pixel 9", notifying = true)
+        val bar = SessionsBar("codingmachine", "Pixel 9")
         SessionsScreen(bar, SessionsUiState.Shown(STATE, folds = folds), sessionActions)
     }
+
+    @Test
+    fun `the settings, unpairing set apart`() =
+        capture("settings") {
+            val actions =
+                object : SettingsActions {
+                    override fun back() = Unit
+
+                    override fun notices() = Unit
+
+                    override fun unpair() = Unit
+                }
+            SettingsScreen(SettingsFacts("codingmachine", "Pixel 9", notifying = true, version = "0.21.165"), actions)
+        }
 
     @Test
     fun `sessions as they start`() = sessions("sessions_start", emptyMap())
@@ -229,7 +244,7 @@ class ScreenshotTest {
         name: String,
         folds: Map<String, Boolean>,
     ) = capture(name) {
-        val bar = SessionsBar("codingmachine", "Pixel 9", notifying = false)
+        val bar = SessionsBar("codingmachine", "Pixel 9")
         SessionsScreen(bar, SessionsUiState.Shown(DEEP, folds = folds), sessionActions)
     }
 

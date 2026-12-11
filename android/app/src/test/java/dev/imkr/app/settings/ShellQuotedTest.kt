@@ -1,4 +1,4 @@
-package dev.imkr.app.sessions
+package dev.imkr.app.settings
 
 import org.junit.Assert.assertEquals
 import org.junit.Test

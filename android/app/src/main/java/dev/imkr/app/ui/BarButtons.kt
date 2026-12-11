@@ -13,6 +13,10 @@ import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.dp
+
+/** A top bar's height: its buttons' 48 dp, not Material's 64. */
+val BAR_HEIGHT = 48.dp
 
 /**
  * A button of a top bar: an [icon] named [label] for screen readers, the

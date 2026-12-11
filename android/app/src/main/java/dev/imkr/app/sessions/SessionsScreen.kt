@@ -6,26 +6,21 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.imkr.app.R
+import dev.imkr.app.ui.BAR_HEIGHT
 import dev.imkr.app.ui.BarButton
 import dev.imkr.app.ui.problemText
 
@@ -41,25 +36,16 @@ fun SessionsScreen(
     actions: SessionsActions,
     modifier: Modifier = Modifier,
 ) {
-    var asking by rememberSaveable { mutableStateOf(false) }
-    if (asking) {
-        // Renamed on the machine, the phone is listed under its new name: that is the one to forget.
-        val named = (state as? SessionsUiState.Shown)?.state?.device ?: bar.device
-        Unpair(bar.machine, named, onConfirm = actions::unpair, onDismiss = { asking = false })
-    }
+    // Renamed on the machine, the phone is listed under its new name: the one the settings name.
+    val device = (state as? SessionsUiState.Shown)?.state?.device ?: bar.device
     Scaffold(
         modifier = modifier,
         topBar = {
             TopAppBar(
                 title = { Text(bar.machine) },
+                expandedHeight = BAR_HEIGHT,
                 actions = {
-                    BarButton(
-                        icon = if (bar.notifying) R.drawable.ic_notice else R.drawable.ic_notices_off,
-                        label =
-                            stringResource(if (bar.notifying) R.string.notices_are_on else R.string.notices_are_off),
-                        onClick = actions::notices,
-                    )
-                    BarButton(R.drawable.ic_unpair, stringResource(R.string.unpair)) { asking = true }
+                    BarButton(R.drawable.ic_settings, stringResource(R.string.settings)) { actions.settings(device) }
                 },
             )
         },
@@ -87,23 +73,6 @@ fun SessionsScreen(
             }
         }
     }
-}
-
-/** Asks before forgetting, and says what stays on the machine. */
-@Composable
-private fun Unpair(
-    machine: String,
-    device: String,
-    onConfirm: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.unpair_title, machine)) },
-        text = { Text(stringResource(R.string.unpair_what, device, shellQuoted(device))) },
-        confirmButton = { TextButton(onClick = onConfirm) { Text(stringResource(R.string.unpair)) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.unpair_cancel)) } },
-    )
 }
 
 @Composable

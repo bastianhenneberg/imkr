@@ -10,6 +10,10 @@
 - Android app: over an open pane the title bar, the window tabs and the window's layout are
   lower, so the terminal shows more lines. The window's layout of panes is folded away to begin
   with: a symbol beside the phone in the bar unfolds it to pick a pane, and folds it again.
+- Android app: the session list's bar is lower and has one symbol, a gear, for a settings screen:
+  notifications (on or off; opens them), unpairing set apart at the bottom (it still asks
+  first), and the app's version and the machine it is paired with. The bell and the unpair
+  symbol are gone from the bar.
 
 ## 0.21.165 — 2026-12-11
 

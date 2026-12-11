@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.imkr.app.R
+import dev.imkr.app.ui.BAR_HEIGHT
 import dev.imkr.app.ui.BarToggle
 import dev.imkr.app.ui.problemText
 
@@ -125,9 +126,6 @@ private fun PaneBar(
         },
     )
 }
-
-/** The top bar's height: its buttons' 48 dp, not Material's 64. */
-internal val BAR_HEIGHT = 48.dp
 
 @Composable
 private fun Problem(text: String) {

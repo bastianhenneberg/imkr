@@ -219,7 +219,8 @@ browser. The app learns the version from the machine it already talks to (`/api/
 nobody else.
 
 The pairing is kept encrypted with a key in the phone's Keystore, and nothing in the app deletes
-it except *Unpair* or the machine refusing it. If the phone cannot read it (right after an update,
+it except *Unpair* (in the settings, behind the gear in the session list's bar, after a question)
+or the machine refusing it. If the phone cannot read it (right after an update,
 a Keystore that does not answer yet), the app says so on the pairing screen and keeps reading it
 for an hour, moving on to the sessions as soon as it reads. *Details* on that screen shows why
 each read failed (the exception, which key, where the key lives: StrongBox, TEE or software) and
@@ -243,7 +244,8 @@ shell), the program and how long it has been so, then its title. Lines as in a f
 machine, session, window and pane, and each bee to its session, down to a bee's bee's bee; each
 line, a little dimmer, has the colour of what it leads to (a window's, honey to a keeper or a
 bee). Rows are 40 dp high so more fits; the arrow before a session and `?1` still take a tap
-within 48 dp. The
+within 48 dp. The gear in the bar opens the settings: notifications, *Unpair* set apart at the
+bottom (it asks first), and under it the app's version and the machine it is paired with. The
 arrow before a session shuts it: its windows and its bees go, the session stays. Closed and stopped sessions (◌) wait in a *Closed (n)* group
 at the bottom of their machine, shut to begin with. What you open or shut stays so, also after
 the app restarts. Glyphs and colours are those of the TUI's built-in theme,
@@ -318,8 +320,8 @@ is done — also while it is closed. Nothing else to install or set up: the app 
 connection to the paired machine, the same TLS connection through your VPN it uses for
 everything else, and the machine sends each event down it the moment it happens.
 
-1. In the imkr app, tap the bell in the session list's bar (crossed out while notifications are
-   off; a long press on any symbol in a bar shows its name) and turn on **Notify me**. Android
+1. In the imkr app, tap the gear in the session list's bar (a long press on any symbol in a bar
+   shows its name), then **Notifications** (it says *On* or *Off*), and turn on **Notify me**. Android
    asks whether imkr may notify. Pick the kinds you want: waiting, a keeper's question, failed,
    account and — off to begin with — done. Each kind is a notification channel of its own in Android's settings, too.
 2. Let it run in the background: the settings show **Allow in the background** while Android
