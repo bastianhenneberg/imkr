@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.171 — 2026-12-12
 
 - *Later at the computer*: mark a session as one that wants you once you sit at a keyboard
   again — no note, just the mark. `◷` before its name in the sidebar, the session list and
