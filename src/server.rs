@@ -40,6 +40,8 @@ fn catch_stop_signals() {
 
 pub fn run() -> Result<()> {
     catch_stop_signals();
+    // What the config leaves out goes into the server's note instead.
+    crate::config::quiet();
     let path = socket_path()?;
     // After `imkr update` the socket is open already.
     let handover = upgrade::take();

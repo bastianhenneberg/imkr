@@ -73,10 +73,7 @@ pub fn push(args: &[String]) -> Result<()> {
     if args.first().map(String::as_str) != Some("test") || args.len() > 1 {
         bail!("usage: imkr push test");
     }
-    let (config, problem) = crate::config::Config::load();
-    if let Some(problem) = problem {
-        eprintln!("config: {problem}");
-    }
+    let (config, _) = crate::config::Config::load();
     let push = &config.push;
     let devices = crate::remote::push_targets("test");
     let live = crate::remote::any_device();

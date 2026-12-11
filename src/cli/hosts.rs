@@ -237,12 +237,36 @@ fn known_hosts() -> Result<Vec<String>> {
     Ok(hosts)
 }
 
-/// `imkr settings <sync [--yes] [HOST…] | export | import>`: the settings
+/// `imkr settings check`: every setting of the config that does not count
+/// as written, each time, with its line and what applies instead.
+fn settings_check() -> Result<()> {
+    let path = crate::config::path()?;
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        println!("{}: no file, every setting has its default", path.display());
+        return Ok(());
+    };
+    let (_, problems) = crate::config::tolerant::parse(&text);
+    let file = path.display().to_string();
+    for problem in &problems {
+        println!("{}", problem.describe(&file));
+    }
+    match problems.len() {
+        0 => {
+            println!("{file}: every setting applies as written");
+            Ok(())
+        }
+        1 => bail!("1 line needs a look, every other setting applies"),
+        n => bail!("{n} lines need a look, every other setting applies"),
+    }
+}
+
+/// `imkr settings <sync [--yes] [HOST…] | export | import | check>`: the settings
 /// shared with the other machines, see `settings`. `export` and `import`
-/// are what `sync` runs there.
+/// are what `sync` runs there; `check` is `settings_check`.
 pub fn settings(args: &[String]) -> Result<()> {
-    const USAGE: &str = "usage: imkr settings sync [--yes] [HOST…]";
+    const USAGE: &str = "usage: imkr settings sync [--yes] [HOST…] | imkr settings check";
     match args {
+        [cmd] if cmd == "check" => settings_check(),
         [cmd] if cmd == "export" => {
             println!("{}", serde_json::to_string(&crate::settings::collect()?)?);
             Ok(())

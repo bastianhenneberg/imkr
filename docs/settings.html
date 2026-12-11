@@ -275,6 +275,24 @@ on = &quot;done&quot;
 run = 'imkr msg &quot;$IMKR_SESSION/reviewer&quot; &quot;Pane $IMKR_HOOK_PANE is done, please review.&quot;'
 </code></pre>
 <p>For scripts outside imkr, <code>imkr subscribe</code> gives the same as JSON lines.</p>
+<h2 id="a-line-imkr-cannot-use">A line imkr cannot use</h2>
+<p>A line of <code>config.toml</code> that imkr cannot use costs only itself: a value of the wrong kind
+(<code>notifications = "loud"</code>), a line that is not TOML, or one entry of a list (<code>[[commands]]</code>,
+<code>[[hooks]]</code>) with a bad field. Every other setting applies as written; for the line left out
+its default applies, and a broken list entry is left out. A key imkr does not know (a typo
+such as <code>notifcations</code>) is ignored and named too.</p>
+<p>Each command says which lines that are, with file and line, on stderr — once for each state
+of the file, so editing it brings the message back, and running it again does not:</p>
+<pre><code class="language-text">imkr: config: /home/me/.config/imkr/config.toml:3: hosts: invalid type: string &quot;desktop&quot;, expected a sequence; the default hosts = [] applies
+imkr: config: every other setting applies; said once for this state of the file, `imkr settings check` shows it again
+</code></pre>
+<p>A terminal and everything else (hooks, scripts, agents) are told separately, so a hook that
+runs first does not use up the message meant for you. The server shows the first of them in the control
+bar when it starts or reloads the config, and above the settings (<code>Ctrl+B</code> <code>,</code>). <code>imkr settings check</code> lists the lines every time and
+exits with an error while there are any.</p>
+<p>Old forms are still read: <code>sidebar = false</code> (or <code>true</code>) means <code>[sidebar]</code> with
+<code>enabled = false</code>. imkr names the line so you can write the new form; saving from the settings
+menu writes it.</p>
 <h2 id="settings-that-stay-on-their-machine">Settings that stay on their machine</h2>
 <p>Most settings travel with <code>imkr settings sync</code> (<a href="machines.html">machines</a>). A few are answers
 about <em>this</em> machine and would be wrong anywhere else, so they never go either way:</p>

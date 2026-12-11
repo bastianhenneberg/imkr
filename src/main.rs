@@ -192,6 +192,12 @@ Commands:
                 settings with the other machines: config (without name,
                 hosts, remote), templates, layouts, own plugins; what one
                 side changed since the last sync wins, backed up first
+  settings check
+                which lines of the config do not apply as written (a value
+                imkr cannot use, an unknown key, a line that is not TOML),
+                with file:line and what applies instead; every other
+                setting applies. Every command says this once per state of
+                the file on stderr
   remote [--listen ADDR[:PORT]]
                 this machine's sessions and agents on a phone, in the app
                 or a browser, on the VPN address (Tailscale, NetBird) or

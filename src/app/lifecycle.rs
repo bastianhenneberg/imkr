@@ -512,6 +512,15 @@ impl App {
         (app, rx)
     }
 
+    /// What `Config::load` left out, where it is seen: in the control bar,
+    /// as the settings view is not where anybody looks after starting
+    /// imkr, and above the settings, where hook problems go otherwise.
+    pub(super) fn show_config_problems(&mut self, problems: Option<&str>) {
+        let note = problems.map(crate::config::note);
+        self.flash.clone_from(&note);
+        self.config_note = note.or_else(|| self.config.hook_problems());
+    }
+
     /// Starts with one pane and runs until the last pane is closed or the
     /// server is told to shut down.
     pub fn run(
@@ -522,14 +531,11 @@ impl App {
         handover: Option<Handover>,
     ) -> Result<()> {
         let (config, config_error) = Config::load();
-        let config_note = config_error
-            .as_ref()
-            .map(|e| format!("config ignored: {e}"))
-            .or_else(|| config.hook_problems());
         if let Some(e) = &config_error {
             eprintln!("config: {e}");
         }
-        let mut app = App::new(events, socket, listener, config, config_note);
+        let mut app = App::new(events, socket, listener, config, None);
+        app.show_config_problems(config_error.as_deref());
         app.apply_theme();
         app.sync_boot();
         app.load_plugins();
@@ -1352,7 +1358,7 @@ impl App {
         self.sync_boot();
         self.load_plugins();
         self.flash = Some(match (error, self.config.hook_problems()) {
-            (Some(e), _) => format!("config has an error, using defaults: {e}"),
+            (Some(e), _) => crate::config::note(&e),
             (None, Some(problem)) => problem,
             (None, None) => "config reloaded".into(),
         });
@@ -1362,6 +1368,18 @@ impl App {
 #[cfg(test)]
 mod tests {
     use crate::protocol;
+
+    #[test]
+    fn config_problems_show_in_the_control_bar_and_the_settings() {
+        let (mut app, _rx) = super::App::for_test();
+        app.show_config_problems(Some("c.toml:3: hosts: bad; default\nc.toml:4: x: y; z"));
+        let note = "config: c.toml:3: hosts: bad; default (+1 more: imkr settings check)";
+        assert_eq!(app.flash.as_deref(), Some(note));
+        assert_eq!(app.config_note.as_deref(), Some(note));
+        let (mut app, _rx) = super::App::for_test();
+        app.show_config_problems(None);
+        assert_eq!((app.flash, app.config_note), (None, None));
+    }
 
     use super::{remote_change, to_bring_back};
 

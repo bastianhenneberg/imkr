@@ -96,6 +96,31 @@ run = 'imkr msg "$IMKR_SESSION/reviewer" "Pane $IMKR_HOOK_PANE is done, please r
 For scripts outside imkr, `imkr subscribe` gives the same as JSON lines.
 
 
+## A line imkr cannot use
+
+A line of `config.toml` that imkr cannot use costs only itself: a value of the wrong kind
+(`notifications = "loud"`), a line that is not TOML, or one entry of a list (`[[commands]]`,
+`[[hooks]]`) with a bad field. Every other setting applies as written; for the line left out
+its default applies, and a broken list entry is left out. A key imkr does not know (a typo
+such as `notifcations`) is ignored and named too.
+
+Each command says which lines that are, with file and line, on stderr — once for each state
+of the file, so editing it brings the message back, and running it again does not:
+
+```text
+imkr: config: /home/me/.config/imkr/config.toml:3: hosts: invalid type: string "desktop", expected a sequence; the default hosts = [] applies
+imkr: config: every other setting applies; said once for this state of the file, `imkr settings check` shows it again
+```
+
+A terminal and everything else (hooks, scripts, agents) are told separately, so a hook that
+runs first does not use up the message meant for you. The server shows the first of them in the control
+bar when it starts or reloads the config, and above the settings (`Ctrl+B` `,`). `imkr settings check` lists the lines every time and
+exits with an error while there are any.
+
+Old forms are still read: `sidebar = false` (or `true`) means `[sidebar]` with
+`enabled = false`. imkr names the line so you can write the new form; saving from the settings
+menu writes it.
+
 ## Settings that stay on their machine
 
 Most settings travel with `imkr settings sync` ([machines](machines.md)). A few are answers

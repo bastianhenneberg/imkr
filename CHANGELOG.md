@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- One line of `config.toml` that imkr cannot use no longer costs every other setting: a bad
+  value, a line that is not TOML or a broken `[[commands]]`/`[[hooks]]` entry is left out on its
+  own and its default applies, everything else counts as written. Before, an old
+  `sidebar = false` threw away `name`, `hosts`, `notifications` and the rest, and `imkr msg`
+  took the machine's own name for another machine.
+- `sidebar = false` and `sidebar = true` are read again, as `[sidebar] enabled`.
+- Every command names the lines it could not use, and unknown keys, on stderr with file and
+  line and what applies instead, once per state of the file (a terminal and hooks or scripts
+  are told separately); the server shows the first one in its note. Before, most commands ran
+  on defaults without a word.
+- `imkr settings check` lists those lines every time and fails while there are any.
+
 ## 0.21.164 — 2026-12-11
 
 - The question board and the answers pane under it show each question or answer on one row:

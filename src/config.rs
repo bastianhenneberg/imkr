@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::theme;
 
+pub mod tolerant;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Side {
@@ -216,6 +218,8 @@ pub struct Config {
     pub which_key: WhichKey,
     pub bars: Bars,
     pub spacing: Spacing,
+    /// Also read from the old `sidebar = true/false`.
+    #[serde(deserialize_with = "sidebar_or_switch")]
     pub sidebar: Sidebar,
     /// How to tell the user that an agent waits or finished while they
     /// looked elsewhere.
@@ -682,6 +686,28 @@ pub struct Sidebar {
     pub files: bool,
 }
 
+/// `[sidebar]` as a table, or `sidebar = false` as imkr wrote it before the
+/// sidebar had more than one setting.
+fn sidebar_or_switch<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Sidebar, D::Error> {
+    struct Either;
+    impl<'de> serde::de::Visitor<'de> for Either {
+        type Value = Sidebar;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("a [sidebar] table, or true or false")
+        }
+        fn visit_bool<E>(self, enabled: bool) -> Result<Sidebar, E> {
+            Ok(Sidebar {
+                enabled,
+                ..Sidebar::default()
+            })
+        }
+        fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> Result<Sidebar, A::Error> {
+            Sidebar::deserialize(serde::de::value::MapAccessDeserializer::new(map))
+        }
+    }
+    d.deserialize_any(Either)
+}
+
 impl Default for Sidebar {
     fn default() -> Self {
         Self {
@@ -756,21 +782,29 @@ impl Config {
         Ok(toml::from_str(text)?)
     }
 
-    /// Loads the config file. A missing file means all defaults. A broken
-    /// one also falls back to the defaults, with the reason returned
-    /// alongside, so a typo never keeps imkr from starting.
+    /// Loads the config file. A missing file means all defaults. A setting
+    /// that cannot be used is left out on its own, every other one applies
+    /// (`tolerant`); what was left out comes back alongside, one line each
+    /// with file and line. Outside the server it is also said on stderr,
+    /// once per state of the file, so no command runs on defaults unsaid.
     pub fn load() -> (Self, Option<String>) {
         let path = match path() {
             Ok(path) => path,
             Err(e) => return (Self::default(), Some(format!("{e:#}"))),
         };
-        match fs::read_to_string(&path) {
-            Ok(text) => match Self::parse(&text) {
-                Ok(config) => (config, None),
-                Err(e) => (Self::default(), Some(format!("{}: {e:#}", path.display()))),
-            },
-            Err(_) => (Self::default(), None),
+        let Ok(text) = fs::read_to_string(&path) else {
+            return (Self::default(), None);
+        };
+        let (config, problems) = tolerant::parse(&text);
+        if problems.is_empty() {
+            return (config, None);
         }
+        let file = path.display().to_string();
+        let lines: Vec<String> = problems.iter().map(|p| p.describe(&file)).collect();
+        if !QUIET.load(std::sync::atomic::Ordering::Relaxed) {
+            tolerant::report_once(&path, &text, &lines);
+        }
+        (config, Some(lines.join("\n")))
     }
 
     pub fn save(&self) -> Result<PathBuf> {
@@ -782,6 +816,27 @@ impl Config {
             .with_context(|| format!("failed to write {}", path.display()))?;
         Ok(path)
     }
+}
+
+/// Set in the server: it shows what `Config::load` left out in its own
+/// note, and its stderr is a log nobody reads, so the stamp that
+/// `tolerant::report_once` keeps stays for a command somebody sees.
+static QUIET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The server's one line about what `Config::load` left out: the first
+/// problem, and how many more `imkr settings check` lists.
+pub fn note(problems: &str) -> String {
+    let mut lines = problems.lines();
+    let first = lines.next().unwrap_or_default();
+    match lines.count() {
+        0 => format!("config: {first}"),
+        more => format!("config: {first} (+{more} more: imkr settings check)"),
+    }
+}
+
+/// For the server: `Config::load` says nothing on stderr.
+pub fn quiet() {
+    QUIET.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// `$IMKR_CONFIG` if set, otherwise `imkr/config.toml` in
@@ -1251,6 +1306,15 @@ mod tests {
         let config = Config::parse("[which_key]\nposition = \"right\"\n").unwrap();
         assert_eq!(config.which_key.position, Side::Right);
         assert!(config.which_key.enabled);
+    }
+
+    #[test]
+    fn the_server_note_names_the_first_problem_and_counts_the_rest() {
+        assert_eq!(note("c:1: a; b"), "config: c:1: a; b");
+        assert_eq!(
+            note("c:1: a; b\nc:2: x; y\nc:3: z; w"),
+            "config: c:1: a; b (+2 more: imkr settings check)"
+        );
     }
 
     #[test]
