@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.158 — 2026-12-11
 
 - The Android app gets its notifications without another app: while notifications are on, a
   foreground service keeps a connection to the paired machine over the apps' TLS port
