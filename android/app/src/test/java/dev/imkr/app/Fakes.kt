@@ -103,7 +103,10 @@ class FakeCore : Core {
     }
 }
 
-/** A live connection that gives [events] one by one, then ends as [end] says. */
+/**
+ * A live connection that gives [events] one by one, then ends as [end] says.
+ * Used after [close] it throws, as the core's generated object does.
+ */
 class FakeLive(
     vararg events: LiveEvent,
     private val end: LiveException = LiveException.Stopped(),
@@ -116,11 +119,18 @@ class FakeLive(
     override fun next(): LiveEvent = left.removeFirstOrNull() ?: throw end
 
     override fun retryNow() {
+        check(!closed) { DESTROYED }
         retried++
     }
 
     override fun stop() {
+        check(!closed) { DESTROYED }
         stopped = true
+    }
+
+    private companion object {
+        /** What the generated bindings say for a call on a closed object. */
+        const val DESTROYED = "Listener object has already been destroyed"
     }
 
     override fun close() {

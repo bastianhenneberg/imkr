@@ -6,6 +6,9 @@
   the live connection reads it too) is no longer deleted. The app reads it again a few times
   before it asks to pair again, and even then keeps it: a pairing goes only when the machine
   refuses it or you unpair.
+- Android app: no more crash ("imkr keeps stopping") when the live connection ends for good, for
+  instance after the machine's certificate changed: the service no longer stops a connection it
+  has closed already, which happened again at every start while notifications were on.
 - Android app: the bars show symbols instead of words. The session list has a bell (crossed out
   while notifications are off) and an unlink symbol for Unpair, which still asks first; a pane has
   a phone symbol for *Phone size*, filled while on, which leaves its title more room. Each is a

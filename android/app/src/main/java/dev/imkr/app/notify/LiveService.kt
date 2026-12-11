@@ -16,8 +16,6 @@ import android.os.IBinder
 import dev.imkr.app.ImkrApplication
 import dev.imkr.app.MainActivity
 import dev.imkr.app.R
-import dev.imkr.app.core.Live
-import dev.imkr.app.pairing.Stored
 
 /**
  * Keeps the live connection to the paired machine while notifications are
@@ -95,56 +93,40 @@ class LiveService : Service() {
             .build()
     }
 
-    /** The blocking calls of the connection, on a thread of its own until [end]. */
+    /** The blocking calls of the connection ([LiveRun]), on a thread of its own until [end]. */
     private inner class Listening : Thread("imkr-live") {
-        @Volatile private var live: Live? = null
-
-        @Volatile private var ended = false
+        private val run =
+            LiveRun(graph.store, graph.notices, graph.core, graph.notifier) { machine, now ->
+                val text =
+                    when (now) {
+                        LiveStatus.Connected -> getString(R.string.live_connected, machine)
+                        is LiveStatus.Waiting -> getString(R.string.live_waiting, machine, now.reason)
+                    }
+                manager.notify(ONGOING, status(text))
+            }
 
         override fun run() {
-            val paired = (graph.store.load() as? Stored.Found)?.paired
-            val choice = graph.notices.load()
-            if (paired == null || !choice.on) {
-                stopFromHere()
-                return
-            }
-            val machine = paired.machine
-            val opened = graph.core.listen(paired, choice.kinds.toList(), graph.notices.after(machine))
-            live = opened
-            if (ended) opened.stop()
-            val ended =
-                opened.use {
-                    LiveLoop(graph.notices, graph.notifier) { now ->
-                        val text =
-                            when (now) {
-                                LiveStatus.Connected -> getString(R.string.live_connected, machine)
-                                is LiveStatus.Waiting -> getString(R.string.live_waiting, machine, now.reason)
-                            }
-                        if (!ended) manager.notify(ONGOING, status(text))
-                    }.run(machine, it)
-                }
-            val why = endedBecause(this@LiveService, ended)
-            if (why != null) {
+            val ended = run.run()
+            val why = (ended as? LiveEnd.Ended)?.let { endedBecause(this@LiveService, it.why) }
+            if (ended is LiveEnd.Ended && why != null) {
                 // Nothing trying again mends (unpaired, another certificate): said once, and stopped.
                 val stopped =
                     Notification
                         .Builder(this@LiveService, LIVE_CHANNEL)
                         .setSmallIcon(R.drawable.ic_notice)
-                        .setContentTitle(getString(R.string.live_stopped, machine))
+                        .setContentTitle(getString(R.string.live_stopped, ended.machine))
                         .setContentText(why)
                         .build()
                 manager.notify(STOPPED, stopped)
-                stopFromHere()
             }
+            // Stopped by end() it stays; ended by itself, or with nothing to listen to, it goes.
+            if (!run.ended) stopFromHere()
         }
 
-        fun retryNow() = live?.retryNow()
+        fun retryNow() = run.retryNow()
 
         /** Ends the connection: a waiting `next()` returns. */
-        fun end() {
-            ended = true
-            live?.stop()
-        }
+        fun end() = run.end()
 
         private fun stopFromHere() {
             Handler(mainLooper).post { if (listening === this) stopSelf() }
