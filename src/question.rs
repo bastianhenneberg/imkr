@@ -44,6 +44,10 @@ pub struct Question {
     /// The user's answer, word for word.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer: Option<String>,
+    /// Where the answer was given when not on this machine's terminal:
+    /// the paired phone's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answered_by: Option<String>,
     /// Seconds since 1970.
     pub at: u64,
     /// When it was answered or superseded.
@@ -113,6 +117,7 @@ impl Board {
         let q = self.get(id)?;
         q.state = State::Answered;
         q.answer = Some(answer.to_owned());
+        q.answered_by = None;
         q.closed_at = Some(at);
         q.by = None;
         Ok(())
@@ -120,10 +125,14 @@ impl Board {
 
     /// Answers question `id` only while it is open: an answer typed in a
     /// dialog or on the phone must not overwrite one given meanwhile
-    /// elsewhere, unseen.
-    pub fn answer_open(&mut self, id: u32, answer: &str, at: u64) -> Result<()> {
+    /// elsewhere, unseen. `by` names where it was given, if not here.
+    pub fn answer_open(&mut self, id: u32, answer: &str, at: u64, by: Option<&str>) -> Result<()> {
         match self.get(id)?.state {
-            State::Open => self.answer(id, answer, at),
+            State::Open => {
+                self.answer(id, answer, at)?;
+                self.get(id)?.answered_by = by.map(str::to_owned);
+                Ok(())
+            }
             State::Answered => bail!("F{id} was answered meanwhile"),
             State::Superseded => bail!("F{id} was taken off the board meanwhile"),
         }
@@ -161,9 +170,12 @@ pub fn parse_id(word: &str) -> Result<u32> {
 
 /// The board file of `session`.
 pub fn path(session: &str) -> Result<PathBuf> {
-    Ok(crate::persist::state_dir()?
-        .join("questions")
-        .join(format!("{session}.json")))
+    Ok(path_in(&crate::persist::state_dir()?, session))
+}
+
+/// The board file of `session` in the state dir `dir`.
+pub fn path_in(dir: &Path, session: &str) -> PathBuf {
+    dir.join("questions").join(format!("{session}.json"))
 }
 
 /// How many questions of `session` are open; 0 without a board.
@@ -265,7 +277,11 @@ pub fn lines(board: &Board, session: &str, width: usize, all: bool) -> Vec<Strin
             out.extend(wrap(&format!("see {}", refs.join(", ")), width, "  "));
         }
         if let Some(answer) = &q.answer {
-            out.extend(wrap(&format!("answer: {answer}"), width, "  "));
+            let by = q
+                .answered_by
+                .as_ref()
+                .map_or_else(String::new, |by| format!(" (from {by})"));
+            out.extend(wrap(&format!("answer{by}: {answer}"), width, "  "));
         }
         if let Some(by) = q.by {
             out.extend(wrap(&format!("taken over by F{by}"), width, "  "));
@@ -362,7 +378,7 @@ pub fn wrap(text: &str, width: usize, indent: &str) -> Vec<String> {
 
 const USAGE: &str =
     "usage: imkr question add [--from WHERE] [--recommend TEXT] [--ref F3]… [--stdin | TEXT]
-       imkr question answer F12 [--stdin | ANSWER]
+       imkr question answer F12 [--open] [--by DEVICE] [--stdin | ANSWER]
        imkr question drop F12 [--by F14]
        imkr question show F12          whole, in a dialog to answer it on a terminal
        imkr question ls [--all] [--json] [--follow]
@@ -404,14 +420,27 @@ pub fn cli(args: &[String]) -> Result<()> {
                 }))
             })?;
             println!("F{id}");
+            announce(&session, id);
         }
         "answer" | "answered" | "beantwortet" => {
             if rest.is_empty() {
                 bail!(USAGE);
             }
             let id = parse_id(&rest.remove(0))?;
+            let open = crate::cli::take_flag(&mut rest, "--open");
+            let by = crate::cli::take_value(&mut rest, "--by")?;
             let answer = text_of(&mut rest)?;
-            change(&file, |board| board.answer(id, &answer, now))?;
+            match by {
+                // From a phone, through `imkr remote` on another machine:
+                // the keeper here learns of it.
+                Some(by) => {
+                    answer_and_tell(&file, id, &answer, now, &Origin::Device(by), |note| {
+                        tell_keeper(&session, note);
+                    })?;
+                }
+                None if open => change(&file, |board| board.answer_open(id, &answer, now, None))?,
+                None => change(&file, |board| board.answer(id, &answer, now))?,
+            }
             println!("F{id} answered");
         }
         "drop" | "superseded" | "ueberholt" => {
@@ -493,6 +522,129 @@ pub fn cli(args: &[String]) -> Result<()> {
         _ => bail!(USAGE),
     }
     Ok(())
+}
+
+/// Where an answer was given that the keeper did not write itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Origin {
+    /// In the dialog over the keeper's window, on this machine.
+    Dialog(String),
+    /// On a paired device, by its name.
+    Device(String),
+}
+
+impl Origin {
+    /// The dialog on this machine.
+    pub fn here() -> Origin {
+        Origin::Dialog(crate::protocol::machine_name())
+    }
+
+    fn said(&self) -> String {
+        match self {
+            Origin::Dialog(machine) => format!("dialog in the terminal on {machine}"),
+            Origin::Device(name) => format!("paired device {name}"),
+        }
+    }
+}
+
+/// The line the keeper gets when question `id` was answered from
+/// `origin`: where from, the answer word for word, and where to check it.
+pub fn keeper_note(id: u32, origin: &Origin, answer: &str) -> String {
+    format!(
+        "F{id} answered ({}): {answer}\n(The board is the source: imkr question ls --answers)",
+        origin.said()
+    )
+}
+
+/// Answers open question `id` in the board `file` from `origin` and,
+/// only once the answer is written under the lock, hands the keeper's
+/// line to `tell`. A refused answer (given meanwhile, no such question)
+/// tells nothing.
+pub fn answer_and_tell(
+    file: &Path,
+    id: u32,
+    answer: &str,
+    at: u64,
+    origin: &Origin,
+    tell: impl FnOnce(String),
+) -> Result<()> {
+    let by = match origin {
+        Origin::Dialog(_) => None,
+        Origin::Device(name) => Some(name.as_str()),
+    };
+    change(file, |board| board.answer_open(id, answer, at, by))?;
+    tell(keeper_note(id, origin, answer));
+    Ok(())
+}
+
+/// The keeper's agent among the panes `imkr list --json` gives: the one
+/// agent in the window of the question board — one the server shows a
+/// state of, or whose program is an agent (`extra_agents` included).
+pub fn keeper_agent(panes: &[serde_json::Value]) -> Option<crate::layout::PaneId> {
+    let board = panes
+        .iter()
+        .find(|p| p["name"].as_str() == Some("questions"))?;
+    let mut agents = panes.iter().filter(|p| {
+        p["workspace"] == board["workspace"]
+            && (!p["state"].is_null() || p["program"].as_str().is_some_and(crate::agent::is_agent))
+            && p["floating"].as_bool() != Some(true)
+    });
+    let agent = agents.next()?;
+    if agents.next().is_some() {
+        return None;
+    }
+    agent["pane"]
+        .as_u64()
+        .and_then(|p| crate::layout::PaneId::try_from(p).ok())
+}
+
+/// Sends `note` to the keeper's agent of `session` as a message from the
+/// board. Said on stderr when there is none: the answer is on the board
+/// all the same.
+pub fn tell_keeper(session: &str, note: String) {
+    use crate::protocol::Request;
+    let (config, _) = crate::config::Config::load();
+    crate::agent::configure(&config.extra_agents, &config.question_phrases);
+    let sent = crate::protocol::session_socket(session).and_then(|socket| {
+        let panes = crate::client::request_at(&socket, Request::List)?;
+        let list = panes.as_array().cloned().unwrap_or_default();
+        let agent = keeper_agent(&list).context("no keeper agent beside the board")?;
+        crate::client::request_at(
+            &socket,
+            Request::Message {
+                to: agent.to_string(),
+                text: note,
+                from: format!("{}:{session}/questions", crate::protocol::machine_name()),
+            },
+        )
+    });
+    if let Err(e) = sent {
+        eprintln!("the keeper was not told: {e:#}");
+    }
+}
+
+/// Tells the paired phones, live and pushed, that the keeper of
+/// `session` asks question `id`, as an agent's notifications reach them;
+/// and ntfy or the webhook when `[push] on` lists `question`. Only the
+/// number goes out: the app fetches the text over its own connection.
+fn announce(session: &str, id: u32) {
+    let (config, _) = crate::config::Config::load();
+    let devices = crate::remote::push_targets("question");
+    let live = crate::remote::any_device();
+    if devices.is_empty() && !live && !config.push.wants("question") {
+        return;
+    }
+    let event = crate::push::Event {
+        kind: "question".into(),
+        machine: crate::protocol::machine_name(),
+        session: session.to_owned(),
+        agent: "keeper".into(),
+        text: format!("asks F{id}"),
+        link: config.push.link.clone().unwrap_or_default(),
+        question: Some(id),
+        ..crate::push::Event::default()
+    };
+    crate::push::send_now(&config.push, event, devices, live);
 }
 
 /// The text of a question or answer: the words left, or stdin with
@@ -695,9 +847,11 @@ mod tests {
         }
         board.answer(1, "given in the terminal", 5).unwrap();
         board.drop(2, None, 6).unwrap();
-        let late = board.answer_open(1, "typed on the phone", 7).unwrap_err();
+        let late = board
+            .answer_open(1, "typed on the phone", 7, Some("pixel"))
+            .unwrap_err();
         assert_eq!(late.to_string(), "F1 was answered meanwhile");
-        assert!(board.answer_open(2, "x", 7).is_err());
+        assert!(board.answer_open(2, "x", 7, None).is_err());
         assert_eq!(
             board.questions[0].answer.as_deref(),
             Some("given in the terminal")
@@ -707,8 +861,95 @@ mod tests {
             text: "three".to_owned(),
             ..Question::default()
         });
-        board.answer_open(id, "ja", 8).unwrap();
+        board.answer_open(id, "ja", 8, Some("pixel")).unwrap();
         assert_eq!(board.questions[2].state, State::Answered);
+        assert_eq!(board.questions[2].answered_by.as_deref(), Some("pixel"));
+        board.answer(id, "doch nein", 9).unwrap();
+        assert_eq!(
+            board.questions[2].answered_by, None,
+            "corrected here, the phone is no longer where it comes from"
+        );
+    }
+
+    #[test]
+    fn the_keeper_is_told_once_and_only_of_an_answer_that_landed() {
+        let dir = std::env::temp_dir().join(format!("imkr-tell-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join("keeper.json");
+        change(&file, |b| {
+            Ok(b.add(Question {
+                text: "Push?".to_owned(),
+                ..Question::default()
+            }))
+        })
+        .unwrap();
+        let phone = Origin::Device("Xiaomi 15 Ultra-2".to_owned());
+        let mut told = Vec::new();
+        answer_and_tell(&file, 1, "Ja,\n\"aber\" erst morgen.", 5, &phone, |n| {
+            told.push(n);
+        })
+        .unwrap();
+        assert_eq!(
+            told,
+            [
+                "F1 answered (paired device Xiaomi 15 Ultra-2): Ja,\n\"aber\" erst morgen.\n\
+              (The board is the source: imkr question ls --answers)"
+            ]
+        );
+        let board = read(&file).unwrap();
+        assert_eq!(
+            board.questions[0].answer.as_deref(),
+            Some("Ja,\n\"aber\" erst morgen.")
+        );
+        // Refused, as answered meanwhile or unknown: nothing goes out.
+        let dialog = Origin::Dialog("codingmachine".to_owned());
+        assert!(
+            answer_and_tell(&file, 1, "nein", 6, &dialog, |n| {
+                told.push(n);
+            })
+            .is_err()
+        );
+        assert!(
+            answer_and_tell(&file, 9, "nein", 6, &dialog, |n| {
+                told.push(n);
+            })
+            .is_err()
+        );
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert_eq!(
+            read(&file).unwrap().questions[0].answer.as_deref(),
+            Some("Ja,\n\"aber\" erst morgen.")
+        );
+        assert!(
+            keeper_note(2, &dialog, "ok")
+                .starts_with("F2 answered (dialog in the terminal on codingmachine): ok")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_keeper_agent_is_the_one_agent_beside_the_board() {
+        let pane = |pane: u64, name: Option<&str>, state: Option<&str>, workspace: u64| {
+            serde_json::json!({ "pane": pane, "name": name, "state": state,
+                                "workspace": workspace, "floating": false })
+        };
+        let window = vec![
+            pane(0, None, Some("idle"), 1),
+            pane(1, Some("mail"), None, 1),
+            pane(2, Some("questions"), None, 1),
+            pane(3, Some("answers"), None, 1),
+            pane(4, None, Some("working"), 2),
+        ];
+        assert_eq!(keeper_agent(&window), Some(0));
+        let mut two = window.clone();
+        two.push(pane(5, None, Some("idle"), 1));
+        assert_eq!(keeper_agent(&two), None, "never a guess between two agents");
+        assert_eq!(keeper_agent(&window[..1]), None, "no board, no keeper");
+        // Claude Code before the server saw its state: its program says it.
+        let mut fresh = window.clone();
+        fresh[0] = serde_json::json!({ "pane": 0, "program": "claude", "state": null,
+                                       "workspace": 1, "floating": false });
+        assert_eq!(keeper_agent(&fresh), Some(0));
     }
 
     #[test]

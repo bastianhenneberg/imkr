@@ -48,6 +48,7 @@ class NoticesTest {
                 NoticeKind.ACCOUNT to NoticeChannel.ACCOUNT,
                 NoticeKind.DONE to NoticeChannel.DONE,
                 NoticeKind.TEST to NoticeChannel.WAITS,
+                NoticeKind.QUESTION to NoticeChannel.WAITS,
             ),
             channels,
         )

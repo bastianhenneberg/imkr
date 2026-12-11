@@ -683,7 +683,7 @@ impl std::fmt::Debug for DevicePush {
 }
 
 /// The kinds a device may ask for, as `push::Push::on` names them.
-const PUSH_KINDS: [&str; 4] = ["blocked", "failed", "account", "done"];
+const PUSH_KINDS: [&str; 5] = ["blocked", "failed", "account", "done", "question"];
 /// The longest endpoint taken: distributors give well under this.
 const MAX_ENDPOINT: usize = 2048;
 
@@ -1366,6 +1366,9 @@ struct Here {
     state: fn(Option<String>) -> serde_json::Value,
     /// The apps' TLS port and its certificate's fingerprint, for `/api/tls`.
     tls: Option<(TlsOffer, String)>,
+    /// Tells a session's keeper that a question was answered from a device
+    /// (`question::tell_keeper`).
+    tell: fn(&str, String),
 }
 
 /// Answers one connection; what goes wrong goes into the log.
@@ -1386,6 +1389,7 @@ fn handle(stream: TcpStream, tls: Option<(TlsOffer, String)>) {
             dir: crate::persist::state_dir()?,
             state,
             tls,
+            tell: crate::question::tell_keeper,
         };
         if (request.method.as_str(), request.path.as_str()) == ("GET", "/api/events") {
             stream.set_write_timeout(Some(Duration::from_secs(30)))?;
@@ -1449,6 +1453,7 @@ fn handle_tls(
             dir: crate::persist::state_dir()?,
             state,
             tls: Some((offer, fingerprint)),
+            tell: crate::question::tell_keeper,
         };
         if (request.method.as_str(), request.path.as_str()) == ("GET", "/api/events") {
             let stream = reader.get_mut();
@@ -1610,6 +1615,11 @@ fn route(here: &Here, request: &HttpRequest) -> Response {
         ("POST", "/api/read" | "/api/release") if request.same_origin() => match &device {
             Some(device) if request.path == "/api/read" => read(&request.body, &device.name),
             Some(device) => release(&request.body, &device.name),
+            None => Response::error("401 Unauthorized", "not paired"),
+        },
+        ("POST", "/api/questions") if request.same_origin() => questions(&here.dir, &request.body),
+        ("POST", "/api/answer") if request.same_origin() => match &device {
+            Some(device) => answer(here, &request.body, &device.name),
             None => Response::error("401 Unauthorized", "not paired"),
         },
         ("POST", "/api/push") if request.same_origin() => match &device {
@@ -2229,6 +2239,114 @@ fn polled_machines() -> Vec<protocol::HostInfo> {
 
 /// Whether `session` runs on `host`, one of the machines the page shows:
 /// nothing else is handed to ssh.
+/// A session's board, asked for by `POST /api/questions` and
+/// `/api/answer`: on this machine, or on `host`.
+#[derive(Deserialize)]
+struct BoardOf {
+    #[serde(default)]
+    host: Option<String>,
+    session: String,
+}
+
+/// `POST /api/questions`: the open questions of a session's keeper, the
+/// last answered ones and the keeper's last answers, each list as `imkr
+/// question ls --json` gives it.
+fn questions(dir: &Path, body: &[u8]) -> Response {
+    let Ok(asked) = serde_json::from_slice::<BoardOf>(body) else {
+        return Response::error("400 Bad Request", "expected session");
+    };
+    match board_of(dir, &asked) {
+        Ok(value) => Response::json(&value),
+        Err(e) => Response::error("409 Conflict", &format!("{e:#}")),
+    }
+}
+
+fn board_of(dir: &Path, asked: &BoardOf) -> Result<serde_json::Value> {
+    use crate::question::LAST_ANSWERS;
+    let session = asked.session.as_str();
+    if let Some(host) = &asked.host {
+        known_machine(host, session)?;
+        // Commands every imkr with a board knows, so an older one answers.
+        let run = |args: &[&str]| -> Result<serde_json::Value> {
+            let args = [&["-s", session][..], args].concat();
+            let out = crate::client::remote_output(host, &args, "")?;
+            serde_json::from_str(&out).with_context(|| format!("{host} sent no list"))
+        };
+        let last = LAST_ANSWERS.to_string();
+        let open = run(&["question", "ls", "--json"])?;
+        let answered = run(&["question", "ls", "--answers", "--last", &last, "--json"])?;
+        // An imkr from before the keeper's answers has none.
+        let mut answers = run(&["answer", "ls", "--json"]).unwrap_or_default();
+        if let Some(list) = answers.as_array_mut() {
+            list.truncate(LAST_ANSWERS);
+        }
+        return Ok(serde_json::json!({
+            "open": open,
+            "answered": answered,
+            "answers": if answers.is_array() { answers } else { serde_json::json!([]) },
+        }));
+    }
+    if !protocol::valid_session_name(session) {
+        bail!("no session {session}");
+    }
+    let board = crate::question::read(&crate::question::path_in(dir, session))?;
+    let replies = crate::reply::read(&crate::reply::path_in(dir, session))?;
+    Ok(serde_json::json!({
+        "open": board.open().collect::<Vec<_>>(),
+        "answered": board.answered().into_iter().take(LAST_ANSWERS).collect::<Vec<_>>(),
+        "answers": replies.shown(false).into_iter().take(LAST_ANSWERS).collect::<Vec<_>>(),
+    }))
+}
+
+/// `POST /api/answer`: the paired `device` answers open question `id`,
+/// word for word, as `imkr question answer` does on the machine; an answer
+/// given meanwhile is not overwritten (409).
+fn answer(here: &Here, body: &[u8], device: &str) -> Response {
+    #[derive(Deserialize)]
+    struct Asked {
+        #[serde(flatten)]
+        board: BoardOf,
+        id: u32,
+        text: String,
+    }
+    let Ok(asked) = serde_json::from_slice::<Asked>(body) else {
+        return Response::error("400 Bad Request", "expected session, id, text");
+    };
+    let text = asked.text.trim();
+    if text.is_empty() {
+        return Response::error("400 Bad Request", "an answer needs its text");
+    }
+    let session = asked.board.session.as_str();
+    let id = asked.id;
+    let done = if let Some(host) = &asked.board.host {
+        known_machine(host, session).and_then(|()| {
+            let label = format!("F{id}");
+            let args = [
+                "-s", session, "question", "answer", &label, "--open", "--by", device, "--stdin",
+            ];
+            crate::client::remote_output(host, &args, text).map(drop)
+        })
+    } else if protocol::valid_session_name(session) {
+        let now = now();
+        let origin = crate::question::Origin::Device(device.to_owned());
+        crate::question::answer_and_tell(
+            &crate::question::path_in(&here.dir, session),
+            id,
+            text,
+            now,
+            &origin,
+            |note| (here.tell)(session, note),
+        )
+    } else {
+        Err(anyhow::anyhow!("no session {session}"))
+    };
+    match done {
+        Ok(()) => Response::json(&serde_json::json!({ "id": id, "state": "answered" }))
+            .noted(format!("{device} answered F{id} of {session}")),
+        Err(e) => Response::error("409 Conflict", &format!("{e:#}")),
+    }
+}
+
 fn known_machine(host: &str, session: &str) -> Result<()> {
     if !protocol::valid_session_name(session) {
         bail!("no session {session}");
@@ -2607,6 +2725,9 @@ mod tests {
 
     /// A world of its own for a test: devices, pairing code and who is
     /// connected in a fresh directory, and a state that only says who asked.
+    /// What the tests' `Here` told keepers: session and line.
+    static TOLD: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
     fn here(test: &str) -> Here {
         let dir = std::env::temp_dir().join(format!("imkr-remote-{test}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -2615,6 +2736,7 @@ mod tests {
             dir,
             state: |device| serde_json::json!({ "machine": "test", "device": device }),
             tls: None,
+            tell: |session, note| TOLD.lock_ok().push((session.to_owned(), note)),
         }
     }
 
@@ -2692,6 +2814,7 @@ mod tests {
                 dir,
                 state: |_| serde_json::Value::Null,
                 tls: None,
+                tell: |_, _| {},
             };
             let mut served = served;
             let _ = events(&here, &request, &mut served, || true);
@@ -2793,6 +2916,183 @@ mod tests {
         assert_eq!(live.next().unwrap().0, test);
     }
 
+    /// A board for session `keeper` in `here`: F1 open with a
+    /// recommendation, F2 answered, F3 dropped; and one keeper answer.
+    fn with_board(here: &Here) {
+        use crate::question::Question;
+        let file = crate::question::path_in(&here.dir, "keeper");
+        crate::question::change(&file, |board| {
+            for text in ["Delete the old branch?", "May the bee push?", "Gone"] {
+                board.add(Question {
+                    text: text.to_owned(),
+                    recommend: Some("keep it".to_owned()),
+                    at: 100,
+                    ..Question::default()
+                });
+            }
+            board.answer(2, "Yes,\nbut do not merge.", 200)?;
+            board.drop(3, None, 300)
+        })
+        .unwrap();
+        crate::question::locked(
+            &crate::reply::path_in(&here.dir, "keeper"),
+            "answer list",
+            |replies: &mut crate::reply::Replies| {
+                replies.add(crate::reply::Reply {
+                    question: Some("how far?".to_owned()),
+                    text: "Three of five.".to_owned(),
+                    at: 400,
+                    ..crate::reply::Reply::default()
+                });
+                Ok(())
+            },
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_paired_device_reads_a_sessions_questions_and_answers() {
+        let here = here("questions-read");
+        let token = "a1".repeat(32);
+        with_device(&here, "pixel", &token);
+        with_board(&here);
+        let asked = r#"{"session": "keeper"}"#;
+        let reply = ask(&here, "POST", "/api/questions", &[], asked);
+        assert_eq!(reply.status, "401 Unauthorized", "not without the token");
+        let bearer = format!("Bearer {token}");
+        let auth = [("authorization", bearer.as_str())];
+        let reply = ask(&here, "POST", "/api/questions", &auth, asked);
+        assert_eq!(reply.status, "200 OK", "{}", body_text(&reply));
+        let got = body(&reply);
+        let ids = |list: &str| -> Vec<u64> {
+            got[list]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|q| q["id"].as_u64().unwrap())
+                .collect()
+        };
+        assert_eq!(ids("open"), [1]);
+        assert_eq!(ids("answered"), [2], "the dropped one is no answer");
+        assert_eq!(got["open"][0]["recommend"], "keep it");
+        assert_eq!(got["answered"][0]["answer"], "Yes,\nbut do not merge.");
+        assert_eq!(got["answers"][0]["text"], "Three of five.");
+        let empty = ask(
+            &here,
+            "POST",
+            "/api/questions",
+            &auth,
+            r#"{"session": "none"}"#,
+        );
+        assert_eq!(body(&empty)["open"], serde_json::json!([]));
+        let bad = ask(
+            &here,
+            "POST",
+            "/api/questions",
+            &auth,
+            r#"{"session": "../x"}"#,
+        );
+        assert_eq!(bad.status, "409 Conflict", "no path out of the state dir");
+    }
+
+    #[test]
+    fn a_paired_device_answers_an_open_question_word_for_word_once() {
+        let here = here("questions-answer");
+        let token = "b2".repeat(32);
+        with_device(&here, "pixel", &token);
+        with_board(&here);
+        let bearer = format!("Bearer {token}");
+        let auth = [("authorization", bearer.as_str())];
+        let answer = serde_json::json!({
+            "session": "keeper", "id": 1, "text": "  Keep it; \"until\" Friday,\nthen delete it.\n",
+        })
+        .to_string();
+        let reply = ask(&here, "POST", "/api/answer", &[], &answer);
+        assert_eq!(reply.status, "401 Unauthorized");
+        let reply = ask(&here, "POST", "/api/answer", &auth, &answer);
+        assert_eq!(reply.status, "200 OK", "{}", body_text(&reply));
+        let board = crate::question::read(&crate::question::path_in(&here.dir, "keeper")).unwrap();
+        let f1 = &board.questions[0];
+        assert_eq!(f1.state, crate::question::State::Answered);
+        assert_eq!(
+            f1.answer.as_deref(),
+            Some("Keep it; \"until\" Friday,\nthen delete it.")
+        );
+        assert_eq!(
+            f1.answered_by.as_deref(),
+            Some("pixel"),
+            "where it came from"
+        );
+        let told = |answer: &str| {
+            TOLD.lock_ok()
+                .iter()
+                .filter(|(s, note)| s == "keeper" && note.contains(answer))
+                .count()
+        };
+        assert_eq!(told("(paired device pixel): Keep it; \"until\" Friday,"), 1);
+        // Answered once: a second answer, from here or a slower phone, is refused.
+        let again = serde_json::json!({ "session": "keeper", "id": 1, "text": "No." }).to_string();
+        let reply = ask(&here, "POST", "/api/answer", &auth, &again);
+        assert_eq!(reply.status, "409 Conflict");
+        assert!(
+            body_text(&reply).contains("answered meanwhile"),
+            "{}",
+            body_text(&reply)
+        );
+        assert_eq!(
+            told("): No."),
+            0,
+            "a refused answer tells the keeper nothing"
+        );
+        let board = crate::question::read(&crate::question::path_in(&here.dir, "keeper")).unwrap();
+        assert_eq!(
+            board.questions[0].answer.as_deref(),
+            Some("Keep it; \"until\" Friday,\nthen delete it.")
+        );
+        let blank = serde_json::json!({ "session": "keeper", "id": 2, "text": " " }).to_string();
+        assert_eq!(
+            ask(&here, "POST", "/api/answer", &auth, &blank).status,
+            "400 Bad Request"
+        );
+        let outside = serde_json::json!({ "session": "../x", "id": 1, "text": "x" }).to_string();
+        assert_eq!(
+            ask(&here, "POST", "/api/answer", &auth, &outside).status,
+            "409 Conflict",
+            "no path out of the state dir"
+        );
+        assert!(!here.dir.join("x.json").exists() && !here.dir.join("x.lock").exists());
+        let gone = serde_json::json!({ "session": "keeper", "id": 9, "text": "x" }).to_string();
+        assert_eq!(
+            ask(&here, "POST", "/api/answer", &auth, &gone).status,
+            "409 Conflict"
+        );
+    }
+
+    #[test]
+    fn a_question_reaches_a_device_that_listens_for_questions_with_its_number() {
+        let here = here("live-question");
+        let token = "c3".repeat(32);
+        with_device(&here, "phone", &token);
+        let bearer = format!("Bearer {token}");
+        let mut asking = listen_live(&here, &[("authorization", &bearer)], "question");
+        asking.head();
+        assert_eq!(asking.next().unwrap().1, "ready");
+        let mut event = live_event("question", 0);
+        event.question = Some(7);
+        event.text = "asks F7".into();
+        crate::live::spool(&here.dir, &live_event("blocked", 1)).unwrap();
+        let id = crate::live::spool(&here.dir, &event).unwrap();
+        let (got, kind, data) = asking.next().unwrap();
+        assert_eq!((got, kind.as_str()), (id, "notice"), "blocked passed it by");
+        let data: serde_json::Value = serde_json::from_str(&data).unwrap();
+        assert_eq!(data["kind"], "question");
+        assert_eq!(data["question"], 7);
+        assert_eq!(
+            data["text"], "asks F7",
+            "the number, not the question's text"
+        );
+    }
+
     #[test]
     fn a_device_that_comes_back_gets_what_it_missed_once() {
         let here = here("live-back");
@@ -2864,6 +3164,7 @@ mod tests {
                 dir,
                 state: |_| serde_json::Value::Null,
                 tls: None,
+                tell: |_, _| {},
             };
             let tcp = served.try_clone().unwrap();
             let mut served = served;

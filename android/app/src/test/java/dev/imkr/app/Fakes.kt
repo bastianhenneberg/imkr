@@ -32,6 +32,7 @@ import uniffi.imkr_mobile.PaneSpan
 import uniffi.imkr_mobile.PaneUpdate
 import uniffi.imkr_mobile.PushTarget
 import uniffi.imkr_mobile.Session
+import uniffi.imkr_mobile.SessionBoard
 import uniffi.imkr_mobile.State
 import java.util.concurrent.LinkedBlockingQueue
 
@@ -158,6 +159,7 @@ val NOTICE =
         agent = "claude",
         text = "needs you",
         id = null,
+        question = null,
     )
 
 /** Notification settings and push target kept in memory. */
@@ -427,6 +429,28 @@ class FakeClient : Client {
         pane: ULong,
     ) {
         released += listOf(host, session, pane, closed)
+    }
+
+    /** What `questions` gives: the board of a session, or throws. */
+    var board: () -> SessionBoard = { SessionBoard(emptyList(), emptyList(), emptyList()) }
+
+    /** The questions answered: host, session, number and text; what `answerQuestion` does besides. */
+    val answered = mutableListOf<List<Any?>>()
+    var answering: () -> Unit = {}
+
+    override fun questions(
+        host: String?,
+        session: String,
+    ): SessionBoard = board()
+
+    override fun answerQuestion(
+        host: String?,
+        session: String,
+        id: UInt,
+        text: String,
+    ) {
+        answered += listOf(host, session, id, text)
+        answering()
     }
 
     /** What `setPush` was told: target and kinds. */

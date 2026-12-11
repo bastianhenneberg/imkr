@@ -284,6 +284,7 @@ impl App {
             screen,
             link,
             id: None,
+            question: None,
         };
         if to_brain {
             // The same event, told differently: the phone gets machine and

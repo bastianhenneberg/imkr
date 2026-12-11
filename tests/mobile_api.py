@@ -203,8 +203,10 @@ try:
     check('live: a newer connection of the device ends the older', back.get('older_lost') is True, back)
     spool = [json.loads(l) for l in (root / 'state/imkr/live-events.jsonl').read_text().splitlines()]
     check('the live spool holds who and where, nothing of a screen',
-          len(spool) == 3 and all(set(e['device']) <= {'v', 'kind', 'machine', 'session', 'pane',
-                                                       'window', 'agent', 'text', 'id'} for e in spool),
+          len(spool) == 4 and all(set(e['device']) <= {'v', 'kind', 'machine', 'session', 'pane',
+                                                       'window', 'agent', 'text', 'id', 'question'}
+                                  for e in spool)
+          and spool[-1]['device']['text'] == 'asks F1',
           spool)
     if OUT:
         (OUT / 'live-events.jsonl').write_text((root / 'state/imkr/live-events.jsonl').read_text())
@@ -221,6 +223,21 @@ try:
     if OUT:
         (OUT / 'pane.txt').write_text(screen)
         (OUT / 'e2e.jsonl').write_text(r.stdout)
+    asked = steps.get('questions', {})
+    check('a keeper\'s question arrives live by its number, without its text',
+          asked.get('connected') is True and asked.get('kind_question') is True
+          and asked.get('added') == f"F{asked.get('id')}" and asked.get('notice_text') == f"asks F{asked.get('id')}",
+          asked)
+    check('the core reads the question and its recommendation from the board over TLS',
+          asked.get('text_matches') is True and asked.get('recommend') == 'keep it', asked)
+    check('the core answers it word for word, from the device; a second answer is refused',
+          asked.get('answered') is True and asked.get('again_refused') is True
+          and asked.get('answer_kept') is True and asked.get('answered_by') == 'Pixel e2e', asked)
+    board = json.loads(cli('-s', 'work', 'question', 'ls', '--all', '--json').stdout)
+    check('the answer is on the board as from the terminal, with where it came from',
+          board and board[-1].get('state') == 'answered'
+          and board[-1].get('answer') == 'Keep it; "until" Friday,\nthen delete it.'
+          and board[-1].get('answered_by') == 'Pixel e2e', board)
     log = (root / 'remote.log').read_text()
     check('the remote log notes the pairing', 'paired device Pixel e2e' in log, log)
 
@@ -239,6 +256,24 @@ try:
     status, paired = api('/api/pair', {'code': code, 'name': 'Proof phone'})
     token = paired.get('token')
     check('a second device pairs', status == 200 and token, (status, paired))
+    # The board over plain HTTP, as an app paired before TLS reaches it.
+    cli('-s', 'work', 'question', 'add', 'May the bee push?')
+    status, board = api('/api/questions', {'session': 'work'}, token)
+    plain_id = next((q['id'] for q in board.get('open', []) if q['text'] == 'May the bee push?'), None)
+    check('plain HTTP: the open questions and the last answers', status == 200 and plain_id
+          and any(q.get('answered_by') == 'Pixel e2e' for q in board.get('answered', [])), (status, board))
+    status, _ = api('/api/questions', {'session': 'work'})
+    check('plain HTTP: no board for a stranger', status == 401, status)
+    status, _ = api('/api/answer', {'session': 'work', 'id': plain_id, 'text': 'x'})
+    check('plain HTTP: no answer from a stranger', status == 401, status)
+    status, done = api('/api/answer', {'session': 'work', 'id': plain_id, 'text': 'Yes, push.'}, token)
+    listed = cli('-s', 'work', 'question', 'ls', '--all').stdout
+    check('plain HTTP: answered, the board says by whom', status == 200
+          and 'answer (from Proof phone): Yes, push.' in listed, (status, done, listed))
+    status, _ = api('/api/answer', {'session': 'work', 'id': plain_id, 'text': 'No.'}, token)
+    check('plain HTTP: answered once', status == 409, status)
+    status, _ = api('/api/questions', {'session': 'work', 'host': 'offbox'}, token)
+    check('plain HTTP: a machine that does not answer is a problem', status == 409, status)
     r = cli('-s', 'work', 'new', '--', 'sh', '-c',
             "stty size; trap 'stty size' WINCH; while :; do sleep 0.1; done")
     check('a pane that says its size', r.returncode == 0, r.stdout + r.stderr)

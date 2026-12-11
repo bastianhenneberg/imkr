@@ -14,7 +14,10 @@ mod screen;
 mod sessions;
 mod watch;
 
-pub use client::{ClientError, ImkrClient, Paired, PaneFit, PaneKey, State, pair, upgrade_to_tls};
+pub use client::{
+    BoardQuestion, ClientError, ImkrClient, KeeperAnswer, Paired, PaneFit, PaneKey, SessionBoard,
+    State, pair, upgrade_to_tls,
+};
 pub use live::{Listener, LiveError, LiveEvent};
 pub use notice::{Notice, NoticeError, NoticeKind, PushTarget, parse_notice};
 pub use screen::{PaneScreen, PaneSpan};

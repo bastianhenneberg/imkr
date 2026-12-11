@@ -10,6 +10,18 @@
   recommendation); an answer given meanwhile elsewhere is not overwritten. Esc closes, and asks
   a second time before it throws a typed answer away. `a`, Tab, PgUp/PgDn and `g`/`G` work as
   before. `imkr question show F3` and `imkr answer show A2` print an entry whole.
+- `imkr remote` serves a keeper's question board to paired devices, plain and over TLS:
+  `POST /api/questions` reads the open questions and the last answers both ways, `POST
+  /api/answer` answers an open question word for word, noting the device's name (the board shows
+  *answer (from Pixel): …*); one answered meanwhile is refused (409), not overwritten. Sessions on
+  other machines go through `imkr question` there. `imkr question add` tells devices listening for
+  the new kind `question`, live and pushed, with the question's number only. The apps' core has
+  the calls (`questions`, `answer_question`), so the iPhone app gets them too.
+- `imkr question answer F3 --open` answers only an open question; `--by NAME` notes where the
+  answer came from.
+- An answer given in the dialog or on a paired device is passed on to the keeper's agent as one
+  message, once it is on the board: *F3 answered (paired device Pixel): …*, word for word, with
+  `imkr question ls --answers` named as the source. A refused answer sends nothing.
 
 ## 0.21.163 — 2026-12-11
 

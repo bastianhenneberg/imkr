@@ -1310,7 +1310,11 @@ type your answer, <strong>Alt+Enter</strong> (or Ctrl+J) starts a new line, <str
 recommendation into the field, <strong>Enter</strong> sends it — word for word, the same as <code>imkr question
 answer F3 "…"</code>. If the question was answered meanwhile elsewhere (on the phone, by command), the
 dialog says so and keeps your text instead of overwriting that answer. Esc with an answer typed
-asks a second Esc before it throws it away. <code>imkr question show F3</code> without a terminal prints the
+asks a second Esc before it throws it away. Once the answer is on the board, the keeper's agent
+gets one message saying where it came from and the answer word for word: <em>F3 answered (dialog in
+the terminal on laptop): …</em> or <em>(paired device Pixel)</em>, with a pointer to <code>imkr question ls
+--answers</code>, so a keeper can check a passed-on message against the board. An answer that was
+refused tells it nothing. <code>imkr question show F3</code> without a terminal prints the
 entry whole. A keeper window from before gets the current answers pane with <code>imkr
 question pane</code> (or <code>imkr -s SESSION question pane</code> from elsewhere): it adds what is missing and
 opens the answers pane anew — it only shows, nothing is lost — and changes nothing else. Nothing is ever deleted from the board. Numbers count on per session and are

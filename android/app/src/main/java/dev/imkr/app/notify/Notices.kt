@@ -30,7 +30,7 @@ enum class NoticeChannel(
         /** The channel of [kind]; a test arrives where waiting agents do, to show that it would. */
         fun of(kind: NoticeKind): NoticeChannel =
             when (kind) {
-                NoticeKind.WAITING, NoticeKind.TEST -> WAITS
+                NoticeKind.WAITING, NoticeKind.TEST, NoticeKind.QUESTION -> WAITS
                 NoticeKind.FAILED -> FAILED
                 NoticeKind.ACCOUNT -> ACCOUNT
                 NoticeKind.DONE -> DONE

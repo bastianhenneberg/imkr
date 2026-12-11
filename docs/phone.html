@@ -303,7 +303,23 @@ GET  /api/watch?session=S&amp;pane=N[&amp;host=H][&amp;lines=N][&amp;cols=C&amp;
               →  event: problem  data: {&quot;error&quot;: &quot;…&quot;}
 POST /api/release {&quot;session&quot;, &quot;pane&quot;, &quot;host&quot;?}
 GET  /api/tls    →  {&quot;host&quot;: null | &quot;192.168.1.20&quot;, &quot;port&quot;: 4658, &quot;fingerprint&quot;: &quot;3f9a…&quot;}
+POST /api/questions {&quot;session&quot;, &quot;host&quot;?}
+              →  {&quot;open&quot;: [question, …], &quot;answered&quot;: [question, …], &quot;answers&quot;: [answer, …]}
+POST /api/answer    {&quot;session&quot;, &quot;id&quot;, &quot;text&quot;, &quot;host&quot;?}   →  {&quot;id&quot;, &quot;state&quot;: &quot;answered&quot;}
 </code></pre>
+<p><code>/api/questions</code> reads a keeper's <a href="agents.html#the-question-board">question board</a>: its open
+questions, the oldest first, the last ten you answered and the keeper's last ten answers, the
+latest first, each as <code>imkr question ls --json</code> and <code>imkr answer ls --json</code> list them.
+<code>/api/answer</code> answers open question <code>id</code> (F<em>n</em>) word for word, the same as <code>imkr question
+answer</code> on the machine, and notes the device's name with it (<code>answered_by</code>; the board shows
+<em>answer (from Pixel): …</em>). A question answered meanwhile — in the terminal's dialog, by command,
+from another phone — is not overwritten: the answer is refused with 409 and the machine's words.
+Once an answer is on the board, the keeper's agent is told in one message: <em>F3 answered (paired
+device Pixel): …</em>, word for word, with <code>imkr question ls --answers</code> as the source to check
+against; a refused answer tells it nothing.
+For a session on another machine (<code>host</code>) imkr runs <code>imkr question ls</code> and <code>imkr question
+answer --open --by DEVICE</code> there; an imkr there too old for <code>--open</code> refuses the answer, so
+nothing is overwritten either.</p>
 <p><code>/api/keys</code> types named keys as the user: those of <code>imkr send --key</code>, and <code>ctrl-c</code> and <code>backspace</code>,
 which only the user may type (an agent's <code>imkr send --key ctrl-c</code> is refused). <code>/api/read</code> gives a pane's last
 <code>lines</code> lines (at most 2000, history included), or its screen without <code>lines</code>. With <code>fit</code> the
@@ -469,7 +485,10 @@ pane at most every two minutes. The <code>[push]</code> settings are not needed 
 chose counts, not <code>on</code>.</p>
 <p>What goes to the phone is who and where — <code>{"v": 1, "kind": "blocked", "machine": …,
 "session": …, "pane": …, "window": …, "agent": "claude", "text": "needs you", "id": …}</code> — and
-nothing of the pane. On the live connection it is that, over the pinned TLS. To a distributor it
+nothing of the pane. When a keeper puts a question on its board (<code>imkr question add</code>), a device
+that asked for the kind <code>question</code> gets <code>"kind": "question"</code>, <code>"agent": "keeper"</code>, <code>"text":
+"asks F3"</code> and <code>"question": 3</code>: the number, not the question; the app reads the text over its own
+connection with <code>/api/questions</code>. On the live connection it is that, over the pinned TLS. To a distributor it
 goes encrypted for that phone as Web Push does it (RFC 8291, <code>aes128gcm</code>): the app's
 connector makes a key pair and a secret when it registers, and only the phone can read the
 message. The push server in between (ntfy.sh, if you use it) sees that something came and how

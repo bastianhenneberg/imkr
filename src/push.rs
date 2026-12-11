@@ -67,7 +67,7 @@ impl Push {
 /// What happened, as the webhook gets it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Event {
-    /// `blocked`, `failed`, `account`, `done` or `test`.
+    /// `blocked`, `failed`, `account`, `done`, `question` or `test`.
     pub kind: String,
     pub machine: String,
     pub session: String,
@@ -89,6 +89,11 @@ pub struct Event {
     /// that gets it both live and pushed shows it once.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<u64>,
+    /// With `question`: the number of the question the keeper asks, F*n*
+    /// on the session's board. Its text stays on the machine; the app
+    /// fetches it over its own connection (`POST /api/questions`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub question: Option<u32>,
 }
 
 impl Event {
@@ -139,6 +144,9 @@ impl Event {
         });
         if let Some(id) = self.id {
             device["id"] = id.into();
+        }
+        if let Some(question) = self.question {
+            device["question"] = question.into();
         }
         device
     }
@@ -229,40 +237,63 @@ pub fn ntfy_body(topic: &str, event: &Event) -> serde_json::Value {
 /// it goes into the live connections' spool first, whose id the devices
 /// get with it. Failures go to the server's log, with the host of the
 /// address only.
-pub fn send(push: &Push, mut event: Event, devices: Vec<Target>, live: bool) {
+pub fn send(push: &Push, event: Event, devices: Vec<Target>, live: bool) {
+    let posts = posts_for(push, &event);
+    std::thread::spawn(move || deliver(event, devices, live, posts));
+}
+
+/// `send`, waiting until it is done: for a command that ends right after,
+/// which would take a thread of its own down with it.
+pub fn send_now(push: &Push, event: Event, devices: Vec<Target>, live: bool) {
+    let posts = posts_for(push, &event);
+    deliver(event, devices, live, posts);
+}
+
+/// Where `push` sends `event` besides the devices: ntfy and the webhook,
+/// when it wants the kind.
+fn posts_for(push: &Push, event: &Event) -> Vec<(String, serde_json::Value)> {
     let mut posts: Vec<(String, serde_json::Value)> = Vec::new();
     if push.wants(&event.kind) {
         if let Some(address) = &push.ntfy {
             match ntfy_parts(address) {
-                Some((server, topic)) => posts.push((server, ntfy_body(&topic, &event))),
+                Some((server, topic)) => posts.push((server, ntfy_body(&topic, event))),
                 None => eprintln!("push: not an ntfy topic address: {address}"),
             }
         }
         if let Some(address) = &push.webhook {
             posts.push((
                 address.clone(),
-                serde_json::to_value(&event).unwrap_or_default(),
+                serde_json::to_value(event).unwrap_or_default(),
             ));
         }
     }
-    std::thread::spawn(move || {
-        if live {
-            match crate::persist::state_dir().and_then(|dir| crate::live::spool(&dir, &event)) {
-                Ok(id) => event.id = Some(id),
-                Err(e) => eprintln!("push to the live connections: {e:#}"),
-            }
+    posts
+}
+
+/// Hands `event` to the live connections (with `live`), the `devices` and
+/// the `posts`, one after the other.
+fn deliver(
+    mut event: Event,
+    devices: Vec<Target>,
+    live: bool,
+    posts: Vec<(String, serde_json::Value)>,
+) {
+    if live {
+        match crate::persist::state_dir().and_then(|dir| crate::live::spool(&dir, &event)) {
+            Ok(id) => event.id = Some(id),
+            Err(e) => eprintln!("push to the live connections: {e:#}"),
         }
-        for device in devices {
-            if let Err(e) = post_to_device(&device, &event) {
-                eprintln!("push to {}: {e:#}", host_of(&device.endpoint));
-            }
+    }
+    for device in devices {
+        if let Err(e) = post_to_device(&device, &event) {
+            eprintln!("push to {}: {e:#}", host_of(&device.endpoint));
         }
-        for (address, body) in posts {
-            if let Err(e) = post(&address, &body) {
-                eprintln!("push to {}: {e:#}", host_of(&address));
-            }
+    }
+    for (address, body) in posts {
+        if let Err(e) = post(&address, &body) {
+            eprintln!("push to {}: {e:#}", host_of(&address));
         }
-    });
+    }
 }
 
 /// POSTs `body` as JSON to `address` with curl and waits for it.
@@ -516,6 +547,7 @@ mod tests {
             screen: "password: hunter2".into(),
             link: "http://x".into(),
             id: Some(1_765_432_100_000),
+            question: None,
         }
     }
 
@@ -525,6 +557,25 @@ mod tests {
         let pushed: serde_json::Value =
             serde_json::from_str(include_str!("../mobile/core/src/notice_pushed.json")).unwrap();
         assert_eq!(blocked().for_device(), pushed);
+    }
+
+    #[test]
+    fn a_question_reaches_a_device_by_its_number_only() {
+        // The apps' core reads the same file (`notice.rs`).
+        let pushed: serde_json::Value =
+            serde_json::from_str(include_str!("../mobile/core/src/notice_question.json")).unwrap();
+        let question = Event {
+            kind: "question".into(),
+            machine: "workstation".into(),
+            session: "keeper".into(),
+            agent: "keeper".into(),
+            text: "asks F7".into(),
+            id: Some(1_765_432_100_001),
+            question: Some(7),
+            ..Event::default()
+        };
+        assert_eq!(question.for_device(), pushed);
+        assert_eq!(blocked().for_device().get("question"), None);
     }
 
     #[test]

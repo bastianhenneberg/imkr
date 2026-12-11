@@ -137,7 +137,24 @@ GET  /api/watch?session=S&pane=N[&host=H][&lines=N][&cols=C&rows=R]   (Server-Se
               →  event: problem  data: {"error": "…"}
 POST /api/release {"session", "pane", "host"?}
 GET  /api/tls    →  {"host": null | "192.168.1.20", "port": 4658, "fingerprint": "3f9a…"}
+POST /api/questions {"session", "host"?}
+              →  {"open": [question, …], "answered": [question, …], "answers": [answer, …]}
+POST /api/answer    {"session", "id", "text", "host"?}   →  {"id", "state": "answered"}
 ```
+
+`/api/questions` reads a keeper's [question board](agents.md#the-question-board): its open
+questions, the oldest first, the last ten you answered and the keeper's last ten answers, the
+latest first, each as `imkr question ls --json` and `imkr answer ls --json` list them.
+`/api/answer` answers open question `id` (F*n*) word for word, the same as `imkr question
+answer` on the machine, and notes the device's name with it (`answered_by`; the board shows
+*answer (from Pixel): …*). A question answered meanwhile — in the terminal's dialog, by command,
+from another phone — is not overwritten: the answer is refused with 409 and the machine's words.
+Once an answer is on the board, the keeper's agent is told in one message: *F3 answered (paired
+device Pixel): …*, word for word, with `imkr question ls --answers` as the source to check
+against; a refused answer tells it nothing.
+For a session on another machine (`host`) imkr runs `imkr question ls` and `imkr question
+answer --open --by DEVICE` there; an imkr there too old for `--open` refuses the answer, so
+nothing is overwritten either.
 
 `/api/keys` types named keys as the user: those of `imkr send --key`, and `ctrl-c` and `backspace`,
 which only the user may type (an agent's `imkr send --key ctrl-c` is refused). `/api/read` gives a pane's last
@@ -330,7 +347,10 @@ chose counts, not `on`.
 
 What goes to the phone is who and where — `{"v": 1, "kind": "blocked", "machine": …,
 "session": …, "pane": …, "window": …, "agent": "claude", "text": "needs you", "id": …}` — and
-nothing of the pane. On the live connection it is that, over the pinned TLS. To a distributor it
+nothing of the pane. When a keeper puts a question on its board (`imkr question add`), a device
+that asked for the kind `question` gets `"kind": "question"`, `"agent": "keeper"`, `"text":
+"asks F3"` and `"question": 3`: the number, not the question; the app reads the text over its own
+connection with `/api/questions`. On the live connection it is that, over the pinned TLS. To a distributor it
 goes encrypted for that phone as Web Push does it (RFC 8291, `aes128gcm`): the app's
 connector makes a key pair and a secret when it registers, and only the phone can read the
 message. The push server in between (ntfy.sh, if you use it) sees that something came and how

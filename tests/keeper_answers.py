@@ -20,7 +20,7 @@ folder = tempfile.mkdtemp(prefix='imkr-10603-')
 root = Path(folder)
 (root / 'bin').mkdir()
 config = root / 'config.toml'
-config.write_text(f'notifications = "off"\nname = "{MACHINE}"\nsidebar = false\n')
+config.write_text(f'notifications = "off"\nname = "{MACHINE}"\n[sidebar]\nenabled = false\n')
 notify_log = root / 'notify.log'
 notify = root / 'bin' / 'notify-send'
 notify.write_text('#!/bin/sh\necho intercepted >> "$PROOF_NOTIFY_LOG"\n')

@@ -125,11 +125,14 @@ pub fn lines(subject: &Subject, width: usize) -> Vec<String> {
                 }
             }
             if let Some(answer) = &q.answer {
-                let at = q
-                    .closed_at
-                    .and_then(crate::protocol::chrono_like)
-                    .map_or_else(String::new, |at| format!(" ({at})"));
-                part(&mut out, format!("Your answer{at}:"), answer);
+                let when = q.closed_at.and_then(crate::protocol::chrono_like);
+                let note = match (when, &q.answered_by) {
+                    (Some(at), Some(by)) => format!(" ({at}, from {by})"),
+                    (Some(at), None) => format!(" ({at})"),
+                    (None, Some(by)) => format!(" (from {by})"),
+                    (None, None) => String::new(),
+                };
+                part(&mut out, format!("Your answer{note}:"), answer);
             }
             match (q.state, q.by) {
                 (State::Superseded, Some(by)) => {
@@ -507,9 +510,14 @@ fn send(session: &str, item: Item, answer: &str) -> Result<()> {
         anyhow::bail!("only a question is answered");
     };
     let now = crate::persist::now();
-    question::change(&question::path(session)?, |board| {
-        board.answer_open(id, answer, now)
-    })
+    question::answer_and_tell(
+        &question::path(session)?,
+        id,
+        answer,
+        now,
+        &question::Origin::here(),
+        |note| question::tell_keeper(session, note),
+    )
 }
 
 #[cfg(test)]

@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "kind": "question",
+  "machine": "workstation",
+  "session": "keeper",
+  "pane": 0,
+  "window": 0,
+  "agent": "keeper",
+  "text": "asks F7",
+  "id": 1765432100001,
+  "question": 7
+}

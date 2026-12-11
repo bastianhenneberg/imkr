@@ -19,7 +19,9 @@ folder = tempfile.mkdtemp(prefix='imkr-11324-')
 root = Path(folder)
 (root / 'bin').mkdir()
 config = root / 'config.toml'
-config.write_text(f'notifications = "off"\nname = "{MACHINE}"\nsidebar = false\n')
+# `cat` counts as an agent: the keeper beside the board, who is told of an answer.
+config.write_text(f'notifications = "off"\nname = "{MACHINE}"\nextra_agents = ["cat"]\n'
+                  '[sidebar]\nenabled = false\n')
 notify_log = root / 'notify.log'
 notify = root / 'bin' / 'notify-send'
 notify.write_text('#!/bin/sh\necho intercepted >> "$PROOF_NOTIFY_LOG"\n')
@@ -63,7 +65,7 @@ SHIM = str(root / 'bin' / 'tmux-shim' / 'tmux')
 
 def keeper_like(session):
     """agent | mail, then the board as `imkr keeper` opens it."""
-    r = cli(NEW, '-s', session, 'new', '--start', '--', 'sh', '-c', 'echo AGENT; exec cat')
+    r = cli(NEW, '-s', session, 'new', '--start', '--', 'sh', '-c', 'stty -echo; echo AGENT; exec cat')
     assert r.returncode == 0, r.stderr
     s = dict(IMKR_SESSION=session)
     r = cli(SHIM, 'split-window', '-t', '%0', NEW, 'mail', '--follow', '0', extra=s)
@@ -220,6 +222,27 @@ try:
     check('(3) Enter sent it: F1 answered word for word, as question answer does',
           f1['state'] == 'answered'
           and f1.get('answer') == 'Keep it; "until" Friday,\nthen delete it.', f1)
+    def keeper_got():
+        cat = next(p['pane'] for p in panes('keeper') if p.get('program') == 'cat')
+        return cli(NEW, 'read', f'{MACHINE}:keeper/{cat}').stdout
+    def arrived(text):
+        for _ in range(40):
+            if text in keeper_got():
+                return True
+            time.sleep(0.5)
+        return False
+
+    def told_nothing(about):
+        # The keeper's line goes into the server's mailbox before the dialog
+        # shows its answer: by then it is on the screen or waiting there.
+        waiting = cli(NEW, '-s', 'keeper', 'mail').stdout
+        return about not in keeper_got() and about not in waiting, waiting
+
+    arrived('F1 answered')
+    got = keeper_got()
+    check('(3) the keeper is told once: where from, the answer word for word, the board as source',
+          got.count('F1 answered (dialog in the terminal on proofbox): Keep it; "until" Friday,') == 1
+          and 'then delete it.' in got and 'imkr question ls --answers' in got, got)
     screen = capture('keeper')
     check('(3) the dialog closed and F1 left the board',
           'Enter send' not in screen and 'bee api-fix' not in screen.split('answers of')[0],
@@ -265,9 +288,26 @@ try:
     time.sleep(1)
     board = json.loads(q('ls', '--json').stdout)
     check('(5) nothing sent: F3 still open', [x['id'] for x in board] == [3], board)
+    check('(5) and the keeper was told nothing of it', *told_nothing('F3 answered'))
+    # Answered elsewhere while the dialog is open: Enter is refused, the keeper hears nothing.
+    keys('keeper', 'Enter')
+    time.sleep(1)
+    typed('keeper', 'too late')
+    q('answer', 'F3', 'given by command')
+    keys('keeper', 'Enter')
+    time.sleep(1)
+    screen = capture('keeper')
+    check('(6) a question answered meanwhile is not overwritten from the dialog',
+          'answered meanwhile' in screen
+          and json.loads(q('ls', '--answers', '--json').stdout)[0].get('answer') == 'given by command',
+          screen)
+    keep('7-refused', 'keeper')
+    check('(6) a refused answer tells the keeper nothing', *told_nothing('F3 answered'))
+    keys('keeper', 'Escape', 'Escape')
     out = q('show', 'F3').stdout
     check('(5) question show without a terminal prints it whole',
-          out.startswith('F3 · open') and 'About:' in out and 'F1 Should the bee' in out, out)
+          out.startswith('F3 · answered') and 'About:' in out and 'F1 Should the bee' in out
+          and 'given by command' in out, out)
 finally:
     subprocess.run(tmux + ['kill-server'], capture_output=True)
     cli(NEW, '-s', 'keeper', 'kill-server')

@@ -95,9 +95,12 @@ pub fn parse_id(word: &str) -> Result<u32> {
 
 /// The answers file of `session`.
 pub fn path(session: &str) -> Result<PathBuf> {
-    Ok(crate::persist::state_dir()?
-        .join("answers")
-        .join(format!("{session}.json")))
+    Ok(path_in(&crate::persist::state_dir()?, session))
+}
+
+/// The answers file of `session` in the state dir `dir`.
+pub fn path_in(dir: &Path, session: &str) -> PathBuf {
+    dir.join("answers").join(format!("{session}.json"))
 }
 
 /// The answers in `file`; none when there is no file yet.

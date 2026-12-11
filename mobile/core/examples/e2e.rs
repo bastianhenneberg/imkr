@@ -5,7 +5,9 @@
 //! Prints one JSON line per step for the script to check.
 //!
 //! Then it listens live and has IMKR (`imkr push test`) send events: one
-//! while connected, one while away that comes after, once.
+//! while connected, one while away that comes after, once. Last, a keeper's
+//! question arrives live by its number; the core reads it from the board
+//! and answers it, once.
 //!
 //! `cargo run -p imkr-mobile --example e2e -- LINK SESSION PROGRAM TEXT IMKR`:
 //! types TEXT into the pane of SESSION that runs PROGRAM.
@@ -124,6 +126,56 @@ fn main() {
     refusals(&paired);
     upgrade(&paired, page_at);
     live(&paired, imkr);
+    questions(&paired, imkr, session);
+}
+
+/// Listens for questions while IMKR adds one to SESSION's board, reads it
+/// with the core and answers it over TLS; a second answer is refused.
+fn questions(paired: &Paired, imkr: &str, session: &str) {
+    let listener = Listener::new(paired.clone(), vec![NoticeKind::Question], None);
+    let connected = listener.next();
+    let asked = "Delete the old branch before the release, or keep it until Volker checked?";
+    let added = std::process::Command::new(imkr)
+        .args(["-s", session, "question", "add", "--from", "bee api-fix"])
+        .args(["--recommend", "keep it", asked])
+        .output()
+        .expect("imkr question add");
+    let notice = match listener.next() {
+        Ok(LiveEvent::Notified { notice }) => Some(notice),
+        _ => None,
+    };
+    listener.stop();
+    let client = ImkrClient::new(paired.clone());
+    let id = notice.as_ref().and_then(|n| n.question).unwrap_or(0);
+    let board = client.questions(None, session);
+    let text = board
+        .as_ref()
+        .ok()
+        .and_then(|b| b.open.iter().find(|q| q.id == id))
+        .map(|q| (q.text.clone(), q.recommend.clone()));
+    let answer = "Keep it; \"until\" Friday,\nthen delete it.";
+    let answered = client.answer_question(None, session, id, answer);
+    let again = client.answer_question(None, session, id, "No.");
+    let after = client.questions(None, session).ok().and_then(|b| {
+        b.answered
+            .into_iter()
+            .find(|q| q.id == id)
+            .map(|q| (q.answer, q.answered_by))
+    });
+    println!(
+        "{}",
+        serde_json::json!({ "step": "questions",
+            "connected": matches!(connected, Ok(LiveEvent::Connected { .. })),
+            "added": String::from_utf8_lossy(&added.stdout).trim(),
+            "kind_question": notice.as_ref().is_some_and(|n| n.kind == NoticeKind::Question),
+            "id": id, "notice_text": notice.map(|n| n.text),
+            "text_matches": text.as_ref().is_some_and(|(t, _)| t == asked),
+            "recommend": text.and_then(|(_, r)| r),
+            "answered": answered.is_ok(),
+            "again_refused": matches!(&again, Err(ClientError::Server { status: 409, .. })),
+            "answer_kept": after.as_ref().and_then(|a| a.0.clone()) == Some(answer.to_owned()),
+            "answered_by": after.and_then(|a| a.1) })
+    );
 }
 
 /// Listens as the apps do, while `imkr push test` sends events.

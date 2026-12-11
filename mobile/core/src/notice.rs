@@ -15,6 +15,8 @@ pub enum NoticeKind {
     Done,
     /// `imkr push test` on the machine.
     Test,
+    /// A keeper asks the user a question on its board (`Notice::question`).
+    Question,
 }
 
 impl NoticeKind {
@@ -26,6 +28,7 @@ impl NoticeKind {
             Self::Account => "account",
             Self::Done => "done",
             Self::Test => "test",
+            Self::Question => "question",
         }
     }
 
@@ -36,6 +39,7 @@ impl NoticeKind {
             Self::Account,
             Self::Done,
             Self::Test,
+            Self::Question,
         ]
         .into_iter()
         .find(|kind| kind.name() == name)
@@ -77,6 +81,10 @@ pub struct Notice {
     /// The event's number on the machine: the same pushed and live, so a
     /// phone that gets both shows it once. None from an older imkr.
     pub id: Option<u64>,
+    /// With `NoticeKind::Question`: the question's number on the session's
+    /// board (F*n*). Its text is not in the notice; `ImkrClient::questions`
+    /// reads it.
+    pub question: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
@@ -122,6 +130,8 @@ pub(crate) fn notice_from(text: &str) -> Result<Notice, NoticeError> {
         text: String,
         #[serde(default)]
         id: Option<u64>,
+        #[serde(default)]
+        question: Option<u32>,
     }
     let wire: Wire = serde_json::from_str(text).map_err(|_| NoticeError::NotANotice)?;
     if wire.v > VERSION {
@@ -138,6 +148,7 @@ pub(crate) fn notice_from(text: &str) -> Result<Notice, NoticeError> {
         agent: wire.agent,
         text: wire.text,
         id: wire.id,
+        question: wire.question,
     })
 }
 
@@ -163,6 +174,7 @@ mod tests {
                 agent: "claude".into(),
                 text: "needs you".into(),
                 id: Some(1_765_432_100_000),
+                question: None,
             })
         );
         // From an imkr before the id.
@@ -177,6 +189,16 @@ mod tests {
             let text = PUSHED.replace("blocked", name);
             assert_eq!(parse_notice(text.into_bytes()).unwrap().kind, kind);
         }
+    }
+
+    #[test]
+    fn reads_a_keepers_question_by_its_number() {
+        // `src/push.rs` checks its event against the same file.
+        let notice = parse_notice(include_bytes!("notice_question.json").to_vec()).unwrap();
+        assert_eq!(notice.kind, NoticeKind::Question);
+        assert_eq!(notice.session, "keeper");
+        assert_eq!(notice.question, Some(7));
+        assert_eq!(notice.text, "asks F7");
     }
 
     #[test]

@@ -154,6 +154,54 @@ impl PaneKey {
     }
 }
 
+/// A question a keeper asks the user, on its session's board (F*n*).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct BoardQuestion {
+    /// The number after the F.
+    pub id: u32,
+    pub text: String,
+    /// Where it comes from: a bee, a task.
+    pub from: Option<String>,
+    /// What the keeper recommends: the app offers to take it as the answer.
+    pub recommend: Option<String>,
+    /// Other questions it is about.
+    pub refs: Vec<u32>,
+    /// Still to answer.
+    pub open: bool,
+    /// The user's answer, word for word, once given.
+    pub answer: Option<String>,
+    /// Where the answer was given, when not on the machine: a phone's name.
+    pub answered_by: Option<String>,
+    /// When it was asked, seconds since 1970.
+    pub asked_at: u64,
+    /// When it was answered.
+    pub answered_at: Option<u64>,
+}
+
+/// One of the keeper's answers to the user's questions (A*n*).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct KeeperAnswer {
+    /// The number after the A.
+    pub id: u32,
+    /// The user's question, in the keeper's words.
+    pub question: Option<String>,
+    pub text: String,
+    /// Seconds since 1970.
+    pub at: u64,
+}
+
+/// A session's board: what its keeper asks, and the latest answers both
+/// ways.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SessionBoard {
+    /// The open questions, the oldest first.
+    pub open: Vec<BoardQuestion>,
+    /// The user's last answers, the latest first.
+    pub answered: Vec<BoardQuestion>,
+    /// The keeper's last answers, the latest first.
+    pub answers: Vec<KeeperAnswer>,
+}
+
 /// How many lines of a pane [`ImkrClient::read`] asks for, history included.
 const READ_LINES: u32 = 200;
 
@@ -276,6 +324,41 @@ impl ImkrClient {
             "pane": pane,
         });
         self.call("api/release", Some(&body)).map(drop)
+    }
+
+    /// The board of `session`'s keeper: open questions, the last answers.
+    /// A machine too old for it answers 404 (`ClientError::Server`).
+    pub fn questions(
+        &self,
+        host: Option<String>,
+        session: &str,
+    ) -> Result<SessionBoard, ClientError> {
+        let body = serde_json::json!({
+            "host": serde_json::Value::from(host),
+            "session": session,
+        });
+        let answer = self.call("api/questions", Some(&body))?;
+        let wire: wire::Board = serde_json::from_str(&answer).map_err(|e| not_understood(&e))?;
+        Ok(wire.into())
+    }
+
+    /// Answers open question `id` of `session` with `text`, word for word,
+    /// as from this device. One answered meanwhile is not overwritten: the
+    /// machine refuses with 409 (`ClientError::Server`), and says so.
+    pub fn answer_question(
+        &self,
+        host: Option<String>,
+        session: &str,
+        id: u32,
+        text: &str,
+    ) -> Result<(), ClientError> {
+        let body = serde_json::json!({
+            "host": serde_json::Value::from(host),
+            "session": session,
+            "id": id,
+            "text": text,
+        });
+        self.call("api/answer", Some(&body)).map(drop)
     }
 
     /// Tells the machine where this device takes notifications: a
@@ -582,6 +665,88 @@ mod wire {
         pub host: Option<String>,
         pub port: u16,
         pub fingerprint: String,
+    }
+
+    /// `POST /api/questions`: lists as `imkr question ls --json` gives them.
+    #[derive(Deserialize)]
+    pub struct Board {
+        #[serde(default)]
+        pub open: Vec<Question>,
+        #[serde(default)]
+        pub answered: Vec<Question>,
+        #[serde(default)]
+        pub answers: Vec<Reply>,
+    }
+
+    #[derive(Deserialize)]
+    pub struct Question {
+        pub id: u32,
+        pub text: String,
+        #[serde(default)]
+        pub from: Option<String>,
+        #[serde(default)]
+        pub recommend: Option<String>,
+        #[serde(default)]
+        pub refs: Vec<u32>,
+        #[serde(default)]
+        pub state: String,
+        #[serde(default)]
+        pub answer: Option<String>,
+        #[serde(default)]
+        pub answered_by: Option<String>,
+        #[serde(default)]
+        pub at: u64,
+        #[serde(default)]
+        pub closed_at: Option<u64>,
+    }
+
+    #[derive(Deserialize)]
+    pub struct Reply {
+        pub id: u32,
+        #[serde(default)]
+        pub question: Option<String>,
+        pub text: String,
+        #[serde(default)]
+        pub at: u64,
+    }
+
+    impl From<Board> for super::SessionBoard {
+        fn from(board: Board) -> Self {
+            Self {
+                open: board.open.into_iter().map(Into::into).collect(),
+                answered: board.answered.into_iter().map(Into::into).collect(),
+                answers: board.answers.into_iter().map(Into::into).collect(),
+            }
+        }
+    }
+
+    impl From<Question> for super::BoardQuestion {
+        fn from(q: Question) -> Self {
+            Self {
+                id: q.id,
+                text: q.text,
+                from: q.from,
+                recommend: q.recommend,
+                refs: q.refs,
+                // An imkr that writes no state means open: serde's default there.
+                open: q.state.is_empty() || q.state == "open",
+                answer: q.answer,
+                answered_by: q.answered_by,
+                asked_at: q.at,
+                answered_at: q.closed_at,
+            }
+        }
+    }
+
+    impl From<Reply> for super::KeeperAnswer {
+        fn from(r: Reply) -> Self {
+            Self {
+                id: r.id,
+                question: r.question,
+                text: r.text,
+                at: r.at,
+            }
+        }
     }
 
     /// The answer to `POST /api/push`: the kinds the machine will send.
@@ -902,6 +1067,79 @@ mod tests {
         assert_eq!(laptop.sessions[0].panes[0].rect, None);
         // A machine that did not answer, with why.
         assert_eq!(state.machines[2].problem.as_deref(), Some("offline"));
+    }
+
+    #[test]
+    fn a_sessions_board_is_read_and_a_question_answered() {
+        // What `imkr remote` answers (`src/remote.rs` tests the same shape).
+        let board = r#"{
+            "open": [{"id": 1, "text": "Delete the old branch?", "from": "bee x",
+                      "recommend": "keep it", "refs": [3], "state": "open", "at": 100}],
+            "answered": [{"id": 2, "text": "Push?", "state": "answered", "at": 100,
+                          "answer": "Yes,\nbut do not merge.", "answered_by": "pixel",
+                          "closed_at": 200}],
+            "answers": [{"id": 1, "question": "how far?", "text": "Three of five.", "at": 300}]
+        }"#;
+        let (port, served) = machine(move |head, _| checks_token(head, board));
+        let got = plain("127.0.0.1", port, TOKEN)
+            .questions(None, "keeper")
+            .unwrap();
+        let (head, body) = served.join().unwrap();
+        assert!(
+            head.starts_with("POST /api/questions HTTP/1.1\r\n"),
+            "{head}"
+        );
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&body).unwrap(),
+            serde_json::json!({ "host": null, "session": "keeper" })
+        );
+        assert_eq!(
+            got.open,
+            [BoardQuestion {
+                id: 1,
+                text: "Delete the old branch?".into(),
+                from: Some("bee x".into()),
+                recommend: Some("keep it".into()),
+                refs: vec![3],
+                open: true,
+                answer: None,
+                answered_by: None,
+                asked_at: 100,
+                answered_at: None,
+            }]
+        );
+        assert!(!got.answered[0].open);
+        assert_eq!(
+            got.answered[0].answer.as_deref(),
+            Some("Yes,\nbut do not merge.")
+        );
+        assert_eq!(got.answered[0].answered_by.as_deref(), Some("pixel"));
+        assert_eq!(got.answers[0].text, "Three of five.");
+
+        let (port, served) = machine(|head, _| checks_token(head, r#"{"id":1}"#));
+        plain("127.0.0.1", port, TOKEN)
+            .answer_question(Some("laptop".into()), "keeper", 1, "Keep it;\n\"later\"")
+            .unwrap();
+        let (head, body) = served.join().unwrap();
+        assert!(head.starts_with("POST /api/answer HTTP/1.1\r\n"), "{head}");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&body).unwrap(),
+            serde_json::json!({ "host": "laptop", "session": "keeper", "id": 1,
+                                "text": "Keep it;\n\"later\"" })
+        );
+        // Answered meanwhile: the machine's words reach the app.
+        let (port, served) =
+            machine(|_, _| (409, r#"{"error":"F1 was answered meanwhile"}"#.into()));
+        let refused = plain("127.0.0.1", port, TOKEN).answer_question(None, "keeper", 1, "x");
+        served.join().unwrap();
+        let Err(ClientError::Server {
+            status: 409,
+            detail,
+        }) = refused
+        else {
+            panic!("{refused:?}");
+        };
+        assert!(detail.contains("answered meanwhile"), "{detail}");
     }
 
     #[test]
