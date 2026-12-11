@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.164 — 2026-12-11
 
 - The question board and the answers pane under it show each question or answer on one row:
   number, time, where it comes from and the text cut to the pane, so a long one no longer pushes
