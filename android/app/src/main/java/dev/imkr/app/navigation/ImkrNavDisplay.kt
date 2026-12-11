@@ -38,6 +38,7 @@ import dev.imkr.app.pane.PaneAddress
 import dev.imkr.app.pane.PaneHeading
 import dev.imkr.app.pane.PaneScreen
 import dev.imkr.app.pane.PaneViewModel
+import dev.imkr.app.pane.Typed
 import dev.imkr.app.pane.WindowsViewModel
 import dev.imkr.app.sessions.SessionsActions
 import dev.imkr.app.sessions.SessionsBar
@@ -136,6 +137,8 @@ private fun PaneEntry(
                 override fun send(enter: Boolean) = pane.send(enter)
 
                 override fun key(key: PaneKey) = pane.key(key)
+
+                override fun direct(typed: List<Typed>) = pane.typist.type(typed)
 
                 override fun back() = navigation.back()
 

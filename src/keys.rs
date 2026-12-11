@@ -32,13 +32,16 @@ pub const NAMED: &[&str] = &[
 ];
 
 /// Keys only the user types (`imkr remote`, the phone app, the board), never an
-/// agent: Ctrl-C stops what runs in the pane, which is the user's to decide.
-pub const FOR_THE_USER: &[&str] = &["ctrl-c"];
+/// agent: Ctrl-C stops what runs in the pane, which is the user's to decide, and
+/// Backspace edits a line (the phone types straight into a pane with it), which
+/// an agent's keys never do.
+pub const FOR_THE_USER: &[&str] = &["ctrl-c", "backspace"];
 
 /// [`named`], and with `for_the_user` the keys of [`FOR_THE_USER`] too.
 pub fn named_for(name: &str, app_cursor: bool, for_the_user: bool) -> Option<Vec<u8>> {
     let user_key = match name {
         "ctrl-c" => KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+        "backspace" => KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE),
         _ => return named(name, app_cursor),
     };
     if for_the_user {
@@ -252,6 +255,15 @@ mod tests {
             assert_eq!(named_for(name, true, false), named(name, true), "{name}");
         }
         assert_eq!(named_for("ctrl-x", false, true), None);
+    }
+
+    /// Backspace edits a line: the user's, typing straight into a pane from
+    /// the phone (DEL, as a terminal's Backspace sends), never an agent's.
+    #[test]
+    fn backspace_is_for_the_user_only() {
+        assert_eq!(named_for("backspace", false, false), None);
+        assert_eq!(named_for("backspace", false, true), Some(vec![0x7f]));
+        assert_eq!(named_for("backspace", true, true), Some(vec![0x7f]));
     }
 
     #[test]

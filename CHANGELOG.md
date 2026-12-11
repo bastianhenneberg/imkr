@@ -13,6 +13,10 @@
   round send arrow inside it; a long press on the arrow types without Enter (the separate Type
   button is gone). The key bar shows Tab, the arrows and Enter as symbols, each named on a long
   press.
+- The Android app types straight into a pane: the keyboard symbol in the input row opens the
+  keyboard without suggestions, and every key goes on at once — letters, Backspace, Enter — in
+  its order. `/api/keys` takes `backspace` from the phone (a key for the user, like Ctrl-C;
+  never an agent's).
 - `/api/state`, `imkr ls --json` and the pane list give each pane its `rect` in its window (x, y,
   w, h in cells). Optional: older apps ignore it, and the apps' core reads it as `Pane.rect` for
   the Apple app too.

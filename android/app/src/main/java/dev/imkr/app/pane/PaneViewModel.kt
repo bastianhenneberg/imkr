@@ -79,6 +79,26 @@ class PaneViewModel(
     /** Another size to show the pane at: watch or read again with it now. */
     private val refits = Channel<Unit>(Channel.CONFLATED)
 
+    /** Types what the keyboard gives straight into the pane, in its order; a failure says why. */
+    val typist =
+        Typist(viewModelScope, typed = { rereads.trySend(Unit) }) { run ->
+            val answer =
+                withContext(io) {
+                    asking {
+                        when (run) {
+                            is Typed.Text -> client.send(at.host, at.session, at.pane, run.text, false)
+                            is Typed.Keys -> client.keys(at.host, at.session, at.pane, run.keys)
+                        }
+                    }
+                }
+            typing.value =
+                when (answer) {
+                    is Answer.Ok -> if (typing.value.problem != null) Typing() else typing.value
+                    is Answer.Err -> failed(answer.problem)
+                }
+            answer is Answer.Ok
+        }
+
     /** The machine can watch a pane; false once it said it is too old. */
     private var live = true
     private val typing = MutableStateFlow(Typing())
@@ -190,10 +210,7 @@ class PaneViewModel(
                     }
 
                     is Answer.Err -> {
-                        when (answer.problem) {
-                            Problem.NotPaired -> Typing(unpaired = true)
-                            else -> Typing(problem = answer.problem)
-                        }
+                        failed(answer.problem)
                     }
                 }
             rereads.trySend(Unit)
@@ -329,6 +346,12 @@ class PaneViewModel(
     )
 
     private companion object {
+        fun failed(problem: Problem) =
+            when (problem) {
+                Problem.NotPaired -> Typing(unpaired = true)
+                else -> Typing(problem = problem)
+            }
+
         /** A machine without /api/watch answers it with Not Found. */
         const val TOO_OLD = 404
 

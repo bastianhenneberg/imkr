@@ -132,6 +132,9 @@ pub enum PaneKey {
     Enter,
     /// Stops what runs in the pane: the user's key, not an agent's.
     CtrlC,
+    /// Deletes the character before the cursor, typing straight into the
+    /// pane; the user's key too. An imkr before 0.21.162 refuses it.
+    Backspace,
 }
 
 impl PaneKey {
@@ -146,6 +149,7 @@ impl PaneKey {
             Self::Right => "right",
             Self::Enter => "enter",
             Self::CtrlC => "ctrl-c",
+            Self::Backspace => "backspace",
         }
     }
 }
@@ -962,6 +966,7 @@ mod tests {
                     PaneKey::Right,
                     PaneKey::Enter,
                     PaneKey::CtrlC,
+                    PaneKey::Backspace,
                 ],
             )
             .unwrap();
@@ -971,7 +976,8 @@ mod tests {
         assert_eq!(
             body,
             serde_json::json!({ "host": null, "session": "work", "pane": 4,
-                "keys": ["esc", "tab", "up", "down", "left", "right", "enter", "ctrl-c"] })
+                "keys": ["esc", "tab", "up", "down", "left", "right", "enter", "ctrl-c",
+                         "backspace"] })
         );
     }
 

@@ -133,6 +133,54 @@ class PaneViewModelTest {
         }
 
     @Test
+    fun `typed straight in, the keys go on in their order, gathered for a moment`() =
+        runTest(main.dispatcher) {
+            val vm = viewModel()
+            look(vm)
+            vm.typist.type(listOf(Typed.Text("l")))
+            vm.typist.type(listOf(Typed.Text("x"), Typed.Keys(listOf(PaneKey.BACKSPACE))))
+            vm.typist.type(listOf(Typed.Text("s"), Typed.Keys(listOf(PaneKey.ENTER))))
+            runCurrent()
+            assertTrue("gathered first", client.inOrder.isEmpty())
+            advanceTimeBy(BATCH_MS + 1)
+            assertEquals(
+                listOf<Any>("lx", listOf(PaneKey.BACKSPACE), "s", listOf(PaneKey.ENTER)),
+                client.inOrder,
+            )
+            // As text, without an Enter of its own, to this pane.
+            assertEquals(listOf<Any?>("laptop", "work", 3uL, "lx", false), client.sent.first())
+            assertEquals(listOf<Any?>("laptop", "work", 3uL, listOf(PaneKey.BACKSPACE)), client.keyed.first())
+        }
+
+    @Test
+    fun `typed straight in while a key is typed, nothing is dropped`() =
+        runTest(main.dispatcher) {
+            val vm = viewModel()
+            look(vm)
+            vm.key(PaneKey.ESC)
+            vm.typist.type(listOf(Typed.Text("q")))
+            advanceTimeBy(BATCH_MS + 1)
+            assertEquals(listOf<Any>(listOf(PaneKey.ESC), "q"), client.inOrder)
+        }
+
+    @Test
+    fun `a failed batch drops the rest of it, says why, and the next goes on`() =
+        runTest(main.dispatcher) {
+            client.typing = { throw unreachable }
+            val vm = viewModel()
+            look(vm)
+            vm.typist.type(listOf(Typed.Text("rm"), Typed.Keys(listOf(PaneKey.ENTER))))
+            advanceTimeBy(BATCH_MS + 1)
+            assertEquals(listOf<Any>("rm"), client.inOrder)
+            assertEquals(Problem.Unreachable("100.64.1.2", 7681, "no answer in time"), vm.state.value.sendProblem)
+            client.typing = {}
+            vm.typist.type(listOf(Typed.Text("ls")))
+            advanceTimeBy(BATCH_MS + 1)
+            assertEquals(listOf<Any>("rm", "ls"), client.inOrder)
+            assertNull(vm.state.value.sendProblem)
+        }
+
+    @Test
     fun `keys go one per tap, and a tap while typing is dropped`() =
         runTest(main.dispatcher) {
             val vm = viewModel()

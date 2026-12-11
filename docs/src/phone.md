@@ -139,8 +139,8 @@ POST /api/release {"session", "pane", "host"?}
 GET  /api/tls    →  {"host": null | "192.168.1.20", "port": 4658, "fingerprint": "3f9a…"}
 ```
 
-`/api/keys` types named keys as the user: those of `imkr send --key` and `ctrl-c`, which only the
-user may type (an agent's `imkr send --key ctrl-c` is refused). `/api/read` gives a pane's last
+`/api/keys` types named keys as the user: those of `imkr send --key`, and `ctrl-c` and `backspace`,
+which only the user may type (an agent's `imkr send --key ctrl-c` is refused). `/api/read` gives a pane's last
 `lines` lines (at most 2000, history included), or its screen without `lines`. With `fit` the
 pane first takes that size for the device asking, for 12 seconds; every read renews it.
 `/api/release` gives the pane back at once. While devices hold a pane it has the smallest of their
@@ -254,6 +254,14 @@ keyboard open too. The round send arrow in its bottom right corner types the tex
 Enter; a long press on it offers **Type only, without Enter**. Above it, the key bar has the keys a
 phone keyboard lacks: Tab, the arrows and Enter as their keyboard symbols, Esc and Ctrl-C by name
 (no symbol says them without doubt). A long press on a key shows its name.
+
+The keyboard symbol at the start of the field switches to typing straight into the pane: the
+keyboard opens, and every key goes on at once (letters, Backspace, Enter), as in a terminal; the
+live view shows what it did. The keyboard is asked for no suggestions and no corrections. Keys
+that come within 30 ms go together, in their order. The same symbol switches back; the pane screen
+always opens with the field. Backspace is the user's key, like Ctrl-C: `/api/keys` takes
+`backspace` from the phone, an agent's `imkr send --key` does not (an imkr before this version
+refuses it).
 
 A pane is drawn in Adwaita Mono (OFL-1.1), built into the app and cut to the scripts and symbols
 a terminal shows: Claude Code's spinner (✢ ✶ ✻ ✽), ⏵⏵ before *bypass permissions on*, ⎿ and ❯, box

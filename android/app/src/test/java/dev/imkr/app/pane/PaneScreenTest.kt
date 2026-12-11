@@ -2,12 +2,15 @@ package dev.imkr.app.pane
 
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
@@ -24,10 +27,14 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
@@ -61,6 +68,10 @@ class PaneScreenTest {
 
             override fun key(key: PaneKey) {
                 asked += key
+            }
+
+            override fun direct(typed: List<Typed>) {
+                asked.add(typed)
             }
 
             override fun back() {
@@ -215,6 +226,44 @@ class PaneScreenTest {
         compose.onNodeWithText("Type only, without Enter").performClick()
         assertEquals(listOf<Any>("type"), asked)
         compose.onNodeWithText("Type only, without Enter").assertDoesNotExist()
+    }
+
+    @Test
+    fun `the keyboard symbol types straight into the pane, and back`() {
+        show(PaneUiState(text = "$ "))
+        compose.onNodeWithTag(DIRECT_TAG).assertDoesNotExist()
+        compose.onNodeWithContentDescription("Type straight into the pane").assertHeightIsAtLeast(48.dp).performClick()
+        compose.onNodeWithTag(DIRECT_TAG).assertIsFocused()
+        // Nothing to send: each key went already.
+        compose.onNodeWithContentDescription("Send").assertDoesNotExist()
+        compose.onNodeWithTag(DIRECT_TAG).performTextInput("ls")
+        compose.onNodeWithTag(DIRECT_TAG).performTextInput("\n")
+        assertEquals(
+            listOf<Any>(listOf(Typed.Text("ls")), listOf(Typed.Keys(listOf(PaneKey.ENTER)))),
+            asked,
+        )
+        // The key bar stays.
+        compose.onNodeWithContentDescription("Esc").assertExists()
+        compose.onNodeWithContentDescription("Back to the text field").performClick()
+        compose.onNodeWithTag(DIRECT_TAG).assertDoesNotExist()
+        compose.onNodeWithContentDescription("Send").assertExists()
+    }
+
+    @Test
+    fun `typing straight in, Backspace deletes in the pane, also with nothing typed`() {
+        show(PaneUiState(text = "$ "))
+        compose.onNodeWithContentDescription("Type straight into the pane").performClick()
+        compose.onNodeWithTag(DIRECT_TAG).performKeyInput { pressKey(Key.Backspace) }
+        compose.onNodeWithTag(DIRECT_TAG).performKeyInput { pressKey(Key.Backspace) }
+        assertEquals(
+            listOf<Any>(listOf(Typed.Keys(listOf(PaneKey.BACKSPACE))), listOf(Typed.Keys(listOf(PaneKey.BACKSPACE)))),
+            asked,
+        )
+        // Nothing of it stays in the field.
+        compose.onNodeWithTag(DIRECT_TAG).performTextInput("a")
+        compose
+            .onNodeWithTag(DIRECT_TAG)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(" ")))
     }
 
     @Test

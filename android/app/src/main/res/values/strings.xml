@@ -87,6 +87,9 @@
     <string name="pane_send">Send</string>
     <string name="pane_send_more">Type without Enter</string>
     <string name="pane_type_only">Type only, without Enter</string>
+    <string name="pane_direct_on">Type straight into the pane</string>
+    <string name="pane_direct_off">Back to the text field</string>
+    <string name="pane_direct_hint">Keys go straight to the pane</string>
     <string name="pane_window_said">Window %1$d %2$s</string>
     <string name="pane_previous">Previous pane</string>
     <string name="pane_next">Next pane</string>

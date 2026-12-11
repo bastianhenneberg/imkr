@@ -357,6 +357,9 @@ class FakeClient : Client {
     var typing: () -> Unit = {}
     val keyed = mutableListOf<List<Any?>>()
 
+    /** What `send` and `keys` typed, text or keys, in the order they were called. */
+    val inOrder = mutableListOf<Any>()
+
     override fun state(): State {
         calls++
         return answer()
@@ -370,6 +373,7 @@ class FakeClient : Client {
         enter: Boolean,
     ) {
         sent += listOf(host, session, pane, text, enter)
+        inOrder += text
         typing()
     }
 
@@ -380,6 +384,7 @@ class FakeClient : Client {
         keys: List<PaneKey>,
     ) {
         keyed += listOf(host, session, pane, keys)
+        inOrder.add(keys)
         typing()
     }
 

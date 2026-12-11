@@ -3410,6 +3410,9 @@ mod tests {
         // A known key for a session that does not exist gets past the check.
         let reply = keys(r#"{"session":"no/such","pane":0,"keys":["ctrl-c","esc"]}"#);
         assert_eq!(reply.status, "409 Conflict");
+        // Backspace, the phone typing straight into a pane, is a known key too.
+        let reply = keys(r#"{"session":"no/such","pane":0,"keys":["backspace"]}"#);
+        assert_eq!(reply.status, "409 Conflict");
         let _ = std::fs::remove_dir_all(&here.dir);
     }
 

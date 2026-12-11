@@ -7,10 +7,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -19,6 +22,7 @@ import dev.imkr.app.pane.PaneAddress
 import dev.imkr.app.pane.PaneHeading
 import dev.imkr.app.pane.PaneScreen
 import dev.imkr.app.pane.PaneUiState
+import dev.imkr.app.pane.Typed
 import dev.imkr.app.sessions.SessionsActions
 import dev.imkr.app.sessions.SessionsBar
 import dev.imkr.app.sessions.SessionsScreen
@@ -75,6 +79,8 @@ class ScreenshotTest {
             override fun send(enter: Boolean) = Unit
 
             override fun key(key: PaneKey) = Unit
+
+            override fun direct(typed: List<Typed>) = Unit
 
             override fun back() = Unit
 
@@ -203,6 +209,16 @@ class ScreenshotTest {
     fun `a long draft scrolls in its field, the pane keeps its room`() {
         showPane(draft = TextFieldState(List(12) { "echo line $it of a long draft" }.joinToString("\n")))
         compose.onRoot().captureRoboImage("src/test/screenshots/pane_long_draft.png")
+    }
+
+    @Test
+    fun `typing straight into the pane, the field says so`() {
+        showPane()
+        // Switched as a screen reader does: no tap, so no ripple caught at some point of it.
+        compose
+            .onNodeWithContentDescription("Type straight into the pane")
+            .performSemanticsAction(SemanticsActions.OnClick)
+        compose.onRoot().captureRoboImage("src/test/screenshots/pane_direct.png")
     }
 
     /** The zsh pane of [SPLIT]'s window 1, with its session's windows and its window's layout over it. */

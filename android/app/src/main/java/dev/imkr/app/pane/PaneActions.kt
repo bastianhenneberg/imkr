@@ -12,6 +12,9 @@ interface PaneActions {
     /** Types [key] into the pane. */
     fun key(key: PaneKey)
 
+    /** Types [typed] straight into the pane, as the keyboard gave it. */
+    fun direct(typed: List<Typed>)
+
     fun back()
 
     /** The pane's text area fits [fit] at the size the text is shown at. */

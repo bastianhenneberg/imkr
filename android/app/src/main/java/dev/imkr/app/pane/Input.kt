@@ -18,6 +18,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -39,13 +40,16 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import dev.imkr.app.R
+import dev.imkr.app.ui.Tipped
 
 /**
  * What to type, as chat apps take it: one rounded field over the whole width
  * that grows with its text up to [INPUT_LINES] lines and scrolls inside after
  * that, so the pane above keeps its room, with the keyboard open too. The send
  * arrow sits in it, at its bottom right next to the last line: a tap types the
- * text and presses Enter, a long press offers to type it without Enter.
+ * text and presses Enter, a long press offers to type it without Enter. The
+ * keyboard symbol at its start switches to typing straight into the pane
+ * ([DirectField]) and back; each visit starts with the field.
  */
 @Composable
 internal fun Input(
@@ -54,6 +58,7 @@ internal fun Input(
     actions: PaneActions,
 ) {
     val canSend = !sending && draft.text.isNotEmpty()
+    var direct by remember { mutableStateOf(false) }
     val shape = MaterialTheme.shapes.extraLarge
     val colors = MaterialTheme.colorScheme
     Row(
@@ -63,10 +68,15 @@ internal fun Input(
             .clip(shape)
             .background(colors.surfaceContainerHigh)
             .border(1.dp, colors.outline, shape)
-            .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            .padding(4.dp),
         verticalAlignment = Alignment.Bottom,
     ) {
-        Box(Modifier.weight(1f).padding(vertical = 14.dp)) {
+        DirectSwitch(direct) { direct = it }
+        if (direct) {
+            DirectField(actions::direct, Modifier.weight(1f).padding(end = 12.dp, top = 14.dp, bottom = 14.dp))
+            return@Row
+        }
+        Box(Modifier.weight(1f).padding(end = 4.dp, top = 14.dp, bottom = 14.dp)) {
             BasicTextField(
                 state = draft,
                 modifier = Modifier.fillMaxWidth(),
@@ -96,6 +106,24 @@ internal fun Input(
             )
         }
         SendButton(canSend, sending, actions)
+    }
+}
+
+/** The keyboard symbol: typing straight into the pane, or [on] already, back to the field. */
+@Composable
+private fun DirectSwitch(
+    on: Boolean,
+    onSwitch: (Boolean) -> Unit,
+) {
+    val label = stringResource(if (on) R.string.pane_direct_off else R.string.pane_direct_on)
+    Tipped(label, above = true) {
+        IconToggleButton(
+            checked = on,
+            onCheckedChange = onSwitch,
+            modifier = Modifier.size(TOUCH).semantics { contentDescription = label },
+        ) {
+            Icon(painterResource(R.drawable.ic_keyboard), contentDescription = null)
+        }
     }
 }
 

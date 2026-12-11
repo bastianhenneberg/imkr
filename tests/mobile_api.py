@@ -180,6 +180,12 @@ try:
     watched = steps.get('watch', {})
     check('the core watches the pane over TLS: the whole screen first, stop ends it',
           watched.get('screen', '').count(text) >= 2 and watched.get('stopped') is True, watched)
+    # Typed straight in: Backspace (DEL) took the x back before Enter, so the echoed
+    # line and cat's repeat of it are both without it.
+    direct = steps.get('direct', {}).get('screen', '')
+    check('typed straight in: Backspace deletes, Enter sends the line',
+          [line.rstrip() for line in direct.splitlines()].count('bs-ok-') >= 2 and 'bs-ok-x' not in direct,
+          direct)
     if OUT:
         (OUT / 'pane.txt').write_text(screen)
         (OUT / 'e2e.jsonl').write_text(r.stdout)
