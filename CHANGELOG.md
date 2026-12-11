@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.163 — 2026-12-11
 
 - The Android app's session list tells the levels apart: a session behind a terminal symbol, a bee
   (a session another one started) behind a bee, and under each session its windows — number and
