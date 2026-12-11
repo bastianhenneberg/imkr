@@ -158,7 +158,7 @@ fun session(
 private val CLOSED = listOf("apple-shell", "brain-sync", "docs-build", "old-review", "web-port")
 
 /**
- * The paired machine with a keeper, two bees under it and five closed
+ * The paired machine with a keeper, a bee under it, that bee's own bee and five closed
  * sessions; another machine with an agent done and one failed; one that is
  * off; one with no sessions. Every agent state shows once at least.
  */
@@ -188,7 +188,7 @@ val STATE =
                             session(
                                 "android4-review",
                                 pane(0, "codex", 1, "android4-review").doing(AgentState.IDLE, 3_700),
-                            ).copy(depth = 1u),
+                            ).copy(depth = 2u),
                         ),
                     closed =
                         CLOSED.mapIndexed { i, name ->

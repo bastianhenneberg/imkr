@@ -10,6 +10,8 @@
 - `POST /api/read` takes `fit` (the device's columns and rows), `POST /api/release` gives the pane
   back; `imkr read --fit COLSxROWS|off --holder NAME` does the same for another machine's pane.
   Two phones on one pane: the smaller size of the two.
+- The app's session list goes in one character per level instead of two, so a bee's bee and
+  its panes stay on a phone's screen.
 
 ## 0.21.157 — 2026-12-11
 
