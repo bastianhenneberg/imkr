@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.166 — 2026-12-11
 
 - Android app: the session list is denser: lower rows, the fold arrow closer to the session's
   symbol, and each tree line in the colour of what it leads to, dimmed (a window's colour, honey
