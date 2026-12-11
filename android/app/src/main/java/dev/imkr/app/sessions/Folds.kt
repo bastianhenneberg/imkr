@@ -3,6 +3,7 @@ package dev.imkr.app.sessions
 import android.content.Context
 import androidx.core.content.edit
 import uniffi.imkr_mobile.Machine
+import uniffi.imkr_mobile.Session
 
 /** Which groups of the session list are open, kept across restarts. */
 interface FoldStore {
@@ -38,6 +39,12 @@ object Folds {
      */
     fun machine(machine: Machine): Pair<String, Boolean> =
         if (machine.problem == null) "machine:${machine.name}" to true else "off:${machine.name}" to false
+
+    /**
+     * A session's panes and the sessions it started: open until shut. By its
+     * machine and name, so it stays shut while the session runs on.
+     */
+    fun session(session: Session): Pair<String, Boolean> = "session:${session.host.orEmpty()}:${session.name}" to true
 
     /** A machine's stopped and closed sessions: shut until opened. */
     fun closed(machine: Machine): Pair<String, Boolean> = "closed:${machine.name}" to false

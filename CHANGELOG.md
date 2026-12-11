@@ -10,6 +10,10 @@
   while notifications are off) and an unlink symbol for Unpair, which still asks first; a pane has
   a phone symbol for *Phone size*, filled while on, which leaves its title more room. Each is a
   48 dp touch target, named for screen readers, and shows its name on a long press.
+- Android app: every session in the list folds on its own, as a machine does: the arrow before
+  it hides its panes and its bees (and theirs), and the app remembers it across restarts. Lines
+  as in a file tree join machine, sessions, bees and panes, drawn to fit any font size; the list
+  stays flat, one and a half characters per level.
 
 ## 0.21.159 — 2026-12-11
 

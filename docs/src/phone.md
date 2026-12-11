@@ -182,12 +182,14 @@ Building it yourself: `android/build.sh` builds the core, runs the app's checks 
 
 The app shows the sessions as imkr's sidebar does: one heading per machine (⌂ this one, ⇄ the
 others), a machine that is off greyed and shut with *off* beside it, one without sessions saying
-so. Keepers come first with ⚑ and their questions (`?1`), their bees under them with the
-sidebar's arrow, and each session's agents as numbered dots in the colour of their state. Under
-a session, a line per pane: the state's glyph (a working agent's spins), window, directory,
-program and how long it has been so, then its title. Closed and stopped sessions (◌) wait in a
-*Closed (n)* group at the bottom of their machine, shut to begin with. What you open or shut
-stays so, also after the app restarts. Glyphs and colours are those of the TUI's built-in theme,
+so. Keepers come first with ⚑ and their questions (`?1`), their bees under them, and each
+session's agents as numbered dots in the colour of their state. Under a session, a line per pane:
+the state's glyph (a working agent's spins), window, directory, program and how long it has been
+so, then its title. Lines as in a file tree join each session to its machine and each pane and
+bee to its session, down to a bee's bee's bee. The arrow before a session shuts it: its panes
+and its bees go, the session stays. Closed and stopped sessions (◌) wait in a *Closed (n)* group
+at the bottom of their machine, shut to begin with. What you open or shut stays so, also after
+the app restarts. Glyphs and colours are those of the TUI's built-in theme,
 on its dark background; Nerd Fonts' symbols are built in (Symbols Nerd Font Mono, MIT).
 
 A pane opens at the phone's size (*Phone size*: the phone symbol in the pane's bar, filled while

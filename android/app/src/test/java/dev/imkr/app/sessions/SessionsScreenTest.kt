@@ -100,15 +100,19 @@ class SessionsScreenTest {
     fun `machines, keepers and their bees as the sidebar lists them`() {
         show(SessionsUiState.Shown(STATE))
         compose.onNode(open("⌂ codingmachine")).assertExists()
-        // The keeper first with ⚑ and its question, its bee under it with the arrow, and that
-        // bee's own bee one character further in: flat enough for a phone.
-        compose.onNodeWithText("  ⚑ ?1 imkr").assertExists()
-        compose.onNodeWithText("  ↳ android4-design").assertExists()
-        compose.onNodeWithText("   ↳ android4-review").assertExists()
+        // The keeper first with ⚑ and its question, then its bee and that bee's own bee,
+        // each with an arrow to fold it; the tree lines say what hangs under what.
+        compose.onNodeWithText("⚑ ?1 imkr").assertExists()
+        compose.onNodeWithText("android4-design").assertExists()
+        compose.onNodeWithText("android4-review").assertExists()
+        for (name in listOf("imkr", "android4-design", "android4-review")) {
+            compose.onNode(open("Session $name")).assertExists()
+        }
         compose.onNodeWithContentDescription("claude in android4-design, waiting, for 2 minutes").assertExists()
+        scrollTo("codex in android4-review, idle, for 1 hour")
         compose.onNodeWithContentDescription("codex in android4-review, idle, for 1 hour").assertExists()
         scrollTo("codex in notes, failed, for 9 seconds")
-        compose.onNodeWithText("   by desktop:imker/0").assertExists()
+        compose.onNodeWithText("by desktop:imker/0").assertExists()
         compose.onNode(open("⇄ laptop")).assertExists()
         scrollTo("⇄ kiserver, no sessions")
         // Off: shut, greyed, and said so.
@@ -121,7 +125,7 @@ class SessionsScreenTest {
         show(SessionsUiState.Shown(STATE))
         compose.onNodeWithContentDescription("zsh in imkr").performClick()
         // A session's line opens its agent.
-        compose.onNode(hasText("  ↳ android4-design", substring = true)).performClick()
+        compose.onNodeWithText("android4-design").performClick()
         scrollTo("codex in notes, failed, for 9 seconds")
         compose.onNodeWithContentDescription("codex in notes, failed, for 9 seconds").performClick()
         assertEquals(
@@ -147,7 +151,7 @@ class SessionsScreenTest {
     fun `an open closed group lists them, a shut machine nothing`() {
         show(SessionsUiState.Shown(STATE, folds = mapOf("closed:codingmachine" to true, "machine:laptop" to false)))
         compose.onNode(hasScrollAction()).performScrollToNode(hasText("web-port", substring = true))
-        compose.onNodeWithText("  ◌ apple-shell").assertExists()
+        compose.onNodeWithText("◌ apple-shell").assertExists()
         compose.onNode(shut("⇄ laptop")).assertExists()
         compose.onNodeWithContentDescription("codex in notes, failed, for 9 seconds").assertDoesNotExist()
     }
@@ -179,6 +183,57 @@ class SessionsScreenTest {
         compose.onNode(shut("⌂ codingmachine")).assertExists()
         compose.onNode(hasText("imkr", substring = true)).assertDoesNotExist()
         assertEquals(mapOf("machine:codingmachine" to false), store.stored)
+    }
+
+    @Test
+    fun `a shut session hides its panes and its bees, and stays shut after a restart`() {
+        val store = FakeFoldStore()
+        val client = FakeClient()
+
+        fun started() = SessionsViewModel(client, UnconfinedTestDispatcher(), store, STATE.version)
+        var vm by mutableStateOf(started())
+        compose.setContent {
+            val state by vm.state.collectAsStateWithLifecycle()
+            val actions =
+                object : SessionsActions by actions {
+                    override fun fold(
+                        key: String,
+                        open: Boolean,
+                    ) = vm.fold(key, open)
+                }
+            SessionsScreen(SessionsBar("codingmachine", "Pixel 8", false), state, actions)
+        }
+        val bee = "claude in android4-design, waiting, for 2 minutes"
+        compose
+            .onNode(open("Session android4-design"))
+            .assertTouchWidthIsEqualTo(48.dp)
+            .assertTouchHeightIsEqualTo(48.dp)
+            .performClick()
+        compose.onNode(shut("Session android4-design")).assertExists()
+        compose.onNodeWithContentDescription(bee).assertDoesNotExist()
+        compose.onNodeWithText("android4-review").assertDoesNotExist()
+        // Its keeper and that keeper's panes stay.
+        compose.onNodeWithText("⚑ ?1 imkr").assertExists()
+        compose.onNodeWithContentDescription("zsh in imkr").assertExists()
+        compose.runOnIdle { vm = started() }
+        compose.waitForIdle()
+        // A new screen with a new view model, the same preferences: still shut.
+        compose.onNode(shut("Session android4-design")).assertExists()
+        compose.onNodeWithText("android4-review").assertDoesNotExist()
+        assertEquals(mapOf("session::android4-design" to false), store.stored)
+        compose.onNode(shut("Session android4-design")).performClick()
+        compose.onNodeWithContentDescription(bee).assertExists()
+        compose.onNodeWithText("android4-review").assertExists()
+    }
+
+    @Test
+    fun `a shut keeper hides its bees down to the deepest`() {
+        show(SessionsUiState.Shown(STATE, folds = mapOf("session::imkr" to false)))
+        compose.onNode(shut("Session imkr")).assertExists()
+        compose.onNodeWithText("android4-design").assertDoesNotExist()
+        compose.onNodeWithText("android4-review").assertDoesNotExist()
+        compose.onNodeWithContentDescription("zsh in imkr").assertDoesNotExist()
+        compose.onNode(open("⇄ laptop")).assertExists()
     }
 
     @Test

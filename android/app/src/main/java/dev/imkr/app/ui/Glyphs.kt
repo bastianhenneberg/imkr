@@ -22,9 +22,6 @@ object Glyphs {
     /** A session that is stopped or closed (src/sidebar.rs, the session's marker). */
     const val DORMANT = "◌"
 
-    /** A session started for the one above it (src/sidebar.rs, the session's marker). */
-    const val UNDER = "↳"
-
     /** A group that is open or shut, as the sidebar's file tree shows a directory. */
     const val OPEN = "▾"
     const val SHUT = "▸"

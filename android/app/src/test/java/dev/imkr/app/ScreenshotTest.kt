@@ -31,8 +31,11 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import uniffi.imkr_mobile.AgentState
+import uniffi.imkr_mobile.Machine
 import uniffi.imkr_mobile.PaneFit
 import uniffi.imkr_mobile.PaneKey
+import uniffi.imkr_mobile.State
 
 /**
  * What the screens look like, compared with the PNGs in src/test/screenshots
@@ -146,6 +149,27 @@ class ScreenshotTest {
     @Test
     @Config(qualifiers = LANDSCAPE)
     fun `sessions in landscape`() = sessions("sessions_landscape", mapOf("closed:codingmachine" to true))
+
+    /** A keeper and its bees down to depth 3, each with an agent, in the tree as [folds] leave it. */
+    private fun deep(
+        name: String,
+        folds: Map<String, Boolean>,
+    ) = capture(name) {
+        val bar = SessionsBar("codingmachine", "Pixel 9", notifying = false)
+        SessionsScreen(bar, SessionsUiState.Shown(DEEP, folds = folds), sessionActions)
+    }
+
+    @Test
+    fun `depth 0 to 3, all open`() = deep("tree_open", emptyMap())
+
+    @Test
+    fun `depth 0 to 3, the first bee shut`() = deep("tree_bee_shut", mapOf("session::bee" to false))
+
+    @Test
+    fun `depth 0 to 3, the deepest bee shut`() = deep("tree_deepest_shut", mapOf("session::bee3" to false))
+
+    @Test
+    fun `depth 0 to 3, the keeper shut`() = deep("tree_keeper_shut", mapOf("session::keeper" to false))
 
     @Test
     fun `a 220 column pane is read at its size, its left part in view`() {
@@ -288,3 +312,32 @@ private val WIDE_PANE: String =
         val prompt = "\uF07B imkr on \uE0A0 android4-design [!] via \uE7A8 v1.100"
         add("  $prompt  ⏵⏵ bypass permissions on (shift+tab to cycle)")
     }.joinToString("\n") { it.take(220) }
+
+/** A keeper with two panes, its bee, that bee's bee and its bee (depth 0 to 3), and another session. */
+private val DEEP =
+    State(
+        machine = "codingmachine",
+        version = "0.21.159",
+        device = null,
+        machines =
+            listOf(
+                Machine(
+                    host = null,
+                    name = "codingmachine",
+                    problem = null,
+                    sessions =
+                        listOf(
+                            session(
+                                "keeper",
+                                pane(0, "claude", 1, "imkr").doing(AgentState.WORKING, 40, "Orchestrating"),
+                                pane(1, "zsh", 2, "imkr"),
+                            ).copy(keeper = true),
+                            session("bee", pane(2, "claude", 1, "bee").doing(AgentState.BLOCKED, 90)).copy(depth = 1u),
+                            session("bee2", pane(3, "codex", 1, "bee2").doing(AgentState.IDLE, 600)).copy(depth = 2u),
+                            session("bee3", pane(4, "claude", 1, "bee3").doing(AgentState.DONE, 20)).copy(depth = 3u),
+                            session("other", pane(5, "zsh", 1, "other")),
+                        ),
+                    closed = emptyList(),
+                ),
+            ),
+    )

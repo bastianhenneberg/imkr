@@ -24,6 +24,7 @@
     <string name="sessions_closed">Closed (%1$d)</string>
     <string name="sessions_open">open</string>
     <string name="sessions_shut">shut</string>
+    <string name="sessions_session">Session %1$s</string>
     <string name="sessions_pane_said">%1$s in %2$s, %3$s, %4$s</string>
     <plurals name="since_seconds">
         <item quantity="one">for %d second</item>

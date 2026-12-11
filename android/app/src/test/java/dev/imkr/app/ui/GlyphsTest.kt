@@ -50,7 +50,6 @@ class GlyphsTest {
     fun `marks are the sidebar's`() {
         assertEquals("⚑", Glyphs.KEEPER) // src/keeper.rs MARK
         assertEquals("◌", Glyphs.DORMANT)
-        assertEquals("↳", Glyphs.UNDER)
     }
 
     @Test
