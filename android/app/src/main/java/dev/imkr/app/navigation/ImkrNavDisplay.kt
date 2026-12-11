@@ -117,7 +117,6 @@ private fun Sessions(
                 graph.io,
                 graph.folds,
                 graph.appVersion,
-                onState = graph.localNotices::seen,
             )
         }
     var notifying by rememberSaveable { mutableStateOf(false) }
@@ -163,7 +162,8 @@ private fun Notices(
 ) {
     val context = LocalContext.current
     val activity = LocalActivity.current ?: return
-    val notices = viewModel { NoticesViewModel(graph.notices, graph.push, graph.pushes, context) }
+    val notices =
+        viewModel { NoticesViewModel(graph.notices, graph.push, graph.pushes, graph.live, graph.background, context) }
     val setup by notices.state.collectAsStateWithLifecycle()
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { notices.recheck(context) }
     val permission =
@@ -185,6 +185,8 @@ private fun Notices(
                     kind: NoticeKind,
                     on: Boolean,
                 ) = notices.switch(kind, on)
+
+                override fun allowBackground() = graph.background.allow(activity)
 
                 override fun close() = onClose()
             }

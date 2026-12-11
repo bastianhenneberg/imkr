@@ -73,6 +73,12 @@ fun shown(
     )
 }
 
+/** The quiet channel of the notification the live connection shows while it runs. */
+const val LIVE_CHANNEL = "live"
+
+/** Low: in the shade, without a sound or an icon in the status bar. */
+private const val IMPORTANCE_LIVE = NotificationManager.IMPORTANCE_LOW
+
 /** What a tap on a notification hands to [MainActivity]: the pane to open. */
 const val ACTION_OPEN_PANE = "dev.imkr.app.OPEN_PANE"
 private const val EXTRA_HOST = "host"
@@ -122,12 +128,16 @@ class SystemNotifier(
     /** Makes the channels; again is harmless, and keeps what the person changed in them. */
     fun createChannels() {
         manager.createNotificationChannels(
-            NoticeChannel.entries.map { NotificationChannel(it.id, context.getString(it.title), it.importance) },
+            NoticeChannel.entries.map { NotificationChannel(it.id, context.getString(it.title), it.importance) } +
+                NotificationChannel(LIVE_CHANNEL, context.getString(R.string.channel_live), IMPORTANCE_LIVE),
         )
     }
 
     override fun show(notice: Notice) {
         if (!store.load().shows(notice.kind) || !manager.areNotificationsEnabled()) return
+        // Pushed and live: the second arrival of an event is dropped.
+        val id = notice.id
+        if (id != null && !store.firstTime(notice.machine, id)) return
         val shown = shown(context, notice)
         val tap =
             PendingIntent.getActivity(

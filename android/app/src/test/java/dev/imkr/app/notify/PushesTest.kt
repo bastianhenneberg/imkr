@@ -6,7 +6,6 @@ import dev.imkr.app.FakeCore
 import dev.imkr.app.FakeNoticeStore
 import dev.imkr.app.FakeStore
 import dev.imkr.app.NOTICE
-import dev.imkr.app.STATE
 import dev.imkr.app.paired
 import dev.imkr.app.pairing.Stored
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -96,20 +95,4 @@ class PushesTest {
             pushes.message("blocked".encodeToByteArray(), decrypted = false)
             assertEquals(listOf(NOTICE), shown)
         }
-
-    @Test
-    fun `an open app tells what changed between its looks, unless pushes do`() {
-        val local = LocalNotices(core, store) { shown += it }
-        core.changes = listOf(NOTICE)
-        // The first look has nothing to compare with.
-        local.seen(STATE)
-        assertEquals(emptyList<Notice>(), shown)
-        local.seen(STATE)
-        assertEquals(listOf(STATE.machines to STATE.machines), core.compared)
-        assertEquals(listOf(NOTICE), shown)
-        // With an endpoint the pushes tell it: not twice.
-        store.target = target
-        local.seen(STATE)
-        assertEquals(listOf(NOTICE), shown)
-    }
 }

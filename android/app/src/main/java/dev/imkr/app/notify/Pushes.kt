@@ -8,11 +8,9 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import uniffi.imkr_mobile.Machine
 import uniffi.imkr_mobile.NoticeException
 import uniffi.imkr_mobile.Paired
 import uniffi.imkr_mobile.PushTarget
-import uniffi.imkr_mobile.State
 
 /**
  * What arrives from the push distributor ([PushReceiver]), and telling the
@@ -81,26 +79,5 @@ class Pushes(
         val kinds = store.load().kinds.toList()
         // Unreachable now: told again with the next endpoint the distributor gives.
         core.connect(paired).use { client -> asking { client.setPush(target, kinds) } }
-    }
-}
-
-/**
- * Notices from the app's own looks at the machine, while it is open: the
- * same events, for a phone without a push distributor. With one, the
- * pushes say it and this keeps quiet, so nothing is told twice.
- */
-class LocalNotices(
-    private val core: Core,
-    private val store: NoticeStore,
-    private val notifier: Notifier,
-) {
-    private var before: List<Machine>? = null
-
-    /** The machine as the app saw it just now. */
-    fun seen(state: State) {
-        val was = before
-        before = state.machines
-        if (was == null || store.target != null) return
-        core.noticesBetween(was, state.machines).forEach(notifier::show)
     }
 }

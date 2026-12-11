@@ -13,5 +13,8 @@ interface NoticeActions {
         on: Boolean,
     )
 
+    /** To the system's setting that lets the live connection run in the background. */
+    fun allowBackground()
+
     fun close()
 }

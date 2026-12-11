@@ -6,6 +6,8 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import dev.imkr.app.R
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -30,6 +32,10 @@ class NoticesDialogTest {
                 on: Boolean,
             ) {
                 asked += kind to on
+            }
+
+            override fun allowBackground() {
+                asked += "background"
             }
 
             override fun close() {
@@ -60,13 +66,21 @@ class NoticesDialogTest {
         compose.onNodeWithText("Notify me").performClick()
         compose.onNodeWithText("Done").performClick()
         assertEquals(listOf(NoticeKind.DONE to true, NoticeKind.FAILED to false, false, "close"), asked)
-        compose.onNodeWithText("also while the app is closed", substring = true).assertExists()
+        compose.onNodeWithText("connection to the machine in the background", substring = true).assertExists()
     }
 
     @Test
-    fun `without a distributor it says how to get one`() {
-        show(NoticeSetup(NoticeChoice(on = true), distributor = false))
-        compose.onNodeWithText("install ntfy", substring = true).assertExists()
-        compose.onNodeWithText("only while the app is open", substring = true).assertExists()
+    fun `on with battery limits, it leads to the setting and says what the maker wants`() {
+        show(NoticeSetup(NoticeChoice(on = true), false, unrestricted = false, makerHint = R.string.hint_xiaomi))
+        compose.onNodeWithText("Allow in the background").performScrollTo().performClick()
+        assertEquals(listOf<Any>("background"), asked)
+        compose.onNodeWithText("Autostart", substring = true).assertExists()
+    }
+
+    @Test
+    fun `off, or allowed already, nothing about the battery`() {
+        show(NoticeSetup(NoticeChoice(on = false), false, unrestricted = false, makerHint = R.string.hint_samsung))
+        compose.onNodeWithText("Allow in the background").assertDoesNotExist()
+        compose.onNodeWithText("Never sleeping apps", substring = true).assertDoesNotExist()
     }
 }

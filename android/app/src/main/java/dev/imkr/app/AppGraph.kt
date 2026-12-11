@@ -3,11 +3,14 @@ package dev.imkr.app
 import android.content.Context
 import dev.imkr.app.core.Core
 import dev.imkr.app.core.RustCore
-import dev.imkr.app.notify.LocalNotices
+import dev.imkr.app.notify.Background
+import dev.imkr.app.notify.LiveControl
 import dev.imkr.app.notify.NoticeStore
 import dev.imkr.app.notify.PreferencesNoticeStore
 import dev.imkr.app.notify.PushPlatform
 import dev.imkr.app.notify.Pushes
+import dev.imkr.app.notify.ServiceLiveControl
+import dev.imkr.app.notify.SystemBackground
 import dev.imkr.app.notify.SystemNotifier
 import dev.imkr.app.notify.UnifiedPushPlatform
 import dev.imkr.app.pairing.KeystorePairingStore
@@ -46,5 +49,9 @@ class AppGraph(
 
     val pushes = Pushes(core, store, notices, notifier, scope, io)
 
-    val localNotices = LocalNotices(core, notices, notifier)
+    /** The live connection, while notifications are on. */
+    val live: LiveControl = ServiceLiveControl(context)
+
+    /** Whether Android lets it run in the background. */
+    val background: Background = SystemBackground
 }

@@ -20,7 +20,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import dev.imkr.app.R
 
-/** On or off, a switch per kind, and how to get a distributor when there is none. */
+/** On or off, a switch per kind, and what the phone needs to keep the connection in the background. */
 @Composable
 fun NoticesDialog(
     setup: NoticeSetup,
@@ -39,10 +39,16 @@ fun NoticesDialog(
                     val title = stringResource(NoticeChannel.of(kind).title)
                     Toggle(title, kind in setup.choice.kinds, enabled = setup.choice.on) { actions.switch(kind, it) }
                 }
-                Text(
-                    stringResource(if (setup.distributor) R.string.notices_pushed else R.string.notices_no_distributor),
-                    style = MaterialTheme.typography.bodySmall,
-                )
+                Text(stringResource(R.string.notices_live), style = MaterialTheme.typography.bodySmall)
+                if (setup.choice.on && !setup.unrestricted) {
+                    Text(stringResource(R.string.notices_battery), style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = actions::allowBackground) {
+                        Text(stringResource(R.string.notices_battery_allow))
+                    }
+                }
+                if (setup.choice.on && setup.makerHint != null) {
+                    Text(stringResource(setup.makerHint), style = MaterialTheme.typography.bodySmall)
+                }
             }
         },
         confirmButton = { TextButton(onClick = actions::close) { Text(stringResource(R.string.notices_close)) } },

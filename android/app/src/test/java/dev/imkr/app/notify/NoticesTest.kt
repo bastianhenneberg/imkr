@@ -3,18 +3,26 @@ package dev.imkr.app.notify
 import android.app.Application
 import android.app.NotificationManager
 import android.content.Intent
+import dev.imkr.app.FakeCore
+import dev.imkr.app.FakeLive
 import dev.imkr.app.FakeNoticeStore
+import dev.imkr.app.FakeStore
 import dev.imkr.app.MainActivity
 import dev.imkr.app.NOTICE
 import dev.imkr.app.navigation.Route
 import dev.imkr.app.pane.PaneAddress
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import uniffi.imkr_mobile.LiveEvent
 import uniffi.imkr_mobile.NoticeKind
 
 @RunWith(RobolectricTestRunner::class)
@@ -77,7 +85,7 @@ class NoticesTest {
         val notifier = SystemNotifier(context, store)
         notifier.createChannels()
         assertEquals(
-            setOf("waits", "failed", "account", "done"),
+            setOf("waits", "failed", "account", "done", "live"),
             manager.notificationChannels.map { it.id }.toSet(),
         )
         notifier.show(NOTICE)
@@ -101,5 +109,41 @@ class NoticesTest {
         store.choice = NoticeChoice(on = true, kinds = DEFAULT_KINDS + NoticeKind.DONE)
         notifier.show(NOTICE.copy(kind = NoticeKind.DONE))
         assertEquals(1, shadowOf(manager).allNotifications.size)
+    }
+
+    @Test
+    fun `an event that comes pushed and live is shown once`() {
+        val store = FakeNoticeStore()
+        val notifier = SystemNotifier(context, store)
+        notifier.createChannels()
+        val event = NOTICE.copy(id = 1_765_432_100_000u)
+        // Live first; the person swipes it away; then the same event pushed.
+        LiveLoop(store, notifier) {}.run("workstation", FakeLive(LiveEvent.Notified(event)))
+        assertEquals(1, shadowOf(manager).allNotifications.size)
+        manager.cancelAll()
+        val dispatcher = StandardTestDispatcher()
+        Pushes(FakeCore().apply { pushed = event }, FakeStore(), store, notifier, TestScope(dispatcher), dispatcher)
+            .message("blocked".encodeToByteArray(), decrypted = true)
+        assertEquals(0, shadowOf(manager).allNotifications.size)
+        // Another event of the same pane, and one from an imkr before ids, are shown.
+        notifier.show(event.copy(id = 1_765_432_100_001u))
+        manager.cancelAll()
+        notifier.show(NOTICE)
+        notifier.show(NOTICE)
+        assertEquals(1, shadowOf(manager).allNotifications.size)
+    }
+
+    @Test
+    fun `the phone keeps which events it showed, the newest`() {
+        val store = PreferencesNoticeStore(context)
+        assertTrue(store.firstTime("workstation", 1u))
+        assertFalse(store.firstTime("workstation", 1u))
+        assertTrue("another machine's event 1", store.firstTime("laptop", 1u))
+        (2..REMEMBERED + 1).forEach { store.firstTime("workstation", it.toULong()) }
+        assertTrue("forgotten after $REMEMBERED newer", store.firstTime("workstation", 1u))
+        assertFalse(store.firstTime("workstation", REMEMBERED.toULong() + 1u))
+        assertNull(store.after("workstation"))
+        store.keepAfter("workstation", 42u)
+        assertEquals(42uL, PreferencesNoticeStore(context).after("workstation"))
     }
 }

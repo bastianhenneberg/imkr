@@ -2,6 +2,7 @@ package dev.imkr.app
 
 import dev.imkr.app.core.Client
 import dev.imkr.app.core.Core
+import dev.imkr.app.core.Live
 import dev.imkr.app.notify.NoticeChoice
 import dev.imkr.app.notify.NoticeStore
 import dev.imkr.app.pairing.PairingStore
@@ -9,6 +10,8 @@ import dev.imkr.app.pairing.Stored
 import dev.imkr.app.sessions.FoldStore
 import uniffi.imkr_mobile.AgentDot
 import uniffi.imkr_mobile.AgentState
+import uniffi.imkr_mobile.LiveEvent
+import uniffi.imkr_mobile.LiveException
 import uniffi.imkr_mobile.Machine
 import uniffi.imkr_mobile.Notice
 import uniffi.imkr_mobile.NoticeException
@@ -78,20 +81,48 @@ class FakeCore : Core {
         return upgrading(paired)
     }
 
-    /** What the machine pushed, by its text: [NOTICE] for "blocked", else not a notice. */
+    /** What a push of "blocked" reads as; anything else is not a notice. */
+    var pushed = NOTICE
+
     override fun parseNotice(message: ByteArray): Notice =
-        if (message.decodeToString() == "blocked") NOTICE else throw NoticeException.NotANotice()
+        if (message.decodeToString() == "blocked") pushed else throw NoticeException.NotANotice()
 
-    /** What `noticesBetween` gives, and what it was asked. */
-    var changes: List<Notice> = emptyList()
-    val compared = mutableListOf<Pair<List<Machine>, List<Machine>>>()
+    /** The live connection `listen` gives, and what it was asked. */
+    var live = FakeLive()
+    val listened = mutableListOf<Triple<Paired, List<NoticeKind>, ULong?>>()
 
-    override fun noticesBetween(
-        before: List<Machine>,
-        after: List<Machine>,
-    ): List<Notice> {
-        compared += before to after
-        return changes
+    override fun listen(
+        paired: Paired,
+        kinds: List<NoticeKind>,
+        after: ULong?,
+    ): Live {
+        listened += Triple(paired, kinds, after)
+        return live
+    }
+}
+
+/** A live connection that gives [events] one by one, then ends as [end] says. */
+class FakeLive(
+    vararg events: LiveEvent,
+    private val end: LiveException = LiveException.Stopped(),
+) : Live {
+    private val left = ArrayDeque(events.toList())
+    var retried = 0
+    var stopped = false
+    var closed = false
+
+    override fun next(): LiveEvent = left.removeFirstOrNull() ?: throw end
+
+    override fun retryNow() {
+        retried++
+    }
+
+    override fun stop() {
+        stopped = true
+    }
+
+    override fun close() {
+        closed = true
     }
 }
 
@@ -106,6 +137,7 @@ val NOTICE =
         window = 2u,
         agent = "claude",
         text = "needs you",
+        id = null,
     )
 
 /** Notification settings and push target kept in memory. */
@@ -113,11 +145,29 @@ class FakeNoticeStore(
     var choice: NoticeChoice = NoticeChoice(on = true),
     override var target: PushTarget? = null,
 ) : NoticeStore {
+    /** Where the live connection got to, by machine. */
+    val afters = mutableMapOf<String, ULong>()
+    private val seen = mutableSetOf<Pair<String, ULong>>()
+
     override fun load(): NoticeChoice = choice
 
     override fun save(choice: NoticeChoice) {
         this.choice = choice
     }
+
+    override fun after(machine: String): ULong? = afters[machine]
+
+    override fun keepAfter(
+        machine: String,
+        id: ULong,
+    ) {
+        afters[machine] = id
+    }
+
+    override fun firstTime(
+        machine: String,
+        id: ULong,
+    ): Boolean = seen.add(machine to id)
 }
 
 /** A pane of a fake session, running no agent. */

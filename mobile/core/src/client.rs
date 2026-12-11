@@ -369,15 +369,19 @@ fn not_understood(e: &serde_json::Error) -> ClientError {
 /// The address a call goes to: resolved and checked once, then used as
 /// it is, so a name cannot resolve elsewhere between check and call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Endpoint {
-    addr: SocketAddr,
-    transport: Transport,
+pub(crate) struct Endpoint {
+    pub addr: SocketAddr,
+    pub transport: Transport,
 }
 
 /// Where `host` is, and how to speak to it: over TLS to the certificate
 /// `fingerprint` names, anywhere; without one, plain HTTP, only where that
 /// stays on this device or inside a VPN.
-fn endpoint(host: &str, port: u16, fingerprint: Option<&str>) -> Result<Endpoint, ClientError> {
+pub(crate) fn endpoint(
+    host: &str,
+    port: u16,
+    fingerprint: Option<&str>,
+) -> Result<Endpoint, ClientError> {
     let transport = match fingerprint {
         Some(text) => Transport::Pinned(http::parse_fingerprint(text).ok_or_else(|| {
             ClientError::WrongCertificate {
@@ -502,7 +506,7 @@ fn request(
 }
 
 /// A connection that failed, in a few words.
-fn reason(error: &std::io::Error) -> String {
+pub(crate) fn reason(error: &std::io::Error) -> String {
     use std::io::ErrorKind;
     match error.kind() {
         ErrorKind::ConnectionRefused => "nothing listens there".to_owned(),

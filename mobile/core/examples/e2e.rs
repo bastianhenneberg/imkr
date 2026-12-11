@@ -4,17 +4,21 @@
 //! wrong certificate are refused; a pairing from before TLS moves to it.
 //! Prints one JSON line per step for the script to check.
 //!
-//! `cargo run -p imkr-mobile --example e2e -- LINK SESSION PROGRAM TEXT`: types
-//! TEXT into the pane of SESSION that runs PROGRAM.
+//! Then it listens live and has IMKR (`imkr push test`) send events: one
+//! while connected, one while away that comes after, once.
+//!
+//! `cargo run -p imkr-mobile --example e2e -- LINK SESSION PROGRAM TEXT IMKR`:
+//! types TEXT into the pane of SESSION that runs PROGRAM.
 
 use imkr_mobile::{
-    ClientError, ImkrClient, Paired, PaneKey, pair, parse_pair_link, upgrade_to_tls,
+    ClientError, ImkrClient, Listener, LiveError, LiveEvent, NoticeKind, Paired, PaneKey, pair,
+    parse_pair_link, upgrade_to_tls,
 };
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [link, session, program, text] = args.as_slice() else {
-        eprintln!("usage: e2e LINK SESSION PROGRAM TEXT");
+    let [link, session, program, text, imkr] = args.as_slice() else {
+        eprintln!("usage: e2e LINK SESSION PROGRAM TEXT IMKR");
         std::process::exit(2);
     };
     // The page's address, in front of the link: where an app paired before TLS talks to.
@@ -80,6 +84,56 @@ fn main() {
     println!("{}", serde_json::json!({ "step": "ctrl-c", "pane": pane }));
     refusals(&paired);
     upgrade(&paired, page_at);
+    live(&paired, imkr);
+}
+
+/// Listens as the apps do, while `imkr push test` sends events.
+fn live(paired: &Paired, imkr: &str) {
+    let push_test = || {
+        let out = std::process::Command::new(imkr)
+            .args(["push", "test"])
+            .output()
+            .expect("imkr push test");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let notified = |listener: &Listener| match listener.next() {
+        Ok(LiveEvent::Notified { notice }) => Some((notice.id, notice.kind == NoticeKind::Test)),
+        _ => None,
+    };
+    let waiting = vec![NoticeKind::Waiting];
+    let first = Listener::new(paired.clone(), waiting.clone(), None);
+    let connected = first.next();
+    let said = push_test();
+    let got = notified(&first);
+    first.stop();
+    let stopped = first.next();
+    println!(
+        "{}",
+        serde_json::json!({ "step": "live", "connected": matches!(connected, Ok(LiveEvent::Connected { .. })),
+            "push_test": said, "id": got.and_then(|g| g.0), "test": got.is_some_and(|g| g.1),
+            "stopped": stopped == Err(LiveError::Stopped) })
+    );
+    // Away: an event happens. Back with the last id: it comes, once.
+    let after = got.and_then(|g| g.0);
+    push_test();
+    let back = Listener::new(paired.clone(), waiting.clone(), after);
+    let at = back.next();
+    let missed = notified(&back);
+    let again = Listener::new(paired.clone(), waiting, missed.and_then(|m| m.0));
+    let again_at = again.next();
+    push_test();
+    let next = notified(&again);
+    // The newer connection of the device ended the older one.
+    let older = back.next();
+    println!(
+        "{}",
+        serde_json::json!({ "step": "live back",
+            "at": match at { Ok(LiveEvent::Connected { at }) => Some(at), _ => None },
+            "missed": missed.and_then(|m| m.0),
+            "again_at": match again_at { Ok(LiveEvent::Connected { at }) => Some(at), _ => None },
+            "next": next.and_then(|n| n.0),
+            "older_lost": matches!(older, Ok(LiveEvent::Lost { .. })) })
+    );
 }
 
 /// A stranger's token, and the right token with another certificate pinned.

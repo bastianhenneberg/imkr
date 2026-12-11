@@ -25,7 +25,11 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         // Once per launch, not again after a rotation.
-        if (savedInstanceState == null) opened(intent)
+        if (savedInstanceState == null) {
+            opened(intent)
+            // Back if the system or the person ended it: it runs while notifications are on.
+            if (graph.notices.load().on) graph.live.start()
+        }
         setContent {
             ImkrTheme {
                 ImkrNavDisplay(graph, navigation)
@@ -48,8 +52,9 @@ class MainActivity : ComponentActivity() {
         openedPane(intent)?.let(navigation::openPane)
     }
 
-    /** Unpaired: the distributor forgets this app, and no notification is told any more. */
+    /** Unpaired: the distributor forgets this app, the live connection ends, and no notification is told any more. */
     private fun stopNotices(paired: Paired) {
+        graph.live.stop()
         graph.push.unregister(this)
         graph.pushes.unpaired(paired)
     }

@@ -120,8 +120,8 @@ try:
           r.stdout + r.stderr)
 
     text = 'hello from the core 7319'
-    r = subprocess.run([E2E, link, 'work', 'cat', text], env=env, text=True, capture_output=True,
-                       timeout=60)
+    r = subprocess.run([E2E, link, 'work', 'cat', text, IMKR], env=env, text=True, capture_output=True,
+                       timeout=90)
     steps = {s['step']: s for s in map(json.loads, r.stdout.splitlines())}
     check('core ran through', r.returncode == 0, r.stdout + r.stderr)
     paired = steps.get('paired', {})
@@ -168,6 +168,25 @@ try:
     if OUT:
         (OUT / 'pane.txt').write_text(screen)
         (OUT / 'e2e.jsonl').write_text(r.stdout)
+    # Live: `imkr push test` (another process) reaches the core over TLS through
+    # `imkr remote`, at once; one sent while it was away comes after, once.
+    live = steps.get('live', {})
+    check('live: connected, a test arrives, stop ends it', live.get('connected') is True
+          and live.get('test') is True and isinstance(live.get('id'), int)
+          and live.get('stopped') is True and 'live: handed' in live.get('push_test', ''), live)
+    back = steps.get('live back', {})
+    check('live: back with the last id, the missed event comes once',
+          back.get('at') == live.get('id') and isinstance(back.get('missed'), int)
+          and back.get('missed') > live.get('id', 0) and back.get('again_at') == back.get('missed')
+          and isinstance(back.get('next'), int) and back.get('next') > back.get('missed'), back)
+    check('live: a newer connection of the device ends the older', back.get('older_lost') is True, back)
+    spool = [json.loads(l) for l in (root / 'state/imkr/live-events.jsonl').read_text().splitlines()]
+    check('the live spool holds who and where, nothing of a screen',
+          len(spool) == 3 and all(set(e['device']) <= {'v', 'kind', 'machine', 'session', 'pane',
+                                                       'window', 'agent', 'text', 'id'} for e in spool),
+          spool)
+    if OUT:
+        (OUT / 'live-events.jsonl').write_text((root / 'state/imkr/live-events.jsonl').read_text())
     check('the user\'s ctrl-c was taken', 'ctrl-c' in steps, steps)
     still = True
     for _ in range(30):

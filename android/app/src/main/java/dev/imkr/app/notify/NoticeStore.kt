@@ -32,7 +32,27 @@ interface NoticeStore {
      * anywhere but to the paired machine, and never into a log.
      */
     var target: PushTarget?
+
+    /** The last event the live connection got from [machine], to come back with. */
+    fun after(machine: String): ULong?
+
+    fun keepAfter(
+        machine: String,
+        id: ULong,
+    )
+
+    /**
+     * Whether the event [id] of [machine] arrives for the first time, noting it:
+     * one that came pushed and live is shown once.
+     */
+    fun firstTime(
+        machine: String,
+        id: ULong,
+    ): Boolean
 }
+
+/** How many events [NoticeStore.firstTime] remembers: far more than arrive twice at once. */
+const val REMEMBERED = 64
 
 /**
  * [NoticeStore] in the app's own preferences, which never leave the phone
@@ -69,7 +89,33 @@ class PreferencesNoticeStore(
                 putString(AUTH, value?.auth)
             }
 
+    override fun after(machine: String): ULong? = prefs.getString(AFTER + machine, null)?.toULongOrNull()
+
+    override fun keepAfter(
+        machine: String,
+        id: ULong,
+    ) = prefs.edit { putString(AFTER + machine, id.toString()) }
+
+    @Synchronized
+    override fun firstTime(
+        machine: String,
+        id: ULong,
+    ): Boolean {
+        val event = "$id@$machine"
+        val seen =
+            prefs
+                .getString(SEEN, "")
+                .orEmpty()
+                .split('\n')
+                .filter(String::isNotEmpty)
+        if (event in seen) return false
+        prefs.edit { putString(SEEN, (seen + event).takeLast(REMEMBERED).joinToString("\n")) }
+        return true
+    }
+
     private companion object {
+        const val AFTER = "after:"
+        const val SEEN = "seen"
         const val ON = "on"
         const val ENDPOINT = "endpoint"
         const val P256DH = "p256dh"

@@ -2,8 +2,10 @@ package dev.imkr.app.core
 
 import uniffi.imkr_mobile.ImkrClient
 import uniffi.imkr_mobile.ImkrClientInterface
-import uniffi.imkr_mobile.Machine
+import uniffi.imkr_mobile.Listener
+import uniffi.imkr_mobile.ListenerInterface
 import uniffi.imkr_mobile.Notice
+import uniffi.imkr_mobile.NoticeKind
 import uniffi.imkr_mobile.PairLink
 import uniffi.imkr_mobile.Paired
 
@@ -12,7 +14,7 @@ import uniffi.imkr_mobile.Paired
  * ViewModels can be tested with a fake that never loads the native library.
  *
  * [pair] goes over the network and blocks: call it off the main thread.
- * The others only read what they are given.
+ * The others only read what they are given, or make an object that does.
  */
 interface Core {
     /** Reads a pasted or opened pairing link; throws `PairLinkException`. */
@@ -36,16 +38,25 @@ interface Core {
     /** Reads a message the machine pushed; throws `NoticeException`. */
     fun parseNotice(message: ByteArray): Notice
 
-    /** What changed for the agents between two looks at the machines. */
-    fun noticesBetween(
-        before: List<Machine>,
-        after: List<Machine>,
-    ): List<Notice>
+    /**
+     * The live connection to the paired machine, for notices of [kinds] after
+     * the event [after]; it connects at its first `next()`. The caller closes it.
+     */
+    fun listen(
+        paired: Paired,
+        kinds: List<NoticeKind>,
+        after: ULong?,
+    ): Live
 }
 
 /** A connection to the paired machine, holding the core's object until closed. */
 interface Client :
     ImkrClientInterface,
+    AutoCloseable
+
+/** The live connection to a machine, holding the core's object until closed. */
+interface Live :
+    ListenerInterface,
     AutoCloseable
 
 /** The real core, through the UniFFI bindings. */
@@ -63,10 +74,11 @@ object RustCore : Core {
 
     override fun parseNotice(message: ByteArray): Notice = uniffi.imkr_mobile.parseNotice(message)
 
-    override fun noticesBetween(
-        before: List<Machine>,
-        after: List<Machine>,
-    ): List<Notice> = uniffi.imkr_mobile.noticesBetween(before, after)
+    override fun listen(
+        paired: Paired,
+        kinds: List<NoticeKind>,
+        after: ULong?,
+    ): Live = RustLive(Listener(paired, kinds, after))
 }
 
 private class RustClient(
@@ -74,3 +86,9 @@ private class RustClient(
 ) : Client,
     ImkrClientInterface by client,
     AutoCloseable by client
+
+private class RustLive(
+    private val listener: Listener,
+) : Live,
+    ListenerInterface by listener,
+    AutoCloseable by listener

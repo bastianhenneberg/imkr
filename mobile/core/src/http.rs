@@ -325,3 +325,81 @@ pub(crate) fn fingerprint_text(fingerprint: &[u8; 32]) -> String {
             hex
         })
 }
+
+/// A connection kept open for an answer that does not end: the head read,
+/// the rest left to read as it comes.
+pub(crate) struct Opened {
+    pub status: u16,
+    pub reader: io::BufReader<Box<dyn Read + Send>>,
+    /// The socket itself, to end the connection from another thread.
+    pub socket: TcpStream,
+}
+
+/// Sends `request` to `addr` and reads the answer's head, waiting at most
+/// `idle` for each read from then on.
+pub(crate) fn open(
+    addr: SocketAddr,
+    transport: Transport,
+    connect: Duration,
+    idle: Duration,
+    request: &[u8],
+) -> Result<Opened, Failure> {
+    use io::BufRead;
+    let tcp = TcpStream::connect_timeout(&addr, connect)?;
+    tcp.set_read_timeout(Some(idle))?;
+    tcp.set_write_timeout(Some(connect))?;
+    let socket = tcp.try_clone()?;
+    let stream: Box<dyn Read + Send> = match transport {
+        Transport::PlainInVpn => {
+            let mut tcp = tcp;
+            tcp.write_all(request)?;
+            Box::new(tcp)
+        }
+        Transport::Pinned(fingerprint) => {
+            let config = client_config(fingerprint).map_err(io::Error::other)?;
+            let name = ServerName::IpAddress(addr.ip().into());
+            let connection =
+                rustls::ClientConnection::new(config, name).map_err(io::Error::other)?;
+            let mut tls = rustls::StreamOwned::new(connection, tcp);
+            tls.write_all(request)?;
+            tls.flush()?;
+            Box::new(tls)
+        }
+    };
+    let mut reader = io::BufReader::new(stream);
+    let mut status = None;
+    let mut read = 0;
+    loop {
+        let mut line = String::new();
+        let left = (MAX_HEAD + 1 - read) as u64;
+        if reader.by_ref().take(left).read_line(&mut line)? == 0 {
+            return Err(Failure::Io(io::ErrorKind::UnexpectedEof.into()));
+        }
+        read += line.len();
+        if read > MAX_HEAD {
+            return Err(Failure::NotUnderstood {
+                status: 0,
+                detail: "an answer with headers too long".into(),
+            });
+        }
+        if status.is_none() {
+            status = line
+                .strip_prefix("HTTP/1.")
+                .and_then(|rest| rest.split_whitespace().nth(1))
+                .and_then(|code| code.parse::<u16>().ok());
+            if status.is_none() {
+                return Err(Failure::NotUnderstood {
+                    status: 0,
+                    detail: "no HTTP answer".into(),
+                });
+            }
+        } else if line.trim_end().is_empty() {
+            break;
+        }
+    }
+    Ok(Opened {
+        status: status.unwrap_or_default(),
+        reader,
+        socket,
+    })
+}

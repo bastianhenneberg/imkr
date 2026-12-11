@@ -54,8 +54,7 @@ sealed interface SessionsUiState {
  * The sessions of the paired machine and the machines it reaches. Asks
  * again every [pollEvery] while the screen is collecting [state] — not in
  * the background — and at once on [refresh]. [appVersion] is this app's
- * version, compared with the machine's imkr. Each answer goes to [onState]
- * too, for the notifications of an open app.
+ * version, compared with the machine's imkr.
  */
 class SessionsViewModel(
     private val client: Client,
@@ -63,7 +62,6 @@ class SessionsViewModel(
     private val foldStore: FoldStore,
     private val appVersion: String,
     pollEvery: Duration = 5.seconds,
-    private val onState: (State) -> Unit = {},
 ) : ViewModel(client) {
     private val refreshes = Channel<Unit>(Channel.CONFLATED)
     private var last: SessionsUiState = SessionsUiState.Loading
@@ -109,7 +107,6 @@ class SessionsViewModel(
     private suspend fun look(before: SessionsUiState): SessionsUiState =
         when (val answer = withContext(io) { asking { client.state() } }) {
             is Answer.Ok -> {
-                onState(answer.value)
                 SessionsUiState.Shown(answer.value, update = updateFor(appVersion, answer.value.version))
             }
 
