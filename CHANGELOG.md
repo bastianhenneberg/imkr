@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.169 — 2026-12-11
 
 - Android app: dictation with the computer's speech recognition. When the paired machine has a
   speech-to-text service set up, a microphone sits in the input before the send arrow: hold it
