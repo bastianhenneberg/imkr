@@ -35,7 +35,6 @@ import dev.imkr.app.ui.problemText
  * the session's windows and the layout of its window ([Switcher]) to go to
  * another pane.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PaneScreen(
     heading: PaneHeading,
@@ -44,32 +43,10 @@ fun PaneScreen(
     actions: PaneActions,
     modifier: Modifier = Modifier,
 ) {
-    val label = heading.label
     val view = rememberPaneView()
     Scaffold(
         modifier = modifier,
-        topBar = {
-            TopAppBar(
-                // One line: the pane below keeps its rows.
-                title = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                navigationIcon = {
-                    IconButton(onClick = actions::back) {
-                        Icon(
-                            painterResource(R.drawable.ic_back),
-                            contentDescription = stringResource(R.string.pane_back),
-                        )
-                    }
-                },
-                actions = {
-                    val phoneSize = stringResource(R.string.pane_phone_size)
-                    BarToggle(R.drawable.ic_phone_size, phoneSize, state.phoneSize) { on ->
-                        // The place in the text means something else at the other size: start over.
-                        view.reset()
-                        actions.phoneSize(on)
-                    }
-                },
-            )
-        },
+        topBar = { PaneBar(heading.label, state.phoneSize, view, actions) },
     ) { padding ->
         Column(
             Modifier
@@ -100,6 +77,48 @@ fun PaneScreen(
         }
     }
 }
+
+/** The pane's title, back, and the phone size switch, in a low bar. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PaneBar(
+    label: String,
+    phoneSizeOn: Boolean,
+    view: PaneView,
+    actions: PaneActions,
+) {
+    TopAppBar(
+        // One line, a low bar: the pane below keeps its rows.
+        title = {
+            Text(
+                label,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        expandedHeight = BAR_HEIGHT,
+        navigationIcon = {
+            IconButton(onClick = actions::back) {
+                Icon(
+                    painterResource(R.drawable.ic_back),
+                    contentDescription = stringResource(R.string.pane_back),
+                )
+            }
+        },
+        actions = {
+            val phoneSize = stringResource(R.string.pane_phone_size)
+            BarToggle(R.drawable.ic_phone_size, phoneSize, phoneSizeOn) { on ->
+                // The place in the text means something else at the other size: start over.
+                view.reset()
+                actions.phoneSize(on)
+            }
+        },
+    )
+}
+
+/** The top bar's height: its buttons' 48 dp, not Material's 64. */
+internal val BAR_HEIGHT = 48.dp
 
 @Composable
 private fun Problem(text: String) {

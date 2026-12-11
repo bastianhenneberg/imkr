@@ -34,6 +34,7 @@
     </plurals>
     <string name="sessions_pane_said">%1$s in %2$s, %3$s, %4$s</string>
     <string name="sessions_kind">Session</string>
+    <string name="sessions_keeper">Keeper, runs bees</string>
     <string name="sessions_bee">Bee, started by the session above</string>
     <string name="sessions_window_said">Window %1$d %2$s, %3$s</string>
     <plurals name="sessions_panes">

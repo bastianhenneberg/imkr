@@ -16,9 +16,6 @@ import uniffi.imkr_mobile.AgentState
  * sidebar, read from its code (each names where), in the colours of [Honey].
  */
 object Glyphs {
-    /** A keeper's session, before its name (src/keeper.rs `MARK`). */
-    const val KEEPER = "⚑"
-
     /** A session that is stopped or closed (src/sidebar.rs, the session's marker). */
     const val DORMANT = "◌"
 

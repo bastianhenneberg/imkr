@@ -9,6 +9,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -139,6 +140,23 @@ class PaneScreenTest {
         assertEquals(zsh.left, cargo.left)
         assertTrue("$zsh $cargo", zsh.bottom <= cargo.top)
         assertTrue("$claude $cargo", claude.bottom >= cargo.bottom - 1.dp)
+    }
+
+    @Test
+    fun `title, tabs and layout take 128 dp over the pane, each 48 or 40 high`() {
+        showIn(pane = 1)
+        val tabs = compose.onNodeWithTag(TABS_TAG).getUnclippedBoundsInRoot()
+        val map = compose.onNodeWithTag(MAP_TAG).getUnclippedBoundsInRoot()
+        // Title bar 48, tabs 40 (with their divider), the layout's row 40: the pane starts at 128 dp.
+        assertEquals(48.dp, tabs.top)
+        assertEquals(88.dp, tabs.bottom)
+        assertEquals(128.dp, map.bottom)
+        compose.onNodeWithContentDescription("Window 1 fenster").assertHeightIsEqualTo(40.dp)
+        // The arrows are 40 dp high and still 48 dp targets.
+        compose
+            .onNodeWithContentDescription("Next pane")
+            .assertHeightIsEqualTo(40.dp)
+            .assertTouchHeightIsEqualTo(48.dp)
     }
 
     @Test

@@ -1,0 +1,173 @@
+package dev.imkr.app.sessions
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import dev.imkr.app.R
+import dev.imkr.app.pane.PaneAddress
+import dev.imkr.app.ui.Glyphs
+import dev.imkr.app.ui.Honey
+import dev.imkr.app.ui.appendWithSymbols
+import uniffi.imkr_mobile.Session
+
+/**
+ * How wide a session's fold button is drawn: its arrow and little room
+ * around it, so the session's symbol is near.
+ */
+private val FOLD_WIDTH = 32.dp
+
+/** How far from its arrow's middle the line of a session's fold button stops and starts. */
+private val ARROW_REACH = 7.dp
+
+/**
+ * A session as the sidebar draws it — `?N` for a keeper's questions, its
+ * agents' dots on the right — behind an arrow that opens and shuts its panes
+ * and bees. A tap on the row opens its first agent's pane.
+ */
+@Composable
+internal fun SessionRow(
+    row: Row.SessionRow,
+    look: TreeLook,
+    actions: SessionsActions,
+) {
+    val session = row.session
+    val first = session.panes.firstOrNull { it.agent != null } ?: session.panes.firstOrNull()
+    val firstLabel = first?.let { stringResource(R.string.pane_label, it.program, session.name) }
+    Column(Modifier.fillMaxWidth()) {
+        Surface(
+            onClick = {
+                if (first != null && firstLabel != null) {
+                    actions.open(PaneAddress(session.host, session.name, first.id), firstLabel)
+                }
+            },
+            enabled = first != null,
+            color = Color.Transparent,
+            modifier = Modifier.fillMaxWidth().treeLines(row.lines, look, reach = ARROW_REACH, drop = ARROW_REACH),
+        ) {
+            Row(
+                Modifier
+                    .padding(
+                        start = (look.centre(row.lines.column + 1) - FOLD_WIDTH / 2).coerceAtLeast(0.dp),
+                        end = EDGE,
+                    ),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FoldButton(session.name, row.open) {
+                    val (key, _) = Folds.session(session)
+                    actions.fold(key, !row.open)
+                }
+                if (session.questions > 0u) {
+                    QuestionsMark(session) { actions.questions(session.host, session.name) }
+                }
+                SessionName(session, Modifier.weight(1f))
+            }
+        }
+        val by = session.by
+        if (by != null && row.byLines != null) {
+            Text(
+                by,
+                style = Mono,
+                color = Honey.muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .treeLines(row.byLines, look)
+                        .padding(start = look.textStart(row.byLines), end = EDGE),
+            )
+        }
+    }
+}
+
+/**
+ * One symbol for what the session is — a hive for a keeper, a bee for a
+ * session another one started, else a terminal — the name in bold (a
+ * keeper's in its symbol's honey), then its agents' dots.
+ */
+@Composable
+private fun SessionName(
+    session: Session,
+    modifier: Modifier,
+) {
+    val (icon, said) =
+        when (tintOf(session)) {
+            Tint.Keeper -> R.drawable.ic_keeper to R.string.sessions_keeper
+            Tint.Bee -> R.drawable.ic_bee to R.string.sessions_bee
+            else -> R.drawable.ic_session to R.string.sessions_kind
+        }
+    Icon(
+        painterResource(icon),
+        contentDescription = stringResource(said),
+        tint = if (session.keeper || session.depth > 0u) Honey.accent else Honey.text,
+        modifier = Modifier.padding(end = 6.dp).size(ICON),
+    )
+    Text(
+        buildAnnotatedString {
+            val tone = if (session.keeper) Honey.accent else Color.Unspecified
+            withStyle(SpanStyle(color = tone, fontWeight = FontWeight.Bold)) { append(session.name) }
+            session.elsewhere?.let { withStyle(SpanStyle(color = Honey.muted)) { append(" · $it") } }
+        },
+        style = Mono,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier,
+    )
+    Text(
+        buildAnnotatedString {
+            for (dot in session.dots) {
+                val look = Glyphs.dot(dot.state, dot.window.toInt())
+                withStyle(look.style) { appendWithSymbols(look.glyph) }
+                append(" ")
+            }
+        },
+        style = Mono,
+        maxLines = 1,
+    )
+}
+
+/** The arrow that opens and shuts a session's panes and bees: [FOLD_WIDTH] wide, a 48 dp touch target. */
+@Composable
+private fun FoldButton(
+    name: String,
+    open: Boolean,
+    onClick: () -> Unit,
+) {
+    val said = stringResource(R.string.sessions_session, name)
+    val state = stringResource(if (open) R.string.sessions_open else R.string.sessions_shut)
+    IconButton(
+        onClick = onClick,
+        modifier =
+            Modifier.size(FOLD_WIDTH, ROW).semantics {
+                contentDescription = said
+                stateDescription = state
+            },
+    ) {
+        Icon(
+            painterResource(if (open) R.drawable.ic_fold_open else R.drawable.ic_fold_shut),
+            contentDescription = null,
+            tint = Honey.muted,
+        )
+    }
+}

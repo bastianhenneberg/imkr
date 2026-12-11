@@ -233,14 +233,17 @@ Building it yourself: `android/build.sh` builds the core, runs the app's checks 
 
 The app shows the sessions as imkr's sidebar does: one heading per machine (⌂ this one, ⇄ the
 others), a machine that is off greyed and shut with *off* beside it, one without sessions saying
-so. Each level has its own mark: a **session** is bold behind a terminal symbol, a **bee** (a
-session another one started) behind a bee, in honey. Keepers come first with their open
-questions (`?1`) and ⚑, their bees under them, and each session's agents as numbered dots in the colour
+so. Each level has its own mark, one symbol per session: a **session** is bold behind a terminal
+symbol, a **keeper** behind a hive, its name in honey too, and a **bee** (a session another one started) behind a bee,
+both in honey. Keepers come first with their open questions (`?1`), their bees under them, and each session's agents as numbered dots in the colour
 of their state. Under a session hang its **windows**, as imkr numbers them: a window symbol, the
 number and name in the window's colour, and how many panes it has; a tap opens its agent's pane.
 Under each window, a line per **pane**: the state's glyph (a working agent's spins; a prompt for a
 shell), the program and how long it has been so, then its title. Lines as in a file tree join
-machine, session, window and pane, and each bee to its session, down to a bee's bee's bee. The
+machine, session, window and pane, and each bee to its session, down to a bee's bee's bee; each
+line, a little dimmer, has the colour of what it leads to (a window's, honey to a keeper or a
+bee). Rows are 40 dp high so more fits; the arrow before a session and `?1` still take a tap
+within 48 dp. The
 arrow before a session shuts it: its windows and its bees go, the session stays. Closed and stopped sessions (◌) wait in a *Closed (n)* group
 at the bottom of their machine, shut to begin with. What you open or shut stays so, also after
 the app restarts. Glyphs and colours are those of the TUI's built-in theme,

@@ -18,7 +18,7 @@ class TreeTest {
             problem = null,
             sessions =
                 listOf(
-                    session("keeper", pane(0, "claude", 1, "k"), pane(1, "zsh", 2, "k")),
+                    session("keeper", pane(0, "claude", 1, "k"), pane(1, "zsh", 2, "k")).copy(keeper = true),
                     session("bee", pane(2, "claude", 1, "b")).copy(depth = 1u),
                     session("bee2", pane(3, "codex", 1, "c")).copy(depth = 2u, by = "by laptop:x/0"),
                     session("bee3", pane(4, "claude", 1, "d")).copy(depth = 3u),
@@ -44,12 +44,35 @@ class TreeTest {
         }
 
     private fun draw(lines: Lines): String =
-        lines.rails.joinToString("") { if (it) "│ " else "  " } +
-            when (lines.joint) {
-                Joint.TEE -> "├─"
-                Joint.CORNER -> "└─"
-                null -> ""
-            } + if (lines.down) "┬ " else "  "
+        lines.rails.joinToString("") { if (it != null) "│ " else "  " } +
+            when {
+                lines.joint == null -> ""
+                lines.joint.next != null -> "├─"
+                else -> "└─"
+            } + if (lines.down != null) "┬ " else "  "
+
+    /**
+     * The same rows' lines by colour, a letter for what each leads to: Keeper,
+     * Bee, Session, Closed, window N's number; `.` for no line. Per row the
+     * rails, then the joint in to the row and on to its next sibling, then
+     * the line down.
+     */
+    private fun tinted(folds: Map<String, Boolean> = emptyMap()): List<String> =
+        treeRows(listOf(machine), folds).map { row ->
+            val lines = row.lines
+            lines.rails.joinToString("") { letter(it) } + " " +
+                lines.joint?.let { letter(it.to) + letter(it.next) }.orEmpty() + " " + letter(lines.down)
+        }
+
+    private fun letter(tint: Tint?): String =
+        when (tint) {
+            null -> "."
+            Tint.Keeper -> "K"
+            Tint.Bee -> "B"
+            Tint.Session -> "S"
+            Tint.Closed -> "C"
+            is Tint.Window -> "${tint.number}"
+        }
 
     @Test
     fun `sessions, their windows, panes and bees down to depth 3 hang from their parents`() {
@@ -78,6 +101,44 @@ class TreeTest {
             """.trimIndent(),
             drawn(),
         )
+    }
+
+    @Test
+    fun `each line has the colour of what it leads to`() {
+        val session = machine.sessions[4].copy(keeper = false)
+        assertEquals(
+            listOf(
+                // box: down to the keeper.
+                "  K",
+                // keeper: in from the box, on to the next root session; down to window 1.
+                " KS 1",
+                // Window 1, on to window 2; its pane; window 2, on to the bee; its pane.
+                "S 12 1",
+                "S2 1. .",
+                "S 2B 2",
+                "SB 2. .",
+                // The bee, the last of the keeper's: down to its window, whose line goes on to bee2.
+                "S B. 1",
+                "S. 1B 1",
+                "S.B 1. .",
+                // bee2, its window and pane, bee3, its window and pane.
+                "S. B. 1",
+                "S.. 1B 1",
+                "S..B 1. .",
+                "S.. B. 1",
+                "S... 1. 1",
+                "S.... 1. .",
+                // The other session, the last before the closed group.
+                " SC 1",
+                "C 1. 1",
+                "C. 1. .",
+                " C. .",
+            ),
+            tinted(),
+        )
+        assertEquals(Tint.Session, tintOf(session))
+        assertEquals(Tint.Keeper, tintOf(session.copy(keeper = true, depth = 1u)))
+        assertEquals(Tint.Bee, tintOf(session.copy(depth = 1u)))
     }
 
     @Test

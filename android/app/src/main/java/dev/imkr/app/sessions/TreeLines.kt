@@ -28,7 +28,6 @@ internal val EDGE = 12.dp
 @Immutable
 internal class TreeLook(
     val char: Dp,
-    val color: Color,
 ) {
     private val column = char * 1.5f
 
@@ -42,19 +41,33 @@ internal class TreeLook(
 internal fun rememberTreeLook(): TreeLook {
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    val color = Honey.muted
-    return remember(measurer, density, color) {
+    return remember(measurer, density) {
         val width = measurer.measure("0", Mono).size.width
-        TreeLook(with(density) { width.toDp() }, color)
+        TreeLook(with(density) { width.toDp() })
     }
 }
 
 /**
- * Draws [lines] behind a row: rails through it, its joint to its parent at
- * [anchor] (the middle of its first line, from the row's height; `null` for
- * the row's middle),
- * stopping [reach] short of its first character, and the start of the line
- * to its children, [drop] under the anchor.
+ * How opaque a line is over the background: dimmer than the text it leads
+ * to, still 3:1 or more against the background for each colour (muted's
+ * is the lowest, 3.2:1).
+ */
+internal const val LINE_ALPHA = 0.7f
+
+/** A line's colour: that of what it leads to, as its row shows it, dimmed. */
+internal fun Tint.color(): Color =
+    when (this) {
+        Tint.Session, Tint.Closed -> Honey.muted
+        Tint.Keeper, Tint.Bee -> Honey.accent
+        is Tint.Window -> Honey.window(number)
+    }.copy(alpha = LINE_ALPHA)
+
+/**
+ * Draws [lines] behind a row, each in the colour of what it leads to: rails
+ * through it, its joint to its parent at [anchor] (the middle of its first
+ * line, from the row's height; `null` for the row's middle), stopping [reach]
+ * short of its first character, and the start of the line to its children,
+ * [drop] under the anchor.
  */
 internal fun Modifier.treeLines(
     lines: Lines,
@@ -65,13 +78,16 @@ internal fun Modifier.treeLines(
 ): Modifier =
     drawBehind {
         val y = anchor?.invoke(this, size.height) ?: (size.height / 2)
-        lines.rails.forEachIndexed { i, on -> if (on) rail(look, i, 0f, size.height) }
+        lines.rails.forEachIndexed { i, tint -> tint?.let { rail(look, it, i, 0f, size.height) } }
         val column = lines.column
         lines.joint?.let { joint ->
-            rail(look, column, 0f, if (joint == Joint.TEE) size.height else y)
-            branch(look, column, (look.centre(column + 1) - reach).toPx(), y)
+            rail(look, joint.to, column, 0f, y)
+            joint.next?.let { rail(look, it, column, y, size.height) }
+            branch(look, joint.to, column, (look.centre(column + 1) - reach).toPx(), y)
         }
-        if (lines.down) rail(look, if (lines.joint == null) column else column + 1, y + drop.toPx(), size.height)
+        lines.down?.let {
+            rail(look, it, if (lines.joint == null) column else column + 1, y + drop.toPx(), size.height)
+        }
     }
 
 /** The x of column [i]'s line: from the left, or from the right in a right-to-left layout. */
@@ -82,20 +98,22 @@ private fun DrawScope.x(
 
 private fun DrawScope.rail(
     look: TreeLook,
+    tint: Tint,
     i: Int,
     from: Float,
     to: Float,
 ) {
-    if (to > from) drawLine(look.color, Offset(x(look, i), from), Offset(x(look, i), to), 1.dp.toPx())
+    if (to > from) drawLine(tint.color(), Offset(x(look, i), from), Offset(x(look, i), to), 1.dp.toPx())
 }
 
 private fun DrawScope.branch(
     look: TreeLook,
+    tint: Tint,
     i: Int,
     end: Float,
     y: Float,
 ) {
     val from = x(look, i)
     val to = if (layoutDirection == LayoutDirection.Rtl) size.width - end else end
-    drawLine(look.color, Offset(from, y), Offset(to, y), 1.dp.toPx())
+    drawLine(tint.color(), Offset(from, y), Offset(to, y), 1.dp.toPx())
 }

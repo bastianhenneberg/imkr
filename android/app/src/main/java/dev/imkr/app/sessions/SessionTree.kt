@@ -12,11 +12,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -26,7 +27,6 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -42,13 +42,11 @@ import dev.imkr.app.R
 import dev.imkr.app.pane.PaneAddress
 import dev.imkr.app.ui.Glyphs
 import dev.imkr.app.ui.Honey
-import dev.imkr.app.ui.appendWithSymbols
 import dev.imkr.app.ui.problemText
 import dev.imkr.app.ui.withSymbols
 import dev.imkr.app.update.UpdateHint
 import uniffi.imkr_mobile.AgentState
 import uniffi.imkr_mobile.Pane
-import uniffi.imkr_mobile.Session
 
 /** The list's text: monospace, as in the terminal. */
 internal val Mono = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 14.sp, lineHeight = 20.sp)
@@ -57,19 +55,18 @@ internal val Mono = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 14.s
 private const val INDENT = "   "
 
 /** The size of a row's icon: a line of [Mono] high. */
-private val ICON = 18.dp
+internal val ICON = 18.dp
 
-/** The smallest touch target Material asks for. */
-private val TOUCH = 48.dp
+/**
+ * A row's height, Material's dense list step: 8 dp under the 48 dp touch
+ * target, so more of the tree fits. Compose still takes a tap up to 24 dp from
+ * a small target's middle where no other target is nearer (its minimum touch
+ * target), so the fold arrow and `?N` keep 48 dp wide targets.
+ */
+internal val ROW = 40.dp
 
 /** The vertical padding of a pane's row, above its first line. */
 private val PANE_TOP = 2.dp
-
-/** Half the touch target of a session's fold button: its arrow sits over the line to the session's children. */
-private val HALF_BUTTON = 24.dp
-
-/** How far from its arrow's middle the line of a session's fold button stops and starts. */
-private val ARROW_REACH = 7.dp
 
 @Composable
 internal fun SessionList(
@@ -83,6 +80,20 @@ internal fun SessionList(
     val frame = rememberSpinnerFrame(working)
     val look = rememberTreeLook()
     val rows = remember(shown.state.machines, shown.folds) { treeRows(shown.state.machines, shown.folds) }
+    // Rows, arrows and marks as low as a row: see [ROW].
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides ROW) {
+        TreeList(shown, rows, look, actions, frame::value)
+    }
+}
+
+@Composable
+private fun TreeList(
+    shown: SessionsUiState.Shown,
+    rows: List<Row>,
+    look: TreeLook,
+    actions: SessionsActions,
+    frame: () -> Int,
+) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(vertical = 8.dp),
@@ -100,7 +111,7 @@ internal fun SessionList(
             item(key = "update") { UpdateHint(release) }
         }
         for (row in rows) {
-            item(key = row.key, contentType = row::class) { TreeRow(row, look, actions, frame::value) }
+            item(key = row.key, contentType = row::class) { TreeRow(row, look, actions, frame) }
         }
     }
 }
@@ -241,131 +252,6 @@ private fun Fold(
 }
 
 /**
- * A session as the sidebar draws it — ⚑ for a keeper, `?N` for its
- * questions, its agents' dots on the right — behind an arrow that opens and
- * shuts its panes and bees. A tap on the row opens its first agent's pane.
- */
-@Composable
-private fun SessionRow(
-    row: Row.SessionRow,
-    look: TreeLook,
-    actions: SessionsActions,
-) {
-    val session = row.session
-    val first = session.panes.firstOrNull { it.agent != null } ?: session.panes.firstOrNull()
-    val firstLabel = first?.let { stringResource(R.string.pane_label, it.program, session.name) }
-    Column(Modifier.fillMaxWidth()) {
-        Surface(
-            onClick = {
-                if (first != null && firstLabel != null) {
-                    actions.open(PaneAddress(session.host, session.name, first.id), firstLabel)
-                }
-            },
-            enabled = first != null,
-            color = Color.Transparent,
-            modifier = Modifier.fillMaxWidth().treeLines(row.lines, look, reach = ARROW_REACH, drop = ARROW_REACH),
-        ) {
-            Row(
-                Modifier
-                    .padding(start = (look.centre(row.lines.column + 1) - HALF_BUTTON).coerceAtLeast(0.dp), end = EDGE),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                FoldButton(session.name, row.open) {
-                    val (key, _) = Folds.session(session)
-                    actions.fold(key, !row.open)
-                }
-                if (session.questions > 0u) {
-                    QuestionsMark(session) { actions.questions(session.host, session.name) }
-                }
-                SessionName(session, Modifier.weight(1f))
-            }
-        }
-        val by = session.by
-        if (by != null && row.byLines != null) {
-            Text(
-                by,
-                style = Mono,
-                color = Honey.muted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .treeLines(row.byLines, look)
-                        .padding(start = look.textStart(row.byLines), end = EDGE),
-            )
-        }
-    }
-}
-
-/**
- * A terminal for a session, a bee for one another session started; ⚑ for a
- * keeper, the name in bold, then its agents' dots.
- */
-@Composable
-private fun SessionName(
-    session: Session,
-    modifier: Modifier,
-) {
-    val bee = session.depth > 0u
-    Icon(
-        painterResource(if (bee) R.drawable.ic_bee else R.drawable.ic_session),
-        contentDescription = stringResource(if (bee) R.string.sessions_bee else R.string.sessions_kind),
-        tint = if (bee) Honey.accent else Honey.text,
-        modifier = Modifier.padding(end = 6.dp).size(ICON),
-    )
-    Text(
-        buildAnnotatedString {
-            withStyle(SpanStyle(color = Honey.accent)) {
-                if (session.keeper) append(Glyphs.KEEPER + " ")
-            }
-            withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(session.name) }
-            session.elsewhere?.let { withStyle(SpanStyle(color = Honey.muted)) { append(" · $it") } }
-        },
-        style = Mono,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = modifier,
-    )
-    Text(
-        buildAnnotatedString {
-            for (dot in session.dots) {
-                val look = Glyphs.dot(dot.state, dot.window.toInt())
-                withStyle(look.style) { appendWithSymbols(look.glyph) }
-                append(" ")
-            }
-        },
-        style = Mono,
-        maxLines = 1,
-    )
-}
-
-/** The arrow that opens and shuts a session's panes and bees: a 48 dp target. */
-@Composable
-private fun FoldButton(
-    name: String,
-    open: Boolean,
-    onClick: () -> Unit,
-) {
-    val said = stringResource(R.string.sessions_session, name)
-    val state = stringResource(if (open) R.string.sessions_open else R.string.sessions_shut)
-    IconButton(
-        onClick = onClick,
-        modifier =
-            Modifier.semantics {
-                contentDescription = said
-                stateDescription = state
-            },
-    ) {
-        Icon(
-            painterResource(if (open) R.drawable.ic_fold_open else R.drawable.ic_fold_shut),
-            contentDescription = null,
-            tint = Honey.muted,
-        )
-    }
-}
-
-/**
  * A window of a session: its number and name in the window's colour, as the
  * TUI's status bar shows its windows, and how many panes it has. A tap opens
  * its first agent's pane, else its first pane.
@@ -387,7 +273,7 @@ private fun WindowRow(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .heightIn(min = TOUCH)
+                .heightIn(min = ROW)
                 .treeLines(row.lines, look)
                 .clearAndSetSemantics { contentDescription = said },
     ) {

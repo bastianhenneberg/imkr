@@ -6,15 +6,21 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasClickAction
-import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTouchHeightIsEqualTo
 import androidx.compose.ui.test.assertTouchWidthIsEqualTo
+import androidx.compose.ui.test.assertWidthIsEqualTo
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
@@ -33,6 +39,7 @@ import dev.imkr.app.FakeFoldStore
 import dev.imkr.app.STATE
 import dev.imkr.app.core.Problem
 import dev.imkr.app.pane.PaneAddress
+import dev.imkr.app.ui.Honey
 import dev.imkr.app.update.Release
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -102,6 +109,14 @@ class SessionsScreenTest {
     private fun open(said: String) =
         hasContentDescription(said) and SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "open")
 
+    /** The colour of the session [name]'s name in its row. */
+    private fun nameTone(name: String): Color {
+        val row = compose.onNode(hasText(name) and hasClickAction()).fetchSemanticsNode()
+        val text = row.config[SemanticsProperties.Text].first { it.text == name }
+        val style = text.spanStyles.single { it.start == 0 }
+        return style.item.color
+    }
+
     private fun scrollTo(said: String) {
         compose.onNode(hasScrollAction()).performScrollToNode(hasContentDescription(said))
     }
@@ -110,9 +125,9 @@ class SessionsScreenTest {
     fun `machines, keepers and their bees as the sidebar lists them`() {
         show(SessionsUiState.Shown(STATE))
         compose.onNode(open("⌂ codingmachine")).assertExists()
-        // The keeper first with its question and ⚑, then its bee and that bee's own bee,
+        // The keeper first with its question, then its bee and that bee's own bee,
         // each with an arrow to fold it; the tree lines say what hangs under what.
-        compose.onNodeWithText("⚑ imkr").assertExists()
+        compose.onNodeWithText("imkr").assertExists()
         compose.onNodeWithContentDescription("1 open question of imkr").assertExists()
         compose.onNodeWithText("android4-design").assertExists()
         for (name in listOf("imkr", "android4-design", "android4-review")) {
@@ -126,6 +141,7 @@ class SessionsScreenTest {
         compose.onNodeWithContentDescription("codex in android4-review, idle, for 1 hour").assertExists()
         scrollTo("codex in notes, failed, for 9 seconds")
         compose.onNodeWithText("by desktop:imker/0").assertExists()
+        scrollTo("⇄ laptop")
         compose.onNode(open("⇄ laptop")).assertExists()
         scrollTo("⇄ kiserver, no sessions")
         // Off: shut, greyed, and said so.
@@ -136,12 +152,23 @@ class SessionsScreenTest {
     @Test
     fun `a session, a bee and a window each say what they are`() {
         show(SessionsUiState.Shown(STATE))
-        // The keeper is a session; the two under it are bees.
+        // The keeper has a hive, the two under it are bees, the session on the laptop a
+        // terminal: one symbol each, the keeper without a flag beside its hive.
+        val keeper = "Keeper, runs bees"
         val bee = "Bee, started by the session above"
-        compose.onNode(hasText("imkr", substring = true) and hasContentDescription("Session")).assertExists()
+        compose.onNode(hasText("imkr", substring = true) and hasContentDescription(keeper)).assertExists()
+        compose.onNode(hasText("imkr", substring = true) and hasContentDescription("Session")).assertDoesNotExist()
+        compose.onAllNodes(hasText("⚑", substring = true)).assertCountEquals(0)
         compose.onNode(hasText("android4-design", substring = true) and hasContentDescription(bee)).assertExists()
+        val notKeeper = hasText("android4-design", substring = true) and hasContentDescription(keeper)
+        compose.onNode(notKeeper).assertDoesNotExist()
+        // A keeper's name in its hive's honey, a bee's in the text's own colour.
+        assertEquals(Honey.accent, nameTone("imkr"))
+        assertEquals(Color.Unspecified, nameTone("android4-design"))
         scrollTo("Session android4-review")
         compose.onNode(hasText("android4-review", substring = true) and hasContentDescription(bee)).assertExists()
+        scrollTo("Session site")
+        compose.onNode(hasText("site", substring = true) and hasContentDescription("Session")).assertExists()
         compose.onNode(hasScrollAction()).performScrollToIndex(0)
         // Its panes hang under their windows: window 1 holds the agent, window 2 the shell.
         compose.onNodeWithContentDescription("Window 1 imkr, 1 pane").assertExists()
@@ -152,12 +179,32 @@ class SessionsScreenTest {
     @Test
     fun `a window opens its agent's pane`() {
         show(SessionsUiState.Shown(STATE))
-        compose.onNodeWithContentDescription("Window 1 imkr, 1 pane").assertHeightIsAtLeast(48.dp).performClick()
+        compose.onNodeWithContentDescription("Window 1 imkr, 1 pane").assertHeightIsEqualTo(40.dp).performClick()
         compose.onNodeWithContentDescription("Window 2 imkr, 1 pane").performClick()
         assertEquals(
             listOf(PaneAddress(null, "imkr", 0u) to "claude in imkr", PaneAddress(null, "imkr", 1u) to "zsh in imkr"),
             opened,
         )
+    }
+
+    @Test
+    fun `rows are 40 dp, the arrow is narrow and a tap beside it still folds`() {
+        show(SessionsUiState.Shown(STATE))
+        compose.onNodeWithText("imkr").assertHeightIsEqualTo(40.dp)
+        val arrow = compose.onNode(open("Session android4-design"))
+        arrow
+            .assertWidthIsEqualTo(32.dp)
+            .assertHeightIsEqualTo(40.dp)
+            .assertTouchWidthIsEqualTo(48.dp)
+            .assertTouchHeightIsEqualTo(48.dp)
+        // 6 dp right of the arrow, over the row: within its 48 dp target, nearer it than anything.
+        arrow.performTouchInput { click(Offset(width + 6.dp.toPx(), centerY)) }
+        assertEquals(listOf("session::android4-design" to false), folded)
+        assertEquals(emptyList<Pair<PaneAddress, String>>(), opened)
+        // Further right the row's own tap opens the session's agent.
+        arrow.performTouchInput { click(Offset(width + 24.dp.toPx(), centerY)) }
+        assertEquals(listOf("session::android4-design" to false), folded)
+        assertEquals(listOf(PaneAddress(null, "android4-design", 0u)), opened.map { it.first })
     }
 
     @Test
@@ -265,7 +312,7 @@ class SessionsScreenTest {
         compose.onNodeWithContentDescription(bee).assertDoesNotExist()
         compose.onNodeWithText("android4-review").assertDoesNotExist()
         // Its keeper and that keeper's panes stay.
-        compose.onNodeWithText("⚑ imkr").assertExists()
+        compose.onNodeWithText("imkr").assertExists()
         compose.onNodeWithContentDescription("zsh in imkr").assertExists()
         compose.runOnIdle { vm = started() }
         compose.waitForIdle()

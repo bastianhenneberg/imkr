@@ -4,21 +4,54 @@ import uniffi.imkr_mobile.Machine
 import uniffi.imkr_mobile.Pane
 import uniffi.imkr_mobile.Session
 
-/** How a row joins the line of its parent: a branch, or the last one (a corner). */
-enum class Joint { TEE, CORNER }
+/** What a tree line leads to, which gives it its colour. */
+sealed interface Tint {
+    data object Session : Tint
+
+    data object Keeper : Tint
+
+    data object Bee : Tint
+
+    /** A window and its panes, in the window's colour. */
+    data class Window(
+        val number: Int,
+    ) : Tint
+
+    /** The closed group and the sessions in it. */
+    data object Closed : Tint
+}
+
+/** What leads to [session]: a keeper, a bee (a session another one started), else a session. */
+fun tintOf(session: Session): Tint =
+    when {
+        session.keeper -> Tint.Keeper
+        session.depth > 0u -> Tint.Bee
+        else -> Tint.Session
+    }
+
+/**
+ * How a row joins the line of its parent: in from above to the row, [to]
+ * (the row's own), and on down to its next sibling, [next]; a row without
+ * one is the last, a corner.
+ */
+data class Joint(
+    val to: Tint,
+    val next: Tint?,
+)
 
 /**
  * The tree lines a row draws, column by column as a file tree does. Columns
- * `0 until rails.size` carry a line through the whole row where `true`: an
- * ancestor with more children further down. The next column holds the row's
- * [joint] to its parent, if it has one. [down] starts a line under the row
- * to its own children: in the column after the joint, or in that of the joint
- * for a row without one.
+ * `0 until rails.size` carry a line through the whole row where not `null`:
+ * an ancestor's line on to its next child further down, in that child's
+ * tint. The next column holds the row's [joint] to its parent, if it has
+ * one. [down] starts a line under the row to its own first child, in that
+ * child's tint: in the column after the joint, or in that of the joint for a
+ * row without one. Each line has the colour of what it leads to.
  */
 data class Lines(
-    val rails: List<Boolean>,
+    val rails: List<Tint?>,
     val joint: Joint? = null,
-    val down: Boolean = false,
+    val down: Tint? = null,
 ) {
     /** The column of the joint: the row's own content starts one further in. */
     val column: Int get() = rails.size
@@ -101,11 +134,10 @@ fun treeRows(
             val open = folds[key] ?: starts
             val roots = if (open) forest(machine.sessions) else emptyList()
             val closed = open && machine.closed.isNotEmpty()
-            val lines = Lines(emptyList(), down = roots.isNotEmpty() || closed)
-            add(Row.MachineRow(machine, home = i == 0, open, lines))
-            roots.forEachIndexed { j, node ->
-                addSession(node, emptyList(), last = !closed && j == roots.lastIndex, folds)
-            }
+            // What the machine's line leads to, from the top: its sessions, then the closed group.
+            val tints = roots.map { tintOf(it.session) } + listOfNotNull(Tint.Closed.takeIf { closed })
+            add(Row.MachineRow(machine, home = i == 0, open, Lines(emptyList(), down = tints.firstOrNull())))
+            roots.forEachIndexed { j, node -> addSession(node, emptyList(), next = tints.getOrNull(j + 1), folds) }
             if (closed) addClosed(machine, folds)
         }
     }
@@ -130,12 +162,11 @@ private fun forest(sessions: List<Session>): List<Node> {
     return roots
 }
 
-private fun joint(last: Boolean) = if (last) Joint.CORNER else Joint.TEE
-
+/** A session with [rails] before it and [next], its next sibling's tint (`null`: it is the last). */
 private fun MutableList<Row>.addSession(
     node: Node,
-    rails: List<Boolean>,
-    last: Boolean,
+    rails: List<Tint?>,
+    next: Tint?,
     folds: Map<String, Boolean>,
 ) {
     val session = node.session
@@ -143,25 +174,29 @@ private fun MutableList<Row>.addSession(
     val open = folds[key] ?: starts
     val windows = if (open) windowsOf(session) else emptyList()
     val kids = if (open) node.kids else emptyList()
-    val down = windows.isNotEmpty() || kids.isNotEmpty()
-    val under = rails + !last
+    // What the session's line leads to, from the top: its windows, then its bees.
+    val tints = windows.map { Tint.Window(it.number) } + kids.map { tintOf(it.session) }
+    val down = tints.firstOrNull()
+    val under = rails + next
     add(
         Row.SessionRow(
             session,
             open,
-            Lines(rails, joint(last), down),
+            Lines(rails, Joint(tintOf(session), next), down),
             byLines = session.by?.let { Lines(under + down) },
         ),
     )
     windows.forEachIndexed { i, window ->
-        val lastWindow = kids.isEmpty() && i == windows.lastIndex
-        add(Row.WindowRow(session, window, Lines(under, joint(lastWindow), down = true)))
-        val inWindow = under + !lastWindow
+        val tint = Tint.Window(window.number)
+        val after = tints.getOrNull(i + 1)
+        add(Row.WindowRow(session, window, Lines(under, Joint(tint, after), down = tint)))
+        val inWindow = under + after
         window.panes.forEachIndexed { j, pane ->
-            add(Row.PaneRow(session, pane, Lines(inWindow, joint(j == window.panes.lastIndex))))
+            val more = tint.takeIf { j < window.panes.lastIndex }
+            add(Row.PaneRow(session, pane, Lines(inWindow, Joint(tint, more))))
         }
     }
-    kids.forEachIndexed { i, kid -> addSession(kid, under, last = i == kids.lastIndex, folds) }
+    kids.forEachIndexed { i, kid -> addSession(kid, under, next = tints.getOrNull(windows.size + i + 1), folds) }
 }
 
 /** The closed group: always the machine's last row, its sessions under it. */
@@ -171,9 +206,10 @@ private fun MutableList<Row>.addClosed(
 ) {
     val (key, starts) = Folds.closed(machine)
     val open = folds[key] ?: starts
-    add(Row.ClosedRow(machine, open, Lines(emptyList(), Joint.CORNER, down = open)))
+    add(Row.ClosedRow(machine, open, Lines(emptyList(), Joint(Tint.Closed, null), down = Tint.Closed.takeIf { open })))
     if (!open) return
     machine.closed.forEachIndexed { i, session ->
-        add(Row.DormantRow(session, Lines(listOf(false), joint(i == machine.closed.lastIndex))))
+        val more = Tint.Closed.takeIf { i < machine.closed.lastIndex }
+        add(Row.DormantRow(session, Lines(listOf(null), Joint(Tint.Closed, more))))
     }
 }

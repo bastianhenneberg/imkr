@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Android app: the session list is denser: lower rows, the fold arrow closer to the session's
+  symbol, and each tree line in the colour of what it leads to, dimmed (a window's colour, honey
+  to a keeper or a bee). A session has one symbol: a terminal, a hive for a keeper (no more ⚑
+  beside it), a bee for a bee. A keeper's name is in the honey of its hive. Every symbol is now
+  from Material Symbols, Outlined, in one line weight.
+- Android app: over an open pane the title bar, the window tabs and the window's layout are
+  lower, so the terminal shows more lines.
+
 ## 0.21.165 — 2026-12-11
 
 - One line of `config.toml` that imkr cannot use no longer costs every other setting: a bad

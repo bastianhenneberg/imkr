@@ -10,7 +10,7 @@ import androidx.compose.ui.graphics.Color
  * hues come from: a phone has no terminal palette to take them from.
  */
 object Honey {
-    /** `accent`, and `warning` (working agents): focused borders, ⚑. */
+    /** `accent`, and `warning` (working agents): focused borders, keepers and bees. */
     val accent = Color(0xFFFABE00)
 
     /** `on_accent`: `Color::Black`. */

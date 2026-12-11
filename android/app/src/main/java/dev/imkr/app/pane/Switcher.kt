@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -17,11 +18,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SecondaryScrollableTabRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -67,6 +70,20 @@ fun Switcher(
 ) {
     val windows = remember(session) { windowsOf(session) }
     val window = windows.firstOrNull { w -> w.panes.any { it.id == current } }
+    // Arrows as low as the tabs: see [SWITCHER_ROW].
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides SWITCHER_ROW) {
+        Switches(windows, window, current, onSwitch, modifier)
+    }
+}
+
+@Composable
+private fun Switches(
+    windows: List<Window>,
+    window: Window?,
+    current: ULong,
+    onSwitch: (Pane) -> Unit,
+    modifier: Modifier,
+) {
     BoxWithConstraints(modifier) {
         if (maxWidth >= WIDE) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -81,6 +98,14 @@ fun Switcher(
         }
     }
 }
+
+/**
+ * How high the tabs and the layout's row are: 8 dp under the 48 dp touch
+ * target, so the pane keeps more rows. Compose still takes a tap up to 24 dp
+ * from a small target's middle where no other target is nearer, so the arrows
+ * keep a 48 dp target.
+ */
+internal val SWITCHER_ROW = 40.dp
 
 /** The screen width from which the tabs and the layout share a row: Material's medium width. */
 private val WIDE = 600.dp
@@ -109,7 +134,7 @@ private fun WindowTabs(
             Tab(
                 selected = window == shown,
                 onClick = { if (window != shown) onSwitch(window.opening()) },
-                modifier = Modifier.semantics { contentDescription = said },
+                modifier = Modifier.height(SWITCHER_ROW).semantics { contentDescription = said },
                 text = {
                     Text(
                         "${window.number} ${window.name}".trim(),
@@ -286,7 +311,7 @@ internal fun placesOf(panes: List<Pane>): List<PaneRect> {
 /** How wide a terminal cell is for its height. */
 private const val CELL_ASPECT = 0.5f
 
-private val MAP_HEIGHT = 56.dp
+private val MAP_HEIGHT = SWITCHER_ROW
 private val MAP_WIDEST = 200.dp
 private val DOT = 8.dp
 

@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- A bee: a session another one started (a keeper's worker), in the session list. -->
+<!--
+  A bee: a session another one started (a keeper's worker), in the session list.
+  Drawn for imkr (Material Symbols has no bee) in the Outlined icons' 2 dp line.
+-->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
@@ -7,13 +10,16 @@
     android:viewportHeight="24">
     <path
         android:strokeColor="@android:color/white"
-        android:strokeWidth="1.5"
-        android:pathData="M5,6.5a3,3 0,1 0,6 0a3,3 0,1 0,-6 0zM13,6.5a3,3 0,1 0,6 0a3,3 0,1 0,-6 0z" />
+        android:strokeWidth="2"
+        android:pathData="M5.5,6a2.5,2.5 0,1 0,5 0a2.5,2.5 0,1 0,-5 0zM13.5,6a2.5,2.5 0,1 0,5 0a2.5,2.5 0,1 0,-5 0z" />
+    <path
+        android:strokeColor="@android:color/white"
+        android:strokeWidth="2"
+        android:pathData="M8,15a4,6 0,1 0,8 0a4,6 0,1 0,-8 0z" />
     <group>
-        <clip-path android:pathData="M7.5,15a4.5,6.5 0,1 0,9 0a4.5,6.5 0,1 0,-9 0z" />
+        <clip-path android:pathData="M8,15a4,6 0,1 0,8 0a4,6 0,1 0,-8 0z" />
         <path
             android:fillColor="@android:color/white"
-            android:fillType="evenOdd"
-            android:pathData="M7.5,15a4.5,6.5 0,1 0,9 0a4.5,6.5 0,1 0,-9 0zM6,12.6h12v1.6H6zM6,16.2h12v1.6H6z" />
+            android:pathData="M7,12.5h10v2H7zM7,16.5h10v2H7z" />
     </group>
 </vector>
