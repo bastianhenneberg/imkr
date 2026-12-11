@@ -148,6 +148,9 @@ GET  /api/tls    →  {"host": null | "192.168.1.20", "port": 4658, "fingerprint
 POST /api/questions {"session", "host"?}
               →  {"open": [question, …], "answered": [question, …], "answers": [answer, …]}
 POST /api/answer    {"session", "id", "text", "host"?}   →  {"id", "state": "answered"}
+POST /api/later     {"session", "set": true | false, "host"?}   →  {"later": {"at", "by"} | null}
+POST /api/notes     {"session", "pane", "host"?, "edit"?: {"op": "add", "text"}
+                     | {"op": "send" | "remove", "index", "text"}}   →  {"pane", "notes": [{"text", "sent"}]}
 ```
 
 `/api/questions` reads a keeper's [question board](agents.md#the-question-board): its open
@@ -335,6 +338,22 @@ as typed in the terminal, noted as from this phone, and the keeper's agent is to
 meanwhile (in the terminal, from another phone) is not overwritten: the dialog says so and keeps
 your text. Pull down to read the board again. The board, like a pane, is kept out of screenshots
 and the recent apps. With a machine whose imkr is older the board says so instead.
+
+A long press on a session offers *Later at the computer*: the session gets a small clock in the
+list, and `◷` in the sidebar and `imkr ls` at the computer, noted as marked from this phone
+([Later at the computer](sessions.md#later-at-the-computer)). The same long press offers *Not
+later any more*. `/api/later` sets or clears it; on another machine the mark goes there over ssh.
+
+A pane's bar has a notepad, a pen over lines, with the number of notes waiting on it: the same
+notes `Ctrl+B t` keeps at the computer ([Notepad](screen.md#notepad)). It lists them, those
+handed over struck through; write a note and **Add** it, **Hand to the agent** types it in once
+the agent is idle, never into a question, as Enter on a picked note does at the computer. **Copy**
+puts it on the phone's clipboard, **Remove** takes it away. A note is named by its place and its
+text: when the notepad changed at the computer meanwhile, the machine refuses, and the app shows
+the notepad as it is now. `/api/notes` reads and edits it.
+
+A machine whose imkr is older than these says *The imkr on the machine is too old for this: update
+it there*, and nothing changes; so does a machine behind it whose imkr is older.
 
 A pane shows its colours: what the program set (16 colours, 256 colours, colours of its own) and
 bold, dim, italic, underlined and inverse text. The 16 colours are the app's theme's; text in a

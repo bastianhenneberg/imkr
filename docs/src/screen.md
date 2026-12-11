@@ -46,6 +46,13 @@ imkr note --pane 3 "check the login tests before merging"
 imkr note ls --pane 3
 ```
 
+`imkr notepad` does what the pad does, for scripts and other programs: `imkr notepad --pane 3`
+lists the notes numbered, `✓` before those handed over (`--json` for a program), `add` keeps the
+text on stdin as a note, `send I` hands note I to the agent and `rm I` removes it. From a
+terminal the number is enough; a script also gives the note's text on stdin, and the command
+refuses when the pad changed meanwhile and that note is no longer there. The phone's app has the same notepad behind the notes button in a
+pane's bar ([On the phone](phone.md#the-android-app)).
+
 ## Popups
 
 A popup is a pane outside every window, shown over the active one: a TUI you want at hand

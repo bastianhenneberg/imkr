@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- *Later at the computer*: mark a session as one that wants you once you sit at a keyboard
+  again — no note, just the mark. `◷` before its name in the sidebar, the session list and
+  `imkr ls`, on every machine; the search (`Ctrl+B /`) lists the marked sessions first, with when
+  and from where. Set and taken off with `Ctrl+B s L`, `l` in the session list (sessions on other
+  machines too), `imkr later [--clear]`, and in the app with a long press on the session. The mark
+  is saved with the session and stays until taken off; opening the session leaves it.
+- `imkr notepad [--pane N] [--json] [add | send I | rm I]`: a pane's notepad for scripts —
+  list it, add a note from stdin, hand one to the agent (typed in once it is idle, never into a
+  question) or remove one. A note is named by its number and its text, so a pad changed meanwhile
+  is not edited blindly.
+- Android app: a long press on a session marks it *Later at the computer* (a small clock in the
+  list) or takes the mark off. A pane's bar has the notepad, with the number of notes waiting: read
+  the notes `Ctrl+B t` keeps, write one, hand it to the agent, copy or remove it. A machine whose
+  imkr is too old for either says so.
+- `imkr remote`: `POST /api/later` and `POST /api/notes` for paired devices, also for sessions on
+  the machines behind it; the mark notes the device's name.
 ## 0.21.170 — 2026-12-11
 
 - `imkr remote` comes back within about ten seconds after it ended or was killed: each server looks

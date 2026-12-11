@@ -184,6 +184,27 @@ column beside, `Enter` or `Space` runs the entry and picks on in a submenu, `⌫
 Focus, move and resize repeat: for 600 ms after one of them, arrow keys work without the prefix.
 A pane closes when its shell exits, imkr exits with the last pane.
 
+## Later at the computer
+
+A session can be marked *later at the computer*: a quick reminder, without a note, that it wants
+you once you sit at a keyboard again — set from the phone on the way, or at the computer before
+you leave. The mark belongs to the session, not to a window or a pane, and shows as `◷` before
+its name in the sidebar, in the session list and in `imkr ls`, on every machine that lists it,
+and as a small clock in the app. The search (`Ctrl+B /`) lists every marked session first, with
+when and from where it was marked. Opening the session does not take the mark off; only taking it
+off does.
+
+| Where | How |
+|---|---|
+| Session menu | `Ctrl+B` `s` `L` marks the session you are in, or takes the mark off |
+| Session list | `l` on a session, also one on another machine |
+| Shell, agents | `imkr later` marks the session it runs in (`-s NAME` another), `imkr later --clear` takes it off |
+| App | a long press on the session: *Later at the computer*, or *Not later any more* |
+
+The mark notes when it was set and by whom: the machine's name, the device's name from the
+app, or what `imkr later --by NAME` says. It is saved with the session, so it stays through a
+restart, an update and when the session is closed and brought back.
+
 ## Restarts
 
 imkr saves the layout to `~/.local/state/imkr/session.json` while it runs: windows,

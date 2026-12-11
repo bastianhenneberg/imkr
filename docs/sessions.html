@@ -511,6 +511,43 @@ column beside, <code>Enter</code> or <code>Space</code> runs the entry and picks
 <code>Ctrl+B</code> alone the arrows still change the pane.
 Focus, move and resize repeat: for 600 ms after one of them, arrow keys work without the prefix.
 A pane closes when its shell exits, imkr exits with the last pane.</p>
+<h2 id="later-at-the-computer">Later at the computer</h2>
+<p>A session can be marked <em>later at the computer</em>: a quick reminder, without a note, that it wants
+you once you sit at a keyboard again — set from the phone on the way, or at the computer before
+you leave. The mark belongs to the session, not to a window or a pane, and shows as <code>◷</code> before
+its name in the sidebar, in the session list and in <code>imkr ls</code>, on every machine that lists it,
+and as a small clock in the app. The search (<code>Ctrl+B /</code>) lists every marked session first, with
+when and from where it was marked. Opening the session does not take the mark off; only taking it
+off does.</p>
+<table>
+<thead>
+<tr>
+<th>Where</th>
+<th>How</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Session menu</td>
+<td><code>Ctrl+B</code> <code>s</code> <code>L</code> marks the session you are in, or takes the mark off</td>
+</tr>
+<tr>
+<td>Session list</td>
+<td><code>l</code> on a session, also one on another machine</td>
+</tr>
+<tr>
+<td>Shell, agents</td>
+<td><code>imkr later</code> marks the session it runs in (<code>-s NAME</code> another), <code>imkr later --clear</code> takes it off</td>
+</tr>
+<tr>
+<td>App</td>
+<td>a long press on the session: <em>Later at the computer</em>, or <em>Not later any more</em></td>
+</tr>
+</tbody>
+</table>
+<p>The mark notes when it was set and by whom: the machine's name, the device's name from the
+app, or what <code>imkr later --by NAME</code> says. It is saved with the session, so it stays through a
+restart, an update and when the session is closed and brought back.</p>
 <h2 id="restarts">Restarts</h2>
 <p>imkr saves the layout to <code>~/.local/state/imkr/session.json</code> while it runs: windows,
 splits, floating panes and each pane's directory. If the server dies with the machine, the next

@@ -263,6 +263,12 @@ or another agent:</p>
 <pre><code class="language-bash">imkr note --pane 3 &quot;check the login tests before merging&quot;
 imkr note ls --pane 3
 </code></pre>
+<p><code>imkr notepad</code> does what the pad does, for scripts and other programs: <code>imkr notepad --pane 3</code>
+lists the notes numbered, <code>✓</code> before those handed over (<code>--json</code> for a program), <code>add</code> keeps the
+text on stdin as a note, <code>send I</code> hands note I to the agent and <code>rm I</code> removes it. From a
+terminal the number is enough; a script also gives the note's text on stdin, and the command
+refuses when the pad changed meanwhile and that note is no longer there. The phone's app has the same notepad behind the notes button in a
+pane's bar (<a href="phone.html#the-android-app">On the phone</a>).</p>
 <h2 id="popups">Popups</h2>
 <p>A popup is a pane outside every window, shown over the active one: a TUI you want at hand
 without giving it a pane or a window. <code>imkr popup --name pm -- deploy-tui</code> starts it the
