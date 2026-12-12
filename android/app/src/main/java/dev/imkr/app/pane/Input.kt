@@ -6,10 +6,12 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -93,7 +95,7 @@ internal fun Input(
             DirectField(actions::direct, Modifier.weight(1f).padding(end = 12.dp).then(text))
             return@Row
         }
-        Box(Modifier.weight(1f).padding(end = 4.dp).then(text), contentAlignment = Alignment.CenterStart) {
+        Box(Modifier.weight(1f).padding(end = CONTROL_GAP).then(text), contentAlignment = Alignment.CenterStart) {
             BasicTextField(
                 state = draft,
                 modifier = Modifier.fillMaxWidth(),
@@ -118,7 +120,11 @@ internal fun Input(
                 },
             )
         }
-        if (dictation.offered) DictateButton(dictation, actions)
+        if (dictation.offered) {
+            DictateButton(dictation, actions)
+            // Recording, the microphone is a red circle: it must not touch the arrow.
+            Spacer(Modifier.width(CONTROL_GAP))
+        }
         SendButton(canSend, sending, actions)
     }
 }
@@ -219,6 +225,9 @@ private val FIELD_PADDING = 4.dp
  * high the text grows. One line high, the field is round at both ends.
  */
 private val FIELD_CORNER = CONTROL / 2 + FIELD_PADDING
+
+/** Between the text and the controls, and between the microphone and the send circle. */
+private val CONTROL_GAP = 4.dp
 
 /** The controls' symbols. */
 private val ICON = 20.dp

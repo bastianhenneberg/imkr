@@ -9,6 +9,8 @@
   on one line — with the microphone, stop and cancel too. They also stay centred on the last
   line as the text grows: the second line no longer pushes the first one up and leaves the
   last 4 dp below the arrow. Four lines take 104 dp instead of 96.
+- Android app: while dictating, the red microphone or stop button no longer touches the send
+  arrow: 4 dp lie between them, as between the text and the controls.
 
 ## 0.21.172 — 2026-12-12
 

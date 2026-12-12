@@ -134,6 +134,26 @@ class InputShapeTest {
         }
     }
 
+    /** With [text] in the input and dictation as [dictation] says: the red circle keeps a gap to the send circle. */
+    private fun assertStopClearOfSend(
+        text: String,
+        dictation: DictationUi,
+    ) {
+        val field = show(dictation)
+        type(text)
+        val stop = compose.onNodeWithTag(DICTATE_TAG).fetchSemanticsNode().boundsInWindow
+        val send = boundsOf("Send")
+        val gap = (send.left - stop.right) / density
+        assertEquals("'$text': between the red circle and the send circle", GAP_DP, gap, HALF_DP)
+        val pixels = drawn()
+        // The middle of the gap, on the circles' common centre line.
+        for (step in 2..GAP_STEPS) {
+            val seen = pixels.at(Offset(stop.right + step * STEP_DP * density, send.center.y))
+            val after = STEP_DP * step
+            assertTrue("'$text': $after dp after the red circle is $seen, not the field's $field", seen.near(field))
+        }
+    }
+
     private fun Color.near(other: Color) =
         abs(red - other.red) < TOLERANCE && abs(green - other.green) < TOLERANCE && abs(blue - other.blue) < TOLERANCE
 
@@ -189,6 +209,18 @@ class InputShapeTest {
         )
 
     @Test
+    fun `locked, the stop circle does not touch the send circle`() =
+        assertStopClearOfSend("git status", offered.copy(phase = DictationPhase.Recording, locked = true, seconds = 12))
+
+    @Test
+    fun `locked over two lines, the stop circle does not touch the send circle`() =
+        assertStopClearOfSend(TWO_LINES, offered.copy(phase = DictationPhase.Recording, locked = true, seconds = 12))
+
+    @Test
+    fun `held, the red microphone does not touch the send circle`() =
+        assertStopClearOfSend("git status", offered.copy(phase = DictationPhase.Recording, seconds = 3))
+
+    @Test
     fun `as the text grows the controls stay at the bottom, beside the last line, and nothing jumps`() {
         show(DictationUi())
         val one = placesWith(1)
@@ -202,6 +234,12 @@ class InputShapeTest {
 
     private companion object {
         const val HALF_DP = 0.5f
+
+        /** Between the controls, as between the text and them: the field's 4 dp. */
+        const val GAP_DP = 4f
+
+        /** The gap's inside, every half dp from 1 to 3 dp: clear of both circles' antialiasing. */
+        const val GAP_STEPS = 6
 
         /** The ink of the text: light pixels, from this far after the keyboard symbol, over this width (dp). */
         const val INK = 0.6f
