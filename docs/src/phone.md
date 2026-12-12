@@ -405,9 +405,14 @@ every minute; after two and a half minutes of silence the app counts the connect
 Events the phone missed while away — the machine restarted, the phone was in a tunnel — come
 when it is back, each once, up to a day old.
 
-**Only the paired machine.** The app listens to the machine it is paired with. Agents on the
-machines that one reaches over ssh (`hosts`) are in its session list, but their events do not
-come down this connection: pair the app with the machine whose agents should notify you.
+**The other machines too.** Pair the app with one machine; agents on the machines it reaches
+over ssh (`hosts`, the ones in its session list) notify you through it, with their machine's name,
+and a tap opens the pane there. The paired machine asks the others for their sessions every few
+seconds anyway; their events come along on that same answer — no connection of their own, no
+pairing per machine. A machine that is away holds up nothing; what its agents had meanwhile
+comes once it answers again, each event once, up to a day old. Each machine decides its events
+itself, as for a phone of its own: nothing while you type in that session there. A machine with
+an imkr from before this is listed as before and sends nothing; update it there.
 
 **With ntfy too.** If a [UnifiedPush](https://unifiedpush.org) distributor such as
 [ntfy](https://ntfy.sh) is on the phone, the app also registers with it, and the machine posts
@@ -424,7 +429,8 @@ chose counts, not `on`.
 
 What goes to the phone is who and where — `{"v": 1, "kind": "blocked", "machine": …,
 "session": …, "pane": …, "window": …, "agent": "claude", "text": "needs you", "id": …}` — and
-nothing of the pane. When a keeper puts a question on its board (`imkr question add`), a device
+nothing of the pane. An event of another machine also has `"host"`, the name the paired machine
+reaches it by, where a tap opens the pane. When a keeper puts a question on its board (`imkr question add`), a device
 that asked for the kind `question` gets `"kind": "question"`, `"agent": "keeper"`, `"text":
 "asks F3"` and `"question": 3`: the number, not the question; the app reads the text over its own
 connection with `/api/questions`. On the live connection it is that, over the pinned TLS. To a distributor it
@@ -449,6 +455,15 @@ with the JSON above, and a comment line every minute. Coming back, the phone sen
 older, and `imkr remote forget` ends it within a second. The servers of the sessions hand their
 events to `imkr remote` in `live-events.jsonl` (0600) in the state directory: the last 64, the
 same JSON as above with the time, nothing of a screen.
+
+Between machines: with a phone paired, the machine sets `IMKR_EVENTS_AFTER` on its `imkr ls
+--json` to another machine, the number of the last event it took from it (`imkr gate` lets the
+variable through). The machine asked spools its events while that happens (for a day after the
+last ask) and lists the newer ones on its first session; `events_at`, the number of its newest,
+tells the asking machine that it may ask. How far it got with each machine is kept in
+`live-taken.json` (0600), under the spool's lock, so several sessions asking the same machine and
+a restart give each event once. A machine met for the first time gives nothing older than the
+meeting.
 
 ### The same page in AI Brain
 

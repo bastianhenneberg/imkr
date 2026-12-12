@@ -539,9 +539,14 @@ change of network usually does not even break the connection. The machine says i
 every minute; after two and a half minutes of silence the app counts the connection as gone.
 Events the phone missed while away — the machine restarted, the phone was in a tunnel — come
 when it is back, each once, up to a day old.</p>
-<p><strong>Only the paired machine.</strong> The app listens to the machine it is paired with. Agents on the
-machines that one reaches over ssh (<code>hosts</code>) are in its session list, but their events do not
-come down this connection: pair the app with the machine whose agents should notify you.</p>
+<p><strong>The other machines too.</strong> Pair the app with one machine; agents on the machines it reaches
+over ssh (<code>hosts</code>, the ones in its session list) notify you through it, with their machine's name,
+and a tap opens the pane there. The paired machine asks the others for their sessions every few
+seconds anyway; their events come along on that same answer — no connection of their own, no
+pairing per machine. A machine that is away holds up nothing; what its agents had meanwhile
+comes once it answers again, each event once, up to a day old. Each machine decides its events
+itself, as for a phone of its own: nothing while you type in that session there. A machine with
+an imkr from before this is listed as before and sends nothing; update it there.</p>
 <p><strong>With ntfy too.</strong> If a <a href="https://unifiedpush.org">UnifiedPush</a> distributor such as
 <a href="https://ntfy.sh">ntfy</a> is on the phone, the app also registers with it, and the machine posts
 each event there as well (encrypted, below). Every event has a number, so one that arrives both
@@ -555,7 +560,8 @@ pane at most every two minutes. The <code>[push]</code> settings are not needed 
 chose counts, not <code>on</code>.</p>
 <p>What goes to the phone is who and where — <code>{"v": 1, "kind": "blocked", "machine": …,
 "session": …, "pane": …, "window": …, "agent": "claude", "text": "needs you", "id": …}</code> — and
-nothing of the pane. When a keeper puts a question on its board (<code>imkr question add</code>), a device
+nothing of the pane. An event of another machine also has <code>"host"</code>, the name the paired machine
+reaches it by, where a tap opens the pane. When a keeper puts a question on its board (<code>imkr question add</code>), a device
 that asked for the kind <code>question</code> gets <code>"kind": "question"</code>, <code>"agent": "keeper"</code>, <code>"text":
 "asks F3"</code> and <code>"question": 3</code>: the number, not the question; the app reads the text over its own
 connection with <code>/api/questions</code>. On the live connection it is that, over the pinned TLS. To a distributor it
@@ -578,6 +584,14 @@ with the JSON above, and a comment line every minute. Coming back, the phone sen
 older, and <code>imkr remote forget</code> ends it within a second. The servers of the sessions hand their
 events to <code>imkr remote</code> in <code>live-events.jsonl</code> (0600) in the state directory: the last 64, the
 same JSON as above with the time, nothing of a screen.</p>
+<p>Between machines: with a phone paired, the machine sets <code>IMKR_EVENTS_AFTER</code> on its <code>imkr ls
+--json</code> to another machine, the number of the last event it took from it (<code>imkr gate</code> lets the
+variable through). The machine asked spools its events while that happens (for a day after the
+last ask) and lists the newer ones on its first session; <code>events_at</code>, the number of its newest,
+tells the asking machine that it may ask. How far it got with each machine is kept in
+<code>live-taken.json</code> (0600), under the spool's lock, so several sessions asking the same machine and
+a restart give each event once. A machine met for the first time gives nothing older than the
+meeting.</p>
 <h3 id="the-same-page-in-ai-brain">The same page in AI Brain</h3>
 <p>AI Brain can show this page for a machine without <code>imkr remote</code> running there: ai-brain-harness
 asks imkr for it and carries what the page asks for over its own connection, so no address,

@@ -11,6 +11,14 @@
   last 4 dp below the arrow. Four lines take 104 dp instead of 96.
 - Android app: while dictating, the red microphone or stop button no longer touches the send
   arrow: 4 dp lie between them, as between the text and the controls.
+- Notifications from every machine: the phone is paired with one machine, and agents on the
+  machines that one reaches (the ones in its session list) now notify you through it — waiting,
+  failed, account, done and a keeper's question, with the machine's name; a tap opens the pane
+  there. Their events come along on the session list the paired machine asks for every few
+  seconds anyway: no extra connection, no pairing per machine. Each event arrives once, also with
+  several sessions asking, after a restart or from a machine that was away (what it had
+  meanwhile comes when it is back, up to a day old). A machine away holds up nothing; one with an
+  older imkr is listed as before and sends nothing.
 
 ## 0.21.172 — 2026-12-12
 
