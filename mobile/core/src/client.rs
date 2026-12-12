@@ -353,6 +353,29 @@ impl ImkrClient {
         self.call("api/keys", Some(&body)).map(drop)
     }
 
+    /// Turns the wheel `lines` notches over a pane, positive up to older
+    /// lines, for a program that takes the mouse: a full screen agent
+    /// scrolls its own transcript, which the pane's text does not hold.
+    /// `false` when the program does not take it (nothing was sent). A
+    /// machine too old for it: `ClientError::TooOld`.
+    pub fn scroll(
+        &self,
+        host: Option<String>,
+        session: &str,
+        pane: u64,
+        lines: i32,
+    ) -> Result<bool, ClientError> {
+        let body = serde_json::json!({
+            "host": serde_json::Value::from(host),
+            "session": session,
+            "pane": pane,
+            "lines": lines,
+        });
+        let answer = newer(self.call("api/scroll", Some(&body)))?;
+        let wire: wire::Scrolled = serde_json::from_str(&answer).map_err(|e| not_understood(&e))?;
+        Ok(wire.scrolled)
+    }
+
     /// The screen of a pane: its last lines, history included, the bottom
     /// line last, and how they look (none from a machine too old to say).
     /// With `fit` the pane takes this device's size first and keeps it for
@@ -1069,6 +1092,12 @@ mod wire {
         pub by: String,
     }
 
+    /// `/api/scroll`'s answer.
+    #[derive(Deserialize)]
+    pub struct Scrolled {
+        pub scrolled: bool,
+    }
+
     /// `/api/notes`'s answer.
     #[derive(Deserialize)]
     pub struct Notes {
@@ -1427,6 +1456,32 @@ mod tests {
         // A machine from before the mark knows no such call.
         let (port, served) = machine(|_, _| (404, r#"{"error":"nothing here"}"#.into()));
         let old = plain("127.0.0.1", port, TOKEN).set_later(None, "work", false);
+        served.join().unwrap();
+        assert_eq!(old, Err(ClientError::TooOld));
+    }
+
+    /// A full screen agent's transcript is scrolled by the wheel over its
+    /// pane; whether the program took it comes back.
+    #[test]
+    fn a_pane_is_scrolled_by_the_wheel() {
+        let (port, served) = machine(|head, _| checks_token(head, r#"{"scrolled":true}"#));
+        let took = plain("127.0.0.1", port, TOKEN)
+            .scroll(Some("laptop".into()), "work", 2, -3)
+            .unwrap();
+        assert!(took);
+        let (head, body) = served.join().unwrap();
+        assert!(head.starts_with("POST /api/scroll HTTP/1.1\r\n"), "{head}");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&body).unwrap(),
+            serde_json::json!({ "host": "laptop", "session": "work", "pane": 2, "lines": -3 })
+        );
+        let (port, served) = machine(|head, _| checks_token(head, r#"{"scrolled":false}"#));
+        let took = plain("127.0.0.1", port, TOKEN).scroll(None, "work", 0, 5);
+        served.join().unwrap();
+        assert_eq!(took, Ok(false));
+        // A machine from before the wheel knows no such call.
+        let (port, served) = machine(|_, _| (404, r#"{"error":"nothing here"}"#.into()));
+        let old = plain("127.0.0.1", port, TOKEN).scroll(None, "work", 0, 5);
         served.join().unwrap();
         assert_eq!(old, Err(ClientError::TooOld));
     }

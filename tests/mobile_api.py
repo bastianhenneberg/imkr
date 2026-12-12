@@ -245,6 +245,9 @@ try:
           spool)
     if OUT:
         (OUT / 'live-events.jsonl').write_text((root / 'state/imkr/live-events.jsonl').read_text())
+    wheel = steps.get('scroll', {})
+    check('the core turns the wheel over TLS: cat does not take the mouse, nothing sent',
+          wheel.get('ok') is True and wheel.get('scrolled') is False, wheel)
     check('the user\'s ctrl-c was taken', 'ctrl-c' in steps, steps)
     still = True
     for _ in range(30):
@@ -603,6 +606,41 @@ try:
     finally:
         os.kill(attached, signal.SIGTERM)
         os.waitpid(attached, 0)
+    # Scrolling a full screen agent: the wheel goes to a program that takes the mouse (as
+    # Claude Code with "tui": "fullscreen" does), as SGR wheel events over the pane's middle;
+    # a program that does not gets nothing at all, no arrow keys either.
+    wheel_log = root / 'wheel.log'
+    r = cli('-s', 'work', 'new', '--', 'sh', '-c',
+            f"stty raw -echo; printf '\\033[?1049h\\033[?1000h\\033[?1006hWHEEL'; exec cat > '{wheel_log}'")
+    check('a pane that takes the mouse', r.returncode == 0, r.stdout + r.stderr)
+    wheeled = max(p['pane'] for s in json.loads(cli('remote', 'state').stdout)['sessions']
+                  if s['name'] == 'work' for p in s['all_panes'])
+    for _ in range(50):
+        if wheel_log.exists() and 'WHEEL' in cli('-s', 'work', 'read', '--pane', str(wheeled)).stdout:
+            break
+        time.sleep(0.1)
+    status, took = api('/api/scroll', {'session': 'work', 'pane': wheeled, 'lines': 2}, token)
+    status_down, took_down = api('/api/scroll', {'session': 'work', 'pane': wheeled, 'lines': -1}, token)
+    time.sleep(0.3)
+    got = wheel_log.read_text()
+    check('the wheel reaches a program that takes the mouse: two up, one down',
+          (status, took, status_down, took_down) == (200, {'scrolled': True}, 200, {'scrolled': True})
+          and re.fullmatch(r'(\x1b\[<64;\d+;\d+M){2}\x1b\[<65;\d+;\d+M', got) is not None,
+          (status, took, status_down, took_down, got))
+    shell_pane = next(p['pane'] for s in json.loads(cli('remote', 'state').stdout)['sessions']
+                      if s['name'] == 'work' for p in s['all_panes']
+                      if p['program'] == 'sh' and p['pane'] != wheeled)
+    status, took = api('/api/scroll', {'session': 'work', 'pane': shell_pane, 'lines': 3}, token)
+    check('a program that does not take the mouse gets nothing', (status, took) == (200, {'scrolled': False}),
+          (status, took))
+    status, _ = api('/api/scroll', {'session': 'work', 'pane': wheeled, 'lines': 3})
+    check('no wheel for a stranger', status == 401, status)
+    status, _ = api('/api/scroll', {'session': 'work', 'pane': wheeled, 'lines': 'up'}, token)
+    check('the wheel wants a number of lines', status == 400, status)
+    status, said = api('/api/scroll', {'session': 'work', 'pane': wheeled, 'lines': 3, 'host': 'offbox'}, token)
+    check('the wheel on a machine that does not answer is a problem', status == 409, (status, said))
+    time.sleep(0.3)
+    check('nothing more reached the program', wheel_log.read_text() == got, wheel_log.read_text())
     said = (root / 'remote.out').read_text()
     check('imkr remote says where the apps reach it over TLS, and the certificate',
           f'TLS on 127.0.0.1:{TLS_PORT}, certificate SHA-256 {shown}' in said, said)

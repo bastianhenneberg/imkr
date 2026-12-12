@@ -96,6 +96,12 @@ fn main() {
         serde_json::json!({ "step": "watch", "screen": watched, "stopped": watch.next() == Ok(None) })
     );
     typed_direct(&client, session, pane);
+    // The wheel over the pane: `cat` does not take the mouse, so nothing goes in.
+    let scrolled = client.scroll(None, session, pane, 3);
+    println!(
+        "{}",
+        serde_json::json!({ "step": "scroll", "ok": scrolled.is_ok(), "scrolled": scrolled.ok() })
+    );
     client
         .keys(None, session, pane, vec![PaneKey::CtrlC])
         .expect("keys");
