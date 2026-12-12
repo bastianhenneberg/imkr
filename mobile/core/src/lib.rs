@@ -15,8 +15,9 @@ mod sessions;
 mod watch;
 
 pub use client::{
-    BoardQuestion, ClientError, ImkrClient, KeeperAnswer, NotepadEdit, Paired, PaneFit, PaneKey,
-    PaneNote, SessionBoard, State, dictation_limit_seconds, pair, upgrade_to_tls,
+    BoardQuestion, ClientError, CloseTarget, ImkrClient, KeeperAnswer, NewPane, NewSession,
+    NotepadEdit, Paired, PaneFit, PaneKey, PaneNote, PaneSplit, SessionBoard, SessionStarts,
+    StartedSession, State, dictation_limit_seconds, pair, upgrade_to_tls,
 };
 pub use live::{Listener, LiveError, LiveEvent};
 pub use notice::{Notice, NoticeError, NoticeKind, PushTarget, parse_notice};

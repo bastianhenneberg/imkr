@@ -403,6 +403,29 @@ try:
           and noted.get('counted') == 1, noted)
     pad = cli('-s', 'work', 'note', '--pane', str(shell)).stdout
     check('notes: imkr note shows the core\'s note', '• note from the core' in pad, pad)
+
+    # Sessions, windows and panes, started and closed by the core.
+    folders = steps.get('folders', {})
+    check('folders: the home\'s, hidden ones left out', 'state' in (folders.get('dirs') or [])
+          and not any(d.startswith('.') for d in folders.get('dirs') or []), folders)
+    started = steps.get('start', {})
+    check('start: a shell session in the home, listed with its pane', started.get('session') == 'corenew'
+          and started.get('asking') is False and started.get('panes') == [[started.get('pane'), 1]], started)
+    split = steps.get('split', {})
+    windows = sorted({w for _, w in split.get('panes') or []})
+    check('split: below in window 1, and a window of its own', (split.get('below') or [0, 0])[1] == 1
+          and (split.get('window') or [0, 0])[1] != 1 and len(split.get('panes') or []) == 3
+          and len(windows) == 2, split)
+    closed = steps.get('close', {})
+    check('close: the window, then a pane; the last pane is refused', closed.get('window') is True
+          and closed.get('pane') is True and 'last pane' in (closed.get('last') or '')
+          and closed.get('panes') == [[started.get('pane'), 1]], closed)
+    # Closed, as Ctrl+B q ends a session: it runs no more, and can come back by hand.
+    listed = cli('ls').stdout
+    check('close: the session ends, gone from the running ones', closed.get('session') is True
+          and closed.get('running') is False and '◌ corenew' in listed
+          and 'corenew' not in json.dumps([s['name'] for s in json.loads(cli('ls', '--json').stdout)
+                                           if not s.get('dormant')]), (closed, listed))
     cli('-s', 'work', 'note', '--pane', str(shell), 'from the terminal')
     status, pad = api('/api/notes', {'session': 'work', 'pane': shell}, token)
     check('notes: the API shows the terminal\'s note', status == 200

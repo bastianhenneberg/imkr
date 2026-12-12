@@ -34,6 +34,9 @@ const DICTATION_RATES: [u32; 3] = [16_000, 44_100, 48_000];
 /// minutes of speech over a slow uplink take their time, and the machine
 /// gives its service 90 seconds.
 const DICTATION_CALL: Duration = Duration::from_secs(150);
+/// How long starting a session may take: the machine waits up to two
+/// minutes for its agent to show it is ready (`imkr start`).
+const START_CALL: Duration = Duration::from_secs(150);
 
 /// The longest recording [`ImkrClient::dictate`] takes, in seconds: the
 /// apps stop recording there.
@@ -130,6 +133,92 @@ impl NotepadEdit {
             Self::Remove { index, text } => {
                 serde_json::json!({ "op": "remove", "index": index, "text": text })
             }
+        }
+    }
+}
+
+/// What a new session runs at first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SessionStarts {
+    /// The default agent, as `imkr spawn` starts one.
+    Agent,
+    Shell,
+}
+
+/// A new session, as the phone asks for it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct NewSession {
+    /// The machine, as `Machine::host`; `None` for the paired one.
+    pub host: Option<String>,
+    /// A full path, or one under `~`.
+    pub dir: String,
+    /// Without one, the folder's name, made free.
+    pub name: Option<String>,
+    pub starts: SessionStarts,
+    /// Typed into the agent once it is ready; none for a shell.
+    pub message: Option<String>,
+}
+
+/// A session started: where its first pane is.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct StartedSession {
+    pub host: Option<String>,
+    pub session: String,
+    pub pane: u64,
+    /// Its agent asks something first (e.g. whether to trust the folder):
+    /// the message was not typed in.
+    pub asking: bool,
+    /// The message was typed in.
+    pub sent: bool,
+}
+
+/// Where a new pane goes, from the pane shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum PaneSplit {
+    Beside,
+    Below,
+    /// In a window of its own.
+    Window,
+}
+
+impl PaneSplit {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Beside => "beside",
+            Self::Below => "below",
+            Self::Window => "window",
+        }
+    }
+}
+
+/// A pane made by `split`: a shell, in the folder of the pane split.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct NewPane {
+    pub pane: u64,
+    /// Its window's number.
+    pub window: u8,
+}
+
+/// What `close` ends, with everything running in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum CloseTarget {
+    /// Never the session's last pane.
+    Pane {
+        pane: u64,
+    },
+    /// Never the session's last window.
+    Window {
+        window: u8,
+    },
+    Session,
+}
+
+impl CloseTarget {
+    fn wire(self) -> serde_json::Value {
+        match self {
+            Self::Pane { pane } => serde_json::json!({ "close": "pane", "pane": pane }),
+            Self::Window { window } => serde_json::json!({ "close": "window", "window": window }),
+            Self::Session => serde_json::json!({ "close": "session" }),
         }
     }
 }
@@ -495,6 +584,92 @@ impl ImkrClient {
                 sent: n.sent,
             })
             .collect())
+    }
+
+    /// The folders in `dir` on the machine `host` (`None`: the paired
+    /// one), sorted, hidden ones left out: to choose where a session
+    /// starts. A machine too old for it: `ClientError::TooOld`.
+    pub fn folders(&self, host: Option<String>, dir: &str) -> Result<Vec<String>, ClientError> {
+        let body = serde_json::json!({ "host": serde_json::Value::from(host), "dir": dir });
+        let answer = newer(self.call("api/dirs", Some(&body)))?;
+        let wire: wire::Folders = serde_json::from_str(&answer).map_err(|e| not_understood(&e))?;
+        Ok(wire.dirs)
+    }
+
+    /// Starts a session; the answer comes once its agent is ready or asks
+    /// something, which can take as long as the agent takes to start. A
+    /// machine too old for it: `ClientError::TooOld`.
+    pub fn start_session(&self, asked: NewSession) -> Result<StartedSession, ClientError> {
+        let mut body = serde_json::json!({
+            "host": serde_json::Value::from(asked.host.clone()),
+            "dir": asked.dir,
+            "shell": asked.starts == SessionStarts::Shell,
+        });
+        if let Some(name) = asked.name.filter(|n| !n.trim().is_empty()) {
+            body["name"] = name.trim().into();
+        }
+        if let Some(message) = asked.message.filter(|m| !m.trim().is_empty()) {
+            body["message"] = message.into();
+        }
+        let answer = newer(request(
+            &Asking {
+                host: &self.host,
+                port: self.port,
+                fingerprint: self.fingerprint.as_deref(),
+                token: Some(&self.token),
+                limits: Limits {
+                    call: self.limits.call.max(START_CALL),
+                    ..self.limits
+                },
+            },
+            "api/start",
+            &Payload::Json(&body),
+        ))?;
+        let wire: wire::Started = serde_json::from_str(&answer).map_err(|e| not_understood(&e))?;
+        Ok(StartedSession {
+            host: asked.host,
+            session: wire.session,
+            pane: wire.pane,
+            asking: wire.asking,
+            sent: wire.sent,
+        })
+    }
+
+    /// A shell in a new pane beside or below `pane`, or in a new window,
+    /// in its folder. A machine too old for it: `ClientError::TooOld`.
+    pub fn split(
+        &self,
+        host: Option<String>,
+        session: &str,
+        pane: u64,
+        how: PaneSplit,
+    ) -> Result<NewPane, ClientError> {
+        let body = serde_json::json!({
+            "host": serde_json::Value::from(host),
+            "session": session,
+            "pane": pane,
+            "how": how.name(),
+        });
+        let answer = newer(self.call("api/split", Some(&body)))?;
+        let wire: wire::Split = serde_json::from_str(&answer).map_err(|e| not_understood(&e))?;
+        Ok(NewPane {
+            pane: wire.pane,
+            window: wire.workspace,
+        })
+    }
+
+    /// Closes a pane, a window or the whole session, ending what runs
+    /// there. A machine too old for it: `ClientError::TooOld`.
+    pub fn close(
+        &self,
+        host: Option<String>,
+        session: &str,
+        what: CloseTarget,
+    ) -> Result<(), ClientError> {
+        let mut body = what.wire();
+        body["host"] = serde_json::Value::from(host);
+        body["session"] = session.into();
+        newer(self.call("api/close", Some(&body))).map(drop)
     }
 
     /// Whether the machine turns speech into text for this device: it has a
@@ -1098,6 +1273,30 @@ mod wire {
         pub scrolled: bool,
     }
 
+    /// `/api/dirs`'s answer.
+    #[derive(Deserialize)]
+    pub struct Folders {
+        pub dirs: Vec<String>,
+    }
+
+    /// `/api/start`'s answer.
+    #[derive(Deserialize)]
+    pub struct Started {
+        pub session: String,
+        pub pane: u64,
+        #[serde(default)]
+        pub asking: bool,
+        #[serde(default)]
+        pub sent: bool,
+    }
+
+    /// `/api/split`'s answer.
+    #[derive(Deserialize)]
+    pub struct Split {
+        pub pane: u64,
+        pub workspace: u8,
+    }
+
     /// `/api/notes`'s answer.
     #[derive(Deserialize)]
     pub struct Notes {
@@ -1458,6 +1657,169 @@ mod tests {
         let old = plain("127.0.0.1", port, TOKEN).set_later(None, "work", false);
         served.join().unwrap();
         assert_eq!(old, Err(ClientError::TooOld));
+    }
+
+    /// The folders to start a session in, on a machine behind.
+    #[test]
+    fn folders_are_listed() {
+        let (port, served) = machine(|head, _| checks_token(head, r#"{"dirs":["api","site"]}"#));
+        let got = plain("127.0.0.1", port, TOKEN)
+            .folders(Some("laptop".into()), "~/Development")
+            .unwrap();
+        assert_eq!(got, ["api", "site"]);
+        let (head, body) = served.join().unwrap();
+        assert!(head.starts_with("POST /api/dirs HTTP/1.1\r\n"), "{head}");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&body).unwrap(),
+            serde_json::json!({ "host": "laptop", "dir": "~/Development" })
+        );
+    }
+
+    /// A session with the agent and a first message, or a shell; the
+    /// name and message only when given. Where it landed comes back.
+    #[test]
+    fn a_session_is_started() {
+        let started = r#"{"session":"api","pane":0,"asking":false,"sent":true}"#;
+        let (port, served) = machine(|head, _| checks_token(head, started));
+        let got = plain("127.0.0.1", port, TOKEN)
+            .start_session(NewSession {
+                host: Some("laptop".into()),
+                dir: "~/api".into(),
+                name: Some("  ".into()),
+                starts: SessionStarts::Agent,
+                message: Some("look at the tests".into()),
+            })
+            .unwrap();
+        assert_eq!(
+            got,
+            StartedSession {
+                host: Some("laptop".into()),
+                session: "api".into(),
+                pane: 0,
+                asking: false,
+                sent: true,
+            }
+        );
+        let (head, body) = served.join().unwrap();
+        assert!(head.starts_with("POST /api/start HTTP/1.1\r\n"), "{head}");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&body).unwrap(),
+            serde_json::json!({
+                "host": "laptop", "dir": "~/api", "shell": false, "message": "look at the tests",
+            })
+        );
+        let (port, served) = machine(|head, _| {
+            checks_token(
+                head,
+                r#"{"session":"sh","pane":0,"asking":false,"sent":false}"#,
+            )
+        });
+        plain("127.0.0.1", port, TOKEN)
+            .start_session(NewSession {
+                host: None,
+                dir: "/srv".into(),
+                name: Some(" sh ".into()),
+                starts: SessionStarts::Shell,
+                message: None,
+            })
+            .unwrap();
+        let (_, body) = served.join().unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&body).unwrap(),
+            serde_json::json!({ "host": null, "dir": "/srv", "shell": true, "name": "sh" })
+        );
+    }
+
+    /// Split, and close a pane, a window or a session, each named.
+    #[test]
+    fn panes_and_windows_are_split_and_closed() {
+        let (port, served) = machine(|head, _| checks_token(head, r#"{"pane":4,"workspace":2}"#));
+        let got = plain("127.0.0.1", port, TOKEN)
+            .split(None, "work", 1, PaneSplit::Below)
+            .unwrap();
+        assert_eq!(got, NewPane { pane: 4, window: 2 });
+        let (head, body) = served.join().unwrap();
+        assert!(head.starts_with("POST /api/split HTTP/1.1\r\n"), "{head}");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&body).unwrap(),
+            serde_json::json!({ "host": null, "session": "work", "pane": 1, "how": "below" })
+        );
+        for (what, wire) in [
+            (
+                CloseTarget::Pane { pane: 4 },
+                serde_json::json!({ "close": "pane", "pane": 4 }),
+            ),
+            (
+                CloseTarget::Window { window: 2 },
+                serde_json::json!({ "close": "window", "window": 2 }),
+            ),
+            (
+                CloseTarget::Session,
+                serde_json::json!({ "close": "session" }),
+            ),
+        ] {
+            let (port, served) = machine(|head, _| checks_token(head, "{}"));
+            plain("127.0.0.1", port, TOKEN)
+                .close(Some("laptop".into()), "work", what)
+                .unwrap();
+            let (head, body) = served.join().unwrap();
+            assert!(head.starts_with("POST /api/close HTTP/1.1\r\n"), "{head}");
+            let mut wire = wire;
+            wire["host"] = "laptop".into();
+            wire["session"] = "work".into();
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&body).unwrap(),
+                wire
+            );
+        }
+        // The machine's refusal reaches the app as it is.
+        let (port, served) = machine(|_, _| {
+            (
+                409,
+                r#"{"error":"the last window is not closed this way: close the session"}"#.into(),
+            )
+        });
+        let last =
+            plain("127.0.0.1", port, TOKEN).close(None, "work", CloseTarget::Window { window: 1 });
+        served.join().unwrap();
+        assert!(
+            matches!(last, Err(ClientError::Server { status: 409, ref detail }) if detail.contains("close the session")),
+            "{last:?}"
+        );
+    }
+
+    /// A machine from before these knows none of the calls: too old, said
+    /// as such, for each.
+    #[test]
+    fn starting_and_closing_on_an_older_machine_is_too_old() {
+        let old = || {
+            let (port, served) = machine(|_, _| (404, r#"{"error":"nothing here"}"#.into()));
+            (plain("127.0.0.1", port, TOKEN), served)
+        };
+        let (client, served) = old();
+        let folders = client.folders(None, "~");
+        served.join().unwrap();
+        let (client, served) = old();
+        let started = client
+            .start_session(NewSession {
+                host: None,
+                dir: "~".into(),
+                name: None,
+                starts: SessionStarts::Shell,
+                message: None,
+            })
+            .map(drop);
+        served.join().unwrap();
+        let (client, served) = old();
+        let split = client.split(None, "work", 0, PaneSplit::Window).map(drop);
+        served.join().unwrap();
+        let (client, served) = old();
+        let closed = client.close(None, "work", CloseTarget::Session);
+        served.join().unwrap();
+        assert_eq!(folders, Err(ClientError::TooOld));
+        assert_eq!(started, Err(ClientError::TooOld));
+        assert_eq!(split, Err(ClientError::TooOld));
+        assert_eq!(closed, Err(ClientError::TooOld));
     }
 
     /// A full screen agent's transcript is scrolled by the wheel over its

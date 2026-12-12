@@ -9,15 +9,18 @@
 //! question arrives live by its number; the core reads it from the board
 //! and answers it, once. And it dictates: a second of a tone goes to the
 //! machine as a recording, which hands it to the speech-to-text service the
-//! script set up, and its text comes back. Last it marks the session "later
-//! at the computer" and puts a note on the notepad of its shell.
+//! script set up, and its text comes back. It marks the session "later
+//! at the computer" and puts a note on the notepad of its shell. Last it
+//! starts a session with a shell in the home, splits its pane, opens a
+//! window, and closes the window, a pane and the session.
 //!
 //! `cargo run -p imkr-mobile --example e2e -- LINK SESSION PROGRAM TEXT IMKR`:
 //! types TEXT into the pane of SESSION that runs PROGRAM.
 
 use imkr_mobile::{
-    ClientError, ImkrClient, Listener, LiveError, LiveEvent, NotepadEdit, NoticeKind, Paired,
-    PaneKey, PaneUpdate, PaneWatch, pair, parse_pair_link, upgrade_to_tls,
+    ClientError, CloseTarget, ImkrClient, Listener, LiveError, LiveEvent, NewSession, NotepadEdit,
+    NoticeKind, Paired, PaneKey, PaneSplit, PaneUpdate, PaneWatch, SessionStarts, pair,
+    parse_pair_link, upgrade_to_tls,
 };
 
 fn main() {
@@ -112,6 +115,72 @@ fn main() {
     questions(&paired, imkr, session);
     dictate(&paired);
     later_and_notes(&client, session);
+    sessions(&client);
+}
+
+/// A session with a shell in the home, its pane split below and into a
+/// new window; then the window, a pane and the session closed. Each step
+/// with the panes the state lists for it afterwards.
+fn sessions(client: &ImkrClient) {
+    let listed = |name: &str| -> Option<Vec<(u64, u8)>> {
+        let state = client.state().ok()?;
+        let found = state.machines[0].sessions.iter().find(|s| s.name == name)?;
+        Some(found.panes.iter().map(|p| (p.id, p.window)).collect())
+    };
+    let folders = client.folders(None, "~");
+    println!(
+        "{}",
+        serde_json::json!({ "step": "folders", "dirs": folders.as_ref().ok(),
+            "error": folders.err().map(|e| e.to_string()) })
+    );
+    let started = client
+        .start_session(NewSession {
+            host: None,
+            dir: "~".into(),
+            name: Some("corenew".into()),
+            starts: SessionStarts::Shell,
+            message: None,
+        })
+        .expect("started");
+    println!(
+        "{}",
+        serde_json::json!({ "step": "start", "session": started.session, "pane": started.pane,
+            "asking": started.asking, "panes": listed("corenew") })
+    );
+    let below = client
+        .split(None, "corenew", started.pane, PaneSplit::Below)
+        .expect("split");
+    let window = client
+        .split(None, "corenew", started.pane, PaneSplit::Window)
+        .expect("window");
+    println!(
+        "{}",
+        serde_json::json!({ "step": "split", "below": [below.pane, below.window],
+            "window": [window.pane, window.window], "panes": listed("corenew") })
+    );
+    let closed_window = client.close(
+        None,
+        "corenew",
+        CloseTarget::Window {
+            window: window.window,
+        },
+    );
+    let closed_pane = client.close(None, "corenew", CloseTarget::Pane { pane: below.pane });
+    let last = client.close(None, "corenew", CloseTarget::Pane { pane: started.pane });
+    let after = listed("corenew");
+    let closed_session = client.close(None, "corenew", CloseTarget::Session);
+    let running = client.state().ok().map(|state| {
+        state.machines[0]
+            .sessions
+            .iter()
+            .any(|s| s.name == "corenew")
+    });
+    println!(
+        "{}",
+        serde_json::json!({ "step": "close", "window": closed_window.is_ok(),
+            "pane": closed_pane.is_ok(), "last": last.err().map(|e| e.to_string()),
+            "panes": after, "session": closed_session.is_ok(), "running": running })
+    );
 }
 
 /// Marks SESSION "later at the computer" from the device and reads the
