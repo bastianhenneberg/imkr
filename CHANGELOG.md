@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.173 — 2026-12-12
 
 - Android app: a draft of two or more lines no longer pushes the send arrow into the input's
   rounded corner. The field's corners grew rounder than the circles in them once it was taller
