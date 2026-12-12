@@ -12,7 +12,6 @@ import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
-import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
@@ -218,9 +217,12 @@ class ScreenshotTest {
                 SessionsScreen(SessionsBar("codingmachine", "Pixel 9"), SessionsUiState.Shown(STATE), sessionActions)
             }
         }
-        compose.onNode(hasText("android4-design") and hasClickAction()).performTouchInput { longClick() }
-        // Past the press's ripple, which would otherwise be caught at a different step each run.
-        compose.mainClock.advanceTimeBy(RIPPLE_DONE)
+        // Long-pressed as a screen reader does: no touch, so no ripple. The platform ripple runs in real time,
+        // not on the test's clock, and was caught at a different step from run to run; not even a second's
+        // sleep settled it every time. The touch gesture itself is tested in SessionsScreenTest.
+        compose
+            .onNode(hasText("android4-design") and hasClickAction())
+            .performSemanticsAction(SemanticsActions.OnLongClick)
         compose.waitForIdle()
         captureScreenRoboImage("src/test/screenshots/sessions_later_menu.png")
     }
@@ -576,9 +578,6 @@ class ScreenshotTest {
 
 private const val PHONE = "w412dp-h915dp-xxhdpi"
 private const val LANDSCAPE = "w915dp-h412dp-land-xxhdpi"
-
-/** Milliseconds after which a press's ripple has faded. */
-private const val RIPPLE_DONE = 2_000L
 
 /** A line of code in the screen of a pane. */
 private val ARRANGE =
