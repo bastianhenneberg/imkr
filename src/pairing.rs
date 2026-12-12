@@ -500,6 +500,9 @@ fn sh_word(text: &str) -> Option<(String, &str)> {
     rest.strip_prefix(' ').map(|rest| (word, rest))
 }
 
+/// What the gate says to a command imkr itself would not have sent.
+pub const GATE_REFUSES: &str = "this key is only for imkr's own commands";
+
 /// Variables set on an imkr command, by name.
 type Vars = Vec<(String, String)>;
 
@@ -521,7 +524,13 @@ pub fn allowed(command: &str) -> Result<(), String> {
         let mut env = Vec::new();
         while !inner.starts_with("exec imkr ") {
             let (key, value) = inner.split_once('=')?;
-            if ![machines::HOSTS_ENV, machines::CALLER_ENV].contains(&key) {
+            if ![
+                machines::HOSTS_ENV,
+                machines::CALLER_ENV,
+                crate::live::EVENTS_ENV,
+            ]
+            .contains(&key)
+            {
                 return None;
             }
             let (value, rest) = sh_word(value)?;
@@ -538,12 +547,12 @@ pub fn allowed(command: &str) -> Result<(), String> {
         Some((env, args))
     };
     let Some((env, args)) = parse() else {
-        return Err("this key is only for imkr's own commands".into());
+        return Err(GATE_REFUSES.into());
     };
     let vars: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     if crate::client::remote_command_with(&vars, &words) != command {
-        return Err("this key is only for imkr's own commands".into());
+        return Err(GATE_REFUSES.into());
     }
     if let Some(what) = refused(&args) {
         return Err(format!(
@@ -948,6 +957,20 @@ mod tests {
             &["ls", "--json"],
         );
         assert_eq!(allowed(&line), Ok(()));
+        // The paired machine asking for the events here (`live::relay`).
+        let line = remote_command_with(
+            &[
+                (machines::HOSTS_ENV, register),
+                (machines::CALLER_ENV, "abc"),
+                (crate::live::EVENTS_ENV, "1765432100000"),
+            ],
+            &["ls", "--json"],
+        );
+        assert_eq!(allowed(&line), Ok(()));
+        let line = remote_command_with(&[(crate::live::EVENTS_ENV, "")], &["ls", "--json"]);
+        assert_eq!(allowed(&line), Ok(()));
+        let other = remote_command_with(&[("IMKR_OTHER", "1")], &["ls", "--json"]);
+        assert_eq!(allowed(&other), Err(GATE_REFUSES.into()));
         assert_eq!(allowed(crate::client::INSTALLED_CHECK), Ok(()));
     }
 

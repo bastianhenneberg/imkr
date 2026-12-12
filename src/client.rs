@@ -682,6 +682,11 @@ pub fn remote_sessions_asking(host: &str, hosts: bool) -> Result<Vec<SessionInfo
         env.push((HOSTS_ENV, register.as_str()));
         env.push((CALLER_ENV, id.as_str()));
     }
+    // With a phone paired here, the events there come along (`live::relay`).
+    let after = crate::live::asking_after(host);
+    if let Some(after) = &after {
+        env.push((crate::live::EVENTS_ENV, after.as_str()));
+    }
     let output = Command::new("ssh")
         .args(["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5"])
         .args(crate::machines::ssh_to(host))
@@ -693,9 +698,13 @@ pub fn remote_sessions_asking(host: &str, hosts: bool) -> Result<Vec<SessionInfo
     if !output.status.success() {
         let message = String::from_utf8_lossy(&output.stderr);
         let message = message.lines().last().unwrap_or("").trim();
+        if after.is_some() {
+            crate::live::refused(host, message);
+        }
         bail!("{host}: {message}");
     }
-    let sessions: Vec<SessionInfo> = serde_json::from_slice(&output.stdout)?;
+    let mut sessions: Vec<SessionInfo> = serde_json::from_slice(&output.stdout)?;
+    crate::live::relay(host, &mut sessions);
     if sessions.is_empty() {
         return Ok(vec![SessionInfo {
             name: crate::protocol::DEFAULT_SESSION.to_owned(),

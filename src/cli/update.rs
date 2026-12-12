@@ -76,7 +76,7 @@ pub fn push(args: &[String]) -> Result<()> {
     let (config, _) = crate::config::Config::load();
     let push = &config.push;
     let devices = crate::remote::push_targets("test");
-    let live = crate::remote::any_device();
+    let live = crate::live::wanted();
     if !push.enabled() && devices.is_empty() && !live {
         bail!(
             "nothing to push to: set ntfy or webhook under [push] in the config, \

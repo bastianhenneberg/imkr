@@ -169,26 +169,31 @@ impl std::fmt::Debug for Target {
     }
 }
 
-impl Event {
-    /// How soon a push server should wake the device (RFC 8030 §5.3).
-    fn urgency(&self) -> &'static str {
-        if matches!(self.kind.as_str(), "blocked" | "failed") {
-            "high"
-        } else {
-            "normal"
-        }
+/// How soon a push server should wake the device for an event of `kind`
+/// (RFC 8030 §5.3).
+fn urgency(kind: &str) -> &'static str {
+    if matches!(kind, "blocked" | "failed") {
+        "high"
+    } else {
+        "normal"
     }
 }
 
 /// Sends `event` to `to`, encrypted for it (RFC 8291), and waits.
 pub fn post_to_device(to: &Target, event: &Event) -> anyhow::Result<()> {
-    let body = crate::webpush::encrypt(&to.keys, event.for_device().to_string().as_bytes())?;
+    post_notice(to, &event.for_device(), &event.kind)
+}
+
+/// Sends what a device gets of an event of `kind` (`Event::for_device`),
+/// also one another machine spooled (`live::relay`), to `to`.
+pub fn post_notice(to: &Target, device: &serde_json::Value, kind: &str) -> anyhow::Result<()> {
+    let body = crate::webpush::encrypt(&to.keys, device.to_string().as_bytes())?;
     let headers = [
         "Content-Type: application/octet-stream",
         "Content-Encoding: aes128gcm",
         // A day: a phone that is off gets it when it is back, not later.
         "TTL: 86400",
-        &format!("Urgency: {}", event.urgency()),
+        &format!("Urgency: {}", urgency(kind)),
     ];
     curl(&to.endpoint, &headers, &Body::Bytes(&body))
 }

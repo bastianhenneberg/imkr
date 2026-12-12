@@ -48,9 +48,10 @@ const WATCH_EVERY: Duration = Duration::from_millis(500);
 /// (`serve`'s `go_on`): without a write, so the radio stays asleep.
 const LOOK_EVERY: Duration = Duration::from_secs(5);
 
-/// One event in the spool.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct Spooled {
+/// One event in the spool, and as a machine hands it to the one a phone
+/// is paired with (`tell_events`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Spooled {
     id: u64,
     /// Seconds since 1970.
     at: u64,
@@ -77,9 +78,9 @@ fn load(dir: &Path) -> Vec<Spooled> {
         .collect()
 }
 
-/// Appends `event` to the spool in `dir` for the live connections and
-/// gives its id. Servers of several sessions write it, so under a lock.
-pub fn spool(dir: &Path, event: &crate::push::Event) -> Result<u64> {
+/// Holds the spool's lock until dropped: servers of several sessions
+/// write the spool and the relay's marks.
+fn locked(dir: &Path) -> Result<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
     std::fs::create_dir_all(dir)?;
     let lock = std::fs::OpenOptions::new()
@@ -93,25 +94,243 @@ pub fn spool(dir: &Path, event: &crate::push::Event) -> Result<u64> {
     if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) } != 0 {
         bail!("cannot lock the live events");
     }
-    let mut events = load(dir);
+    Ok(lock)
+}
+
+/// Adds an event of `kind` that happened `at` to `events`, with the next
+/// id, which `device` gets too; gives the id.
+fn append(events: &mut Vec<Spooled>, kind: &str, at: u64, mut device: serde_json::Value) -> u64 {
     let last = events.last().map_or(0, |e| e.id);
     let id = (last + 1).max(now_ms());
-    let mut event = event.clone();
-    event.id = Some(id);
+    device["id"] = id.into();
     events.push(Spooled {
         id,
-        at: crate::remote::now(),
-        kind: event.kind.clone(),
-        device: event.for_device(),
+        at,
+        kind: kind.to_owned(),
+        device,
     });
+    id
+}
+
+/// Writes the newest `KEEP` of `events` as the spool.
+fn save(dir: &Path, events: &[Spooled]) -> Result<()> {
     let from = events.len().saturating_sub(KEEP);
     let mut text = String::new();
     for e in &events[from..] {
         text.push_str(&serde_json::to_string(e)?);
         text.push('\n');
     }
-    crate::remote::write_private(&spool_path(dir), text.as_bytes())?;
+    crate::remote::write_private(&spool_path(dir), text.as_bytes())
+}
+
+/// Appends `event` to the spool in `dir` for the live connections and
+/// gives its id. Servers of several sessions write it, so under a lock.
+pub fn spool(dir: &Path, event: &crate::push::Event) -> Result<u64> {
+    let _lock = locked(dir)?;
+    let mut events = load(dir);
+    let id = append(
+        &mut events,
+        &event.kind,
+        crate::remote::now(),
+        event.for_device(),
+    );
+    save(dir, &events)?;
     Ok(id)
+}
+
+// --- Events of other machines ---
+//
+// A phone is paired with one machine. The others' agents reach it through
+// that one: it lists their sessions every few seconds anyway, through ssh
+// (`client::remote_sessions_asking`), and their events ride along on the
+// same answer. The machine asked spools its events as if a phone were
+// paired with it, and hands those after the id the paired machine names
+// (`EVENTS_ENV`) on the first session it lists (`tell_events`). The paired
+// machine spools them anew, with the host they came from, and pushes them
+// to its devices (`relay`). How far it got with each machine is kept in
+// the state dir, under the spool's lock: several servers ask the same
+// machine, and each event goes out once, also after a restart or a
+// machine that was away. One seen the first time gives nothing old.
+
+/// Set on `imkr ls --json` by a machine a phone is paired with: the id of
+/// the last event of this machine it took.
+pub const EVENTS_ENV: &str = "IMKR_EVENTS_AFTER";
+
+/// Touched when a paired machine asks for the events here: while it is
+/// recent, this machine spools them without a phone of its own.
+fn asked_path(dir: &Path) -> PathBuf {
+    dir.join("live-asked")
+}
+
+/// How far the events of each other machine were taken, by host.
+fn taken_path(dir: &Path) -> PathBuf {
+    dir.join("live-taken.json")
+}
+
+fn load_taken(dir: &Path) -> std::collections::BTreeMap<String, u64> {
+    std::fs::read_to_string(taken_path(dir))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+/// Whether events go into the spool here: a phone is paired here, or a
+/// machine with one asked for them within `REPLAY_FOR`.
+pub fn wanted() -> bool {
+    crate::remote::any_device() || crate::persist::state_dir().is_ok_and(|dir| asked_lately(&dir))
+}
+
+fn asked_lately(dir: &Path) -> bool {
+    std::fs::metadata(asked_path(dir))
+        .and_then(|m| m.modified())
+        .is_ok_and(|at| at.elapsed().is_ok_and(|age| age < REPLAY_FOR))
+}
+
+/// For `imkr ls --json`: the id of the newest event here on the first
+/// session, by which the asking machine sees that it may ask for them;
+/// with `EVENTS_ENV` also the events after the id it names, the ones it
+/// relayed itself left out.
+pub fn tell_events(sessions: &mut [crate::protocol::SessionInfo]) {
+    if let Ok(dir) = crate::persist::state_dir() {
+        tell_events_in(&dir, sessions, std::env::var(EVENTS_ENV).ok().as_deref());
+    }
+}
+
+fn tell_events_in(dir: &Path, sessions: &mut [crate::protocol::SessionInfo], after: Option<&str>) {
+    let Some(first) = sessions.first_mut() else {
+        return;
+    };
+    let events = load(dir);
+    first.events_at = Some(events.last().map_or(0, |e| e.id));
+    let Some(after) = after else {
+        return;
+    };
+    // Touched at most once a minute: every server there asks every 5 s.
+    let stale = std::fs::metadata(asked_path(dir))
+        .and_then(|m| m.modified())
+        .map_or(true, |at| {
+            at.elapsed().is_ok_and(|age| age > Duration::from_secs(60))
+        });
+    if stale && let Err(e) = crate::remote::write_private(&asked_path(dir), b"") {
+        eprintln!("cannot note the relay's ask: {e:#}");
+    }
+    let Ok(after) = after.parse::<u64>() else {
+        return;
+    };
+    let oldest = crate::remote::now().saturating_sub(REPLAY_FOR.as_secs());
+    first.events = events
+        .into_iter()
+        .filter(|e| e.id > after && e.at >= oldest && e.device.get("host").is_none())
+        .collect();
+}
+
+/// The `EVENTS_ENV` value to ask `host` with: the id taken from it last.
+/// Nothing while no phone is paired here, and nothing for a machine that
+/// never said it has events (an older imkr, whose gate would refuse it).
+pub fn asking_after(host: &str) -> Option<String> {
+    if !crate::remote::any_device() {
+        return None;
+    }
+    let dir = crate::persist::state_dir().ok()?;
+    load_taken(&dir).get(host).map(u64::to_string)
+}
+
+/// `host` did not answer an ask with `EVENTS_ENV`, saying `message`. A
+/// gate of an older imkr refuses the variable: asked as before from now
+/// on, until it says again that it has events. Any other failure (the
+/// machine is away) keeps the mark, so what came meanwhile still arrives.
+pub fn refused(host: &str, message: &str) {
+    if let Ok(dir) = crate::persist::state_dir() {
+        refused_in(&dir, host, message);
+    }
+}
+
+fn refused_in(dir: &Path, host: &str, message: &str) {
+    if !message.contains(crate::pairing::GATE_REFUSES) {
+        return;
+    }
+    let Ok(_lock) = locked(dir) else {
+        return;
+    };
+    let mut taken = load_taken(dir);
+    if taken.remove(host).is_some()
+        && let Ok(text) = serde_json::to_vec(&taken)
+    {
+        let _ = crate::remote::write_private(&taken_path(dir), &text);
+    }
+}
+
+/// Takes the events `host` listed on its first session into the spool here
+/// and pushes them to the devices, in the background. Only with a phone
+/// paired here; the events leave the sessions either way, which go on to
+/// the phone's state and the sidebar.
+pub fn relay(host: &str, sessions: &mut [crate::protocol::SessionInfo]) {
+    let Some(first) = sessions.first_mut() else {
+        return;
+    };
+    let events = std::mem::take(&mut first.events);
+    let Some(at) = first.events_at.take() else {
+        return;
+    };
+    if !crate::remote::any_device() {
+        return;
+    }
+    let Ok(dir) = crate::persist::state_dir() else {
+        return;
+    };
+    let new = match relay_in(&dir, host, at, events) {
+        Ok(new) => new,
+        Err(e) => {
+            eprintln!("events of {host}: {e:#}");
+            return;
+        }
+    };
+    if new.is_empty() {
+        return;
+    }
+    std::thread::spawn(move || {
+        for event in new {
+            for device in crate::remote::push_targets(&event.kind) {
+                if let Err(e) = crate::push::post_notice(&device, &event.device, &event.kind) {
+                    eprintln!("push to {}: {e:#}", crate::push::host_of(&device.endpoint));
+                }
+            }
+        }
+    });
+}
+
+/// `relay` in `dir`: spools the `events` of `host` it has not taken yet,
+/// notes `at` as taken, and gives what it spooled.
+fn relay_in(dir: &Path, host: &str, at: u64, mut events: Vec<Spooled>) -> Result<Vec<Spooled>> {
+    let _lock = locked(dir)?;
+    let mut taken = load_taken(dir);
+    let new = match taken.get(host) {
+        // Met for the first time: from now on, nothing that waits there.
+        None => Vec::new(),
+        Some(&from) => {
+            events.retain(|e| e.id > from && e.id <= at);
+            events.sort_by_key(|e| e.id);
+            events
+        }
+    };
+    let mut spooled = Vec::new();
+    if !new.is_empty() {
+        let mut all = load(dir);
+        for event in new {
+            let mut device = event.device;
+            device["host"] = host.into();
+            let id = append(&mut all, &event.kind, event.at, device);
+            if let Some(last) = all.last().filter(|e| e.id == id) {
+                spooled.push(last.clone());
+            }
+        }
+        save(dir, &all)?;
+    }
+    if taken.get(host) != Some(&at) {
+        taken.insert(host.to_owned(), at);
+        crate::remote::write_private(&taken_path(dir), &serde_json::to_vec(&taken)?)?;
+    }
+    Ok(spooled)
 }
 
 /// Changes to the spool or the devices, and new connections: every live
@@ -334,6 +553,121 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let mode = std::fs::metadata(spool_path(&dir)).unwrap().permissions();
         assert_eq!(mode.mode() & 0o777, 0o600);
+    }
+
+    /// What machine B lists on its first session for machine A, asked
+    /// with `after` as A's mark.
+    fn listed_by(b: &Path, after: Option<&str>) -> crate::protocol::SessionInfo {
+        let mut sessions = vec![crate::protocol::SessionInfo {
+            name: "php".into(),
+            ..Default::default()
+        }];
+        tell_events_in(b, &mut sessions, after);
+        sessions.remove(0)
+    }
+
+    /// A's relay of what B listed, as `host` "desktop".
+    fn relayed(a: &Path, listed: crate::protocol::SessionInfo) -> Vec<Spooled> {
+        relay_in(a, "desktop", listed.events_at.unwrap(), listed.events).unwrap()
+    }
+
+    #[test]
+    fn a_machine_tells_its_newest_event_and_the_ones_after_the_mark() {
+        let b = scratch("tell");
+        assert_eq!(listed_by(&b, None).events_at, Some(0));
+        let first = spool(&b, &blocked(1)).unwrap();
+        let second = spool(&b, &blocked(2)).unwrap();
+        // Not asked: the newest id, no events, and no spooling on its own.
+        let plain = listed_by(&b, None);
+        assert_eq!(plain.events_at, Some(second));
+        assert_eq!(plain.events, []);
+        assert!(!asked_lately(&b));
+        // The first ask only says where it is and marks the ask.
+        assert_eq!(listed_by(&b, Some("")).events, []);
+        assert!(asked_lately(&b));
+        let after = listed_by(&b, Some(&first.to_string()));
+        assert_eq!(
+            after.events.iter().map(|e| e.id).collect::<Vec<_>>(),
+            [second]
+        );
+        assert!(!serde_json::to_string(&after).unwrap().contains("secret"));
+        // What it passed on from a third machine stays with it.
+        let mut events = load(&b);
+        events[1].device["host"] = "laptop".into();
+        save(&b, &events).unwrap();
+        assert_eq!(listed_by(&b, Some(&first.to_string())).events, []);
+        // Older than a phone takes: left out.
+        let mut events = load(&b);
+        events[0].at = 1;
+        save(&b, &events).unwrap();
+        assert_eq!(listed_by(&b, Some("0")).events, []);
+    }
+
+    #[test]
+    fn another_machines_events_reach_the_phone_once() {
+        let (a, b) = (scratch("relay-a"), scratch("relay-b"));
+        let waiting = spool(&b, &blocked(1)).unwrap();
+        // Met the first time: what waits there already rings nowhere.
+        assert_eq!(relayed(&a, listed_by(&b, None)), []);
+        assert_eq!(load(&a), []);
+        assert_eq!(load_taken(&a)["desktop"], waiting);
+        let mut event = blocked(7);
+        event.machine = "desktop".into();
+        event.window = 2;
+        spool(&b, &event).unwrap();
+        let mark = load_taken(&a)["desktop"].to_string();
+        let new = relayed(&a, listed_by(&b, Some(&mark)));
+        assert_eq!(new.len(), 1);
+        assert_eq!(load(&a), new);
+        // The phone's id is A's, with the host a tap opens: the core
+        // reads the same file (`notice.rs`).
+        let mut wire: serde_json::Value =
+            serde_json::from_str(include_str!("../mobile/core/src/notice_relayed.json")).unwrap();
+        wire["id"] = new[0].id.into();
+        assert_eq!(new[0].device, wire);
+        // A second server of A, or A after a restart, with the answer it
+        // got before it heard of the first: nothing twice.
+        let again = listed_by(&b, Some(&mark));
+        assert_eq!(relayed(&a, again), []);
+        assert_eq!(load(&a).len(), 1);
+        // B away, then back: what came meanwhile arrives once, in order.
+        let mark = load_taken(&a)["desktop"].to_string();
+        let ids: Vec<u64> = (0..3).map(|p| spool(&b, &blocked(p)).unwrap()).collect();
+        let back = relayed(&a, listed_by(&b, Some(&mark)));
+        let panes: Vec<_> = back.iter().map(|e| e.device["pane"].clone()).collect();
+        assert_eq!(panes, [0, 1, 2]);
+        assert!(back.windows(2).all(|w| w[0].id < w[1].id));
+        assert_eq!(load_taken(&a)["desktop"], ids[2]);
+        // A new machine under the name, its ids lower: no flood, its mark
+        // starts over.
+        let other = scratch("relay-c");
+        let fresh = spool(&other, &blocked(9)).unwrap();
+        let mut listed = listed_by(&other, Some(&mark));
+        listed.events_at = Some(fresh.min(ids[2] - 1));
+        assert_eq!(relayed(&a, listed), []);
+        assert_eq!(load_taken(&a)["desktop"], fresh.min(ids[2] - 1));
+    }
+
+    #[test]
+    fn only_an_older_gate_makes_a_machine_asked_as_before() {
+        let (a, b) = (scratch("refused-a"), scratch("refused-b"));
+        spool(&b, &blocked(1)).unwrap();
+        relayed(&a, listed_by(&b, None));
+        refused_in(
+            &a,
+            "desktop",
+            "ssh: connect to host desktop port 22: No route to host",
+        );
+        assert!(
+            load_taken(&a).contains_key("desktop"),
+            "away is not refused"
+        );
+        refused_in(
+            &a,
+            "desktop",
+            &format!("imkr: {}", crate::pairing::GATE_REFUSES),
+        );
+        assert!(!load_taken(&a).contains_key("desktop"));
     }
 
     #[test]

@@ -674,7 +674,7 @@ fn tell_desktop(session: &str, id: u32, text: &str) {
 fn announce(session: &str, id: u32) {
     let (config, _) = crate::config::Config::load();
     let devices = crate::remote::push_targets("question");
-    let live = crate::remote::any_device();
+    let live = crate::live::wanted();
     if devices.is_empty() && !live && !config.push.wants("question") {
         return;
     }

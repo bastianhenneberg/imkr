@@ -218,6 +218,15 @@ pub struct SessionInfo {
     pub machine_id: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub machines: Vec<crate::machines::Entry>,
+    /// The id of the machine's newest event for the phones, and the events
+    /// after the one the asking machine named (`live::EVENTS_ENV`): only
+    /// on the first entry of `imkr ls --json`, see `live::tell_events`.
+    /// Taken out where they arrive (`live::relay`). None from versions
+    /// before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub events_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub events: Vec<crate::live::Spooled>,
 }
 
 fn is_zero_usize(n: &usize) -> bool {
