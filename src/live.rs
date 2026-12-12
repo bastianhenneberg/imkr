@@ -265,11 +265,7 @@ fn refused_in(dir: &Path, host: &str, message: &str) {
 /// paired here; the events leave the sessions either way, which go on to
 /// the phone's state and the sidebar.
 pub fn relay(host: &str, sessions: &mut [crate::protocol::SessionInfo]) {
-    let Some(first) = sessions.first_mut() else {
-        return;
-    };
-    let events = std::mem::take(&mut first.events);
-    let Some(at) = first.events_at.take() else {
+    let Some((at, events)) = take_events(sessions) else {
         return;
     };
     if !crate::remote::any_device() {
@@ -297,6 +293,14 @@ pub fn relay(host: &str, sessions: &mut [crate::protocol::SessionInfo]) {
             }
         }
     });
+}
+
+/// Takes the newest id and the events out of the first of `sessions`,
+/// which go on to the phone's state and the sidebar without them.
+fn take_events(sessions: &mut [crate::protocol::SessionInfo]) -> Option<(u64, Vec<Spooled>)> {
+    let first = sessions.first_mut()?;
+    let events = std::mem::take(&mut first.events);
+    Some((first.events_at.take()?, events))
 }
 
 /// `relay` in `dir`: spools the `events` of `host` it has not taken yet,
@@ -658,6 +662,19 @@ mod tests {
         let mark = load_taken(&a)["desktop"].to_string();
         assert_eq!(relayed(&a, listed_by(&b, Some(&mark))), []);
         assert_eq!(load(&a).len(), 6);
+    }
+
+    #[test]
+    fn the_events_leave_the_sessions_they_came_with() {
+        let b = scratch("take");
+        spool(&b, &blocked(1)).unwrap();
+        let mut sessions = vec![listed_by(&b, Some("0"))];
+        assert_eq!(sessions[0].events.len(), 1);
+        let (at, events) = take_events(&mut sessions).unwrap();
+        assert_eq!((at, events.len()), (load(&b)[0].id, 1));
+        let left = serde_json::to_string(&sessions).unwrap();
+        assert!(!left.contains("events"), "{left}");
+        assert_eq!(take_events(&mut sessions), None);
     }
 
     #[test]
