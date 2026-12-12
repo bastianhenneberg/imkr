@@ -158,17 +158,17 @@ fn sessions(client: &ImkrClient) {
         serde_json::json!({ "step": "split", "below": [below.pane, below.window],
             "window": [window.pane, window.window], "panes": listed("corenew") })
     );
-    let closed_window = client.close(
+    let closed_window = client.shut(
         None,
         "corenew",
         CloseTarget::Window {
             window: window.window,
         },
     );
-    let closed_pane = client.close(None, "corenew", CloseTarget::Pane { pane: below.pane });
-    let last = client.close(None, "corenew", CloseTarget::Pane { pane: started.pane });
+    let closed_pane = client.shut(None, "corenew", CloseTarget::Pane { pane: below.pane });
+    let last = client.shut(None, "corenew", CloseTarget::Pane { pane: started.pane });
     let after = listed("corenew");
-    let closed_session = client.close(None, "corenew", CloseTarget::Session);
+    let closed_session = client.shut(None, "corenew", CloseTarget::Session);
     let running = client.state().ok().map(|state| {
         state.machines[0]
             .sessions

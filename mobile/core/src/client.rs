@@ -659,8 +659,9 @@ impl ImkrClient {
     }
 
     /// Closes a pane, a window or the whole session, ending what runs
-    /// there. A machine too old for it: `ClientError::TooOld`.
-    pub fn close(
+    /// there (`shut`, as `close` is the object's own in Kotlin). A machine
+    /// too old for it: `ClientError::TooOld`.
+    pub fn shut(
         &self,
         host: Option<String>,
         session: &str,
@@ -1760,7 +1761,7 @@ mod tests {
         ] {
             let (port, served) = machine(|head, _| checks_token(head, "{}"));
             plain("127.0.0.1", port, TOKEN)
-                .close(Some("laptop".into()), "work", what)
+                .shut(Some("laptop".into()), "work", what)
                 .unwrap();
             let (head, body) = served.join().unwrap();
             assert!(head.starts_with("POST /api/close HTTP/1.1\r\n"), "{head}");
@@ -1780,7 +1781,7 @@ mod tests {
             )
         });
         let last =
-            plain("127.0.0.1", port, TOKEN).close(None, "work", CloseTarget::Window { window: 1 });
+            plain("127.0.0.1", port, TOKEN).shut(None, "work", CloseTarget::Window { window: 1 });
         served.join().unwrap();
         assert!(
             matches!(last, Err(ClientError::Server { status: 409, ref detail }) if detail.contains("close the session")),
@@ -1814,7 +1815,7 @@ mod tests {
         let split = client.split(None, "work", 0, PaneSplit::Window).map(drop);
         served.join().unwrap();
         let (client, served) = old();
-        let closed = client.close(None, "work", CloseTarget::Session);
+        let closed = client.shut(None, "work", CloseTarget::Session);
         served.join().unwrap();
         assert_eq!(folders, Err(ClientError::TooOld));
         assert_eq!(started, Err(ClientError::TooOld));
