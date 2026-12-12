@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.172 — 2026-12-12
 
 - Android app: the microphone works like voice messages in chat apps. Hold to record and let go
   to send, as before; slide up while holding to lock it (a lock shows over the field), or just
