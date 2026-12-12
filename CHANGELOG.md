@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.174 — 2026-12-12
 
 - `imkr spawn` sends the briefing only once the agent shows it is ready, and it goes off. An
   agent that is slow to come up (an update check, a version manager's question) writes nothing
