@@ -114,18 +114,6 @@ pub fn queues_input(agent: &str) -> bool {
     QUEUES_INPUT.contains(&agent)
 }
 
-/// Agents whose empty input line imkr can see on their screen: Claude
-/// Code's framed box (`pane::input_box`) and Codex's composer
-/// (`app::codex_composer`).
-const SHOWS_INPUT: &[&str] = &["claude", "codex"];
-
-/// Whether imkr can see on the screen that `agent` has drawn its input line
-/// and that it is empty: ready to be typed to. For any other program
-/// "nothing seen" says nothing.
-pub fn shows_input(agent: &str) -> bool {
-    SHOWS_INPUT.contains(&agent)
-}
-
 /// The agent name if `argv` (a process's command line) runs one, looking at
 /// the program and, for interpreters like node, its script: one imkr knows
 /// or one of the config's `extra_agents`.

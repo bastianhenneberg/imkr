@@ -879,7 +879,7 @@ impl App {
                     "account": pane.account(),
                     // Whether its input line is seen empty, `null` where
                     // imkr sees none: `imkr spawn` types the briefing only
-                    // into an agent that has drawn its input line.
+                    // into an agent that shows it is ready.
                     "input_empty": input_standing(
                         pane.input_line(),
                         pane.program().as_deref(),
@@ -887,9 +887,8 @@ impl App {
                     )
                     .map(|text| text.is_empty()),
                     // What its agent said of itself by hook or extension,
-                    // `null` before it said anything: an agent whose input
-                    // line imkr cannot see is ready for `imkr spawn` once
-                    // it said it is idle.
+                    // `null` before it said anything: an agent that said
+                    // it is idle is ready for `imkr spawn` as well.
                     "reported": pane.reported.map(AgentState::name),
                     "tail": matches!(
                         self.shown_state(id),

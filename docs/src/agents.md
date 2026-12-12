@@ -722,9 +722,9 @@ imkr spawn api-fix --brief briefings/api-fix.md --host server --dir ~/src/api
 It starts session `api-fix` with the default agent (with `--worktree` in a new git worktree
 `api-fix` of the repository, as `imkr worktree` makes them), waits until the agent is ready and
 sends it the briefing as its first message, from the pane it was called in, so answers come
-back with `imkr msg`. Ready is something the agent shows, not a quiet screen: Claude Code and
-Codex once they have drawn their input line empty, pi once its extension says it is idle, any
-other agent once its framed input line is seen empty. An agent that is slow to come up — an
+back with `imkr msg`. Ready is something the agent shows, not a quiet screen: its input line drawn
+empty, or idle said through its hook or extension (Claude Code's `SessionStart`, pi's
+extension; Codex says nothing before its first prompt, so for it it is the input line). An agent that is slow to come up — an
 update check, a version manager asking whether to trust a file — writes nothing for seconds, and
 a briefing typed in then stood unsent in Claude Code's input line once it ran (or answered the
 version manager's question). If it shows nothing within two minutes, nothing is typed in: spawn

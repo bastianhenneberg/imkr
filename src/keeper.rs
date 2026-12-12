@@ -651,7 +651,6 @@ fn wait_ready(socket: &Path, pane: PaneId, name: &str) -> Result<Ready> {
         }
         let now = ready_now(
             matches!(state, "idle" | "done"),
-            entry["program"].as_str().unwrap_or_default(),
             entry["input_empty"].as_bool(),
             entry["reported"].as_str() == Some("idle"),
         );
@@ -666,16 +665,19 @@ fn wait_ready(socket: &Path, pane: PaneId, name: &str) -> Result<Ready> {
     }
 }
 
-/// Whether an agent `program` is ready for its briefing right now: quiet
-/// (`quiet`), and showing it. An agent whose input line imkr can see
-/// (`agent::shows_input`, Claude Code and Codex) shows it by having drawn
-/// that line empty (`input_empty`, `None` while none is seen); any other by
-/// a framed input line seen empty or by saying it is idle through its hook
-/// or extension (`said_idle`; pi says so when it starts). An agent that
-/// does neither is never typed into blind.
-fn ready_now(quiet: bool, program: &str, input_empty: Option<bool>, said_idle: bool) -> bool {
-    let drawn = input_empty == Some(true);
-    quiet && (drawn || (!crate::agent::shows_input(program) && said_idle))
+/// Whether an agent is ready for its briefing right now: quiet (`quiet`),
+/// and showing it, by its input line drawn empty (`input_empty`, `None`
+/// while imkr sees none) or by saying it is idle through its hook or
+/// extension (`said_idle`). Never with something already standing in its
+/// input line. An agent that does neither is never typed into blind.
+///
+/// Either is a sign the agent itself gives once it runs. Measured with
+/// Claude Code 2.1.341, 4 starts: `SessionStart` said idle 0.75–0.82 s
+/// after the start, the empty input line was drawn 0.63–0.99 s after it.
+/// Codex says nothing before its first prompt, so for it it is the
+/// composer; pi says idle when it starts.
+fn ready_now(quiet: bool, input_empty: Option<bool>, said_idle: bool) -> bool {
+    quiet && input_empty != Some(false) && (input_empty == Some(true) || said_idle)
 }
 
 /// The address of `pane` in session `session` on this machine.
@@ -1482,28 +1484,26 @@ mod tests {
 
     /// Quiet was taken for ready: a Claude Code that had not drawn its
     /// input line yet got its briefing typed in, and never sent it.
+    /// Quiet was taken for ready: a Claude Code that had not drawn its
+    /// input line yet got its briefing typed in, and never sent it.
     #[test]
-    fn an_agent_is_ready_once_it_shows_its_empty_input_line() {
-        // Quiet, but nothing drawn yet: still starting. Even after its
-        // hook said idle — Claude Code says so before its input line takes
-        // an Enter, and the line is what imkr can see.
-        assert!(!ready_now(true, "claude", None, false));
-        assert!(!ready_now(true, "claude", None, true));
-        assert!(!ready_now(true, "codex", None, false));
-        // Something stands in it already: not for the briefing.
-        assert!(!ready_now(true, "claude", Some(false), true));
-        // Drawn and empty, but still writing: not yet.
-        assert!(!ready_now(false, "claude", Some(true), true));
-        assert!(ready_now(true, "claude", Some(true), false));
-        assert!(ready_now(true, "codex", Some(true), false));
-        // pi: no input line imkr knows, its extension says idle at start.
-        assert!(!ready_now(true, "pi", None, false));
-        assert!(ready_now(true, "pi", None, true));
-        assert!(!ready_now(false, "pi", None, true));
-        // Any agent with a framed input line seen empty.
-        assert!(ready_now(true, "opencode", Some(true), false));
-        // Quiet and nothing else: never typed into blind.
-        assert!(!ready_now(true, "aider", None, false));
+    fn an_agent_is_ready_once_it_shows_it() {
+        // Quiet and nothing else: still starting, or something else is in
+        // front. Never typed into blind.
+        assert!(!ready_now(true, None, false));
+        // Its input line drawn empty (Claude Code, Codex, a framed one).
+        assert!(ready_now(true, Some(true), false));
+        // Said idle by its hook (Claude Code's SessionStart) or extension
+        // (pi), where imkr sees no input line.
+        assert!(ready_now(true, None, true));
+        assert!(ready_now(true, Some(true), true));
+        // Something stands in its input line already: not for the briefing,
+        // whatever its hook said.
+        assert!(!ready_now(true, Some(false), true));
+        assert!(!ready_now(true, Some(false), false));
+        // Still writing: not yet.
+        assert!(!ready_now(false, Some(true), true));
+        assert!(!ready_now(false, None, true));
     }
 
     #[test]

@@ -7,8 +7,8 @@
   for seconds, and imkr took that quiet for ready: the briefing was typed in before Claude Code
   ran and stood unsent in its input line once it did. Measured with Claude Code 2.1.341 behind a
   start silent for 4 s: 2 of 2 bees never began before, 3 of 3 began now. Ready is the agent's
-  input line drawn empty (Claude Code, Codex, any framed one) or, for pi, its extension saying
-  it is idle. What shows neither within two minutes — a version manager's question in front of
+  input line drawn empty, or idle said by its hook or extension (Claude Code's `SessionStart`
+  comes within 0.2 s of its input line, measured). What shows neither within two minutes — a version manager's question in front of
   it, say — is left as it is and said like a question, with what to send afterwards; nothing is
   typed into it. `imkr list --json` tells `input_empty` and `reported` for each pane.
 - A bee that never had a turn is no longer *done*: not in the sidebar, the session list or
