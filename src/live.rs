@@ -300,7 +300,7 @@ pub fn relay(host: &str, sessions: &mut [crate::protocol::SessionInfo]) {
 }
 
 /// `relay` in `dir`: spools the `events` of `host` it has not taken yet,
-/// notes `at` as taken, and gives what it spooled.
+/// notes `at` as taken if it is further, and gives what it spooled.
 fn relay_in(dir: &Path, host: &str, at: u64, mut events: Vec<Spooled>) -> Result<Vec<Spooled>> {
     let _lock = locked(dir)?;
     let mut taken = load_taken(dir);
@@ -326,8 +326,12 @@ fn relay_in(dir: &Path, host: &str, at: u64, mut events: Vec<Spooled>) -> Result
         }
         save(dir, &all)?;
     }
-    if taken.get(host) != Some(&at) {
-        taken.insert(host.to_owned(), at);
+    // Only forward: of two servers asking at once, the answer given first
+    // may arrive last. A machine's ids grow with its clock, so one that
+    // lost its spool still starts above the mark.
+    let mark = taken.get(host).map_or(at, |&from| from.max(at));
+    if taken.get(host) != Some(&mark) {
+        taken.insert(host.to_owned(), mark);
         crate::remote::write_private(&taken_path(dir), &serde_json::to_vec(&taken)?)?;
     }
     Ok(spooled)
@@ -641,14 +645,19 @@ mod tests {
         assert_eq!(panes, [0, 1, 2]);
         assert!(back.windows(2).all(|w| w[0].id < w[1].id));
         assert_eq!(load_taken(&a)["desktop"], ids[2]);
-        // A new machine under the name, its ids lower: no flood, its mark
-        // starts over.
-        let other = scratch("relay-c");
-        let fresh = spool(&other, &blocked(9)).unwrap();
-        let mut listed = listed_by(&other, Some(&mark));
-        listed.events_at = Some(fresh.min(ids[2] - 1));
-        assert_eq!(relayed(&a, listed), []);
-        assert_eq!(load_taken(&a)["desktop"], fresh.min(ids[2] - 1));
+        // Two servers of A ask at once; the answer given first arrives
+        // last. The mark stays where the newer one put it: the next round
+        // gives nothing twice.
+        let mark = load_taken(&a)["desktop"].to_string();
+        spool(&b, &blocked(3)).unwrap();
+        let older = listed_by(&b, Some(&mark));
+        spool(&b, &blocked(4)).unwrap();
+        let newer = listed_by(&b, Some(&mark));
+        assert_eq!(relayed(&a, newer).len(), 2);
+        assert_eq!(relayed(&a, older), []);
+        let mark = load_taken(&a)["desktop"].to_string();
+        assert_eq!(relayed(&a, listed_by(&b, Some(&mark))), []);
+        assert_eq!(load(&a).len(), 6);
     }
 
     #[test]
