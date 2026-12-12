@@ -1,6 +1,6 @@
 //! Commands on one pane or session: `ls`, `list`, `dirs`, `read`, `wait`,
-//! `rename`, `note`, `notepad`, `later`, `notify`, `popup`, `move-window`
-//! and `layout`.
+//! `rename`, `note`, `notepad`, `later`, `split`, `close`, `notify`,
+//! `popup`, `move-window` and `layout`.
 
 use std::fmt::Write as _;
 use std::io::Read;
@@ -10,7 +10,7 @@ use anyhow::{Context, Result, bail};
 use crate::agent::AgentState;
 use crate::client;
 use crate::layout::PaneId;
-use crate::protocol::{self, RenameTarget, Request};
+use crate::protocol::{self, RenameTarget, Request, SplitHow};
 
 use super::run::wait_command;
 use super::{parse_address, take_flag, take_pane, take_value, take_window, wants_help};
@@ -314,6 +314,102 @@ pub fn scroll(args: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// `imkr split [--pane N] [--below | --window]`: a shell in a new pane in
+/// the directory of pane N, beside or below it, or in a window of its
+/// own. Prints `{"pane": …, "workspace": …}`.
+pub fn split(args: &[String]) -> Result<()> {
+    const USAGE: &str = "usage: imkr split [--pane N] [--below | --window]";
+    if wants_help(args) {
+        println!("{USAGE}");
+        return Ok(());
+    }
+    let mut rest = args.to_vec();
+    let pane = take_pane(&mut rest)?.context("no pane: give --pane N")?;
+    let how = match (
+        take_flag(&mut rest, "--below"),
+        take_flag(&mut rest, "--window"),
+    ) {
+        (false, false) => SplitHow::Beside,
+        (true, false) => SplitHow::Below,
+        (false, true) => SplitHow::Window,
+        (true, true) => bail!("--below or --window, not both"),
+    };
+    if !rest.is_empty() {
+        bail!("{USAGE}");
+    }
+    let reply = split_at(&protocol::socket_path()?, pane, how)?;
+    println!(
+        "{}",
+        serde_json::json!({ "pane": reply["pane"], "workspace": reply["workspace"] })
+    );
+    Ok(())
+}
+
+/// `Request::Split` to the session at `socket`, see `split`.
+pub fn split_at(
+    socket: &std::path::Path,
+    pane: PaneId,
+    how: SplitHow,
+) -> Result<serde_json::Value> {
+    client::request_at(socket, Request::Split { pane, how }).map_err(older_session)
+}
+
+/// `imkr close --pane N | --window N`: closes a pane or a window with its
+/// panes, ending their programs; never the session's last one (that is
+/// `imkr kill-server`). Named explicitly: no fallback to the own pane.
+pub fn close(args: &[String]) -> Result<()> {
+    const USAGE: &str = "usage: imkr close --pane N | --window N";
+    if wants_help(args) {
+        println!("{USAGE}");
+        return Ok(());
+    }
+    let mut rest = args.to_vec();
+    let pane = take_value(&mut rest, "--pane")?;
+    let window = take_window(&mut rest)?;
+    let what = match (pane, window) {
+        (Some(pane), None) => Closing::Pane(
+            pane.parse()
+                .with_context(|| format!("{pane:?} is not a pane number"))?,
+        ),
+        (None, Some(window)) => Closing::Window(window),
+        _ => bail!("{USAGE}"),
+    };
+    if !rest.is_empty() {
+        bail!("{USAGE}");
+    }
+    let reply = close_at(&protocol::socket_path()?, what)?;
+    println!("{reply}");
+    Ok(())
+}
+
+/// What `close` closes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Closing {
+    Pane(PaneId),
+    Window(u8),
+}
+
+/// Closes a pane or a window of the session at `socket`, see `close`.
+pub fn close_at(socket: &std::path::Path, what: Closing) -> Result<serde_json::Value> {
+    let request = match what {
+        Closing::Pane(pane) => Request::Kill { pane },
+        Closing::Window(workspace) => Request::CloseWindow { workspace },
+    };
+    client::request_at(socket, request).map_err(older_session)
+}
+
+/// A server that hangs up on a request instead of answering it does not
+/// know it: it runs an imkr from before, which `imkr update` replaces.
+fn older_session(e: anyhow::Error) -> anyhow::Error {
+    if format!("{e:#}") == "the server closed the connection" {
+        anyhow::anyhow!(
+            "the session runs an imkr from before this: `imkr update` moves it to this one"
+        )
+    } else {
+        e
+    }
+}
+
 /// `imkr wait [--pane N] --until <working|blocked|idle|done|ready> [--timeout S]`
 ///
 /// Waits until the agent in a pane reaches a state, for scripts and agents
@@ -597,6 +693,37 @@ pub fn layout(args: &[String]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::parse_fit;
+
+    /// A session server from before `split` and `close` hangs up on the
+    /// request it cannot read: that is said as the session being older,
+    /// with what to do, not as a broken connection.
+    #[test]
+    fn an_older_session_is_named_older() {
+        let dir = std::env::temp_dir().join(format!("imkr-older-session-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let socket = dir.join("old.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let old = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let (stream, _) = listener.accept().unwrap();
+                // Reads the frame, does not know it, hangs up.
+                let mut reader = std::io::BufReader::new(&stream);
+                let _ = crate::protocol::ClientMsg::read_from(&mut reader);
+                drop(stream);
+            }
+        });
+        let split = super::split_at(&socket, 1, crate::protocol::SplitHow::Below).unwrap_err();
+        let close = super::close_at(&socket, super::Closing::Window(2)).unwrap_err();
+        old.join().unwrap();
+        for e in [split, close] {
+            assert_eq!(
+                format!("{e:#}"),
+                "the session runs an imkr from before this: `imkr update` moves it to this one"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn fit_is_columns_by_rows_or_off() {

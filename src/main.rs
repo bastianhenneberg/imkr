@@ -423,6 +423,15 @@ For scripts and agents:
                                         without either it asks, or in a script
                                         stops with that hint
   --host H new [--dir D] [-- command]   a window here whose program runs on H
+  start [NAME] --dir DIR [--shell] [--message -] [--json]
+                                        a session in DIR (its name without NAME)
+                                        with the default agent, or a shell; the
+                                        message on stdin is typed in once the
+                                        agent is ready, never into a question
+  split [--pane N] [--below | --window] a shell in a new pane beside or below
+                                        pane N, or in a new window, in its folder
+  close --pane N | --window N           close a pane, or a window with its panes;
+                                        not the last (that is kill-server)
   note [--pane N] [<text> | ls]          put a thought on a pane's notepad
                                         (Ctrl+B t), or list it; its agent
                                         is not told
@@ -653,6 +662,9 @@ fn main() -> Result<()> {
         ["forget", name] => cli::forget(name),
         ["read", ..] => cli::read(&args[1..]),
         ["scroll", ..] => cli::scroll(&args[1..]),
+        ["split", ..] => cli::split(&args[1..]),
+        ["close", ..] => cli::close(&args[1..]),
+        ["start", ..] => cli::start(&args[1..]),
         ["wait", ..] => cli::wait(&args[1..]),
         ["hooks", ..] => cli::hooks(&args[1..]),
         ["update"] => cli::update(chosen),

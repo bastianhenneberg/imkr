@@ -797,6 +797,15 @@ pub enum Request {
     /// Close pane `pane`, ending its program, as `Ctrl+B x` does. Not the
     /// last one: that would end the session.
     Kill { pane: PaneId },
+    /// Close window `workspace` with every pane in it, ending their
+    /// programs. Not the last one: that would end the session. An older
+    /// server does not know it and closes the connection.
+    CloseWindow { workspace: u8 },
+    /// A shell in a new pane, in the directory of pane `pane`: beside or
+    /// below it, or in a window of its own (`SplitHow`). An older server
+    /// does not know it and closes the connection, rather than split
+    /// another pane than the one asked for.
+    Split { pane: PaneId, how: SplitHow },
     /// Start `command` (the shell if empty) in a new pane.
     New {
         command: Vec<String>,
@@ -863,6 +872,15 @@ pub enum Request {
     /// `screen::Grant`, which the asking command reads. `what` is `see`
     /// or `drive`.
     ScreenAsk { who: String, what: String },
+}
+
+/// Where `Request::Split` puts the new pane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SplitHow {
+    Beside,
+    Below,
+    Window,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

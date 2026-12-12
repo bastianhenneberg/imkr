@@ -33,11 +33,11 @@ pub use mail::mail;
 pub(crate) use mail::mail_line;
 pub(crate) use msg::note_sent;
 pub use msg::{cp, msg, outbox, overdue};
-pub use new::{attach_pane, hosted, new, new_hosted};
+pub use new::{Start, attach_pane, hosted, new, new_hosted, start, start_here};
 pub use operator::{explain, fleet, operator};
 pub use pane::{
-    dirs, later, layout, list, ls, move_window, note, notepad, notify, popup, read, rename, scroll,
-    wait,
+    Closing, close, close_at, dirs, later, layout, list, ls, move_window, note, notepad, notify,
+    popup, read, rename, scroll, split, split_at, wait,
 };
 pub use plugin::{plugin, plugins};
 pub use run::{run, shell_integration};

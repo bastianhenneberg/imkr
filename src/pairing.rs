@@ -974,6 +974,32 @@ mod tests {
         assert_eq!(allowed(crate::client::INSTALLED_CHECK), Ok(()));
     }
 
+    /// What the phone's sessions, windows and panes send on to a machine
+    /// behind the paired one goes through; a folder rides along as one
+    /// quoted word, and the same folder as shell text does not.
+    #[test]
+    fn the_gate_lets_through_starting_and_closing() {
+        use crate::client::remote_command;
+        for args in [
+            vec!["dirs", "~/Development"],
+            vec!["start", "api", "--dir", "/srv/my code", "--json"],
+            vec!["start", "--dir", "~/x", "--json", "--shell"],
+            vec!["start", "--dir", "~/x", "--json", "--message", "-"],
+            vec!["-s", "api", "split", "--pane", "3", "--below"],
+            vec!["-s", "api", "split", "--pane", "3", "--window"],
+            vec!["-s", "api", "close", "--pane", "3"],
+            vec!["-s", "api", "close", "--window", "2"],
+            vec!["-s", "api", "kill-server"],
+        ] {
+            assert_eq!(allowed(&remote_command(&args)), Ok(()), "{args:?}");
+        }
+        let quoted = remote_command(&["start", "--dir", "/tmp/$(id)", "--json"]);
+        assert_eq!(allowed(&quoted), Ok(()), "one word, quoted");
+        assert!(quoted.contains("'/tmp/$(id)'"), "{quoted}");
+        let bare = quoted.replace("'/tmp/$(id)'", "/tmp/$(id)");
+        assert!(allowed(&bare).is_err(), "{bare}");
+    }
+
     /// The second wall: a line `sh_word` can read but imkr would not have
     /// written. Only the rebuild comparison stops it.
     #[test]

@@ -581,6 +581,8 @@ impl App {
                 .map(Pane::explain)
                 .ok_or(format!("no pane {pane}")),
             Request::Kill { pane } => self.kill(pane),
+            Request::CloseWindow { workspace } => self.close_window(workspace),
+            Request::Split { pane, how } => self.split_pane(pane, how, &[]),
             Request::Snapshot => serde_json::to_value(self.saved()).map_err(|e| e.to_string()),
             Request::RenameSession { name } => {
                 self.rename_session(&name)?;

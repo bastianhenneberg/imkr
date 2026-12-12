@@ -254,7 +254,7 @@ fn keep_brief(state: &Path, name: &str, text: &str) -> Result<PathBuf> {
 
 /// How a started agent came up.
 #[derive(Debug, PartialEq)]
-enum Ready {
+pub(crate) enum Ready {
     Idle,
     /// It asks something first, e.g. whether to trust a new folder: that
     /// is the user's to answer.
@@ -552,7 +552,7 @@ fn start_in(tool: &str, config: &crate::config::Config) -> (String, String, Opti
 /// `agent_for`) in `dir`, in a new git worktree `name` of the repository
 /// there with `worktree`, and waits until the agent is ready. Returns its
 /// pane.
-fn start(
+pub(crate) fn start(
     name: &str,
     dir: &Path,
     worktree: bool,

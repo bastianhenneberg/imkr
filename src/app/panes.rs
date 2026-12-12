@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use crate::layout::{Axis, PaneId};
 use crate::pane::{Pane, Spawn};
 use crate::persist;
-use crate::protocol::{self, Reply};
+use crate::protocol::{self, Reply, SplitHow};
 use crate::workspace::Workspace;
 
 use super::{App, imkr_path, pane_inner, set_account};
@@ -197,6 +197,53 @@ impl App {
         }
     }
 
+    /// `command` (the shell if empty) in a new pane in the directory of
+    /// pane `pane`: beside or below it, or in a window of its own
+    /// (`Request::Split`, the phone's "split" and "new window").
+    pub(super) fn split_pane(&mut self, pane: PaneId, how: SplitHow, command: &[String]) -> Reply {
+        let n = self.workspace_of(pane).ok_or(format!("no pane {pane}"))?;
+        let cwd = self.panes.get(&pane).and_then(Pane::cwd);
+        let (workspace, axis) = match how {
+            SplitHow::Window => (0, Axis::Row),
+            SplitHow::Beside => (n, Axis::Row),
+            SplitHow::Below => (n, Axis::Column),
+        };
+        if how != SplitHow::Window {
+            // `new_pane` splits the window's focused pane: this one.
+            let ws = if n == self.workspace {
+                &mut self.ws
+            } else {
+                self.hidden.get_mut(&n).ok_or(format!("no window {n}"))?
+            };
+            ws.focus(pane);
+        }
+        self.new_pane(
+            command,
+            false,
+            Some(workspace),
+            cwd,
+            false,
+            (axis, None, false),
+        )
+    }
+
+    /// Closes window `n` with its panes (`Request::CloseWindow`), unless it
+    /// is the last one: that ends the session, which is asked for as such.
+    pub(super) fn close_window(&mut self, n: u8) -> Reply {
+        let panes = self
+            .workspace_ref(n)
+            .map(Workspace::panes)
+            .filter(|panes| !panes.is_empty())
+            .ok_or(format!("no window {n}"))?;
+        let others = self.hidden.keys().filter(|&&k| k != n).count()
+            + usize::from(self.workspace != n && !self.ws.is_empty());
+        if others == 0 {
+            return Err("the last window is not closed this way: close the session".into());
+        }
+        self.close_workspace(n);
+        Ok(serde_json::json!({ "window": n, "closed": panes }))
+    }
+
     pub(super) fn new_pane(
         &mut self,
         command: &[String],
@@ -299,6 +346,113 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::placeholder_account;
+    use crate::layout::{Axis, PaneId};
+    use crate::protocol::{Request, SplitHow};
+    use crate::workspace::Workspace;
+
+    /// A pane `id` sleeping in `dir`, as a shell waiting there would.
+    fn sleeping(id: PaneId, dir: &std::path::Path) -> crate::pane::Pane {
+        let (events, rx) = std::sync::mpsc::channel();
+        std::mem::forget(rx);
+        let command = ["sh".to_owned(), "-c".to_owned(), "exec sleep 60".to_owned()];
+        crate::pane::Pane::spawn(
+            crate::pane::Spawn {
+                id,
+                rows: 12,
+                cols: 60,
+                cwd: Some(dir),
+                command: &command,
+                socket: std::path::Path::new("/nonexistent/imkr-test.sock"),
+                accounts: &std::collections::BTreeMap::default(),
+            },
+            events,
+        )
+        .unwrap()
+    }
+
+    /// The phone splits the pane it shows, not the one focused at the
+    /// computer: beside or below it, in its directory; a new window opens
+    /// apart and leaves the window shown at the computer alone.
+    #[test]
+    fn a_split_goes_by_the_pane_asked_for() {
+        let world = std::env::temp_dir().join(format!("imkr-split-{}", std::process::id()));
+        let (left, right) = (world.join("left"), world.join("right"));
+        std::fs::create_dir_all(&left).unwrap();
+        std::fs::create_dir_all(&right).unwrap();
+        let (mut app, _rx) = super::App::for_test();
+        app.ws = Workspace::new(1);
+        assert!(app.ws.split_at(Axis::Row, 2, 0.5));
+        app.panes.insert(1, sleeping(1, &left));
+        app.panes.insert(2, sleeping(2, &right));
+        app.next_id = 3;
+        let shown = app.workspace;
+        // Focus is on 2, at the computer; the phone asks for 1.
+        assert_eq!(app.ws.focus, 2);
+        let sleep = ["sh".to_owned(), "-c".to_owned(), "exec sleep 60".to_owned()];
+        let below = app.split_pane(1, SplitHow::Below, &sleep).unwrap();
+        assert_eq!(below["pane"], 3);
+        let rects = app.ws.rects(app.body);
+        let at = |id: PaneId| rects.iter().find(|(p, _)| *p == id).unwrap().1;
+        assert_eq!(at(3).x, at(1).x, "under pane 1: {rects:?}");
+        assert!(at(3).y > at(1).y, "under pane 1: {rects:?}");
+        assert!(at(2).x > at(3).x, "pane 2 stays to the right: {rects:?}");
+        let beside = app.split_pane(2, SplitHow::Beside, &sleep).unwrap();
+        assert_eq!(beside["pane"], 4);
+        let rects = app.ws.rects(app.body);
+        let at = |id: PaneId| rects.iter().find(|(p, _)| *p == id).unwrap().1;
+        assert_eq!(at(4).y, at(2).y, "beside pane 2: {rects:?}");
+        assert!(at(4).x > at(2).x, "beside pane 2: {rects:?}");
+        let window = app.split_pane(2, SplitHow::Window, &sleep).unwrap();
+        assert_ne!(window["workspace"], u64::from(shown));
+        assert_eq!(app.workspace, shown, "the computer still shows its window");
+        // Each new pane starts where the pane it came from is.
+        let cwd = |id: PaneId| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            loop {
+                let cwd = app.panes[&id].cwd();
+                if cwd.is_some() || std::time::Instant::now() > deadline {
+                    return cwd.map(|c| c.canonicalize().unwrap());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        };
+        assert_eq!(cwd(3), Some(left.canonicalize().unwrap()));
+        assert_eq!(cwd(4), Some(right.canonicalize().unwrap()));
+        assert_eq!(cwd(5), Some(right.canonicalize().unwrap()));
+        assert!(
+            app.split_pane(9, SplitHow::Beside, &sleep).is_err(),
+            "no pane 9"
+        );
+        let _ = std::fs::remove_dir_all(&world);
+    }
+
+    /// A window closes with its panes, but never the last one: that is
+    /// closing the session, which the phone asks for as such.
+    #[test]
+    fn a_window_closes_but_not_the_last() {
+        let world = std::env::temp_dir().join(format!("imkr-close-window-{}", std::process::id()));
+        std::fs::create_dir_all(&world).unwrap();
+        let (mut app, _rx) = super::App::for_test();
+        app.ws = Workspace::new(1);
+        app.panes.insert(1, sleeping(1, &world));
+        app.next_id = 2;
+        let first = app.workspace;
+        let sleep = ["sh".to_owned(), "-c".to_owned(), "exec sleep 60".to_owned()];
+        let other = app.split_pane(1, SplitHow::Window, &sleep).unwrap();
+        let other = u8::try_from(other["workspace"].as_u64().unwrap()).unwrap();
+        app.split_pane(2, SplitHow::Below, &sleep).unwrap();
+        let closed = app
+            .request(Request::CloseWindow { workspace: other })
+            .unwrap();
+        assert_eq!(closed["closed"], serde_json::json!([2, 3]));
+        assert!(!app.panes.contains_key(&2) && !app.panes.contains_key(&3));
+        assert!(app.panes.contains_key(&1));
+        let last = app.request(Request::CloseWindow { workspace: first });
+        assert!(last.unwrap_err().contains("close the session"));
+        assert!(app.panes.contains_key(&1));
+        assert!(app.request(Request::CloseWindow { workspace: 7 }).is_err());
+        let _ = std::fs::remove_dir_all(&world);
+    }
 
     /// A keeper or bee started in an account notes it on its pane.
     #[test]

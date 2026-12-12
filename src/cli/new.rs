@@ -6,6 +6,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
+use serde::Serialize;
 
 use crate::client;
 use crate::layout::PaneId;
@@ -104,6 +105,199 @@ pub fn new(args: &[String]) -> Result<()> {
     }
     println!("{}", value["pane"]);
     Ok(())
+}
+
+/// What `imkr start` and the phone's "new session" ask for.
+pub struct Start {
+    /// The session's name; without one, the folder's, made free.
+    pub name: Option<String>,
+    /// Where it starts: a full path, or one under `~`.
+    pub dir: String,
+    /// A shell instead of the default agent.
+    pub shell: bool,
+    /// Typed into the agent once it shows it is ready, never into a
+    /// question it asks first.
+    pub message: Option<String>,
+    /// Who types the message, for the pane's record.
+    pub from: String,
+}
+
+/// A session `start` started: its first pane, and whether its agent asks
+/// something first (then the message was not typed).
+#[derive(Debug, Serialize)]
+pub struct Started {
+    pub session: String,
+    pub pane: PaneId,
+    pub asking: bool,
+    pub sent: bool,
+}
+
+/// `imkr start [NAME] --dir DIR [--shell] [--message -] [--json]`: session
+/// NAME in DIR with the default agent, as `imkr spawn` starts one, or with
+/// a shell; with `--message -` the text on stdin is typed into the agent
+/// once it is ready. Prints its address, or with `--json` what `Started`
+/// holds.
+pub fn start(args: &[String]) -> Result<()> {
+    const USAGE: &str =
+        "usage: imkr start [NAME] --dir DIR [--shell] [--message -] [--json]   (message on stdin)";
+    if super::wants_help(args) {
+        println!("{USAGE}");
+        return Ok(());
+    }
+    let mut rest = args.to_vec();
+    let dir = take_value(&mut rest, "--dir")?.context(USAGE)?;
+    let shell = take_flag(&mut rest, "--shell");
+    let json = take_flag(&mut rest, "--json");
+    let message = match take_value(&mut rest, "--message")?.as_deref() {
+        None => None,
+        Some("-") => {
+            let mut text = String::new();
+            std::io::stdin().read_to_string(&mut text)?;
+            Some(text)
+        }
+        Some(_) => bail!("--message - reads the message from stdin\n{USAGE}"),
+    };
+    let name = match rest.as_slice() {
+        [] => None,
+        [name] if !name.starts_with('-') => Some(name.clone()),
+        _ => bail!("{USAGE}"),
+    };
+    let started = start_here(&Start {
+        name,
+        dir,
+        shell,
+        message,
+        from: format!("imkr start at {}", protocol::machine_name()),
+    })?;
+    if json {
+        println!("{}", serde_json::to_string(&started)?);
+    } else {
+        if started.asking {
+            eprintln!(
+                "its agent asks something first: nothing was typed, see `imkr -s {} read --pane {}`",
+                started.session, started.pane
+            );
+        }
+        println!(
+            "{}:{}/{}",
+            protocol::machine_name(),
+            started.session,
+            started.pane
+        );
+    }
+    Ok(())
+}
+
+/// Starts the session `asked` describes on this machine, see `start`.
+pub fn start_here(asked: &Start) -> Result<Started> {
+    let message = asked.message.as_deref().filter(|m| !m.trim().is_empty());
+    if asked.shell && message.is_some() {
+        bail!("a message goes to an agent: a shell gets none");
+    }
+    let dir = crate::template::home_dir(Path::new(&asked.dir));
+    if !dir.is_absolute() {
+        bail!("{} is no full path: start it with / or ~/", asked.dir);
+    }
+    if !dir.is_dir() {
+        bail!(
+            "there is no folder {} on {}, nothing was started",
+            dir.display(),
+            protocol::machine_name()
+        );
+    }
+    let taken = |n: &str| {
+        crate::keeper::session_taken(n)
+            || crate::persist::dormant_sessions(&[])
+                .iter()
+                .any(|d| d.name == n)
+    };
+    let name = match &asked.name {
+        Some(name) => {
+            if !protocol::valid_session_name(name) {
+                bail!("{name:?} is no session name: letters, digits, - and _");
+            }
+            if crate::keeper::session_taken(name) {
+                bail!("there is a session {name} already");
+            }
+            // One closed on purpose goes into the archive: this one
+            // starts empty, as `imkr new --start --new` does.
+            crate::persist::set_aside(name)?;
+            name.clone()
+        }
+        None => crate::keeper::free_name(&folder_name(&dir), taken),
+    };
+    if asked.shell {
+        let socket = protocol::session_socket(&name)?;
+        client::start_server_in(&socket, Some(&name), Some(&dir))?;
+        let panes = client::request_at(&socket, Request::List)?;
+        let pane = panes
+            .as_array()
+            .and_then(|all| all.first())
+            .and_then(|p| p["pane"].as_u64())
+            .and_then(|p| PaneId::try_from(p).ok())
+            .with_context(|| format!("session {name} started without a pane"))?;
+        return Ok(Started {
+            session: name,
+            pane,
+            asking: false,
+            sent: false,
+        });
+    }
+    let (config, _) = crate::config::Config::load();
+    let (_, agent, _) = crate::keeper::agent_for(None, &config)?;
+    let (socket, pane, _, ready) = crate::keeper::start(&name, &dir, false, None, &agent)?;
+    let asking = ready == crate::keeper::Ready::Asking;
+    let sent = match message {
+        Some(text) if !asking => {
+            client::request_at(
+                &socket,
+                Request::Send {
+                    pane,
+                    text: text.to_owned(),
+                    enter: true,
+                    guard: false,
+                    clear: false,
+                    // Typed by the user, as on the phone's input line.
+                    no_rights: false,
+                    from: Some(asked.from.clone()),
+                },
+            )?;
+            true
+        }
+        _ => false,
+    };
+    Ok(Started {
+        session: name,
+        pane,
+        asking,
+        sent,
+    })
+}
+
+/// A session name from the last name of `dir`: what is no letter, digit,
+/// `-` or `_` becomes `-`, at most 28 long (room for `free_name`'s `-N`
+/// within 32); `session` for `/`.
+fn folder_name(dir: &Path) -> String {
+    let base = dir
+        .file_name()
+        .map_or_default(|n| n.to_string_lossy().into_owned());
+    let name: String = base
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .take(28)
+        .collect();
+    let name = name.trim_matches('-');
+    if name.is_empty() {
+        "session".to_owned()
+    } else {
+        name.to_owned()
+    }
 }
 
 /// `imkr new --start`: starts the session of `socket` unless it runs, with
@@ -422,4 +616,31 @@ pub fn attach_pane(args: &[String]) -> Result<()> {
     }
     // The pane ended there: the window here closes as well.
     std::process::exit(0);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    /// A session started without a name is named after its folder, as a
+    /// session name may be.
+    #[test]
+    fn a_folder_names_a_session() {
+        let named = |dir: &str| super::folder_name(Path::new(dir));
+        assert_eq!(named("/home/me/Development/imkr"), "imkr");
+        assert_eq!(named("/srv/my code.d"), "my-code-d");
+        assert_eq!(named("/srv/über"), "ber");
+        assert_eq!(named("/"), "session");
+        assert_eq!(named("/srv/..."), "session");
+        let long = named(&format!("/srv/{}", "a".repeat(40)));
+        assert_eq!(long.len(), 28);
+        for dir in [
+            "/home/me/Development/imkr",
+            "/srv/my code.d",
+            "/",
+            "/srv/über",
+        ] {
+            assert!(crate::protocol::valid_session_name(&named(dir)), "{dir}");
+        }
+    }
 }

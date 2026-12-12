@@ -558,7 +558,7 @@ impl App {
     }
 
     /// Closes window `n` with every pane in it, ending their programs.
-    fn close_workspace(&mut self, n: u8) {
+    pub(super) fn close_workspace(&mut self, n: u8) {
         let Some(panes) = self.workspace_ref(n).map(Workspace::panes) else {
             return;
         };

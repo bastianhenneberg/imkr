@@ -1801,6 +1801,17 @@ fn route(here: &Here, request: &HttpRequest) -> Response {
             None => Response::error("401 Unauthorized", "not paired"),
         },
         ("POST", "/api/notes") if request.same_origin() => notes(&request.body),
+        // An imkr before these answers 404: the app says it is too old.
+        ("POST", "/api/dirs") if request.same_origin() => dirs(&request.body),
+        ("POST", "/api/start") if request.same_origin() => match &device {
+            Some(device) => start(&request.body, &device.name),
+            None => Response::error("401 Unauthorized", "not paired"),
+        },
+        ("POST", "/api/split") if request.same_origin() => split(&request.body),
+        ("POST", "/api/close") if request.same_origin() => match &device {
+            Some(device) => close(&request.body, &device.name),
+            None => Response::error("401 Unauthorized", "not paired"),
+        },
         ("POST", "/api/answer") if request.same_origin() => match &device {
             Some(device) => answer(here, &request.body, &device.name),
             None => Response::error("401 Unauthorized", "not paired"),
@@ -2158,6 +2169,288 @@ fn notes(body: &[u8]) -> Response {
     };
     match reply {
         Ok(value) => Response::json(&serde_json::json!({ "notes": value["notes"] })),
+        Err(e) => Response::error("409 Conflict", &format!("{e:#}")),
+    }
+}
+
+/// Why `dir`, a folder the phone names, is refused: it must be a full
+/// path or one under `~`, and plain — no character a shell would read as
+/// more than a name. It only ever goes on as one word, never into a shell
+/// command, and that is not left to the way it is quoted.
+fn plain_dir(dir: &str) -> Result<(), String> {
+    if !(dir.starts_with('/') || dir == "~" || dir.starts_with("~/")) {
+        return Err(format!("{dir:?} is no full path: start it with / or ~/"));
+    }
+    // `~` only at the start, where it means the home.
+    if let Some(c) = dir
+        .chars()
+        .skip(1)
+        .find(|c| c.is_control() || "$`;|&<>(){}[]*?!\\\"'#~".contains(*c))
+    {
+        return Err(format!(
+            "{dir:?} has {c:?} in it: a folder is a plain path here"
+        ));
+    }
+    Ok(())
+}
+
+/// Whether `host` is one of the machines this one reaches.
+fn known_host(host: &str) -> Result<()> {
+    if other_machines().iter().any(|m| m.host == host) {
+        Ok(())
+    } else {
+        bail!("{host} is not one of the machines here")
+    }
+}
+
+/// Sessions started from here on other machines, as (host, session):
+/// known before the next look around lists them, so the phone can open
+/// the pane it lands in at once.
+static STARTED_THERE: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
+#[derive(Deserialize)]
+struct ListDirs {
+    /// Another machine, by the name ssh reaches it by.
+    #[serde(default)]
+    host: Option<String>,
+    dir: String,
+}
+
+/// The folders in a folder, for the phone choosing where a session
+/// starts: `{"dirs": [name, …]}`, sorted, hidden ones left out. Through
+/// `imkr dirs` on another machine.
+fn dirs(body: &[u8]) -> Response {
+    let Ok(asked) = serde_json::from_slice::<ListDirs>(body) else {
+        return Response::error("400 Bad Request", "expected dir");
+    };
+    if let Err(why) = plain_dir(&asked.dir) {
+        return Response::error("400 Bad Request", &why);
+    }
+    let names = if let Some(host) = &asked.host {
+        known_host(host).and_then(|()| {
+            let out = crate::client::remote_output(host, &["dirs", &asked.dir], "")?;
+            serde_json::from_str::<Vec<String>>(out.trim())
+                .with_context(|| format!("{host} answered {:?}", out.trim()))
+        })
+    } else {
+        Ok(crate::template::subdirs(&asked.dir).unwrap_or_default())
+    };
+    match names {
+        Ok(names) => {
+            let shown: Vec<String> = names.into_iter().filter(|n| !n.starts_with('.')).collect();
+            Response::json(&serde_json::json!({ "dirs": shown }))
+        }
+        Err(e) => Response::error("409 Conflict", &format!("{e:#}")),
+    }
+}
+
+#[derive(Deserialize)]
+struct StartSession {
+    /// Another machine, by the name ssh reaches it by.
+    #[serde(default)]
+    host: Option<String>,
+    /// Without one, the folder's name, made free.
+    #[serde(default)]
+    name: Option<String>,
+    dir: String,
+    /// A shell instead of the default agent.
+    #[serde(default)]
+    shell: bool,
+    /// Typed into the agent once it is ready.
+    #[serde(default)]
+    message: Option<String>,
+}
+
+/// A new session from device `device` (`imkr start`): `{"session",
+/// "pane", "asking", "sent"}`, answered once its agent is ready or asks
+/// something. Folder and name are checked here, before anything starts or
+/// goes to ssh; the message goes there on stdin.
+fn start(body: &[u8], device: &str) -> Response {
+    let Ok(asked) = serde_json::from_slice::<StartSession>(body) else {
+        return Response::error("400 Bad Request", "expected dir");
+    };
+    if let Err(why) = plain_dir(&asked.dir) {
+        return Response::error("400 Bad Request", &why);
+    }
+    if let Some(name) = asked.name.as_deref()
+        && !protocol::valid_session_name(name)
+    {
+        return Response::error(
+            "400 Bad Request",
+            &format!("{name:?} is no session name: letters, digits, - and _"),
+        );
+    }
+    let message = asked.message.filter(|m| !m.trim().is_empty());
+    if asked.shell && message.is_some() {
+        return Response::error(
+            "400 Bad Request",
+            "a message goes to an agent: a shell gets none",
+        );
+    }
+    let started = if let Some(host) = &asked.host {
+        known_host(host).and_then(|()| {
+            let mut args = vec!["start"];
+            if let Some(name) = &asked.name {
+                args.push(name);
+            }
+            args.extend(["--dir", &asked.dir, "--json"]);
+            if asked.shell {
+                args.push("--shell");
+            }
+            if message.is_some() {
+                args.extend(["--message", "-"]);
+            }
+            let out = crate::client::remote_output(host, &args, message.as_deref().unwrap_or(""))
+                .map_err(|e| older_there(host, e))?;
+            let value: serde_json::Value = serde_json::from_str(out.trim())
+                .with_context(|| format!("{host} answered {:?}", out.trim()))?;
+            if let Some(session) = value["session"].as_str() {
+                STARTED_THERE
+                    .lock_ok()
+                    .push((host.clone(), session.to_owned()));
+            }
+            Ok(value)
+        })
+    } else {
+        crate::cli::start_here(&crate::cli::Start {
+            name: asked.name,
+            dir: asked.dir,
+            shell: asked.shell,
+            message,
+            from: format!("imkr remote ({device})"),
+        })
+        .and_then(|started| Ok(serde_json::to_value(started)?))
+    };
+    match started {
+        Ok(value) => {
+            let session = value["session"].as_str().unwrap_or("?").to_owned();
+            Response::json(&value).noted(format!("{device} started session {session}"))
+        }
+        Err(e) => Response::error("409 Conflict", &format!("{e:#}")),
+    }
+}
+
+#[derive(Deserialize)]
+struct SplitPane {
+    /// Another machine, by the name ssh reaches it by.
+    #[serde(default)]
+    host: Option<String>,
+    session: String,
+    pane: PaneId,
+    how: protocol::SplitHow,
+}
+
+/// A shell in a new pane beside or below a pane, or in a new window
+/// (`Request::Split`): `{"pane", "workspace"}`. On another machine through
+/// `imkr split`.
+fn split(body: &[u8]) -> Response {
+    let Ok(asked) = serde_json::from_slice::<SplitPane>(body) else {
+        return Response::error("400 Bad Request", "expected session, pane, how");
+    };
+    let reply = if let Some(host) = &asked.host {
+        known_machine(host, &asked.session).and_then(|()| {
+            let pane = asked.pane.to_string();
+            let mut args = vec!["-s", &asked.session, "split", "--pane", &pane];
+            match asked.how {
+                protocol::SplitHow::Beside => {}
+                protocol::SplitHow::Below => args.push("--below"),
+                protocol::SplitHow::Window => args.push("--window"),
+            }
+            let out =
+                crate::client::remote_output(host, &args, "").map_err(|e| older_there(host, e))?;
+            serde_json::from_str::<serde_json::Value>(out.trim())
+                .with_context(|| format!("{host} answered {:?}", out.trim()))
+        })
+    } else {
+        session_path(&asked.session)
+            .and_then(|path| crate::cli::split_at(&path, asked.pane, asked.how))
+    };
+    match reply {
+        Ok(value) => Response::json(&serde_json::json!({
+            "pane": value["pane"],
+            "workspace": value["workspace"],
+        })),
+        Err(e) => Response::error("409 Conflict", &format!("{e:#}")),
+    }
+}
+
+/// What `/api/close` closes, named: a body that names nothing closes
+/// nothing, rather than the whole session.
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "lowercase")]
+enum CloseWhat {
+    Pane,
+    Window,
+    Session,
+}
+
+#[derive(Deserialize)]
+struct CloseAsked {
+    /// Another machine, by the name ssh reaches it by.
+    #[serde(default)]
+    host: Option<String>,
+    session: String,
+    close: CloseWhat,
+    #[serde(default)]
+    pane: Option<PaneId>,
+    #[serde(default)]
+    window: Option<u8>,
+}
+
+/// Closes a pane, a window or a whole session from device `device`,
+/// ending what runs there: the app asked first. A pane or window is never
+/// the session's last (that is closing the session); a session goes as
+/// `imkr kill-server` ends it.
+fn close(body: &[u8], device: &str) -> Response {
+    let Ok(asked) = serde_json::from_slice::<CloseAsked>(body) else {
+        return Response::error("400 Bad Request", "expected session and close");
+    };
+    let what = match (asked.close, asked.pane, asked.window) {
+        (CloseWhat::Pane, Some(pane), None) => Some(crate::cli::Closing::Pane(pane)),
+        (CloseWhat::Window, None, Some(window)) => Some(crate::cli::Closing::Window(window)),
+        (CloseWhat::Session, None, None) => None,
+        _ => {
+            return Response::error(
+                "400 Bad Request",
+                "a pane with its pane, a window with its window, a session with neither",
+            );
+        }
+    };
+    let done = if let Some(host) = &asked.host {
+        known_machine(host, &asked.session).and_then(|()| {
+            let number;
+            let mut args = vec!["-s", asked.session.as_str()];
+            match what {
+                Some(crate::cli::Closing::Pane(pane)) => {
+                    number = pane.to_string();
+                    args.extend(["close", "--pane", &number]);
+                }
+                Some(crate::cli::Closing::Window(window)) => {
+                    number = window.to_string();
+                    args.extend(["close", "--window", &number]);
+                }
+                None => args.push("kill-server"),
+            }
+            crate::client::remote_output(host, &args, "")
+                .map(drop)
+                .map_err(|e| older_there(host, e))
+        })
+    } else {
+        session_path(&asked.session).and_then(|path| match what {
+            Some(what) => crate::cli::close_at(&path, what).map(drop),
+            None => crate::client::kill_server_at(&path),
+        })
+    };
+    match done {
+        Ok(()) => Response::json(&serde_json::json!({})).noted(format!(
+            "{device} closed {} of {}",
+            match what {
+                Some(crate::cli::Closing::Pane(pane)) => format!("pane {pane}"),
+                Some(crate::cli::Closing::Window(window)) => format!("window {window}"),
+                None => "all".to_owned(),
+            },
+            asked.session
+        )),
         Err(e) => Response::error("409 Conflict", &format!("{e:#}")),
     }
 }
@@ -2764,7 +3057,11 @@ fn known_machine(host: &str, session: &str) -> Result<()> {
     let Some(machine) = machines.iter().find(|m| m.host == host) else {
         bail!("{host} is not one of the machines here");
     };
-    if !machine.sessions.iter().any(|s| s.name == session) {
+    let started = STARTED_THERE
+        .lock_ok()
+        .iter()
+        .any(|(h, s)| h == host && s == session);
+    if !started && !machine.sessions.iter().any(|s| s.name == session) {
         bail!("no session {session} on {host}");
     }
     Ok(())
@@ -4160,6 +4457,124 @@ mod tests {
             body_text(&elsewhere)
         );
         let _ = std::fs::remove_dir_all(&here.dir);
+    }
+
+    #[test]
+    fn sessions_windows_and_panes_need_a_paired_device() {
+        let here = here("start-close-guest");
+        for (path, body) in [
+            ("/api/dirs", r#"{"dir":"~"}"#),
+            ("/api/start", r#"{"dir":"~"}"#),
+            ("/api/split", r#"{"session":"work","pane":0,"how":"below"}"#),
+            ("/api/close", r#"{"session":"work","close":"session"}"#),
+        ] {
+            let reply = ask(&here, "POST", path, &[], body);
+            assert_eq!(reply.status, "401 Unauthorized", "{path}");
+        }
+        let _ = std::fs::remove_dir_all(&here.dir);
+    }
+
+    /// A folder is a plain path, never shell text, here and on the way to
+    /// another machine; what names no pane, window or session closes
+    /// nothing. All refused before a session or ssh is asked.
+    #[test]
+    fn starting_and_closing_check_what_they_are_asked() {
+        let here = here("start-close-check");
+        let token = "cf".repeat(32);
+        with_device(&here, "phone", &token);
+        let bearer = format!("Bearer {token}");
+        let auth = [("authorization", bearer.as_str())];
+        let asked = |path: &str, body: &str| ask(&here, "POST", path, &auth, body);
+        for (path, body) in [
+            ("/api/start", r#"{"dir":"/tmp/x; rm -rf ~"}"#),
+            ("/api/start", r#"{"host":"laptop","dir":"/tmp/$(id)"}"#),
+            ("/api/start", r#"{"host":"laptop","dir":"~/a`id`"}"#),
+            (
+                "/api/start",
+                r#"{"dir":"/tmp/a
+b"}"#,
+            ),
+            ("/api/start", r#"{"dir":"tmp/relative"}"#),
+            ("/api/start", r#"{"dir":"~root/x"}"#),
+            ("/api/start", r#"{"dir":"/tmp","name":"no such/name"}"#),
+            (
+                "/api/start",
+                r#"{"dir":"/tmp","shell":true,"message":"ls"}"#,
+            ),
+            ("/api/start", r#"{"name":"x"}"#),
+            ("/api/dirs", r#"{"host":"laptop","dir":"/srv/$HOME"}"#),
+            ("/api/dirs", r#"{"dir":"../up"}"#),
+            (
+                "/api/split",
+                r#"{"session":"work","pane":0,"how":"diagonal"}"#,
+            ),
+            ("/api/split", r#"{"session":"work","how":"below"}"#),
+            ("/api/close", r#"{"session":"work"}"#),
+            ("/api/close", r#"{"session":"work","close":"pane"}"#),
+            (
+                "/api/close",
+                r#"{"session":"work","close":"session","pane":3}"#,
+            ),
+            (
+                "/api/close",
+                r#"{"session":"work","close":"window","pane":3}"#,
+            ),
+            ("/api/close", r#"{"session":"work","close":"everything"}"#),
+        ] {
+            let reply = asked(path, body);
+            assert_eq!(reply.status, "400 Bad Request", "{path} {body}");
+        }
+        for (path, body) in [
+            ("/api/start", r#"{"host":"nowhere","dir":"~/x"}"#),
+            ("/api/dirs", r#"{"host":"nowhere","dir":"~"}"#),
+            (
+                "/api/split",
+                r#"{"session":"no/such","pane":0,"how":"beside"}"#,
+            ),
+            (
+                "/api/split",
+                r#"{"host":"nowhere","session":"work","pane":0,"how":"window"}"#,
+            ),
+            ("/api/close", r#"{"session":"no/such","close":"session"}"#),
+            (
+                "/api/close",
+                r#"{"session":"nosuch","close":"pane","pane":1}"#,
+            ),
+            (
+                "/api/close",
+                r#"{"host":"nowhere","session":"work","close":"window","window":2}"#,
+            ),
+        ] {
+            let reply = asked(path, body);
+            assert_eq!(reply.status, "409 Conflict", "{path} {body}");
+        }
+        let elsewhere = asked("/api/start", r#"{"host":"nowhere","dir":"~/x"}"#);
+        assert!(
+            body_text(&elsewhere).contains("nowhere is not one of the machines here"),
+            "{}",
+            body_text(&elsewhere)
+        );
+        let _ = std::fs::remove_dir_all(&here.dir);
+    }
+
+    #[test]
+    fn a_folder_is_a_plain_path() {
+        for dir in [
+            "/",
+            "~",
+            "~/Development/imkr",
+            "/srv/my code/x-1_2.3",
+            "/tmp/ä",
+        ] {
+            assert_eq!(plain_dir(dir), Ok(()), "{dir}");
+        }
+        for dir in [
+            "", "x", "./x", "../x", "~x", "/a/~/b", "/a;b", "/a|b", "/a&b", "/a$b", "/a`b`",
+            "/a'b", "/a\"b", "/a\\b", "/a(b)", "/a*", "/a?", "/a[1]", "/a{b}", "/a<b", "/a>b",
+            "/a!b", "/a#b", "/a\nb", "/a\tb",
+        ] {
+            assert!(plain_dir(dir).is_err(), "{dir:?}");
+        }
     }
 
     /// An imkr from before `later` and `notepad` answers with its whole
