@@ -29,12 +29,14 @@ data class DictationUi(
     val limitSeconds: Int = 0,
     /** Seconds recorded so far, while recording. */
     val seconds: Int = 0,
+    /** Recording without the finger on it: it ends with stop or cancel, not on letting go. */
+    val locked: Boolean = false,
 )
 
 enum class DictationPhase {
     Idle,
 
-    /** The microphone is held and records. */
+    /** The microphone records: held, or [DictationUi.locked]. */
     Recording,
 
     /** Let go: the recording is on its way, its text not back yet. */
@@ -46,7 +48,10 @@ sealed interface DictateStep {
     /** Pressed, the permission given: record. */
     data object Start : DictateStep
 
-    /** Let go: the recording goes to the machine. */
+    /** Slid up while held, or tapped: it records on without the finger, until [Stop] or [Cancel]. */
+    data object Lock : DictateStep
+
+    /** Let go, or stopped when locked: the recording goes to the machine. */
     data object Stop : DictateStep
 
     /** The press was taken away, or the screen left: nothing is sent. */
@@ -60,8 +65,8 @@ sealed interface DictateStep {
 
 /** What the phone says about a press, beside the machine's problems. */
 enum class DictationNote {
-    /** Let go before a word could be said. */
-    HoldLonger,
+    /** Stopped before a word could be said. */
+    TooShort,
 
     /** The permission was refused; Android asks again next time. */
     Refused,
@@ -78,7 +83,7 @@ enum class DictationNote {
 
 /**
  * Dictation into [draft]: asks [client] once whether the machine turns speech into
- * text, records from [microphone] while the button is held, and puts the text the
+ * text, records from [microphone] while the button is held or locked, and puts the text the
  * machine sends back into the draft at the cursor, to check before sending. It never
  * sends anything to the pane itself.
  */
@@ -93,7 +98,7 @@ class Dictation(
     private val shown = MutableStateFlow(DictationUi(limitSeconds = limitBytes / Microphone.BYTES_PER_SECOND))
     val state: StateFlow<DictationUi> = shown.asStateFlow()
 
-    /** The button is still held: the microphone records. */
+    /** The button is still held, or locked: the microphone records. */
     @Volatile private var holding = false
 
     /** The recording under way is to be thrown away, not sent. */
@@ -112,7 +117,8 @@ class Dictation(
         if (!now.offered || now.phase != DictationPhase.Idle) return
         holding = true
         dropped = false
-        shown.value = now.copy(phase = DictationPhase.Recording, problem = null, note = null, seconds = 0)
+        shown.value =
+            now.copy(phase = DictationPhase.Recording, problem = null, note = null, seconds = 0, locked = false)
         val counting =
             scope.launch {
                 while (true) {
@@ -132,6 +138,7 @@ class Dictation(
                     counting.cancel()
                 }
             holding = false
+            shown.update { it.copy(locked = false) }
             if (heard == null) return@launch
             when {
                 dropped -> {
@@ -139,7 +146,7 @@ class Dictation(
                 }
 
                 heard.size < SHORTEST -> {
-                    shown.update { it.copy(phase = DictationPhase.Idle, note = DictationNote.HoldLonger) }
+                    shown.update { it.copy(phase = DictationPhase.Idle, note = DictationNote.TooShort) }
                 }
 
                 else -> {
@@ -153,17 +160,23 @@ class Dictation(
     fun take(step: DictateStep) =
         when (step) {
             DictateStep.Start -> start()
+            DictateStep.Lock -> lock()
             DictateStep.Stop -> stop()
             DictateStep.Cancel -> cancel()
             is DictateStep.Refused -> refused(step.forGood)
         }
 
-    /** The button was let go: what was recorded goes to the machine. */
+    /** Records on without the finger: letting go no longer stops it. */
+    fun lock() {
+        if (shown.value.phase == DictationPhase.Recording && holding) shown.update { it.copy(locked = true) }
+    }
+
+    /** Let go, or stopped when locked: what was recorded goes to the machine. */
     fun stop() {
         holding = false
     }
 
-    /** The screen went away mid-recording: nothing is sent, no microphone kept. */
+    /** Cancelled, or the screen went away mid-recording: nothing is sent, no microphone kept. */
     fun cancel() {
         dropped = true
         holding = false

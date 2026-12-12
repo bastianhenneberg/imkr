@@ -146,10 +146,13 @@
     <string name="pane_direct_on">Type straight into the pane</string>
     <string name="pane_direct_off">Back to the text field</string>
     <string name="pane_direct_hint">Keys go straight to the pane</string>
-    <string name="pane_dictate">Hold to dictate</string>
-    <string name="pane_dictate_listening">Listening %1$s, release to stop</string>
+    <string name="pane_dictate">Dictate: hold, or tap to lock</string>
+    <string name="pane_dictate_listening">Listening %1$s: release to send, slide up to lock, left to cancel</string>
+    <string name="pane_dictate_locked">Listening %1$s, locked: stop to send</string>
+    <string name="pane_dictate_stop">Stop dictating and send</string>
+    <string name="pane_dictate_cancel">Cancel dictating</string>
     <string name="pane_dictate_turning">Turning speech into text…</string>
-    <string name="pane_dictate_hold">Hold the microphone while you speak.</string>
+    <string name="pane_dictate_short">Too short to hear a word: speak, then stop.</string>
     <string name="pane_dictate_refused">Dictation needs the microphone: allow it when the app asks.</string>
     <string name="pane_dictate_refused_for_good">Dictation needs the microphone: allow it for imkr in Android\'s settings, under Apps.</string>
     <plurals name="pane_dictate_limit">

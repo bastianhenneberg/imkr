@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Android app: the microphone works like voice messages in chat apps. Hold to record and let go
+  to send, as before; slide up while holding to lock it (a lock shows over the field), or just
+  tap it to start locked — then a stop button sends and an ✕ throws the recording away. Slide
+  left while holding to throw it away too.
+- Android app: folding the keyboard away no longer shows *Not up to date: Cannot reach …:
+  stopped.* for a moment. Each step of the keyboard's animation restarted the pane's live view
+  and cut the one still connecting, which the app took for a lost connection; now a stop while
+  connecting is no failure, and a new size is taken once the screen has settled — one reconnect
+  per fold instead of four or five. A connection that is really lost is still said.
+
 ## 0.21.171 — 2026-12-12
 
 - *Later at the computer*: mark a session as one that wants you once you sit at a keyboard

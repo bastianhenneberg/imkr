@@ -524,6 +524,10 @@ class ScreenshotTest {
         dictating("dictate_recording", offered.copy(phase = DictationPhase.Recording))
 
     @Test
+    fun `locked, a shut lock shows, the microphone is a stop button with a cancel beside it`() =
+        dictating("dictate_locked", offered.copy(phase = DictationPhase.Recording, locked = true, seconds = 12))
+
+    @Test
     fun `let go, the text waits in the field`() =
         dictating("dictate_text", offered, draft = "Der Keeper soll die Pane rebasen und den Commit pushen.")
 

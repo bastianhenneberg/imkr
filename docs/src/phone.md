@@ -274,7 +274,9 @@ machine whose imkr is older (no `rect`) the layout shows the panes side by side.
 
 A pane opens at the phone's size (*Phone size*: the phone symbol in the pane's bar, filled while
 on; on by default): it gets as many columns and rows as fit the screen at 12 sp, so Claude Code and
-other programs draw themselves for the phone and stay readable. Turning the phone or opening the keyboard gives it the new size at once. Leave the
+other programs draw themselves for the phone and stay readable. Turning the phone or opening the
+keyboard gives it the new size once the screen has settled (a quarter of a second), the text there
+showing meanwhile: the keyboard folding away is one new size, not one per step. Leave the
 pane, or the app, and it gets its own size back; should the phone just vanish (no network, the app
 killed), it does so 12 seconds after the last read. Switched off, the pane keeps its size on the
 machine and its text the same readable 12 sp: a wide pane is wider than the screen, drag to move
@@ -301,16 +303,25 @@ refuses it).
 **Dictation.** When the machine has a speech-to-text service set up (`[transcribe]` in its
 config, see [below](#a-whisper-service-for-dictation)), a microphone sits in the field before
 the send arrow; without one there is none, and the phone keyboard's own dictation works as
-before. Hold the microphone and speak, let go: the recording goes over the paired connection to
-`imkr remote`, which hands it to the service, and the text lands in the field at the cursor, a
-space apart from the words around it, to read and correct before you send it. It is never sent
-by itself. Above the field a line says *Listening 0:07, release to stop* while recording and
-*Turning speech into text…* after. A recording stops by itself at two minutes, and what was said
-goes. A screen reader starts with one activation and stops with the next.
+before. It works like voice messages in chat apps:
+
+- **Hold** the microphone and speak, let go: the recording goes over the paired connection to
+  `imkr remote`, which hands it to the service, and the text lands in the field at the cursor, a
+  space apart from the words around it, to read and correct before you send it.
+- **Slide up** while holding and it locks (the open lock above the field shuts): it records on
+  with the finger off. A **tap** starts it locked straight away. Locked, the microphone turns into
+  a stop button — tap it to send the recording — with an ✕ beside it to throw it away.
+- **Slide left** while holding and the recording is thrown away, nothing goes to the machine.
+
+The text is never sent to the pane by itself. Above the field a line says *Listening 0:07:
+release to send, slide up to lock, left to cancel* while held, *Listening 0:07, locked: stop to
+send* while locked and *Turning speech into text…* after. A recording stops by itself at two
+minutes, and what was said goes. A screen reader starts a locked recording with one activation
+and stops it with the next.
 
 The app asks for the microphone at the first press, not before; refused, it says so, and once
 Android will not ask again it points to Android's settings. It records only while the button is
-held and the app is in front: leaving the app drops the recording. The recording lives in
+held or locked and the app is in front: leaving the app drops the recording. The recording lives in
 memory, on the phone and on the machine, and is never written to disk; neither its sound nor its
 text goes into a log (`remote.log` notes how many kB and how long). When the service is off,
 slow or out of memory, the line says what the machine said (*the speech-to-text service at

@@ -5,6 +5,7 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertTouchHeightIsEqualTo
 import androidx.compose.ui.test.assertTouchWidthIsEqualTo
@@ -12,6 +13,7 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
@@ -60,6 +62,8 @@ class DictateScreenTest {
             }
         }
 
+    private val density get() = compose.density.density
+
     private val offered = DictationUi(offered = true, limitSeconds = 120)
 
     /** What the screen shows of dictation now: changed in place, the screen set up once. */
@@ -81,6 +85,10 @@ class DictateScreenTest {
     private fun allowMicrophone() {
         shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.RECORD_AUDIO)
     }
+
+    /** Past the slides the button locks and cancels at (56 and 80 dp), in pixels. */
+    private val lockSlidePx get() = 64 * density
+    private val cancelSlidePx get() = 90 * density
 
     @Test
     fun `without a service at the machine there is no microphone`() {
@@ -116,6 +124,17 @@ class DictateScreenTest {
         assertEquals(listOf("Start", "Cancel"), asked)
     }
 
+    /** Held while it leaves the screen (another finger switched the input): no recording runs on unseen. */
+    @Test
+    fun `held while the microphone goes away, the recording is dropped`() {
+        allowMicrophone()
+        show(offered)
+        compose.onNodeWithTag(DICTATE_TAG).performTouchInput { down(center) }
+        compose.waitForIdle()
+        show(DictationUi())
+        assertEquals(listOf("Start", "Cancel"), asked)
+    }
+
     @Test
     fun `without the permission a press records nothing`() {
         show(offered)
@@ -129,19 +148,90 @@ class DictateScreenTest {
     }
 
     @Test
-    fun `a screen reader starts with one activation and stops with the next`() {
+    fun `slid up while held it locks, and letting go then does not stop it`() {
         allowMicrophone()
         show(offered)
-        compose.onNodeWithContentDescription("Hold to dictate").performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNodeWithTag(DICTATE_TAG).performTouchInput {
+            down(center)
+            advanceEventTime(300)
+            repeat(SLIDE_STEPS) {
+                moveBy(Offset(0f, -lockSlidePx / SLIDE_STEPS))
+                advanceEventTime(20)
+            }
+            advanceEventTime(800)
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(listOf("Start", "Lock"), asked)
+    }
+
+    @Test
+    fun `a tap starts it locked`() {
+        allowMicrophone()
+        show(offered)
+        compose.onNodeWithTag(DICTATE_TAG).performTouchInput {
+            down(center)
+            advanceEventTime(120)
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(listOf("Start", "Lock"), asked)
+    }
+
+    @Test
+    fun `slid left while held it is thrown away`() {
+        allowMicrophone()
+        show(offered)
+        compose.onNodeWithTag(DICTATE_TAG).performTouchInput {
+            down(center)
+            advanceEventTime(300)
+            repeat(SLIDE_STEPS) {
+                moveBy(Offset(-cancelSlidePx / SLIDE_STEPS, 0f))
+                advanceEventTime(20)
+            }
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(listOf("Start", "Cancel"), asked)
+    }
+
+    @Test
+    fun `held an open lock shows, locked a shut lock with a stop and a cancel button`() {
+        allowMicrophone()
         show(offered.copy(phase = DictationPhase.Recording))
-        compose.onNodeWithContentDescription("Hold to dictate").performSemanticsAction(SemanticsActions.OnClick)
-        assertEquals(listOf("Start", "Stop"), asked)
+        compose.onNodeWithTag(DICTATE_HELD_TAG).assertExists()
+        compose.onNodeWithTag(DICTATE_LOCKED_TAG).assertDoesNotExist()
+        compose.onNodeWithTag(DICTATE_CANCEL_TAG).assertDoesNotExist()
+        show(offered.copy(phase = DictationPhase.Recording, locked = true, seconds = 7))
+        compose.onNodeWithTag(DICTATE_LOCKED_TAG).assertExists()
+        compose.onNodeWithTag(DICTATE_HELD_TAG).assertDoesNotExist()
+        compose.onNodeWithText("Listening 0:07, locked: stop to send").assertExists()
+        compose.onNodeWithContentDescription("Stop dictating and send").assertExists()
+        compose.onNodeWithTag(DICTATE_TAG).performTouchInput {
+            down(center)
+            advanceEventTime(80)
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(listOf("Stop"), asked)
+        compose.onNodeWithContentDescription("Cancel dictating").performClick()
+        assertEquals(listOf("Stop", "Cancel"), asked)
+    }
+
+    @Test
+    fun `a screen reader starts it locked with one activation and stops it with the next`() {
+        allowMicrophone()
+        show(offered)
+        compose.onNodeWithContentDescription(DICTATE).performSemanticsAction(SemanticsActions.OnClick)
+        show(offered.copy(phase = DictationPhase.Recording, locked = true))
+        compose.onNodeWithContentDescription("Stop dictating and send").performSemanticsAction(SemanticsActions.OnClick)
+        assertEquals(listOf("Start", "Lock", "Stop"), asked)
     }
 
     @Test
     fun `the line over the input says what dictation does and what went wrong`() {
         show(offered.copy(phase = DictationPhase.Recording))
-        compose.onNodeWithText("Listening 0:00, release to stop").assertExists()
+        compose.onNodeWithText("Listening 0:00: release to send, slide up to lock, left to cancel").assertExists()
         show(offered.copy(phase = DictationPhase.Turning))
         compose.onNodeWithText("Turning speech into text…").assertExists()
         val failed = "the speech-to-text service at 127.0.0.1:8092 failed (502)"
@@ -151,5 +241,10 @@ class DictateScreenTest {
         compose.onNodeWithText("allow it for imkr in Android's settings", substring = true).assertExists()
         show(offered.copy(note = DictationNote.LimitReached))
         compose.onNodeWithText("Stopped at 2 minutes: the text so far is in the field.").assertExists()
+    }
+
+    private companion object {
+        const val DICTATE = "Dictate: hold, or tap to lock"
+        const val SLIDE_STEPS = 8
     }
 }

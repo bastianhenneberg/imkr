@@ -145,13 +145,62 @@ class DictationTest {
         }
 
     @Test
-    fun `let go at once, nothing is sent and the press is explained`() =
+    fun `stopped at once, nothing is sent and the press is explained`() =
         runTest(main.dispatcher) {
             microphone.heard = ByteArray(Microphone.BYTES_PER_SECOND / 10)
             val dictation = dictation()
             speak(dictation)
             assertTrue(client.dictated.isEmpty())
-            assertEquals(DictationNote.HoldLonger, dictation.state.value.note)
+            assertEquals(DictationNote.TooShort, dictation.state.value.note)
+        }
+
+    @Test
+    fun `locked, it records on without the finger until stopped, then the text lands in the field`() =
+        runTest(main.dispatcher) {
+            client.spoken = { "run the tests" }
+            val dictation = dictation()
+            dictation.start()
+            dictation.lock()
+            assertTrue(dictation.state.value.locked)
+            // Long after a hand would have let go: still recording.
+            advanceTimeBy(30.seconds)
+            assertEquals(DictationPhase.Recording, dictation.state.value.phase)
+            assertEquals(1, microphone.running)
+            assertTrue(client.dictated.isEmpty())
+            dictation.stop()
+            settle()
+            assertEquals(0, microphone.running)
+            assertEquals(1, client.dictated.size)
+            assertEquals("run the tests", draft.text.toString())
+            assertFalse(dictation.state.value.locked)
+            assertEquals(DictationPhase.Idle, dictation.state.value.phase)
+        }
+
+    @Test
+    fun `locked and cancelled, nothing goes to the machine`() =
+        runTest(main.dispatcher) {
+            val dictation = dictation()
+            dictation.take(DictateStep.Start)
+            dictation.take(DictateStep.Lock)
+            advanceTimeBy(5.seconds)
+            dictation.take(DictateStep.Cancel)
+            settle()
+            assertEquals(0, microphone.running)
+            assertTrue(client.dictated.isEmpty())
+            assertEquals("", draft.text.toString())
+            assertEquals(DictationUi(offered = true, limitSeconds = 120, seconds = 5), dictation.state.value)
+        }
+
+    @Test
+    fun `nothing to lock when nothing records`() =
+        runTest(main.dispatcher) {
+            val dictation = dictation()
+            dictation.lock()
+            assertFalse(dictation.state.value.locked)
+            speak(dictation)
+            // Over: a late lock does not stick to the next recording.
+            dictation.lock()
+            assertFalse(dictation.state.value.locked)
         }
 
     @Test
