@@ -31,6 +31,7 @@ import uniffi.imkr_mobile.PaneFit
 import uniffi.imkr_mobile.PaneScreen
 import uniffi.imkr_mobile.PaneUpdate
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -54,9 +55,16 @@ class PaneWatchingTest {
     /** Where the core's blocking calls run when a watch waits, as on Dispatchers.IO. */
     private val thread = Executors.newSingleThreadExecutor()
 
+    /**
+     * A watch still waiting on the [thread] resumes the view model's coroutine
+     * on Dispatchers.Main when it is interrupted. Waiting for that here, while
+     * [main] is still set, keeps it out of the next test: after resetMain it
+     * would fail there ("Dispatchers.Main was accessed …").
+     */
     @After
     fun stopThread() {
         thread.shutdownNow()
+        assertTrue("the watch thread did not stop", thread.awaitTermination(STOP_SECONDS, TimeUnit.SECONDS))
     }
 
     private fun viewModel(io: CoroutineDispatcher = main.dispatcher) =
@@ -226,5 +234,8 @@ class PaneWatchingTest {
 
         const val ROUNDS = 300
         const val PAUSE_MS = 10L
+
+        /** Long enough for an interrupted watch to give up its thread. */
+        const val STOP_SECONDS = 5L
     }
 }
