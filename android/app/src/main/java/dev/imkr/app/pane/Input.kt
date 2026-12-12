@@ -34,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -67,8 +68,16 @@ internal fun Input(
     var direct by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(FIELD_CORNER)
     val colors = MaterialTheme.colorScheme
-    // One line sits centred beside the controls; more grow the field.
-    val text = Modifier.heightIn(min = CONTROL).padding(vertical = TEXT_PADDING)
+    val style =
+        MaterialTheme.typography.bodyMedium.copy(
+            fontFamily = FontFamily.Monospace,
+            color = colors.onSurface,
+        )
+    // Each line sits centred beside the controls, the last one too as the
+    // text grows: one line is as high as they are, each further line adds
+    // its own height above.
+    val line = with(LocalDensity.current) { style.lineHeight.toDp() }
+    val text = Modifier.heightIn(min = CONTROL).padding(vertical = ((CONTROL - line) / 2).coerceAtLeast(0.dp))
     Row(
         Modifier
             .fillMaxWidth()
@@ -89,11 +98,7 @@ internal fun Input(
                 state = draft,
                 modifier = Modifier.fillMaxWidth(),
                 lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = INPUT_LINES),
-                textStyle =
-                    MaterialTheme.typography.bodyMedium.copy(
-                        fontFamily = FontFamily.Monospace,
-                        color = colors.onSurface,
-                    ),
+                textStyle = style,
                 cursorBrush = SolidColor(colors.primary),
                 // Commands, not prose: the keyboard neither corrects nor capitalises.
                 keyboardOptions =
@@ -214,9 +219,6 @@ private val FIELD_PADDING = 4.dp
  * high the text grows. One line high, the field is round at both ends.
  */
 private val FIELD_CORNER = CONTROL / 2 + FIELD_PADDING
-
-/** Above and below the text, within the controls' height while it is one line. */
-private val TEXT_PADDING = 4.dp
 
 /** The controls' symbols. */
 private val ICON = 20.dp

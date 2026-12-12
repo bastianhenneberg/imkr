@@ -6,7 +6,9 @@
   rounded corner. The field's corners grew rounder than the circles in them once it was taller
   than one line, so the arrow (and the keyboard symbol) touched the edge; now the corners
   follow the circles at every height, and the controls keep the same distance to the edge as
-  on one line — with the microphone, stop and cancel too.
+  on one line — with the microphone, stop and cancel too. They also stay centred on the last
+  line as the text grows: the second line no longer pushes the first one up and leaves the
+  last 4 dp below the arrow. Four lines take 104 dp instead of 96.
 
 ## 0.21.172 — 2026-12-12
 
