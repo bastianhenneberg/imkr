@@ -607,8 +607,11 @@ mod tests {
     fn another_machines_events_reach_the_phone_once() {
         let (a, b) = (scratch("relay-a"), scratch("relay-b"));
         let waiting = spool(&b, &blocked(1)).unwrap();
-        // Met the first time: what waits there already rings nowhere.
-        assert_eq!(relayed(&a, listed_by(&b, None)), []);
+        // Met the first time: what waits there already rings nowhere,
+        // also from an answer that carries it (A lost its marks).
+        let listed = listed_by(&b, Some("0"));
+        assert_eq!(listed.events.len(), 1);
+        assert_eq!(relayed(&a, listed), []);
         assert_eq!(load(&a), []);
         assert_eq!(load_taken(&a)["desktop"], waiting);
         let mut event = blocked(7);
