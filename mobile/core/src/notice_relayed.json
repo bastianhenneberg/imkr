@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "kind": "blocked",
+  "machine": "desktop",
+  "session": "php",
+  "pane": 7,
+  "window": 2,
+  "agent": "claude",
+  "text": "needs you",
+  "id": 1765432100002,
+  "host": "desktop"
+}

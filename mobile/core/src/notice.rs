@@ -69,7 +69,8 @@ pub struct Notice {
     pub kind: NoticeKind,
     pub machine: String,
     /// The machine as `Machine::host` names it, `None` for the one paired:
-    /// with `session` and `pane` where a tap goes.
+    /// with `session` and `pane` where a tap goes. The paired machine
+    /// names it when it passes on another machine's event.
     pub host: Option<String>,
     pub session: String,
     pub pane: u64,
@@ -132,6 +133,8 @@ pub(crate) fn notice_from(text: &str) -> Result<Notice, NoticeError> {
         id: Option<u64>,
         #[serde(default)]
         question: Option<u32>,
+        #[serde(default)]
+        host: Option<String>,
     }
     let wire: Wire = serde_json::from_str(text).map_err(|_| NoticeError::NotANotice)?;
     if wire.v > VERSION {
@@ -141,7 +144,7 @@ pub(crate) fn notice_from(text: &str) -> Result<Notice, NoticeError> {
     Ok(Notice {
         kind,
         machine: wire.machine,
-        host: None,
+        host: wire.host.filter(|host| !host.is_empty()),
         session: wire.session,
         pane: wire.pane,
         window: wire.window,
@@ -189,6 +192,20 @@ mod tests {
             let text = PUSHED.replace("blocked", name);
             assert_eq!(parse_notice(text.into_bytes()).unwrap().kind, kind);
         }
+    }
+
+    #[test]
+    fn another_machines_event_opens_its_pane_there() {
+        // `src/live.rs` checks what it passes on against the same file.
+        let notice = parse_notice(include_bytes!("notice_relayed.json").to_vec()).unwrap();
+        assert_eq!(notice.host.as_deref(), Some("desktop"));
+        assert_eq!(notice.machine, "desktop");
+        assert_eq!((notice.session.as_str(), notice.pane), ("php", 7));
+        // The paired machine's own events open there.
+        assert_eq!(parse_notice(PUSHED.as_bytes().to_vec()).unwrap().host, None);
+        let empty =
+            include_str!("notice_relayed.json").replace(r#""host": "desktop""#, r#""host": """#);
+        assert_eq!(parse_notice(empty.into_bytes()).unwrap().host, None);
     }
 
     #[test]
