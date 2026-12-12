@@ -213,7 +213,9 @@ For scripts and agents:
                 spawn (a codex keeper's bees are codex), in its account
                 while that is below 90 %, else the freest. Prints
                 its address. An agent that asks something first (trust the
-                folder?) is left asking: exit 1. A --dir that is not
+                folder?) or does not show it is ready (its input line
+                drawn, or idle said by its hook) within 2 minutes is
+                left as it is, nothing typed: exit 1. A --dir that is not
                 there (~ is the target machine's home) starts nothing
   spawn NAME --role reviewer --commits A..B [--level kurz|voll] [--print]
         [--dir REPO] [--brief FILE|-] [same options]

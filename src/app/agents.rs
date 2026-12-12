@@ -76,12 +76,13 @@ impl App {
         }
         for (&id, &(state, _)) in &seen {
             let was = self.agents.get(&id).map(|(s, _)| *s);
+            // Quiet after work, unless there was no turn: an agent that
+            // has just started, or whose input still stands unsent.
+            let finished = state == AgentState::Idle
+                && matches!(was, Some(AgentState::Working | AgentState::Blocked))
+                && !self.no_turn_yet(id);
             let kept = match state {
-                AgentState::Idle
-                    if matches!(was, Some(AgentState::Working | AgentState::Blocked)) =>
-                {
-                    Some(AgentState::Done)
-                }
+                AgentState::Idle if finished => Some(AgentState::Done),
                 AgentState::Working | AgentState::Blocked | AgentState::Failed
                     if was != Some(state) =>
                 {
@@ -133,10 +134,7 @@ impl App {
                     self.notify_desktop(id, "failed", &what);
                 }
             }
-            if state == AgentState::Idle
-                && matches!(was, Some(AgentState::Working | AgentState::Blocked))
-                && !in_view
-            {
+            if finished && !in_view {
                 self.unseen.insert(id);
                 self.notify(id, "done", "is done");
             }

@@ -616,12 +616,23 @@ fn existing_dir(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Waits until the agent in `pane` is idle twice in a row (a program that
-/// is still drawing its first screen can look quiet for a moment), or
-/// asks something.
+/// Waits until the agent in `pane` is ready for its briefing (`ready_now`)
+/// twice in a row (a program that is still drawing its first screen can
+/// look quiet for a moment), or asks something.
+///
+/// Quiet alone was taken for ready, and was not: an agent that is slow to
+/// come up — an update check, a version manager asking something — writes
+/// nothing for seconds. Measured with Claude Code 2.1.341 behind a start
+/// that is silent for 4 s: the briefing was typed in before Claude Code ran,
+/// stood unsent in its input line once it did, and 2 of 2 bees never began.
+/// Typed into a version manager's question instead, it answered that.
+///
+/// What never shows it is ready within `READY_WITHIN` counts as asking
+/// something: nothing is typed in blind, and the caller is told what to
+/// look at and what to send afterwards (`waits_for_answer`).
 fn wait_ready(socket: &Path, pane: PaneId, name: &str) -> Result<Ready> {
     let start = Instant::now();
-    let mut quiet = 0;
+    let mut ready = 0;
     loop {
         let panes = client::request_at(socket, Request::List)?;
         let entry = panes
@@ -632,26 +643,39 @@ fn wait_ready(socket: &Path, pane: PaneId, name: &str) -> Result<Ready> {
             .with_context(|| format!("the agent in {name} ended right away"))?;
         let state = entry["state"].as_str().unwrap_or("no agent yet");
         match state {
-            "idle" | "done" => {
-                quiet += 1;
-                if quiet >= 2 {
-                    return Ok(Ready::Idle);
-                }
-            }
             "blocked" => return Ok(Ready::Asking),
             "failed" => bail!(
                 "the agent in {name} failed while starting, see `imkr -s {name} read --pane {pane}`"
             ),
-            _ => quiet = 0,
+            _ => {}
+        }
+        let now = ready_now(
+            matches!(state, "idle" | "done"),
+            entry["program"].as_str().unwrap_or_default(),
+            entry["input_empty"].as_bool(),
+            entry["reported"].as_str() == Some("idle"),
+        );
+        ready = if now { ready + 1 } else { 0 };
+        if ready >= 2 {
+            return Ok(Ready::Idle);
         }
         if start.elapsed() > READY_WITHIN {
-            bail!(
-                "the agent in {name} was not ready in {} s ({state}), see `imkr -s {name} read --pane {pane}`",
-                READY_WITHIN.as_secs()
-            );
+            return Ok(Ready::Asking);
         }
         std::thread::sleep(Duration::from_millis(700));
     }
+}
+
+/// Whether an agent `program` is ready for its briefing right now: quiet
+/// (`quiet`), and showing it. An agent whose input line imkr can see
+/// (`agent::shows_input`, Claude Code and Codex) shows it by having drawn
+/// that line empty (`input_empty`, `None` while none is seen); any other by
+/// a framed input line seen empty or by saying it is idle through its hook
+/// or extension (`said_idle`; pi says so when it starts). An agent that
+/// does neither is never typed into blind.
+fn ready_now(quiet: bool, program: &str, input_empty: Option<bool>, said_idle: bool) -> bool {
+    let drawn = input_empty == Some(true);
+    quiet && (drawn || (!crate::agent::shows_input(program) && said_idle))
 }
 
 /// The address of `pane` in session `session` on this machine.
@@ -660,12 +684,14 @@ fn address(session: &str, pane: PaneId) -> String {
 }
 
 /// An agent asking something before it starts (e.g. whether to trust a
-/// new folder) is the user's to answer: said with where it is and what
-/// to send afterwards.
+/// new folder), or one that never showed it is ready for its briefing, is
+/// the user's to look at: said with where it is and what to send
+/// afterwards.
 fn waits_for_answer(address: &str, then: &str) -> anyhow::Error {
     anyhow::anyhow!(
-        "{address} is waiting for an answer before it starts (e.g. whether to trust the \
-         folder), nothing was answered for you.\n\
+        "{address} has not shown it is ready for its briefing: it asks something first \
+         (e.g. whether to trust the folder, or a version manager's question) or is \
+         still starting. Nothing was typed or answered for you.\n\
          see it:  imkr read {address}\n\
          then:    {then}"
     )
@@ -1452,6 +1478,32 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// Quiet was taken for ready: a Claude Code that had not drawn its
+    /// input line yet got its briefing typed in, and never sent it.
+    #[test]
+    fn an_agent_is_ready_once_it_shows_its_empty_input_line() {
+        // Quiet, but nothing drawn yet: still starting. Even after its
+        // hook said idle — Claude Code says so before its input line takes
+        // an Enter, and the line is what imkr can see.
+        assert!(!ready_now(true, "claude", None, false));
+        assert!(!ready_now(true, "claude", None, true));
+        assert!(!ready_now(true, "codex", None, false));
+        // Something stands in it already: not for the briefing.
+        assert!(!ready_now(true, "claude", Some(false), true));
+        // Drawn and empty, but still writing: not yet.
+        assert!(!ready_now(false, "claude", Some(true), true));
+        assert!(ready_now(true, "claude", Some(true), false));
+        assert!(ready_now(true, "codex", Some(true), false));
+        // pi: no input line imkr knows, its extension says idle at start.
+        assert!(!ready_now(true, "pi", None, false));
+        assert!(ready_now(true, "pi", None, true));
+        assert!(!ready_now(false, "pi", None, true));
+        // Any agent with a framed input line seen empty.
+        assert!(ready_now(true, "opencode", Some(true), false));
+        // Quiet and nothing else: never typed into blind.
+        assert!(!ready_now(true, "aider", None, false));
     }
 
     #[test]

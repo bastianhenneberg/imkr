@@ -722,7 +722,13 @@ imkr spawn api-fix --brief briefings/api-fix.md --host server --dir ~/src/api
 It starts session `api-fix` with the default agent (with `--worktree` in a new git worktree
 `api-fix` of the repository, as `imkr worktree` makes them), waits until the agent is ready and
 sends it the briefing as its first message, from the pane it was called in, so answers come
-back with `imkr msg`. `--account NAME` starts the bee in that account — a used-up default
+back with `imkr msg`. Ready is something the agent shows, not a quiet screen: Claude Code and
+Codex once they have drawn their input line empty, pi once its extension says it is idle, any
+other agent once its framed input line is seen empty. An agent that is slow to come up — an
+update check, a version manager asking whether to trust a file — writes nothing for seconds, and
+a briefing typed in then stood unsent in Claude Code's input line once it ran (or answered the
+version manager's question). If it shows nothing within two minutes, nothing is typed in: spawn
+says where the bee waits and what to send, as for a question (below). `--account NAME` starts the bee in that account — a used-up default
 account does not stop the keeper from starting the next bee.
 
 Keeper and bee are pane 0 of window 1: the agent is typed into the session's first shell, which
@@ -940,6 +946,13 @@ failed and has stayed so for ten seconds:
 [imkr] bee api-fix (claude@server:api-fix/0) is not done yet, it waits for its background jobs: 1 shell
 ```
 
+A bee that has had no turn is never told as done, nor shown as `✦ done`: nothing has reached
+its agent yet (no prompt it took, no Enter of yours while it was in front), it has just started
+and taken no prompt since, or what imkr typed in still stands unsent in its input line. Its
+start alone — the shell, an update notice, its first screen — looked like work and then like a
+stop, and a bee whose briefing never went off was reported done. If its briefing stays unsent,
+the keeper hears that after ten minutes, as for any message that does not arrive.
+
 Once per stop: the same state is told again only after the bee took a new prompt (or worked for
 half a minute on end, for an agent that does not report its prompts), so a flicker between idle
 and working says nothing. What it said last comes from above its input line, not Claude Code's
@@ -1071,8 +1084,10 @@ answers are a file of their own, `~/.local/state/imkr/answers/SESSION.json`, und
 the board. `antwort` works as well as `answer`, `-s` names another session.
 
 An agent that asks something before it starts — Claude Code's "trust this folder?" in a new
-worktree — is left asking: nothing is answered for you. `imkr spawn` says where it waits and
-what to send once you answered, and ends with an error.
+worktree, a version manager's question in front of it — is left asking: nothing is answered for
+you, and nothing is typed in. `imkr spawn` says where it waits and what to send once you
+answered, and ends with an error. The same for an agent that has not shown it is ready after two
+minutes.
 
 ### Other people's imkrs
 

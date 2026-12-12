@@ -382,6 +382,18 @@ pub struct Pane {
     /// `UserPromptSubmit` hook). Counts up only; the one proof that what
     /// imkr typed here really went off.
     pub prompts: u64,
+    /// Its agent said it started (`SessionStart`) and has taken no prompt
+    /// since. What it showed before — the shell, an update check, its
+    /// first screen — looked like work and was none: an agent that goes
+    /// quiet now has started, it is not done (`App::no_turn_yet`).
+    pub fresh_start: bool,
+    /// Something reached its agent: a prompt it said it took, input imkr
+    /// typed in that it took (`App::check_entered`), Enter from the user
+    /// while it was in front, or it came over from another server and its
+    /// past is not known here. Until then, going quiet after output is no
+    /// turn ending — a bee whose briefing never arrived was reported
+    /// done (`App::no_turn_yet`).
+    addressed: Cell<bool>,
     /// The prompts the agent said it took, newest last, with the count it
     /// had when it took each. `Pane::prompts` alone cannot say whether a
     /// *particular* message went off — an agent raises it with
@@ -711,6 +723,7 @@ impl Pane {
         // `takes_mail`: dropping it would drop a message.
         pane.handed.clone_from(&from.handed);
         pane.came_over = true;
+        pane.addressed.set(true);
         pane.parser.lock_ok().set_title(from.title.clone());
         (*pane.remote.lock_ok()).clone_from(&from.remote);
         // What it wrote was read before the handover: the pane is not busy
@@ -796,6 +809,8 @@ impl Pane {
             name: None,
             answered: Cell::new(false),
             prompts: 0,
+            fresh_start: false,
+            addressed: Cell::new(false),
             submitted: Vec::new(),
             draft: Cell::new(None),
             draft_length: Cell::new(Some(0)),
@@ -1266,8 +1281,19 @@ impl Pane {
         }
     }
 
+    /// Whether something has reached its agent, see `addressed`.
+    pub fn addressed(&self) -> bool {
+        self.addressed.get()
+    }
+
+    /// Notes that input reached its agent, see `addressed`.
+    pub fn note_addressed(&self) {
+        self.addressed.set(true);
+    }
+
     /// Notes what the user typed here, to hold messages back while a line
-    /// is begun and not sent (`draft_after`).
+    /// is begun and not sent (`draft_after`), and that it reached the agent
+    /// with Enter (`addressed`).
     pub fn note_typed(&self, bytes: &[u8]) {
         match draft_after(bytes) {
             Some(true) => {
@@ -1288,6 +1314,11 @@ impl Pane {
             Some(false) => {
                 self.draft.set(None);
                 self.draft_length.set(Some(0));
+                if bytes.iter().any(|b| matches!(b, b'\r' | b'\n'))
+                    && agent::agent_name(&self.foreground_argv()).is_some()
+                {
+                    self.addressed.set(true);
+                }
             }
             None => return,
         }
@@ -1298,6 +1329,8 @@ impl Pane {
     /// a typed message can be proven to have gone off.
     pub fn note_prompt(&mut self, prompt: Option<String>) {
         self.prompts += 1;
+        self.fresh_start = false;
+        self.addressed.set(true);
         if let Some(prompt) = prompt {
             let seen = self.prompts;
             self.submitted.push((seen, prompt));

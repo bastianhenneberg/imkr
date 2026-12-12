@@ -155,6 +155,19 @@ fn send_to_keeper(to: &str, from: &str, text: &str) {
     });
 }
 
+/// Whether an agent that went quiet has had no turn to be done with:
+/// nothing has reached it yet (`addressed`: no prompt it took, no input
+/// it took, no Enter from the user), it has just started and taken no
+/// prompt since (`fresh_start`), or what imkr typed in stands unsent in its
+/// input line (`unsent`).
+///
+/// Quiet after output was all "done" asked for, and a starting agent
+/// writes plenty: a bee whose briefing stood unsent in its input line was
+/// told to its keeper as "done", and the keeper took it for finished.
+fn no_turn(addressed: bool, fresh_start: bool, unsent: bool) -> bool {
+    !addressed || fresh_start || unsent
+}
+
 pub(super) fn enter_again(took: bool, typed_since: bool, shown: bool) -> bool {
     !took && !typed_since && shown
 }
@@ -467,6 +480,7 @@ impl App {
         let mut again = Vec::new();
         let mut confirmed = Vec::new();
         let mut late = Vec::new();
+        let mut reached = Vec::new();
         self.entered.retain_mut(|e| {
             let Some(&(_, working, typed_since, shown, took, proves)) =
                 now.iter().find(|(pane, ..)| *pane == e.pane)
@@ -481,6 +495,7 @@ impl App {
                 if e.seq != 0 {
                     confirmed.push((e.pane, e.seq));
                 }
+                reached.push(e.pane);
                 return false;
             }
             // Gone from the screen: nothing is standing in an input line,
@@ -495,6 +510,7 @@ impl App {
             // can. Keep watching those until it says it took it, or until
             // it is overdue.
             if !shown && !proves {
+                reached.push(e.pane);
                 return false;
             }
             // Said once, and only about a real message.
@@ -534,6 +550,11 @@ impl App {
             self.flash = Some(format!(
                 "⏎ pane {pane} reported no turn after what was typed in: Enter sent again"
             ));
+        }
+        for pane in reached {
+            if let Some(p) = self.panes.get(&pane) {
+                p.note_addressed();
+            }
         }
         for (pane, seq) in confirmed {
             self.note_became(pane, protocol::MailWhat::Confirmed, None, seq);
@@ -777,6 +798,19 @@ impl App {
             .iter()
             .filter(|e| e.pane == id)
             .any(|e| !self.took_input(pane, e) && typed_still_shown(pane, &e.text))
+    }
+
+    /// Whether the agent in pane `id`, quiet now, has had no turn to report
+    /// as done (`no_turn`).
+    pub(super) fn no_turn_yet(&self, id: PaneId) -> bool {
+        let Some(pane) = self.panes.get(&id) else {
+            return false;
+        };
+        no_turn(
+            pane.addressed(),
+            pane.fresh_start,
+            self.typed_unconfirmed(id),
+        )
     }
 
     /// Whether the agent in `pane` has taken what was typed in for
@@ -1187,6 +1221,7 @@ impl App {
                 continue;
             }
             let prompts = pane.prompts;
+            let no_turn_yet = self.no_turn_yet(id);
             let told = self.keeper_told.entry(id).or_insert_with(|| KeeperTold {
                 word: stop_word(state),
                 prompts,
@@ -1214,6 +1249,11 @@ impl App {
                 continue;
             }
             let quiet = matches!(state, AgentState::Idle | AgentState::Done);
+            // Never began: nothing is done. Its briefing standing unsent
+            // is said when it is overdue (`check_entered`).
+            if quiet && no_turn_yet {
+                continue;
+            }
             let screen = pane.screen();
             // Its spinner says it works, whatever it reported: no stop.
             if quiet && crate::pane::shows_working(&screen) {
@@ -1270,9 +1310,23 @@ mod tests {
     use super::super::KeeperTold;
     use super::{
         HOOK_WITHIN, MAIL_OVERDUE, WORK_COUNTS, board_ping, digest_line, drafting_seen,
-        enter_again, fetches_mail, keeper_note, mail_hold, prompt_took, sender_place, shell_hold,
-        stop_word, tells_keeper, waits_for_hook,
+        enter_again, fetches_mail, keeper_note, mail_hold, no_turn, prompt_took, sender_place,
+        shell_hold, stop_word, tells_keeper, waits_for_hook,
     };
+
+    /// A bee whose briefing stood unsent was reported "done": quiet after
+    /// the output of its start is no turn.
+    #[test]
+    fn quiet_after_starting_is_no_turn() {
+        // Nothing has reached it: whatever it wrote was its start.
+        assert!(no_turn(false, false, false));
+        // It said it started and has taken no prompt since.
+        assert!(no_turn(true, true, false));
+        // What imkr typed in stands unsent in its input line.
+        assert!(no_turn(true, false, true));
+        // Something reached it, it took it, nothing stands: a turn.
+        assert!(!no_turn(true, false, false));
+    }
 
     /// Enter goes again only where something is really stuck — never into a
     /// pane somebody has touched since, where it would send what they are

@@ -301,6 +301,11 @@ pub(super) fn send_into(
 /// that what was typed there went off (`Pane::prompts`).
 const PROMPT_EVENT: &str = "UserPromptSubmit";
 
+/// The hook event with which an agent says it has started (Claude Code:
+/// also after `/clear` and on resume), with no turn behind it yet
+/// (`Pane::fresh_start`).
+const START_EVENT: &str = "SessionStart";
+
 /// The account `tool:name` of this machine's store with the store, if
 /// it is logged in.
 fn logged_in_account(
@@ -355,6 +360,9 @@ impl App {
                 // was typed there really went off. What it took is
                 // kept with it, because the count alone proved to be
                 // forgeable.
+                if event.as_deref() == Some(START_EVENT) {
+                    p.fresh_start = true;
+                }
                 if event.as_deref() == Some(PROMPT_EVENT) {
                     p.note_prompt(prompt);
                 }
@@ -869,6 +877,20 @@ impl App {
                     "meta": pane.meta().map(agent::Meta::label),
                     "title": Some(pane.title()).filter(|t| !t.is_empty()),
                     "account": pane.account(),
+                    // Whether its input line is seen empty, `null` where
+                    // imkr sees none: `imkr spawn` types the briefing only
+                    // into an agent that has drawn its input line.
+                    "input_empty": input_standing(
+                        pane.input_line(),
+                        pane.program().as_deref(),
+                        &pane.screen()
+                    )
+                    .map(|text| text.is_empty()),
+                    // What its agent said of itself by hook or extension,
+                    // `null` before it said anything: an agent whose input
+                    // line imkr cannot see is ready for `imkr spawn` once
+                    // it said it is idle.
+                    "reported": pane.reported.map(AgentState::name),
                     "tail": matches!(
                         self.shown_state(id),
                         Some(AgentState::Blocked | AgentState::Done | AgentState::Failed)
