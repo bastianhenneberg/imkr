@@ -392,6 +392,12 @@ class ScreenshotTest {
     }
 
     @Test
+    fun `a draft of two lines keeps the keyboard symbol and the send arrow clear of the corners`() {
+        showPane(draft = TextFieldState("echo the keeper should rebase the pane now and push it"))
+        compose.onRoot().captureRoboImage("src/test/screenshots/pane_two_lines.png")
+    }
+
+    @Test
     fun `typing straight into the pane, the field says so`() {
         showPane()
         // Switched as a screen reader does: no tap, so no ripple caught at some point of it.
@@ -526,6 +532,14 @@ class ScreenshotTest {
     @Test
     fun `locked, a shut lock shows, the microphone is a stop button with a cancel beside it`() =
         dictating("dictate_locked", offered.copy(phase = DictationPhase.Recording, locked = true, seconds = 12))
+
+    @Test
+    fun `locked over two lines of text, cancel, stop and send stay inside the field`() =
+        dictating(
+            "dictate_locked_two_lines",
+            offered.copy(phase = DictationPhase.Recording, locked = true, seconds = 12),
+            draft = "Der Keeper soll die Pane rebasen.",
+        )
 
     @Test
     fun `let go, the text waits in the field`() =

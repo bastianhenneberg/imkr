@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
@@ -64,7 +65,7 @@ internal fun Input(
 ) {
     val canSend = !sending && draft.text.isNotEmpty()
     var direct by remember { mutableStateOf(false) }
-    val shape = MaterialTheme.shapes.extraLarge
+    val shape = RoundedCornerShape(FIELD_CORNER)
     val colors = MaterialTheme.colorScheme
     // One line sits centred beside the controls; more grow the field.
     val text = Modifier.heightIn(min = CONTROL).padding(vertical = TEXT_PADDING)
@@ -206,6 +207,13 @@ internal val CONTROL = 36.dp
 
 /** Between the field's edge and its controls: one line high, the field is [CONTROL] and twice this high. */
 private val FIELD_PADDING = 4.dp
+
+/**
+ * The field's corners: the controls' circles with [FIELD_PADDING] around them,
+ * so the ones in the bottom corners keep that distance to the edge however
+ * high the text grows. One line high, the field is round at both ends.
+ */
+private val FIELD_CORNER = CONTROL / 2 + FIELD_PADDING
 
 /** Above and below the text, within the controls' height while it is one line. */
 private val TEXT_PADDING = 4.dp

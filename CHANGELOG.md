@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Android app: a draft of two or more lines no longer pushes the send arrow into the input's
+  rounded corner. The field's corners grew rounder than the circles in them once it was taller
+  than one line, so the arrow (and the keyboard symbol) touched the edge; now the corners
+  follow the circles at every height, and the controls keep the same distance to the edge as
+  on one line — with the microphone, stop and cancel too.
+
 ## 0.21.172 — 2026-12-12
 
 - Android app: the microphone works like voice messages in chat apps. Hold to record and let go
