@@ -448,6 +448,8 @@ For scripts and agents:
   outbox        messages waiting here for machines out of reach (they
                 pick them up when they next ask this machine)
   read [ADDRESS|--pane N] [--lines N]   print a pane's screen (here, another session or machine)
+  scroll [--pane N] LINES               turn the wheel over a pane for its program
+                                        (up, negative down): how a phone scrolls an agent
   tap ADDRESS [--every MS] [--max BYTES]
                                         show a pane to a program: JSON lines out
                                         (screen, out, gap, exit), input as JSON lines in
@@ -650,6 +652,7 @@ fn main() -> Result<()> {
         ["boot", ..] => boot::main(&args[1..]),
         ["forget", name] => cli::forget(name),
         ["read", ..] => cli::read(&args[1..]),
+        ["scroll", ..] => cli::scroll(&args[1..]),
         ["wait", ..] => cli::wait(&args[1..]),
         ["hooks", ..] => cli::hooks(&args[1..]),
         ["update"] => cli::update(chosen),

@@ -36,7 +36,8 @@ pub use msg::{cp, msg, outbox, overdue};
 pub use new::{attach_pane, hosted, new, new_hosted};
 pub use operator::{explain, fleet, operator};
 pub use pane::{
-    dirs, later, layout, list, ls, move_window, note, notepad, notify, popup, read, rename, wait,
+    dirs, later, layout, list, ls, move_window, note, notepad, notify, popup, read, rename, scroll,
+    wait,
 };
 pub use plugin::{plugin, plugins};
 pub use run::{run, shell_integration};

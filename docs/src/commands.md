@@ -340,6 +340,8 @@ For scripts and agents:
   outbox        messages waiting here for machines out of reach (they
                 pick them up when they next ask this machine)
   read [ADDRESS|--pane N] [--lines N]   print a pane's screen (here, another session or machine)
+  scroll [--pane N] LINES               turn the wheel over a pane for its program
+                                        (up, negative down): how a phone scrolls an agent
   tap ADDRESS [--every MS] [--max BYTES]
                                         show a pane to a program: JSON lines out
                                         (screen, out, gap, exit), input as JSON lines in

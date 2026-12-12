@@ -575,6 +575,11 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         for_the_user: bool,
     },
+    /// Turns the wheel `lines` notches over pane `pane` for its program,
+    /// positive up to older lines, if it takes the mouse: how a phone
+    /// scrolls a full screen agent. Replies `{"scrolled": bool}`; an older
+    /// server refuses the unknown request.
+    Scroll { pane: PaneId, lines: i32 },
     Send {
         pane: PaneId,
         text: String,

@@ -291,6 +291,29 @@ pub(super) fn find_pane(panes: &serde_json::Value, who: &str) -> Option<PaneId> 
         .and_then(|n| PaneId::try_from(n).ok())
 }
 
+/// `imkr scroll [--pane N] LINES`: turns the wheel LINES notches over a
+/// pane for its program, negative down, if the program takes the mouse
+/// (`Request::Scroll`); prints whether it did. How `imkr remote` scrolls a
+/// full screen agent on another machine for a phone.
+pub fn scroll(args: &[String]) -> Result<()> {
+    const USAGE: &str = "usage: imkr scroll [--pane N] LINES   (positive up, negative down)";
+    if wants_help(args) {
+        println!("{USAGE}");
+        return Ok(());
+    }
+    let mut rest = args.to_vec();
+    let pane = take_pane(&mut rest)?.context("no pane: give --pane N")?;
+    let [lines] = rest.as_slice() else {
+        bail!("{USAGE}");
+    };
+    let lines = lines
+        .parse::<i32>()
+        .with_context(|| format!("{lines:?} is not a number of lines\n{USAGE}"))?;
+    let reply = client::request(Request::Scroll { pane, lines })?;
+    println!("{}", serde_json::json!({ "scrolled": reply["scrolled"] }));
+    Ok(())
+}
+
 /// `imkr wait [--pane N] --until <working|blocked|idle|done|ready> [--timeout S]`
 ///
 /// Waits until the agent in a pane reaches a state, for scripts and agents

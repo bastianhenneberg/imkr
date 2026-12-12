@@ -19,6 +19,10 @@ use super::{
     sat_u16, screen_layout, sidebar_buttons, tab_label,
 };
 
+/// The most notches one `Request::Scroll` turns the wheel: a long way back
+/// to a transcript's end, a few kilobytes to the program.
+const MAX_WHEEL_STEPS: u32 = 1000;
+
 /// The panes' area and the sidebar's, if it is on and there is room for it
 /// next to panes at least as wide.
 /// A focused sidebar is shown even when it is turned off.
@@ -462,6 +466,38 @@ impl App {
         Ok(())
     }
 
+    /// A phone's swipe past the text it holds (`Request::Scroll`): the
+    /// wheel turned `steps` notches over the middle of pane `id`, positive
+    /// up to older lines, when its program takes the mouse (a full screen
+    /// agent scrolling its own transcript). Otherwise nothing, and `false`:
+    /// arrow keys could move a selection in a menu, and the pane's own
+    /// history is what the phone already shows; the view here never moves.
+    pub(super) fn wheel_program(&mut self, id: PaneId, steps: i32) -> Result<bool, String> {
+        let pane = self.panes.get_mut(&id).ok_or(format!("no pane {id}"))?;
+        let (mode, encoding) = {
+            let parser = pane.screen();
+            (
+                parser.screen().mouse_protocol_mode(),
+                parser.screen().mouse_protocol_encoding(),
+            )
+        };
+        let (rows, cols) = pane.size();
+        let kind = if steps > 0 {
+            MouseEventKind::ScrollUp
+        } else {
+            MouseEventKind::ScrollDown
+        };
+        let Some(bytes) =
+            mouse::encode(kind, KeyModifiers::NONE, cols / 2, rows / 2, mode, encoding)
+        else {
+            return Ok(false);
+        };
+        for _ in 0..steps.unsigned_abs().min(MAX_WHEEL_STEPS) {
+            pane.write(&bytes).map_err(|e| format!("{e:#}"))?;
+        }
+        Ok(true)
+    }
+
     /// Selects and copies the word at `at` in pane `id`, for a double click.
     fn select_word(&mut self, id: PaneId, at: (usize, u16)) {
         let Some(pane) = self.panes.get(&id) else {
@@ -625,5 +661,87 @@ mod tests {
         assert_eq!(word_bounds(line, 12), Some((11, 15)));
         assert_eq!(word_bounds(line, 20), Some((18, 27)));
         assert_eq!(word_bounds(line, 5), None);
+    }
+}
+
+#[cfg(test)]
+mod wheel_tests {
+    use std::path::{Path, PathBuf};
+    use std::time::{Duration, Instant};
+
+    use super::App;
+
+    fn log_in(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("imkr-wheel-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join("got")
+    }
+
+    /// An app with pane 7, 12 rows by 60 columns, whose program prints
+    /// `modes` and then writes what it gets to `log`.
+    fn app_with(modes: &str, log: &Path) -> App {
+        let (mut app, rx) = App::for_test();
+        std::mem::forget(rx);
+        let (events, pane_rx) = std::sync::mpsc::channel();
+        std::mem::forget(pane_rx);
+        let script = format!(
+            "stty raw -echo; printf '{modes}ready'; exec cat > '{}'",
+            log.display()
+        );
+        let command = ["sh".to_owned(), "-c".to_owned(), script];
+        let pane = crate::pane::Pane::spawn(
+            crate::pane::Spawn {
+                id: 7,
+                rows: 12,
+                cols: 60,
+                cwd: None,
+                command: &command,
+                socket: Path::new("/nonexistent/imkr-test.sock"),
+                accounts: &std::collections::BTreeMap::default(),
+            },
+            events,
+        )
+        .unwrap();
+        let start = Instant::now();
+        while !log.exists() || !pane.read(None).contains("ready") {
+            assert!(start.elapsed().as_secs() < 10, "the stand-in never started");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        app.panes.insert(7, pane);
+        app
+    }
+
+    fn received(log: &Path) -> String {
+        std::thread::sleep(Duration::from_millis(300));
+        std::fs::read_to_string(log).unwrap()
+    }
+
+    /// A full screen agent that takes the mouse (Claude Code with
+    /// `tui = "fullscreen"`) scrolls its own transcript: the phone's swipe
+    /// reaches it as the wheel over the pane's middle, as at the computer.
+    #[test]
+    fn a_program_that_takes_the_mouse_gets_the_wheel() {
+        let log = log_in("mouse");
+        let mut app = app_with("\\033[?1049h\\033[?1000h\\033[?1006h", &log);
+        assert_eq!(app.wheel_program(7, 2), Ok(true));
+        assert_eq!(app.wheel_program(7, -1), Ok(true));
+        assert_eq!(
+            received(&log),
+            "\x1b[<64;31;7M\x1b[<64;31;7M\x1b[<65;31;7M",
+            "two notches up and one down over row 7, column 31"
+        );
+    }
+
+    /// Without the mouse nothing goes in: arrow keys could move a
+    /// selection in a menu, and a shell's history is the phone's own.
+    #[test]
+    fn a_program_without_the_mouse_gets_nothing() {
+        let log = log_in("none");
+        let mut app = app_with("\\033[?1049h", &log);
+        assert_eq!(app.wheel_program(7, 3), Ok(false));
+        assert_eq!(app.wheel_program(7, -3), Ok(false));
+        assert_eq!(received(&log), "");
+        assert_eq!(app.wheel_program(8, 1), Err("no pane 8".to_owned()));
     }
 }

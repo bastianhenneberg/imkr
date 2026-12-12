@@ -527,6 +527,9 @@ impl App {
                 no_rights,
                 from,
             } => self.send_keys(pane, &text, enter, guard, clear, no_rights, from),
+            Request::Scroll { pane, lines } => self
+                .wheel_program(pane, lines)
+                .map(|scrolled| serde_json::json!({ "scrolled": scrolled })),
             Request::Keys {
                 pane,
                 keys,

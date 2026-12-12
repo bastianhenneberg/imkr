@@ -542,6 +542,12 @@ const COMMANDS: &[Command] = &[
         Addresses,
     ),
     cmd(
+        "scroll",
+        "turn the wheel over a pane for its program",
+        &["--pane"],
+        Nothing,
+    ),
+    cmd(
         "tap",
         "show a pane to a program as JSON lines",
         &["--every", "--max"],

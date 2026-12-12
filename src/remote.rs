@@ -1787,6 +1787,8 @@ fn route(here: &Here, request: &HttpRequest) -> Response {
         }
         ("POST", "/api/send") if request.same_origin() => send(&request.body),
         ("POST", "/api/keys") if request.same_origin() => keys(&request.body),
+        // An imkr before this answers 404: the app says it is too old.
+        ("POST", "/api/scroll") if request.same_origin() => scroll(&request.body),
         ("POST", "/api/read" | "/api/release") if request.same_origin() => match &device {
             Some(device) if request.path == "/api/read" => read(&request.body, &device.name),
             Some(device) => release(&request.body, &device.name),
@@ -2226,6 +2228,51 @@ fn keys(body: &[u8]) -> Response {
     });
     match reply {
         Ok(value) => Response::json(&value),
+        Err(e) => Response::error("409 Conflict", &format!("{e:#}")),
+    }
+}
+
+#[derive(Deserialize)]
+struct ScrollPane {
+    /// Another machine, by the name ssh reaches it by.
+    #[serde(default)]
+    host: Option<String>,
+    session: String,
+    pane: PaneId,
+    /// Wheel notches, positive up to older lines.
+    lines: i32,
+}
+
+/// Turns the wheel over a pane for its program (`Request::Scroll`): the
+/// app's swipe past the text it holds, for a full screen agent. Answers
+/// `{"scrolled": bool}`, false when the program does not take the mouse.
+fn scroll(body: &[u8]) -> Response {
+    let Ok(asked) = serde_json::from_slice::<ScrollPane>(body) else {
+        return Response::error("400 Bad Request", "expected session, pane, lines");
+    };
+    let reply = if let Some(host) = &asked.host {
+        known_machine(host, &asked.session).and_then(|()| {
+            let pane = asked.pane.to_string();
+            let lines = asked.lines.to_string();
+            let args = ["-s", &asked.session, "scroll", "--pane", &pane, &lines];
+            let out =
+                crate::client::remote_output(host, &args, "").map_err(|e| older_there(host, e))?;
+            serde_json::from_str::<serde_json::Value>(out.trim())
+                .with_context(|| format!("{host} answered {:?}", out.trim()))
+        })
+    } else {
+        session_path(&asked.session).and_then(|path| {
+            crate::client::request_at(
+                &path,
+                Request::Scroll {
+                    pane: asked.pane,
+                    lines: asked.lines,
+                },
+            )
+        })
+    };
+    match reply {
+        Ok(value) => Response::json(&serde_json::json!({ "scrolled": value["scrolled"] == true })),
         Err(e) => Response::error("409 Conflict", &format!("{e:#}")),
     }
 }
@@ -4158,6 +4205,35 @@ mod tests {
         // Backspace, the phone typing straight into a pane, is a known key too.
         let reply = keys(r#"{"session":"no/such","pane":0,"keys":["backspace"]}"#);
         assert_eq!(reply.status, "409 Conflict");
+        let _ = std::fs::remove_dir_all(&here.dir);
+    }
+
+    #[test]
+    fn scrolling_wants_a_session_a_pane_and_lines() {
+        let here = here("scroll-check");
+        let token = "ab".repeat(32);
+        with_device(&here, "phone", &token);
+        let bearer = format!("Bearer {token}");
+        let auth = [("authorization", bearer.as_str())];
+        let scroll = |body: &str| ask(&here, "POST", "/api/scroll", &auth, body);
+        for body in [
+            r#"{"session":"work","pane":0}"#,
+            r#"{"session":"work","lines":3}"#,
+            r#"{"session":"work","pane":0,"lines":"3; rm"}"#,
+        ] {
+            assert_eq!(scroll(body).status, "400 Bad Request", "{body}");
+        }
+        let reply = scroll(r#"{"session":"no/such","pane":0,"lines":-3}"#);
+        assert_eq!(reply.status, "409 Conflict");
+        // Not paired: nothing.
+        let reply = ask(
+            &here,
+            "POST",
+            "/api/scroll",
+            &[],
+            r#"{"session":"work","pane":0,"lines":3}"#,
+        );
+        assert_eq!(reply.status, "401 Unauthorized");
         let _ = std::fs::remove_dir_all(&here.dir);
     }
 
