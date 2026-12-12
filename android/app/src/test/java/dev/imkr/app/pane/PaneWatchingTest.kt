@@ -31,6 +31,7 @@ import uniffi.imkr_mobile.PaneFit
 import uniffi.imkr_mobile.PaneScreen
 import uniffi.imkr_mobile.PaneUpdate
 import java.util.concurrent.Executors
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /** A pane watched live: what the machine sends shows at once, nothing is read. */
@@ -168,6 +169,7 @@ class PaneWatchingTest {
             val looking = look(vm)
             until { vm.state.value.text == "at null" }
             vm.fit(phone)
+            advanceTimeBy(SETTLED)
             until { vm.state.value.text == "at 48" }
             assertEquals(listOf(null, phone), watches.map { it.fit })
             until { watches.first().closed }
@@ -184,7 +186,44 @@ class PaneWatchingTest {
             assertEquals(listOf<Any?>("laptop", "work", 3uL, false), client.released.single())
         }
 
+    /**
+     * Folding the keyboard away changes the size at every frame of its
+     * animation (measured: six sizes in 150 ms). Each new watch would cut the
+     * one connecting: one new watch, at the size it rests at; the old screen
+     * stays until then.
+     */
+    @Test
+    fun `a keyboard folding away in steps watches again once, at the size it rests at`() =
+        runTest(main.dispatcher) {
+            client.waits = true
+            script = { it.updates.put(screen("at ${it.fit?.rows}")) }
+            val vm = viewModel(io = thread.asCoroutineDispatcher())
+            look(vm)
+            vm.fit(PaneFit(48u, 22u))
+            until { vm.state.value.text == "at null" }
+            advanceTimeBy(SETTLED)
+            until { vm.state.value.text == "at 22" }
+            for (rows in listOf(23, 28, 32, 38, 41, 43)) {
+                vm.fit(PaneFit(48u, rows.toUShort()))
+                advanceTimeBy(STEP)
+                runCurrent()
+            }
+            assertEquals(2, watches.size)
+            assertFalse(watches.last().stopped)
+            assertEquals("at 22", vm.state.value.text)
+            advanceTimeBy(SETTLED)
+            until { vm.state.value.text == "at 43" }
+            assertEquals(listOf(null, 22, 43), watches.map { it.fit?.rows?.toInt() })
+            assertEquals(null, vm.state.value.readProblem)
+        }
+
     private companion object {
+        /** Longer than the view model waits for a size to rest. */
+        val SETTLED = 300.milliseconds
+
+        /** A frame of the keyboard's animation, as measured. */
+        val STEP = 25.milliseconds
+
         const val ROUNDS = 300
         const val PAUSE_MS = 10L
     }

@@ -30,6 +30,7 @@ import uniffi.imkr_mobile.PaneKey
 import uniffi.imkr_mobile.PaneSpan
 import uniffi.imkr_mobile.PaneUpdate
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 data class PaneUiState(
@@ -279,6 +280,9 @@ class PaneViewModel(
                     launch {
                         try {
                             refits.receive()
+                            // A keyboard opens and folds away in steps: watch again
+                            // once, when the size rests, not at every step.
+                            while (withTimeoutOrNull(SETTLE) { refits.receive() } != null) continue
                             refitted = true
                         } finally {
                             watch.stop()
@@ -378,6 +382,9 @@ class PaneViewModel(
 
         /** The status /api/read answers a pane it cannot read with. */
         const val CONFLICT = 409
+
+        /** A new size is watched with once it stayed this long. */
+        val SETTLE = 250.milliseconds
 
         /** Reading stops this long after the screen stops looking (a rotation is shorter). */
         const val STOP_AFTER_MS = 5_000L

@@ -126,7 +126,11 @@ impl PaneWatch {
             return Ok(None);
         }
         if open.is_none() {
-            *open = Some(self.connect()?);
+            // Stopped while connecting: let go on purpose, nothing to tell.
+            let Some(stream) = self.connect()? else {
+                return Ok(None);
+            };
+            *open = Some(stream);
         }
         let Some(stream) = open.as_mut() else {
             return Ok(None);
@@ -154,7 +158,8 @@ impl PaneWatch {
 }
 
 impl PaneWatch {
-    fn connect(&self) -> Result<Open, ClientError> {
+    /// The open stream; `None` if [`PaneWatch::stop`] came while connecting.
+    fn connect(&self) -> Result<Option<Open>, ClientError> {
         let paired = &self.paired;
         let at = endpoint(&paired.host, paired.port, paired.fingerprint.as_deref())?;
         let head = format!(
@@ -199,13 +204,13 @@ impl PaneWatch {
         let mut state = lock(&self.state);
         if state.stopped {
             let _ = socket.shutdown(Shutdown::Both);
-            return Err(unreachable("stopped".into()));
+            return Ok(None);
         }
         state.socket = Some(socket);
-        Ok(Open {
+        Ok(Some(Open {
             reader: opened.reader,
             lines: Vec::new(),
-        })
+        }))
     }
 }
 
@@ -465,6 +470,54 @@ mod tests {
         );
         assert_eq!(watch.next(), Ok(None));
         go.send(()).unwrap();
+    }
+
+    /// `stop` while `next` is still connecting (the app's view changed
+    /// size again, a keyboard folding away) ends it as quietly as a waiting
+    /// one: nothing to tell the user, no "cannot reach … stopped".
+    #[test]
+    fn stop_while_connecting_is_no_failure() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (asked, connecting) = std::sync::mpsc::channel();
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let served = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            while reader.read_line(&mut line).unwrap() > 2 {
+                line.clear();
+            }
+            asked.send(()).unwrap();
+            // A slow network: the answer comes after the app stopped.
+            let _ = wait.recv_timeout(Duration::from_secs(5));
+            let _ = stream.write_all(STREAM.as_bytes());
+        });
+        let watch = Arc::new(PaneWatch::new(paired(port), None, "work", 1, None));
+        let waiting = {
+            let watch = Arc::clone(&watch);
+            std::thread::spawn(move || watch.next())
+        };
+        connecting.recv_timeout(Duration::from_secs(5)).unwrap();
+        watch.stop();
+        go.send(()).unwrap();
+        assert_eq!(waiting.join().unwrap(), Ok(None));
+        served.join().unwrap();
+    }
+
+    /// The counterpart: a machine that is not there is still said, as
+    /// before, when nobody stopped watching.
+    #[test]
+    fn a_machine_that_is_gone_is_still_unreachable() {
+        let port = {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.local_addr().unwrap().port()
+        };
+        let watch = PaneWatch::new(paired(port), None, "work", 1, None);
+        assert!(
+            matches!(watch.next(), Err(ClientError::Unreachable { .. })),
+            "refused"
+        );
     }
 
     #[test]
