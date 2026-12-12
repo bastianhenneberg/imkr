@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.175 — 2026-12-12
 
 - Android app: the terminal in a pane scrolls. Claude Code in full screen mode (`"tui":
   "fullscreen"`) keeps its transcript itself and the pane has no history, so the phone had
