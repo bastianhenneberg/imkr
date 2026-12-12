@@ -284,6 +284,17 @@ sideways (and up into its history). Pinch to zoom where your fingers are; double
 overview — the whole width on the screen — and again for 12 sp at the left edge and the bottom
 line, where the prompt is. Upright and sideways, with the key bar and the line to type below.
 
+Swipe down over the text to read older output, up to come back. The phone holds a pane's last 200
+lines with their history and scrolls through those itself; new output meanwhile does not move the
+lines you are reading, and at the bottom line the view follows it as before. A full screen agent —
+Claude Code with `"tui": "fullscreen"`, which keeps its transcript itself and has no history in the
+pane — gets the swipe past the text as the mouse wheel over its pane, as at the computer, and
+scrolls its own transcript (so it scrolls at the computer too: it is one program). Only a program
+that takes the mouse gets it; never arrow keys, which could move a choice in a question. While you
+read above the end, a round arrow in the bottom right corner takes you back there in one tap. An
+imkr on the machine from before this says so below the text instead (`imkr scroll`, see
+[commands](commands.html)).
+
 The line to type is one rounded field over the whole width, as in chat apps; it grows with its
 text up to four lines, and longer text scrolls inside it, so the pane above keeps its room with the
 keyboard open too. The round send arrow in its bottom right corner types the text and presses

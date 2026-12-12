@@ -50,6 +50,10 @@ data class PaneUiState(
     val phoneSize: Boolean = true,
     /** The microphone in the input: shown or not, recording, and what to say. */
     val dictation: DictationUi = DictationUi(),
+    /** Wheel notches the pane's program scrolled back from its end for this phone. */
+    val scrolledBack: Int = 0,
+    /** The latest turn of the wheel failed: the machine is too old, or out of reach. */
+    val scrollProblem: Problem? = null,
 )
 
 /**
@@ -127,6 +131,12 @@ class PaneViewModel(
 
     private val phoneSize = MutableStateFlow(sizes.load())
 
+    /** The wheel over the pane, for a program that scrolls its own text. */
+    val wheel =
+        Wheel(viewModelScope) { lines ->
+            withContext(io) { asking { client.scroll(at.host, at.session, at.pane, lines) } }
+        }
+
     /** The size the screen fits, once it was measured. */
     private var measured: PaneFit? = null
 
@@ -167,7 +177,7 @@ class PaneViewModel(
         }
 
     val state: StateFlow<PaneUiState> =
-        combine(reading, typing, phoneSize, dictation.state) { read, typed, phone, spoken ->
+        combine(reading, typing, phoneSize, dictation.state, wheel.state) { read, typed, phone, spoken, wheel ->
             PaneUiState(
                 text = read.text,
                 spans = read.spans,
@@ -177,6 +187,8 @@ class PaneViewModel(
                 unpaired = read.unpaired || typed.unpaired || spoken.problem == Problem.NotPaired,
                 phoneSize = phone,
                 dictation = spoken,
+                scrolledBack = wheel.back,
+                scrollProblem = wheel.problem,
             )
         }.stateIn(
             viewModelScope,

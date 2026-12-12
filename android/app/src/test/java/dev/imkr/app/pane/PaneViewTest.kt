@@ -78,4 +78,35 @@ class PaneViewTest {
         view.toggle(content, viewport)
         assertEquals(listOf(1f, 0f, 0f), listOf(view.zoom, view.x, view.up))
     }
+
+    @Test
+    fun `a drag past the top or the bottom is said, the text stays inside`() {
+        val view = PaneView()
+        // 1500 px of text above the screen: 1000 of the drag move it, 500 are past the top.
+        assertEquals(0f, view.transform(Offset.Zero, Offset(0f, 1000f), 1f, content, viewport))
+        assertEquals(500f, view.transform(Offset.Zero, Offset(0f, 1000f), 1f, content, viewport))
+        assertEquals(1500f, view.up)
+        assertEquals(-300f, view.transform(Offset.Zero, Offset(0f, -1800f), 1f, content, viewport))
+        assertEquals(0f, view.up)
+        // A screen that holds all of it: every drag is past an edge.
+        val screen = Size(1000f, 900f)
+        assertEquals(40f, view.transform(Offset.Zero, Offset(0f, 40f), 1f, screen, viewport))
+        // Not while pinching.
+        assertEquals(0f, view.transform(Offset.Zero, Offset(0f, 400f), 1.5f, screen, viewport))
+    }
+
+    @Test
+    fun `new lines keep the place being read, at the bottom line the view follows`() {
+        val view = PaneView()
+        view.follow(added = 3, line = 20f, content = content, viewport = viewport)
+        assertEquals(0f, view.up)
+        view.transform(Offset.Zero, Offset(0f, 200f), 1f, content, viewport)
+        view.follow(added = 3, line = 20f, content = content, viewport = viewport)
+        assertEquals(260f, view.up)
+        // No higher than the top of the text.
+        view.follow(added = 1000, line = 20f, content = content, viewport = viewport)
+        assertEquals(1500f, view.up)
+        view.toEnd()
+        assertEquals(listOf(1f, 0f, 0f), listOf(view.zoom, view.x, view.up))
+    }
 }

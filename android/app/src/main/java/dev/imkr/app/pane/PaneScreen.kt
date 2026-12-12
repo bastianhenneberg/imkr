@@ -17,6 +17,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -68,7 +69,19 @@ fun PaneScreen(
                 }
             } else {
                 val shown = remember(text, state.spans) { paneText(text, state.spans) }
-                PaneText(shown, view, actions::fit, Modifier.weight(1f).fillMaxWidth())
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    PaneText(shown, view, actions::fit, actions::wheel, Modifier.fillMaxSize())
+                    // Read above the end, here or in the program: one tap back.
+                    if (view.up > 0f || state.scrolledBack > 0) {
+                        ToEnd(
+                            onClick = {
+                                view.toEnd()
+                                actions.toEnd()
+                            },
+                            modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp),
+                        )
+                    }
+                }
             }
             Column(
                 Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -76,6 +89,7 @@ fun PaneScreen(
             ) {
                 state.readProblem?.let { Problem(stringResource(R.string.pane_stale, problemText(it))) }
                 state.sendProblem?.let { Problem(problemText(it)) }
+                state.scrollProblem?.let { Problem(stringResource(R.string.pane_not_scrolled, problemText(it))) }
                 DictationLine(state.dictation)
                 KeyBar(enabled = !state.sending, onKey = actions::key)
                 Input(draft, state.sending, state.dictation, actions)
@@ -132,6 +146,18 @@ private fun PaneBar(
             }
         },
     )
+}
+
+/** Back to the end of the pane's text, under the thumb. */
+@Composable
+private fun ToEnd(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val label = stringResource(R.string.pane_to_end)
+    SmallFloatingActionButton(onClick = onClick, modifier = modifier) {
+        Icon(painterResource(R.drawable.ic_key_down), contentDescription = label)
+    }
 }
 
 /** The notepad's button: its notes waiting for the agent as a small number on it. */

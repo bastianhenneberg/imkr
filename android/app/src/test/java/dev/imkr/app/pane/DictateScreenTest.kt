@@ -49,6 +49,10 @@ class DictateScreenTest {
 
             override fun fit(fit: PaneFit) = Unit
 
+            override fun wheel(lines: Int) = Unit
+
+            override fun toEnd() = Unit
+
             override fun phoneSize(on: Boolean) = Unit
 
             override fun showLayout(on: Boolean) = Unit

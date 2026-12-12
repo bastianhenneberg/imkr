@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- Android app: the terminal in a pane scrolls. Claude Code in full screen mode (`"tui":
+  "fullscreen"`) keeps its transcript itself and the pane has no history, so the phone had
+  nothing to scroll; a swipe past the text now turns the mouse wheel over the pane, as at the
+  computer, and the agent scrolls its transcript — only when the program takes the mouse, never
+  as arrow keys. A pane with history (a shell) scrolls on the phone through the 200 lines it
+  holds, and new output no longer moves the lines being read. A round arrow in the corner goes
+  back to the end. An older imkr on the machine says so instead of scrolling.
+- `imkr scroll [--pane N] LINES` and `POST /api/scroll` (`Request::Scroll`): turn the wheel over
+  a pane for its program, how `imkr remote` scrolls a full screen agent here and on another
+  machine.
+
 ## 0.21.174 — 2026-12-12
 
 - `imkr spawn` sends the briefing only once the agent shows it is ready, and it goes off. An

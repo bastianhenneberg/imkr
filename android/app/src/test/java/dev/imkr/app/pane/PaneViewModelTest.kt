@@ -336,4 +336,60 @@ class PaneViewModelTest {
         assertTrue(client.closed)
         scope.cancel()
     }
+
+    @Test
+    fun `turns of the wheel asked for meanwhile go as one, and the way back is counted`() =
+        runTest(main.dispatcher) {
+            val vm = viewModel()
+            look(vm)
+            vm.wheel.turn(1)
+            vm.wheel.turn(2)
+            vm.wheel.turn(3)
+            runCurrent()
+            assertEquals(listOf<Any?>("laptop", "work", 3uL, 6), client.scrolled.single())
+            assertEquals(6, vm.state.value.scrolledBack)
+            vm.wheel.turn(-2)
+            runCurrent()
+            assertEquals(4, vm.state.value.scrolledBack)
+            // Twice the way back and five more: Claude Code goes further up than down on a burst.
+            vm.wheel.toEnd()
+            runCurrent()
+            assertEquals(-13, client.scrolled.last()[3])
+            assertEquals(0, vm.state.value.scrolledBack)
+            // At the end already: nothing to turn.
+            vm.wheel.toEnd()
+            runCurrent()
+            assertEquals(3, client.scrolled.size)
+        }
+
+    @Test
+    fun `a program that does not take the wheel is not counted as scrolled`() =
+        runTest(main.dispatcher) {
+            client.scrolling = { false }
+            val vm = viewModel()
+            look(vm)
+            vm.wheel.turn(5)
+            runCurrent()
+            assertEquals(1, client.scrolled.size)
+            assertEquals(0, vm.state.value.scrolledBack)
+            assertNull(vm.state.value.scrollProblem)
+        }
+
+    @Test
+    fun `a machine too old to scroll says so, the rest goes on`() =
+        runTest(main.dispatcher) {
+            client.scrolling = { throw ClientException.TooOld() }
+            val vm = viewModel()
+            look(vm)
+            vm.wheel.turn(2)
+            runCurrent()
+            assertEquals(Problem.TooOld, vm.state.value.scrollProblem)
+            assertEquals(0, vm.state.value.scrolledBack)
+            assertEquals("$ ls\nREADME.md\n$ ", vm.state.value.text)
+            client.scrolling = { true }
+            vm.wheel.turn(1)
+            runCurrent()
+            assertNull(vm.state.value.scrollProblem)
+            assertEquals(1, vm.state.value.scrolledBack)
+        }
 }

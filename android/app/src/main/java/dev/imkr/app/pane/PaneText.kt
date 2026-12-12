@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -35,6 +36,10 @@ import uniffi.imkr_mobile.PaneFit
  * line. With "Phone size" the pane is as wide as the screen at that size
  * ([onFit] tells the columns and rows that fit); without, it keeps the
  * computer's width and is wider than the screen.
+ * A drag past the text's top or bottom turns [onWheel] (notches, positive
+ * up), one notch per line: a full screen agent scrolls its own transcript,
+ * which the text does not hold. New text does not move the lines being
+ * read; at the bottom line the view follows it.
  * Laid out once per text, at one size, and drawn on one canvas: measured as
  * drawn, wide glyphs (box rules, icons) included. Zooming and moving only
  * redraw.
@@ -44,6 +49,7 @@ fun PaneText(
     text: AnnotatedString,
     view: PaneView,
     onFit: (PaneFit) -> Unit,
+    onWheel: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val measurer = rememberTextMeasurer(cacheSize = 0)
@@ -51,14 +57,32 @@ fun PaneText(
     val cell = remember(measurer) { measurer.cell() }
     val current by rememberUpdatedState(layout)
     val reportFit by rememberUpdatedState(onFit)
+    val wheel by rememberUpdatedState(onWheel)
+    val notches = remember(view) { Notches { cell.height * view.zoom } }
+    val lines = remember(text) { text.text.lines() }
+    val seen = remember { Seen(lines) }
+    // Before this text is drawn: the lines being read stay where they are.
+    SideEffect {
+        if (seen.lines !== lines) {
+            val line = cell.height
+            val fromBottom = (view.up / (line * view.zoom)).toInt()
+            linesAdded(seen.lines, lines, fromBottom, READ_WINDOW)?.let {
+                view.follow(it, line, layout.size.toSize(), seen.viewport)
+            }
+            seen.lines = lines
+        }
+    }
     Canvas(
         modifier
             .clipToBounds()
-            .onSizeChanged { reportFit(phoneFit(it.toSize(), cell)) }
-            .semantics { this.text = AnnotatedString(text.text) }
+            .onSizeChanged {
+                seen.viewport = it.toSize()
+                reportFit(phoneFit(it.toSize(), cell))
+            }.semantics { this.text = AnnotatedString(text.text) }
             .pointerInput(view) {
                 detectTransformGestures { centroid, pan, zoomBy, _ ->
-                    view.transform(centroid, pan, zoomBy, current.size.toSize(), size.toSize())
+                    val past = view.transform(centroid, pan, zoomBy, current.size.toSize(), size.toSize())
+                    notches.take(past).takeIf { it != 0 }?.let(wheel)
                 }
             }.pointerInput(view) {
                 detectTapGestures(onDoubleTap = { view.toggle(current.size.toSize(), size.toSize()) })
@@ -71,6 +95,16 @@ fun PaneText(
         }
     }
 }
+
+/** The lines last drawn and the size they were drawn in, to keep the place in them. */
+private class Seen(
+    var lines: List<String>,
+) {
+    var viewport = Size.Zero
+}
+
+/** The lines looked for again when new text comes: enough to be sure, few to be quick. */
+private const val READ_WINDOW = 5
 
 /** One character's width and one line's height as [STYLE] draws them, measured over many. */
 private fun TextMeasurer.cell(): Size {

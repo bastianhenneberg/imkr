@@ -1,11 +1,15 @@
 package dev.imkr.app.pane
 
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
@@ -31,7 +35,7 @@ class PaneTextTest {
     private fun show() =
         compose.setContent {
             val text = AnnotatedString(List(30) { "$it ".padEnd(WIDE, '-') }.joinToString("\n"))
-            PaneText(text, view, {}, Modifier.size(300.dp, 400.dp))
+            PaneText(text, view, {}, {}, Modifier.size(300.dp, 400.dp))
         }
 
     @Test
@@ -55,6 +59,33 @@ class PaneTextTest {
         compose.onRoot().performTouchInput { doubleClick() }
         compose.waitForIdle()
         assertEquals(1f, view.zoom)
+    }
+
+    /** Lines [from] to [from] + 199 of a pane's history, as the phone holds them. */
+    private fun held(from: Int) = AnnotatedString((from until from + 200).joinToString("\n") { "line $it" })
+
+    @Test
+    fun `new lines keep the lines being read in place, at the bottom line the view follows`() {
+        var text by mutableStateOf(held(1))
+        compose.setContent { PaneText(text, view, {}, {}, Modifier.size(300.dp, 400.dp)) }
+        // At the bottom line new text moves the view along.
+        text = held(2)
+        compose.waitForIdle()
+        assertEquals(0f, view.up)
+        compose.onRoot().performTouchInput { swipeDown() }
+        compose.waitForIdle()
+        val reading = view.up
+        assertTrue("$reading", reading > 0f)
+        // Three lines came, three left at the top: the view moves up by three of them.
+        text = held(5)
+        compose.waitForIdle()
+        val three = view.up - reading
+        // And one more by one line.
+        text = held(6)
+        compose.waitForIdle()
+        val one = view.up - reading - three
+        assertTrue("$one", one > 0f)
+        assertEquals(3 * one, three, 0.01f)
     }
 }
 

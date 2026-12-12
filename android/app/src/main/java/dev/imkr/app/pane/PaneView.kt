@@ -33,6 +33,9 @@ class PaneView(
      * A pinch by [zoomBy] around [centroid] and a drag by [pan], over text of
      * [content] pixels at the readable size in a [viewport]: the point under
      * the fingers stays under them, and the text does not leave the screen.
+     * Returns how far a drag went past the text's top (positive) or bottom
+     * (negative), in pixels on screen: what the text does not hold, for a
+     * program that scrolls its own (a full screen agent). None while pinching.
      */
     fun transform(
         centroid: Offset,
@@ -40,7 +43,7 @@ class PaneView(
         zoomBy: Float,
         content: Size,
         viewport: Size,
-    ) {
+    ): Float {
         val now = zoom
         val next = (now * zoomBy).coerceIn(overview(content, viewport), MAX_ZOOM)
         // The text's point under the fingers, at the readable size.
@@ -48,10 +51,36 @@ class PaneView(
         val fromTop = (content.height * now - up - (viewport.height - centroid.y)) / now
         zoom = next
         x = (atX * next - centroid.x - pan.x).coerceIn(0f, maxOf(0f, content.width * next - viewport.width))
-        up =
-            (content.height * next - fromTop * next - (viewport.height - centroid.y) + pan.y)
-                .coerceIn(0f, maxOf(0f, content.height * next - viewport.height))
+        val wanted = content.height * next - fromTop * next - (viewport.height - centroid.y) + pan.y
+        up = wanted.coerceIn(0f, maxUp(content, viewport))
+        return if (zoomBy == 1f) wanted - up else 0f
     }
+
+    /**
+     * New text came while reading above the bottom line: [added] lines
+     * further down than before, each [line] pixels high at the readable
+     * size. The lines being read stay where they are; reading at the
+     * bottom line, the view follows it as before.
+     */
+    fun follow(
+        added: Int,
+        line: Float,
+        content: Size,
+        viewport: Size,
+    ) {
+        if (up <= 0f || added == 0) return
+        up = (up + added * line * zoom).coerceIn(0f, maxUp(content, viewport))
+    }
+
+    /** Back to the bottom line, at the same zoom and place sideways. */
+    fun toEnd() {
+        up = 0f
+    }
+
+    private fun maxUp(
+        content: Size,
+        viewport: Size,
+    ): Float = maxOf(0f, content.height * zoom - viewport.height)
 
     /**
      * A double tap on text of [content] pixels at the readable size in a

@@ -460,6 +460,22 @@ class FakeClient : Client {
         released += listOf(host, session, pane, closed)
     }
 
+    /** The wheel turned: host, session, pane and notches, as asked. */
+    val scrolled = CopyOnWriteArrayList<List<Any?>>()
+
+    /** What `scroll` answers: whether the program took the wheel, or throws. */
+    var scrolling: (Int) -> Boolean = { true }
+
+    override fun scroll(
+        host: String?,
+        session: String,
+        pane: ULong,
+        lines: Int,
+    ): Boolean {
+        scrolled += listOf(host, session, pane, lines)
+        return scrolling(lines)
+    }
+
     /** What `questions` gives: the board of a session, or throws. */
     var board: () -> SessionBoard = { SessionBoard(emptyList(), emptyList(), emptyList()) }
 

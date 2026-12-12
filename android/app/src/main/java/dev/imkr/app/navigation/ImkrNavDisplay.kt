@@ -179,6 +179,10 @@ private fun PaneEntry(
 
                 override fun phoneSize(on: Boolean) = pane.phoneSize(on)
 
+                override fun wheel(lines: Int) = pane.wheel.turn(lines)
+
+                override fun toEnd() = pane.wheel.toEnd()
+
                 override fun showLayout(on: Boolean) {
                     navigation.paneLayout = on
                 }

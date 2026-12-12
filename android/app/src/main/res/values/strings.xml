@@ -139,6 +139,8 @@
     <string name="notes_copy">Copy</string>
     <string name="notes_remove">Remove</string>
     <string name="pane_stale">Not up to date: %1$s</string>
+    <string name="pane_not_scrolled">Not scrolled: %1$s</string>
+    <string name="pane_to_end">To the end</string>
     <string name="pane_input">Text for the pane</string>
     <string name="pane_send">Send</string>
     <string name="pane_send_more">Type without Enter</string>

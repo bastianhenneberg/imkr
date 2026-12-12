@@ -37,8 +37,10 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -85,6 +87,14 @@ class PaneScreenTest {
             }
 
             override fun fit(fit: PaneFit) = Unit
+
+            override fun wheel(lines: Int) {
+                asked += "wheel $lines"
+            }
+
+            override fun toEnd() {
+                asked += "to the end"
+            }
 
             override fun phoneSize(on: Boolean) {
                 asked += if (on) "phone size on" else "phone size off"
@@ -270,6 +280,51 @@ class PaneScreenTest {
         show(PaneUiState(text = "$ make test\nok: 42 passed"))
         compose.onNodeWithText("claude in work").assertExists()
         compose.onNodeWithText("$ make test\nok: 42 passed").assertExists()
+    }
+
+    /** How far the wheel was turned in all, positive up. */
+    private fun turned() =
+        asked
+            .filterIsInstance<String>()
+            .filter { it.startsWith("wheel ") }
+            .sumOf { it.removePrefix("wheel ").toInt() }
+
+    @Test
+    fun `a swipe down over a screen that holds all of the text turns the program's wheel up, a swipe up down`() {
+        // A full screen agent: its text is one screen, its transcript is its own.
+        show(PaneUiState(text = "> scrolled by its program"))
+        compose.onNodeWithText("> scrolled by its program").performTouchInput { swipeDown() }
+        assertTrue("$asked", turned() > 0)
+        asked.clear()
+        compose.onNodeWithText("> scrolled by its program").performTouchInput { swipeUp() }
+        assertTrue("$asked", turned() < 0)
+    }
+
+    @Test
+    fun `history the phone holds scrolls on the phone, the program's wheel stays still`() {
+        val text = (1..300).joinToString("\n") { "line $it" }
+        show(PaneUiState(text = text))
+        compose.onNodeWithContentDescription("To the end").assertDoesNotExist()
+        compose.onNodeWithText(text).performTouchInput { swipeDown() }
+        assertEquals(0, turned())
+        // Above the end now: one tap back.
+        compose.onNodeWithContentDescription("To the end").performClick()
+        compose.onNodeWithContentDescription("To the end").assertDoesNotExist()
+        assertEquals(listOf<Any>("to the end"), asked)
+    }
+
+    @Test
+    fun `read back in the program, a button goes to the end`() {
+        show(PaneUiState(text = "> older answers", scrolledBack = 6))
+        compose.onNodeWithContentDescription("To the end").performClick()
+        assertEquals(listOf<Any>("to the end"), asked)
+    }
+
+    @Test
+    fun `a wheel the machine is too old for is said, the text stays`() {
+        show(PaneUiState(text = "$ ", scrollProblem = Problem.TooOld))
+        compose.onNodeWithText("Not scrolled", substring = true).assertExists()
+        compose.onNodeWithText("$ ").assertExists()
     }
 
     @Test

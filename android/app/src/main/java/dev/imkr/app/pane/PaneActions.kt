@@ -5,7 +5,7 @@ import uniffi.imkr_mobile.PaneFit
 import uniffi.imkr_mobile.PaneKey
 
 /** What the pane screen asks for. */
-interface PaneActions {
+interface PaneActions : PaneScroll {
     /** Types the draft into the pane, followed by Enter if [enter]. */
     fun send(enter: Boolean)
 
@@ -34,4 +34,13 @@ interface PaneActions {
 
     /** The microphone's [step]: pressed, let go, taken away, or its permission refused. */
     fun dictate(step: DictateStep)
+}
+
+/** What a swipe over the pane's text asks of its program. */
+interface PaneScroll {
+    /** A drag past the text: the wheel turned [lines] notches over the pane, positive up. */
+    fun wheel(lines: Int)
+
+    /** Back to the end of what the pane's program scrolled back. */
+    fun toEnd()
 }
