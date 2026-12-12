@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+- `imkr spawn` sends the briefing only once the agent shows it is ready, and it goes off. An
+  agent that is slow to come up (an update check, a version manager's question) writes nothing
+  for seconds, and imkr took that quiet for ready: the briefing was typed in before Claude Code
+  ran and stood unsent in its input line once it did. Measured with Claude Code 2.1.341 behind a
+  start silent for 4 s: 2 of 2 bees never began before, 3 of 3 began now. Ready is the agent's
+  input line drawn empty (Claude Code, Codex, any framed one) or, for pi, its extension saying
+  it is idle. What shows neither within two minutes — a version manager's question in front of
+  it, say — is left as it is and said like a question, with what to send afterwards; nothing is
+  typed into it. `imkr list --json` tells `input_empty` and `reported` for each pane.
+- A bee that never had a turn is no longer *done*: not in the sidebar, the session list or
+  `imkr list`, and not to its keeper. Its start alone looked like work and then like a stop, so a
+  bee whose briefing never went off was reported done and taken for finished. Done now needs
+  something to have reached the agent (a prompt it took, input it took, your Enter), and not
+  while it has just started with no prompt since or while what imkr typed in stands unsent.
+
 ## 0.21.173 — 2026-12-12
 
 - Android app: a draft of two or more lines no longer pushes the send arrow into the input's
