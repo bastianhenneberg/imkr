@@ -545,9 +545,6 @@ impl App {
         self.panes.get(&self.ws.focus).and_then(Pane::cwd)
     }
 
-    /// Removes pane `id`, killing its process if it still runs. A workspace
-    /// without panes disappears. When the active one does, another one is
-    /// shown, and when none is left, imkr quits.
     /// Esc on a new window's name: it was not wanted after all. Back to the
     /// window it was opened from, then its shell goes.
     pub(super) fn cancel_new_window(&mut self, pane: PaneId, back: u8) {
@@ -582,6 +579,9 @@ impl App {
         }
     }
 
+    /// Removes pane `id`, killing its process if it still runs. A workspace
+    /// without panes disappears. When the active one does, another one is
+    /// shown, and when none is left, imkr quits.
     pub(super) fn close(&mut self, id: PaneId) {
         let popup = self.popups.values().any(|p| p.pane == id);
         let others = self
