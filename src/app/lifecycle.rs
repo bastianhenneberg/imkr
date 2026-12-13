@@ -1105,6 +1105,18 @@ impl App {
         }
     }
 
+    /// Asks git and reads the file tree for the sidebar, only while a client
+    /// is attached: nobody sees them otherwise, and `git status` in a big
+    /// repository costs a few milliseconds of CPU every two seconds, in
+    /// every detached session. The last state stays until then.
+    fn refresh_shown(&mut self) {
+        if self.clients.is_empty() {
+            return;
+        }
+        self.refresh_git();
+        self.refresh_files();
+    }
+
     /// Keeps the history of every pane that wrote something since the last
     /// time, every `SCROLLBACK_EVERY` or `now`, for `restore`. Files of
     /// panes gone are left: at a shutdown the shells may die before the
@@ -1143,8 +1155,7 @@ impl App {
                 last_upkeep = Some(Instant::now());
                 self.update_agents();
                 self.check_hooks();
-                self.refresh_git();
-                self.refresh_files();
+                self.refresh_shown();
                 self.follow_omarchy();
                 self.pass_on_alerts();
                 if self.config.notifications == Notifications::System {
@@ -1380,6 +1391,59 @@ impl App {
 #[cfg(test)]
 mod tests {
     use crate::protocol;
+
+    /// A detached session asks git nothing: only a client sees what it
+    /// says, in the sidebar.
+    #[test]
+    fn a_detached_session_asks_git_nothing() {
+        use std::os::unix::fs::PermissionsExt;
+        let world = std::env::temp_dir().join(format!("imkr-detached-git-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&world);
+        std::fs::create_dir_all(&world).unwrap();
+        let git = world.join("git");
+        let calls = world.join("calls");
+        std::fs::write(
+            &git,
+            format!("#!/bin/sh\necho \"$@\" >> '{}'\n", calls.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let (mut app, _rx) = super::App::for_test();
+        app.git_job.program.clone_from(&git);
+        app.sidebar = Some(ratatui::layout::Rect::new(0, 0, 30, 20));
+        app.ws = crate::workspace::Workspace::new(1);
+        let (events, rx) = std::sync::mpsc::channel();
+        std::mem::forget(rx);
+        let command = ["sh".to_owned(), "-c".to_owned(), "exec sleep 60".to_owned()];
+        let pane = crate::pane::Pane::spawn(
+            crate::pane::Spawn {
+                id: 1,
+                rows: 12,
+                cols: 60,
+                cwd: Some(&world),
+                command: &command,
+                socket: std::path::Path::new("/nonexistent/imkr-test.sock"),
+                accounts: &std::collections::BTreeMap::default(),
+            },
+            events,
+        )
+        .unwrap();
+        app.panes.insert(1, pane);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while app.focused_cwd().is_none() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the pane has no directory"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(app.clients.is_empty());
+        app.refresh_shown();
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let asked = std::fs::read_to_string(&calls).unwrap_or_default();
+        let _ = std::fs::remove_dir_all(&world);
+        assert_eq!(asked, "", "git was asked while detached");
+    }
 
     #[test]
     fn config_problems_show_in_the_control_bar_and_the_settings() {
