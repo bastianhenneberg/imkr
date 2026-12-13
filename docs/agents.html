@@ -318,25 +318,29 @@ the command ran in (<code>machine:session/pane</code>), and <code>--by</code> is
 <code>new</code> in a session that already runs marks nothing — the session somebody works in is not its
 own agent's errand.</p>
 <p>The mark belongs to the session and lives in its saved layout: it survives a restart, a crash,
-<code>imkr revive</code> and <code>imkr update</code>. Everywhere sessions are listed — the sidebar, <code>Ctrl+B S</code>,
-<code>imkr ls</code>, <code>imkr ls --json</code> (<code>by</code>) — a session started for another sits under it with an arrow:</p>
+<code>imkr revive</code> and <code>imkr update</code>. Everywhere sessions are listed as a tree — the sidebar,
+<code>Ctrl+B S</code>, the phone app — a session started for another sits under it; <code>imkr ls</code> and
+<code>imkr ls --json</code> (<code>by</code>) name who started it:</p>
 <pre><code class="language-text">Sessions
-  imker
-  ↳ api                 ❶
-  ↳ web                 ❷
-  nightly
+├ imker
+│ ├ api                 ❶
+│ └ web                 ❶
+└ nightly
     by laptop:imker/0 — gone
 </code></pre>
+<p>A keeper's session (<code>⚑</code>) always heads its own tree, also when another keeper started it: its
+bees sit under it, and the line under its name still says who started it — for messages and the
+report when it is done, not for its place.</p>
 <p>Across machines as well: a worker on another machine than its orchestrator leaves its own
 machine's group and sits under the orchestrator, with its machine after its name, its state
 and its dots as anywhere else. It is listed there only, not a second time in its own group;
 Enter or a click goes there as before.</p>
 <pre><code class="language-text">⌂ laptop
-  ▸ ⚑ imker
-    ↳ brain-waechter · workstation  ❶
-      ↳ enkel · workstation         ❶
+└ ⚑ imker
+  └ brain-waechter · workstation  ❶
+    └ enkel · workstation         ❶
 ⇄ workstation
-    solo
+└ solo
 </code></pre>
 <p>When the orchestrator cannot be seen — gone, or its machine does not answer — the worker stays
 in its own machine's group and names it underneath. <code>Ctrl+B O</code> shows the same tree with the
@@ -771,7 +775,8 @@ folder that is here always wins. Unmarking a keeper leaves it there as an archiv
 <p>A keeper's session is marked ⚑ (in the theme's accent) wherever sessions and agents are listed —
 the sidebar, <code>Ctrl+B S</code>, <code>Ctrl+B A</code>, <code>imkr ls</code>, <code>imkr agents</code>, the phone page — and comes first on
 its machine; its own bar and terminal title carry the mark too, so you know which window you talk
-to. The mark is kept with the session, through restarts, <code>imkr update</code> and <code>imkr revive</code>.
+to. A keeper is always at the root of its machine's tree, also one another keeper started.
+The mark is kept with the session, through restarts, <code>imkr update</code> and <code>imkr revive</code>.
 <code>imkr keeper --mark [SESSION]</code> marks one afterwards (this one without a name), <code>--unmark</code> takes
 it off; in <code>Ctrl+B S</code>, <code>f</code> does both for the selected session, on other machines too. Bees need no mark of their own: they sit under their keeper, as every session started
 for another does.</p>

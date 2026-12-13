@@ -179,6 +179,64 @@ class TreeTest {
         )
     }
 
+    /**
+     * The core sends a keeper that another keeper started at depth 0 with a `by`
+     * (`mobile/core/src/sessions.rs`): drawn as a root of the machine, who started it
+     * under its name, its own bee under it — not on the other keeper's branch.
+     */
+    @Test
+    fun `a keeper started by a keeper is drawn at the root with its bees`() {
+        val keepers =
+            Machine(
+                host = null,
+                name = "codingmachine",
+                problem = null,
+                sessions =
+                    listOf(
+                        session("laravel-rust", pane(0, "claude", 1, "lr")).copy(keeper = true),
+                        session("site", pane(1, "claude", 1, "s")).copy(depth = 1u),
+                        session("laravel-rust-starter", pane(2, "claude", 1, "st"))
+                            .copy(keeper = true, by = "by laravel-rust/0"),
+                        session("starter-docs", pane(3, "claude", 1, "sd")).copy(depth = 1u),
+                    ),
+                closed = emptyList(),
+            )
+        val rows = treeRows(listOf(keepers), emptyMap())
+        val lines =
+            rows.joinToString("\n") { row ->
+                val label =
+                    when (row) {
+                        is Row.SessionRow -> row.session.name
+                        is Row.WindowRow -> "window"
+                        is Row.PaneRow -> row.pane.program
+                        else -> row::class.simpleName.orEmpty()
+                    }
+                val text = draw(row.lines) + label
+                if (row is Row.SessionRow && row.byLines != null) text + "\n" + draw(row.byLines) + "by" else text
+            }
+        assertEquals(
+            """
+            ┬ MachineRow
+            ├─┬ laravel-rust
+            │ ├─┬ window
+            │ │ └─  claude
+            │ └─┬ site
+            │   └─┬ window
+            │     └─  claude
+            └─┬ laravel-rust-starter
+              │   by
+              ├─┬ window
+              │ └─  claude
+              └─┬ starter-docs
+                └─┬ window
+                  └─  claude
+            """.trimIndent(),
+            lines,
+        )
+        val starter = rows.filterIsInstance<Row.SessionRow>().single { it.session.name == "laravel-rust-starter" }
+        assertEquals(Tint.Keeper, tintOf(starter.session))
+    }
+
     @Test
     fun `panes of one window hang together under it, windows in their numbers' order`() {
         val split =

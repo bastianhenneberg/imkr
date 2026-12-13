@@ -504,6 +504,7 @@ impl App {
                 let found = self.by_place(by, place.host.as_deref())?;
                 Some((found.host, found.name))
             },
+            |(place, ..)| keepers.contains(place),
         );
         (entries, bosses)
     }

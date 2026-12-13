@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- The sidebar's sessions read like the phone app's tree: machine, sessions, their windows and
+  panes, and the sessions started for each under it, joined by lines in the colour of what they
+  lead to. A window with one pane is one line (window number, agent state or `$` for a shell,
+  program, age, what the agent says underneath); a session shows `?N`, `⚑`, `◷` and a circle
+  with how many agents it has, coloured by the one that needs you most. A click on a pane goes
+  to it, also in another session or on another machine. The *Agents* section is part of the tree
+  now. Plain symbols only, no Nerd Font needed.
+- A keeper's session always heads its own tree, also when another keeper started it — in the
+  sidebar, `Ctrl+B S` and the phone app; its bees stay under it and `by …` still names who
+  started it. Before, `laravel-rust-starter` hung under `laravel-rust`.
+
 ## 0.21.177 — 2026-12-13
 
 - Each session's server starts in a systemd scope of its own (`imkr-NAME-….scope` under the

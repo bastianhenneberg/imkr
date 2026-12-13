@@ -150,17 +150,22 @@ the command ran in (`machine:session/pane`), and `--by` is only needed to name a
 own agent's errand.
 
 The mark belongs to the session and lives in its saved layout: it survives a restart, a crash,
-`imkr revive` and `imkr update`. Everywhere sessions are listed — the sidebar, `Ctrl+B S`,
-`imkr ls`, `imkr ls --json` (`by`) — a session started for another sits under it with an arrow:
+`imkr revive` and `imkr update`. Everywhere sessions are listed as a tree — the sidebar,
+`Ctrl+B S`, the phone app — a session started for another sits under it; `imkr ls` and
+`imkr ls --json` (`by`) name who started it:
 
 ```text
 Sessions
-  imker
-  ↳ api                 ❶
-  ↳ web                 ❷
-  nightly
+├ imker
+│ ├ api                 ❶
+│ └ web                 ❶
+└ nightly
     by laptop:imker/0 — gone
 ```
+
+A keeper's session (`⚑`) always heads its own tree, also when another keeper started it: its
+bees sit under it, and the line under its name still says who started it — for messages and the
+report when it is done, not for its place.
 
 Across machines as well: a worker on another machine than its orchestrator leaves its own
 machine's group and sits under the orchestrator, with its machine after its name, its state
@@ -169,11 +174,11 @@ Enter or a click goes there as before.
 
 ```text
 ⌂ laptop
-  ▸ ⚑ imker
-    ↳ brain-waechter · workstation  ❶
-      ↳ enkel · workstation         ❶
+└ ⚑ imker
+  └ brain-waechter · workstation  ❶
+    └ enkel · workstation         ❶
 ⇄ workstation
-    solo
+└ solo
 ```
 
 When the orchestrator cannot be seen — gone, or its machine does not answer — the worker stays
@@ -707,7 +712,8 @@ folder that is here always wins. Unmarking a keeper leaves it there as an archiv
 A keeper's session is marked ⚑ (in the theme's accent) wherever sessions and agents are listed —
 the sidebar, `Ctrl+B S`, `Ctrl+B A`, `imkr ls`, `imkr agents`, the phone page — and comes first on
 its machine; its own bar and terminal title carry the mark too, so you know which window you talk
-to. The mark is kept with the session, through restarts, `imkr update` and `imkr revive`.
+to. A keeper is always at the root of its machine's tree, also one another keeper started.
+The mark is kept with the session, through restarts, `imkr update` and `imkr revive`.
 `imkr keeper --mark [SESSION]` marks one afterwards (this one without a name), `--unmark` takes
 it off; in `Ctrl+B S`, `f` does both for the selected session, on other machines too. Bees need no mark of their own: they sit under their keeper, as every session started
 for another does.

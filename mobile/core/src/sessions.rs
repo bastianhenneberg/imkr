@@ -1,7 +1,7 @@
 //! The session list as imkr's sidebar shows it (`src/app/sidebar_view.rs`
 //! `session_rows`, `src/app/mod.rs` `tree_order`): grouped by machine,
-//! keepers first, every session started for another right under it, and
-//! what does not run apart. Both apps draw this as it comes.
+//! keepers first and always at the root, every other session started for
+//! another right under it, and what does not run apart. Both apps draw this as it comes.
 
 /// An agent's state, as imkr names it (`src/agent.rs` `AgentState`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
@@ -223,7 +223,9 @@ pub(crate) fn arrange(machine: &str, listed: Vec<Listed>) -> Vec<Machine> {
         .zip(&by)
         .map(|(row, by)| boss_place(by, row.host.as_deref(), machine))
         .collect();
-    let parent: Vec<Option<usize>> = bosses
+    // Who started each, if it runs; it is the parent but of a keeper,
+    // which heads its own tree, also one another keeper started.
+    let found: Vec<Option<usize>> = bosses
         .iter()
         .enumerate()
         .map(|(i, boss)| {
@@ -233,6 +235,11 @@ pub(crate) fn arrange(machine: &str, listed: Vec<Listed>) -> Vec<Machine> {
                 .position(|r| r.host == *host && r.name == *name)
                 .filter(|&p| p != i)
         })
+        .collect();
+    let parent: Vec<Option<usize>> = found
+        .iter()
+        .zip(&running)
+        .map(|(boss, row)| boss.filter(|_| !row.keeper))
         .collect();
     let mut root: Option<String> = None;
     let mut taken: Vec<Option<Session>> = running.into_iter().map(Some).collect();
@@ -248,9 +255,10 @@ pub(crate) fn arrange(machine: &str, listed: Vec<Listed>) -> Vec<Machine> {
             row.elsewhere = Some(row.host.clone().unwrap_or_else(|| machine.to_owned()));
         }
         if depth == 0 && !by[i].is_empty() {
-            let gone = bosses[i]
-                .as_ref()
-                .is_some_and(|(host, _)| answered.contains(host));
+            let gone = found[i].is_none()
+                && bosses[i]
+                    .as_ref()
+                    .is_some_and(|(host, _)| answered.contains(host));
             row.by = Some(by_label(&by[i], machine, gone));
         }
         if let Some(group) = groups.iter_mut().find(|g| g.host == root) {
@@ -444,6 +452,38 @@ mod tests {
         // Under its keeper the tree says who started it; no line for it.
         assert!(groups[0].sessions.iter().all(|s| s.by.is_none()));
         assert!(groups[0].sessions[0].keeper);
+    }
+
+    /// Measured on codingmachine: the keeper laravel-rust-starter, started
+    /// by the keeper laravel-rust, hung under it. A keeper heads its own
+    /// tree with its bees, and the line under it says who started it.
+    #[test]
+    fn a_keeper_started_by_a_keeper_is_a_root() {
+        let groups = arrange(
+            "codingmachine",
+            vec![here(vec![
+                keeper("laravel-rust"),
+                Found {
+                    keeper: true,
+                    ..found("laravel-rust-starter", "codingmachine:laravel-rust/0")
+                },
+                found("starter-docs", "codingmachine:laravel-rust-starter/0"),
+                found("site", "laravel-rust/0"),
+            ])],
+        );
+        assert_eq!(
+            rows(&groups[0]),
+            [
+                ("laravel-rust", 0),
+                ("site", 1),
+                ("laravel-rust-starter", 0),
+                ("starter-docs", 1),
+            ]
+        );
+        assert_eq!(
+            groups[0].sessions[2].by.as_deref(),
+            Some("by laravel-rust/0")
+        );
     }
 
     #[test]

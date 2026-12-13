@@ -510,16 +510,23 @@ struct Places {
 /// machine of its root (`root_hosts`) and name its own machine in the
 /// line. One whose orchestrator is not in the list stays a root and says
 /// `by …` instead.
+///
+/// A keeper's session (`keeper`) is always a root, also one another keeper
+/// started: it heads its own bees, and its `by` still says who started it.
 fn tree_order<T>(
     items: Vec<T>,
     key: impl Fn(&T) -> (Option<String>, String),
     boss: impl Fn(&T) -> Option<(Option<String>, String)>,
+    keeper: impl Fn(&T) -> bool,
 ) -> Vec<(T, usize)> {
     let keys: Vec<(Option<String>, String)> = items.iter().map(&key).collect();
     let parent: Vec<Option<usize>> = items
         .iter()
         .enumerate()
         .map(|(i, item)| {
+            if keeper(item) {
+                return None;
+            }
             let wanted = boss(item)?;
             keys.iter().position(|k| *k == wanted).filter(|p| *p != i)
         })
@@ -2241,6 +2248,7 @@ while True:
             items,
             |(m, n, _)| (m.clone(), n.clone()),
             |(_, _, by)| by.clone(),
+            |_| false,
         );
         let seen: Vec<(&str, usize)> = ordered
             .iter()
@@ -2279,6 +2287,38 @@ while True:
         );
     }
 
+    /// A keeper that another keeper started heads the tree of its machine
+    /// all the same, with its own bees under it; the rest keeps its place.
+    #[test]
+    fn a_keeper_started_by_a_keeper_is_a_root() {
+        // (name, who it works for, a keeper's)
+        let items = vec![
+            ("laravel-rust", None, true),
+            ("laravel-rust-starter", Some("laravel-rust"), true),
+            ("bee", Some("laravel-rust"), false),
+            ("starter-bee", Some("laravel-rust-starter"), false),
+        ];
+        let ordered = tree_order(
+            items,
+            |(name, _, _)| (None, (*name).to_owned()),
+            |(_, by, _)| by.map(|by| (None, by.to_owned())),
+            |(_, _, keeper)| *keeper,
+        );
+        let seen: Vec<(&str, usize)> = ordered
+            .iter()
+            .map(|((name, _, _), depth)| (*name, *depth))
+            .collect();
+        assert_eq!(
+            seen,
+            vec![
+                ("laravel-rust", 0),
+                ("bee", 1),
+                ("laravel-rust-starter", 0),
+                ("starter-bee", 1),
+            ]
+        );
+    }
+
     /// Two sessions that started each other must not take the list with
     /// them: each still shows, once.
     #[test]
@@ -2292,6 +2332,7 @@ while True:
             items,
             |(name, _)| (None, name.clone()),
             |(_, by)| by.clone().map(|by| (None, by)),
+            |_| false,
         );
         let mut names: Vec<String> = ordered.iter().map(|((n, _), _)| n.clone()).collect();
         names.sort();

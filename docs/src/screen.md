@@ -3,15 +3,47 @@
 ## Sidebar
 
 A sidebar on the right, like the rail in TUIOS, lists every window with its project (the
-focused pane's directory) and what its agents are doing, every agent across all windows with
-its window, directory and how long it has been in its state, and the git branch of the
-focused pane with its changed files. Agents waiting for you come first. Each session has a dot
-per agent, in its state's colour and with the number of its window inside, the sidebar and
-`Ctrl+B S` alike: red waits for you, yellow works, green is done, grey is quiet. `❶ ❷` is
-window 1 waiting and window 2 working; two dots with one number are two agents in one window.
-Windows without an agent have no dot. Enter or a click on a
-changed file shows its diff in a floating pane, `o` in the sidebar opens it in `$EDITOR`. Click a row to go there. `Ctrl+B b` shows or
-hides it (as in TUIOS), `Ctrl+B e` moves the keyboard into it, the settings put it left or right.
+focused pane's directory) and what its agents are doing, every session as a tree, and the git
+branch of the focused pane with its changed files.
+
+The session tree reads like the phone app's: each machine (`⌂` the one you sit at, `⇄` the
+others), its sessions, their windows and panes, and the sessions started for each under it,
+joined by lines. A window with one pane is one line — its number in the window's colour, the
+agent's state (`●` works, `◆` waits for you, `✓` quiet, `✦` done, `✗` failed) or `$` for a
+shell, the program and how long the agent has been so, with what it says it does underneath;
+a window with more panes has a line of its own with its panes under it. Its name shows only
+where it differs from the session's. A session shows `?N` for its open questions, `⚑` for a
+keeper's, `◷` when marked for later, and at the right a circle with how many agents it has, in
+the colour of the one that needs you most: red waits for you, yellow works, green is done,
+grey is quiet. The lines from a keeper to its own are in its colour, those from a window to its
+panes in the window's. Only plain symbols are used: no Nerd Font needed (with `nerd_font` the
+circles are a Nerd Font's).
+
+```text
+Sessions
+⌂ codingmachine
+├ ?1 ⚑ imkr               ❶
+│ ├ 1 ● claude           40s
+│ │   Orchestrating the bees
+│ ├ 2 $ zsh
+│ └ android               ❶
+│   └ 1 ◆ claude          2m
+└ ⚑ laravel-rust-starter  ❶
+  │ by laravel-rust/0
+  └ 1 ● claude           12s
+⇄ laptop
+└ site                    ❶
+  └ 1 ● claude           12s
+```
+
+A click on a session goes there (on its `?N` opens its questions), on a pane goes to that pane,
+also in another session or on another machine. Enter or a click on a changed file shows its
+diff in a floating pane, `o` in the sidebar opens it in `$EDITOR`. `Ctrl+B b` shows or hides it
+(as in TUIOS), `Ctrl+B e` moves the keyboard into it, the settings put it left or right.
+
+In `Ctrl+B S` each session has a dot per agent, in its state's colour and with the number of
+its window inside: `❶ ❷` is window 1 waiting and window 2 working; two dots with one number are
+two agents in one window. Windows without an agent have no dot.
 
 Below that is the file tree of the focused pane's project (its repository, or else its
 directory), as in TUIOS: click a folder or press `Enter` on it to open it, `h` closes it again,

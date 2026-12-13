@@ -1,6 +1,7 @@
 //! The sidebar, like the rail in TUIOS and herdr's sidebar: every workspace
-//! with what its agents are doing, every agent across all workspaces, and
-//! the git branch of the focused pane and the files of its project. Rows are
+//! with what its agents are doing, every session on every machine as a
+//! tree with its windows and panes (as the app draws it), and the git
+//! branch of the focused pane and the files of its project. Rows are
 //! clickable.
 
 use std::fmt::Write as _;
@@ -10,7 +11,7 @@ use std::time::Duration;
 
 use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph};
 
@@ -78,63 +79,39 @@ pub struct SessionRow {
     pub later: bool,
     /// Its open questions to the user: `?N` before its name.
     pub questions: usize,
+    /// Its panes, window by window, under it in the tree.
+    pub panes: Vec<PaneLeaf>,
 }
 
-pub struct AgentRow {
+/// A pane of a session, under it in the sidebar's tree.
+pub struct PaneLeaf {
     pub pane: PaneId,
+    pub window: u8,
+    /// Its window's name, else its directory's.
+    pub window_name: String,
+    /// The program in it, e.g. `claude`, or the shell.
     pub program: String,
-    pub workspace: u8,
-    pub dir: String,
-    pub state: AgentState,
-    /// How long it has been in this state.
+    /// Its agent's state, `None` for a pane without an agent.
+    pub state: Option<AgentState>,
+    /// How long its agent has been in this state.
     pub since: Duration,
-    pub focused: bool,
-    /// Its model and context (`opus 5.5 · 300k`), shown under it while it
-    /// is focused.
+    /// What its agent says it does (its terminal title), shown under it.
+    pub title: String,
+    /// Its agent's model and context (`opus 5.5 · 300k`), shown under it
+    /// while it is this session's focused pane.
     pub meta: String,
-    /// What it says it does (its terminal title), shown under it.
-    pub title: String,
-}
-
-/// An agent of another session, here or on another machine.
-pub struct OtherAgentRow {
-    /// The machine as the user sees it (`⌂ …`, `⇄ …`), `None` for this one
-    /// when no other is known.
-    pub machine: Option<String>,
-    pub session: String,
-    /// Its index among `App::other_agents`, which a click goes to.
-    pub index: usize,
-    pub program: String,
-    pub workspace: u8,
-    pub dir: String,
-    pub state: AgentState,
-    pub since: Duration,
-    /// What it says it does, as `AgentRow::title`.
-    pub title: String,
-    /// Its session is a keeper's.
-    pub keeper: bool,
-    /// Its session's open questions to the user: `?N` at its name.
-    pub questions: usize,
+    /// This session's focused pane.
+    pub focused: bool,
 }
 
 pub struct Data {
     pub workspaces: Vec<WorkspaceRow>,
-    /// The agents of the other sessions, those that need the user first.
-    pub other_agents: Vec<OtherAgentRow>,
-    /// Every session, this one included, grouped by machine. Shown only
-    /// when there is more than this one.
+    /// Every session, this one included, grouped by machine, each one
+    /// started for another right after it (`SessionRow::depth`), with its
+    /// panes: drawn as a tree.
     pub sessions: Vec<SessionRow>,
     /// The popups, shown only when there are any.
     pub popups: Vec<PopupRow>,
-    /// This session's agents, and this machine and session as their
-    /// heading reads.
-    pub agents: Vec<AgentRow>,
-    pub here: Option<String>,
-    pub session: String,
-    /// This session is a keeper's.
-    pub keeper: bool,
-    /// This session's open questions to the user: `?N` at its name.
-    pub questions: usize,
     pub branch: Option<String>,
     /// Changed files in the focused pane's repository, as `git status`
     /// shows them: two status letters and the path from the repository root.
@@ -163,8 +140,9 @@ pub enum Target {
     Session(usize),
     /// The popup at this index in `Data::popups`.
     Popup(usize),
-    /// The agent at this index in `Data::other_agents`.
-    OtherAgent(usize),
+    /// A pane of the session at this index in `Data::sessions`, another
+    /// than this one.
+    SessionPane(usize, PaneId),
     Pane(PaneId),
     /// The changed file at this index in `Data::changes`.
     Change(usize),
@@ -176,9 +154,6 @@ pub enum Target {
     /// The questions of the session at this index in `Data::sessions`: a
     /// click on its `?N`, the rest of its row goes there.
     SessionQuestions(usize),
-    /// The questions of the session of the agent at this index in
-    /// `Data::other_agents`: the heading of its agents.
-    AgentQuestions(usize),
 }
 
 /// The order agents are listed in: those that need the user first.
@@ -330,341 +305,7 @@ pub fn lines(data: &Data, width: u16) -> Vec<(Line<'static>, Option<Target>)> {
         }
     }
 
-    if data.sessions.len() > 1 || data.sessions.iter().any(|s| s.host.is_some()) {
-        out.push((Line::default(), None));
-        out.push((Line::styled("Sessions", heading(t.cyan)), None));
-        let mut machine: Option<&str> = None;
-        for (i, session) in data.sessions.iter().enumerate() {
-            if session.machine.as_deref() != machine {
-                machine = session.machine.as_deref();
-                if let Some(name) = machine {
-                    out.push((
-                        Line::styled(fit(name, width), Style::new().fg(t.cyan)),
-                        None,
-                    ));
-                }
-            }
-            let indent = if session.machine.is_some() { "  " } else { "" };
-            if let Some(problem) = &session.problem {
-                out.push((
-                    Line::styled(fit(&format!("{indent}  {problem}"), width), dim),
-                    None,
-                ));
-                continue;
-            }
-            // A session started for another sits under it, with the
-            // arrow in place of the blank marker.
-            let marker = if session.current {
-                "▸ "
-            } else if session.dormant {
-                "◌ "
-            } else if session.depth > 0 {
-                "↳ "
-            } else {
-                "  "
-            };
-            let under = "  ".repeat(session.depth);
-            let parts = agent_dots(&session.dots);
-            let right: String = parts.iter().map(|(_, part)| part.as_str()).collect();
-            let lead = format!("{indent}{under}{marker}");
-            let mut flag = if session.keeper {
-                format!("{} ", crate::keeper::MARK)
-            } else {
-                String::new()
-            };
-            if session.later {
-                let _ = write!(flag, "{} ", crate::protocol::LATER_MARK);
-            }
-            // A span of its own: a click on it opens the questions.
-            let asks = if session.questions > 0 {
-                format!("?{} ", session.questions)
-            } else {
-                String::new()
-            };
-            let mark = format!("{flag}{asks}");
-            // A worker from another machine names it after its own name,
-            // the name first when the width runs out.
-            let room = width.saturating_sub(
-                right.chars().count() + 1 + lead.chars().count() + mark.chars().count(),
-            );
-            let name = fit(&session.name, room);
-            let place = session.elsewhere.as_ref().map_or_default(|m| {
-                fit(
-                    &format!(" · {m}"),
-                    room.saturating_sub(name.chars().count()),
-                )
-            });
-            let pad = width.saturating_sub(
-                lead.chars().count()
-                    + mark.chars().count()
-                    + name.chars().count()
-                    + place.chars().count()
-                    + right.chars().count(),
-            );
-            let style = if session.offline || session.dormant {
-                dim
-            } else if session.current {
-                Style::new().add_modifier(Modifier::BOLD)
-            } else {
-                Style::new()
-            };
-            let mut spans = vec![
-                Span::styled(lead, style),
-                Span::styled(flag, style.fg(t.accent)),
-                Span::styled(asks, style.fg(t.accent)),
-                Span::styled(name, style),
-                Span::styled(place, dim),
-                Span::raw(" ".repeat(pad)),
-            ];
-            for (style, part) in parts {
-                spans.push(Span::styled(part, style));
-            }
-            // This session's own row opens its questions, the others go
-            // there.
-            let target = if session.current {
-                (session.questions > 0).then_some(Target::Questions)
-            } else {
-                (!session.offline).then_some(Target::Session(i))
-            };
-            out.push((Line::from(spans), target));
-            // Its orchestrator is not above it: somewhere else, or gone.
-            if let Some(by) = &session.by {
-                out.push((
-                    Line::styled(fit(&format!("{indent}    {by}"), width), dim),
-                    target,
-                ));
-            }
-        }
-    }
-
-    out.push((Line::default(), None));
-    out.push((Line::styled("Agents", heading(t.magenta)), None));
-    if data.agents.is_empty() && data.other_agents.is_empty() {
-        out.push((Line::styled("  none running", dim), None));
-    }
-    // One line per agent: its state, its window (number and name, else
-    // directory) before its program, as agents are mostly all `claude`,
-    // and how long it has been so.
-    let agent_line = |indent: &str,
-                      state: AgentState,
-                      program: &str,
-                      workspace: u8,
-                      dir: &str,
-                      since: Duration,
-                      focused: bool| {
-        let age = age(since);
-        let symbol = format!("{indent}{} ", state.symbol());
-        let number = format!("{workspace} ");
-        let used = symbol.chars().count()
-            + number.chars().count()
-            + program.chars().count()
-            + age.chars().count()
-            + 1;
-        // The window's name gives way first, then the program.
-        let label = if dir.is_empty() {
-            String::new()
-        } else {
-            fit(&format!("{dir} › "), width.saturating_sub(used))
-        };
-        let program = fit(
-            program,
-            width.saturating_sub(used - program.chars().count() + label.chars().count()),
-        );
-        let used = symbol.chars().count()
-            + number.chars().count()
-            + label.chars().count()
-            + program.chars().count()
-            + age.chars().count();
-        let pad = width.saturating_sub(used);
-        let name_style = if focused {
-            state_style(state).add_modifier(Modifier::UNDERLINED)
-        } else {
-            state_style(state)
-        };
-        Line::from(vec![
-            Span::styled(symbol, state_style(state)),
-            Span::styled(
-                format!("{number}{label}"),
-                Style::new().fg(t.workspace(workspace)),
-            ),
-            Span::styled(program, name_style),
-            Span::raw(" ".repeat(pad)),
-            Span::styled(age, dim),
-        ])
-    };
-    if data.other_agents.is_empty() {
-        // Just this session: no headings needed, its questions on a line
-        // of their own.
-        if data.questions > 0 {
-            let line = fit(
-                &format!("?{} questions to you · Ctrl+B K", data.questions),
-                width,
-            );
-            out.push((
-                Line::styled(line, Style::new().fg(t.accent)),
-                Some(Target::Questions),
-            ));
-        }
-        for agent in &data.agents {
-            let line = agent_line(
-                "",
-                agent.state,
-                &agent.program,
-                agent.workspace,
-                &agent.dir,
-                agent.since,
-                agent.focused,
-            );
-            out.push((line, Some(Target::Pane(agent.pane))));
-            if !agent.title.is_empty() {
-                let title = Line::styled(fit(&format!("  {}", agent.title), width), dim);
-                out.push((title, Some(Target::Pane(agent.pane))));
-            }
-            if agent.focused && !agent.meta.is_empty() {
-                let meta = Line::styled(fit(&format!("  {}", agent.meta), width), dim);
-                out.push((meta, Some(Target::Pane(agent.pane))));
-            }
-        }
-    } else {
-        // The same on every machine: machine, then session, then its
-        // agents; the user's own machine first, the rest by name, and this
-        // session marked rather than moved to the top.
-        struct Group<'a> {
-            machine: Option<&'a str>,
-            session: &'a str,
-            current: bool,
-            keeper: bool,
-            /// Its session's open questions, `?N` after the mark.
-            questions: usize,
-            /// The first of its agents among `Data::other_agents`, for
-            /// another session.
-            first: Option<usize>,
-            lines: Vec<(Line<'static>, Target)>,
-        }
-        let mut groups: Vec<Group> = Vec::new();
-        if !data.agents.is_empty() {
-            groups.push(Group {
-                machine: data.here.as_deref(),
-                session: &data.session,
-                current: true,
-                keeper: data.keeper,
-                questions: data.questions,
-                first: None,
-                lines: data
-                    .agents
-                    .iter()
-                    .flat_map(|a| {
-                        let line = agent_line(
-                            "    ",
-                            a.state,
-                            &a.program,
-                            a.workspace,
-                            &a.dir,
-                            a.since,
-                            a.focused,
-                        );
-                        let title = (!a.title.is_empty()).then(|| {
-                            let text = fit(&format!("      {}", a.title), width);
-                            (Line::styled(text, dim), Target::Pane(a.pane))
-                        });
-                        let meta = (a.focused && !a.meta.is_empty()).then(|| {
-                            let text = fit(&format!("      {}", a.meta), width);
-                            (Line::styled(text, dim), Target::Pane(a.pane))
-                        });
-                        std::iter::once((line, Target::Pane(a.pane)))
-                            .chain(title)
-                            .chain(meta)
-                    })
-                    .collect(),
-            });
-        }
-        for agent in &data.other_agents {
-            let line = agent_line(
-                "    ",
-                agent.state,
-                &agent.program,
-                agent.workspace,
-                &agent.dir,
-                agent.since,
-                false,
-            );
-            let mut lines = vec![(line, Target::OtherAgent(agent.index))];
-            if !agent.title.is_empty() {
-                let text = fit(&format!("      {}", agent.title), width);
-                lines.push((Line::styled(text, dim), Target::OtherAgent(agent.index)));
-            }
-            let found = groups.iter_mut().find(|g| {
-                !g.current && g.machine == agent.machine.as_deref() && g.session == agent.session
-            });
-            match found {
-                Some(group) => group.lines.extend(lines),
-                None => groups.push(Group {
-                    machine: agent.machine.as_deref(),
-                    session: &agent.session,
-                    current: false,
-                    keeper: agent.keeper,
-                    questions: agent.questions,
-                    first: Some(agent.index),
-                    lines,
-                }),
-            }
-        }
-        let rank = |m: Option<&str>| !m.is_none_or(|m| m.starts_with('⌂'));
-        groups.sort_by(|a, b| {
-            (rank(a.machine), a.machine, !a.keeper, a.session).cmp(&(
-                rank(b.machine),
-                b.machine,
-                !b.keeper,
-                b.session,
-            ))
-        });
-        let mut machine: Option<Option<&str>> = None;
-        for group in groups {
-            if machine != Some(group.machine) {
-                machine = Some(group.machine);
-                if let Some(name) = group.machine {
-                    out.push((
-                        Line::styled(fit(name, width), Style::new().fg(t.cyan)),
-                        None,
-                    ));
-                }
-            }
-            let marker = if group.current { "▸ " } else { "  " };
-            let style = if group.current {
-                Style::new().add_modifier(Modifier::BOLD)
-            } else {
-                Style::new()
-            };
-            let mut mark = if group.keeper {
-                format!("{} ", crate::keeper::MARK)
-            } else {
-                String::new()
-            };
-            if group.questions > 0 {
-                let _ = write!(mark, "?{} ", group.questions);
-            }
-            let name = fit(
-                group.session,
-                width.saturating_sub(4 + mark.chars().count()),
-            );
-            out.push((
-                Line::from(vec![
-                    Span::styled(format!("  {marker}"), style),
-                    Span::styled(mark, style.fg(t.accent)),
-                    Span::styled(name, style),
-                ]),
-                // A click opens its questions in a dialog here.
-                match (group.questions, group.first) {
-                    (0, _) => None,
-                    (_, None) => Some(Target::Questions),
-                    (_, Some(i)) => Some(Target::AgentQuestions(i)),
-                },
-            ));
-            for (line, target) in group.lines {
-                out.push((line, Some(target)));
-            }
-        }
-    }
+    session_tree(data, width, &mut out);
 
     if !data.phones.is_empty() {
         out.push((Line::default(), None));
@@ -752,6 +393,381 @@ pub fn lines(data: &Data, width: u16) -> Vec<(Line<'static>, Option<Target>)> {
         }
     }
     out
+}
+
+/// A node of the session tree: a session with its windows, panes and the
+/// sessions started for it, or a line about a machine.
+enum Node<'a> {
+    /// The session at this index in `Data::sessions`.
+    Session(usize),
+    /// Why a machine's sessions are not shown.
+    Problem(&'a str),
+    /// A window with more than one pane, its panes under it.
+    Window(&'a [PaneLeaf]),
+    /// A pane of the session at this index, with its window's number in
+    /// front when its window has no line of its own.
+    Pane(usize, &'a PaneLeaf, bool),
+}
+
+struct Tree<'a> {
+    node: Node<'a>,
+    kids: Vec<Tree<'a>>,
+}
+
+/// The rails in front of a line: each two cells wide, in the colour of
+/// what it leads to.
+type Rails = Vec<(&'static str, Color)>;
+
+/// The sessions as a tree, as the app draws it: each machine, its
+/// sessions, their windows and panes, and the sessions started for each
+/// under it, with lines between them. The user's own machine first.
+fn session_tree(data: &Data, width: usize, out: &mut Vec<(Line<'static>, Option<Target>)>) {
+    if data.sessions.is_empty() {
+        return;
+    }
+    let t = theme::current();
+    out.push((Line::default(), None));
+    out.push((
+        Line::styled(
+            "Sessions",
+            Style::new().fg(t.cyan).add_modifier(Modifier::BOLD),
+        ),
+        None,
+    ));
+    // The machines in the order they come, each in one piece.
+    let mut groups: Vec<(Option<&str>, Vec<usize>)> = Vec::new();
+    for (i, session) in data.sessions.iter().enumerate() {
+        let machine = session.machine.as_deref();
+        match groups.iter_mut().find(|(m, _)| *m == machine) {
+            Some((_, rows)) => rows.push(i),
+            None => groups.push((machine, vec![i])),
+        }
+    }
+    groups.sort_by_key(|(machine, _)| !machine.is_none_or(|m| m.starts_with('⌂')));
+    for (machine, rows) in groups {
+        let roots = forest(data, &rows);
+        let rails: Rails = Vec::new();
+        match machine {
+            Some(name) => {
+                out.push((
+                    Line::styled(fit(name, width), Style::new().fg(t.cyan)),
+                    None,
+                ));
+                let count = roots.len();
+                for (n, tree) in roots.iter().enumerate() {
+                    draw_node(
+                        data,
+                        tree,
+                        &rails,
+                        Some((n + 1 == count, t.muted)),
+                        width,
+                        out,
+                    );
+                }
+            }
+            // No machine to tell apart: the sessions are the roots.
+            None => {
+                for tree in &roots {
+                    draw_node(data, tree, &rails, None, width, out);
+                }
+            }
+        }
+    }
+}
+
+/// The trees of the sessions at `rows`, which come in tree order with
+/// their depth: each takes the deeper ones after it.
+fn forest<'a>(data: &'a Data, rows: &[usize]) -> Vec<Tree<'a>> {
+    fn take<'a>(data: &'a Data, rows: &[usize], at: &mut usize, depth: usize) -> Vec<Tree<'a>> {
+        let mut trees = Vec::new();
+        while let Some(&i) = rows.get(*at) {
+            let session = &data.sessions[i];
+            if session.problem.is_none() && session.depth < depth {
+                break;
+            }
+            *at += 1;
+            if let Some(problem) = &session.problem {
+                trees.push(Tree {
+                    node: Node::Problem(problem),
+                    kids: Vec::new(),
+                });
+                continue;
+            }
+            let mut kids = windows(i, session);
+            kids.extend(take(data, rows, at, session.depth + 1));
+            trees.push(Tree {
+                node: Node::Session(i),
+                kids,
+            });
+        }
+        trees
+    }
+    let mut at = 0;
+    let mut trees = Vec::new();
+    // A session deeper than the one before it (its orchestrator left the
+    // list) is a root all the same.
+    while at < rows.len() {
+        trees.extend(take(data, rows, &mut at, 0));
+        if let Some(&i) = rows.get(at) {
+            let depth = data.sessions[i].depth;
+            trees.extend(take(data, rows, &mut at, depth));
+        }
+    }
+    trees
+}
+
+/// A session's windows: a window of one pane is that pane's line, a
+/// window of more has a line with its panes under it.
+fn windows(i: usize, session: &SessionRow) -> Vec<Tree<'_>> {
+    session
+        .panes
+        .chunk_by(|a, b| a.window == b.window)
+        .map(|panes| match panes {
+            [pane] => Tree {
+                node: Node::Pane(i, pane, true),
+                kids: Vec::new(),
+            },
+            panes => Tree {
+                node: Node::Window(panes),
+                kids: panes
+                    .iter()
+                    .map(|pane| Tree {
+                        node: Node::Pane(i, pane, false),
+                        kids: Vec::new(),
+                    })
+                    .collect(),
+            },
+        })
+        .collect()
+}
+
+/// Draws `tree` behind `rails`; `joint` is whether it is the last of its
+/// parent's and the colour of the parent's line, `None` for a root
+/// without a parent.
+fn draw_node(
+    data: &Data,
+    tree: &Tree,
+    rails: &Rails,
+    joint: Option<(bool, Color)>,
+    width: usize,
+    out: &mut Vec<(Line<'static>, Option<Target>)>,
+) {
+    let t = theme::current();
+    let dim = Style::new().fg(t.muted);
+    // What the lines down from here lead to: a keeper's bees in its colour,
+    // a window's panes in the window's.
+    let down = match &tree.node {
+        Node::Session(i) if data.sessions[*i].keeper => t.accent,
+        Node::Window(panes) => t.workspace(panes[0].window),
+        _ => t.muted,
+    };
+    let mut lead = rails.clone();
+    // Under this one's line: its parent's line goes on past it unless it
+    // is the last, and its own line down starts if it has children.
+    let mut under = rails.clone();
+    if let Some((last, color)) = joint {
+        lead.push((if last { "└ " } else { "├ " }, color));
+        under.push((if last { "  " } else { "│ " }, color));
+    }
+    let mut text = under.clone();
+    text.push((if tree.kids.is_empty() { "  " } else { "│ " }, down));
+    let used = 2 * lead.len();
+    let room = width.saturating_sub(used);
+    let (spans, right, target, notes) = match tree.node {
+        Node::Session(i) => session_line(data, i, room),
+        Node::Problem(problem) => (
+            vec![Span::styled(fit(problem, room), dim)],
+            Vec::new(),
+            None,
+            Vec::new(),
+        ),
+        Node::Window(panes) => {
+            let pane = &panes[0];
+            let right = format!("{} panes", panes.len());
+            let name = fit(
+                &format!("{} {}", pane.window, pane.window_name),
+                room.saturating_sub(right.chars().count() + 1),
+            );
+            let color = t.workspace(pane.window);
+            (
+                vec![Span::styled(name, Style::new().fg(color))],
+                vec![Span::styled(right, dim)],
+                None,
+                Vec::new(),
+            )
+        }
+        Node::Pane(i, pane, numbered) => pane_line(i, &data.sessions[i], pane, numbered, room),
+    };
+    let left: usize = spans.iter().map(Span::width).sum();
+    let right_width: usize = right.iter().map(Span::width).sum();
+    let mut line: Vec<Span<'static>> = lead
+        .iter()
+        .map(|(rail, color)| Span::styled(*rail, Style::new().fg(*color)))
+        .collect();
+    line.extend(spans);
+    line.push(Span::raw(
+        " ".repeat(room.saturating_sub(left + right_width)),
+    ));
+    line.extend(right);
+    out.push((Line::from(line), target));
+    for note in notes {
+        let mut spans: Vec<Span<'static>> = text
+            .iter()
+            .map(|(rail, color)| Span::styled(*rail, Style::new().fg(*color)))
+            .collect();
+        spans.push(Span::styled(
+            fit(&note, width.saturating_sub(2 * text.len())),
+            dim,
+        ));
+        out.push((Line::from(spans), target));
+    }
+    let count = tree.kids.len();
+    for (n, kid) in tree.kids.iter().enumerate() {
+        draw_node(data, kid, &under, Some((n + 1 == count, down)), width, out);
+    }
+}
+
+/// A line's spans, what stands at its right edge, what a click on it does
+/// and the lines under it.
+type Drawn = (
+    Vec<Span<'static>>,
+    Vec<Span<'static>>,
+    Option<Target>,
+    Vec<String>,
+);
+
+/// A session's line in `room` cells: `?N` for its questions, ⚑ for a
+/// keeper's, ◷ marked for later, its name and its machine if it sits in
+/// another's group; at the right a circle with how many agents it has,
+/// in the colour of the one that needs the user most.
+fn session_line(data: &Data, i: usize, room: usize) -> Drawn {
+    let t = theme::current();
+    let dim = Style::new().fg(t.muted);
+    let session = &data.sessions[i];
+    let style = if session.offline || session.dormant {
+        dim
+    } else if session.current {
+        Style::new().add_modifier(Modifier::BOLD)
+    } else {
+        Style::new()
+    };
+    // A span of its own: a click on it opens the questions.
+    let asks = if session.questions > 0 {
+        format!("?{} ", session.questions)
+    } else {
+        String::new()
+    };
+    let mut flag = String::new();
+    if session.keeper {
+        let _ = write!(flag, "{} ", crate::keeper::MARK);
+    }
+    if session.later {
+        let _ = write!(flag, "{} ", crate::protocol::LATER_MARK);
+    }
+    let badge = session.dots.first().map_or_default(|&(state, _)| {
+        let count = u8::try_from(session.dots.len()).unwrap_or(u8::MAX);
+        agent_dots(&[(state, Some(count))])
+    });
+    let badge_width: usize = badge.iter().map(|(_, b)| b.chars().count()).sum();
+    let room = room.saturating_sub(badge_width + 1 + asks.chars().count() + flag.chars().count());
+    let name = fit(&session.name, room);
+    // A worker from another machine names it after its own name, the name
+    // first when the width runs out.
+    let place = session.elsewhere.as_ref().map_or_default(|m| {
+        fit(
+            &format!(" · {m}"),
+            room.saturating_sub(name.chars().count()),
+        )
+    });
+    let spans = vec![
+        Span::styled(asks, style.fg(t.accent)),
+        Span::styled(flag, style.fg(t.accent)),
+        Span::styled(name, style),
+        Span::styled(place, dim),
+    ];
+    let right = badge
+        .into_iter()
+        .map(|(style, part)| Span::styled(part, style))
+        .collect();
+    // This session's own line opens its questions, the others go there.
+    let target = if session.current {
+        (session.questions > 0).then_some(Target::Questions)
+    } else {
+        (!session.offline).then_some(Target::Session(i))
+    };
+    // Its orchestrator is not above it: somewhere else, gone, or it is a
+    // keeper, which heads its own tree.
+    let notes = session.by.iter().cloned().collect();
+    (spans, right, target, notes)
+}
+
+/// A pane's line in `room` cells: its window's number (and name, if not
+/// the session's) when `numbered`, its agent's state or `$` for a shell,
+/// its program and how long its agent has been so; under it what the
+/// agent says it does, and for this session's focused agent its model.
+fn pane_line(
+    i: usize,
+    session: &SessionRow,
+    pane: &PaneLeaf,
+    numbered: bool,
+    room: usize,
+) -> Drawn {
+    let t = theme::current();
+    let dim = Style::new().fg(t.muted);
+    let age = pane.state.map_or_default(|_| age(pane.since));
+    let (symbol, style) = match pane.state {
+        Some(state) => (state.symbol(), state_style(state)),
+        None => ("$", dim),
+    };
+    let program_style = match pane.state {
+        Some(_) if pane.focused => style.add_modifier(Modifier::UNDERLINED),
+        Some(_) => style,
+        None => Style::new(),
+    };
+    let mut window = String::new();
+    if numbered {
+        let _ = write!(window, "{} ", pane.window);
+    }
+    let symbol = format!("{symbol} ");
+    let used = window.chars().count()
+        + symbol.chars().count()
+        + pane.program.chars().count()
+        + age.chars().count()
+        + 1;
+    // The window's name gives way first, then the program.
+    let label = if numbered && !pane.window_name.is_empty() && pane.window_name != session.name {
+        fit(
+            &format!("{} › ", pane.window_name),
+            room.saturating_sub(used),
+        )
+    } else {
+        String::new()
+    };
+    let program = fit(
+        &pane.program,
+        room.saturating_sub(used - pane.program.chars().count() + label.chars().count()),
+    );
+    let spans = vec![
+        Span::styled(
+            format!("{window}{label}"),
+            Style::new().fg(t.workspace(pane.window)),
+        ),
+        Span::styled(symbol, style),
+        Span::styled(program, program_style),
+    ];
+    let target = if session.current {
+        Some(Target::Pane(pane.pane))
+    } else {
+        (!session.offline).then_some(Target::SessionPane(i, pane.pane))
+    };
+    let mut notes = Vec::new();
+    if pane.state.is_some() && !pane.title.is_empty() {
+        notes.push(pane.title.clone());
+    }
+    if pane.focused && !pane.meta.is_empty() {
+        notes.push(pane.meta.clone());
+    }
+    (spans, vec![Span::styled(age, dim)], target, notes)
 }
 
 /// For each row, its place among the rows the keyboard selects. A row
@@ -958,16 +974,64 @@ pub fn git_branch(dir: &Path) -> Option<String> {
 mod tests {
     use super::*;
 
+    /// A session row with nothing on it: here, running, no panes.
+    fn row(name: &str) -> SessionRow {
+        SessionRow {
+            host: None,
+            machine: None,
+            name: name.into(),
+            current: false,
+            dots: Vec::new(),
+            problem: None,
+            offline: false,
+            dormant: false,
+            by: None,
+            depth: 0,
+            elsewhere: None,
+            keeper: false,
+            later: false,
+            questions: 0,
+            panes: Vec::new(),
+        }
+    }
+
+    /// A pane in window `window` (named `name`) running `program`, an
+    /// agent in `state` or a shell.
+    fn leaf(
+        pane: PaneId,
+        window: u8,
+        name: &str,
+        program: &str,
+        state: Option<AgentState>,
+    ) -> PaneLeaf {
+        PaneLeaf {
+            pane,
+            window,
+            window_name: name.into(),
+            program: program.into(),
+            state,
+            since: Duration::from_secs(185),
+            title: String::new(),
+            meta: String::new(),
+            focused: false,
+        }
+    }
+
     fn data() -> Data {
         Data {
             phones: Vec::new(),
-            sessions: Vec::new(),
+            // This session, with its agent in window 2.
+            sessions: vec![SessionRow {
+                current: true,
+                dots: vec![(AgentState::Blocked, Some(2))],
+                panes: vec![PaneLeaf {
+                    title: "Fix the login".into(),
+                    meta: "opus 5.5 · 300k".into(),
+                    ..leaf(7, 2, "api", "claude", Some(AgentState::Blocked))
+                }],
+                ..row("default")
+            }],
             popups: Vec::new(),
-            other_agents: Vec::new(),
-            here: None,
-            session: "default".into(),
-            keeper: false,
-            questions: 0,
             workspaces: vec![
                 WorkspaceRow {
                     number: 1,
@@ -984,17 +1048,6 @@ mod tests {
                     agents: 2,
                 },
             ],
-            agents: vec![AgentRow {
-                pane: 7,
-                program: "claude".into(),
-                workspace: 2,
-                dir: "api".into(),
-                state: AgentState::Blocked,
-                since: Duration::from_secs(185),
-                focused: false,
-                meta: "opus 5.5 · 300k".into(),
-                title: "Fix the login".into(),
-            }],
             branch: Some("main".into()),
             changes: vec![Change {
                 status: " M".into(),
@@ -1020,8 +1073,8 @@ mod tests {
         assert_eq!(rows[2].1, Some(Target::Workspace(2)));
         let agent = texts
             .iter()
-            .position(|t| t.starts_with("◆ 2 api › claude"))
-            .unwrap();
+            .position(|t| t.starts_with("└ 2 api › ◆ claude"))
+            .unwrap_or_else(|| panic!("{texts:#?}"));
         assert!(texts[agent].ends_with("3m"));
         assert_eq!(rows[agent].1, Some(Target::Pane(7)));
         assert!(
@@ -1123,22 +1176,13 @@ mod tests {
         let session = |host: Option<&str>, name: &str, current| SessionRow {
             host: host.map(str::to_owned),
             machine: host.map(|h| format!("⇄ {h}")),
-            name: name.into(),
             current,
-            dots: Vec::new(),
-            problem: None,
-            offline: false,
-            dormant: false,
-            by: None,
-            depth: 0,
-            elsewhere: None,
-            keeper: false,
-            later: false,
-            questions: 0,
+            ..row(name)
         };
         let mut data = data();
         data.sessions = vec![
-            // One agent done, one still working: both show, working first.
+            // One agent done, one still working: both counted, in the
+            // colour of the working one.
             SessionRow {
                 dots: vec![(AgentState::Working, Some(1)), (AgentState::Done, Some(2))],
                 ..session(None, "default", true)
@@ -1156,9 +1200,9 @@ mod tests {
         let find = |text: &str| rows.iter().find(|(line, _)| line.contains(text)).cloned();
         assert!(find("Sessions").is_some());
         // This session is not a target, the other machine's is.
-        assert_eq!(find("▸ default").unwrap().1, None);
-        // A dot per agent with its window inside: 1 working, 2 done.
-        assert!(find("▸ default").unwrap().0.ends_with("❶ ❷ "));
+        assert_eq!(find("default").unwrap().1, None);
+        // A circle with how many agents it has: two.
+        assert!(find("default").unwrap().0.ends_with("❷ "), "{rows:#?}");
         let dots = [
             (AgentState::Working, Some(3)),
             (AgentState::Working, Some(3)),
@@ -1178,60 +1222,27 @@ mod tests {
         assert_eq!(find("not reachable").unwrap().1, None);
     }
 
-    /// A session started for another sits under it with an arrow; one
-    /// whose orchestrator is elsewhere or gone says so underneath, and
-    /// that line goes to the same session.
+    /// A session started for another hangs from it; one whose
+    /// orchestrator is elsewhere or gone says so underneath, and that line
+    /// goes to the same session.
     #[test]
     fn worker_sessions_sit_under_their_orchestrator() {
         let mut data = data();
         data.sessions = vec![
             SessionRow {
-                host: None,
-                machine: None,
-                name: "imker".into(),
                 current: true,
-                dots: Vec::new(),
-                problem: None,
-                offline: false,
-                dormant: false,
-                by: None,
-                depth: 0,
-                elsewhere: None,
                 keeper: true,
-                later: false,
                 questions: 2,
+                ..row("imker")
             },
             SessionRow {
-                host: None,
-                machine: None,
-                name: "worker".into(),
-                current: false,
-                dots: Vec::new(),
-                problem: None,
-                offline: false,
-                dormant: false,
-                by: None,
                 depth: 1,
-                elsewhere: None,
-                keeper: false,
                 later: true,
-                questions: 0,
+                ..row("worker")
             },
             SessionRow {
-                host: None,
-                machine: None,
-                name: "lonely".into(),
-                current: false,
-                dots: Vec::new(),
-                problem: None,
-                offline: false,
-                dormant: false,
                 by: Some("by laptop:imker/0 — gone".into()),
-                depth: 0,
-                elsewhere: None,
-                keeper: false,
-                later: false,
-                questions: 0,
+                ..row("lonely")
             },
         ];
         let rows: Vec<(String, Option<Target>)> = lines(&data, 32)
@@ -1239,15 +1250,19 @@ mod tests {
             .map(|(line, target)| (line.to_string(), target))
             .collect();
         let find = |text: &str| rows.iter().find(|(line, _)| line.contains(text)).cloned();
-        // One marked "later at the computer" carries ◷.
-        assert!(find("↳ ◷ worker").is_some(), "{rows:#?}");
+        // One marked "later at the computer" carries ◷, on its
+        // orchestrator's line.
+        assert!(find("└ ◷ worker").is_some(), "{rows:#?}");
         // A keeper's session carries its mark.
         // And its open questions to the user.
         // A click on them opens them.
-        assert_eq!(find("▸ ⚑ ?2 imker").unwrap().1, Some(Target::Questions));
-        assert_eq!(find("↳ ◷ worker").unwrap().1, Some(Target::Session(1)));
-        // No arrow for the one whose orchestrator is not above it.
-        assert!(find("  lonely").is_some());
+        assert_eq!(find("?2 ⚑ imker").unwrap().1, Some(Target::Questions));
+        assert_eq!(find("└ ◷ worker").unwrap().1, Some(Target::Session(1)));
+        // No line in for the one whose orchestrator is not above it.
+        assert!(
+            rows.iter().any(|(line, _)| line.starts_with("lonely")),
+            "{rows:#?}"
+        );
         let orphan = find("by laptop:imker/0 — gone").unwrap();
         assert_eq!(orphan.1, Some(Target::Session(2)));
     }
@@ -1260,18 +1275,11 @@ mod tests {
         let row = |host: Option<&str>, name: &str, depth, elsewhere: Option<&str>| SessionRow {
             host: host.map(str::to_owned),
             machine: Some("⌂ laptop".into()),
-            name: name.into(),
-            current: false,
             dots: vec![(AgentState::Working, Some(1))],
-            problem: None,
-            offline: false,
-            dormant: false,
-            by: None,
             depth,
             elsewhere: elsewhere.map(str::to_owned),
             keeper: depth == 0,
-            later: false,
-            questions: 0,
+            ..row(name)
         };
         data.sessions = vec![
             row(None, "imker", 0, None),
@@ -1288,72 +1296,62 @@ mod tests {
             .map(|(line, target)| (line.to_string(), target))
             .collect();
         let at = |text: &str| rows.iter().position(|(line, _)| line.contains(text));
-        let bee = at("↳ brain-waechter · workstation").expect("in the line");
+        let bee = at("├ brain-waechter · workstation").expect("in the line");
         assert_eq!(rows[bee].1, Some(Target::Session(1)));
         // Its state shows as for every other session.
         assert!(rows[bee].0.contains('❶'), "{rows:#?}");
         // One heading for the group, and no group of its own.
         assert_eq!(rows.iter().filter(|(l, _)| l.contains("laptop")).count(), 1);
         assert!(!rows.iter().any(|(l, _)| l.trim() == "⇄ workstation"));
-        assert!(at("imker") < Some(bee) && Some(bee) < at("↳ kurz"));
+        assert!(at("imker") < Some(bee) && Some(bee) < at("└ kurz"));
     }
 
     #[test]
     fn agents_are_grouped_the_same_on_every_machine() {
-        let other = |machine: &str, session: &str, index| OtherAgentRow {
+        let other = |machine: &str, session: &str| SessionRow {
             machine: Some(machine.into()),
-            session: session.into(),
-            index,
-            program: "claude".into(),
-            workspace: 1,
-            dir: "d".into(),
-            state: AgentState::Idle,
-            since: Duration::from_secs(5),
-            title: String::new(),
-            keeper: false,
-            questions: 0,
+            host: machine.starts_with('⌂').then(|| "omarchy".to_owned()),
+            panes: vec![leaf(1, 1, "d", "claude", Some(AgentState::Idle))],
+            ..row(session)
         };
         let mut data = data();
         // On workstation, in deploy-tui, the user sitting at omarchy.
-        data.here = Some("⇄ workstation".into());
-        data.session = "deploy-tui".into();
-        data.other_agents = vec![
-            other("⇄ workstation", "deploy-web", 0),
-            other("⌂ omarchy", "imkr", 1),
+        data.sessions = vec![
+            SessionRow {
+                current: true,
+                ..other("⇄ workstation", "deploy-tui")
+            },
+            other("⇄ workstation", "deploy-web"),
+            other("⌂ omarchy", "imkr"),
         ];
         let text: Vec<String> = lines(&data, 30)
             .into_iter()
             .map(|(line, _)| line.to_string())
             .collect();
         let at = |needle: &str| text.iter().position(|l| l.contains(needle)).unwrap();
-        // The user's machine first, then the others; this session marked in
-        // its place, not on top.
-        assert!(at("⌂ omarchy") < at("⇄ workstation"));
-        assert!(at("  imkr") < at("▸ deploy-tui"));
-        assert!(at("▸ deploy-tui") < at("deploy-web"));
+        // The user's machine first, then the others; this session in its
+        // place, not on top.
+        assert!(at("⌂ omarchy") < at("⇄ workstation"), "{text:#?}");
+        assert!(at("imkr") < at("deploy-tui"));
+        assert!(at("deploy-tui") < at("deploy-web"));
+        // Each session's agent under it.
+        assert!(
+            text[at("deploy-web") + 1].contains("1 d › ✓ claude"),
+            "{text:#?}"
+        );
     }
 
-    /// A keeper's agents come first on their machine, marked.
+    /// A keeper's session leads its machine as the list comes, marked.
     #[test]
     fn keepers_agents_lead_their_machine() {
         let mut data = data();
-        data.here = Some("⇄ workstation".into());
-        data.session = "api".into();
-        data.other_agents = ["bee", "zz-keeper"]
+        data.sessions = ["zz-keeper", "bee"]
             .into_iter()
-            .enumerate()
-            .map(|(index, session)| OtherAgentRow {
+            .map(|session| SessionRow {
                 machine: Some("⇄ workstation".into()),
-                session: session.into(),
-                index,
-                program: "claude".into(),
-                workspace: 1,
-                dir: "d".into(),
-                state: AgentState::Idle,
-                since: Duration::from_secs(5),
-                title: String::new(),
                 keeper: session == "zz-keeper",
-                questions: 0,
+                panes: vec![leaf(1, 1, "d", "claude", Some(AgentState::Idle))],
+                ..row(session)
             })
             .collect();
         let text: Vec<String> = lines(&data, 30)
@@ -1362,67 +1360,52 @@ mod tests {
             .collect();
         let at = |needle: &str| text.iter().position(|l| l.contains(needle));
         let keeper = at("⚑ zz-keeper").expect("marked");
-        assert!(keeper < at("  bee").unwrap(), "{text:#?}");
+        assert!(keeper < at("└ bee").unwrap(), "{text:#?}");
     }
 
-    /// Every session's open questions stand at its group of agents as
-    /// `?N`, keeper or not; a click on this session's opens them. None, no
-    /// mark and no target.
+    /// Every session's open questions stand at its line as `?N`, keeper
+    /// or not; a click on this session's opens them, on another's goes
+    /// there. None, no mark and no target.
     #[test]
     fn a_sessions_questions_stand_at_its_agents() {
         let mut data = data();
-        data.session = "imker".into();
-        data.questions = 3;
-        let rows: Vec<(String, Option<Target>)> = lines(&data, 32)
-            .into_iter()
-            .map(|(line, target)| (line.to_string(), target))
-            .collect();
-        let line = rows
-            .iter()
-            .find(|(l, _)| l.starts_with("?3 questions to you"));
-        assert_eq!(
-            line.map(|r| r.1),
-            Some(Some(Target::Questions)),
-            "{rows:#?}"
-        );
-        // Beside other sessions' agents: at the heading of each session.
-        data.other_agents = vec![OtherAgentRow {
-            machine: None,
-            session: "bee".into(),
-            index: 0,
-            program: "claude".into(),
-            workspace: 1,
-            dir: "d".into(),
-            state: AgentState::Idle,
-            since: Duration::from_secs(5),
-            title: String::new(),
-            keeper: false,
-            questions: 2,
+        data.sessions = vec![SessionRow {
+            current: true,
+            questions: 3,
+            ..row("imker")
         }];
         let rows: Vec<(String, Option<Target>)> = lines(&data, 32)
             .into_iter()
             .map(|(line, target)| (line.to_string(), target))
             .collect();
-        let head = rows.iter().find(|(l, _)| l.contains("▸ ?3 imker"));
+        let line = rows.iter().find(|(l, _)| l.starts_with("?3 imker"));
         assert_eq!(
-            head.map(|r| r.1),
+            line.map(|r| r.1),
             Some(Some(Target::Questions)),
             "{rows:#?}"
         );
-        // Another session's heading opens its questions too, here.
-        let other = rows.iter().find(|(l, _)| l.contains("  ?2 bee"));
-        assert_eq!(
-            other.map(|r| r.1),
-            Some(Some(Target::AgentQuestions(0))),
-            "{rows:#?}"
-        );
-        data.questions = 0;
-        data.other_agents[0].questions = 0;
+        // Beside another session: at its line.
+        data.sessions.push(SessionRow {
+            questions: 2,
+            ..row("bee")
+        });
         let rows: Vec<(String, Option<Target>)> = lines(&data, 32)
             .into_iter()
             .map(|(line, target)| (line.to_string(), target))
             .collect();
-        let head = rows.iter().find(|(l, _)| l.contains("▸ imker"));
+        let other = rows.iter().find(|(l, _)| l.starts_with("?2 bee"));
+        assert_eq!(
+            other.map(|r| r.1),
+            Some(Some(Target::Session(1))),
+            "{rows:#?}"
+        );
+        data.sessions[0].questions = 0;
+        data.sessions[1].questions = 0;
+        let rows: Vec<(String, Option<Target>)> = lines(&data, 32)
+            .into_iter()
+            .map(|(line, target)| (line.to_string(), target))
+            .collect();
+        let head = rows.iter().find(|(l, _)| l.starts_with("imker"));
         assert_eq!(head.map(|r| r.1), Some(None), "{rows:#?}");
         assert!(!rows.iter().any(|(l, _)| l.contains('?')), "{rows:#?}");
     }
@@ -1431,24 +1414,17 @@ mod tests {
     /// its questions; the rest of its row goes there, as before.
     #[test]
     fn a_click_on_another_sessions_mark_opens_its_questions() {
-        let row = |name: &str, current, questions| SessionRow {
-            host: None,
-            machine: None,
-            name: name.into(),
-            current,
-            dots: Vec::new(),
-            problem: None,
-            offline: false,
-            dormant: false,
-            by: None,
-            depth: 0,
-            elsewhere: None,
-            keeper: false,
-            later: false,
-            questions,
-        };
         let mut data = data();
-        data.sessions = vec![row("default", true, 0), row("plain", false, 1)];
+        data.sessions = vec![
+            SessionRow {
+                current: true,
+                ..row("default")
+            },
+            SessionRow {
+                questions: 1,
+                ..row("plain")
+            },
+        ];
         let area = Rect::new(0, 0, 34, 40);
         let width = Block::bordered().inner(area).width;
         let text: Vec<String> = lines(&data, width)
@@ -1467,6 +1443,146 @@ mod tests {
         assert_eq!(at(x), Some(Target::SessionQuestions(1)), "{text:#?}");
         assert_eq!(at(x + 1), Some(Target::SessionQuestions(1)));
         assert_eq!(at(x + 4), Some(Target::Session(1)), "the name goes there");
-        assert_eq!(at(1), Some(Target::Session(1)));
+        assert_eq!(at(x + 8), Some(Target::Session(1)));
+    }
+
+    /// The sessions as the app draws them: machine, sessions, windows
+    /// and panes, a keeper's bees under it, a keeper started by a keeper
+    /// at the root with who started it underneath; a window of one pane
+    /// on one line, a window of more with its panes under it. Each pane
+    /// goes there, this session's to its pane here.
+    #[test]
+    fn the_session_tree_draws_like_the_apps() {
+        let here = |name: &str| SessionRow {
+            machine: Some("⌂ codingmachine".into()),
+            ..row(name)
+        };
+        let agent = |pane, window, name: &str, state, title: &str| PaneLeaf {
+            title: title.into(),
+            since: Duration::from_secs(40),
+            ..leaf(pane, window, name, "claude", Some(state))
+        };
+        let mut data = data();
+        data.sessions = vec![
+            SessionRow {
+                current: true,
+                keeper: true,
+                questions: 1,
+                dots: vec![(AgentState::Working, Some(1))],
+                panes: vec![
+                    PaneLeaf {
+                        focused: true,
+                        meta: "opus 5.5 · 300k".into(),
+                        ..agent(0, 1, "imkr", AgentState::Working, "Orchestrating")
+                    },
+                    leaf(1, 2, "imkr", "zsh", None),
+                    agent(2, 3, "docs", AgentState::Idle, ""),
+                    leaf(3, 3, "docs", "zsh", None),
+                ],
+                ..here("imkr")
+            },
+            SessionRow {
+                depth: 1,
+                dots: vec![(AgentState::Blocked, Some(1))],
+                panes: vec![agent(4, 1, "android", AgentState::Blocked, "")],
+                ..here("android")
+            },
+            SessionRow {
+                keeper: true,
+                by: Some("by laravel-rust/0".into()),
+                panes: vec![agent(5, 1, "starter", AgentState::Working, "")],
+                ..here("starter")
+            },
+            SessionRow {
+                depth: 1,
+                panes: vec![leaf(6, 1, "docs", "zsh", None)],
+                ..here("docs")
+            },
+            SessionRow {
+                host: Some("laptop".into()),
+                machine: Some("⇄ laptop".into()),
+                panes: vec![agent(7, 1, "site", AgentState::Working, "")],
+                ..row("site")
+            },
+            SessionRow {
+                host: Some("gpu".into()),
+                machine: Some("⇄ gpu".into()),
+                problem: Some("not reachable".into()),
+                ..row("")
+            },
+        ];
+        let rows = lines(&data, 28);
+        let start = rows
+            .iter()
+            .position(|(line, _)| line.to_string() == "Sessions")
+            .unwrap();
+        let tree: Vec<String> = rows[start + 1..]
+            .iter()
+            .take_while(|(line, _)| !line.to_string().is_empty())
+            .map(|(line, _)| line.to_string().trim_end().to_owned())
+            .collect();
+        assert_eq!(
+            tree,
+            [
+                "⌂ codingmachine",
+                "├ ?1 ⚑ imkr               ❶",
+                "│ ├ 1 ● claude           40s",
+                "│ │   Orchestrating",
+                "│ │   opus 5.5 · 300k",
+                "│ ├ 2 $ zsh",
+                "│ ├ 3 docs           2 panes",
+                "│ │ ├ ✓ claude           40s",
+                "│ │ └ $ zsh",
+                "│ └ android               ❶",
+                "│   └ 1 ◆ claude         40s",
+                "└ ⚑ starter",
+                "  │ by laravel-rust/0",
+                "  ├ 1 ● claude           40s",
+                "  └ docs",
+                "    └ 1 $ zsh",
+                "⇄ laptop",
+                "└ site",
+                "  └ 1 ● claude           40s",
+                "⇄ gpu",
+                "└ not reachable",
+            ],
+            "{tree:#?}"
+        );
+        for (line, _) in &rows {
+            assert!(line.width() <= 28, "{line} too wide");
+        }
+        let target = |text: &str| {
+            rows[start..]
+                .iter()
+                .find(|(line, _)| line.to_string().contains(text))
+                .and_then(|(_, target)| *target)
+        };
+        assert_eq!(target("● claude"), Some(Target::Pane(0)));
+        assert_eq!(target("Orchestrating"), Some(Target::Pane(0)));
+        assert_eq!(target("◆ claude"), Some(Target::SessionPane(1, 4)));
+        assert_eq!(target("by laravel-rust/0"), Some(Target::Session(2)));
+        assert_eq!(target("    └ 1 $ zsh"), Some(Target::SessionPane(3, 6)));
+        assert_eq!(target("not reachable"), None);
+        // A pane under its window line, and the window's line itself.
+        assert_eq!(target("├ ✓ claude"), Some(Target::Pane(2)));
+        assert_eq!(target("2 panes"), None);
+        // The lines take the colour of what they lead to, as in the app:
+        // the machine's grey, a keeper's to its own in its colour, a
+        // window's to its panes in the window's.
+        let t = theme::current();
+        let spans = |text: &str| {
+            rows[start..]
+                .iter()
+                .find(|(line, _)| line.to_string().contains(text))
+                .map(|(line, _)| line.spans.iter().map(|s| s.style.fg).collect::<Vec<_>>())
+                .unwrap()
+        };
+        let colours = spans("├ ✓ claude");
+        assert_eq!(
+            colours[..3],
+            [Some(t.muted), Some(t.accent), Some(t.workspace(3))]
+        );
+        assert_eq!(spans("└ docs")[..2], [Some(t.muted), Some(t.accent)]);
+        assert_eq!(spans("└ 1 ● claude")[..2], [Some(t.muted), Some(t.muted)]);
     }
 }

@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -42,6 +42,32 @@ fn hosted_target(argv: &[String]) -> Option<(String, String, PaneId)> {
         .cloned()
         .unwrap_or_else(|| protocol::DEFAULT_SESSION.to_owned());
     Some((host, session, pane))
+}
+
+/// The panes of a session elsewhere for the sidebar's tree, window by
+/// window: every pane, or its agents from a version that lists no others.
+fn info_leaves(info: &protocol::SessionInfo) -> Vec<sidebar::PaneLeaf> {
+    let panes = if info.all_panes.is_empty() {
+        &info.agent_panes
+    } else {
+        &info.all_panes
+    };
+    let mut leaves: Vec<sidebar::PaneLeaf> = panes
+        .iter()
+        .map(|pane| sidebar::PaneLeaf {
+            pane: pane.pane,
+            window: pane.workspace,
+            window_name: pane.dir.clone(),
+            program: pane.program.clone(),
+            state: AgentState::from_name(&pane.state),
+            since: Duration::from_secs(pane.since),
+            title: pane.title.clone(),
+            meta: String::new(),
+            focused: false,
+        })
+        .collect();
+    leaves.sort_by_key(|leaf| leaf.window);
+    leaves
 }
 
 impl App {
@@ -99,6 +125,49 @@ impl App {
         self.ws.focus(id);
     }
 
+    /// This session's panes for the sidebar's tree, window by window.
+    fn own_leaves(&self) -> Vec<sidebar::PaneLeaf> {
+        let now = Instant::now();
+        let mut leaves = Vec::new();
+        for n in self.workspaces() {
+            let ws = if n == self.workspace {
+                &self.ws
+            } else {
+                &self.hidden[&n]
+            };
+            for id in ws.panes() {
+                let Some(pane) = self.panes.get(&id) else {
+                    continue;
+                };
+                let state = self.shown_state(id);
+                let focused = id == self.ws.focus;
+                leaves.push(sidebar::PaneLeaf {
+                    pane: id,
+                    window: n,
+                    window_name: self.window_name_of(id).unwrap_or_default(),
+                    program: pane
+                        .name
+                        .clone()
+                        .or_else(|| pane.program())
+                        .unwrap_or_default(),
+                    state,
+                    since: self
+                        .agents
+                        .get(&id)
+                        .map_or_default(|&(_, since)| now - since),
+                    title: state.map_or_default(|_| pane.title()),
+                    meta: if focused && state.is_some() {
+                        pane.meta_label()
+                    } else {
+                        String::new()
+                    },
+                    focused,
+                });
+            }
+        }
+        leaves
+    }
+
     /// What the sidebar shows.
     pub(super) fn sidebar_data(&self) -> sidebar::Data {
         let dir_name = |id: PaneId| {
@@ -132,38 +201,6 @@ impl App {
             })
             .collect();
 
-        let now = Instant::now();
-        let mut agents: Vec<sidebar::AgentRow> = self
-            .agents
-            .iter()
-            .filter_map(|(&id, &(_, since))| {
-                let pane = self.panes.get(&id)?;
-                Some(sidebar::AgentRow {
-                    pane: id,
-                    program: pane
-                        .name
-                        .clone()
-                        .or_else(|| pane.program())
-                        .unwrap_or_default(),
-                    workspace: self.workspace_of(id)?,
-                    dir: self.window_name_of(id).unwrap_or_else(|| dir_name(id)),
-                    state: self.shown_state(id)?,
-                    since: now - since,
-                    focused: id == self.ws.focus,
-                    meta: pane.meta_label(),
-                    title: pane.title(),
-                })
-            })
-            .collect();
-        // Those that need the user first, and among them the longest waiting.
-        agents.sort_by_key(|a| {
-            (
-                sidebar::urgency(a.state),
-                std::cmp::Reverse(a.since),
-                a.pane,
-            )
-        });
-
         let branch = self.focused_cwd().and_then(|cwd| sidebar::git_branch(&cwd));
         // Taken apart from the rest: `machine_label` below takes the lock.
         let phones = self
@@ -174,57 +211,11 @@ impl App {
             .iter()
             .map(|seen| (seen.device.clone(), seen.viewing.clone()))
             .collect();
-        let keepers = self.keeper_places(&self.places.lock_ok());
-        let local = Arc::clone(&self.places.lock_ok().local);
-        let hosts = self.known_hosts_shared();
-        // Each session's open questions, by machine and name: `?N` at its
-        // agents as at its row, whoever's session it is.
-        let mut asking: HashMap<(Option<String>, String), usize> = HashMap::new();
-        let infos =
-            local
-                .iter()
-                .map(|s| (None, s))
-                .chain(hosts.iter().flat_map(|(host, sessions)| {
-                    sessions.iter().flatten().map(|s| (Some(host.clone()), s))
-                }));
-        for (host, info) in infos {
-            if info.questions > 0 {
-                asking.insert((host, info.name.clone()), info.questions);
-            }
-        }
         sidebar::Data {
             phones,
             workspaces,
             sessions: self.session_rows(),
-            other_agents: self
-                .other_agents_in(&local, &hosts)
-                .into_iter()
-                .enumerate()
-                .filter_map(|(index, (place, agent))| {
-                    Some(sidebar::OtherAgentRow {
-                        keeper: keepers.contains(&place),
-                        questions: asking
-                            .get(&(place.host.clone(), place.name.clone()))
-                            .copied()
-                            .unwrap_or(0),
-                        machine: self.machine_label(place.host.as_deref()),
-                        session: place.name,
-                        index,
-                        program: agent.program.clone(),
-                        workspace: agent.workspace,
-                        dir: agent.dir.clone(),
-                        state: AgentState::from_name(&agent.state)?,
-                        since: Duration::from_secs(agent.since),
-                        title: agent.title.clone(),
-                    })
-                })
-                .collect(),
-            here: self.machine_label(None),
-            session: protocol::session_name(),
-            keeper: self.keeper,
-            questions: self.places.lock_ok().own_questions,
             popups: self.popup_rows(),
-            agents,
             branch,
             changes: self.git.as_ref().map_or_default(|g| g.changes.clone()),
             files: self.file_rows(),
@@ -275,6 +266,11 @@ impl App {
             by: Some(info.by.clone()).filter(|by| !by.is_empty()),
             depth: 0,
             elsewhere: None,
+            panes: if host.is_none() && info.name == current {
+                self.own_leaves()
+            } else {
+                info_leaves(info)
+            },
             host,
             name: info.name.clone(),
             problem: None,
@@ -311,6 +307,7 @@ impl App {
                         keeper: false,
                         later: false,
                         questions: 0,
+                        panes: Vec::new(),
                     });
                 }
                 Ok(sessions) => {
@@ -338,6 +335,7 @@ impl App {
                         keeper: false,
                         later: false,
                         questions: 0,
+                        panes: Vec::new(),
                     });
                     // What ran there when it last answered, greyed out.
                     let seen = self
@@ -363,6 +361,7 @@ impl App {
                             keeper: false,
                             later: false,
                             questions: 0,
+                            panes: Vec::new(),
                         });
                     }
                 }
@@ -390,6 +389,7 @@ impl App {
                 let place = self.by_place(by, row.host.as_deref())?;
                 Some((place.host, place.name))
             },
+            |row| row.keeper,
         );
         // A worker from another machine sits in its orchestrator's group
         // and names its own machine in the line.
@@ -437,8 +437,8 @@ impl App {
             .collect()
     }
 
-    /// `other_agents` in `local` and `hosts`, borrowed: the sidebar builds
-    /// it every frame and shows only a few fields of each.
+    /// `other_agents` in `local` and `hosts`, borrowed: only a few fields
+    /// of each are read.
     fn other_agents_in<'a>(
         &'a self,
         local: &'a [protocol::SessionInfo],
@@ -534,14 +534,6 @@ impl App {
         }
     }
 
-    /// The questions of the session of the other sessions' agent `i`,
-    /// from a click on the heading of its agents: see `questions_of`.
-    pub(super) fn questions_of_agent(&mut self, i: usize) {
-        if let Some((place, _)) = self.other_agents().into_iter().nth(i) {
-            self.questions_of(&place);
-        }
-    }
-
     /// Opens the questions of session `place` in a dialog here, its board
     /// being on this machine; one on another machine is gone to instead,
     /// where Ctrl+B K opens them.
@@ -561,6 +553,30 @@ impl App {
                 name: row.name.clone(),
                 ..Default::default()
             };
+            self.go_to(&place);
+        }
+    }
+
+    /// Switches to the session in row `i` of the sidebar and shows its
+    /// pane `pane`; a client from before, which only knows sessions, just
+    /// goes there.
+    pub(super) fn go_to_row_pane(&mut self, i: usize, pane: PaneId) {
+        let Some(row) = self.session_rows().into_iter().nth(i) else {
+            return;
+        };
+        let place = Place {
+            host: row.host,
+            name: row.name,
+            ..Default::default()
+        };
+        if place.host.is_some() && !self.active_caps().is_some_and(|caps| caps.hosts) {
+            self.flash =
+                Some("this terminal's imkr is too old for other machines, reattach".into());
+            return;
+        }
+        if self.active_caps().is_some_and(|caps| caps.panes) {
+            self.switch_session(format!("{}#{pane}", place.target()));
+        } else {
             self.go_to(&place);
         }
     }
@@ -703,12 +719,11 @@ impl App {
                     sidebar::Target::Workspace(n) => self.switch_workspace(n),
                     sidebar::Target::Session(i) => self.go_to_row(i),
                     sidebar::Target::Popup(i) => self.toggle_popup_at(i),
-                    sidebar::Target::OtherAgent(i) => self.go_to_other_agent(i),
+                    sidebar::Target::SessionPane(i, pane) => self.go_to_row_pane(i, pane),
                     sidebar::Target::Pane(id) => self.reveal(id),
                     sidebar::Target::Change(i) => self.open_change(i, false),
                     sidebar::Target::Questions => self.open_questions(&protocol::session_name()),
                     sidebar::Target::SessionQuestions(i) => self.questions_of_row(i),
-                    sidebar::Target::AgentQuestions(i) => self.questions_of_agent(i),
                     sidebar::Target::File(i) => {
                         if self.open_file(i) {
                             self.mode = Mode::Sidebar(selected);
@@ -748,10 +763,9 @@ impl App {
                 | sidebar::Target::File(_)
                 | sidebar::Target::Session(_)
                 | sidebar::Target::Popup(_)
-                | sidebar::Target::OtherAgent(_)
+                | sidebar::Target::SessionPane(..)
                 | sidebar::Target::Questions
-                | sidebar::Target::SessionQuestions(_)
-                | sidebar::Target::AgentQuestions(_) => {}
+                | sidebar::Target::SessionQuestions(_) => {}
             },
             KeyCode::Char('x') => match target {
                 sidebar::Target::Pane(id) => self.mode = Mode::Confirm(Action::ClosePane(id)),
@@ -836,9 +850,96 @@ mod tests {
         (app, rx)
     }
 
+    /// Measured on codingmachine: laravel-rust-starter, a keeper, was
+    /// started by the keeper laravel-rust and hung under it. A keeper heads
+    /// its own tree, in the sidebar and in the session list (Ctrl+B s),
+    /// with its bees under it; who started it is still said beside it.
+    #[test]
+    fn a_keeper_started_by_a_keeper_heads_its_own_tree() {
+        let info = |name: &str, by: &str, keeper: bool| SessionInfo {
+            name: name.into(),
+            panes: 1,
+            windows: 1,
+            all_panes: vec![AgentInfo {
+                pane: 0,
+                program: "claude".into(),
+                workspace: 1,
+                dir: name.into(),
+                state: "idle".into(),
+                since: 5,
+                meta: String::new(),
+                tail: String::new(),
+                title: String::new(),
+                rect: None,
+                notes: 0,
+            }],
+            by: by.into(),
+            keeper,
+            ..Default::default()
+        };
+        let (app, _rx) = app(Places {
+            local: vec![
+                info("laravel-rust", "", true),
+                info("laravel-rust-starter", "laravel-rust/0", true),
+                info("starter-docs", "laravel-rust-starter/0", false),
+                info("site", "laravel-rust/0", false),
+            ]
+            .into(),
+            polled: true,
+            ..Default::default()
+        });
+        let rows: Vec<(String, usize, Option<String>)> = app
+            .session_rows()
+            .into_iter()
+            .filter(|row| row.name != crate::protocol::session_name())
+            .map(|row| (row.name, row.depth, row.by))
+            .collect();
+        let row = |name: &str, depth: usize, by: Option<&str>| {
+            (name.to_owned(), depth, by.map(str::to_owned))
+        };
+        assert_eq!(
+            rows,
+            vec![
+                row("laravel-rust", 0, None),
+                row("site", 1, None),
+                row("laravel-rust-starter", 0, Some("by laravel-rust/0")),
+                row("starter-docs", 1, None),
+            ]
+        );
+        let (places, items) = app.session_items();
+        let titles: Vec<String> = places
+            .iter()
+            .zip(&items)
+            .filter(|(place, _)| {
+                place.name.starts_with("laravel")
+                    || place.name == "site"
+                    || place.name == "starter-docs"
+            })
+            .map(|(_, item)| item.title.trim().to_owned())
+            .collect();
+        assert_eq!(
+            titles,
+            vec![
+                "⚑ laravel-rust",
+                "↳ site",
+                "⚑ laravel-rust-starter",
+                "↳ starter-docs",
+            ],
+        );
+        let starter = places
+            .iter()
+            .position(|p| p.name == "laravel-rust-starter")
+            .unwrap();
+        assert!(
+            items[starter].hint.contains("by laravel-rust/0"),
+            "{}",
+            items[starter].hint
+        );
+    }
+
     /// The sidebar is built for every frame and every mouse move: what
     /// the sessions elsewhere carry and it does not show (an agent's
-    /// screen tail, every pane) must not be copied for it. Before, the
+    /// screen tail) must not be copied for it. Before, the
     /// lists were copied again and again per frame: 6.5 MB allocated here,
     /// 11 MB more with the tails.
     #[test]
@@ -847,7 +948,8 @@ mod tests {
         let (long, _rx2) = app(places(500));
         let rows = |app: &App| {
             let data = app.sidebar_data();
-            (data.sessions.len(), data.other_agents.len())
+            let panes: usize = data.sessions.iter().map(|s| s.panes.len()).sum();
+            (data.sessions.len(), panes)
         };
         assert_eq!(rows(&short), rows(&long));
         assert_eq!(rows(&long).0, 5 * 30 + 31);
