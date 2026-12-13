@@ -4897,8 +4897,7 @@ mod tests {
     /// stretch it read by read.
     #[test]
     fn a_trickling_tls_client_loses_its_connection_at_the_deadline() {
-        let dir =
-            std::env::temp_dir().join(format!("imkr-remote-tls-trickle-{}", std::process::id()));
+        let dir = crate::testdir::root().join("remote-tls-trickle");
         let identity = crate::remote_tls::load_or_create(&dir).unwrap();
         let config = crate::remote_tls::server_config(&identity).unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
