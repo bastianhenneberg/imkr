@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.176 — 2026-12-13
 
 - Android app: start and close sessions, windows and panes without the computer. **+** in the
   session list opens *New session*: machine (the paired one or one behind it), folder (browsed
