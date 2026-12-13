@@ -5,6 +5,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -16,6 +17,7 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.DpSize
 import dev.imkr.app.ui.Glyphs
+import kotlinx.coroutines.delay
 
 /**
  * The frame every spinner of the screen shows: one clock for all, running on
@@ -25,15 +27,22 @@ import dev.imkr.app.ui.Glyphs
 @Composable
 fun rememberSpinnerFrame(running: Boolean): State<Int> {
     val frame = remember { mutableIntStateOf(0) }
-    if (running) {
-        LaunchedEffect(Unit) {
-            val start = withInfiniteAnimationFrameMillis { it }
-            while (true) {
-                withInfiniteAnimationFrameMillis { frame.intValue = Glyphs.spinnerFrame(it - start) }
-            }
-        }
-    }
+    if (running) LaunchedEffect(Unit) { turn(frame) }
     return frame
+}
+
+/**
+ * Keeps [frame] at the spinner's frame since it started, until cancelled:
+ * one frame of the screen per glyph, not every frame, as nothing changes
+ * in between.
+ */
+internal suspend fun turn(frame: MutableIntState) {
+    val start = withInfiniteAnimationFrameMillis { it }
+    while (true) {
+        val elapsed = withInfiniteAnimationFrameMillis { it - start }
+        frame.intValue = Glyphs.spinnerFrame(elapsed)
+        delay(Glyphs.SPINNER_FRAME_MS - elapsed % Glyphs.SPINNER_FRAME_MS)
+    }
 }
 
 /**
