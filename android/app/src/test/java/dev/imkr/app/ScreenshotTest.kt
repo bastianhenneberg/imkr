@@ -446,8 +446,9 @@ class ScreenshotTest {
     @Test
     fun `depth 0 to 3, the keeper shut`() = deep("tree_keeper_shut", mapOf("session::keeper" to false))
 
-    /** [BUSY] with its keeper and laptop shut: what works and waits under each, on the shut row. */
-    private fun busyShut(name: String) = busy(name, mapOf("session::imkr" to false, "machine:laptop" to false))
+    /** [BUSY] with its keeper, dotfiles (two windows at work) and laptop shut. */
+    private fun busyShut(name: String) =
+        busy(name, mapOf("session::imkr" to false, "session::dotfiles" to false, "machine:laptop" to false))
 
     @Test
     fun `a shut keeper and a shut machine say what works and waits under them`() = busyShut("shut_busy")
@@ -915,7 +916,8 @@ private fun bee(
 /**
  * A keeper with eight bees, one of them with a bee of its own that asks
  * (depth 2): two wait, four work, one is done, one failed, one is idle. A
- * session of its own, and laptop with one agent working and one waiting.
+ * session of its own with an agent working in each of its two windows,
+ * and laptop with one agent working and one waiting.
  */
 private val BUSY =
     State(
@@ -943,7 +945,11 @@ private val BUSY =
                             bee("review-bees", AgentState.IDLE),
                             bee("windows-port", AgentState.WORKING),
                             bee("windows-pty", AgentState.BLOCKED, depth = 2).copy(keeper = true, questions = 1u),
-                            session("dotfiles", pane(1, "zsh", 1, "dotfiles")),
+                            session(
+                                "dotfiles",
+                                pane(1, "claude", 1, "dotfiles").doing(AgentState.WORKING, 20),
+                                pane(2, "codex", 2, "dotfiles").doing(AgentState.WORKING, 50),
+                            ),
                         ),
                     closed = emptyList(),
                 ),
