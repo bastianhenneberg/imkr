@@ -210,7 +210,7 @@ fn watch_places(places: Arc<Mutex<Places>>, hosts: Arc<Mutex<Vec<String>>>) {
                 let found: Vec<_> = all
                     .into_iter()
                     .map(|host| {
-                        let sessions = crate::client::remote_sessions_asking(&host, learn);
+                        let sessions = crate::client::remote_sessions_asking(&host, learn, None);
                         if let Ok(sessions) = &sessions {
                             crate::machines::learn_from(&host, sessions);
                         }

@@ -667,12 +667,17 @@ fn or_default(names: Vec<String>) -> Vec<String> {
 
 /// The sessions running on `host`, asked through ssh without prompting.
 pub fn remote_sessions(host: &str) -> Result<Vec<SessionInfo>> {
-    remote_sessions_asking(host, false)
+    remote_sessions_asking(host, false, None)
 }
 
 /// `remote_sessions`, with `hosts` also the machine's name and id and its
-/// register on the first entry, this machine's register going along.
-pub fn remote_sessions_asking(host: &str, hosts: bool) -> Result<Vec<SessionInfo>> {
+/// register on the first entry, this machine's register going along; given
+/// up after `within`, if given.
+pub fn remote_sessions_asking(
+    host: &str,
+    hosts: bool,
+    within: Option<std::time::Duration>,
+) -> Result<Vec<SessionInfo>> {
     use crate::machines::{CALLER_ENV, HOSTS_ENV};
     let (register, id);
     let mut env = Vec::new();
@@ -687,14 +692,19 @@ pub fn remote_sessions_asking(host: &str, hosts: bool) -> Result<Vec<SessionInfo
     if let Some(after) = &after {
         env.push((crate::live::EVENTS_ENV, after.as_str()));
     }
-    let output = Command::new("ssh")
+    let mut command = Command::new("ssh");
+    command
         .args(["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5"])
         .args(crate::machines::ssh_to(host))
-        .arg(remote_command_with(&env, &["ls", "--json"]))
-        .stdin(Stdio::null())
-        .stderr(Stdio::piped())
-        .output()
-        .context("could not run ssh")?;
+        .arg(remote_command_with(&env, &["ls", "--json"]));
+    let output = output_within(command, "", within)
+        .context("could not run ssh")?
+        .with_context(|| {
+            format!(
+                "{host}: no answer within {} s",
+                within.unwrap_or_default().as_secs()
+            )
+        })?;
     if !output.status.success() {
         let message = String::from_utf8_lossy(&output.stderr);
         let message = message.lines().last().unwrap_or("").trim();
@@ -1820,19 +1830,31 @@ impl std::error::Error for RemoteRejected {}
 /// Runs `imkr args...` on `host` through ssh without prompting, with
 /// `input` on its stdin, and returns what it printed.
 pub fn remote_output(host: &str, args: &[&str], input: &str) -> Result<String> {
-    let mut child = Command::new("ssh")
+    remote_output_within(host, args, input, None)
+}
+
+/// `remote_output`, ended after `within` if it has not by then: for a
+/// caller that must not wait on a machine whose imkr hangs (`imkr remote`
+/// answering a phone).
+pub fn remote_output_within(
+    host: &str,
+    args: &[&str],
+    input: &str,
+    within: Option<std::time::Duration>,
+) -> Result<String> {
+    let mut command = Command::new("ssh");
+    command
         .args(["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5"])
         .args(crate::machines::ssh_to(host))
-        .arg(remote_command(args))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .context("could not run ssh")?;
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(input.as_bytes())?;
-    }
-    let output = child.wait_with_output()?;
+        .arg(remote_command(args));
+    let output = output_within(command, input, within)
+        .context("could not run ssh")?
+        .with_context(|| {
+            format!(
+                "{host}: no answer within {} s",
+                within.unwrap_or_default().as_secs()
+            )
+        })?;
     if !output.status.success() {
         let why = String::from_utf8_lossy(&output.stderr);
         let message = format!("{host}: {}", why.trim());
@@ -1842,6 +1864,69 @@ pub fn remote_output(host: &str, args: &[&str], input: &str) -> Result<String> {
         bail!(message);
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// Runs `command` with `input` on its stdin and what it prints collected,
+/// `None` if `within` passed first: then it is killed. Input and output
+/// move on threads of their own, so neither waits for the other.
+fn output_within(
+    mut command: Command,
+    input: &str,
+    within: Option<std::time::Duration>,
+) -> std::io::Result<Option<std::process::Output>> {
+    use std::io::Read as _;
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let deadline = within.map(|within| std::time::Instant::now() + within);
+    let input = input.as_bytes().to_vec();
+    let mut stdin = child.stdin.take();
+    let writing = std::thread::spawn(move || {
+        if let Some(stdin) = stdin.as_mut() {
+            let _ = stdin.write_all(&input);
+        }
+    });
+    let read = |pipe: Option<Box<dyn std::io::Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut bytes);
+            }
+            bytes
+        })
+    };
+    let stdout = read(
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn std::io::Read + Send>),
+    );
+    let stderr = read(
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn std::io::Read + Send>),
+    );
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if deadline.is_some_and(|at| std::time::Instant::now() >= at) {
+            let _ = child.kill();
+            let _ = child.wait();
+            // What it started may still hold the pipes: not waited for.
+            return Ok(None);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    let _ = writing.join();
+    Ok(Some(std::process::Output {
+        status,
+        stdout: stdout.join().unwrap_or_default(),
+        stderr: stderr.join().unwrap_or_default(),
+    }))
 }
 
 /// Runs `imkr args...` on `host` through ssh without prompting.
@@ -2076,6 +2161,41 @@ fn is_ctrl_v(event: &Event) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// A machine whose imkr hangs ends at the deadline, and what it
+    /// started is killed: an answer to a phone does not wait for ever.
+    #[test]
+    fn a_command_that_hangs_ends_at_its_deadline() {
+        let mut command = Command::new("sh");
+        command.args(["-c", "cat >/dev/null; exec sleep 30"]);
+        let started = std::time::Instant::now();
+        let out = output_within(command, "x", Some(std::time::Duration::from_millis(300))).unwrap();
+        assert!(out.is_none());
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(3),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    /// Large input and output both go through, neither waiting for the
+    /// other, and without a deadline nothing is cut.
+    #[test]
+    fn a_command_gets_its_input_and_gives_its_output() {
+        let input = "x".repeat(1 << 20);
+        let mut command = Command::new("sh");
+        command.args(["-c", "cat; echo done >&2; exit 3"]);
+        let out = output_within(command, &input, Some(std::time::Duration::from_secs(20)))
+            .unwrap()
+            .unwrap();
+        assert_eq!(out.stdout.len(), input.len());
+        assert_eq!(String::from_utf8_lossy(&out.stderr).trim(), "done");
+        assert_eq!(out.status.code(), Some(3));
+        let mut command = Command::new("sh");
+        command.args(["-c", "sleep 0.5; echo late"]);
+        let out = output_within(command, "", None).unwrap().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "late");
+    }
+
     use super::*;
 
     #[test]

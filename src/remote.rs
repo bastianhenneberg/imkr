@@ -2226,7 +2226,7 @@ fn send(body: &[u8]) -> Response {
             if !send.enter {
                 args.push("--no-enter");
             }
-            crate::client::remote_output(host, &args, &send.text)
+            ssh_output(host, &args, &send.text)
         });
         return match reply {
             Ok(_) => Response::json(&serde_json::json!({})),
@@ -2276,7 +2276,7 @@ fn later(body: &[u8], device: &str) -> Response {
             if !later.set {
                 args.push("--clear");
             }
-            crate::client::remote_output(host, &args, "")
+            ssh_output(host, &args, "")
                 .map(drop)
                 .map_err(|e| older_there(host, e))
         })
@@ -2348,8 +2348,7 @@ fn notes(body: &[u8]) -> Response {
                     text
                 }
             };
-            let out = crate::client::remote_output(host, &args, text)
-                .map_err(|e| older_there(host, e))?;
+            let out = ssh_output(host, &args, text).map_err(|e| older_there(host, e))?;
             Ok(serde_json::from_str::<serde_json::Value>(&out)?)
         })
     } else {
@@ -2388,6 +2387,17 @@ fn plain_dir(dir: &str) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// How long `imkr remote` waits for `imkr` on another machine through ssh:
+/// a phone's request must not hold its connection on a machine that hangs.
+const SSH_WITHIN: Duration = Duration::from_secs(60);
+/// `imkr start` there waits for its agent to be ready, up to two minutes.
+const SSH_START_WITHIN: Duration = Duration::from_secs(180);
+
+/// `imkr args…` on `host` through ssh, within `SSH_WITHIN`.
+fn ssh_output(host: &str, args: &[&str], input: &str) -> Result<String> {
+    crate::client::remote_output_within(host, args, input, Some(SSH_WITHIN))
 }
 
 /// Whether `host` is one of the machines this one reaches.
@@ -2457,8 +2467,8 @@ fn dirs(body: &[u8]) -> Response {
     }
     let names = if let Some(host) = &asked.host {
         known_host(host).and_then(|()| {
-            let out = crate::client::remote_output(host, &["dirs", &asked.dir], "")
-                .map_err(|e| older_there(host, e))?;
+            let out =
+                ssh_output(host, &["dirs", &asked.dir], "").map_err(|e| older_there(host, e))?;
             serde_json::from_str::<Vec<String>>(out.trim())
                 .with_context(|| format!("{host} answered {:?}", out.trim()))
         })
@@ -2530,8 +2540,13 @@ fn start(body: &[u8], device: &str) -> Response {
             if message.is_some() {
                 args.extend(["--message", "-"]);
             }
-            let out = crate::client::remote_output(host, &args, message.as_deref().unwrap_or(""))
-                .map_err(|e| older_there(host, e))?;
+            let out = crate::client::remote_output_within(
+                host,
+                &args,
+                message.as_deref().unwrap_or(""),
+                Some(SSH_START_WITHIN),
+            )
+            .map_err(|e| older_there(host, e))?;
             let value: serde_json::Value = serde_json::from_str(out.trim())
                 .with_context(|| format!("{host} answered {:?}", out.trim()))?;
             if let Some(session) = value["session"].as_str() {
@@ -2585,8 +2600,7 @@ fn split(body: &[u8]) -> Response {
                 protocol::SplitHow::Below => args.push("--below"),
                 protocol::SplitHow::Window => args.push("--window"),
             }
-            let out =
-                crate::client::remote_output(host, &args, "").map_err(|e| older_there(host, e))?;
+            let out = ssh_output(host, &args, "").map_err(|e| older_there(host, e))?;
             ask_again(host);
             serde_json::from_str::<serde_json::Value>(out.trim())
                 .with_context(|| format!("{host} answered {:?}", out.trim()))
@@ -2661,7 +2675,7 @@ fn close(body: &[u8], device: &str) -> Response {
                 }
                 None => args.push("kill-server"),
             }
-            crate::client::remote_output(host, &args, "").map_err(|e| older_there(host, e))?;
+            ssh_output(host, &args, "").map_err(|e| older_there(host, e))?;
             ask_again(host);
             Ok(())
         })
@@ -2731,7 +2745,7 @@ fn keys(body: &[u8]) -> Response {
                 "--key",
                 &names,
             ];
-            crate::client::remote_output(host, &args, "")
+            ssh_output(host, &args, "")
         });
         return match reply {
             Ok(_) => Response::json(&serde_json::json!({})),
@@ -2778,8 +2792,7 @@ fn scroll(body: &[u8]) -> Response {
             let pane = asked.pane.to_string();
             let lines = asked.lines.to_string();
             let args = ["-s", &asked.session, "scroll", "--pane", &pane, &lines];
-            let out =
-                crate::client::remote_output(host, &args, "").map_err(|e| older_there(host, e))?;
+            let out = ssh_output(host, &args, "").map_err(|e| older_there(host, e))?;
             serde_json::from_str::<serde_json::Value>(out.trim())
                 .with_context(|| format!("{host} answered {:?}", out.trim()))
         })
@@ -2867,7 +2880,7 @@ fn read_pane(read: &ReadPane, device: &str, fitting: bool) -> Result<serde_json:
             if read.styled {
                 args.push("--styled");
             }
-            let text = crate::client::remote_output(host, &args, "")?;
+            let text = ssh_output(host, &args, "")?;
             Ok(styled_or_text(read.styled, &text))
         });
     }
@@ -3071,7 +3084,7 @@ fn release(body: &[u8], device: &str) -> Response {
                 "--holder",
                 device,
             ];
-            crate::client::remote_output(host, &args, "").map(drop)
+            ssh_output(host, &args, "").map(drop)
         }),
         None => session_path(&release.session).map(|path| fit(&path, release.pane, device, None)),
     };
@@ -3130,7 +3143,7 @@ static ASKED_AGAIN: std::sync::Mutex<Vec<(protocol::HostInfo, std::time::Instant
 /// Asks `host` for its sessions again, after a change made there from here.
 /// Without an answer the look around stays as it was.
 fn ask_again(host: &str) {
-    let Ok(sessions) = crate::client::remote_sessions(host) else {
+    let Ok(sessions) = crate::client::remote_sessions_asking(host, false, Some(SSH_WITHIN)) else {
         return;
     };
     let fresh = protocol::HostInfo::answered(host.to_owned(), Ok(sessions));
@@ -3175,7 +3188,8 @@ fn polled_machines() -> Vec<protocol::HostInfo> {
                 .map(|host| {
                     std::thread::spawn(move || {
                         let answer =
-                            crate::client::remote_sessions(&host).map_err(|e| format!("{e:#}"));
+                            crate::client::remote_sessions_asking(&host, false, Some(SSH_WITHIN))
+                                .map_err(|e| format!("{e:#}"));
                         protocol::HostInfo::answered(host, answer)
                     })
                 })
@@ -3225,7 +3239,7 @@ fn board_of(dir: &Path, asked: &BoardOf) -> Result<serde_json::Value> {
         // Commands every imkr with a board knows, so an older one answers.
         let run = |args: &[&str]| -> Result<serde_json::Value> {
             let args = [&["-s", session][..], args].concat();
-            let out = crate::client::remote_output(host, &args, "")?;
+            let out = ssh_output(host, &args, "")?;
             serde_json::from_str(&out).with_context(|| format!("{host} sent no list"))
         };
         let last = LAST_ANSWERS.to_string();
@@ -3280,7 +3294,7 @@ fn answer(here: &Here, body: &[u8], device: &str) -> Response {
             let args = [
                 "-s", session, "question", "answer", &label, "--open", "--by", device, "--stdin",
             ];
-            crate::client::remote_output(host, &args, text).map(drop)
+            ssh_output(host, &args, text).map(drop)
         })
     } else if protocol::valid_session_name(session) {
         let now = now();
