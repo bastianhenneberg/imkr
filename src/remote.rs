@@ -1324,6 +1324,10 @@ impl HttpRequest {
 /// its socket's timeouts are what keep a slow client from holding a thread.
 pub(crate) trait Socket: Read + Write {
     fn tcp(&self) -> &TcpStream;
+
+    /// Until when every read of the connection may wait, `None` for no
+    /// end: for a connection that reads more than once to fill its buffer.
+    fn until(&mut self, _deadline: Option<Instant>) {}
 }
 
 impl Socket for TcpStream {
@@ -1332,9 +1336,52 @@ impl Socket for TcpStream {
     }
 }
 
-impl Socket for rustls::StreamOwned<rustls::ServerConnection, TcpStream> {
+impl Socket for rustls::StreamOwned<rustls::ServerConnection, Timed> {
     fn tcp(&self) -> &TcpStream {
-        &self.sock
+        &self.sock.tcp
+    }
+
+    /// TLS reads as often as a handshake or a record takes before the
+    /// first byte of a request comes out: each read waits only for what is
+    /// left before `deadline`, so a byte now and then cannot stretch it.
+    fn until(&mut self, deadline: Option<Instant>) {
+        self.sock.until = deadline;
+    }
+}
+
+/// The TCP socket under TLS, whose reads give up at a deadline while one
+/// is set (`Socket::until`).
+pub(crate) struct Timed {
+    tcp: TcpStream,
+    until: Option<Instant>,
+}
+
+impl Timed {
+    fn new(tcp: TcpStream) -> Self {
+        Self { tcp, until: None }
+    }
+}
+
+impl Read for Timed {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if let Some(until) = self.until {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(std::io::ErrorKind::TimedOut.into());
+            }
+            self.tcp.set_read_timeout(Some(left))?;
+        }
+        self.tcp.read(buf)
+    }
+}
+
+impl Write for Timed {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.tcp.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.tcp.flush()
     }
 }
 
@@ -1366,6 +1413,7 @@ pub(crate) fn read_request_within<S: Socket>(
 ) -> Result<Option<HttpRequest>> {
     let deadline = std::time::Instant::now() + within;
     let before_timeout = reader.get_ref().tcp().read_timeout()?;
+    reader.get_mut().until(Some(deadline));
     let mut head = Vec::new();
     let mut line_start = 0;
     loop {
@@ -1396,6 +1444,7 @@ pub(crate) fn read_request_within<S: Socket>(
             line_start = head.len();
         }
     }
+    reader.get_mut().until(None);
     reader.get_ref().tcp().set_read_timeout(before_timeout)?;
     let head = String::from_utf8_lossy(&head);
     let mut lines = head.lines();
@@ -1655,7 +1704,7 @@ fn handle_tls(
         stream.set_read_timeout(Some(Duration::from_secs(30)))?;
         stream.set_write_timeout(Some(Duration::from_secs(30)))?;
         let connection = rustls::ServerConnection::new(config)?;
-        let mut reader = BufReader::new(rustls::StreamOwned::new(connection, stream));
+        let mut reader = BufReader::new(rustls::StreamOwned::new(connection, Timed::new(stream)));
         let dir = crate::persist::state_dir()?;
         let Some(mut request) = read_app_request(&mut reader, &dir)? else {
             return Ok(());
@@ -1670,7 +1719,7 @@ fn handle_tls(
         };
         if (request.method.as_str(), request.path.as_str()) == ("GET", "/api/events") {
             let stream = reader.get_mut();
-            let tcp = stream.sock.try_clone()?;
+            let tcp = stream.sock.tcp.try_clone()?;
             events(&here, &request, stream, || still_open(&tcp))?;
             stream.conn.send_close_notify();
             stream.flush()?;
@@ -1678,7 +1727,7 @@ fn handle_tls(
         }
         if (request.method.as_str(), request.path.as_str()) == ("GET", "/api/watch") {
             let stream = reader.get_mut();
-            let tcp = stream.sock.try_clone()?;
+            let tcp = stream.sock.tcp.try_clone()?;
             watch(&here, &request, stream, || still_open(&tcp))?;
             stream.conn.send_close_notify();
             stream.flush()?;
@@ -4438,6 +4487,47 @@ mod tests {
         );
         drop(reader);
         client.join().unwrap();
+    }
+
+    /// The same deadline on the apps' TLS port, where the handshake and
+    /// each TLS record take many reads: a byte now and then must not
+    /// stretch it read by read.
+    #[test]
+    fn a_trickling_tls_client_loses_its_connection_at_the_deadline() {
+        let dir =
+            std::env::temp_dir().join(format!("imkr-remote-tls-trickle-{}", std::process::id()));
+        let identity = crate::remote_tls::load_or_create(&dir).unwrap();
+        let config = crate::remote_tls::server_config(&identity).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = std::thread::spawn(move || {
+            let mut stream = TcpStream::connect(addr).unwrap();
+            // A handshake record of 200 bytes, sent a byte at a time.
+            stream.write_all(&[0x16, 0x03, 0x01, 0x00, 0xc8]).unwrap();
+            for _ in 0..30 {
+                std::thread::sleep(Duration::from_millis(100));
+                if stream.write_all(&[0]).is_err() {
+                    return;
+                }
+            }
+        });
+        let (stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .unwrap();
+        let connection = rustls::ServerConnection::new(config).unwrap();
+        let mut reader = BufReader::new(rustls::StreamOwned::new(connection, Timed::new(stream)));
+        let started = std::time::Instant::now();
+        let read = read_request_within(&mut reader, Duration::from_millis(400), |_| false);
+        assert!(read.is_err());
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            started.elapsed()
+        );
+        drop(reader);
+        client.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
