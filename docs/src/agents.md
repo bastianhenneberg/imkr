@@ -715,9 +715,10 @@ its machine; its own bar and terminal title carry the mark too, so you know whic
 to. A keeper is always at the root of its machine's tree, also one another keeper started.
 The mark is kept with the session, through restarts, `imkr update` and `imkr revive`.
 A session that starts a bee with `imkr spawn` is a keeper's from then on, also one not begun
-with `imkr keeper` and a bee that starts bees of its own (it heads them as their own tree; its
-line still says `by` whom it was started). With `--host` the mark goes to the session that ran
-the command, on its own machine.
+with `imkr keeper`. A bee — a session started for another — that starts bees of its own stays a
+bee: it sits under its keeper, its bees nested one step further in (marked by hand, it heads
+its own tree instead). With `--host` the mark goes to the session that ran the command, on its
+own machine.
 `imkr keeper --mark [SESSION]` marks one afterwards (this one without a name), `--unmark` takes
 it off; in `Ctrl+B S`, `f` does both for the selected session, on other machines too. Taken off
 by hand, the mark stays off when that session starts its next bee, until it is marked again.

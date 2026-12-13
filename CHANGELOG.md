@@ -3,8 +3,8 @@
 ## Unreleased
 
 - A session that starts a bee with `imkr spawn` is a keeper's from then on (⚑ in the app, the
-  sidebar, `imkr ls` and its bar), also when it was not begun with `imkr keeper`; a bee that
-  starts bees becomes a keeper of its own tree. A session whose mark was taken off by hand
+  sidebar, `imkr ls` and its bar), also when it was not begun with `imkr keeper`. A bee that
+  starts bees stays a bee: under its keeper, with its own bees nested below. A session whose mark was taken off by hand
   (`imkr keeper --unmark`, `f` in `Ctrl+B S`) stays unmarked when it starts more bees, across
   restarts, until it is marked again.
 
