@@ -9,7 +9,9 @@ import dev.imkr.app.STATE
 import dev.imkr.app.core.Problem
 import dev.imkr.app.pane
 import dev.imkr.app.session
+import dev.imkr.app.until
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -17,8 +19,10 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import uniffi.imkr_mobile.ClientException
@@ -26,10 +30,27 @@ import uniffi.imkr_mobile.CloseTarget
 import uniffi.imkr_mobile.PaneSplit
 import uniffi.imkr_mobile.Session
 import uniffi.imkr_mobile.State
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.seconds
 
 class WindowsViewModelTest {
     @get:Rule val main = MainDispatcherRule()
+
+    /** Where the core's blocking calls run when the state is watched, as on io. */
+    private val threads = Executors.newFixedThreadPool(4)
+    private val io = threads.asCoroutineDispatcher()
+
+    /**
+     * A watch still waiting on [threads] resumes the view model's coroutine on
+     * Dispatchers.Main when it is interrupted: waiting for that while [main]
+     * is still set keeps it out of the next test.
+     */
+    @After
+    fun stopThreads() {
+        threads.shutdownNow()
+        assertTrue("the watch threads did not stop", threads.awaitTermination(5, TimeUnit.SECONDS))
+    }
 
     private val client = FakeClient()
     private val seen = MutableStateFlow<State?>(null)
@@ -145,5 +166,25 @@ class WindowsViewModelTest {
             vm.shut(CloseTarget.Pane(2u), 2u)
             runCurrent()
             assertEquals(1uL, (vm.change.value.done as Changed.Shut).next?.id)
+        }
+
+    @Test
+    fun `a machine that watches live is asked nothing while the pane is open, and a change shows at once`() =
+        runTest(main.dispatcher) {
+            client.watchingState = { feed -> feed.states.put { STATE } }
+            val vm = WindowsViewModel(client, io, null, "android-fenster", seen, pollEvery = 5.seconds)
+            look(vm)
+            until("the state kept") { seen.value == STATE }
+            advanceTimeBy(60.seconds)
+            runCurrent()
+            assertEquals(0, client.calls)
+            assertEquals(1, client.stateFeeds.size)
+            client.stateFeeds
+                .single()
+                .states
+                .put { withSplit }
+            until("the split shown") { vm.session.value == SPLIT }
+            assertEquals(withSplit, seen.value)
+            assertEquals(0, client.calls)
         }
 }

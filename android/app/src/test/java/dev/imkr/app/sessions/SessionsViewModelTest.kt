@@ -12,8 +12,10 @@ import dev.imkr.app.MainDispatcherRule
 import dev.imkr.app.STATE
 import dev.imkr.app.core.Problem
 import dev.imkr.app.markedLater
+import dev.imkr.app.until
 import dev.imkr.app.update.Release
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -21,6 +23,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -28,10 +31,27 @@ import org.junit.Test
 import uniffi.imkr_mobile.ClientException
 import uniffi.imkr_mobile.CloseTarget
 import uniffi.imkr_mobile.State
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.seconds
 
 class SessionsViewModelTest {
     @get:Rule val main = MainDispatcherRule()
+
+    /** Where the core's blocking calls run when the state is watched, as on io. */
+    private val threads = Executors.newFixedThreadPool(4)
+    private val io = threads.asCoroutineDispatcher()
+
+    /**
+     * A watch still waiting on [threads] resumes the view model's coroutine on
+     * Dispatchers.Main when it is interrupted: waiting for that while [main]
+     * is still set keeps it out of the next test.
+     */
+    @After
+    fun stopThreads() {
+        threads.shutdownNow()
+        assertTrue("the watch threads did not stop", threads.awaitTermination(5, TimeUnit.SECONDS))
+    }
 
     private val client = FakeClient()
 
@@ -248,5 +268,108 @@ class SessionsViewModelTest {
             runCurrent()
             assertEquals(started, (vm.state.value as SessionsUiState.Shown).state)
             assertEquals(1, client.calls)
+        }
+
+    /** A machine that watches its state live: the feed waits on a thread of its own, as the core does. */
+    private fun watching(vararg states: State): SessionsViewModel {
+        client.watchingState = { feed -> states.forEach { state -> feed.states.put { state } } }
+        return SessionsViewModel(client, io, folds, appVersion, pollEvery = 5.seconds)
+    }
+
+    @Test
+    fun `a machine that watches live is asked nothing more while the list is open`() =
+        runTest(main.dispatcher) {
+            val vm = watching(STATE)
+            look(vm)
+            until("the state shown") { vm.state.value == SessionsUiState.Shown(STATE) }
+            advanceTimeBy(60.seconds)
+            runCurrent()
+            assertEquals(0, client.calls)
+            assertEquals(1, client.stateFeeds.size)
+        }
+
+    @Test
+    fun `a change shows as soon as the machine sends it`() =
+        runTest(main.dispatcher) {
+            val vm = watching(STATE)
+            look(vm)
+            until("the state shown") { vm.state.value == SessionsUiState.Shown(STATE) }
+            val later = STATE.markedLater("imkr")
+            client.stateFeeds
+                .single()
+                .states
+                .put { later }
+            until("the change shown") { (vm.state.value as SessionsUiState.Shown).state == later }
+            assertEquals(0, client.calls)
+        }
+
+    @Test
+    fun `the agents' ages count on while nothing changes`() =
+        runTest(main.dispatcher) {
+            val vm = watching(STATE)
+            look(vm)
+            until("the state shown") { vm.state.value == SessionsUiState.Shown(STATE) }
+            val aged = STATE.markedLater("site")
+            client.stateFeeds.single().current = aged
+            advanceTimeBy(5.seconds + 1.seconds / 1000)
+            until("the state shown aged") { (vm.state.value as SessionsUiState.Shown).state == aged }
+            assertEquals(0, client.calls)
+        }
+
+    @Test
+    fun `a lost watch says so, keeps what was shown and watches again`() =
+        runTest(main.dispatcher) {
+            val vm = watching(STATE)
+            look(vm)
+            until("the state shown") { vm.state.value == SessionsUiState.Shown(STATE) }
+            client.watchingState = { feed -> feed.states.put { STATE } }
+            client.stateFeeds
+                .single()
+                .states
+                .put { throw unreachable }
+            until("the problem shown") { (vm.state.value as SessionsUiState.Shown).problem != null }
+            val shown = vm.state.value as SessionsUiState.Shown
+            assertEquals(Problem.Unreachable("100.64.1.2", 7681, "no answer in time"), shown.problem)
+            advanceTimeBy(5.seconds + 1.seconds / 1000)
+            until("watching again") {
+                client.stateFeeds.size == 2 && (vm.state.value as SessionsUiState.Shown).problem == null
+            }
+            assertTrue(client.stateFeeds[0].closed)
+        }
+
+    @Test
+    fun `refresh while watching asks once, at once`() =
+        runTest(main.dispatcher) {
+            val vm = watching(STATE)
+            val seen = look(vm)
+            until("the state shown") { vm.state.value == SessionsUiState.Shown(STATE) }
+            vm.refresh()
+            until("asked") { client.calls == 1 && vm.state.value == SessionsUiState.Shown(STATE) }
+            assertTrue(SessionsUiState.Shown(STATE, refreshing = true) in seen)
+            assertEquals(1, client.stateFeeds.size)
+        }
+
+    @Test
+    fun `a device the machine forgot stops watching`() =
+        runTest(main.dispatcher) {
+            client.watchingState = { feed -> feed.states.put { throw ClientException.NotPaired() } }
+            val vm = SessionsViewModel(client, io, folds, appVersion, pollEvery = 5.seconds)
+            look(vm)
+            until("unpaired") { vm.state.value == SessionsUiState.Unpaired }
+            advanceTimeBy(60.seconds)
+            runCurrent()
+            assertEquals(1, client.stateFeeds.size)
+            assertEquals(0, client.calls)
+        }
+
+    @Test
+    fun `leaving the list stops the watch`() =
+        runTest(main.dispatcher) {
+            val vm = watching(STATE)
+            val looking = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+            until("watching") { client.stateFeeds.size == 1 && vm.state.value == SessionsUiState.Shown(STATE) }
+            looking.cancel()
+            advanceTimeBy(6.seconds)
+            until("stopped and closed") { client.stateFeeds.single().let { it.stopped && it.closed } }
         }
 }

@@ -3,6 +3,7 @@ package dev.imkr.app
 import dev.imkr.app.core.Client
 import dev.imkr.app.core.Core
 import dev.imkr.app.core.Live
+import dev.imkr.app.core.StateFeed
 import dev.imkr.app.core.Watch
 import dev.imkr.app.notify.NoticeChoice
 import dev.imkr.app.notify.NoticeStore
@@ -215,7 +216,7 @@ fun pane(
     program: String,
     window: Int,
     dir: String,
-) = Pane(id.toULong(), program, window.toUByte(), dir, null, 0u, "", "", null, 0u)
+) = Pane(id.toULong(), program, window.toUByte(), dir, null, 0u, "", null, 0u)
 
 /** This pane, its agent [state] for [since] seconds, its title [title]. */
 fun Pane.doing(
@@ -449,6 +450,20 @@ class FakeClient : Client {
         FakeWatch(fit, waits).also {
             watches += it
             watching(it)
+        }
+
+    /**
+     * The state watches made, the newest last; each gets what [watchingState] puts
+     * in. Unless a test says otherwise the machine is too old to watch the state,
+     * and it is asked for instead.
+     */
+    val stateFeeds = mutableListOf<FakeStateFeed>()
+    var watchingState: (FakeStateFeed) -> Unit = { it.states.put(FakeStateFeed.TOO_OLD) }
+
+    override fun watchState(): StateFeed =
+        FakeStateFeed().also {
+            stateFeeds += it
+            watchingState(it)
         }
 
     /** The size asked for with each read, in step with [reads]. */
@@ -700,6 +715,44 @@ class FakeWatch(
         /** A machine whose imkr has no /api/watch. */
         val TOO_OLD: () -> PaneUpdate? = {
             throw ClientException.Server(404u, "the machine's imkr is too old to watch a pane")
+        }
+    }
+}
+
+/**
+ * The machine's state watched: `next` gives what is put into [states], one
+ * after the other, waiting for more or for `stop`, as the core does; `current`
+ * gives [current]: the last state given, unless the test put another there.
+ */
+class FakeStateFeed : StateFeed {
+    val states = LinkedBlockingQueue<() -> State?>()
+
+    @Volatile var current: State? = null
+
+    @Volatile var stopped = false
+
+    @Volatile var closed = false
+
+    override fun next(): State? {
+        if (stopped) return null
+        return states.take().invoke()?.also { current = it }
+    }
+
+    override fun current(): State? = current
+
+    override fun stop() {
+        stopped = true
+        states.put { null }
+    }
+
+    override fun close() {
+        closed = true
+    }
+
+    companion object {
+        /** A machine whose imkr has no /api/state/live. */
+        val TOO_OLD: () -> State? = {
+            throw ClientException.Server(404u, "the machine's imkr is too old to watch the sessions")
         }
     }
 }

@@ -11,6 +11,8 @@ import uniffi.imkr_mobile.Paired
 import uniffi.imkr_mobile.PaneFit
 import uniffi.imkr_mobile.PaneWatch
 import uniffi.imkr_mobile.PaneWatchInterface
+import uniffi.imkr_mobile.StateWatch
+import uniffi.imkr_mobile.StateWatchInterface
 
 /**
  * What the app asks of the Rust core outside a client: an interface, so the
@@ -70,11 +72,19 @@ interface Client :
         pane: ULong,
         fit: PaneFit?,
     ): Watch
+
+    /** The machine's state watched live; it connects at its first `next()`. The caller closes it. */
+    fun watchState(): StateFeed
 }
 
 /** A pane watched live, holding the core's object until closed. */
 interface Watch :
     PaneWatchInterface,
+    AutoCloseable
+
+/** The machine's state watched live, holding the core's object until closed. */
+interface StateFeed :
+    StateWatchInterface,
     AutoCloseable
 
 /** The live connection to a machine, holding the core's object until closed. */
@@ -118,7 +128,15 @@ private class RustClient(
         pane: ULong,
         fit: PaneFit?,
     ): Watch = RustWatch(PaneWatch(paired, host, session, pane, fit))
+
+    override fun watchState(): StateFeed = RustStateFeed(StateWatch(paired))
 }
+
+private class RustStateFeed(
+    private val watch: StateWatch,
+) : StateFeed,
+    StateWatchInterface by watch,
+    AutoCloseable by watch
 
 private class RustLive(
     private val listener: Listener,

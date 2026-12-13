@@ -4,16 +4,18 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.imkr.app.core.Answer
 import dev.imkr.app.core.Client
+import dev.imkr.app.core.Look
 import dev.imkr.app.core.Problem
 import dev.imkr.app.core.asking
+import dev.imkr.app.core.states
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -29,9 +31,10 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * The session a pane belongs to, its windows and their panes, for the window
  * tabs and the layout over the pane. Known at once from the machine's last
- * answer ([seen], which the session list keeps too), then asked again every
- * [pollEvery] while the screen collects [session]; a failed look keeps what
- * was known (the pane's own reading says what is wrong). It splits and
+ * answer ([seen], which the session list keeps too), then watched live
+ * while the screen collects [session] (asked every [pollEvery] of a machine
+ * too old for that); a failed look keeps what was known (the pane's own
+ * reading says what is wrong). It splits and
  * closes from the pane screen, and asks again at once after each.
  */
 class WindowsViewModel(
@@ -48,13 +51,8 @@ class WindowsViewModel(
     val change: StateFlow<Changes> = changes.asStateFlow()
 
     private val looking =
-        flow {
-            while (true) {
-                val answer = withContext(io) { asking { client.state() } }
-                if (answer is Answer.Ok) seen.value = answer.value
-                emit(Unit)
-                delay(pollEvery)
-            }
+        client.states(io, pollEvery, nudges = Channel()).map { look ->
+            ((look as? Look.Answered)?.answer as? Answer.Ok)?.let { seen.value = it.value }
         }
 
     val session: StateFlow<Session?> =
@@ -119,7 +117,7 @@ class WindowsViewModel(
             .firstOrNull { it.host == host && it.name == name }
 
     private companion object {
-        /** Asking stops this long after the screen stops looking (a rotation is shorter). */
+        /** Watching stops this long after the screen stops looking (a rotation is shorter). */
         const val STOP_AFTER_MS = 5_000L
     }
 }

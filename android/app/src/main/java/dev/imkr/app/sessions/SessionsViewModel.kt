@@ -4,8 +4,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.imkr.app.core.Answer
 import dev.imkr.app.core.Client
+import dev.imkr.app.core.Look
 import dev.imkr.app.core.Problem
 import dev.imkr.app.core.asking
+import dev.imkr.app.core.states
 import dev.imkr.app.update.Release
 import dev.imkr.app.update.updateFor
 import kotlinx.coroutines.CoroutineDispatcher
@@ -19,7 +21,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import uniffi.imkr_mobile.CloseTarget
 import uniffi.imkr_mobile.State
 import kotlin.time.Duration
@@ -56,9 +57,10 @@ sealed interface SessionsUiState {
 }
 
 /**
- * The sessions of the paired machine and the machines it reaches. Asks
- * again every [pollEvery] while the screen is collecting [state] — not in
- * the background — and at once on [refresh]. [appVersion] is this app's
+ * The sessions of the paired machine and the machines it reaches. Watches
+ * them live while the screen is collecting [state] — not in the background
+ * — and asks at once on [refresh]; a machine too old to watch is asked
+ * every [pollEvery], and the agents' ages count on that often. [appVersion] is this app's
  * version, compared with the machine's imkr. Each answer is kept in [seen]
  * for the window tabs over a pane; what another screen saw there since (a
  * session started, a pane split) is shown at once.
@@ -88,14 +90,14 @@ class SessionsViewModel(
     val state: StateFlow<SessionsUiState> =
         flow {
             // Unpaired ends it: asking again cannot help.
-            while (last != SessionsUiState.Unpaired) {
-                last = look(last)
+            if (last == SessionsUiState.Unpaired) return@flow emit(last)
+            client.states(io, pollEvery, refreshes, ageEvery = pollEvery).collect { look ->
+                last =
+                    when (look) {
+                        Look.Asking -> refreshing(last)
+                        is Look.Answered -> shown(last, look.answer)
+                    }
                 emit(last)
-                if (last == SessionsUiState.Unpaired) return@flow
-                if (withTimeoutOrNull(pollEvery) { refreshes.receive() } != null) {
-                    last = refreshing(last)
-                    emit(last)
-                }
             }
         }.combine(folds) { shown, folds -> if (shown is SessionsUiState.Shown) shown.copy(folds = folds) else shown }
             .combine(markProblem) { shown, problem ->
@@ -155,8 +157,11 @@ class SessionsViewModel(
         viewModelScope.launch { withContext(io) { foldStore.save(key, open) } }
     }
 
-    private suspend fun look(before: SessionsUiState): SessionsUiState =
-        when (val answer = withContext(io) { asking { client.state() } }) {
+    private fun shown(
+        before: SessionsUiState,
+        answer: Answer<State>,
+    ): SessionsUiState =
+        when (answer) {
             is Answer.Ok -> {
                 seen.value = answer.value
                 SessionsUiState.Shown(answer.value, update = updateFor(appVersion, answer.value.version))
@@ -179,7 +184,7 @@ class SessionsViewModel(
         }
 
     private companion object {
-        /** Polling stops this long after the screen stops looking (a rotation is shorter). */
+        /** Watching stops this long after the screen stops looking (a rotation is shorter). */
         const val STOP_AFTER_MS = 5_000L
     }
 }
