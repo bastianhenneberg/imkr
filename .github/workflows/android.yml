@@ -31,6 +31,33 @@ jobs:
           distribution: temurin
           java-version: "21"
 
+      # Gradle's downloads (the wrapper, plugins, dependencies) come from the
+      # cache instead of Maven Central and the plugin portal on every run: two
+      # release builds on 13.12.2026 failed on those downloads alone (a 429 from
+      # Maven Central, a plugin not found). "basic" is the open-source provider
+      # (actions/cache); the default one is proprietary. Pull requests only read.
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-provider: basic
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
+
+      # Robolectric fetches its Android framework jar (android-all-instrumented,
+      # about 240 MB) from Maven Central itself, at test time, into ~/.m2 — not
+      # through Gradle, so the cache above does not hold it. Which jar it takes
+      # follows from Robolectric's version and the SDK the tests run on.
+      - name: robolectric cache key
+        id: robolectric
+        run: |
+          gradle=android/app/build.gradle.kts
+          version=$(sed -n 's/.*"org\.robolectric:robolectric:\([^"]*\)".*/\1/p' "$gradle")
+          sdk=$(sed -n 's/^ *targetSdk = \([0-9][0-9]*\)$/\1/p' "$gradle")
+          [ -n "$version" ] && [ -n "$sdk" ] || { echo "no Robolectric version or targetSdk in $gradle" >&2; exit 1; }
+          echo "key=robolectric-$version-sdk$sdk" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: ${{ steps.robolectric.outputs.key }}
+
       - name: toolchain
         run: |
           rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update
