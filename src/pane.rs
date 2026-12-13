@@ -891,10 +891,7 @@ impl Pane {
                                         let all = find_bytes(&text, b"\x1b[3J");
                                         if all || find_bytes(&text, b"\x1b[2J") {
                                             let history = history_len(&mut parser);
-                                            reader_graphics
-                                                .lock()
-                                                .unwrap()
-                                                .clear_screen(history, all);
+                                            reader_graphics.lock_ok().clear_screen(history, all);
                                         }
                                         for piece in hyperlinks.feed(&text) {
                                             let cursor = |parser: &mut crate::term::Parser| {
@@ -933,10 +930,7 @@ impl Pane {
                                                 }
                                                 crate::links::Piece::Mark(mark, exit) => {
                                                     let at = cursor(&mut parser);
-                                                    reader_shell
-                                                        .lock()
-                                                        .unwrap()
-                                                        .mark(mark, exit, at);
+                                                    reader_shell.lock_ok().mark(mark, exit, at);
                                                 }
                                             }
                                         }
@@ -1547,11 +1541,7 @@ impl Pane {
     }
 
     pub fn scroll_to(&mut self, offset: usize) {
-        self.parser
-            .lock()
-            .unwrap()
-            .screen_mut()
-            .set_scrollback(offset);
+        self.parser.lock_ok().screen_mut().set_scrollback(offset);
     }
 
     /// The number of lines in the history above the live screen.

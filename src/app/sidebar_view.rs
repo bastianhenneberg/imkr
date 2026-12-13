@@ -205,8 +205,7 @@ impl App {
         // Taken apart from the rest: `machine_label` below takes the lock.
         let phones = self
             .places
-            .lock()
-            .unwrap()
+            .lock_ok()
             .remote_devices
             .iter()
             .map(|seen| (seen.device.clone(), seen.viewing.clone()))

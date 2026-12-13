@@ -1173,8 +1173,7 @@ impl App {
         };
         let answers = self
             .places
-            .lock()
-            .unwrap()
+            .lock_ok()
             .hosts
             .iter()
             .any(|(h, sessions)| *h == host && sessions.is_ok());

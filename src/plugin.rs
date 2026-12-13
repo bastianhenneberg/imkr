@@ -607,8 +607,7 @@ pub fn watch_statuses(plugins: Arc<Mutex<Vec<Plugin>>>, statuses: Statuses) {
             let mut last: HashMap<String, Instant> = HashMap::new();
             loop {
                 let due: Vec<(String, String)> = plugins
-                    .lock()
-                    .unwrap()
+                    .lock_ok()
                     .iter()
                     .filter_map(|p| {
                         let command = p.status.clone()?;

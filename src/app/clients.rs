@@ -310,8 +310,7 @@ impl App {
     pub(super) fn check_hooks(&mut self) {
         let plugin_hooks = self
             .plugins
-            .lock()
-            .unwrap()
+            .lock_ok()
             .iter()
             .any(|p| p.from.is_none() && !p.hooks.is_empty());
         if self.config.hooks.is_empty() && !plugin_hooks {

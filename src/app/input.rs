@@ -7,6 +7,7 @@ use ratatui::layout::Rect;
 use crate::bindings::{self, Command, Menu};
 use crate::config::SETTINGS;
 use crate::keys;
+use crate::locks::Recover;
 
 use super::{Action, App, Client, MENU, MenuEntry, Mode, tilde};
 
@@ -245,8 +246,7 @@ impl App {
         match menu {
             Menu::Plugins => self
                 .plugins
-                .lock()
-                .unwrap()
+                .lock_ok()
                 .iter()
                 .flat_map(|p| {
                     let main = p.key.map(|k| (k, p.title().to_owned()));

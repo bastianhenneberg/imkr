@@ -227,8 +227,7 @@ impl App {
             Go::Plugin(name) => {
                 let plugin = self
                     .plugins
-                    .lock()
-                    .unwrap()
+                    .lock_ok()
                     .iter()
                     .find(|p| p.name == name)
                     .cloned();

@@ -239,8 +239,7 @@ fn ssh_knows(host: &str) -> bool {
         .as_deref()
         .is_some_and(|h| !h.eq_ignore_ascii_case(host));
     SSH_KNOWS
-        .lock()
-        .unwrap()
+        .lock_ok()
         .insert(host.to_owned(), (Instant::now(), knows));
     knows
 }

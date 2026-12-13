@@ -60,8 +60,7 @@ impl App {
         let here = protocol::machine_name().to_lowercase();
         let suggested: Vec<String> = self
             .places
-            .lock()
-            .unwrap()
+            .lock_ok()
             .tailnet
             .iter()
             .filter(|peer| **peer != here && !known.contains(peer))

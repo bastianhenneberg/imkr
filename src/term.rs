@@ -126,10 +126,7 @@ impl EventListener for Listener {
             }
             _ => return,
         };
-        self.answers
-            .lock()
-            .unwrap()
-            .extend_from_slice(answer.as_bytes());
+        self.answers.lock_ok().extend_from_slice(answer.as_bytes());
     }
 }
 
