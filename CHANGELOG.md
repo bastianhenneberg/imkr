@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Idle load no longer grows with the square of the sessions: one server per machine lists the
+  sessions there and asks the other machines (ssh), the VPN and AI Brain, and writes what it
+  found to `places.json` in the runtime folder; every session reads that. Before, every session
+  asked everything itself. When that server ends, another one takes over; while it hangs, every
+  session lists the sessions here itself again and other machines show *no news*. The sidebar
+  learns of a change in another session as soon as before or sooner (the list is asked every
+  second instead of every two).
+- The state folder (`~/.local/state/imkr`) is for your account alone (0700): it was open to every
+  account of the machine, with briefings, hosts and agents' session ids in it.
+
 ## 0.21.179 — 2026-12-13
 
 - Security: a paired machine's ssh key could still change who gets in when the session was named

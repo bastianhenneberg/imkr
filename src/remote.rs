@@ -2261,15 +2261,12 @@ fn page() -> String {
 /// What the page shows: the sessions here and on the other machines, for
 /// the device `device` looking.
 fn state(device: Option<String>) -> serde_json::Value {
-    // What the machine's watcher found (`crate::feed`), not every session
-    // asked again; asked here only while no session runs.
-    let found = crate::feed::latest().unwrap_or_default();
     serde_json::json!({
         "machine": protocol::machine_name(),
         "version": env!("CARGO_PKG_VERSION"),
         "device": device,
-        "sessions": found.local.unwrap_or_else(crate::client::local_sessions),
-        "hosts": machines_from(found.hosts),
+        "sessions": crate::client::local_sessions(),
+        "hosts": other_machines(),
     })
 }
 
@@ -3217,13 +3214,9 @@ const HOSTS_EVERY: Duration = Duration::from_secs(15);
 /// does this process ask, in the background, so a page never waits for
 /// ssh.
 fn other_machines() -> Vec<protocol::HostInfo> {
-    machines_from(crate::feed::latest().and_then(|found| found.hosts))
-}
-
-/// The other machines as the machine's watcher found them (`fed`), else as
-/// the sessions here tell (`Request::Places`, from a server that writes no
-/// feed yet), else as this process asks them.
-fn machines_from(fed: Option<crate::feed::HostSessions>) -> Vec<protocol::HostInfo> {
+    // As the machine's watcher found them, else as the sessions here tell
+    // (from servers that write no feed yet), else as this process asks.
+    let fed = crate::feed::latest().and_then(|found| found.hosts);
     let mut found: Vec<protocol::HostInfo> = Vec::new();
     let mut asked = fed.is_some();
     let sessions = if asked {
