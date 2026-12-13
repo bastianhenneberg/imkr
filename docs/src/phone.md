@@ -374,6 +374,30 @@ puts it on the phone's clipboard, **Remove** takes it away. A note is named by i
 text: when the notepad changed at the computer meanwhile, the machine refuses, and the app shows
 the notepad as it is now. `/api/notes` reads and edits it.
 
+**Starting and closing, without the computer.** The **+** in the session list's bar opens *New
+session*: pick the machine (the paired one or one behind it), the folder (browsed from the home,
+*Up* goes on past it to `/`), the agent — the one `imkr spawn` starts, the machine's
+`default_agent` — or a shell, and optionally a name (the folder's, made free, when left empty)
+and a first message for the agent. *Start* waits until the agent is ready, types the message in
+once it is (never into a question it asks first), and the app lands in the new pane. The folder
+travels as a path, never as shell text: one with shell characters (`$`, `;`, a backtick …) is
+refused before anything starts or goes over ssh; nothing typed on the phone becomes a command line.
+
+The same long press on a session that marks it for later offers *Close session…*: it asks by the
+session's name and names the agents that end with it, then closes the session hard, as `imkr
+kill-server` does; the session list shows it gone at once (a closed session stays revivable at the
+computer, `imkr revive`).
+
+A pane's bar has a menu (⋮): *New pane beside*, *New pane below* — a shell in the pane's folder,
+split off the pane on screen — and *New window*, each opened at once; *Close pane…* and *Close
+window…* ask first and name what ends there. The session's last pane or last window is offered as
+closing the session instead. After a close the app shows the pane left in that window, else
+another, else the session list. At the computer the same is `imkr start`, `imkr split` and `imkr
+close` ([Commands](commands.md)); the apps reach them through `/api/dirs`, `/api/start`,
+`/api/split` and `/api/close` of `imkr remote`, on another machine over ssh. A change on a machine
+behind is read back from it at once, so the lists show it without waiting for the next look
+around.
+
 A machine whose imkr is older than these says *The imkr on the machine is too old for this: update
 it there*, and nothing changes; so does a machine behind it whose imkr is older.
 

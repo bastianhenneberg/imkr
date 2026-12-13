@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- Android app: start and close sessions, windows and panes without the computer. **+** in the
+  session list opens *New session*: machine (the paired one or one behind it), folder (browsed
+  from the home), the agent `imkr spawn` would start or a shell, an optional name and first
+  message; the app lands in the new pane once the agent is ready. A long press on a session
+  offers *Close session…*, asked by its name with its running agents named. A pane's menu (⋮)
+  opens a pane beside or below, a new window, and closes the pane or its window after asking;
+  the last pane or window is offered as closing the session. The lists show each change at once.
+- `imkr start [NAME] --dir DIR [--shell] [--message -]`, `imkr split [--pane N] [--below|--window]`
+  and `imkr close --pane N | --window N`; `imkr remote` serves them to the apps as `/api/dirs`,
+  `/api/start`, `/api/split` and `/api/close`, on another machine over ssh. A folder is a plain
+  path: one with shell characters is refused before anything starts. A change on a machine behind
+  is read back from it at once. An older imkr there is named too old, in one line.
+
 ## 0.21.175 — 2026-12-12
 
 - Android app: the terminal in a pane scrolls. Claude Code in full screen mode (`"tui":

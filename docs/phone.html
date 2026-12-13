@@ -512,6 +512,27 @@ the agent is idle, never into a question, as Enter on a picked note does at the 
 puts it on the phone's clipboard, <strong>Remove</strong> takes it away. A note is named by its place and its
 text: when the notepad changed at the computer meanwhile, the machine refuses, and the app shows
 the notepad as it is now. <code>/api/notes</code> reads and edits it.</p>
+<p><strong>Starting and closing, without the computer.</strong> The <strong>+</strong> in the session list's bar opens <em>New
+session</em>: pick the machine (the paired one or one behind it), the folder (browsed from the home,
+<em>Up</em> goes on past it to <code>/</code>), the agent — the one <code>imkr spawn</code> starts, the machine's
+<code>default_agent</code> — or a shell, and optionally a name (the folder's, made free, when left empty)
+and a first message for the agent. <em>Start</em> waits until the agent is ready, types the message in
+once it is (never into a question it asks first), and the app lands in the new pane. The folder
+travels as a path, never as shell text: one with shell characters (<code>$</code>, <code>;</code>, a backtick …) is
+refused before anything starts or goes over ssh; nothing typed on the phone becomes a command line.</p>
+<p>The same long press on a session that marks it for later offers <em>Close session…</em>: it asks by the
+session's name and names the agents that end with it, then closes the session hard, as <code>imkr
+kill-server</code> does; the session list shows it gone at once (a closed session stays revivable at the
+computer, <code>imkr revive</code>).</p>
+<p>A pane's bar has a menu (⋮): <em>New pane beside</em>, <em>New pane below</em> — a shell in the pane's folder,
+split off the pane on screen — and <em>New window</em>, each opened at once; <em>Close pane…</em> and <em>Close
+window…</em> ask first and name what ends there. The session's last pane or last window is offered as
+closing the session instead. After a close the app shows the pane left in that window, else
+another, else the session list. At the computer the same is <code>imkr start</code>, <code>imkr split</code> and <code>imkr
+close</code> (<a href="commands.html">Commands</a>); the apps reach them through <code>/api/dirs</code>, <code>/api/start</code>,
+<code>/api/split</code> and <code>/api/close</code> of <code>imkr remote</code>, on another machine over ssh. A change on a machine
+behind is read back from it at once, so the lists show it without waiting for the next look
+around.</p>
 <p>A machine whose imkr is older than these says <em>The imkr on the machine is too old for this: update
 it there</em>, and nothing changes; so does a machine behind it whose imkr is older.</p>
 <p>A pane shows its colours: what the program set (16 colours, 256 colours, colours of its own) and
