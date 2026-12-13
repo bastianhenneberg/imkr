@@ -1506,7 +1506,7 @@ mod tests {
     #[test]
     fn a_saved_layout_is_private() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("imkr-private-{}", std::process::id()));
+        let dir = crate::testdir::root().join("private-layout");
         let _ = fs::remove_dir_all(&dir);
         let path = dir.join("work.json");
         write(&path, "{}").unwrap();

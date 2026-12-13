@@ -1454,7 +1454,7 @@ mod tests {
     #[test]
     fn a_detached_session_asks_git_nothing() {
         use std::os::unix::fs::PermissionsExt;
-        let world = std::env::temp_dir().join(format!("imkr-detached-git-{}", std::process::id()));
+        let world = crate::testdir::root().join("detached-git");
         let _ = std::fs::remove_dir_all(&world);
         std::fs::create_dir_all(&world).unwrap();
         let git = world.join("git");
