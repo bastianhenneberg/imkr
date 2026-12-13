@@ -13,9 +13,12 @@ agent's state (`●` works, `◆` waits for you, `✓` quiet, `✦` done, `✗` 
 shell, the program and how long the agent has been so, with what it says it does underneath;
 a window with more panes has a line of its own with its panes under it. Its name shows only
 where it differs from the session's. A session shows `?N` for its open questions, `⚑` for a
-keeper's, `◷` when marked for later, and at the right a circle with how many agents it has, in
-the colour of the one that needs you most: red waits for you, yellow works, green is done,
-grey is quiet. The lines from a keeper to its own are in its colour, those from a window to its
+keeper's, `◷` when marked for later, and at the right a circle per agent with its window's
+number, in its state's colour: red waits for you, yellow works, green is done, grey is quiet —
+`❶ ❷` is an agent at work in each of two windows. A session with sessions under it (a keeper
+and its bees) then counts what goes on there, down to the deepest, as the phone app does on a
+shut row: `» ?1 ◆1 ●4 ✦1` is one open question, one agent waiting, four working, one done
+(idle ones are left out; with `nerd_font` a bee instead of `»`). The lines from a keeper to its own are in its colour, those from a window to its
 panes in the window's. Only plain symbols are used: no Nerd Font needed.
 
 With `nerd_font = true` (*Nerd Font* in the settings) the tree carries the app's icons instead,

@@ -205,9 +205,12 @@ agent's state (<code>●</code> works, <code>◆</code> waits for you, <code>✓
 shell, the program and how long the agent has been so, with what it says it does underneath;
 a window with more panes has a line of its own with its panes under it. Its name shows only
 where it differs from the session's. A session shows <code>?N</code> for its open questions, <code>⚑</code> for a
-keeper's, <code>◷</code> when marked for later, and at the right a circle with how many agents it has, in
-the colour of the one that needs you most: red waits for you, yellow works, green is done,
-grey is quiet. The lines from a keeper to its own are in its colour, those from a window to its
+keeper's, <code>◷</code> when marked for later, and at the right a circle per agent with its window's
+number, in its state's colour: red waits for you, yellow works, green is done, grey is quiet —
+<code>❶ ❷</code> is an agent at work in each of two windows. A session with sessions under it (a keeper
+and its bees) then counts what goes on there, down to the deepest, as the phone app does on a
+shut row: <code>» ?1 ◆1 ●4 ✦1</code> is one open question, one agent waiting, four working, one done
+(idle ones are left out; with <code>nerd_font</code> a bee instead of <code>»</code>). The lines from a keeper to its own are in its colour, those from a window to its
 panes in the window's. Only plain symbols are used: no Nerd Font needed.</p>
 <p>With <code>nerd_font = true</code> (<em>Nerd Font</em> in the settings) the tree carries the app's icons instead,
 the Material Design icons Nerd Fonts include: a terminal (<code>md-console</code>) before a session, a hive

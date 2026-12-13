@@ -13,6 +13,10 @@
   `?1 ◆2 ✗1 ●4 ✦1` — open questions, then agents waiting, failed, working and done, in the dots'
   colours; idle ones are left out. A screen reader says it in words (*Under it: 1 open question,
   2 waiting, …*). Open rows are unchanged.
+- Sidebar: a session's row shows a circle per agent with its window's number again, as the app
+  does (`❶ ❷` for an agent at work in each of two windows), instead of one circle counting its
+  agents. A keeper's row adds the same tally as the app for the sessions under it, its bees down
+  to the deepest: `» ?1 ◆1 ●4 ✦1` (a bee instead of `»` with `nerd_font`).
 
 ## 0.21.183 — 2026-12-13
 

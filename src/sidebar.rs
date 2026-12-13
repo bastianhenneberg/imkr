@@ -1161,10 +1161,52 @@ type Drawn = (
     Vec<String>,
 );
 
+/// What goes on in the sessions under session `i` in the tree (those after
+/// it while deeper, its bees down to the deepest), after its own dots: a
+/// bee (`»` without a Nerd Font), then `?N` for their open questions and
+/// each state's symbol with how many of their agents are in it, idle ones
+/// left out — `?1 ◆2 ●4`. Nothing when nothing goes on there.
+fn below_marks(sessions: &[SessionRow], i: usize, bee: &str) -> Vec<(Style, String)> {
+    let depth = sessions[i].depth;
+    let below: Vec<&SessionRow> = sessions[i + 1..]
+        .iter()
+        .take_while(|s| s.depth > depth)
+        .collect();
+    let questions: usize = below.iter().map(|s| s.questions).sum();
+    let mut marks = Vec::new();
+    if questions > 0 {
+        marks.push((
+            Style::new().fg(theme::current().accent),
+            format!("?{questions}"),
+        ));
+    }
+    for state in crate::protocol::SESSION_ORDER {
+        let n = below
+            .iter()
+            .flat_map(|s| &s.dots)
+            .filter(|(s, _)| *s == state && state != AgentState::Idle)
+            .count();
+        if n > 0 {
+            marks.push((state_style(state), format!("{}{n}", state.symbol())));
+        }
+    }
+    if marks.is_empty() {
+        return marks;
+    }
+    let lead = if bee.is_empty() { "»" } else { bee };
+    let mut out = vec![(Style::new().fg(theme::current().accent), format!("{lead} "))];
+    let last = marks.len() - 1;
+    for (j, (style, text)) in marks.into_iter().enumerate() {
+        out.push((style, if j < last { format!("{text} ") } else { text }));
+    }
+    out
+}
+
 /// A session's line in `room` cells: `?N` for its questions, ⚑ for a
 /// keeper's, ◷ marked for later, its name and its machine if it sits in
-/// another's group; at the right a circle with how many agents it has,
-/// in the colour of the one that needs the user most.
+/// another's group; at the right a circle per agent with its window's
+/// number, in its state's colour, then what goes on in the sessions under
+/// it (`below_marks`).
 fn session_line(data: &Data, i: usize, room: usize) -> Drawn {
     let t = theme::current();
     let dim = Style::new().fg(t.muted);
@@ -1198,10 +1240,8 @@ fn session_line(data: &Data, i: usize, room: usize) -> Drawn {
     } else {
         String::new()
     };
-    let badge = session.dots.first().map_or_default(|&(state, _)| {
-        let count = u8::try_from(session.dots.len()).unwrap_or(u8::MAX);
-        dots_in(&[(state, Some(count))], data.nerd_font)
-    });
+    let mut badge = dots_in(&session.dots, data.nerd_font);
+    badge.extend(below_marks(&data.sessions, i, icons.bee));
     let badge_width: usize = badge.iter().map(|(_, b)| b.chars().count()).sum();
     let room = room.saturating_sub(
         badge_width + 1 + asks.chars().count() + kind.chars().count() + flag.chars().count(),
@@ -1627,6 +1667,109 @@ mod tests {
         line.spans.iter().map(|s| s.content.as_ref()).collect()
     }
 
+    /// A keeper with six bees (four work, one waits, one is done), the
+    /// last with a bee of its own that asks and is idle, then a session
+    /// of its own with an agent at work in each of its two windows.
+    fn keeper_and_bees() -> Data {
+        let mut data = data();
+        let bee = |name: &str, state: AgentState, id: PaneId| SessionRow {
+            depth: 1,
+            dots: vec![(state, Some(1))],
+            panes: vec![leaf(id, 1, name, "claude", Some(state))],
+            ..row(name)
+        };
+        data.sessions = vec![
+            SessionRow {
+                keeper: true,
+                dots: vec![(AgentState::Working, Some(1))],
+                panes: vec![leaf(1, 1, "imkr", "claude", Some(AgentState::Working))],
+                ..row("imkr")
+            },
+            bee("eins", AgentState::Working, 2),
+            bee("zwei", AgentState::Blocked, 3),
+            bee("drei", AgentState::Working, 4),
+            bee("vier", AgentState::Done, 5),
+            bee("fuenf", AgentState::Working, 6),
+            bee("sechs", AgentState::Working, 7),
+            SessionRow {
+                depth: 2,
+                questions: 1,
+                ..bee("sieben", AgentState::Idle, 8)
+            },
+            SessionRow {
+                dots: vec![
+                    (AgentState::Working, Some(1)),
+                    (AgentState::Working, Some(2)),
+                ],
+                panes: vec![
+                    leaf(9, 1, "site", "claude", Some(AgentState::Working)),
+                    leaf(10, 2, "docs", "codex", Some(AgentState::Working)),
+                ],
+                ..row("site")
+            },
+        ];
+        data.tab = Some(Tab::Sessions);
+        data
+    }
+
+    /// The tree's line of the session `name`, as text.
+    fn session_text(data: &Data, width: u16, name: &str) -> String {
+        tree_text(&lines(data, width))
+            .into_iter()
+            .find(|l| l.contains(name) && !l.contains('›') && !l.contains("claude"))
+            .unwrap_or_else(|| panic!("no line for {name}"))
+    }
+
+    /// A session's own agents are a circle each with its window's number,
+    /// in its state's colour: two windows at work are two circles.
+    #[test]
+    fn a_session_shows_a_circle_per_agent_with_its_window() {
+        let data = keeper_and_bees();
+        assert!(
+            session_text(&data, 40, "site").ends_with("❶ ❷"),
+            "{}",
+            session_text(&data, 40, "site")
+        );
+        let rows = lines(&data, 40);
+        let (line, _) = rows
+            .iter()
+            .find(|(l, _)| l.to_string().contains("site"))
+            .unwrap();
+        let dots: Vec<_> = line
+            .spans
+            .iter()
+            .filter(|s| s.content.contains('❶') || s.content.contains('❷'))
+            .collect();
+        assert_eq!(dots.len(), 2);
+        assert!(
+            dots.iter()
+                .all(|s| s.style == state_style(AgentState::Working))
+        );
+    }
+
+    /// After its own circle, a keeper counts what goes on in the sessions
+    /// under it, down to the deepest: their questions, then their agents
+    /// by state, idle ones left out; a bee counts only its own bees, a
+    /// session with none nothing, and one after the tree is not counted.
+    #[test]
+    fn a_keeper_tallies_the_sessions_under_it() {
+        let data = keeper_and_bees();
+        assert_eq!(
+            session_text(&data, 40, "imkr"),
+            "⚑ imkr                   ❶ » ?1 ◆1 ●4 ✦1"
+        );
+        assert!(session_text(&data, 40, "sechs").ends_with("❶ » ?1"));
+        let eins = session_text(&data, 40, "eins");
+        assert!(eins.ends_with("❶") && !eins.contains("»"), "{eins}");
+        assert!(session_text(&data, 40, "site").ends_with("❶ ❷"));
+        // Narrow, the name gives way and the tally stays whole.
+        assert!(session_text(&data, 28, "imkr").ends_with("❶ » ?1 ◆1 ●4 ✦1"));
+        // With a Nerd Font the bee leads the tally.
+        let mut nerd = keeper_and_bees();
+        nerd.nerd_font = true;
+        assert!(session_text(&nerd, 40, "imkr").ends_with("\u{F0CA0} \u{F0FA1} ?1 ◆1 ●4 ✦1"));
+    }
+
     #[test]
     fn rows_fit_and_click_to_their_target() {
         let rows = lines(&data(), 28);
@@ -1768,7 +1911,7 @@ mod tests {
         assert!(find("Sessions").is_some());
         // This session is not a target, the other machine's is.
         assert_eq!(find("default").unwrap().1, None);
-        // A circle with how many agents it has: two.
+        // Its agent's circle, with its window's number: 2.
         assert!(find("default").unwrap().0.ends_with("❷ "), "{rows:#?}");
         let dots = [
             (AgentState::Working, Some(3)),
@@ -2511,7 +2654,7 @@ mod tests {
             tree,
             [
                 "⌂ codingmachine",
-                "├ ?1 ⚑ imkr               ❶",
+                "├ ?1 ⚑ imkr           ❶ » ◆1",
                 "│ ├ 1 ● claude           40s",
                 "│ │   Orchestrating",
                 "│ │   opus 5.5 · 300k",
@@ -2588,7 +2731,7 @@ mod tests {
             tree_text(&rows),
             [
                 "⌂ codingmachine",
-                "├ ?1 \u{F10F2} imkr               \u{F0CA0}",
+                "├ ?1 \u{F10F2} imkr           \u{F0CA0} \u{F0FA1} ◆1",
                 "│ ├ \u{F0614} 1 ● claude         40s",
                 "│ │   Orchestrating",
                 "│ │   opus 5.5 · 300k",
