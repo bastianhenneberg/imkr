@@ -989,11 +989,23 @@ pub fn to_json(saved: &Saved) -> Result<String> {
 /// Writes `json` to `path` through a temporary file, so a crash while
 /// writing never leaves half a file.
 pub fn write(path: &Path, json: &str) -> Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
+    // For this account alone, as the history is (`write_scrollback`): it
+    // holds the panes' notes and commands. A file left over keeps its
+    // mode through `truncate`, so that is set as well.
     let tmp = path.with_extension("tmp");
-    fs::write(&tmp, json)?;
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&tmp)?;
+    file.set_permissions(fs::Permissions::from_mode(0o600))?;
+    file.write_all(json.as_bytes())?;
     fs::rename(&tmp, path)?;
     Ok(())
 }
@@ -1486,6 +1498,30 @@ mod tests {
         assert_eq!(read_scrollback(&state, 2).as_deref(), Some("other"));
         prune_scrollback(&state, &[]);
         assert!(!scrollback_dir(&state).exists());
+        let _ = fs::remove_dir_all(dir);
+    }
+    /// A session's layout holds the notes of its panes and the commands
+    /// they run: like its history, it is for the user's account alone,
+    /// also when it is written over a file that was readable before.
+    #[test]
+    fn a_saved_layout_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("imkr-private-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let path = dir.join("work.json");
+        write(&path, "{}").unwrap();
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&path), 0o600);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        fs::write(path.with_extension("tmp"), "left over").unwrap();
+        fs::set_permissions(
+            path.with_extension("tmp"),
+            fs::Permissions::from_mode(0o644),
+        )
+        .unwrap();
+        write(&path, "{\"a\":1}").unwrap();
+        assert_eq!(mode(&path), 0o600);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{\"a\":1}");
         let _ = fs::remove_dir_all(dir);
     }
 }
