@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.177 — 2026-12-13
 
 - Each session's server starts in a systemd scope of its own (`imkr-NAME-….scope` under the
   user's `app.slice`), wherever the user's systemd runs. When memory and swap ran out on
