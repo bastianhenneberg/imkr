@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.178 — 2026-12-13
 
 - The sidebar's sessions read like the phone app's tree: machine, sessions, their windows and
   panes, and the sessions started for each under it, joined by lines in the colour of what they
