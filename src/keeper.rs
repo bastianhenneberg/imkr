@@ -786,7 +786,13 @@ pub fn keeper(args: &[String], host: Option<String>) -> Result<()> {
         println!("{chosen}");
     }
     let (socket, pane, _, ready) = start(&name, &cwd, false, None, &agent)?;
-    client::request_at(&socket, Request::Keeper { mark: true })?;
+    client::request_at(
+        &socket,
+        Request::Keeper {
+            mark: true,
+            spawned: false,
+        },
+    )?;
     mail_pane(&socket, pane);
     let at = address(&name, pane);
     if ready == Ready::Asking {
@@ -889,8 +895,14 @@ fn set_mark(session: Option<String>, mark: bool, host: Option<&str>) -> Result<(
         Some(name) => (protocol::session_socket(&name)?, name),
         None => (protocol::socket_path()?, protocol::session_name()),
     };
-    client::request_at(&socket, Request::Keeper { mark })
-        .with_context(|| format!("no session {name} running here"))?;
+    client::request_at(
+        &socket,
+        Request::Keeper {
+            mark,
+            spawned: false,
+        },
+    )
+    .with_context(|| format!("no session {name} running here"))?;
     if mark {
         println!("{name} is marked as a keeper");
     } else {
@@ -1040,6 +1052,11 @@ fn finish_spawn(spawn: &Spawn, bee: Bee, asking: bool, chosen: Option<String>) -
     if mine {
         let keeper = spawn.keeper.clone().unwrap_or_else(protocol::session_name);
         record(&self::dir(&keeper)?, bee.clone())?;
+        // Run from a pane or for a named keeper: that session starts bees,
+        // so it is a keeper's, also on a machine where the bee runs elsewhere.
+        if spawn.keeper.is_some() || protocol::caller().is_some() {
+            mark_spawner(&keeper);
+        }
         if !asking {
             crate::cli::note_sent(&bee.address, &brief_message(&bee.brief, task));
         }
@@ -1086,6 +1103,22 @@ fn finish_spawn(spawn: &Spawn, bee: Bee, asking: bool, chosen: Option<String>) -
         println!("{}", bee.address);
     }
     Ok(())
+}
+
+/// Marks session `name` on this machine as a keeper's, as it started a
+/// bee: unless the mark was taken off by hand there. Not running here, it
+/// stays unmarked; the bee runs either way.
+fn mark_spawner(name: &str) {
+    let Ok(socket) = protocol::session_socket(name) else {
+        return;
+    };
+    let _ = client::request_at(
+        &socket,
+        Request::Keeper {
+            mark: true,
+            spawned: true,
+        },
+    );
 }
 
 /// What `imkr spawn` was asked for, once its options are read.

@@ -724,8 +724,15 @@ pub enum Request {
         dir: Option<PathBuf>,
         source_session: Option<String>,
     },
-    /// Marks this session as a keeper's, or takes the mark off.
-    Keeper { mark: bool },
+    /// Marks this session as a keeper's, or takes the mark off. With
+    /// `spawned` the mark comes from a bee this session started
+    /// (`imkr spawn`): it is set unless someone took it off by hand, and
+    /// `mark` is not read. An older server ignores the field and marks.
+    Keeper {
+        mark: bool,
+        #[serde(default)]
+        spawned: bool,
+    },
     /// Marks this session "later at the computer" (`set`), from `by` (this
     /// machine without it), or takes the mark off. An older server refuses
     /// it as unknown, which is the honest answer.

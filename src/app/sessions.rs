@@ -1283,13 +1283,19 @@ impl App {
         }
         let Some(host) = place.host.clone() else {
             if place.name == protocol::session_name() {
-                self.keeper = mark;
+                self.set_keeper(mark);
             } else {
                 let sent = protocol::session_socket(&place.name)
                     .map_err(|e| format!("{e:#}"))
                     .and_then(|socket| {
-                        crate::client::request_at(&socket, Request::Keeper { mark })
-                            .map_err(|e| format!("{e:#}"))
+                        crate::client::request_at(
+                            &socket,
+                            Request::Keeper {
+                                mark,
+                                spawned: false,
+                            },
+                        )
+                        .map_err(|e| format!("{e:#}"))
                     });
                 if let Err(e) = sent {
                     self.flash = Some(format!("{}: {e}", place.name));
@@ -1318,6 +1324,13 @@ impl App {
             };
             let _ = crate::client::request_at(&socket, Request::Flash { text });
         });
+    }
+
+    /// Marks this session as a keeper's, or takes the mark off, by hand:
+    /// taken off, a bee started from here does not put it back.
+    pub(super) fn set_keeper(&mut self, mark: bool) {
+        self.keeper = mark;
+        self.unmarked = !mark;
     }
 
     /// Marks the session at `place` "later at the computer", or takes the

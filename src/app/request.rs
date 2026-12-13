@@ -455,12 +455,18 @@ impl App {
                 Ok(serde_json::json!({ "later": self.later }))
             }
             Request::Notepad { pane, edit } => self.notepad(pane, edit),
-            Request::Keeper { mark } => {
-                if self.keeper && !mark {
-                    crate::brain::keeper_ended(&protocol::session_name());
+            Request::Keeper { mark, spawned } => {
+                if spawned {
+                    // A bee started from here: a keeper from now on,
+                    // unless someone took the mark off by hand.
+                    self.keeper |= !self.unmarked;
+                } else {
+                    if self.keeper && !mark {
+                        crate::brain::keeper_ended(&protocol::session_name());
+                    }
+                    self.set_keeper(mark);
                 }
-                self.keeper = mark;
-                Ok(serde_json::json!({ "keeper": mark }))
+                Ok(serde_json::json!({ "keeper": self.keeper }))
             }
             Request::Go { target } => {
                 self.switch_session(target);
@@ -1172,6 +1178,45 @@ mod tests {
             .unwrap();
         assert!(reply["later"].is_null());
         assert_eq!(app.saved().later, None);
+    }
+
+    /// A bee started from here (`imkr spawn`) makes this a keeper's
+    /// session; taken off by hand, a later bee does not put the mark back,
+    /// across a restart too; marked by hand again, bees keep it.
+    #[test]
+    fn a_spawn_marks_the_session_unless_unmarked_by_hand() {
+        let keeper = |mark, spawned| Request::Keeper { mark, spawned };
+        let (mut app, _rx) = super::App::for_test();
+        assert!(!app.keeper);
+        let reply = app.request(keeper(true, true)).unwrap();
+        assert_eq!(reply["keeper"], true);
+        assert!(app.saved().keeper);
+        // Already a keeper: another bee leaves it so.
+        app.request(keeper(true, true)).unwrap();
+        assert!(app.keeper && !app.unmarked);
+        // Taken off by hand: the next bee does not put it back.
+        app.request(keeper(false, false)).unwrap();
+        let reply = app.request(keeper(true, true)).unwrap();
+        assert_eq!(reply["keeper"], false);
+        let saved = app.saved();
+        assert!(!saved.keeper && saved.unmarked);
+        // Restarted from that layout, read back as restore takes it:
+        // still taken off.
+        let back: crate::persist::Saved =
+            serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
+        let (mut again, _rx) = super::App::for_test();
+        again.keeper = back.keeper;
+        again.unmarked = back.unmarked;
+        again.request(keeper(true, true)).unwrap();
+        assert!(!again.keeper);
+        // Marked by hand again: a keeper, and bees keep it so.
+        again.request(keeper(true, false)).unwrap();
+        again.request(keeper(true, true)).unwrap();
+        assert!(again.keeper && !again.unmarked);
+        // `mark` is not read with `spawned`.
+        let (mut fresh, _rx) = super::App::for_test();
+        fresh.request(keeper(false, true)).unwrap();
+        assert!(fresh.keeper);
     }
 
     use super::super::imkrs_line;

@@ -1085,9 +1085,13 @@ pub struct App {
     /// opens a session per worker; the mark puts them under it in every
     /// list and survives a restart through `Saved::by`.
     by: Option<String>,
-    /// A keeper's session (`imkr keeper`): marked ⚑ in every list
-    /// and first among its machine's sessions; kept through `Saved::keeper`.
+    /// A keeper's session (`imkr keeper`, or one that started a bee with
+    /// `imkr spawn`): marked ⚑ in every list and first among its machine's
+    /// sessions; kept through `Saved::keeper`.
     keeper: bool,
+    /// The keeper mark was taken off by hand: a bee started from here does
+    /// not put it back. Kept through `Saved::unmarked`.
+    unmarked: bool,
     /// Marked "later at the computer" (`imkr later`, `Ctrl+B s L`): ◷ in
     /// every list until taken off; kept through `Saved::later`.
     later: Option<protocol::Later>,

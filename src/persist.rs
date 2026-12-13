@@ -39,6 +39,10 @@ pub struct Saved {
     /// so the user sees which sessions they steer from.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub keeper: bool,
+    /// The keeper mark was taken off by hand (`imkr keeper --unmark`, `f`):
+    /// a bee this session starts does not put it back.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unmarked: bool,
     /// Marked "later at the computer" (`imkr later`): kept until taken off,
     /// across restarts, updates and a revive.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -104,6 +108,7 @@ impl Saved {
             accounts: BTreeMap::new(),
             by: None,
             keeper: false,
+            unmarked: false,
             later: None,
             id: None,
         }
