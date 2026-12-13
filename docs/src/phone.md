@@ -49,7 +49,10 @@ While a device has the page open, the sidebar of the sessions here lists it unde
 the pane or session it shows.
 
 Pairing gives the device a token in a cookie; only paired devices see anything or type into a
-pane. *Remote control for phones* in the settings (`remote = true`) keeps it running: every imkr server
+pane. Before pairing, the page answers only under an address, `localhost`, or this machine's own
+name (its imkr name or host name, also as `NAME.….ts.net`, `NAME.netbird.cloud` or `NAME.local`);
+under any other name it says *421 Misdirected Request*, so a website whose name was pointed at this
+machine cannot use up the pairing code. *Remote control for phones* in the settings (`remote = true`) keeps it running: every imkr server
 looks every ten seconds and starts it when nothing answers on its address, after a reboot too, so
 one that ended or was killed is back within about ten seconds. After an update it moves to the new
 binary by itself within five seconds, in the same process (its process id stays): the phone only

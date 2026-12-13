@@ -1806,6 +1806,39 @@ fn handle_tls(
     }
 }
 
+/// Whether `host`, a request's `Host`, names this machine: an address,
+/// `localhost`, one of `names` (its imkr name and host name), or one of
+/// them in the VPN's own domain (Tailscale's `*.ts.net`, `NetBird`'s
+/// `netbird.cloud` and `netbird.selfhosted`) or as `.local`. A name only
+/// someone else's DNS gives is not, whatever it points to.
+fn own_host(host: &str, names: &[String]) -> bool {
+    let name = if let Some(v6) = host.strip_prefix('[') {
+        v6.split_once(']').map_or(v6, |(ip, _)| ip)
+    } else {
+        host.rsplit_once(':')
+            .filter(|(_, port)| port.bytes().all(|b| b.is_ascii_digit()))
+            .map_or(host, |(name, _)| name)
+    };
+    let name = name.trim_end_matches('.').to_ascii_lowercase();
+    if name.parse::<IpAddr>().is_ok() || name == "localhost" {
+        return true;
+    }
+    names
+        .iter()
+        .map(|n| n.to_ascii_lowercase())
+        .filter(|n| !n.is_empty())
+        .any(|own| {
+            name == own
+                || name
+                    .strip_prefix(&own)
+                    .and_then(|rest| rest.strip_prefix('.'))
+                    .is_some_and(|domain| {
+                        domain.ends_with(".ts.net")
+                            || ["netbird.cloud", "netbird.selfhosted", "local"].contains(&domain)
+                    })
+        })
+}
+
 /// What the TLS port answers: the apps' API, nothing of the page.
 fn route_tls(here: &Here, request: &HttpRequest) -> Response {
     if request.path.starts_with("/api/") {
@@ -1820,6 +1853,30 @@ fn route(here: &Here, request: &HttpRequest) -> Response {
         Response::new("200 OK", kind, body).with("Cache-Control", "public, max-age=86400".into())
     };
     let device = request.device(&here.dir);
+    // A page of another site whose name now points here (DNS rebinding)
+    // gets nothing an unpaired visitor could: it never has a token. Other
+    // imkrs may name this machine as they like (`/contact/…` turns
+    // browsers away by `Origin`), and the files every visitor gets the
+    // same (`public`) tell nothing.
+    let public = request.method == "GET"
+        && matches!(
+            request.path.as_str(),
+            "/xterm.js"
+                | "/xterm.css"
+                | "/addon-fit.js"
+                | "/manifest.json"
+                | "/icon.svg"
+                | "/symbols.woff2"
+        );
+    if device.is_none()
+        && !public
+        && !request.path.starts_with("/contact/")
+        && !request
+            .header("host")
+            .is_none_or(|host| own_host(host, &[protocol::machine_name(), protocol::hostname()]))
+    {
+        return Response::error("421 Misdirected Request", "not a name of this machine");
+    }
     match (request.method.as_str(), request.path.as_str()) {
         ("GET", "/xterm.js") => cached("text/javascript", XTERM_JS.as_bytes()),
         ("GET", "/xterm.css") => cached("text/css", XTERM_CSS.as_bytes()),
@@ -4428,6 +4485,90 @@ mod tests {
         started.add("desktop", "new", later);
         assert_eq!(started.len(), 1);
         assert!(started.has("desktop", "new", later));
+    }
+
+    /// A page on another site whose name was made to point here (DNS
+    /// rebinding) sends its own name as Host, and Origin to match: it gets
+    /// 421 for everything an unpaired visitor could ask, and burns no try
+    /// of the pairing code.
+    #[test]
+    fn a_name_that_is_not_this_machines_is_misdirected() {
+        let here = here("misdirected");
+        let code = new_code(&here.dir).unwrap();
+        let wrong = "code=AAAA-AAAA&name=x";
+        for (method, path, body) in [
+            ("POST", "/pair", wrong),
+            ("GET", "/pair", ""),
+            ("GET", "/", ""),
+            ("POST", "/api/pair", r#"{"code":"AAAA-AAAA"}"#),
+            ("GET", "/api/state", ""),
+        ] {
+            for _ in 0..PAIR_TRIES {
+                let reply = ask(
+                    &here,
+                    method,
+                    path,
+                    &[
+                        ("host", "rebound.example:4657"),
+                        ("origin", "http://rebound.example:4657"),
+                    ],
+                    body,
+                );
+                assert_eq!(reply.status, "421 Misdirected Request", "{method} {path}");
+            }
+        }
+        // The same files for everyone: nothing to hide under any name.
+        let reply = ask(&here, "GET", "/manifest.json", &[("host", "x")], "");
+        assert_eq!(reply.status, "200 OK");
+        // The code is still good: none of those counted.
+        let right = format!("code={code}&name=phone");
+        let names = [
+            "127.0.0.1:4657".to_owned(),
+            "[::1]:4657".to_owned(),
+            "100.64.1.2".to_owned(),
+            format!("{}:4657", protocol::machine_name()),
+            "localhost:4657".to_owned(),
+        ];
+        for host in &names {
+            let reply = ask(&here, "GET", "/pair", &[("host", host)], "");
+            assert_eq!(reply.status, "200 OK", "{host}");
+        }
+        let reply = ask(
+            &here,
+            "POST",
+            "/pair",
+            &[("host", "127.0.0.1:4657")],
+            &right,
+        );
+        assert_eq!(reply.status, "303 See Other");
+        let _ = std::fs::remove_dir_all(&here.dir);
+    }
+
+    #[test]
+    fn own_names_are_this_machine_and_its_vpn_names() {
+        let names = ["laptop".to_owned(), "Laptop-7".to_owned()];
+        for host in [
+            "laptop",
+            "LAPTOP:4657",
+            "laptop.tail1234.ts.net:4657",
+            "laptop.netbird.cloud",
+            "laptop-7.local.",
+            "192.168.1.20:4657",
+            "[fe80::1]:4657",
+            "localhost",
+        ] {
+            assert!(own_host(host, &names), "{host}");
+        }
+        for host in [
+            "rebound.example",
+            "laptop.rebound.example",
+            "laptop.ts.net.rebound.example",
+            "laptopx",
+            "evil-laptop.tail1234.ts.net",
+            "",
+        ] {
+            assert!(!own_host(host, &names), "{host}");
+        }
     }
 
     #[test]
