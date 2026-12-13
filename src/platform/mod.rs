@@ -270,9 +270,14 @@ mod tests {
     fn children_are_found_and_strangers_are_not() {
         let dir = scratch("children");
         let child = Running::sh("sleep 30 & sleep 31 & wait", &dir);
+        // A child of sh is a forked sh until it execs sleep: wait for both
+        // names, not only for two children.
         let found = eventually(|| {
             let kids = children(child.pid());
-            (kids.len() == 2).then_some(kids)
+            let slept = kids
+                .iter()
+                .all(|kid| parent_and_name(*kid).is_some_and(|(_, n)| n == "sleep"));
+            (kids.len() == 2 && slept).then_some(kids)
         });
         let kids = found.unwrap_or_else(|| panic!("{:?}", children(child.pid())));
         for kid in &kids {
