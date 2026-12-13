@@ -17,6 +17,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
@@ -458,12 +459,24 @@ class ScreenshotTest {
         compose.onRoot().captureRoboImage("src/test/screenshots/pane_windows_landscape.png")
     }
 
-    /** A small phone, 360 dp wide: the key bar, Clear last, as far as it fits; the rest scrolls into view. */
+    /**
+     * A small phone, 360 dp wide: the key bar, Clear last, as far as it fits, faded out at
+     * the right edge where more keys lie; the rest scrolls into view.
+     */
     @Test
     @Config(qualifiers = NARROW)
     fun `a pane on a narrow phone`() {
         showPane()
         compose.onRoot().captureRoboImage("src/test/screenshots/pane_narrow.png")
+    }
+
+    /** The same bar scrolled to its end: nothing lies beyond Clear, so the right edge does not fade. */
+    @Test
+    @Config(qualifiers = NARROW)
+    fun `the key bar scrolled to its end on a narrow phone`() {
+        showPane()
+        compose.onNodeWithContentDescription("Clear").performScrollTo()
+        compose.onRoot().captureRoboImage("src/test/screenshots/pane_narrow_end.png")
     }
 
     @Test

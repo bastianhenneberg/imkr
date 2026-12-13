@@ -323,7 +323,7 @@ screen, Claude Code and other full screen programs draw theirs anew. It types no
 half-typed line stays where it is, and it never clears an agent's conversation (that would be
 `/clear`). Ctrl-L is the user's key, like Ctrl-C: an agent's `imkr send --key ctrl-l` is
 refused, and an imkr from before it says it is too old. The bar scrolls sideways where the phone
-is too narrow for all its keys. A long press on a key shows its name. Keys, the field and
+is too narrow for all its keys, and fades out at its right edge while more keys lie beyond it. A long press on a key shows its name. Keys, the field and
 its two round controls are drawn slim, but each still takes a tap within 48 dp.
 
 The keyboard symbol at the start of the field switches to typing straight into the pane: the

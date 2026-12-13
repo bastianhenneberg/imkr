@@ -3,6 +3,7 @@ package dev.imkr.app.pane
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
@@ -20,6 +21,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -68,9 +75,14 @@ private val KEY_ICON = 18.dp
 /** A key's outline: thinner than a button's own. */
 private val KEY_BORDER = 0.5.dp
 
+/** How wide the bar fades out at its right edge while more keys lie beyond it. */
+private val FADE = 24.dp
+
 /**
  * The keys a phone's keyboard lacks, in a row that scrolls sideways: drawn
- * small, each a 48 dp target all the same, named on a long press.
+ * small, each a 48 dp target all the same, named on a long press. While keys
+ * lie beyond the right edge, the row fades out there, so a cut key reads as
+ * "more to the right" rather than as the end of the bar.
  */
 @Composable
 internal fun KeyBar(
@@ -78,13 +90,40 @@ internal fun KeyBar(
     onKey: (PaneKey) -> Unit,
 ) {
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides KEY_HEIGHT) {
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        val scroll = rememberScrollState()
+        Row(
+            Modifier
+                .fadeWhileMore(scroll)
+                .horizontalScroll(scroll),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
             for (button in KEYS) {
                 Key(button, enabled, onKey)
             }
         }
     }
 }
+
+/**
+ * Fades out the right edge while [scroll] can go further: an offscreen layer,
+ * so the fade takes the keys' own pixels away and works over any background.
+ * Read in the draw phase only, so scrolling redraws without recomposing.
+ */
+private fun Modifier.fadeWhileMore(scroll: ScrollState): Modifier =
+    graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+        .drawWithContent {
+            drawContent()
+            if (scroll.canScrollForward) {
+                drawRect(
+                    Brush.horizontalGradient(
+                        listOf(Color.Transparent, Color.Black),
+                        startX = size.width - FADE.toPx(),
+                        endX = size.width,
+                    ),
+                    blendMode = BlendMode.DstOut,
+                )
+            }
+        }
 
 @Composable
 private fun Key(
