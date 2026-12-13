@@ -49,13 +49,14 @@ also in another session or on another machine. Enter or a click on a changed fil
 diff in a floating pane, `o` in the sidebar opens it in `$EDITOR`. `Ctrl+B b` shows or hides it
 (as in TUIOS), `Ctrl+B e` moves the keyboard into it, the settings put it left or right.
 
-Its width is 30 columns unless `[sidebar] width` says otherwise. Drag its edge towards the
+Its width is 38 columns unless `[sidebar] width` says otherwise. Drag its edge towards the
 panes to make it wider or narrower, or in the sidebar (`Ctrl+B e`) press Ctrl+←/→ (one column)
 or Alt+←/→ (five), like resizing a pane: the edge moves the way the arrow points. The panes
 beside it rewrap at once. What is set this way holds for every session on the machine and
 survives a restart, without touching the config file. The session tree needs about the length
-of a window's name plus 18 columns to show it whole: 30 shows 12 characters, 36 shows 18,
-44 shows 26.
+of a window's name plus 18 columns to show it whole: 30 shows 12 characters, 38 shows 20,
+44 shows 26. On a 120-column terminal the default leaves 82 columns to the panes; below 76
+columns (plus `gap_x`) the sidebar hides.
 
 *Sidebar layout* in the settings (`[sidebar] layout = "tabs"`) shows one section at a time
 behind tabs instead of all under each other: `Win` (windows, plugins and popups), `Sess` (the

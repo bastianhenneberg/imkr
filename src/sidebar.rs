@@ -22,7 +22,7 @@ use crate::theme;
 
 /// The sidebar's width, border included, unless the config's
 /// `[sidebar] width` or the user's dragging says otherwise.
-pub const DEFAULT_WIDTH: u16 = 30;
+pub const DEFAULT_WIDTH: u16 = 38;
 /// The narrowest and widest the sidebar can be set to. It is never wider
 /// than the panes beside it either, see `App::areas`.
 pub const MIN_WIDTH: u16 = 20;

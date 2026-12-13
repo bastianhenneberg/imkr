@@ -805,11 +805,11 @@ mod sidebar_width_tests {
         mouse(
             &mut app,
             MouseEventKind::Drag(MouseButton::Left),
-            side.x - 14,
+            side.x - 6,
             5,
         );
         assert_eq!(app.sidebar.unwrap().width, 44);
-        assert_eq!(app.body.width, panes - 14, "the panes give way");
+        assert_eq!(app.body.width, panes - 6, "the panes give way");
         assert!(!path.exists(), "kept only once let go");
         mouse(
             &mut app,
@@ -821,7 +821,7 @@ mod sidebar_width_tests {
             SidebarWidth::load(&path),
             Some(SidebarWidth {
                 width: 44,
-                config_width: 30
+                config_width: sidebar::DEFAULT_WIDTH
             })
         );
 
@@ -829,8 +829,24 @@ mod sidebar_width_tests {
         let mut app = app_on(Side::Left, &path);
         let edge = app.sidebar.unwrap().right() - 1;
         drag(&mut app, edge, edge - 6);
-        assert_eq!(app.sidebar.unwrap().width, 24);
+        assert_eq!(app.sidebar.unwrap().width, sidebar::DEFAULT_WIDTH - 6);
         assert_eq!(app.sidebar.unwrap().x, 0);
+    }
+
+    /// On a 120-column terminal the default sidebar shows, 38 wide, with
+    /// 82 columns for the panes; it goes below 76 columns.
+    #[test]
+    fn the_default_width_fits_a_120_column_terminal() {
+        let path = kept_in("default");
+        let mut app = app_on(Side::Right, &path);
+        assert_eq!(app.sidebar.map(|side| side.width), Some(38));
+        assert_eq!(app.body.width, 82);
+        app.screen = Rect::new(0, 0, 76, 30);
+        app.lay_out();
+        assert_eq!(app.sidebar.map(|side| side.width), Some(38));
+        app.screen = Rect::new(0, 0, 75, 30);
+        app.lay_out();
+        assert_eq!(app.sidebar, None);
     }
 
     /// A press inside the sidebar, not on its edge, is a click there.
@@ -882,12 +898,13 @@ mod sidebar_width_tests {
             let mut app = app_on(side, &path);
             app.mode = Mode::Sidebar(0);
             app.sidebar_key(key(wider, KeyModifiers::CONTROL), 0);
-            assert_eq!(app.sidebar_width(), 31, "{side:?}");
+            let start = sidebar::DEFAULT_WIDTH;
+            assert_eq!(app.sidebar_width(), start + 1, "{side:?}");
             app.sidebar_key(key(wider, KeyModifiers::ALT), 0);
-            assert_eq!(app.sidebar_width(), 36, "{side:?}");
-            assert_eq!(SidebarWidth::load(&path).map(|s| s.width), Some(36));
+            assert_eq!(app.sidebar_width(), start + 6, "{side:?}");
+            assert_eq!(SidebarWidth::load(&path).map(|s| s.width), Some(start + 6));
             app.sidebar_key(key(narrower, KeyModifiers::ALT), 0);
-            assert_eq!(app.sidebar_width(), 31, "{side:?}");
+            assert_eq!(app.sidebar_width(), start + 1, "{side:?}");
             for _ in 0..10 {
                 app.sidebar_key(key(narrower, KeyModifiers::ALT), 0);
             }
@@ -931,7 +948,7 @@ mod sidebar_width_tests {
         let mut one = app_on(Side::Right, &path);
         let mut other = app_on(Side::Right, &path);
         one.set_sidebar_width(42, true);
-        assert_eq!(other.sidebar_width(), 30);
+        assert_eq!(other.sidebar_width(), sidebar::DEFAULT_WIDTH);
         other.follow_sidebar_width();
         assert_eq!(other.sidebar_width(), 42);
         let (set, _) = super::super::sidebar_view::read_sidebar_width(&path);

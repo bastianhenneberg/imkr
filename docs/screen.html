@@ -236,13 +236,14 @@ the line along.</p>
 also in another session or on another machine. Enter or a click on a changed file shows its
 diff in a floating pane, <code>o</code> in the sidebar opens it in <code>$EDITOR</code>. <code>Ctrl+B b</code> shows or hides it
 (as in TUIOS), <code>Ctrl+B e</code> moves the keyboard into it, the settings put it left or right.</p>
-<p>Its width is 30 columns unless <code>[sidebar] width</code> says otherwise. Drag its edge towards the
+<p>Its width is 38 columns unless <code>[sidebar] width</code> says otherwise. Drag its edge towards the
 panes to make it wider or narrower, or in the sidebar (<code>Ctrl+B e</code>) press Ctrl+←/→ (one column)
 or Alt+←/→ (five), like resizing a pane: the edge moves the way the arrow points. The panes
 beside it rewrap at once. What is set this way holds for every session on the machine and
 survives a restart, without touching the config file. The session tree needs about the length
-of a window's name plus 18 columns to show it whole: 30 shows 12 characters, 36 shows 18,
-44 shows 26.</p>
+of a window's name plus 18 columns to show it whole: 30 shows 12 characters, 38 shows 20,
+44 shows 26. On a 120-column terminal the default leaves 82 columns to the panes; below 76
+columns (plus <code>gap_x</code>) the sidebar hides.</p>
 <p><em>Sidebar layout</em> in the settings (<code>[sidebar] layout = "tabs"</code>) shows one section at a time
 behind tabs instead of all under each other: <code>Win</code> (windows, plugins and popups), <code>Sess</code> (the
 session tree and phones), <code>Git</code> and <code>Files</code>, each only while it has something to show. A tab that
