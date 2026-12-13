@@ -449,21 +449,24 @@ pub fn access() -> impl Fn(&str, &str) -> Access {
 // --- The gate ---
 
 /// Subcommands a paired machine may not run here: who gets in, logins.
+/// Judged by what `main` would run: host and session taken out as it
+/// takes them (`take_placed`), wherever they stand. A line it would not
+/// run at all is refused too.
 fn refused(args: &[String]) -> Option<&'static str> {
-    let mut words = args.iter().map(String::as_str);
-    let mut first = words.next()?;
-    if first == "-s" {
-        words.next()?;
-        first = words.next()?;
+    let mut args = args.to_vec();
+    if crate::take_placed(&mut args).is_err() {
+        return Some("anything: imkr would not run that line");
     }
+    let mut words = args.iter().map(String::as_str);
+    let first = words.next()?;
     let second = words.next().unwrap_or("");
     match (first, second) {
         ("gate", _) => Some("the gate"),
         ("hosts", "add") => None,
         ("hosts", _) => Some("who gets in"),
-        ("account", _) => Some("logins"),
+        ("account" | "accounts", _) => Some("logins"),
         ("connect", _) => Some("contacts"),
-        ("remote", "pair" | "devices" | "forget") => Some("devices"),
+        ("remote", "pair" | "devices" | "forget" | "rotate-cert") => Some("devices"),
         ("screen", "allow" | "refuse") => Some("the screen permission"),
         _ => None,
     }
@@ -1047,6 +1050,38 @@ mod tests {
             vec!["screen", "allow"],
         ] {
             assert!(allowed(&remote_command(&args)).is_err(), "{args:?}");
+        }
+    }
+
+    /// imkr takes `-s`, `--session` and `--host` anywhere on the line
+    /// (`take_placed`), so a session or host named in the middle or with
+    /// the long option must not hide what runs; nor may another name of
+    /// the same command.
+    #[test]
+    fn the_gate_sees_the_command_past_a_session_anywhere() {
+        use crate::client::remote_command;
+        for args in [
+            vec!["--session", "x", "hosts", "rm", "laptop"],
+            vec!["remote", "--session", "x", "pair"],
+            vec!["remote", "-s", "x", "forget", "all"],
+            vec!["account", "-s", "x", "login", "claude:a"],
+            vec!["hosts", "--session", "y", "pair"],
+            vec!["accounts", "login", "claude:a"],
+            vec!["remote", "rotate-cert"],
+            vec!["-s", "bad name", "ls"],
+            vec!["--host", "desktop", "hosts", "rm", "laptop"],
+            vec!["-H", "desktop", "-s", "x", "remote", "pair"],
+            vec!["screen", "--session", "x", "allow"],
+            vec!["-s", "x", "gate", "y"],
+        ] {
+            assert!(allowed(&remote_command(&args)).is_err(), "{args:?}");
+        }
+        for args in [
+            vec!["--session", "x", "ls"],
+            vec!["send", "-s", "x", "--pane", "1", "--stdin"],
+            vec!["hosts", "add", "-s", "x"],
+        ] {
+            assert_eq!(allowed(&remote_command(&args)), Ok(()), "{args:?}");
         }
     }
 

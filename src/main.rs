@@ -474,6 +474,48 @@ For scripts and agents:
 Inside imkr, Ctrl+B then q opens the quit menu: detach, close the pane or end the
 session. Ctrl+B then d detaches right away, the shells keep running.";
 
+/// Where a command runs, as given on its line.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Placed {
+    /// `--host HOST` / `-H HOST`: the session on that machine, through ssh.
+    pub(crate) host: Option<String>,
+    /// `-s NAME` / `--session NAME` anywhere, or `attach -t NAME` as in tmux.
+    pub(crate) session: Option<String>,
+}
+
+/// Takes host and session out of `args`, wherever they stand: what is
+/// left is the command. `main` runs by it, and the ssh gate
+/// (`pairing::allowed`) judges a command by what it leaves, so both read
+/// one line the same way.
+pub(crate) fn take_placed(args: &mut Vec<String>) -> Result<Placed> {
+    let host = match args.iter().position(|a| a == "--host" || a == "-H") {
+        Some(i) => {
+            let Some(host) = args.get(i + 1).cloned() else {
+                bail!("{} needs a host", args[i]);
+            };
+            args.drain(i..=i + 1);
+            Some(host)
+        }
+        None => None,
+    };
+    let mut session = None;
+    if let Some(i) = args.iter().position(|a| {
+        a == "-s"
+            || a == "--session"
+            || (a == "-t" && args.first().is_some_and(|c| c == "attach" || c == "a"))
+    }) {
+        let Some(name) = args.get(i + 1).cloned() else {
+            bail!("{} needs a session name", args[i]);
+        };
+        if !protocol::valid_session_name(&name) {
+            bail!("{name:?} is no session name: letters, digits, - and _ only");
+        }
+        args.drain(i..=i + 1);
+        session = Some(name);
+    }
+    Ok(Placed { host, session })
+}
+
 fn main() -> Result<()> {
     // Before anything can replace the binary: macOS has no other way to
     // tell later that it was (`client::reexec_if_replaced`).
@@ -506,41 +548,17 @@ fn main() -> Result<()> {
         eprintln!("imkr: renaming the `web` settings to `remote`: {e:#}");
     }
     let mut args: Vec<String> = std::env::args().skip(1).collect();
-    // `--host HOST`: the session on that machine, through ssh.
-    let host = match args.iter().position(|a| a == "--host" || a == "-H") {
-        Some(i) => {
-            let Some(host) = args.get(i + 1).cloned() else {
-                bail!("{} needs a host", args[i]);
-            };
-            args.drain(i..=i + 1);
-            Some(host)
-        }
-        None => None,
-    };
+    let Placed { host, session } = take_placed(&mut args)?;
     // The session asked from, before `-s` changes it: a hosted window
     // shows up there, and `imkr new` marks the session it starts as that
     // pane's.
     let here = protocol::socket_path().ok();
     protocol::remember_caller();
-    let mut session = None;
-    // `-s NAME` anywhere, or `attach -t NAME` as in tmux, picks the session.
-    if let Some(i) = args.iter().position(|a| {
-        a == "-s"
-            || a == "--session"
-            || (a == "-t" && args.first().is_some_and(|c| c == "attach" || c == "a"))
-    }) {
-        let Some(name) = args.get(i + 1).cloned() else {
-            bail!("{} needs a session name", args[i]);
-        };
-        if !protocol::valid_session_name(&name) {
-            bail!("{name:?} is no session name: letters, digits, - and _ only");
-        }
-        args.drain(i..=i + 1);
-        session = Some(name.clone());
+    if let Some(name) = &session {
         // SAFETY: nothing else runs yet, no thread can read the
         // environment while it changes.
         unsafe {
-            std::env::set_var("IMKR_SESSION", &name);
+            std::env::set_var("IMKR_SESSION", name);
             std::env::remove_var("IMKR_SOCKET");
         }
     }
