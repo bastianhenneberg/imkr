@@ -16,6 +16,7 @@ mod curl;
 mod desktop;
 mod dialog;
 mod fdpass;
+mod feed;
 mod filetree;
 mod graphics;
 mod handoff;

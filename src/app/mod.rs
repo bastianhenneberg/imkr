@@ -9,6 +9,7 @@ mod commands;
 mod copy_mode;
 mod crew;
 mod draw;
+mod feed;
 mod images;
 mod input;
 mod lifecycle;
@@ -49,6 +50,7 @@ use ratatui::{Terminal, TerminalOptions, Viewport};
 use crate::agent::AgentState;
 use crate::bindings::{Command, Menu};
 use crate::config::{BarEdge, Bars, Config, Placement, Spacing};
+use crate::feed::HostSessions;
 use crate::filetree::FileTree;
 use crate::layout::PaneId;
 use crate::menu;
@@ -460,12 +462,6 @@ struct RemoteAlert {
     body: String,
     desktop: crate::desktop::Alert,
 }
-
-/// Every other machine with its sessions, or why they could not be listed.
-type HostSessions = Vec<(
-    String,
-    std::result::Result<Vec<protocol::SessionInfo>, String>,
-)>;
 
 /// The sessions besides this one, here and on other machines, as the
 /// watcher thread last found them.

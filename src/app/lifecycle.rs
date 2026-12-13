@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -24,8 +24,8 @@ use crate::upgrade::{self, Handover};
 use crate::workspace::Workspace;
 
 use super::{
-    AgentStart, App, AppEvent, Client, Mark, Mode, Places, Popup, RemoteAlert, hosted_command,
-    imkr_path, marks_path, pane_inner, placements, screen_layout, unix_now, view_command,
+    AgentStart, App, AppEvent, Client, Mark, Mode, Popup, hosted_command, imkr_path, marks_path,
+    pane_inner, placements, screen_layout, unix_now, view_command,
 };
 
 /// How often the server looks at agent states without other events.
@@ -39,10 +39,9 @@ const UPKEEP: Duration = Duration::from_millis(100);
 
 /// Whether `event` comes from the user or a client, to be drawn at once
 /// and looked at (the upkeep) right after. Not program output, and not a
-/// connection that only asks for the pane list: every other session here
-/// does that every `LOCAL_EVERY` (`watch_places`), and as input it ran the
-/// whole upkeep for each of its three events, with many sessions dozens of
-/// times a second in every one of them.
+/// connection that only asks for the pane list: the machine's watcher
+/// (`feed`) does that every second, and as input it ran the whole upkeep
+/// for each of its three events.
 fn is_input(event: &AppEvent, attached: &[Client]) -> bool {
     match event {
         AppEvent::PtyOutput
@@ -99,22 +98,6 @@ fn not_resumed(lost: &[String]) -> Option<String> {
     ))
 }
 
-/// How often the sessions here and on other machines are listed again.
-const LOCAL_EVERY: Duration = Duration::from_secs(2);
-const HOSTS_EVERY: Duration = Duration::from_secs(5);
-
-/// How often hives saved on other machines are fetched.
-const HIVES_EVERY: Duration = Duration::from_secs(60);
-
-/// How often messages from contacts through AI Brain are fetched.
-const BRAIN_EVERY: Duration = Duration::from_secs(30);
-
-/// How often the server asks AI Brain which of its events were ticked off
-/// in the shared inbox. Its own interval and its own lock, next to
-/// the contacts' fetch: the two ask different things and one may be off
-/// while the other runs.
-const BRAIN_READ_EVERY: Duration = Duration::from_secs(30);
-
 /// How often a server makes sure `imkr remote` runs, if switched on: a
 /// phone waits at most this long for one that ended. Asking is one local
 /// connection.
@@ -132,172 +115,8 @@ fn keep_remote_running() {
     });
 }
 
-/// Lists the other sessions here every `LOCAL_EVERY` and those on the hosts
-/// from the settings and from `imkr --host` every `HOSTS_EVERY`, into
-/// `places`. Hosts are asked one after the other, through ssh without
-/// prompting; one that does not answer only says so.
-fn watch_places(places: Arc<Mutex<Places>>, hosts: Arc<Mutex<Vec<String>>>) {
-    let _ = thread::Builder::new().name("places".into()).spawn(move || {
-        let mut hosts_at: Option<Instant> = None;
-        let mut hives_at: Option<Instant> = None;
-        let mut found_at: Option<Instant> = None;
-        // The state each agent elsewhere was last seen in, by host, session
-        // and pane.
-        let mut states: HashMap<(String, String, PaneId), String> = HashMap::new();
-        let mut noted: Vec<String> = Vec::new();
-        let mut brain_at: Option<Instant> = None;
-        let mut seen_at: Option<Instant> = None;
-        loop {
-            let own = protocol::session_name();
-            let local: Vec<_> = crate::client::local_sessions()
-                .into_iter()
-                .filter(|s| s.name != own)
-                .collect();
-            // What runs, for bringing it all back after a restart. Only the
-            // sessions of the user's own runtime directory, not tests'.
-            let running = to_bring_back(&own, &local, &persist::were_running());
-            if running != noted && std::env::var_os("IMKR_SOCKET").is_none() {
-                let _ = persist::note_running(&running);
-                noted = running;
-            }
-            // Contacts' messages through AI Brain (none without such a
-            // contact); test servers leave them to the user's own.
-            if brain_at.is_none_or(|at| at.elapsed() >= BRAIN_EVERY)
-                && std::env::var_os("IMKR_SOCKET").is_none()
-            {
-                brain_at = Some(Instant::now());
-                let _ = crate::contacts::fetch_brain();
-            }
-            // What was ticked off in AI Brain's inbox, so the ✦ goes
-            // here too. `brain::read` leaves test worlds and machines
-            // without a harness alone by itself.
-            if seen_at.is_none_or(|at| at.elapsed() >= BRAIN_READ_EVERY) {
-                seen_at = Some(Instant::now());
-                if let Err(e) = crate::brain::read() {
-                    eprintln!("what AI Brain says was seen: {e:#}");
-                }
-            }
-            let remote_devices = crate::remote::connected();
-            let own_questions = crate::question::open_count(&own);
-            let mut known = places.lock_ok();
-            known.local = Arc::new(local);
-            known.remote_devices = remote_devices;
-            known.own_questions = own_questions;
-            known.polled = true;
-            drop(known);
-
-            if hives_at.is_none_or(|at| at.elapsed() >= HIVES_EVERY) {
-                let online = crate::client::tailnet_peers()
-                    .into_iter()
-                    .filter(|p| p.online)
-                    .map(|p| p.name)
-                    .collect();
-                places.lock_ok().tailnet = online;
-            }
-            if found_at.is_none_or(|at| at.elapsed() >= HIVES_EVERY) {
-                found_at = Some(Instant::now());
-                // Machines found since, through the register of the
-                // others, become hosts here; the next round asks them.
-                let unreached = crate::machines::settle();
-                places.lock_ok().unreached = unreached;
-            }
-            if hosts_at.is_none_or(|at| at.elapsed() >= HOSTS_EVERY) {
-                hosts_at = Some(Instant::now());
-                let here = protocol::machine_name();
-                let mut all = hosts.lock_ok().clone();
-                all.extend(crate::client::remembered_hosts());
-                let mut seen = HashSet::new();
-                all.retain(|h| *h != here && seen.insert(h.clone()));
-                // Once a minute with the machines each one knows, which
-                // become candidates here.
-                let learn = hives_at.is_none_or(|at| at.elapsed() >= HIVES_EVERY);
-                let found: Vec<_> = all
-                    .into_iter()
-                    .map(|host| {
-                        let sessions = crate::client::remote_sessions_asking(&host, learn, None);
-                        if let Ok(sessions) = &sessions {
-                            crate::machines::learn_from(&host, sessions);
-                        }
-                        (host, sessions.map_err(|e| format!("{e:#}")))
-                    })
-                    .collect();
-                let mut alerts = Vec::new();
-                let mut now = HashMap::new();
-                for (host, sessions) in &found {
-                    for session in sessions.iter().flatten() {
-                        for agent in &session.agent_panes {
-                            let key = (host.clone(), session.name.clone(), agent.pane);
-                            if let Some(what) = remote_change(states.get(&key), &agent.state) {
-                                let kind = match agent.state.as_str() {
-                                    "blocked" => "blocked",
-                                    "failed" => "failed",
-                                    _ => "done",
-                                };
-                                let desktop = crate::desktop::remote_alert(
-                                    host,
-                                    &session.name,
-                                    agent,
-                                    kind,
-                                    what,
-                                );
-                                alerts.push(RemoteAlert {
-                                    host: host.clone(),
-                                    title: format!("{} {what}", agent.program),
-                                    body: format!(
-                                        "⇄ {host} · {} · window {}",
-                                        session.name, agent.workspace
-                                    ),
-                                    desktop,
-                                });
-                            }
-                            now.insert(key, agent.state.clone());
-                        }
-                    }
-                }
-                states = now;
-                // Messages there for agents here, from machines that cannot
-                // reach this one (see `client::fetch_outbox`).
-                for (host, sessions) in &found {
-                    if sessions.is_ok() {
-                        let _ = crate::client::fetch_outbox(host);
-                    }
-                }
-                // Hives saved elsewhere come here too, from those that answer.
-                if hives_at.is_none_or(|at| at.elapsed() >= HIVES_EVERY) {
-                    hives_at = Some(Instant::now());
-                    for (host, sessions) in &found {
-                        if sessions.is_ok() {
-                            let _ = crate::client::pull_hives(host);
-                            let _ = crate::client::pull_archive(host);
-                        }
-                    }
-                }
-                let mut places = places.lock_ok();
-                for (host, sessions) in &found {
-                    match sessions {
-                        Ok(sessions) => {
-                            let names = sessions.iter().map(|s| s.name.clone()).collect();
-                            places.last_seen.insert(host.clone(), names);
-                        }
-                        // Never seen from here: what the newest hive knows.
-                        Err(_) if !places.last_seen.contains_key(host) => {
-                            if let Some(names) = sessions_in_hives(host) {
-                                places.last_seen.insert(host.clone(), names);
-                            }
-                        }
-                        Err(_) => {}
-                    }
-                }
-                places.hosts = Arc::new(found);
-                places.alerts.extend(alerts);
-            }
-            thread::sleep(LOCAL_EVERY);
-        }
-    });
-}
-
 /// The sessions machine `host` had in the newest hive that has it.
-fn sessions_in_hives(host: &str) -> Option<Vec<String>> {
+pub(super) fn sessions_in_hives(host: &str) -> Option<Vec<String>> {
     persist::shared_hives()
         .into_values()
         .filter_map(|hive| {
@@ -316,7 +135,7 @@ fn sessions_in_hives(host: &str) -> Option<Vec<String>> {
 /// What an agent elsewhere did since it was last seen `before`: came to
 /// need the user, or finished. Nothing for one seen the first time, so a
 /// newly known host does not ring for everything already waiting there.
-fn remote_change(before: Option<&String>, now: &str) -> Option<&'static str> {
+pub(super) fn remote_change(before: Option<&String>, now: &str) -> Option<&'static str> {
     let before = before?;
     match (before.as_str(), now) {
         (old, "blocked") if old != "blocked" => Some("needs you"),
@@ -336,7 +155,11 @@ pub(super) const CARRIED_FOR: Duration = Duration::from_secs(120);
 /// go one by one, and one still running would otherwise drop the others
 /// that went first. One ended on purpose has no state left (or is closed,
 /// in the hive `last`) and drops out.
-fn to_bring_back(own: &str, local: &[protocol::SessionInfo], before: &[String]) -> Vec<String> {
+pub(super) fn to_bring_back(
+    own: &str,
+    local: &[protocol::SessionInfo],
+    before: &[String],
+) -> Vec<String> {
     let mut names: Vec<String> = local
         .iter()
         .filter(|s| match s.dormant.as_deref() {
@@ -557,7 +380,7 @@ impl App {
         app.load_plugins();
         crate::plugin::watch_statuses(Arc::clone(&app.plugins), Arc::clone(&app.plugin_status));
         app.watched_hosts.lock_ok().clone_from(&app.config.hosts);
-        watch_places(Arc::clone(&app.places), Arc::clone(&app.watched_hosts));
+        super::feed::watch_places(Arc::clone(&app.places), Arc::clone(&app.watched_hosts));
         keep_remote_running();
         match handover {
             Some(handover) => app.adopt(handover),
