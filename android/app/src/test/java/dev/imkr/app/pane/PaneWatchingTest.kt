@@ -27,6 +27,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import uniffi.imkr_mobile.ClientException
+import uniffi.imkr_mobile.PaneCursor
 import uniffi.imkr_mobile.PaneFit
 import uniffi.imkr_mobile.PaneScreen
 import uniffi.imkr_mobile.PaneUpdate
@@ -109,6 +110,33 @@ class PaneWatchingTest {
             assertTrue(client.reads.isEmpty())
             assertEquals(null, watches.first().fit)
             assertTrue(watches.first().closed)
+        }
+
+    /**
+     * The cursor comes with the screen; the empty rows down to it stay, those
+     * below it go: a shell after `clear` has its prompt on an empty screen.
+     */
+    @Test
+    fun `the cursor shows where typing goes, its empty row kept`() =
+        runTest(main.dispatcher) {
+            val text = listOf("$ ls", "a  b", "", "", "").joinToString("\n")
+            // The cursor on the fourth line, empty, two blanks into it: shown down to there.
+            val kept = listOf("$ ls", "a  b", "", "").joinToString("\n")
+            val cursor = PaneCursor(kept.length.toUInt(), 2u)
+            val prompt = listOf("$ ls", "a  b", "$ ").joinToString("\n")
+            script = {
+                it.updates.put { PaneUpdate.Screen(PaneScreen(text, emptyList(), cursor)) }
+                it.updates.put { PaneUpdate.Screen(PaneScreen(prompt, emptyList(), null)) }
+            }
+            val vm = viewModel()
+            val shown = mutableListOf<PaneUiState>()
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect { shown += it } }
+            runCurrent()
+            assertEquals(kept, shown[1].text)
+            assertEquals(cursor, shown[1].cursor)
+            // A program that hides it (Claude Code draws its own): none.
+            assertEquals(prompt, shown[2].text)
+            assertEquals(null, shown[2].cursor)
         }
 
     @Test

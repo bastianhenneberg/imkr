@@ -144,10 +144,10 @@ GET  /api/state/live                   (Server-Sent Events)
               →  event: change   data: the same, each session the device has unchanged by its name
 POST /api/send   {"session", "pane", "text", "enter", "host"?}   Authorization: Bearer <token>
 POST /api/keys   {"session", "pane", "keys": ["esc", "ctrl-c", …], "host"?}
-POST /api/read   {"session", "pane", "lines"?, "host"?, "fit"?: {"cols", "rows"}, "styled"?}
-              →  {"text": "…", "styles"?: [[[start, end, fg, bg, attrs], …], …]}
-GET  /api/watch?session=S&pane=N[&host=H][&lines=N][&cols=C&rows=R]   (Server-Sent Events)
-              →  event: screen   data: {"drop", "keep", "tail", "lines": [[text, [run, …]], …]}
+POST /api/read   {"session", "pane", "lines"?, "host"?, "fit"?: {"cols", "rows"}, "styled"?, "as_shown"?}
+              →  {"text": "…", "styles"?: [[[start, end, fg, bg, attrs], …], …], "cursor"?: [line, chars] | null}
+GET  /api/watch?session=S&pane=N[&host=H][&lines=N][&cols=C&rows=R][&as_shown=1]   (Server-Sent Events)
+              →  event: screen   data: {"drop", "keep", "tail", "lines": [[text, [run, …]], …], "cursor"}
               →  event: problem  data: {"error": "…"}
 POST /api/release {"session", "pane", "host"?}
 GET  /api/tls    →  {"host": null | "192.168.1.20", "port": 4658, "fingerprint": "3f9a…"}
@@ -191,6 +191,14 @@ own; `attrs` adds 1 bold, 2 dim, 4 italic, 8 underlined, 16 inverse. Without `st
 is `{"text"}` as before, and a machine whose imkr is too old leaves `styles` out. For another
 machine's pane imkr asks `imkr read --styled` there, which prints the same as JSON.
 
+The text joins a row that wraps with the next: a line is a line as the program wrote it. With
+`"as_shown": true` it comes as the terminal shows it instead, one line per row at the pane's
+width, the history too, and `cursor` says where the cursor is: its line in `text` and how many
+characters of that line lie before it, blanks past the line's end counted (a shell's prompt ends
+in one), or `null` while the program hides it (Claude Code draws its own). Empty rows at the end
+are left out only below the cursor. For another machine's pane it is `imkr read --as-shown`
+there; an imkr too old for it joins the rows and leaves `cursor` out.
+
 `/api/watch` shows a pane live, for as long as the device keeps the connection open and stays
 paired. imkr reads the pane (its last `lines` lines, 200 by default, at most 2000) up to ten times
 a second, on another machine once a second, and sends a `screen` event only when something
@@ -200,8 +208,10 @@ sends every line. Each line is its text and its runs, as `styles` has them. A sp
 own line, a new line at the bottom drops one at the top and sends the new one. A pane that cannot
 be read (its session ended) is one `problem` event; screens follow when it can be read again.
 With `cols` and `rows` the pane keeps that size for the device while it is watched, renewed
-every three seconds; `/api/release` gives it back. A comment line keeps a quiet connection open
-every 15 seconds.
+every three seconds; `/api/release` gives it back. With `as_shown=1` the lines are the rows as
+the terminal shows them, and every `screen` event has `cursor` as `/api/read` says it, whole,
+also when only the cursor moved (then with no lines); without, `cursor` is `null`. A comment line
+keeps a quiet connection open every 15 seconds.
 
 `/api/state/live` is how the apps keep the session list and a pane's window tabs current: one
 connection, quiet while nothing changes, instead of asking for `/api/state` every five seconds
@@ -318,11 +328,23 @@ other programs draw themselves for the phone and stay readable. Turning the phon
 keyboard gives it the new size once the screen has settled (a quarter of a second), the text there
 showing meanwhile: the keyboard folding away is one new size, not one per step. Leave the
 pane, or the app, and it gets its own size back; should the phone just vanish (no network, the app
-killed), it does so 12 seconds after the last read. Switched off, the pane keeps its size on the
+killed), it does so 12 seconds after the last read. The text comes in the rows the terminal shows
+at that size: a long command, or a shell prompt longer than the screen is wide, goes on in the
+next row, as in a terminal, instead of running off the right edge. Where the program's cursor is
+a honey block marks it: where what you type shows. A program that hides its cursor (Claude Code
+draws its own) has none, and so has a machine whose imkr is too old to say. Switched off, the pane keeps its size on the
 machine and its text the same readable 12 sp: a wide pane is wider than the screen, drag to move
 sideways (and up into its history). Pinch to zoom where your fingers are; double-tap for the
 overview — the whole width on the screen — and again for 12 sp at the left edge and the bottom
-line, where the prompt is. Upright and sideways, with the key bar and the line to type below.
+line, where the prompt is. At the bottom line the view moves sideways by itself to keep the
+cursor on the screen, a shell's prompt and what is typed after it; reading further up it stays
+where you put it. Upright and sideways, with the key bar and the line to type below.
+
+A shell draws its prompt anew whenever its pane changes size — the phone opening the pane, the
+keyboard coming or going. Where the prompt is longer than the phone is wide, zsh leaves the part
+of the old prompt that wrapped standing above the new one, so a prompt can show twice, and back at
+the computer's width the two can stand in one line. That is the shell's own redraw (tmux shows the
+same), not lost input: what was typed is there. A shorter prompt, or Clear (Ctrl-L), tidies it.
 
 Swipe down over the text to read older output, up to come back. The phone holds a pane's last 200
 lines with their history and scrolls through those itself; new output meanwhile does not move the

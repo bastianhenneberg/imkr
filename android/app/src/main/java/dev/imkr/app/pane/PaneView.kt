@@ -72,6 +72,29 @@ class PaneView(
         up = (up + added * line * zoom).coerceIn(0f, maxUp(content, viewport))
     }
 
+    /**
+     * The cursor is [left] to [right] pixels from the text's left edge at the
+     * readable size, in text [content] pixels wide in a [viewport]: moved
+     * sideways just enough to show it, where typing shows. Only at the
+     * bottom line: reading further up, the view stays where it is.
+     */
+    fun reveal(
+        left: Float,
+        right: Float,
+        content: Size,
+        viewport: Size,
+    ) {
+        if (up > 0f || viewport.width <= 0f) return
+        val margin = minOf(viewport.width / REVEAL_MARGIN_PART, (right - left) * zoom * REVEAL_MARGIN_CELLS)
+        val shown =
+            when {
+                left * zoom < x -> left * zoom - margin
+                right * zoom > x + viewport.width -> right * zoom + margin - viewport.width
+                else -> return
+            }
+        x = shown.coerceIn(0f, maxOf(0f, maxOf(content.width, right) * zoom - viewport.width + margin))
+    }
+
     /** Back to the bottom line, at the same zoom and place sideways. */
     fun toEnd() {
         up = 0f
@@ -86,8 +109,8 @@ class PaneView(
      * A double tap on text of [content] pixels at the readable size in a
      * [viewport]: to the overview, the whole width on screen; from the
      * overview back to the readable size. Either way at the left edge and the
-     * bottom line, where an agent's prompt and cursor are (the pane's text
-     * comes without its cursor). Text that fits only goes back there.
+     * bottom line, where an agent's prompt and cursor are. Text that fits only
+     * goes back there.
      */
     fun toggle(
         content: Size,
@@ -108,6 +131,12 @@ class PaneView(
 
     companion object {
         const val MAX_ZOOM = 8f
+
+        /** Revealed, the cursor keeps this many cells to the screen's edge... */
+        private const val REVEAL_MARGIN_CELLS = 4f
+
+        /** ...but never more than this part of the screen. */
+        private const val REVEAL_MARGIN_PART = 4f
 
         /** The zoom at which text of [content] pixels fits the [viewport]'s width; never above 1. */
         private fun overview(

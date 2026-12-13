@@ -71,6 +71,7 @@ import org.robolectric.annotation.GraphicsMode
 import uniffi.imkr_mobile.AgentState
 import uniffi.imkr_mobile.Machine
 import uniffi.imkr_mobile.Pane
+import uniffi.imkr_mobile.PaneCursor
 import uniffi.imkr_mobile.PaneFit
 import uniffi.imkr_mobile.PaneKey
 import uniffi.imkr_mobile.PaneNote
@@ -194,6 +195,31 @@ class ScreenshotTest {
             ImkrTheme {
                 val state = PaneUiState(text = text.orEmpty())
                 PaneScreen(PaneHeading("claude in android-handygroesse"), state, TextFieldState(), actions)
+            }
+        }
+        compose.waitForIdle()
+        return fitted
+    }
+
+    /**
+     * A shell at the phone's size, as imkr sends it: the rows as the terminal
+     * shows them at the columns the screen fits, its prompt wrapped onto a
+     * second row, and its cursor after it.
+     */
+    private fun showShellPhoneSized(): PaneFit? {
+        var fitted: PaneFit? = null
+        compose.setContent {
+            var screen by remember { mutableStateOf<Pair<String, PaneCursor>?>(null) }
+            val actions =
+                object : PaneActions by paneActions {
+                    override fun fit(fit: PaneFit) {
+                        fitted = fit
+                        screen = shellAt(fit.cols.toInt())
+                    }
+                }
+            ImkrTheme {
+                val state = PaneUiState(text = screen?.first.orEmpty(), cursor = screen?.second)
+                PaneScreen(PaneHeading("zsh in imkr"), state, TextFieldState(), actions)
             }
         }
         compose.waitForIdle()
@@ -716,6 +742,39 @@ class ScreenshotTest {
     }
 
     @Test
+    fun `a shell at the phone's size wraps as its terminal does, the cursor after what is typed`() {
+        val fit = showShellPhoneSized()
+        // 56 columns: the prompt fits, a long command after it goes on in the next row.
+        assertTrue("$fit", fit != null && fit.cols.toInt() in SHELL_PROMPT.length..<SHELL_PROMPT.length * 2)
+        compose.onRoot().captureRoboImage("src/test/screenshots/pane_shell_phone.png")
+    }
+
+    @Test
+    @Config(qualifiers = NARROW)
+    fun `a shell at a narrow phone's size wraps its prompt as its terminal does`() {
+        val fit = showShellPhoneSized()
+        // Fewer columns than the prompt is long: it takes two rows, the cursor in view.
+        assertTrue("$fit", fit != null && fit.cols.toInt() < SHELL_PROMPT.length)
+        compose.onRoot().captureRoboImage("src/test/screenshots/pane_shell_phone_narrow.png")
+    }
+
+    /**
+     * "Phone size" off, a shell at the computer's 302 columns with a long
+     * command typed: at the bottom line the view moved right to the cursor.
+     */
+    @Test
+    fun `a shell at the computer's width shows where its cursor is`() {
+        val (text, cursor) = shellAt(WIDE_SHELL)
+        compose.setContent {
+            ImkrTheme {
+                val state = PaneUiState(text = text, cursor = cursor, phoneSize = false)
+                PaneScreen(PaneHeading("zsh in imkr"), state, TextFieldState(), paneActions)
+            }
+        }
+        compose.onRoot().captureRoboImage("src/test/screenshots/pane_shell_wide_cursor.png")
+    }
+
+    @Test
     @Config(qualifiers = LANDSCAPE)
     fun `with phone size turned, the pane is wider and lower`() {
         val fit = showPhoneSized()
@@ -835,6 +894,43 @@ private fun claudeAt(fit: PaneFit): String {
         )
     val blank = List((fit.rows.toInt() - top.size - bottom.size).coerceAtLeast(0)) { "" }
     return (top + blank + bottom).joinToString("\n") { it.take(cols) }
+}
+
+/** Bastian's oh-my-posh prompt in a repository on main: 51 columns, ending in a blank. */
+private const val SHELL_PROMPT =
+    "\uF303 codingmachine@codingmachine ~/..\uE5FE../ai-brain \uE725 main \uF105 "
+
+/** The computer's width of the pane the shell runs in. */
+private const val WIDE_SHELL = 302
+
+/**
+ * A zsh session as a terminal of [cols] columns shows it, row by row, a
+ * long line wrapped where the columns end, and the cursor after the last
+ * prompt with what was typed there: on the prompt's blank, past the text.
+ */
+private fun shellAt(cols: Int): Pair<String, PaneCursor> {
+    val typed = "echo das-ist-ein-langer-befehl-der-ueber-die-zeile-hinaus-geht"
+    val lines =
+        listOf(
+            SHELL_PROMPT + "ls -la",
+            "total 3171440",
+            "drwxr-xr-x 1 root root    197696 Dec 10 19:04 .",
+            "-rwxr-xr-x 1 root root     30912 Nov 10 22:00 appstreamcli-compose",
+            "-rwxr-xr-x 1 root root     84624 Nov 22 23:34 at-spi2-registryd",
+            SHELL_PROMPT + "git status",
+            "On branch main",
+            "nothing to commit (create/copy files and use \"git add\" to track)",
+            SHELL_PROMPT + typed,
+            typed.removePrefix("echo "),
+            SHELL_PROMPT + "printf '%s ' {1..40}; echo",
+            (1..40).joinToString(" "),
+            SHELL_PROMPT + typed,
+        )
+    val rows = lines.flatMap { line -> line.chunked(cols).ifEmpty { listOf("") } }.map { it.trimEnd() }
+    val text = rows.joinToString("\n")
+    val last = (SHELL_PROMPT + typed).length % cols
+    val cursor = PaneCursor(text.length.toUInt(), (last - rows.last().length).coerceAtLeast(0).toUInt())
+    return text to cursor
 }
 
 /** [text] broken into lines of at most [cols], the ones after the first indented by [indent]. */

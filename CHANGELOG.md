@@ -29,6 +29,19 @@
   `imkr wait --until background` waits for it. The tallies of shut rows and keepers count it
   with the working ones (`●N`). Other machines and apps from before this see it working: it
   travels as `working` with a flag.
+- Android app: a shell reads like a terminal at the phone's size. The pane comes in the rows the
+  terminal shows at that width, its history too: a long command, or a prompt longer than the
+  screen is wide, goes on in the next row instead of running off the right edge, where you had
+  to drag sideways to find the prompt and what you typed. A honey block marks the program's
+  cursor (none where the program hides it, as Claude Code does), and at the bottom line the view
+  moves sideways by itself to keep it on the screen, with *Phone size* off too.
+- `/api/read` takes `"as_shown": true` and `/api/watch` `as_shown=1`: the rows as the terminal
+  shows them, wrapped ones not joined, and `cursor` (its line and the characters before it, or
+  `null` while hidden), in every watch event, also when only the cursor moved. `imkr read
+  --as-shown` does the same for another machine's pane. An older imkr joins the rows and says no
+  cursor, and the app draws as before.
+- Documented why a zsh prompt can show twice after the pane changes size on the phone: the shell
+  leaves the wrapped part of its old prompt standing (tmux shows the same).
 
 ## 0.21.183 — 2026-12-13
 

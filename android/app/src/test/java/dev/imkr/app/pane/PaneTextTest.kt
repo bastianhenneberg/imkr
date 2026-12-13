@@ -20,6 +20,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.GraphicsMode
+import uniffi.imkr_mobile.PaneCursor
 
 /**
  * A pane at the computer's width, wider than the phone: "Phone size" off.
@@ -35,7 +36,7 @@ class PaneTextTest {
     private fun show() =
         compose.setContent {
             val text = AnnotatedString(List(30) { "$it ".padEnd(WIDE, '-') }.joinToString("\n"))
-            PaneText(text, view, {}, {}, Modifier.size(300.dp, 400.dp))
+            PaneText(PaneShown(text), view, {}, {}, Modifier.size(300.dp, 400.dp))
         }
 
     @Test
@@ -61,13 +62,43 @@ class PaneTextTest {
         assertEquals(1f, view.zoom)
     }
 
+    /**
+     * A shell in a pane at the computer's width: its prompt and what is typed
+     * after it reach past the screen. The view goes to the cursor, there
+     * while at the bottom line; reading above it, the view stays.
+     */
+    @Test
+    fun `at the bottom line the view goes to the cursor, reading above it stays`() {
+        val prompt = "codingmachine@codingmachine ~/Development/ai-brain main > "
+        val shell = (List(40) { "output line $it" } + (prompt + "echo " + "x".repeat(60))).joinToString("\n")
+        var cursor by mutableStateOf<PaneCursor?>(PaneCursor(shell.length.toUInt(), 0u))
+        compose.setContent {
+            PaneText(PaneShown(AnnotatedString(shell), cursor), view, {}, {}, Modifier.size(300.dp, 400.dp))
+        }
+        compose.waitForIdle()
+        // Some 125 columns at 12 sp, 300 dp shows about 40: moved right to the cursor.
+        val atCursor = view.x
+        assertTrue("$atCursor", atCursor > 0f)
+        // The cursor goes back to the prompt's end (the line was cleared): the view follows it left.
+        cursor = PaneCursor(shell.lastIndexOf('>').toUInt() + 2u, 0u)
+        compose.waitForIdle()
+        assertTrue("${view.x}", view.x in 0f..<atCursor)
+        val atPrompt = view.x
+        compose.onRoot().performTouchInput { swipeDown() }
+        compose.waitForIdle()
+        assertTrue("${view.up}", view.up > 0f)
+        cursor = PaneCursor(shell.length.toUInt(), 0u)
+        compose.waitForIdle()
+        assertEquals(atPrompt, view.x)
+    }
+
     /** Lines [from] to [from] + 199 of a pane's history, as the phone holds them. */
     private fun held(from: Int) = AnnotatedString((from until from + 200).joinToString("\n") { "line $it" })
 
     @Test
     fun `new lines keep the lines being read in place, at the bottom line the view follows`() {
         var text by mutableStateOf(held(1))
-        compose.setContent { PaneText(text, view, {}, {}, Modifier.size(300.dp, 400.dp)) }
+        compose.setContent { PaneText(PaneShown(text), view, {}, {}, Modifier.size(300.dp, 400.dp)) }
         // At the bottom line new text moves the view along.
         text = held(2)
         compose.waitForIdle()

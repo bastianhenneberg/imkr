@@ -25,6 +25,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import uniffi.imkr_mobile.PaneCursor
 import uniffi.imkr_mobile.PaneFit
 import uniffi.imkr_mobile.PaneKey
 import uniffi.imkr_mobile.PaneSpan
@@ -38,6 +39,8 @@ data class PaneUiState(
     val text: String? = null,
     /** How parts of [text] look: colours, bold, italic, underlined. */
     val spans: List<PaneSpan> = emptyList(),
+    /** Where the program's cursor is in [text]; `null` while it hides it, or the machine is too old to say. */
+    val cursor: PaneCursor? = null,
     /** The latest read failed: [text] may be old, or there is none. */
     val readProblem: Problem? = null,
     /** Something is being typed into the pane. */
@@ -181,6 +184,7 @@ class PaneViewModel(
             PaneUiState(
                 text = read.text,
                 spans = read.spans,
+                cursor = read.cursor,
                 readProblem = read.problem,
                 sending = typed.sending,
                 sendProblem = typed.problem,
@@ -325,7 +329,8 @@ class PaneViewModel(
                         }
 
                         is PaneUpdate.Screen -> {
-                            Reading(text = withoutBlankEnd(update.screen.text), spans = update.screen.spans)
+                            val screen = update.screen
+                            Reading(withoutBlankEnd(screen.text, screen.cursor), screen.spans, screen.cursor)
                         }
 
                         // What /api/read says for the same: the machine's words.
@@ -354,7 +359,8 @@ class PaneViewModel(
         held = held || fit != null
         return when (answer) {
             is Answer.Ok -> {
-                Reading(text = withoutBlankEnd(answer.value.text), spans = answer.value.spans)
+                val screen = answer.value
+                Reading(withoutBlankEnd(screen.text, screen.cursor), screen.spans, screen.cursor)
             }
 
             is Answer.Err -> {
@@ -372,6 +378,7 @@ class PaneViewModel(
     private data class Reading(
         val text: String? = null,
         val spans: List<PaneSpan> = emptyList(),
+        val cursor: PaneCursor? = null,
         val problem: Problem? = null,
         val unpaired: Boolean = false,
     )
@@ -403,5 +410,19 @@ class PaneViewModel(
     }
 }
 
-/** A screen's empty rows below the last line that says something. */
-private fun withoutBlankEnd(text: String): String = text.lines().dropLastWhile { it.isBlank() }.joinToString("\n")
+/**
+ * [text] without a screen's empty rows below the last line that says
+ * something, but for those down to the [cursor]'s: where typing shows stays.
+ */
+internal fun withoutBlankEnd(
+    text: String,
+    cursor: PaneCursor?,
+): String {
+    val said = text.lines().dropLastWhile { it.isBlank() }.joinToString("\n")
+    val cursorLineEnd =
+        cursor?.let {
+            val end = text.indexOf('\n', it.offset.toInt().coerceIn(0, text.length))
+            if (end < 0) text.length else end
+        } ?: 0
+    return if (cursorLineEnd > said.length) text.substring(0, cursorLineEnd) else said
+}

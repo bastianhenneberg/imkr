@@ -13,6 +13,48 @@ class PaneViewTest {
     private val wide = Size(3000f, 3000f)
     private val viewport = Size(1000f, 1500f)
 
+    /** A cursor's block, one 20 px cell, [at] px from the left edge at the readable size. */
+    private fun PaneView.revealAt(at: Float) = reveal(at, at + 20f, wide, viewport)
+
+    @Test
+    fun `at the bottom line the view moves sideways just enough to show the cursor`() {
+        val view = PaneView()
+        // In view: nothing moves.
+        view.revealAt(500f)
+        assertEquals(0f, view.x)
+        // Right of the screen: moved so it shows, four cells to spare.
+        view.revealAt(2000f)
+        assertEquals(2000f + 20f + 80f - 1000f, view.x)
+        // Back left of what is shown: moved back to it.
+        view.revealAt(100f)
+        assertEquals(20f, view.x)
+        view.revealAt(0f)
+        assertEquals(0f, view.x)
+        // Past the widest line (blanks after a prompt): still shown.
+        view.revealAt(3100f)
+        assertEquals(3100f + 20f + 80f - 1000f, view.x)
+    }
+
+    @Test
+    fun `reading further up, the view stays where it is`() {
+        val view = PaneView()
+        view.transform(Offset.Zero, Offset(0f, 300f), 1f, wide, viewport)
+        assertEquals(300f, view.up)
+        view.revealAt(2000f)
+        assertEquals(0f, view.x)
+    }
+
+    @Test
+    fun `zoomed, the cursor is shown where it is drawn`() {
+        val view = PaneView()
+        // Pinched at the bottom left corner: still at the bottom line.
+        view.transform(Offset(0f, 1500f), Offset.Zero, 2f, wide, viewport)
+        assertEquals(listOf(2f, 0f, 0f), listOf(view.zoom, view.x, view.up))
+        view.revealAt(600f)
+        // Drawn at 1200 to 1240: moved to show it with four of its cells to spare.
+        assertEquals(1240f + 160f - 1000f, view.x)
+    }
+
     @Test
     fun `a pinch keeps the point under the fingers`() {
         val view = PaneView()
