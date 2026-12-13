@@ -20,6 +20,12 @@
   website whose name was pointed at the machine can no longer use up the pairing code.
 - `imkr remote`: a machine behind whose imkr hangs answers the phone *no answer within 60 s*
   (starting a session: 180 s) instead of holding the request.
+- Idle sessions cost less CPU. Every session asks the others on the machine for their panes every
+  two seconds, and each ask ran its whole round of checks again; with 17 idle sessions that was a
+  quarter of a CPU core in all, now a little over half of that. A session nobody is attached to no
+  longer runs `git status` every two seconds for a sidebar nobody sees.
+- Saved session layouts (`~/.local/state/imkr/*.json`, with the panes' notes and commands) are
+  readable by your own account only, like the panes' history next to them.
 
 ## 0.21.178 — 2026-12-13
 
