@@ -1926,7 +1926,67 @@ pub fn start_server_in(
     // and nothing told why a session came up as stopped.
     let mut said = log.try_clone()?;
     let exe = crate::protocol::own_exe()?;
-    let mut cmd = Command::new(&exe);
+    // Named in itself: most callers say it as it is, without `failed_start`.
+    let name = session
+        .map(str::to_owned)
+        .or_else(|| Some(path.file_stem()?.to_string_lossy().into_owned()))
+        .unwrap_or_else(|| path.display().to_string());
+    // In a cgroup of its own where systemd is there to make one: an
+    // out-of-memory kill then ends this session, not every session its
+    // starter started (`platform::in_own_scope`).
+    let scoped = crate::platform::in_own_scope(&exe, &name);
+    let mut in_scope = scoped.is_some();
+    let first = scoped.unwrap_or_else(|| Command::new(&exe));
+    let mut child = spawn_server(first, session, path, dir, &log, &exe, &mut said)?;
+
+    for _ in 0..100 {
+        if let Ok(stream) = UnixStream::connect(path) {
+            return Ok(stream);
+        }
+        // `systemd-run` refused (a user manager that is going down, a
+        // property it does not know): the session still has to start.
+        if in_scope
+            && child
+                .try_wait()
+                .is_ok_and(|end| end.is_some_and(|s| !s.success()))
+        {
+            let _ = writeln!(
+                said,
+                "the server did not start in a scope of its own, see above; \
+                 starting it without one"
+            );
+            in_scope = false;
+            child = spawn_server(
+                Command::new(&exe),
+                session,
+                path,
+                dir,
+                &log,
+                &exe,
+                &mut said,
+            )?;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    Err(NoAnswer(format!(
+        "session {name} has not answered yet: its server started but did not answer \
+         within 2 s, see {}",
+        path.with_extension("log").display()
+    ))
+    .into())
+}
+
+/// Starts `cmd`, which runs `exe` (directly or through `systemd-run`), as
+/// the server of `session`, its stderr in `log`.
+fn spawn_server(
+    mut cmd: Command,
+    session: Option<&str>,
+    path: &Path,
+    dir: Option<&Path>,
+    log: &File,
+    exe: &Path,
+    said: &mut File,
+) -> Result<Child> {
     if let Some(name) = session {
         cmd.env("IMKR_SESSION", name);
         if !is_own_socket(path, std::env::var_os("IMKR_SOCKET").as_deref()) {
@@ -1951,32 +2011,14 @@ pub fn start_server_in(
     cmd.arg("server")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(log);
+        .stderr(log.try_clone()?);
     // Closing this terminal must not kill the server.
     crate::platform::detach(&mut cmd);
-    if let Err(e) = cmd.spawn() {
+    cmd.spawn().map_err(|e| {
         let why = format!("failed to start the imkr server {}: {e}", exe.display());
         let _ = writeln!(said, "{why}");
-        return Err(NotSpawned(why).into());
-    }
-
-    for _ in 0..100 {
-        if let Ok(stream) = UnixStream::connect(path) {
-            return Ok(stream);
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
-    // Named in itself: most callers say it as it is, without `failed_start`.
-    let name = session
-        .map(str::to_owned)
-        .or_else(|| Some(path.file_stem()?.to_string_lossy().into_owned()))
-        .unwrap_or_else(|| path.display().to_string());
-    Err(NoAnswer(format!(
-        "session {name} has not answered yet: its server started but did not answer \
-         within 2 s, see {}",
-        path.with_extension("log").display()
-    ))
-    .into())
+        NotSpawned(why).into()
+    })
 }
 
 /// `imkr proxy`: connects stdin and stdout to this machine's server, for a

@@ -265,6 +265,12 @@ pub fn remember_exe() {
     STARTED_FROM.get_or_init(exe_identity);
 }
 
+/// No systemd here: a server starts in its starter's process group, as
+/// it always did.
+pub fn in_own_scope(_program: &std::path::Path, _name: &str) -> Option<std::process::Command> {
+    None
+}
+
 /// Whether the binary this process runs was replaced on disk since
 /// `remember_exe`: its path leads to another file now. Unknown counts as
 /// not replaced.

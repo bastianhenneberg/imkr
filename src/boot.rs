@@ -63,8 +63,12 @@ pub fn unit_dir() -> Result<PathBuf> {
 }
 
 /// The unit for the imkr binary at `exe`. `RemainAfterExit` and
-/// `KillMode=process`: the servers it starts outlive `imkr boot run` in the
-/// unit's cgroup, and stopping the unit does not end them.
+/// `KillMode=process`: the servers it starts outlive `imkr boot run`, and
+/// stopping the unit does not end them. Each server moves to a scope of
+/// its own as it starts (`platform::in_own_scope`), so the unit's cgroup
+/// stays empty and an out-of-memory kill there cannot end every session
+/// it brought back; only where there is no scope to be had do they stay
+/// in the unit's cgroup.
 pub fn unit_text(exe: &Path) -> String {
     format!(
         "{MARK}; imkr removes it when the setting is off.
@@ -278,7 +282,7 @@ mod tests {
     use super::*;
 
     fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("imkr-boot-{name}-{}", std::process::id()));
+        let dir = crate::testdir::root().join(format!("imkr-boot-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir

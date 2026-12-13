@@ -3,7 +3,9 @@
 use std::fs;
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 /// The working directory of process `pid`. A directory that was removed
@@ -120,6 +122,65 @@ pub fn mounts() -> Vec<(PathBuf, String)> {
             Some((PathBuf::from(target.replace("\\040", " ")), kind.to_owned()))
         })
         .collect()
+}
+
+/// A command that runs `program` in a systemd scope of its own, named
+/// `imkr-NAME-…`, under the user's `app.slice` — or `None` where the user's
+/// systemd is not there to ask (no `$XDG_RUNTIME_DIR/systemd/private`, no
+/// `systemd-run`). Its arguments go after the returned command's.
+///
+/// A scope is its own cgroup, and the cgroup is what systemd-oomd kills
+/// whole: without one, a server inherited its starter's — all the sessions
+/// `imkr boot run` brought back shared `imkr-revive.service` and died
+/// together, and a server started over ssh sits in the login's scope,
+/// which oomd does not watch. `systemd-run --scope` execs `program` in
+/// place, so the process id stays the spawned child's.
+///
+/// `OOMPolicy=continue`: the kernel's OOM killer ending one process in the
+/// session (a compiler, say) leaves the rest of the scope running; the
+/// default would stop the whole scope with it.
+pub fn in_own_scope(program: &Path, name: &str) -> Option<Command> {
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").filter(|dir| !dir.is_empty())?;
+    if !Path::new(&runtime).join("systemd/private").exists() {
+        return None;
+    }
+    let systemd_run = on_path("systemd-run")?;
+    static STARTED: AtomicU32 = AtomicU32::new(0);
+    let n = STARTED.fetch_add(1, Ordering::Relaxed);
+    let mut cmd = Command::new(systemd_run);
+    cmd.args(["--user", "--scope", "--quiet", "--collect"])
+        .arg(format!(
+            "--unit=imkr-{}-{}-{n}",
+            unit_part(name),
+            std::process::id()
+        ))
+        .arg(format!("--description=imkr session {name}"))
+        .args(["--property=OOMPolicy=continue", "--"])
+        .arg(program);
+    Some(cmd)
+}
+
+/// `name` as a part of a unit name: letters, digits, `-` and `_` kept,
+/// anything else `_`, at most 64 characters.
+fn unit_part(name: &str) -> String {
+    name.chars()
+        .take(64)
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+/// Where `program` is in the PATH.
+fn on_path(program: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|dir| dir.join(program))
+        .find(|file| file.is_file())
 }
 
 /// `recvmsg` flags that close received descriptors on exec as they arrive.

@@ -278,3 +278,22 @@ loginctl enable-linger       # systemd starts the user's units at boot, before a
 
 Only Linux with systemd so far; on macOS nothing starts the sessions at boot yet, and
 `imkr boot` says so.
+
+### Each session in its own scope
+
+Wherever the user's systemd runs, every session's server starts in a systemd scope of its own,
+`imkr-NAME-….scope` under `app.slice` (through `systemd-run --user --scope`). A scope is a
+cgroup, and the cgroup is what systemd-oomd ends when memory and swap run out: one session
+then goes, the one using the most swap, not every session that was started from the same place.
+Before, all the sessions `imkr boot run` brought back shared `imkr-revive.service` and died
+together, and the unit stayed *failed*; a server started over ssh sat in the login's scope.
+The scope keeps `OOMPolicy=continue`: when the kernel ends one process in it, a compiler say,
+the rest of the session runs on.
+
+```bash
+systemd-cgtop -m user.slice/user-$(id -u).slice/user@$(id -u).service/app.slice  # memory per session
+systemctl --user list-units 'imkr-*.scope'
+```
+
+Without the user's systemd (`$XDG_RUNTIME_DIR/systemd/private`) or `systemd-run`, and when
+`systemd-run` refuses, the server starts as before, and the session's log says so.

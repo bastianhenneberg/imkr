@@ -136,7 +136,8 @@ Processes cannot survive a reboot, but the layout can: imkr saves it while it ru
 history above them and resumes the agents by their session ids. Ending a session on purpose
 deletes the file and keeps the layout in the hive `last`.
 With *Restart sessions at boot* on, a systemd user unit (`imkr boot run`) does the same without
-a client, layout and shells only; see [Sessions](sessions.html).
+a client, layout and shells only; see [Sessions](sessions.html). Under systemd every server
+runs in a scope of its own, so an out-of-memory kill ends one session, not all of them.
 
 ## Hives
 

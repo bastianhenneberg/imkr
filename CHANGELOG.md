@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- Each session's server starts in a systemd scope of its own (`imkr-NAME-….scope` under the
+  user's `app.slice`), wherever the user's systemd runs. When memory and swap ran out on
+  12.12.2026, systemd-oomd ended `imkr-revive.service` and with it every session `imkr boot run`
+  had brought back, because they all shared its cgroup; now it can end only one session. The
+  scope keeps `OOMPolicy=continue`, so the kernel ending one compiler leaves the session
+  running. Without systemd, or when `systemd-run` refuses, the server starts as before and its
+  log says so.
+- Tests leave nothing in `/tmp`: unit tests put their worlds in one directory per test process
+  that goes when the process exits, after failed tests too, and the next run removes those of
+  killed runs. Three Python test worlds now remove themselves (`KEEP_WORLD=1` keeps them).
+
 ## 0.21.176 — 2026-12-13
 
 - Android app: start and close sessions, windows and panes without the computer. **+** in the
