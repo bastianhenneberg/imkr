@@ -9,6 +9,11 @@
   refuses the key, and the app says the machine's imkr is too old. Where the bar no longer fits
   (a 412 dp phone, now), it fades out at its right edge while more keys lie beyond it; the keys
   keep their size.
+- With `nerd_font = true` the sidebar's session tree shows the same icons as the app's: a
+  terminal before a session, a hive for a keeper's (instead of ⚑), a bee for one started for
+  another, a window before a window's number, a prompt instead of `$` and a clock instead of ◷.
+  With tabs, each tab is its icon and the open one adds its name. Without a Nerd Font nothing
+  changes.
 
 ## 0.21.180 — 2026-12-13
 

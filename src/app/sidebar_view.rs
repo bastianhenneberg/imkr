@@ -220,6 +220,7 @@ impl App {
             files: self.file_rows(),
             tab: (self.config.sidebar.layout == crate::config::SidebarLayout::Tabs)
                 .then_some(self.sidebar_tab),
+            nerd_font: self.config.nerd_font,
         }
     }
 

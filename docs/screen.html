@@ -208,8 +208,15 @@ where it differs from the session's. A session shows <code>?N</code> for its ope
 keeper's, <code>◷</code> when marked for later, and at the right a circle with how many agents it has, in
 the colour of the one that needs you most: red waits for you, yellow works, green is done,
 grey is quiet. The lines from a keeper to its own are in its colour, those from a window to its
-panes in the window's. Only plain symbols are used: no Nerd Font needed (with <code>nerd_font</code> the
-circles are a Nerd Font's).</p>
+panes in the window's. Only plain symbols are used: no Nerd Font needed.</p>
+<p>With <code>nerd_font = true</code> (<em>Nerd Font</em> in the settings) the tree carries the app's icons instead,
+the Material Design icons Nerd Fonts include: a terminal (<code>md-console</code>) before a session, a hive
+(<code>md-hexagon_multiple_outline</code>) for a keeper's instead of <code>⚑</code>, a bee (<code>md-bee</code>) for one started
+for another, a clock (<code>md-clock_outline</code>) instead of <code>◷</code>, a window (<code>md-application_outline</code>)
+before a window's number and a prompt (<code>md-console_line</code>) instead of <code>$</code>; the circles are the
+font's too. The machines keep <code>⌂</code> and <code>⇄</code>, agents their state, as in the app. Each icon is
+followed by a space, so a terminal that draws it two cells wide (foot, Ghostty) does not push
+the line along.</p>
 <pre><code class="language-text">Sessions
 ⌂ codingmachine
 ├ ?1 ⚑ imkr               ❶
@@ -236,7 +243,9 @@ is not open still says what needs you in it — <code>Win◆</code> an agent of 
 questions and an agent at work somewhere, <code>Git3</code> three changed files — so nothing hides behind
 it. A click on a tab opens it; with the keyboard in the sidebar (<code>Ctrl+B e</code>) <code>[</code> and <code>]</code> open
 the tab before and after. Each terminal attached to the session keeps its own tab; a new one
-starts on the tab chosen last.</p>
+starts on the tab chosen last. With <code>nerd_font</code> a tab is its icon — the window and the terminal
+of the tree, a branch (<code>md-source_branch</code>) and a folder (<code>md-folder_outline</code>) — and the open
+one adds its name, which leaves room for what the others say.</p>
 <pre><code class="language-text"> Win◆  Sess  Git3  Files
 Sessions
 ⌂ codingmachine

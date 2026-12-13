@@ -16,8 +16,16 @@ where it differs from the session's. A session shows `?N` for its open questions
 keeper's, `◷` when marked for later, and at the right a circle with how many agents it has, in
 the colour of the one that needs you most: red waits for you, yellow works, green is done,
 grey is quiet. The lines from a keeper to its own are in its colour, those from a window to its
-panes in the window's. Only plain symbols are used: no Nerd Font needed (with `nerd_font` the
-circles are a Nerd Font's).
+panes in the window's. Only plain symbols are used: no Nerd Font needed.
+
+With `nerd_font = true` (*Nerd Font* in the settings) the tree carries the app's icons instead,
+the Material Design icons Nerd Fonts include: a terminal (`md-console`) before a session, a hive
+(`md-hexagon_multiple_outline`) for a keeper's instead of `⚑`, a bee (`md-bee`) for one started
+for another, a clock (`md-clock_outline`) instead of `◷`, a window (`md-application_outline`)
+before a window's number and a prompt (`md-console_line`) instead of `$`; the circles are the
+font's too. The machines keep `⌂` and `⇄`, agents their state, as in the app. Each icon is
+followed by a space, so a terminal that draws it two cells wide (foot, Ghostty) does not push
+the line along.
 
 ```text
 Sessions
@@ -48,7 +56,9 @@ is not open still says what needs you in it — `Win◆` an agent of yours waits
 questions and an agent at work somewhere, `Git3` three changed files — so nothing hides behind
 it. A click on a tab opens it; with the keyboard in the sidebar (`Ctrl+B e`) `[` and `]` open
 the tab before and after. Each terminal attached to the session keeps its own tab; a new one
-starts on the tab chosen last.
+starts on the tab chosen last. With `nerd_font` a tab is its icon — the window and the terminal
+of the tree, a branch (`md-source_branch`) and a folder (`md-folder_outline`) — and the open
+one adds its name, which leaves room for what the others say.
 
 ```text
  Win◆  Sess  Git3  Files

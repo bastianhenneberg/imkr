@@ -124,6 +124,64 @@ pub struct Data {
     /// The open tab, with the sections behind tabs; `None` for them one
     /// under the other.
     pub tab: Option<Tab>,
+    /// The terminal's font is a Nerd Font (`Config::nerd_font`): the
+    /// session tree and the tab bar draw the app's icons, see `Icons`.
+    pub nerd_font: bool,
+}
+
+/// What the session tree and the tab bar mark things with: plain
+/// characters, or with a Nerd Font the icons the app draws, its Material
+/// Symbols as Nerd Fonts carry them (`md-*`). Each icon is followed by a
+/// space: Ghostty and foot draw one up to two cells wide over it.
+struct Icons {
+    /// A session that is neither a keeper's nor started for another:
+    /// Material's "terminal", `md-console`.
+    session: &'static str,
+    /// A keeper's session: Material's "hive", `md-hexagon_multiple_outline`.
+    keeper: &'static str,
+    /// A session started for another, a keeper's bee: `md-bee`.
+    bee: &'static str,
+    /// Marked "later at the computer": Material's "schedule",
+    /// `md-clock_outline`.
+    later: &'static str,
+    /// In front of a window's number: Material's `web_asset`,
+    /// `md-application_outline`.
+    window: &'static str,
+    /// A pane without an agent: the app's prompt, `md-console_line`.
+    shell: &'static str,
+}
+
+impl Icons {
+    fn new(nerd: bool) -> Self {
+        if nerd {
+            Icons {
+                session: "\u{F018D}",
+                keeper: "\u{F10F2}",
+                bee: "\u{F0FA1}",
+                later: "\u{F0150}",
+                window: "\u{F0614}",
+                shell: "\u{F07B7}",
+            }
+        } else {
+            Icons {
+                session: "",
+                keeper: crate::keeper::MARK,
+                bee: "",
+                later: crate::protocol::LATER_MARK,
+                window: "",
+                shell: "$",
+            }
+        }
+    }
+
+    /// `icon` and the space after it, nothing for no icon.
+    fn spaced(icon: &str) -> String {
+        if icon.is_empty() {
+            String::new()
+        } else {
+            format!("{icon} ")
+        }
+    }
 }
 
 /// A section of the sidebar, as a tab when they are shown one at a time.
@@ -144,6 +202,18 @@ impl Tab {
             Tab::Sessions => "Sess",
             Tab::Git => "Git",
             Tab::Files => "Files",
+        }
+    }
+
+    /// Its icon on the tab bar with a Nerd Font: the app's window for
+    /// windows (`md-application_outline`), its terminal for sessions
+    /// (`md-console`), `md-source_branch` and `md-folder_outline`.
+    fn icon(self) -> &'static str {
+        match self {
+            Tab::Windows => "\u{F0614}",
+            Tab::Sessions => "\u{F018D}",
+            Tab::Git => "\u{F062C}",
+            Tab::Files => "\u{F0256}",
         }
     }
 }
@@ -526,7 +596,13 @@ fn tab_bar(data: &Data, width: u16) -> Option<Vec<(Tab, Span<'static>)>> {
         } else {
             Style::new().fg(t.muted)
         };
-        spans.push((tab, Span::styled(format!(" {}", tab.label()), style)));
+        // With a Nerd Font a tab is its icon; the open one names itself too.
+        let name = match (data.nerd_font, tab == open) {
+            (false, _) => format!(" {}", tab.label()),
+            (true, true) => format!(" {} {}", tab.icon(), tab.label()),
+            (true, false) => format!(" {} ", tab.icon()),
+        };
+        spans.push((tab, Span::styled(name, style)));
         for part in parts {
             spans.push((
                 tab,
@@ -737,7 +813,12 @@ fn draw_node(
             let pane = &panes[0];
             let right = format!("{} panes", panes.len());
             let name = fit(
-                &format!("{} {}", pane.window, pane.window_name),
+                &format!(
+                    "{}{} {}",
+                    Icons::spaced(Icons::new(data.nerd_font).window),
+                    pane.window,
+                    pane.window_name
+                ),
                 room.saturating_sub(right.chars().count() + 1),
             );
             let color = t.workspace(pane.window);
@@ -748,7 +829,7 @@ fn draw_node(
                 Vec::new(),
             )
         }
-        Node::Pane(i, pane, numbered) => pane_line(i, &data.sessions[i], pane, numbered, room),
+        Node::Pane(i, pane, numbered) => pane_line(data, i, pane, numbered, room),
     };
     let left: usize = spans.iter().map(Span::width).sum();
     let right_width: usize = right.iter().map(Span::width).sum();
@@ -809,19 +890,30 @@ fn session_line(data: &Data, i: usize, room: usize) -> Drawn {
     } else {
         String::new()
     };
-    let mut flag = String::new();
-    if session.keeper {
-        let _ = write!(flag, "{} ", crate::keeper::MARK);
-    }
-    if session.later {
-        let _ = write!(flag, "{} ", crate::protocol::LATER_MARK);
-    }
+    // What it is, as the app shows it: a keeper's, a bee, or a session of
+    // its own; in a keeper's colour but for one of its own.
+    let icons = Icons::new(data.nerd_font);
+    let (kind, kind_style) = if session.keeper {
+        (icons.keeper, style.fg(t.accent))
+    } else if session.depth > 0 {
+        (icons.bee, style.fg(t.accent))
+    } else {
+        (icons.session, style)
+    };
+    let kind = Icons::spaced(kind);
+    let flag = if session.later {
+        Icons::spaced(icons.later)
+    } else {
+        String::new()
+    };
     let badge = session.dots.first().map_or_default(|&(state, _)| {
         let count = u8::try_from(session.dots.len()).unwrap_or(u8::MAX);
-        agent_dots(&[(state, Some(count))])
+        dots_in(&[(state, Some(count))], data.nerd_font)
     });
     let badge_width: usize = badge.iter().map(|(_, b)| b.chars().count()).sum();
-    let room = room.saturating_sub(badge_width + 1 + asks.chars().count() + flag.chars().count());
+    let room = room.saturating_sub(
+        badge_width + 1 + asks.chars().count() + kind.chars().count() + flag.chars().count(),
+    );
     let name = fit(&session.name, room);
     // A worker from another machine names it after its own name, the name
     // first when the width runs out.
@@ -833,6 +925,7 @@ fn session_line(data: &Data, i: usize, room: usize) -> Drawn {
     });
     let spans = vec![
         Span::styled(asks, style.fg(t.accent)),
+        Span::styled(kind, kind_style),
         Span::styled(flag, style.fg(t.accent)),
         Span::styled(name, style),
         Span::styled(place, dim),
@@ -857,19 +950,15 @@ fn session_line(data: &Data, i: usize, room: usize) -> Drawn {
 /// the session's) when `numbered`, its agent's state or `$` for a shell,
 /// its program and how long its agent has been so; under it what the
 /// agent says it does, and for this session's focused agent its model.
-fn pane_line(
-    i: usize,
-    session: &SessionRow,
-    pane: &PaneLeaf,
-    numbered: bool,
-    room: usize,
-) -> Drawn {
+fn pane_line(data: &Data, i: usize, pane: &PaneLeaf, numbered: bool, room: usize) -> Drawn {
     let t = theme::current();
     let dim = Style::new().fg(t.muted);
+    let session = &data.sessions[i];
+    let icons = Icons::new(data.nerd_font);
     let age = pane.state.map_or_default(|_| age(pane.since));
     let (symbol, style) = match pane.state {
         Some(state) => (state.symbol(), state_style(state)),
-        None => ("$", dim),
+        None => (icons.shell, dim),
     };
     let program_style = match pane.state {
         Some(_) if pane.focused => style.add_modifier(Modifier::UNDERLINED),
@@ -878,7 +967,7 @@ fn pane_line(
     };
     let mut window = String::new();
     if numbered {
-        let _ = write!(window, "{} ", pane.window);
+        let _ = write!(window, "{}{} ", Icons::spaced(icons.window), pane.window);
     }
     let symbol = format!("{symbol} ");
     let used = window.chars().count()
@@ -1235,6 +1324,7 @@ mod tests {
             }],
             files: None,
             tab: None,
+            nerd_font: false,
         }
     }
 
@@ -1700,8 +1790,10 @@ mod tests {
     /// at the root with who started it underneath; a window of one pane
     /// on one line, a window of more with its panes under it. Each pane
     /// goes there, this session's to its pane here.
-    #[test]
-    fn the_session_tree_draws_like_the_apps() {
+    /// The sessions of `the_session_tree_draws_like_the_apps`: a keeper
+    /// with a bee, a keeper started by it with one, another machine's
+    /// session and a machine that does not answer.
+    fn app_like_tree() -> Data {
         let here = |name: &str| SessionRow {
             machine: Some("⌂ codingmachine".into()),
             ..row(name)
@@ -1760,16 +1852,31 @@ mod tests {
                 ..row("")
             },
         ];
+        data
+    }
+
+    /// The session tree's lines in `rows`, after its heading.
+    fn tree_text(rows: &[Row]) -> Vec<String> {
+        let start = rows
+            .iter()
+            .position(|(line, _)| line.to_string() == "Sessions")
+            .unwrap();
+        rows[start + 1..]
+            .iter()
+            .take_while(|(line, _)| !line.to_string().is_empty())
+            .map(|(line, _)| line.to_string().trim_end().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn the_session_tree_draws_like_the_apps() {
+        let data = app_like_tree();
         let rows = lines(&data, 28);
         let start = rows
             .iter()
             .position(|(line, _)| line.to_string() == "Sessions")
             .unwrap();
-        let tree: Vec<String> = rows[start + 1..]
-            .iter()
-            .take_while(|(line, _)| !line.to_string().is_empty())
-            .map(|(line, _)| line.to_string().trim_end().to_owned())
-            .collect();
+        let tree = tree_text(&rows);
         assert_eq!(
             tree,
             [
@@ -1833,5 +1940,85 @@ mod tests {
         );
         assert_eq!(spans("└ docs")[..2], [Some(t.muted), Some(t.accent)]);
         assert_eq!(spans("└ 1 ● claude")[..2], [Some(t.muted), Some(t.muted)]);
+    }
+
+    /// With a Nerd Font the tree carries the app's icons: a terminal for a
+    /// session of its own, a hive for a keeper's, a bee for one started
+    /// for another, a window before a window's number, a prompt for a
+    /// shell, a clock for one marked for later. The age column stays
+    /// where it is, each icon a cell and the space after it.
+    #[test]
+    fn the_session_tree_draws_the_apps_icons_with_a_nerd_font() {
+        let mut data = app_like_tree();
+        data.sessions[3].later = true;
+        let plain = tree_text(&lines(&data, 28));
+        data.nerd_font = true;
+        let rows = lines(&data, 28);
+        assert_eq!(
+            tree_text(&rows),
+            [
+                "⌂ codingmachine",
+                "├ ?1 \u{F10F2} imkr               \u{F0CA0}",
+                "│ ├ \u{F0614} 1 ● claude         40s",
+                "│ │   Orchestrating",
+                "│ │   opus 5.5 · 300k",
+                "│ ├ \u{F0614} 2 \u{F07B7} zsh",
+                "│ ├ \u{F0614} 3 docs         2 panes",
+                "│ │ ├ ✓ claude           40s",
+                "│ │ └ \u{F07B7} zsh",
+                "│ └ \u{F0FA1} android             \u{F0CA0}",
+                "│   └ \u{F0614} 1 ◆ claude       40s",
+                "└ \u{F10F2} starter",
+                "  │ by laravel-rust/0",
+                "  ├ \u{F0614} 1 ● claude         40s",
+                "  └ \u{F0FA1} \u{F0150} docs",
+                "    └ \u{F0614} 1 \u{F07B7} zsh",
+                "⇄ laptop",
+                "└ \u{F018D} site",
+                "  └ \u{F0614} 1 ● claude         40s",
+                "⇄ gpu",
+                "└ not reachable",
+            ],
+        );
+        for (line, _) in &rows {
+            assert!(line.width() <= 28, "{line} too wide");
+        }
+        // Without one, the marks are the plain ones.
+        assert!(plain.contains(&"  └ ◷ docs".to_owned()), "{plain:#?}");
+        assert!(plain.contains(&"│ ├ 2 $ zsh".to_owned()), "{plain:#?}");
+        assert!(plain.iter().all(|l| l.chars().all(|c| c < '\u{F0000}')));
+    }
+
+    /// With a Nerd Font the tab bar shows each tab's icon, the open one
+    /// with its name; a click still finds each tab.
+    #[test]
+    fn tabs_show_icons_with_a_nerd_font() {
+        let mut data = data();
+        data.files = Some(("imkr".into(), Vec::new()));
+        data.sessions[0].questions = 2;
+        data.nerd_font = true;
+        data.tab = Some(Tab::Git);
+        let bar = |data: &Data| -> String {
+            tab_bar(data, 28)
+                .unwrap()
+                .iter()
+                .map(|(_, span)| span.content.to_string())
+                .collect()
+        };
+        assert_eq!(
+            bar(&data),
+            " \u{F0614} ◆  \u{F018D} ?2◆  \u{F062C} Git  \u{F0256}  "
+        );
+        data.tab = Some(Tab::Windows);
+        assert_eq!(
+            bar(&data),
+            " \u{F0614} Win  \u{F018D} ?2◆  \u{F062C} 1  \u{F0256}  "
+        );
+        let area = Rect::new(0, 0, 30, 20);
+        let click = |x, y| target_at(&data, area, Position::new(x, y), 0);
+        assert_eq!(click(2, 1), Some(Target::Tab(Tab::Windows)));
+        assert_eq!(click(10, 1), Some(Target::Tab(Tab::Sessions)));
+        assert_eq!(click(17, 1), Some(Target::Tab(Tab::Git)));
+        assert_eq!(click(22, 1), Some(Target::Tab(Tab::Files)));
     }
 }
