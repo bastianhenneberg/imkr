@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import dev.imkr.app.BlockingCalls
 import dev.imkr.app.FakeClient
 import dev.imkr.app.FakeFoldStore
 import dev.imkr.app.MainDispatcherRule
@@ -40,7 +41,7 @@ class SessionsViewModelTest {
 
     /** Where the core's blocking calls run when the state is watched, as on io. */
     private val threads = Executors.newFixedThreadPool(4)
-    private val io = threads.asCoroutineDispatcher()
+    private val io = BlockingCalls(threads.asCoroutineDispatcher())
 
     /**
      * A watch still waiting on [threads] resumes the view model's coroutine on
@@ -330,6 +331,9 @@ class SessionsViewModelTest {
             until("the problem shown") { (vm.state.value as SessionsUiState.Shown).problem != null }
             val shown = vm.state.value as SessionsUiState.Shown
             assertEquals(Problem.Unreachable("100.64.1.2", 7681, "no answer in time"), shown.problem)
+            // The lost watch is closed on io, and only then the pause before watching
+            // again starts: time advanced earlier passes before that pause begins.
+            until("the lost watch closed") { client.stateFeeds[0].closed && io.idle }
             advanceTimeBy(5.seconds + 1.seconds / 1000)
             until("watching again") {
                 client.stateFeeds.size == 2 && (vm.state.value as SessionsUiState.Shown).problem == null
