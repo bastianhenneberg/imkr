@@ -215,7 +215,9 @@ pub fn were_running() -> Vec<String> {
         })
 }
 
-/// `$XDG_STATE_HOME/imkr`, falling back to `~/.local/state/imkr`.
+/// `$XDG_STATE_HOME/imkr`, falling back to `~/.local/state/imkr`. For this
+/// account alone (layouts, briefings, hosts, the agents' session ids): each
+/// server makes it so when it starts (`platform::private_dir`).
 pub fn state_dir() -> Result<PathBuf> {
     let base = match std::env::var_os("XDG_STATE_HOME") {
         Some(dir) => PathBuf::from(dir),
@@ -1522,6 +1524,25 @@ mod tests {
         write(&path, "{\"a\":1}").unwrap();
         assert_eq!(mode(&path), 0o600);
         assert_eq!(fs::read_to_string(&path).unwrap(), "{\"a\":1}");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// The state folder is for this account alone, made so or taken back
+    /// to it: briefings, hosts and session ids lie next to the layouts.
+    #[test]
+    fn the_state_folder_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::testdir::root().join("private-state");
+        let _ = fs::remove_dir_all(&dir);
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let state = dir.join("new/imkr");
+        crate::platform::private_dir(&state).unwrap();
+        assert_eq!(mode(&state), 0o700);
+        let open = dir.join("open/imkr");
+        fs::create_dir_all(&open).unwrap();
+        fs::set_permissions(&open, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::platform::private_dir(&open).unwrap();
+        assert_eq!(mode(&open), 0o700);
         let _ = fs::remove_dir_all(dir);
     }
 }

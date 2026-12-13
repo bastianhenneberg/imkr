@@ -68,6 +68,21 @@ pub fn lock_file(path: &std::path::Path, wait: bool) -> std::io::Result<Option<s
     }
 }
 
+/// Makes the folder `dir` with its parents if missing, for this account
+/// alone (0700 on Unix), and takes it back to that if it was open to
+/// others.
+pub fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)?;
+    if std::fs::metadata(dir)?.permissions().mode() & 0o077 != 0 {
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
 /// The NUL-separated parts of a `cmdline` or `environ` as `cmdline` and
 /// `environ` return them, without empty ones.
 pub fn parts(raw: &[u8]) -> impl Iterator<Item = &[u8]> {

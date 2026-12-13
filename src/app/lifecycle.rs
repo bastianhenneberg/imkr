@@ -379,6 +379,12 @@ impl App {
         app.sync_boot();
         app.load_plugins();
         crate::plugin::watch_statuses(Arc::clone(&app.plugins), Arc::clone(&app.plugin_status));
+        // The state folder was 0755 before, open to every account.
+        if let Ok(dir) = persist::state_dir()
+            && let Err(e) = crate::platform::private_dir(&dir)
+        {
+            eprintln!("state folder {}: {e}", dir.display());
+        }
         app.watched_hosts.lock_ok().clone_from(&app.config.hosts);
         super::feed::watch_places(Arc::clone(&app.places), Arc::clone(&app.watched_hosts));
         keep_remote_running();

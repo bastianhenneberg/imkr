@@ -1,7 +1,7 @@
 """End to end for the machine's one watcher (src/app/feed.rs): of three sessions on one machine
 only one asks the host from the settings through ssh and lists the VPN, all three show what it
 found; when that session ends, another one asks from then on, and a session started later shows
-the host at once.
+the host at once. Also: a server makes the state folder private, which imkr left 0755.
 
 Before, every session asked for itself: three sessions, three ssh calls to the host every five
 seconds and three `tailscale status` a minute.
@@ -29,6 +29,9 @@ answer = root / 'far.json'
 (shims / 'tailscale').write_text(f'#!/bin/sh\necho tailscale "$@" >> {calls}\nexit 1\n')
 for shim in ('notify-send', 'ssh', 'tailscale'):
     (shims / shim).chmod(0o755)
+# Made open to others, as imkr before this one left it.
+(root / 'state/imkr').mkdir(parents=True)
+(root / 'state/imkr').chmod(0o755)
 home = root / 'home'
 (home / 'config/imkr').mkdir(parents=True)
 (root / 'run').mkdir(mode=0o700)
@@ -105,6 +108,8 @@ try:
     check('three sessions, one asks the host: at most 4 times in 12 s', 2 <= asked <= 4, asked)
     vpn = [l for l in calls.read_text().splitlines() if l.startswith('tailscale ')]
     check('the VPN is listed once, not by every session', len(vpn) == 1, vpn)
+    mode = (root / 'state/imkr').stat().st_mode & 0o777
+    check('the state folder is for this account alone', mode == 0o700, oct(mode))
     for name in ('s0', 's1', 's2'):
         got = places(name)
         check(f'{name} shows the host and its session', got.get('far') == ['web'], got)
