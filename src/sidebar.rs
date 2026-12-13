@@ -16,6 +16,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph};
 
 use crate::agent::AgentState;
+use crate::config::SessionsView;
 use crate::filetree::Entry;
 use crate::layout::PaneId;
 use crate::theme;
@@ -55,6 +56,10 @@ pub struct PopupRow {
     pub key: Option<String>,
     /// What its status command last printed.
     pub status: Vec<String>,
+    /// The state of an agent running in it, `None` without one.
+    pub state: Option<AgentState>,
+    /// A plugin file that could not be read: its row says why.
+    pub broken: bool,
 }
 
 /// A session in the sidebar, here or on another machine.
@@ -139,6 +144,13 @@ pub struct Data {
     pub nerd_font: bool,
     /// The sidebar's width, border included, as it is drawn.
     pub width: u16,
+    /// Every session in the tree, one machine's, or the one the user is in
+    /// with its family (`family`); but for every session a line for what
+    /// waits elsewhere.
+    pub view: SessionsView,
+    /// The machine view "machine" shows, by its label (`SessionRow::machine`):
+    /// `None` for the user's session's, see `shown_machine`.
+    pub machine: Option<String>,
 }
 
 /// The columns inside the sidebar's border: what its rows are laid out
@@ -207,6 +219,9 @@ impl Icons {
 pub enum Tab {
     #[default]
     Windows,
+    /// Plugins and the popups opened by hand: not a window's, they show
+    /// over any.
+    Plugins,
     Sessions,
     Git,
     Files,
@@ -217,6 +232,7 @@ impl Tab {
     pub fn label(self) -> &'static str {
         match self {
             Tab::Windows => "Win",
+            Tab::Plugins => "Plug",
             Tab::Sessions => "Sess",
             Tab::Git => "Git",
             Tab::Files => "Files",
@@ -224,11 +240,14 @@ impl Tab {
     }
 
     /// Its icon on the tab bar with a Nerd Font: the app's window for
-    /// windows (`md-application_outline`), its terminal for sessions
-    /// (`md-console`), `md-source_branch` and `md-folder_outline`.
+    /// windows (`md-application_outline`), a puzzle piece for plugins
+    /// (`md-puzzle`), its terminal for sessions (`md-console`),
+    /// `md-source_branch` and `md-folder_outline`.
     fn icon(self) -> &'static str {
         match self {
             Tab::Windows => "\u{F0614}",
+            // `md-puzzle`.
+            Tab::Plugins => "\u{F0431}",
             Tab::Sessions => "\u{F018D}",
             Tab::Git => "\u{F062C}",
             Tab::Files => "\u{F0256}",
@@ -269,6 +288,15 @@ pub enum Target {
     /// The questions of the session at this index in `Data::sessions`: a
     /// click on its `?N`, the rest of its row goes there.
     SessionQuestions(usize),
+    /// The session tree's heading: switches between the one the user is
+    /// in with its family, its machine's and every session.
+    SessionsView,
+    /// A machine's line in the tree: shows only the sessions of the
+    /// machine of the session at this index in `Data::sessions`.
+    Machine(usize),
+    /// The line saying what waits outside the sessions shown: goes to the
+    /// next session that does (`next_waiting`).
+    NextWaiting,
 }
 
 /// The order agents are listed in: those that need the user first.
@@ -402,6 +430,8 @@ fn sections(data: &Data, width: u16) -> Vec<(Tab, Vec<Row>)> {
         out.push((Line::from(spans), Some(Target::Workspace(ws.number))));
     }
 
+    sections.push((Tab::Windows, std::mem::take(&mut out)));
+
     if !data.popups.is_empty() {
         let plugins = data.popups.iter().any(|p| p.plugin);
         out.push((Line::default(), None));
@@ -442,7 +472,7 @@ fn sections(data: &Data, width: u16) -> Vec<(Tab, Vec<Row>)> {
         }
     }
 
-    sections.push((Tab::Windows, std::mem::take(&mut out)));
+    sections.push((Tab::Plugins, std::mem::take(&mut out)));
 
     session_tree(data, width, &mut out);
 
@@ -598,6 +628,24 @@ fn tab_bar(data: &Data, width: u16) -> Option<Vec<(Tab, Span<'static>)>> {
                         parts.push(Span::styled(state.symbol(), state_style(state)));
                     }
                 }
+                Tab::Plugins => {
+                    let state = data
+                        .popups
+                        .iter()
+                        .filter_map(|p| p.state)
+                        .min_by_key(|s| urgency(*s));
+                    if let Some(state) = shown(state) {
+                        parts.push(Span::styled(state.symbol(), state_style(state)));
+                    }
+                    let broken = data.popups.iter().filter(|p| p.broken).count();
+                    if broken > 0 {
+                        let failed = AgentState::Failed;
+                        parts.push(Span::styled(
+                            format!("{}{broken}", failed.symbol()),
+                            state_style(failed),
+                        ));
+                    }
+                }
                 Tab::Git if !data.changes.is_empty() => {
                     parts.push(Span::styled(
                         data.changes.len().to_string(),
@@ -673,31 +721,45 @@ fn session_tree(data: &Data, width: usize, out: &mut Vec<(Line<'static>, Option<
     }
     let t = theme::current();
     out.push((Line::default(), None));
-    out.push((
-        Line::styled(
-            "Sessions",
-            Style::new().fg(t.cyan).add_modifier(Modifier::BOLD),
-        ),
-        None,
-    ));
-    // The machines in the order they come, each in one piece.
-    let mut groups: Vec<(Option<&str>, Vec<usize>)> = Vec::new();
-    for (i, session) in data.sessions.iter().enumerate() {
-        let machine = session.machine.as_deref();
-        match groups.iter_mut().find(|(m, _)| *m == machine) {
-            Some((_, rows)) => rows.push(i),
-            None => groups.push((machine, vec![i])),
-        }
+    // The view at the right, a click on it switches; on a narrow sidebar
+    // the heading alone, which switches all the same.
+    let mut view = format!("{} ▾", view_word(data));
+    let room = width.saturating_sub("Sessions ".len());
+    if view.chars().count() > room {
+        view.clear();
     }
-    groups.sort_by_key(|(machine, _)| !machine.is_none_or(|m| m.starts_with('⌂')));
-    for (machine, rows) in groups {
+    let pad = room.saturating_sub(view.chars().count()) + 1;
+    out.push((
+        Line::from(vec![
+            Span::styled(
+                fit("Sessions", width),
+                Style::new().fg(t.cyan).add_modifier(Modifier::BOLD),
+            ),
+            Span::raw(if view.is_empty() {
+                String::new()
+            } else {
+                " ".repeat(pad)
+            }),
+            Span::styled(view, Style::new().fg(t.muted)),
+        ]),
+        Some(Target::SessionsView),
+    ));
+    let shown = in_view(data);
+    for (machine, rows) in machine_groups(data) {
+        let rows: Vec<usize> = rows
+            .into_iter()
+            .filter(|&i| shown.as_ref().is_none_or(|shown| shown[i]))
+            .collect();
+        if rows.is_empty() {
+            continue;
+        }
         let roots = forest(data, &rows);
         let rails: Rails = Vec::new();
         match machine {
             Some(name) => {
                 out.push((
                     Line::styled(fit(name, width), Style::new().fg(t.cyan)),
-                    None,
+                    Some(Target::Machine(rows[0])),
                 ));
                 let count = roots.len();
                 for (n, tree) in roots.iter().enumerate() {
@@ -719,6 +781,218 @@ fn session_tree(data: &Data, width: usize, out: &mut Vec<(Line<'static>, Option<
             }
         }
     }
+    out.extend(elsewhere_line(data, width));
+}
+
+/// Machine by machine, the indices of `data.sessions`: the user's own
+/// machine first, each in one piece, as the tree lists them.
+fn machine_groups(data: &Data) -> Vec<(Option<&str>, Vec<usize>)> {
+    let mut groups: Vec<(Option<&str>, Vec<usize>)> = Vec::new();
+    for (i, session) in data.sessions.iter().enumerate() {
+        let machine = session.machine.as_deref();
+        match groups.iter_mut().find(|(m, _)| *m == machine) {
+            Some((_, rows)) => rows.push(i),
+            None => groups.push((machine, vec![i])),
+        }
+    }
+    groups.sort_by_key(|(machine, _)| !machine.is_none_or(|m| m.starts_with('⌂')));
+    groups
+}
+
+/// The sessions in the order the tree lists them, as indices of
+/// `data.sessions`; a line about a machine is none.
+pub fn list_order(data: &Data) -> Vec<usize> {
+    machine_groups(data)
+        .into_iter()
+        .flat_map(|(_, rows)| rows)
+        .filter(|&i| data.sessions[i].problem.is_none())
+        .collect()
+}
+
+/// The tree the user's session sits in, as the range of `sessions` it
+/// takes: its topmost orchestrator (a keeper, or the session itself) and
+/// everything under it, its bees and theirs, on any machine. `None` when
+/// the user's session is not among them.
+pub fn family(sessions: &[SessionRow]) -> Option<std::ops::Range<usize>> {
+    let at = sessions
+        .iter()
+        .position(|s| s.current && s.host.is_none())?;
+    // Rows come in tree order: an orchestrator is the nearest shallower
+    // row above, its tree ends at the next row as high as its own.
+    let root = (0..=at)
+        .rev()
+        .find(|&i| sessions[i].depth == 0 || sessions[i].problem.is_some())
+        .unwrap_or(0);
+    let end = (root + 1..sessions.len())
+        .find(|&i| sessions[i].depth == 0 || sessions[i].problem.is_some())
+        .unwrap_or(sessions.len());
+    Some(root..end)
+}
+
+/// The machine view "machine" shows, by its label: the one chosen
+/// (`Data::machine`) while it is listed, else the user's session's.
+/// `None` when no machine is told apart: only this one is known.
+pub fn shown_machine(data: &Data) -> Option<&str> {
+    let listed = |m: &str| {
+        data.sessions
+            .iter()
+            .any(|s| s.machine.as_deref() == Some(m))
+    };
+    data.machine.as_deref().filter(|m| listed(m)).or_else(|| {
+        data.sessions
+            .iter()
+            .find(|s| s.current && s.host.is_none())
+            .and_then(|s| s.machine.as_deref())
+    })
+}
+
+/// For each row of `data.sessions`, whether the tree shows it in the
+/// view: in "here" the family, in "machine" that machine's; `None` for
+/// every row, in view "all" or when there is nothing to narrow it to.
+fn in_view(data: &Data) -> Option<Vec<bool>> {
+    match data.view {
+        SessionsView::All => None,
+        SessionsView::Here => {
+            let family = family(&data.sessions)?;
+            Some(
+                (0..data.sessions.len())
+                    .map(|i| family.contains(&i))
+                    .collect(),
+            )
+        }
+        SessionsView::Machine => {
+            let machine = shown_machine(data)?;
+            Some(
+                data.sessions
+                    .iter()
+                    .map(|s| s.machine.as_deref() == Some(machine))
+                    .collect(),
+            )
+        }
+    }
+}
+
+/// The word at the right of the tree's heading: `here`, `all`, or the
+/// machine view "machine" shows.
+fn view_word(data: &Data) -> String {
+    match (data.view, shown_machine(data)) {
+        (SessionsView::Machine, Some(machine)) => machine
+            .trim_start_matches(['⌂', '⇄'])
+            .trim_start()
+            .to_owned(),
+        (view, _) => view.word().to_owned(),
+    }
+}
+
+/// The machine after the one view "machine" shows, in the tree's order,
+/// round to the first; from another view the user's session's: what `m`
+/// in the sidebar goes to.
+pub fn next_machine(data: &Data) -> Option<String> {
+    let machines: Vec<&str> = machine_groups(data)
+        .into_iter()
+        .filter_map(|(machine, _)| machine)
+        .collect();
+    let shown = shown_machine(data);
+    let at = shown.and_then(|m| machines.iter().position(|x| *x == m));
+    let next = match (data.view, at) {
+        (SessionsView::Machine, Some(at)) => machines.get((at + 1) % machines.len()),
+        (_, Some(at)) => machines.get(at),
+        (_, None) => machines.first(),
+    };
+    next.map(|m| (*m).to_owned())
+}
+
+/// Whether `session` waits for the user: what needs their answer, open
+/// questions or an agent waiting for a yes. Failed and done do not count
+/// (they show in the tree all the same), as in the phone app's "Needs me".
+/// One that cannot be gone to, on a machine that is off, never waits.
+pub fn waits(session: &SessionRow) -> bool {
+    !session.offline
+        && session.problem.is_none()
+        && (session.questions > 0
+            || session
+                .dots
+                .iter()
+                .any(|(state, _)| *state == AgentState::Blocked))
+}
+
+/// The session `NextWaiting` goes to: the next that waits (`waits`) in the
+/// tree's order (`list_order`) after the user's own, round to the top; in
+/// views "here" and "machine" only one the view does not show. Never the
+/// user's own.
+pub fn next_waiting(data: &Data) -> Option<usize> {
+    let order = list_order(data);
+    let shown = in_view(data);
+    let at = order
+        .iter()
+        .position(|&i| data.sessions[i].current && data.sessions[i].host.is_none())
+        .map_or(0, |p| p + 1);
+    order
+        .iter()
+        .cycle()
+        .skip(at)
+        .take(order.len())
+        .copied()
+        .find(|&i| {
+            let session = &data.sessions[i];
+            !(session.current && session.host.is_none())
+                && waits(session)
+                && shown.as_ref().is_none_or(|shown| !shown[i])
+        })
+}
+
+/// What waits outside the sessions the view shows (`waits`): their open
+/// questions, and how many have an agent waiting for a yes. `None` when
+/// nothing does, or in view "all".
+fn elsewhere(data: &Data) -> Option<(usize, usize)> {
+    let shown = in_view(data)?;
+    let outside: Vec<&SessionRow> = data
+        .sessions
+        .iter()
+        .zip(&shown)
+        .filter(|(s, shown)| !**shown && waits(s))
+        .map(|(s, _)| s)
+        .collect();
+    if outside.is_empty() {
+        return None;
+    }
+    let questions = outside.iter().map(|s| s.questions).sum();
+    let blocked = outside
+        .iter()
+        .filter(|s| {
+            s.dots
+                .iter()
+                .any(|(state, _)| *state == AgentState::Blocked)
+        })
+        .count();
+    Some((questions, blocked))
+}
+
+/// The line under the tree in views "here" and "machine" saying what
+/// waits elsewhere: `elsewhere ?2 ◆1`, a click goes to the next of them.
+fn elsewhere_line(data: &Data, width: usize) -> Option<Row> {
+    let (questions, blocked) = elsewhere(data)?;
+    let t = theme::current();
+    let mut spans = vec![Span::styled("elsewhere", Style::new().fg(t.muted))];
+    if questions > 0 {
+        spans.push(Span::styled(
+            format!(" ?{questions}"),
+            Style::new().fg(t.accent),
+        ));
+    }
+    if blocked > 0 {
+        let state = AgentState::Blocked;
+        spans.push(Span::styled(
+            format!(" {}{blocked}", state.symbol()),
+            state_style(state),
+        ));
+    }
+    let mut used = 0;
+    spans.retain(|span| {
+        used += span.width();
+        used <= width
+    });
+    Some((Line::from(spans), Some(Target::NextWaiting)))
 }
 
 /// The trees of the sessions at `rows`, which come in tree order with
@@ -1344,6 +1618,8 @@ mod tests {
             tab: None,
             nerd_font: false,
             width: DEFAULT_WIDTH,
+            view: SessionsView::All,
+            machine: None,
         }
     }
 
@@ -1401,6 +1677,7 @@ mod tests {
             vec![
                 Target::Workspace(1),
                 Target::Workspace(2),
+                Target::SessionsView,
                 Target::Pane(7),
                 Target::Change(0)
             ]
@@ -1763,7 +2040,7 @@ mod tests {
         data.tab = Some(Tab::Sessions);
         assert_eq!(bar(&data), " Win◆  Sess  Git1  Files ");
         let rows = text(&data);
-        assert_eq!(rows[0], "Sessions", "{rows:#?}");
+        assert_eq!(rows[0], "Sessions               all ▾", "{rows:#?}");
         assert!(rows.iter().any(|r| r.contains("◆ claude")), "{rows:#?}");
         assert!(
             !rows
@@ -1801,7 +2078,9 @@ mod tests {
         data.tab = None;
         assert!(tab_bar(&data, 28).is_none());
         let rows = text(&data);
-        assert!(rows.contains(&"Windows".to_owned()) && rows.contains(&"Sessions".to_owned()));
+        assert!(
+            rows.contains(&"Windows".to_owned()) && rows.iter().any(|r| r.starts_with("Sessions"))
+        );
     }
 
     /// The sessions as the app draws them: machine, sessions, windows
@@ -1878,7 +2157,7 @@ mod tests {
     fn tree_text(rows: &[Row]) -> Vec<String> {
         let start = rows
             .iter()
-            .position(|(line, _)| line.to_string() == "Sessions")
+            .position(|(line, _)| line.to_string().starts_with("Sessions"))
             .unwrap();
         rows[start + 1..]
             .iter()
@@ -1887,13 +2166,345 @@ mod tests {
             .collect()
     }
 
+    /// The family is the tree the user's session sits in: a keeper with
+    /// its bees, from any of them, a keeper started by a keeper heading a
+    /// tree of its own, a session on its own alone, and a bee from another
+    /// machine under its keeper here.
+    #[test]
+    fn the_family_is_the_tree_the_session_sits_in() {
+        let mut data = app_like_tree();
+        let current = |data: &mut Data, at: usize| {
+            for (i, s) in data.sessions.iter_mut().enumerate() {
+                s.current = i == at;
+            }
+        };
+        // imkr (keeper), android (its bee) | starter (keeper), docs (its bee).
+        assert_eq!(family(&data.sessions), Some(0..2));
+        current(&mut data, 1);
+        assert_eq!(family(&data.sessions), Some(0..2), "a bee: its keeper too");
+        current(&mut data, 3);
+        assert_eq!(family(&data.sessions), Some(2..4));
+        current(&mut data, 2);
+        assert_eq!(family(&data.sessions), Some(2..4), "its own tree");
+        // A bee whose keeper is gone stands on its own: alone.
+        data.sessions.insert(
+            4,
+            SessionRow {
+                current: true,
+                by: Some("by imker/0 (gone)".into()),
+                machine: Some("⌂ codingmachine".into()),
+                ..row("orphan")
+            },
+        );
+        current(&mut data, 4);
+        assert_eq!(family(&data.sessions), Some(4..5));
+        // A bee on another machine under the keeper here belongs to it;
+        // that machine's own session does not.
+        data.sessions.insert(
+            2,
+            SessionRow {
+                host: Some("laptop".into()),
+                machine: Some("⌂ codingmachine".into()),
+                elsewhere: Some("laptop".into()),
+                depth: 1,
+                ..row("remote-bee")
+            },
+        );
+        current(&mut data, 0);
+        assert_eq!(family(&data.sessions), Some(0..3));
+        // A session of another machine named like the user's is not theirs.
+        current(&mut data, usize::MAX);
+        data.sessions[6].current = true;
+        assert_eq!(data.sessions[6].name, "site");
+        assert_eq!(family(&data.sessions), None);
+    }
+
+    /// In view "here" the tree shows the family, the heading says so, and
+    /// a line under it counts what waits elsewhere; a click on it goes
+    /// there. Nothing waiting elsewhere, or view "all": no line.
+    #[test]
+    fn here_shows_the_family_and_what_waits_elsewhere() {
+        let mut data = app_like_tree();
+        data.sessions[0].current = false;
+        data.sessions[3].current = true;
+        data.view = SessionsView::Here;
+        let rows = lines(&data, 28);
+        let heading = rows
+            .iter()
+            .find(|(line, _)| line.to_string().starts_with("Sessions"))
+            .unwrap();
+        assert_eq!(heading.0.to_string(), "Sessions              here ▾");
+        assert_eq!(heading.1, Some(Target::SessionsView));
+        let tree = tree_text(&rows);
+        assert_eq!(
+            tree,
+            [
+                "⌂ codingmachine",
+                "└ ⚑ starter",
+                "  │ by laravel-rust/0",
+                "  ├ 1 ● claude           40s",
+                "  └ docs",
+                "    └ 1 $ zsh",
+                // imkr's question, android waiting; site only works.
+                "elsewhere ?1 ◆1",
+            ],
+            "{tree:#?}"
+        );
+        let last = rows
+            .iter()
+            .find(|(line, _)| line.to_string().starts_with("elsewhere"))
+            .unwrap();
+        assert_eq!(last.1, Some(Target::NextWaiting));
+        assert!(targets(&data).contains(&Target::NextWaiting));
+        // A machine that is off does not count; done and failed do not
+        // need an answer.
+        data.sessions[4].dots = vec![(AgentState::Blocked, Some(1))];
+        data.sessions[4].offline = true;
+        assert!(tree_text(&lines(&data, 28)).contains(&"elsewhere ?1 ◆1".to_owned()));
+        data.sessions[4].offline = false;
+        assert!(
+            tree_text(&lines(&data, 28)).contains(&"elsewhere ?1 ◆2".to_owned()),
+            "{:#?}",
+            tree_text(&lines(&data, 28))
+        );
+        data.sessions[4].dots = vec![(AgentState::Done, Some(1)), (AgentState::Failed, Some(2))];
+        assert!(tree_text(&lines(&data, 28)).contains(&"elsewhere ?1 ◆1".to_owned()));
+        // Nothing waits elsewhere: no line.
+        data.sessions[0].questions = 0;
+        data.sessions[1].dots.clear();
+        data.sessions[4].dots.clear();
+        let tree = tree_text(&lines(&data, 28));
+        assert!(
+            !tree.iter().any(|l| l.starts_with("elsewhere")),
+            "{tree:#?}"
+        );
+        // View "all": every session, no line, though imkr waits.
+        data.sessions[0].questions = 2;
+        data.view = SessionsView::All;
+        let tree = tree_text(&lines(&data, 28));
+        assert!(tree.contains(&"├ ?2 ⚑ imkr               ❶".to_owned()));
+        assert!(
+            !tree.iter().any(|l| l.starts_with("elsewhere")),
+            "{tree:#?}"
+        );
+        // The line gives way to a narrow sidebar, the counts last.
+        data.view = SessionsView::Here;
+        for width in [9, 12, 16, 28] {
+            let rows = lines(&data, width);
+            let ours = rows.iter().filter(|(_, target)| {
+                matches!(target, Some(Target::SessionsView | Target::NextWaiting))
+            });
+            assert_eq!(ours.clone().count(), 2);
+            for (line, _) in ours {
+                assert!(line.width() <= usize::from(width), "{line} too wide");
+            }
+        }
+    }
+
+    /// View "machine" shows one machine's sessions: the user's, or the one
+    /// chosen while it is listed; its heading names it, a machine's line
+    /// chooses it, and what waits on the others is elsewhere.
+    #[test]
+    fn machine_shows_one_machine() {
+        let mut data = app_like_tree();
+        data.sessions[4].dots = vec![(AgentState::Blocked, Some(1))];
+        data.view = SessionsView::Machine;
+        let rows = lines(&data, 30);
+        let tree = tree_text(&rows);
+        assert_eq!(tree[0], "⌂ codingmachine");
+        assert!(
+            !tree
+                .iter()
+                .any(|l| l.contains("laptop") || l.contains("site"))
+        );
+        assert_eq!(tree.last().unwrap(), "elsewhere ◆1", "{tree:#?}");
+        let heading = rows
+            .iter()
+            .find(|(_, t)| *t == Some(Target::SessionsView))
+            .unwrap();
+        assert!(heading.0.to_string().ends_with("codingmachine ▾"));
+        let line = rows
+            .iter()
+            .find(|(line, _)| line.to_string().starts_with("⌂ codingmachine"))
+            .unwrap();
+        assert_eq!(line.1, Some(Target::Machine(0)));
+
+        data.machine = Some("⇄ laptop".into());
+        let rows = lines(&data, 30);
+        let tree = tree_text(&rows);
+        assert_eq!(
+            tree,
+            [
+                "⇄ laptop",
+                "└ site                      ❶",
+                "  └ 1 ● claude             40s",
+                "elsewhere ?1 ◆1"
+            ],
+            "{tree:#?}"
+        );
+        assert!(
+            rows.iter()
+                .any(|(line, _)| line.to_string().ends_with("laptop ▾"))
+        );
+        // A machine no longer listed: the user's again.
+        data.machine = Some("⇄ gone".into());
+        assert_eq!(shown_machine(&data), Some("⌂ codingmachine"));
+        // `m` goes round the machines, into the view on the user's.
+        data.view = SessionsView::All;
+        assert_eq!(next_machine(&data).as_deref(), Some("⌂ codingmachine"));
+        data.view = SessionsView::Machine;
+        data.machine = None;
+        assert_eq!(next_machine(&data).as_deref(), Some("⇄ laptop"));
+        data.machine = Some("⇄ laptop".into());
+        assert_eq!(next_machine(&data).as_deref(), Some("⇄ gpu"));
+        data.machine = Some("⇄ gpu".into());
+        assert_eq!(next_machine(&data).as_deref(), Some("⌂ codingmachine"));
+        // No machine told apart: all of them, named "machine".
+        for s in &mut data.sessions {
+            s.machine = None;
+        }
+        assert_eq!(in_view(&data), None);
+        assert_eq!(view_word(&data), "machine");
+    }
+
+    /// Plugins and popups have a tab of their own, there only while there
+    /// are any; closed, it shows what an agent in one needs and how many
+    /// plugin files are broken. One under the other they stay a section
+    /// after the windows.
+    #[test]
+    fn plugins_have_a_tab_of_their_own() {
+        let popup = |title: &str, state, broken: bool| PopupRow {
+            title: title.into(),
+            shown: false,
+            running: !broken,
+            plugin: true,
+            key: None,
+            status: Vec::new(),
+            state,
+            broken,
+        };
+        let mut data = data();
+        data.tab = Some(Tab::Windows);
+        assert!(!tabs(&data).contains(&Tab::Plugins));
+        data.popups = vec![
+            popup("gh-dash", Some(AgentState::Blocked), false),
+            popup("todo (broken)", None, true),
+        ];
+        assert_eq!(
+            tabs(&data)[..3],
+            [Tab::Windows, Tab::Plugins, Tab::Sessions]
+        );
+        let bar: String = tab_bar(&data, 36)
+            .unwrap()
+            .into_iter()
+            .map(|(_, span)| span.content.into_owned())
+            .collect();
+        assert!(bar.contains("Plug◆✗1"), "{bar}");
+        let text = |data: &Data| -> Vec<String> {
+            lines(data, 36).iter().map(|(l, _)| l.to_string()).collect()
+        };
+        assert!(
+            !text(&data).iter().any(|r| r.contains("gh-dash")),
+            "not under Win"
+        );
+        data.tab = Some(Tab::Plugins);
+        let rows = text(&data);
+        assert_eq!(rows[0], "Plugins");
+        assert!(rows.iter().any(|r| r.contains("gh-dash")));
+        assert!(
+            !rows
+                .iter()
+                .any(|r| r.contains("imkr") && r.starts_with('▸'))
+        );
+        // A quiet agent says nothing.
+        data.tab = Some(Tab::Windows);
+        data.popups.truncate(1);
+        data.popups[0].state = Some(AgentState::Idle);
+        let bar: String = tab_bar(&data, 36)
+            .unwrap()
+            .into_iter()
+            .map(|(_, span)| span.content.into_owned())
+            .collect();
+        assert!(bar.contains(" Plug "), "{bar}");
+        // One under the other: windows, then plugins, then sessions.
+        data.tab = None;
+        let rows = text(&data);
+        let at = |name: &str| rows.iter().position(|r| r.starts_with(name)).unwrap();
+        assert!(at("Windows") < at("Plugins") && at("Plugins") < at("Sessions"));
+    }
+
+    /// The next waiting session is the next in the tree's order (the
+    /// user's machine first) after the user's own, round to the top; never
+    /// the own, one on a machine that is off, or in view "here" one of the
+    /// family.
+    #[test]
+    fn the_next_waiting_session_follows_the_list() {
+        let at = |name: &str, machine: &str| SessionRow {
+            host: (!machine.starts_with('⌂')).then(|| machine[4..].to_owned()),
+            machine: Some(machine.into()),
+            ..row(name)
+        };
+        let waiting = |state| vec![(state, Some(1))];
+        // Done and failed need no answer: d and g never wait.
+        let mut data = data();
+        data.sessions = vec![
+            SessionRow {
+                dots: waiting(AgentState::Blocked),
+                ..at("a", "⇄ laptop")
+            },
+            SessionRow {
+                current: true,
+                dots: waiting(AgentState::Blocked),
+                ..at("b", "⌂ codingmachine")
+            },
+            SessionRow {
+                depth: 1,
+                questions: 2,
+                ..at("c", "⌂ codingmachine")
+            },
+            SessionRow {
+                dots: vec![(AgentState::Done, Some(1)), (AgentState::Failed, Some(2))],
+                ..at("d", "⌂ codingmachine")
+            },
+            SessionRow {
+                offline: true,
+                dots: waiting(AgentState::Blocked),
+                ..at("e", "⇄ laptop")
+            },
+            SessionRow {
+                questions: 1,
+                ..at("f", "⇄ laptop")
+            },
+        ];
+        let name = |data: &Data| next_waiting(data).map(|i| data.sessions[i].name.clone());
+        assert_eq!(list_order(&data), [1, 2, 3, 0, 4, 5]);
+        assert_eq!(name(&data).as_deref(), Some("c"));
+        // In view "here" c is b's bee, shown already.
+        data.view = SessionsView::Here;
+        assert_eq!(name(&data).as_deref(), Some("a"));
+        // From d: a, f (a question), then round past e (off) to b.
+        data.view = SessionsView::All;
+        data.sessions[1].current = false;
+        data.sessions[3].current = true;
+        assert_eq!(name(&data).as_deref(), Some("a"));
+        data.sessions[0].dots.clear();
+        assert_eq!(name(&data).as_deref(), Some("f"));
+        data.sessions[5].questions = 0;
+        assert_eq!(name(&data).as_deref(), Some("b"), "round to the top");
+        // Only the own one waits: nowhere to go.
+        data.sessions[1].dots.clear();
+        data.sessions[2].questions = 0;
+        data.sessions[3].dots = waiting(AgentState::Blocked);
+        assert_eq!(name(&data), None);
+    }
+
     #[test]
     fn the_session_tree_draws_like_the_apps() {
         let data = app_like_tree();
         let rows = lines(&data, 28);
         let start = rows
             .iter()
-            .position(|(line, _)| line.to_string() == "Sessions")
+            .position(|(line, _)| line.to_string().starts_with("Sessions"))
             .unwrap();
         let tree = tree_text(&rows);
         assert_eq!(

@@ -1159,6 +1159,12 @@ pub struct App {
     sidebar_width_path: Option<PathBuf>,
     /// The sidebar's width set by hand, see `App::sidebar_width`.
     sidebar_set: Option<persist::SidebarWidth>,
+    /// The session tree's view set by hand, in the same file, see
+    /// `App::sessions_view`.
+    sidebar_view_set: Option<persist::SidebarSessions>,
+    /// The machine the session tree's view "machine" shows, by its label
+    /// there; `None` for this session's.
+    sidebar_machine: Option<String>,
     /// When the file at `sidebar_width_path` changed as last read or
     /// written: another session's change shows up as a newer one.
     sidebar_set_seen: Option<SystemTime>,

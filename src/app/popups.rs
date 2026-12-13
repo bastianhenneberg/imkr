@@ -312,6 +312,11 @@ impl App {
                     })
                 }),
                 status: statuses.get(&name).cloned().unwrap_or_default(),
+                state: self
+                    .popups
+                    .get(&name)
+                    .and_then(|popup| self.shown_state(popup.pane)),
+                broken: false,
             })
             .collect();
         for broken in &self.broken_plugins {
@@ -322,6 +327,8 @@ impl App {
                 plugin: true,
                 key: None,
                 status: vec![broken.problem.clone()],
+                state: None,
+                broken: true,
             });
         }
         rows

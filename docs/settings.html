@@ -226,6 +226,7 @@ enabled = true
 side = &quot;right&quot;      # &quot;left&quot; or &quot;right&quot;
 layout = &quot;stacked&quot;  # sections one under the other, or &quot;tabs&quot;: one at a time
 width = 38          # columns, border included: 20 to 80, see below
+sessions = &quot;all&quot;    # the session tree: &quot;all&quot;, &quot;machine&quot; (one machine's) or &quot;here&quot; (yours and its family)
 
 [bars]
 control = &quot;bottom&quot;  # imkr badge, mode and hints: &quot;top&quot; or &quot;bottom&quot;
@@ -304,6 +305,10 @@ file, so its comments stay; every session on the machine takes it up within a se
 holds until <code>width</code> here is changed: then this file wins again. Either way the sidebar is
 between 20 and 80 columns wide and never wider than the panes beside it; on a screen too
 narrow for that it hides, as it does at any width.</p>
+<p><code>sessions</code> works the same way: <code>a</code> in the sidebar or a click on the session tree's heading
+goes round <code>here</code> (the session you are in with its keeper and bees), <code>machine</code> (one machine's
+sessions) and <code>all</code>, see <a href="screen.html#sidebar">the sidebar</a>; that is kept in the same
+<code>sidebar.toml</code> for every session, until <code>sessions</code> here is changed. The default is <code>all</code>.</p>
 <p>Old forms are still read: <code>sidebar = false</code> (or <code>true</code>) means <code>[sidebar]</code> with
 <code>enabled = false</code>. imkr names the line so you can write the new form; saving from the settings
 menu writes it.</p>

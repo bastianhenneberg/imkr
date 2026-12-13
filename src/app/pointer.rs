@@ -407,6 +407,9 @@ impl App {
             Some(sidebar::Target::Questions) => {
                 self.open_questions(&crate::protocol::session_name());
             }
+            Some(sidebar::Target::SessionsView) => self.next_sessions_view(),
+            Some(sidebar::Target::Machine(i)) => self.show_machine_of_row(i),
+            Some(sidebar::Target::NextWaiting) => self.go_to_next_waiting(),
             None => {}
         }
     }
@@ -949,10 +952,97 @@ mod sidebar_width_tests {
         let mut other = app_on(Side::Right, &path);
         one.set_sidebar_width(42, true);
         assert_eq!(other.sidebar_width(), sidebar::DEFAULT_WIDTH);
-        other.follow_sidebar_width();
+        other.follow_sidebar_file();
         assert_eq!(other.sidebar_width(), 42);
         let (set, _) = super::super::sidebar_view::read_sidebar_width(&path);
         assert_eq!(set.map(|s| s.width), Some(42));
+    }
+
+    /// `a` in the sidebar and a click on the session tree's heading switch
+    /// between all sessions and this one's family; the choice is kept
+    /// beside the width for every session, which take it up at their next
+    /// upkeep, until the config's `[sidebar] sessions` changes.
+    #[test]
+    fn the_session_view_switches_and_is_kept() {
+        use crate::config::SessionsView;
+        use crate::persist::SidebarSessions;
+        let path = kept_in("view");
+        let mut app = app_on(Side::Right, &path);
+        let mut other = app_on(Side::Right, &path);
+        assert_eq!(app.sessions_view(), SessionsView::All);
+        app.set_sidebar_width(44, true);
+        app.mode = Mode::Sidebar(0);
+        app.sidebar_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE), 0);
+        assert_eq!(app.sessions_view(), SessionsView::Here);
+        assert_eq!(app.sidebar_data().view, SessionsView::Here);
+        let heading = sidebar::targets(&app.sidebar_data())
+            .iter()
+            .position(|t| *t == sidebar::Target::SessionsView);
+        assert!(
+            matches!(app.mode, Mode::Sidebar(i) if Some(i) == heading),
+            "the keyboard stays on the heading"
+        );
+        assert_eq!(
+            SidebarSessions::load(&path),
+            Some(SidebarSessions {
+                sessions: SessionsView::Here,
+                config_sessions: SessionsView::All,
+            })
+        );
+        assert_eq!(SidebarWidth::load(&path).map(|s| s.width), Some(44));
+        other.follow_sidebar_file();
+        assert_eq!(other.sessions_view(), SessionsView::Here);
+        assert_eq!(other.sidebar_width(), 44, "the width came along");
+
+        // A click on the heading switches on: to this machine's sessions.
+        app.mode = Mode::Normal;
+        let area = app.sidebar.unwrap();
+        let data = app.sidebar_data();
+        let row = sidebar::lines(&data, area.width - 2)
+            .iter()
+            .position(|(_, t)| *t == Some(sidebar::Target::SessionsView))
+            .unwrap();
+        let y = area.y + 1 + u16::try_from(row).unwrap();
+        mouse(
+            &mut app,
+            MouseEventKind::Down(MouseButton::Left),
+            area.x + 3,
+            y,
+        );
+        mouse(
+            &mut app,
+            MouseEventKind::Up(MouseButton::Left),
+            area.x + 3,
+            y,
+        );
+        assert_eq!(app.sessions_view(), SessionsView::Machine);
+        other.follow_sidebar_file();
+        assert_eq!(other.sessions_view(), SessionsView::Machine);
+        app.mode = Mode::Sidebar(0);
+        app.sidebar_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE), 0);
+        assert_eq!(app.sessions_view(), SessionsView::All, "here, machine, all");
+
+        // Set by hand under the config's "all"; the config saying "here"
+        // wins, and switching then is kept under it.
+        app.sidebar_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE), 0);
+        app.config.sidebar.sessions = SessionsView::Here;
+        assert_eq!(
+            app.sessions_view(),
+            SessionsView::Here,
+            "a changed config wins"
+        );
+        app.next_sessions_view();
+        assert_eq!(app.sessions_view(), SessionsView::Machine);
+        app.next_sessions_view();
+        assert_eq!(app.sessions_view(), SessionsView::All);
+        app.config.sidebar.sessions = SessionsView::All;
+        assert_eq!(app.sessions_view(), SessionsView::All);
+
+        // `w` with nothing waiting elsewhere says so and leaves the sidebar.
+        app.mode = Mode::Sidebar(0);
+        app.sidebar_key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::NONE), 0);
+        assert!(matches!(app.mode, Mode::Normal));
+        assert_eq!(app.flash.as_deref(), Some("no other session is waiting"));
     }
 }
 

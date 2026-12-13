@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+- The sidebar's session tree can show fewer sessions: **here** (the session you are in with its
+  family: its keeper and all the keeper's bees, or its own bees, as the tree draws them, bees on
+  other machines included), **machine** (one machine's, at first your session's; a click on a
+  machine's line shows that one, `m` in the sidebar the next) or **all**. `a` in the sidebar
+  (`Ctrl+B e`), or a click on the word at the right of the tree's heading (`here ▾`, the
+  machine's name, `all ▾`), goes round them; in the tab layout this is the `Sess` tab. While it
+  shows fewer, a line `elsewhere ?2 ◆1` counts what needs your answer outside it: open questions
+  and sessions whose agent waits for a yes (failed and done do not count, as in the app's
+  *Needs me*). A click on it, or `w` in the sidebar, goes to the next such session, in the tree's
+  order after yours, round to the top. The choice holds for every session on the machine, kept
+  beside the width in `sidebar.toml`; `[sidebar] sessions = "here"` or `"machine"` (or *Sidebar
+  sessions* in the settings) makes it the start, and changing it wins over a choice by hand
+  again. The default stays `all`.
+- Plugins and popups have a tab of their own in the sidebar's tab layout, `Plug` (a puzzle piece
+  with `nerd_font`), there while there are any; `Win` shows the windows only. Closed, the tab
+  shows the state of an agent in a popup that needs you and `✗N` for broken plugin files. One
+  under the other they stay their own section after the windows.
+
 ## 0.21.182 — 2026-12-13
 
 - The sidebar's width can be changed: drag its edge towards the panes, or in the sidebar

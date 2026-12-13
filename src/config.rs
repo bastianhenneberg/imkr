@@ -32,6 +32,37 @@ pub enum SidebarLayout {
     Tabs,
 }
 
+/// Which sessions the sidebar's session tree shows: every one, one
+/// machine's, or the one the user is in with its family, its keeper and
+/// its bees as the tree draws them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SessionsView {
+    #[default]
+    All,
+    Machine,
+    Here,
+}
+
+impl SessionsView {
+    pub const ALL: [SessionsView; 3] =
+        [SessionsView::Here, SessionsView::Machine, SessionsView::All];
+
+    /// The next one round: here, machine, all.
+    pub fn next(self) -> Self {
+        step_in(&Self::ALL, &self, true)
+    }
+
+    /// Its word, as the config writes it and the sidebar shows it.
+    pub fn word(self) -> &'static str {
+        match self {
+            SessionsView::All => "all",
+            SessionsView::Machine => "machine",
+            SessionsView::Here => "here",
+        }
+    }
+}
+
 /// Where the session's name shows after a switch: the middle of the
 /// screen, or the middle of its top or bottom third.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -706,6 +737,11 @@ pub struct Sidebar {
     /// Ctrl/Alt ←→ changes it without touching this file, see
     /// `persist::SidebarWidth`.
     pub width: u16,
+    /// Every session in its session tree, one machine's, or only the one
+    /// the user is in with its family. `a` in the sidebar or a click on its
+    /// heading changes it without touching this file, see
+    /// `persist::SidebarSessions`.
+    pub sessions: SessionsView,
 }
 
 /// `[sidebar]` as a table, or `sidebar = false` as imkr wrote it before the
@@ -738,6 +774,7 @@ impl Default for Sidebar {
             files: true,
             layout: SidebarLayout::Stacked,
             width: crate::sidebar::DEFAULT_WIDTH,
+            sessions: SessionsView::All,
         }
     }
 }
@@ -959,6 +996,13 @@ pub const SETTINGS: &[Setting] = &[
                 SidebarLayout::Stacked => SidebarLayout::Tabs,
                 SidebarLayout::Tabs => SidebarLayout::Stacked,
             }
+        },
+    },
+    Setting {
+        name: "Sidebar sessions",
+        value: |c| c.sidebar.sessions.word().to_owned(),
+        step: |c, forward| {
+            c.sidebar.sessions = step_in(&SessionsView::ALL, &c.sidebar.sessions, forward);
         },
     },
     Setting {
@@ -1442,6 +1486,42 @@ mod tests {
         assert_eq!(
             Config::parse(&saved).unwrap().sidebar.layout,
             SidebarLayout::Tabs
+        );
+    }
+
+    /// The session tree shows every session unless the config or the
+    /// settings row says "here"; both write the same value.
+    #[test]
+    fn the_sidebar_shows_all_sessions_until_here_is_chosen() {
+        assert_eq!(Config::default().sidebar.sessions, SessionsView::All);
+        let config = Config::parse("[sidebar]\nsessions = \"here\"\n").unwrap();
+        assert_eq!(config.sidebar.sessions, SessionsView::Here);
+        assert_eq!(config.sidebar.layout, SidebarLayout::Stacked);
+        assert!(Config::parse("[sidebar]\nsessions = \"mine\"\n").is_err());
+        let row = SETTINGS
+            .iter()
+            .find(|s| s.name == "Sidebar sessions")
+            .unwrap();
+        let mut config = Config::default();
+        assert_eq!((row.value)(&config), "all");
+        (row.step)(&mut config, true);
+        assert_eq!((row.value)(&config), "here");
+        (row.step)(&mut config, true);
+        assert_eq!((row.value)(&config), "machine");
+        (row.step)(&mut config, false);
+        assert_eq!((row.value)(&config), "here");
+        assert_eq!(
+            Config::parse("[sidebar]\nsessions = \"machine\"\n")
+                .unwrap()
+                .sidebar
+                .sessions,
+            SessionsView::Machine
+        );
+        let saved = toml::to_string_pretty(&config).unwrap();
+        assert!(saved.contains("sessions = \"here\""), "{saved}");
+        assert_eq!(
+            Config::parse(&saved).unwrap().sidebar.sessions,
+            SessionsView::Here
         );
     }
 

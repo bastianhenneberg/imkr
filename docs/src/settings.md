@@ -34,6 +34,7 @@ enabled = true
 side = "right"      # "left" or "right"
 layout = "stacked"  # sections one under the other, or "tabs": one at a time
 width = 38          # columns, border included: 20 to 80, see below
+sessions = "all"    # the session tree: "all", "machine" (one machine's) or "here" (yours and its family)
 
 [bars]
 control = "bottom"  # imkr badge, mode and hints: "top" or "bottom"
@@ -131,6 +132,11 @@ file, so its comments stay; every session on the machine takes it up within a se
 holds until `width` here is changed: then this file wins again. Either way the sidebar is
 between 20 and 80 columns wide and never wider than the panes beside it; on a screen too
 narrow for that it hides, as it does at any width.
+
+`sessions` works the same way: `a` in the sidebar or a click on the session tree's heading
+goes round `here` (the session you are in with its keeper and bees), `machine` (one machine's
+sessions) and `all`, see [the sidebar](screen.md#sidebar); that is kept in the same
+`sidebar.toml` for every session, until `sessions` here is changed. The default is `all`.
 
 Old forms are still read: `sidebar = false` (or `true`) means `[sidebar]` with
 `enabled = false`. imkr names the line so you can write the new form; saving from the settings

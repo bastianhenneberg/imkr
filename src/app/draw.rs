@@ -1013,13 +1013,13 @@ impl App {
                 (
                     "SIDEBAR",
                     t.blue,
-                    "[ ] tab · j k move · Enter go/open · h fold · f files · o edit · r name · x close · Ctrl/Alt ←→ width · Esc back",
+                    "[ ] tab · j k move · Enter go/open · h fold · f files · o edit · r name · x close · a here/machine/all · m machine · w next waiting · Ctrl/Alt ←→ width · Esc back",
                 )
             }
             Mode::Sidebar(_) => (
                 "SIDEBAR",
                 t.blue,
-                "j k move · Enter go/open · h fold · f files · o edit · r name · x close · Ctrl/Alt ←→ width · Esc back",
+                "j k move · Enter go/open · h fold · f files · o edit · r name · x close · a here/machine/all · m machine · w next waiting · Ctrl/Alt ←→ width · Esc back",
             ),
             Mode::Prompt if searching => ("SEARCH", t.orange, "Enter find · Esc cancel"),
             Mode::Prompt => ("NAME", t.orange, "Enter save · Esc cancel"),

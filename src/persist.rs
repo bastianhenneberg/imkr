@@ -199,18 +199,66 @@ impl SidebarWidth {
         toml::from_str(&fs::read_to_string(path).ok()?).ok()
     }
 
-    /// Writes it to `path`, one session at a time (`platform::lock_file`)
-    /// and whole: the others read it when it changes.
+    /// Writes it to `path`, keeping what else the file holds, see
+    /// `save_sidebar`.
     pub fn save(self, path: &Path) -> Result<()> {
-        let _held = crate::platform::lock_file(&path.with_extension("lock"), true)?;
-        let fresh = path.with_extension("toml.new");
-        fs::write(&fresh, toml::to_string(&self)?)
-            .with_context(|| format!("failed to write {}", fresh.display()))?;
-        fs::rename(&fresh, path).with_context(|| format!("failed to write {}", path.display()))
+        save_sidebar(path, &self)
     }
 }
 
-/// Where `SidebarWidth` is kept: in the state folder, or next to a test
+/// The sidebar's session tree as the user switched it, every session or
+/// the one they are in with its family: like `SidebarWidth`, for every
+/// session on this machine, in the same file. `config_sessions` is the
+/// config's `[sidebar] sessions` it was set under: once the user changes
+/// that, the config wins again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SidebarSessions {
+    pub sessions: crate::config::SessionsView,
+    pub config_sessions: crate::config::SessionsView,
+}
+
+impl SidebarSessions {
+    /// The view to draw with config view `configured`: the one set by
+    /// hand while the config still says what it said then.
+    pub fn over(
+        set: Option<Self>,
+        configured: crate::config::SessionsView,
+    ) -> crate::config::SessionsView {
+        set.filter(|set| set.config_sessions == configured)
+            .map_or(configured, |set| set.sessions)
+    }
+
+    /// Reads it from `path`; `None` when it was never set or cannot be read.
+    pub fn load(path: &Path) -> Option<Self> {
+        toml::from_str(&fs::read_to_string(path).ok()?).ok()
+    }
+
+    /// Writes it to `path`, keeping what else the file holds, see
+    /// `save_sidebar`.
+    pub fn save(self, path: &Path) -> Result<()> {
+        save_sidebar(path, &self)
+    }
+}
+
+/// Writes `value`'s keys into the sidebar's file at `path` and keeps the
+/// others there (the width beside the session view), one session at a
+/// time (`platform::lock_file`) and whole: the others read it when it
+/// changes.
+fn save_sidebar(path: &Path, value: &impl Serialize) -> Result<()> {
+    let _held = crate::platform::lock_file(&path.with_extension("lock"), true)?;
+    // Unreadable or from somewhere else: written anew.
+    let mut table: toml::Table = fs::read_to_string(path)
+        .ok()
+        .and_then(|text| toml::from_str(&text).ok())
+        .unwrap_or_default();
+    table.extend(toml::Table::try_from(value)?);
+    let fresh = path.with_extension("toml.new");
+    fs::write(&fresh, toml::to_string(&table)?)
+        .with_context(|| format!("failed to write {}", fresh.display()))?;
+    fs::rename(&fresh, path).with_context(|| format!("failed to write {}", path.display()))
+}
+
+/// Where `SidebarWidth` and `SidebarSessions` are kept: in the state folder, or next to a test
 /// server's socket like `path`.
 pub fn sidebar_width_path() -> Result<PathBuf> {
     if let Some(socket) = crate::protocol::test_socket() {
@@ -1138,6 +1186,54 @@ mod tests {
     use super::*;
     use crate::layout::Axis;
     use ratatui::layout::Rect;
+
+    /// The width and the session view share one file: writing either
+    /// keeps the other, and each still reads when the other was never set.
+    #[test]
+    fn the_sidebars_width_and_session_view_keep_each_other() {
+        use crate::config::SessionsView;
+        let dir = crate::testdir::root().join("sidebar-file-shared");
+        let _ = fs::remove_dir_all(&dir);
+        let path = dir.join("sidebar.toml");
+        let width = SidebarWidth {
+            width: 44,
+            config_width: 38,
+        };
+        let view = SidebarSessions {
+            sessions: SessionsView::Here,
+            config_sessions: SessionsView::All,
+        };
+        width.save(&path).unwrap();
+        assert_eq!(SidebarSessions::load(&path), None);
+        view.save(&path).unwrap();
+        assert_eq!(SidebarWidth::load(&path), Some(width), "the width stays");
+        assert_eq!(SidebarSessions::load(&path), Some(view));
+        let wider = SidebarWidth { width: 50, ..width };
+        wider.save(&path).unwrap();
+        assert_eq!(SidebarSessions::load(&path), Some(view), "the view stays");
+        assert_eq!(SidebarWidth::load(&path), Some(wider));
+        // Set by hand under "all": the config saying "here" since wins.
+        assert_eq!(
+            SidebarSessions::over(Some(view), SessionsView::All),
+            SessionsView::Here
+        );
+        let back = SidebarSessions {
+            sessions: SessionsView::All,
+            config_sessions: SessionsView::All,
+        };
+        assert_eq!(
+            SidebarSessions::over(Some(back), SessionsView::Here),
+            SessionsView::Here
+        );
+        assert_eq!(
+            SidebarSessions::over(None, SessionsView::All),
+            SessionsView::All
+        );
+        // A file that is no TOML is written anew.
+        fs::write(&path, "not = [toml").unwrap();
+        view.save(&path).unwrap();
+        assert_eq!(SidebarSessions::load(&path), Some(view));
+    }
 
     fn sample() -> Saved {
         let mut one = Workspace::new(0);

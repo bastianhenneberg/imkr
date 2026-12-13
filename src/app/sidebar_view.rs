@@ -10,7 +10,7 @@ use crate::config::Side;
 use crate::layout::PaneId;
 use crate::locks::Recover;
 use crate::pane::Pane;
-use crate::persist::SidebarWidth;
+use crate::persist::{SidebarSessions, SidebarWidth};
 use crate::protocol::{self, RenameTarget};
 use crate::sidebar;
 
@@ -233,6 +233,79 @@ impl App {
             width: self
                 .sidebar
                 .map_or_else(|| self.sidebar_width(), |area| area.width),
+            view: self.sessions_view(),
+            machine: self.sidebar_machine.clone(),
+        }
+    }
+
+    /// Which sessions the sidebar's tree shows: as set by hand, unless the
+    /// config's `[sidebar] sessions` changed since.
+    pub(super) fn sessions_view(&self) -> crate::config::SessionsView {
+        SidebarSessions::over(self.sidebar_view_set, self.config.sidebar.sessions)
+    }
+
+    /// Switches the sidebar's tree on round: the session the user is in
+    /// with its family, its machine's, every session; and writes it down
+    /// for every session. The machine view starts on the user's machine.
+    pub(super) fn next_sessions_view(&mut self) {
+        self.sidebar_machine = None;
+        self.set_sessions_view(self.sessions_view().next());
+    }
+
+    /// Shows only the sessions of machine `machine` (its label in the
+    /// tree), see `next_sessions_view`.
+    pub(super) fn show_machine(&mut self, machine: Option<String>) {
+        self.sidebar_machine = machine;
+        self.set_sessions_view(crate::config::SessionsView::Machine);
+    }
+
+    /// Shows the sessions of `view` in the sidebar's tree, kept for every
+    /// session.
+    fn set_sessions_view(&mut self, view: crate::config::SessionsView) {
+        let set = SidebarSessions {
+            sessions: view,
+            config_sessions: self.config.sidebar.sessions,
+        };
+        self.sidebar_view_set = Some(set);
+        self.sidebar_scroll = 0;
+        let Some(path) = self.sidebar_width_path.clone() else {
+            return;
+        };
+        match set.save(&path) {
+            Ok(()) => self.sidebar_set_seen = read_sidebar_width(&path).1,
+            Err(e) => self.flash = Some(format!("sidebar view not kept: {e:#}")),
+        }
+    }
+
+    /// `change` to the session tree's view from the sidebar's keyboard,
+    /// which stays on the tree's heading.
+    fn change_view_here(&mut self, change: impl FnOnce(&mut Self)) {
+        change(self);
+        let targets = sidebar::targets(&self.sidebar_data());
+        let heading = targets
+            .iter()
+            .position(|t| *t == sidebar::Target::SessionsView)
+            .unwrap_or(0);
+        self.mode = Mode::Sidebar(heading);
+    }
+
+    /// Shows only the sessions of the machine of row `i` of the sessions,
+    /// from a click on its machine's line.
+    pub(super) fn show_machine_of_row(&mut self, i: usize) {
+        let machine = self
+            .sidebar_data()
+            .sessions
+            .get(i)
+            .and_then(|row| row.machine.clone());
+        self.show_machine(machine);
+    }
+
+    /// Goes to the next session that waits for the user outside the ones
+    /// the sidebar's tree shows (`sidebar::next_waiting`).
+    pub(super) fn go_to_next_waiting(&mut self) {
+        match sidebar::next_waiting(&self.sidebar_data()) {
+            Some(i) => self.go_to_row(i),
+            None => self.flash = Some("no other session is waiting".into()),
         }
     }
 
@@ -275,8 +348,9 @@ impl App {
         }
     }
 
-    /// Takes up the sidebar's width another session set by hand.
-    pub(super) fn follow_sidebar_width(&mut self) {
+    /// Takes up the sidebar's width and session view another session set
+    /// by hand.
+    pub(super) fn follow_sidebar_file(&mut self) {
         if matches!(self.drag, Some(super::Drag::Sidebar)) {
             return;
         }
@@ -286,6 +360,7 @@ impl App {
         let (set, changed) = read_sidebar_width(path);
         if changed != self.sidebar_set_seen {
             self.sidebar_set = set;
+            self.sidebar_view_set = SidebarSessions::load(path);
             self.sidebar_set_seen = changed;
         }
     }
@@ -792,7 +867,10 @@ impl App {
 
     /// The sidebar with the keyboard: j/k move, Enter goes there, r names
     /// the row's workspace or pane, x closes the row's pane, Ctrl/Alt ←→
-    /// make it wider or narrower, Esc leaves. In
+    /// make it wider or narrower, a switches the session tree round
+    /// between this one's family, its machine's sessions and all, m shows
+    /// the next machine's, w goes to the next session waiting outside what
+    /// it shows, Esc leaves. In
     /// the file tree Enter opens a folder or a file, h closes the folder, f
     /// jumps there. Behind tabs, `[` and `]` open the tab before and after.
     pub(super) fn sidebar_key(&mut self, key: KeyEvent, selected: usize) {
@@ -814,6 +892,20 @@ impl App {
                 self.mode = Mode::Sidebar(0);
                 return;
             }
+        }
+        // `a` shows all sessions or this one's family, `w` goes to the next
+        // that waits outside them.
+        match key.code {
+            KeyCode::Char('a') => return self.change_view_here(Self::next_sessions_view),
+            KeyCode::Char('m') => {
+                let next = sidebar::next_machine(&self.sidebar_data());
+                return self.change_view_here(|app| app.show_machine(next));
+            }
+            KeyCode::Char('w') => {
+                self.mode = Mode::Normal;
+                return self.go_to_next_waiting();
+            }
+            _ => {}
         }
         let targets = sidebar::targets(&self.sidebar_data());
         if targets.is_empty() {
@@ -844,6 +936,11 @@ impl App {
                     sidebar::Target::Questions => self.open_questions(&protocol::session_name()),
                     sidebar::Target::SessionQuestions(i) => self.questions_of_row(i),
                     sidebar::Target::Tab(tab) => self.open_sidebar_tab(tab),
+                    sidebar::Target::SessionsView => {
+                        self.change_view_here(Self::next_sessions_view);
+                    }
+                    sidebar::Target::Machine(i) => self.show_machine_of_row(i),
+                    sidebar::Target::NextWaiting => self.go_to_next_waiting(),
                     sidebar::Target::File(i) => {
                         if self.open_file(i) {
                             self.mode = Mode::Sidebar(selected);
@@ -886,6 +983,9 @@ impl App {
                 | sidebar::Target::SessionPane(..)
                 | sidebar::Target::Questions
                 | sidebar::Target::SessionQuestions(_)
+                | sidebar::Target::SessionsView
+                | sidebar::Target::Machine(_)
+                | sidebar::Target::NextWaiting
                 | sidebar::Target::Tab(_) => {}
             },
             KeyCode::Char('x') => match target {
@@ -1056,6 +1156,158 @@ mod tests {
             "{}",
             items[starter].hint
         );
+    }
+
+    /// In view "here" this session, a keeper's bee, shows with its keeper
+    /// and the keeper's other bees; a session of its own that waits is
+    /// elsewhere, and the one `w` goes to.
+    #[test]
+    fn here_is_this_bees_keeper_and_its_bees() {
+        use crate::config::SessionsView;
+        use crate::sidebar;
+        let info = |name: &str, by: &str, keeper: bool, state: &str| {
+            let pane = AgentInfo {
+                pane: 0,
+                program: "claude".into(),
+                workspace: 1,
+                dir: name.into(),
+                state: state.into(),
+                since: 5,
+                meta: String::new(),
+                tail: String::new(),
+                title: String::new(),
+                rect: None,
+                notes: 0,
+            };
+            SessionInfo {
+                name: name.into(),
+                panes: 1,
+                windows: 1,
+                all_panes: vec![pane.clone()],
+                agent_panes: vec![pane],
+                by: by.into(),
+                keeper,
+                ..Default::default()
+            }
+        };
+        let (mut app, _rx) = app(Places {
+            local: vec![
+                info("hive", "", true, "idle"),
+                info("sister", "hive/0", false, "blocked"),
+                info("loner", "", false, "blocked"),
+            ]
+            .into(),
+            polled: true,
+            ..Default::default()
+        });
+        app.by = Some("hive/0".into());
+        app.sidebar_view_set = Some(crate::persist::SidebarSessions {
+            sessions: SessionsView::Here,
+            config_sessions: SessionsView::All,
+        });
+        let data = app.sidebar_data();
+        assert_eq!(data.view, SessionsView::Here);
+        let family = sidebar::family(&data.sessions).unwrap();
+        let mut names: Vec<&str> = data.sessions[family]
+            .iter()
+            .map(|row| row.name.as_str())
+            .collect();
+        names.sort_unstable();
+        let own = crate::protocol::session_name();
+        let mut want = vec!["hive", "sister", own.as_str()];
+        want.sort_unstable();
+        assert_eq!(names, want);
+        let next = sidebar::next_waiting(&data).map(|i| data.sessions[i].name.clone());
+        assert_eq!(next.as_deref(), Some("loner"), "sister waits, but shows");
+        let elsewhere = sidebar::lines(&data, 36)
+            .into_iter()
+            .find(|(_, t)| *t == Some(sidebar::Target::NextWaiting))
+            .map(|(line, _)| line.to_string());
+        assert_eq!(elsewhere.as_deref(), Some("elsewhere ◆1"));
+    }
+
+    /// `m` in the sidebar shows this machine's sessions, then the next
+    /// machine's, round; Enter on a machine's line shows that one's, and
+    /// `a` goes on to all.
+    #[test]
+    fn m_and_a_machines_line_show_one_machine() {
+        use crate::config::SessionsView;
+        use crate::sidebar;
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let (mut app, _rx) = app(places(0));
+        let key = |app: &mut App, c| {
+            let selected = match app.mode {
+                super::super::Mode::Sidebar(i) => i,
+                _ => 0,
+            };
+            app.sidebar_key(
+                KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE),
+                selected,
+            );
+        };
+        let shown = |app: &App| {
+            let data = app.sidebar_data();
+            sidebar::shown_machine(&data).map(str::to_owned)
+        };
+        let heading = |app: &App| {
+            let data = app.sidebar_data();
+            sidebar::lines(&data, 36)
+                .into_iter()
+                .find(|(_, t)| *t == Some(sidebar::Target::SessionsView))
+                .map(|(line, _)| line.to_string())
+                .unwrap()
+        };
+        app.mode = super::super::Mode::Sidebar(0);
+        key(&mut app, 'm');
+        assert_eq!(app.sessions_view(), SessionsView::Machine);
+        let home = shown(&app).unwrap();
+        assert!(home.starts_with('⌂'), "{home}");
+        assert!(heading(&app).ends_with(&format!("{} ▾", crate::protocol::machine_name())));
+        key(&mut app, 'm');
+        assert_eq!(shown(&app).as_deref(), Some("⇄ m0"));
+        assert!(heading(&app).ends_with(" m0 ▾"), "{}", heading(&app));
+        // Only m0's sessions are drawn.
+        let data = app.sidebar_data();
+        let drawn: Vec<String> = sidebar::lines(&data, 36)
+            .into_iter()
+            .filter_map(|(_, t)| match t {
+                Some(sidebar::Target::Session(i)) => Some(data.sessions[i].name.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            !drawn.is_empty() && drawn.iter().all(|n| n.starts_with("m0-")),
+            "{drawn:?}"
+        );
+        for _ in 0..5 {
+            key(&mut app, 'm');
+        }
+        assert_eq!(shown(&app), Some(home.clone()), "round to this machine");
+        // Enter on m3's line.
+        let targets = sidebar::targets(&app.sidebar_data());
+        app.sidebar_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE), 0);
+        assert_eq!(app.sessions_view(), SessionsView::All);
+        let targets_all = sidebar::targets(&app.sidebar_data());
+        let data = app.sidebar_data();
+        let m3 = targets_all
+            .iter()
+            .position(|t| {
+                matches!(t, sidebar::Target::Machine(i)
+                    if data.sessions[*i].machine.as_deref() == Some("⇄ m3"))
+            })
+            .unwrap();
+        assert_ne!(targets, targets_all);
+        app.sidebar_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), m3);
+        assert_eq!(app.sessions_view(), SessionsView::Machine);
+        assert_eq!(shown(&app).as_deref(), Some("⇄ m3"));
+        // `a` from there: all; then here starts afresh, and machine is
+        // this one's again.
+        app.next_sessions_view();
+        assert_eq!(app.sessions_view(), SessionsView::All);
+        app.next_sessions_view();
+        app.next_sessions_view();
+        assert_eq!(app.sessions_view(), SessionsView::Machine);
+        assert_eq!(shown(&app), Some(home));
     }
 
     /// With the sidebar's sections behind tabs, `]` and `[` (the sidebar

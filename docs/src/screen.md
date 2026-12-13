@@ -28,7 +28,7 @@ followed by a space, so a terminal that draws it two cells wide (foot, Ghostty) 
 the line along.
 
 ```text
-Sessions
+Sessions             all ▾
 ⌂ codingmachine
 ├ ?1 ⚑ imkr               ❶
 │ ├ 1 ● claude           40s
@@ -49,6 +49,35 @@ also in another session or on another machine. Enter or a click on a changed fil
 diff in a floating pane, `o` in the sidebar opens it in `$EDITOR`. `Ctrl+B b` shows or hides it
 (as in TUIOS), `Ctrl+B e` moves the keyboard into it, the settings put it left or right.
 
+With many sessions the tree can show fewer: *here*, *machine* or *all*. *Here* is the session
+you are in with its family, the whole tree it sits in as *all* draws it: a keeper with all its
+bees and theirs, from the keeper or from any of its bees, bees on other machines included; a
+session of its own shows alone, and a keeper started by a keeper heads a tree of its own.
+*Machine* is one machine's sessions, at first the one your session runs on; a click on a
+machine's line (`⌂ codingmachine`, `⇄ laptop`) shows that one's, and `m` with the keyboard in the
+sidebar (`Ctrl+B e`) the next machine's. A click on the word at the right of the tree's heading
+(or Enter on it), or `a` in the sidebar, goes round *here*, *machine*, *all*; the heading says
+which: `here ▾`, the machine's name, `all ▾`. `[sidebar] sessions = "here"` (or `"machine"`), or
+*Sidebar sessions* in the settings, makes it the start. In the tab layout it is the `Sess` tab
+that changes.
+
+While the tree shows fewer than all, a line under it says what waits for you elsewhere — what
+needs your answer: `elsewhere ?2 ◆1` is two open questions and a session whose agent waits for a
+yes. Failed and done agents do not count, as in the app's *Needs me*; they still show in the
+tree. A click on the line, or `w` in the sidebar, goes to the next session that waits: the next
+in the order *all* lists them after yours, round to the top; one on a machine that is off never
+does. Nothing waiting elsewhere, no line. The choice holds for every session on the machine,
+kept beside the width (below), until `sessions` in the config changes.
+
+```text
+Sessions            here ▾
+⌂ codingmachine
+└ ⚑ laravel-rust-starter  ❶
+  │ by laravel-rust/0
+  └ 1 ● claude           12s
+elsewhere ?1 ◆1
+```
+
 Its width is 38 columns unless `[sidebar] width` says otherwise. Drag its edge towards the
 panes to make it wider or narrower, or in the sidebar (`Ctrl+B e`) press Ctrl+←/→ (one column)
 or Alt+←/→ (five), like resizing a pane: the edge moves the way the arrow points. The panes
@@ -59,7 +88,7 @@ of a window's name plus 18 columns to show it whole: 30 shows 12 characters, 38 
 columns (plus `gap_x`) the sidebar hides.
 
 *Sidebar layout* in the settings (`[sidebar] layout = "tabs"`) shows one section at a time
-behind tabs instead of all under each other: `Win` (windows, plugins and popups), `Sess` (the
+behind tabs instead of all under each other: `Win` (windows), `Plug` (plugins and popups), `Sess` (the
 session tree and phones), `Git` and `Files`, each only while it has something to show. A tab that
 is not open still says what needs you in it — `Win◆` an agent of yours waits, `Sess?2●` two open
 questions and an agent at work somewhere, `Git3` three changed files — so nothing hides behind
@@ -144,7 +173,9 @@ The terminal's title shows the window and the focused pane, e.g. `imkr · 2 api 
 - The buttons in a pane's top border split it side by side (`┃`) or top and bottom (`━`), zoom
   it (`⤢`) or close it (`×`, asks first). Floating panes have `×` only.
 - The sidebar's bottom border opens a new window, a new floating pane or the settings; its
-  edge towards the panes, dragged, sets its width.
+  edge towards the panes, dragged, sets its width. The session tree's heading goes round its
+  views (`here ▾`, the machine, `all ▾`), a machine's line shows only that machine's sessions,
+  the `elsewhere` line goes to the next session waiting.
 - Right click a pane for its menu (split, zoom, float, rename, move to another window, make it
   a popup, close), a window tab for the window's (rename, layout, move to another session, new
   window, worktree). Programs that use the mouse get the right click; Shift+right click opens

@@ -16,7 +16,9 @@ enabled = true                    # false keeps the file but leaves it out
 ```
 
 The sidebar lists every plugin under *Plugins*, `◇` until it runs and `◆` after, with its status
-lines below. A click or its key starts it the first time and shows it, the same again hides it;
+lines below; popups opened by hand stand there too. With the sidebar's sections behind tabs
+(*Sidebar layout*) they have a tab of their own, `Plug`, there while there are any; closed, it
+shows the state of an agent in one that needs you and `✗N` for plugin files with a mistake. A click or its key starts it the first time and shows it, the same again hides it;
 it runs on hidden, keeps its state, and has every popup key (`Ctrl+B z`, `!`, `Space`).
 `Ctrl+B p` lists the plugins' keys. Since a plugin is just a program, it can be written in
 any language and cannot take imkr down; a file with a mistake shows in the sidebar with what is

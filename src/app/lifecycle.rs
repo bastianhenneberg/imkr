@@ -197,6 +197,9 @@ impl App {
         let (sidebar_set, sidebar_set_seen) = sidebar_width_path
             .as_deref()
             .map_or((None, None), super::sidebar_view::read_sidebar_width);
+        let sidebar_view_set = sidebar_width_path
+            .as_deref()
+            .and_then(persist::SidebarSessions::load);
 
         App {
             desktop: crate::desktop::Queue::default(),
@@ -279,6 +282,8 @@ impl App {
             state_path: persist::path().ok(),
             sidebar_width_path,
             sidebar_set,
+            sidebar_view_set,
+            sidebar_machine: None,
             sidebar_set_seen,
             followed: None,
             last_saved: String::new(),
@@ -357,6 +362,7 @@ impl App {
         app.state_path = None;
         app.sidebar_width_path = None;
         app.sidebar_set = None;
+        app.sidebar_view_set = None;
         app.sidebar_set_seen = None;
         (app, rx)
     }
@@ -1019,7 +1025,7 @@ impl App {
                 self.check_hooks();
                 self.refresh_shown();
                 self.follow_omarchy();
-                self.follow_sidebar_width();
+                self.follow_sidebar_file();
                 self.pass_on_alerts();
                 if self.config.notifications == Notifications::System {
                     crate::desktop::send(self.desktop.drain(Instant::now()));
