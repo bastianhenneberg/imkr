@@ -140,7 +140,7 @@ pub(super) fn remote_change(before: Option<&String>, now: &str) -> Option<&'stat
     match (before.as_str(), now) {
         (old, "blocked") if old != "blocked" => Some("needs you"),
         (old, "failed") if old != "failed" => Some("stopped with an error"),
-        ("working" | "blocked", "idle" | "done") => Some("is done"),
+        ("working" | "blocked" | "background", "idle" | "done") => Some("is done"),
         _ => None,
     }
 }
@@ -696,12 +696,13 @@ impl App {
     }
 
     /// How long this session's agents have been quiet, in seconds: 0 while
-    /// one works or waits, `None` without agents.
+    /// one works, waits for the user or for a job in the background, `None`
+    /// without agents.
     pub(super) fn quiet_for(&self) -> Option<u64> {
         let mut quiet: Option<u64> = None;
         for (state, since) in self.agents.values() {
             let secs = match state {
-                AgentState::Working | AgentState::Blocked => 0,
+                AgentState::Working | AgentState::Blocked | AgentState::Background => 0,
                 _ => since.elapsed().as_secs(),
             };
             quiet = Some(quiet.map_or(secs, |q| q.min(secs)));

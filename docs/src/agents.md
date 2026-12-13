@@ -1,14 +1,30 @@
 # Agents
 
 Every pane running a coding agent shows what it is doing: `● working`, `◆ blocked` (it waits
-for you), `✦ done` (finished while you were elsewhere), `✓ idle` or `✗ failed` (its turn ended
-in an error: a used up limit, a refused login, an API error; magenta, with the reason). A window
+for you), `◔ background` (its turn is over, but a job it started still runs), `✦ done`
+(finished while you were elsewhere), `✓ idle` or `✗ failed` (its turn ended in an error: a used
+up limit, a refused login, an API error; magenta, with the reason). A window
 tab turns red when an agent there waits or failed, the bell rings, and `Ctrl+B a` takes you to it.
 An agent counts as failed when its `StopFailure` hook says so, or, without hooks (Codex, or a
 Claude Code before 2.1.78, which `imkr hooks --install` leaves the hook out for), when it
 is quiet for 5 seconds with an error like „usage limit“ or „API Error“ at the bottom of its screen. You also get a desktop notification when an agent waits or finishes
 while you look elsewhere or are detached: through `notify-send`, or as OSC 9 for terminals like
 Ghostty and WezTerm, or not at all (setting `notifications = "system" | "terminal" | "off"`).
+
+**Waiting in the background.** Claude Code can end its turn while a job it started still runs —
+a shell with the tests, a monitor, a background agent — and takes it up by itself when the job
+ends. Such an agent is not done and needs nothing from you: imkr shows it as `◔ background`, in
+the working colour, dim, in the sidebar, the tabs, `imkr agents`, the phone and its API. It does
+not count as waiting for you (only `◆ blocked` and open questions do), rings nothing and sorts
+after the working ones. When the job ends and the agent works on, it is `● working` again —
+even though no hook says so, its spinner does; when the job ends without a turn after it, the
+agent is done (`✦` while you were elsewhere, with the notification). No hook tells about
+background jobs, so imkr reads them where Claude Code shows them: its status row under the last
+answer (`✻ Crunched for 3m 9s · done 3:25 PM · 1 shell, 6 monitors still running`) and its
+footer (`⏵⏵ bypass permissions on · 2 background tasks`, also cut to a narrow pane:
+`· 1 shell ·`), never what the agent or a command wrote. Codex has background terminals too, but
+polls them within its turn and does not wake up for them, so it is never `background`;
+`imkr wait --until background` waits for the state.
 
 A desktop notification says what happened and to whom: the tool in the title (*Codex · finished
 its turn*, *Claude · is waiting for your answer*, *Agent* when imkr does not know which), the

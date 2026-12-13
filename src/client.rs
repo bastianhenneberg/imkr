@@ -592,9 +592,14 @@ pub fn local_sessions() -> Vec<SessionInfo> {
                     .and_then(|p| serde_json::from_value(p["later"].clone()).ok());
                 info.questions = crate::question::open_count(&info.name);
                 for pane in &panes {
-                    let state = pane["state"].as_str();
-                    if let Some(state) = state {
-                        *info.agents.entry(state.to_owned()).or_default() += 1;
+                    let (state, background) = crate::protocol::AgentInfo::wire(
+                        pane["state"]
+                            .as_str()
+                            .and_then(crate::agent::AgentState::from_name),
+                    );
+                    let state = Some(state).filter(|s| !s.is_empty());
+                    if let Some(state) = &state {
+                        *info.agents.entry(state.clone()).or_default() += 1;
                     }
                     let dir = pane["workspace_name"]
                         .as_str()
@@ -620,7 +625,8 @@ pub fn local_sessions() -> Vec<SessionInfo> {
                             .and_then(|w| u8::try_from(w).ok())
                             .unwrap_or(0),
                         dir,
-                        state: state.unwrap_or_default().to_owned(),
+                        state: state.clone().unwrap_or_default(),
+                        background,
                         since: pane["since"].as_u64().unwrap_or(0),
                         tail: pane["tail"].as_str().unwrap_or_default().to_owned(),
                         meta: pane["meta"].as_str().unwrap_or_default().to_owned(),

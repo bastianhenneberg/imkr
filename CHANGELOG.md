@@ -17,6 +17,18 @@
   does (`❶ ❷` for an agent at work in each of two windows), instead of one circle counting its
   agents. A keeper's row adds the same tally as the app for the sessions under it, its bees down
   to the deepest: `» ?1 ◆1 ●4 ✦1` (a bee instead of `»` with `nerd_font`).
+- An agent whose turn is over while a job it started still runs (a shell with the tests, a
+  monitor, a background agent) is no longer shown as done (green) but as **waiting in the
+  background**, `◔` in the working colour, dim: in the sidebar, the tabs and dots, `imkr agents`,
+  the remote API and the Android app (list, dots, screen reader). It does not count as needing
+  you, rings nothing and sorts after the working agents. Claude Code goes on by itself when the
+  job ends: imkr shows it working again from its spinner, which no hook reports, and done only
+  when the job ended without a turn after it. Read from Claude Code's status row and footer
+  (`· 1 shell, 6 monitors still running`, `· 2 background tasks`, cut short in a narrow pane),
+  never from what an agent or a command wrote. Codex and the other agents are unchanged.
+  `imkr wait --until background` waits for it. The tallies of shut rows and keepers count it
+  with the working ones (`●N`). Other machines and apps from before this see it working: it
+  travels as `working` with a flag.
 
 ## 0.21.183 — 2026-12-13
 

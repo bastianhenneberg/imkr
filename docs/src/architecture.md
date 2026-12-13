@@ -68,6 +68,7 @@ flowchart TB
     P --> D
     O --> D
     D --> W[● working]
+    D --> G[◔ background]
     D --> B[◆ blocked]
     D --> N[✦ done]
     D --> I[✓ idle]

@@ -221,6 +221,7 @@
     <string name="key_clear">Clear</string>
 
     <string name="agent_working">working</string>
+    <string name="agent_background">waiting in the background</string>
     <string name="agent_blocked">waiting</string>
     <string name="agent_done">done</string>
     <string name="agent_failed">failed</string>

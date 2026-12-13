@@ -58,12 +58,16 @@ stateDiagram-v2
     working --> blocked: it asks you
     blocked --> working: you answer
     working --> done: turn finished, you looked elsewhere
+    working --> background: turn finished, its job still runs
+    background --> working: the job ended, it goes on
+    background --> done: the job ended, nothing more
     done --> idle: you look at it
     working --> idle: turn finished while you watched
     idle --> working: next prompt
 ```
 
-`● working`, `◆ blocked`, `✦ done`, `✓ idle`, `✗ failed` (limit reached, API error). Without help imkr guesses from the screen. For
+`● working`, `◆ blocked`, `◔ background` (turn over, a job of its own still runs), `✦ done`,
+`✓ idle`, `✗ failed` (limit reached, API error). Without help imkr guesses from the screen. For
 exact states let Claude Code tell it:
 
 ```bash

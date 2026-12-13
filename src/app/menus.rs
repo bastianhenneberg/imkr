@@ -92,7 +92,7 @@ impl App {
         }
         let keepers = self.keeper_places(&self.places.lock_ok());
         for (i, (place, agent)) in self.other_agents().into_iter().enumerate() {
-            let Some(state) = AgentState::from_name(&agent.state) else {
+            let Some(state) = agent.agent_state() else {
                 continue;
             };
             let keeper = keepers.contains(&place);
@@ -245,7 +245,7 @@ impl App {
         for (place, n, panes) in groups {
             let states = panes
                 .iter()
-                .filter_map(|p| AgentState::from_name(&p.state))
+                .filter_map(protocol::AgentInfo::agent_state)
                 .collect();
             let programs = panes.iter().map(|p| p.program.clone()).collect();
             entries.push(WindowEntry {
@@ -330,7 +330,7 @@ impl App {
             entries.push((
                 Spot::Elsewhere(place.clone(), pane.pane),
                 format!("{} {} › {}", pane.workspace, pane.dir, pane.program),
-                AgentState::from_name(&pane.state),
+                pane.agent_state(),
                 place.name,
                 group,
             ));

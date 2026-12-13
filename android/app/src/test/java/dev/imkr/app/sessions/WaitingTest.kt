@@ -21,6 +21,14 @@ class WaitingTest {
         assertEquals(emptyList<String>(), waitingIn(NOTHING_WAITS).names())
     }
 
+    /** Bug #1804: an agent waiting for its own job in the background needs nobody. */
+    @Test
+    fun `an agent waiting in the background does not wait for the person`() {
+        val background = session("s", pane(1, "claude", 1, "a").doing(AgentState.BACKGROUND, 1))
+        assertEquals(false, background.waits)
+        assertEquals(true, background.copy(questions = 1u).waits)
+    }
+
     @Test
     fun `the next starts after the session shown and goes round, leaving it out`() {
         // From android4-design: on to laptop's review, round to imkr at the top.

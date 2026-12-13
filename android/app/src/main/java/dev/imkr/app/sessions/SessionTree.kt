@@ -465,6 +465,7 @@ internal val AgentState.label: Int
     get() =
         when (this) {
             AgentState.WORKING -> R.string.agent_working
+            AgentState.BACKGROUND -> R.string.agent_background
             AgentState.BLOCKED -> R.string.agent_blocked
             AgentState.IDLE -> R.string.agent_idle
             AgentState.DONE -> R.string.agent_done

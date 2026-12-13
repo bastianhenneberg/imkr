@@ -17,6 +17,13 @@ class GlyphsTest {
         assertEquals(Look("●", Color(250, 190, 0), bold = false), Glyphs.look(AgentState.WORKING))
     }
 
+    /** Bug #1804: not done, nothing to do either; the working colour, dim, as the TUI draws it. */
+    @Test
+    fun `waiting in the background is a plain part circle in the warning colour, dim`() {
+        val dim = Color(250, 190, 0).copy(alpha = 0.55f)
+        assertEquals(Look("◔", dim, bold = false), Glyphs.look(AgentState.BACKGROUND))
+    }
+
     @Test
     fun `blocked is a bold diamond in the danger colour`() {
         assertEquals(Look("◆", Honey.danger, bold = true), Glyphs.look(AgentState.BLOCKED))

@@ -309,7 +309,12 @@ pub struct AgentInfo {
     /// Its window's name, else the name of its directory: what tells
     /// agents apart that are all called `claude`.
     pub dir: String,
+    /// Its state's name (`AgentState::name`), empty without an agent. One
+    /// waiting in the background is `working` with `background` set:
+    /// versions before know no `background` and show it working.
     pub state: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub background: bool,
     /// Seconds in this state.
     #[serde(default)]
     pub since: u64,
@@ -332,6 +337,24 @@ pub struct AgentInfo {
     /// 0 from versions before.
     #[serde(default, skip_serializing_if = "is_zero_usize")]
     pub notes: usize,
+}
+
+impl AgentInfo {
+    /// Its state, `None` without an agent: `state` and `background`.
+    pub fn agent_state(&self) -> Option<AgentState> {
+        match AgentState::from_name(&self.state)? {
+            AgentState::Working if self.background => Some(AgentState::Background),
+            state => Some(state),
+        }
+    }
+
+    /// `state` and `background` for `state`, see `state`.
+    pub fn wire(state: Option<AgentState>) -> (String, bool) {
+        match state {
+            Some(AgentState::Background) => (AgentState::Working.name().to_owned(), true),
+            state => (state.map_or_default(AgentState::name).to_owned(), false),
+        }
+    }
 }
 
 /// A session marked "later at the computer": when, and from where — a
@@ -359,8 +382,9 @@ pub struct Area {
 }
 
 impl SessionInfo {
-    /// How long its agents have been quiet, in seconds: 0 while one works
-    /// or waits, `None` without agents.
+    /// How long its agents have been quiet, in seconds: 0 while one works,
+    /// waits for the user or for a job in the background, `None` without
+    /// agents.
     pub fn quiet_for(&self) -> Option<u64> {
         if self
             .agent_panes
@@ -374,13 +398,11 @@ impl SessionInfo {
 
     /// The state the session shows, and how many agents there are: one
     /// waiting for you first, then one still working, then a finished one,
-    /// see `SESSION_ORDER`.
+    /// see `SESSION_ORDER`. By its agents where it lists them: `agents`
+    /// counts one waiting in the background as working, for versions before.
     pub fn urgent(&self) -> Option<(AgentState, usize)> {
         let total = self.agents.values().sum();
-        SESSION_ORDER
-            .into_iter()
-            .find(|state| self.agents.get(state.name()).is_some_and(|&n| n > 0))
-            .map(|state| (state, total))
+        self.dots().first().map(|&(state, _)| (state, total))
     }
 
     /// A dot per agent: its state and its window, in `SESSION_ORDER`, then
@@ -396,7 +418,7 @@ impl SessionInfo {
         let mut dots: Vec<(AgentState, Option<u8>)> = self
             .agent_panes
             .iter()
-            .filter_map(|a| Some((AgentState::from_name(&a.state)?, Some(a.workspace))))
+            .filter_map(|a| Some((a.agent_state()?, Some(a.workspace))))
             .collect();
         sort_dots(&mut dots);
         dots
@@ -422,12 +444,14 @@ pub fn sort_dots(dots: &mut [(AgentState, Option<u8>)]) {
 }
 
 /// The order a session's agents count in: waiting for you, then still
-/// working, then finished. A session in which one agent still works is not
-/// finished because another is (it showed green while the other worked).
-pub const SESSION_ORDER: [AgentState; 5] = [
+/// working, in the foreground or for a job in the background, then
+/// finished. A session in which one agent still works is not finished
+/// because another is (it showed green while the other worked).
+pub const SESSION_ORDER: [AgentState; 6] = [
     AgentState::Blocked,
     AgentState::Failed,
     AgentState::Working,
+    AgentState::Background,
     AgentState::Done,
     AgentState::Idle,
 ];
@@ -1417,6 +1441,62 @@ mod tests {
         .unwrap();
         assert_eq!(before.rect, None);
         assert!(serde_json::to_value(&before).unwrap().get("rect").is_none());
+    }
+
+    /// Bug #1804: an agent waiting in the background travels as working
+    /// with a flag. A version before reads it working, not as no agent; a
+    /// version now reads it waiting in the background, and a session with
+    /// only such an agent shows that, not working.
+    #[test]
+    fn waiting_in_the_background_reads_as_working_before() {
+        let (state, background) = AgentInfo::wire(Some(AgentState::Background));
+        let pane = AgentInfo {
+            pane: 1,
+            program: "claude".into(),
+            workspace: 1,
+            state,
+            background,
+            ..AgentInfo::default()
+        };
+        let json = serde_json::to_value(&pane).unwrap();
+        assert_eq!(json["state"], "working");
+        assert_eq!(json["background"], true);
+        assert_eq!(
+            AgentState::from_name(json["state"].as_str().unwrap()),
+            Some(AgentState::Working),
+            "what a version before reads"
+        );
+        let read: AgentInfo = serde_json::from_value(json).unwrap();
+        assert_eq!(read.agent_state(), Some(AgentState::Background));
+        for state in [
+            AgentState::Working,
+            AgentState::Blocked,
+            AgentState::Idle,
+            AgentState::Done,
+            AgentState::Failed,
+        ] {
+            let (name, background) = AgentInfo::wire(Some(state));
+            assert_eq!((name.as_str(), background), (state.name(), false));
+            let json = serde_json::to_value(AgentInfo {
+                state: name,
+                ..AgentInfo::default()
+            })
+            .unwrap();
+            assert!(json.get("background").is_none(), "{json}");
+        }
+        assert_eq!(AgentInfo::wire(None), (String::new(), false));
+        let mut info = SessionInfo {
+            agent_panes: vec![read.clone()],
+            ..SessionInfo::default()
+        };
+        info.agents.insert("working".into(), 1);
+        assert_eq!(info.urgent(), Some((AgentState::Background, 1)));
+        info.agent_panes.push(AgentInfo {
+            background: false,
+            ..read
+        });
+        info.agents.insert("working".into(), 2);
+        assert_eq!(info.urgent(), Some((AgentState::Working, 2)));
     }
 
     #[test]

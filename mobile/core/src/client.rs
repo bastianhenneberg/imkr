@@ -1266,6 +1266,10 @@ mod wire {
         pub dir: String,
         #[serde(default)]
         pub state: String,
+        /// Waiting in the background: `state` says `working` for it, what
+        /// an app from before shows. False from an older imkr.
+        #[serde(default)]
+        pub background: bool,
         #[serde(default)]
         pub since: u64,
         #[serde(default)]
@@ -1385,7 +1389,7 @@ mod wire {
                 program: pane.program,
                 window: pane.workspace,
                 dir: pane.dir,
-                agent: agent(&pane.state),
+                agent: agent(&pane.state, pane.background),
                 since: pane.since,
                 title: pane.title,
                 rect: pane.rect.map(|r| crate::sessions::PaneRect {

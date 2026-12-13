@@ -46,6 +46,7 @@ object Glyphs {
     fun look(state: AgentState): Look =
         when (state) {
             AgentState.WORKING -> Look("●", Honey.accent, bold = false)
+            AgentState.BACKGROUND -> Look("◔", Honey.accentDim, bold = false)
             AgentState.BLOCKED -> Look("◆", Honey.danger, bold = true)
             AgentState.IDLE -> Look("✓", Honey.success, bold = false)
             AgentState.DONE -> Look("✦", Honey.success, bold = true)

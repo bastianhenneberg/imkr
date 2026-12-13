@@ -52,6 +52,9 @@ pub fn agents(args: &[String]) -> Result<()> {
             }
             for agent in session.agent_panes {
                 let address = format!("{machine}:{}/{}", session.name, agent.pane);
+                let state = agent
+                    .agent_state()
+                    .map_or_else(|| agent.state.clone(), |s| s.name().to_owned());
                 if json {
                     out.push(serde_json::json!({
                         "address": address,
@@ -59,7 +62,7 @@ pub fn agents(args: &[String]) -> Result<()> {
                         "session": session.name,
                         "pane": agent.pane,
                         "program": agent.program,
-                        "state": agent.state,
+                        "state": state,
                         "window": agent.workspace,
                         "window_name": agent.dir,
                         "meta": agent.meta,
@@ -90,10 +93,7 @@ pub fn agents(args: &[String]) -> Result<()> {
                     } else {
                         String::new()
                     };
-                    println!(
-                        "{address:<24} {:<8} {at}{meta}{title}{by}{keeper}",
-                        agent.state
-                    );
+                    println!("{address:<24} {state:<10} {at}{meta}{title}{by}{keeper}");
                 }
             }
         }

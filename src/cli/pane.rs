@@ -78,6 +78,7 @@ pub fn ls(args: &[String]) -> Result<()> {
             AgentState::Failed,
             AgentState::Done,
             AgentState::Working,
+            AgentState::Background,
             AgentState::Idle,
         ] {
             if let Some(count) = info.agents.get(state.name()).filter(|&&n| n > 0) {
@@ -422,17 +423,20 @@ pub fn wait(args: &[String]) -> Result<()> {
     let mut rest = args.to_vec();
     let pane = take_pane(&mut rest)?.context("which pane? use --pane N")?;
     let until = take_value(&mut rest, "--until")?.context(
-        "usage: imkr wait [--pane N] --until <working|blocked|idle|done|failed|ready> [--timeout S]",
+        "usage: imkr wait [--pane N] --until <working|background|blocked|idle|done|failed|ready> [--timeout S]",
     )?;
     let wanted: &[&str] = match until.as_str() {
         "ready" => &["idle", "done", "failed"],
         "working" => &["working"],
+        "background" => &["background"],
         "blocked" => &["blocked"],
         "idle" => &["idle"],
         "done" => &["done"],
         "failed" => &["failed"],
         other => {
-            bail!("unknown state {other:?}, use working, blocked, idle, done, failed or ready")
+            bail!(
+                "unknown state {other:?}, use working, background, blocked, idle, done, failed or ready"
+            )
         }
     };
     let timeout = take_value(&mut rest, "--timeout")?

@@ -496,9 +496,7 @@ impl App {
             .iter()
             .enumerate()
             .filter(|(_, (there, _))| there == place)
-            .min_by_key(|(_, (_, agent))| {
-                AgentState::from_name(&agent.state).map_or(9, sidebar::urgency)
-            })
+            .min_by_key(|(_, (_, agent))| agent.agent_state().map_or(9, sidebar::urgency))
             .map(|(i, _)| AgentAt::Other(i));
         CrewRow {
             at,
@@ -593,7 +591,7 @@ impl App {
         );
         (
             Some(AgentAt::Other(i)),
-            AgentState::from_name(&agent.state),
+            agent.agent_state(),
             label,
             agent.tail.clone(),
         )

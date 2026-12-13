@@ -28,13 +28,14 @@ const STOP_SETTLES: Duration = Duration::from_secs(10);
 const WORK_COUNTS: Duration = Duration::from_secs(30);
 
 /// The word a keeper is told for an agent's state: `done`,
-/// `blocked`, `failed`; `None` while it works. `tell_keeper` makes a
-/// `done` with background jobs still running `waiting`.
+/// `blocked`, `failed`, `waiting` while a job of its own still runs in
+/// the background; `None` while it works.
 pub(super) fn stop_word(state: AgentState) -> Option<&'static str> {
     match state {
         AgentState::Idle | AgentState::Done => Some("done"),
         AgentState::Blocked => Some("blocked"),
         AgentState::Failed => Some("failed"),
+        AgentState::Background => Some("waiting"),
         AgentState::Working => None,
     }
 }
@@ -346,7 +347,10 @@ pub(super) fn mail_hold(
         return Some("what was typed in before is still in its input line");
     }
     match state {
-        None | Some(AgentState::Idle | AgentState::Done | AgentState::Failed) => None,
+        None
+        | Some(AgentState::Idle | AgentState::Done | AgentState::Failed | AgentState::Background) => {
+            None
+        }
         Some(AgentState::Working) if queues => None,
         Some(AgentState::Working) => Some("working"),
         Some(AgentState::Blocked) => Some("asking something"),
@@ -1264,25 +1268,24 @@ impl App {
             if now.duration_since(since) < STOP_SETTLES {
                 continue;
             }
-            let quiet = matches!(state, AgentState::Idle | AgentState::Done);
+            let quiet = matches!(
+                state,
+                AgentState::Idle | AgentState::Done | AgentState::Background
+            );
             // Never began: nothing is done. Its briefing standing unsent
             // is said when it is overdue (`check_entered`).
             if quiet && no_turn_yet {
                 continue;
             }
             let screen = pane.screen();
-            // Its spinner says it works, whatever it reported: no stop.
-            if quiet && crate::pane::shows_working(&screen) {
-                continue;
-            }
             // Stopped with a background job still running, it goes on by
-            // itself when the job ends: a stop of its own, not done.
-            let jobs = if quiet {
+            // itself when the job ends: a stop of its own, not done. What
+            // runs is what it said.
+            let jobs = if state == AgentState::Background {
                 crate::pane::background_jobs(&screen)
             } else {
                 None
             };
-            let word = if jobs.is_some() { "waiting" } else { word };
             if !tells_keeper(told, word, true, prompts) {
                 continue;
             }

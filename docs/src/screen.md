@@ -9,7 +9,7 @@ branch of the focused pane with its changed files.
 The session tree reads like the phone app's: each machine (`⌂` the one you sit at, `⇄` the
 others), its sessions, their windows and panes, and the sessions started for each under it,
 joined by lines. A window with one pane is one line — its number in the window's colour, the
-agent's state (`●` works, `◆` waits for you, `✓` quiet, `✦` done, `✗` failed) or `$` for a
+agent's state (`●` works, `◆` waits for you, `◔` waits for a job of its own in the background, `✓` quiet, `✦` done, `✗` failed) or `$` for a
 shell, the program and how long the agent has been so, with what it says it does underneath;
 a window with more panes has a line of its own with its panes under it. Its name shows only
 where it differs from the session's. A session shows `?N` for its open questions, `⚑` for a

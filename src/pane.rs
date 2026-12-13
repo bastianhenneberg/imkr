@@ -1166,14 +1166,25 @@ impl Pane {
         }
         let failed =
             since >= agent::QUIET_ERROR && agent::failure(self.screen().screen()).is_some();
-        agent::state(
+        let name = agent::agent_name(&argv);
+        let state = agent::state(
             &argv,
             self.reported,
             since,
-            asking
-                && (agent::agent_name(&argv).as_deref() == Some("codex") || !self.answered.get()),
+            asking && (name.as_deref() == Some("codex") || !self.answered.get()),
             failed,
-        )
+        )?;
+        // Only an idle one is looked at again: reading its screen costs.
+        if state != AgentState::Idle {
+            return Some(state);
+        }
+        let screen = self.screen();
+        Some(agent::past_its_turn(
+            state,
+            name.as_deref(),
+            || shows_working(&screen),
+            || background_jobs(&screen).is_some(),
+        ))
     }
 
     /// The shell's commands as its integration tells them: whether it has
@@ -1962,6 +1973,82 @@ mod tests {
         ))
         .unwrap();
         assert!(said.chars().count() <= LAST_SAID + 1, "{said}");
+    }
+
+    /// The forms seen in real panes on 13.12.2026 (Bug #1804): the
+    /// footer cut short in a pane 40 columns wide with a note scrolled
+    /// under the status paragraph, background tasks named in the footer,
+    /// several kinds in the status row. Each one waits in the background;
+    /// the same agent without them, and one at work, does not.
+    #[test]
+    fn real_footers_name_jobs_still_running() {
+        let state = |screen: &crate::term::Parser| {
+            agent::past_its_turn(
+                AgentState::Idle,
+                Some("claude"),
+                || shows_working(screen),
+                || background_jobs(screen).is_some(),
+            )
+        };
+        let rule = "─".repeat(40);
+        let narrow = format!(
+            "● Task \"Wait for build, run clippy\r\n  all-targets\" still running in\r\n  \
+             background\r\n∷ Compacted while idle, before\r\n  the prompt cache expired\r\n\
+             {rule}\r\n❯\u{a0}\r\n{rule}\r\n  ⏵⏵ bypass permissions on · 1 shell ·"
+        );
+        let narrow = shown(&narrow, 40);
+        assert_eq!(background_jobs(&narrow).as_deref(), Some("1 shell"));
+        assert_eq!(state(&narrow), AgentState::Background);
+        let rule = "─".repeat(100);
+        let tasks = format!(
+            "● Fertig.\r\n\r\n{rule}\r\n❯\u{a0}\r\n{rule}\r\n  \
+             ⏵⏵ bypass permissions on · 2 background tasks · ↓ to manage"
+        );
+        let tasks = shown(&tasks, 100);
+        assert_eq!(
+            background_jobs(&tasks).as_deref(),
+            Some("2 background tasks")
+        );
+        assert_eq!(state(&tasks), AgentState::Background);
+        let monitors = format!(
+            "● Ich warte.\r\n\r\n✻ Crunched for 3m 9s · done 3:25 PM · \
+             1 shell, 6 monitors still running\r\n\r\n{rule}\r\n❯\u{a0}\r\n{rule}\r\n  \
+             ⏵⏵ bypass permissions on"
+        );
+        let monitors = shown(&monitors, 100);
+        assert_eq!(
+            background_jobs(&monitors).as_deref(),
+            Some("1 shell, 6 monitors")
+        );
+        assert_eq!(state(&monitors), AgentState::Background);
+        // The job ended, no turn after: done.
+        let ended = format!(
+            "● Ich warte.\r\n\r\n✻ Crunched for 3m 9s · done 3:25 PM\r\n\r\n\
+             {rule}\r\n❯\u{a0}\r\n{rule}\r\n  ⏵⏵ bypass permissions on (shift+tab to cycle)"
+        );
+        assert_eq!(state(&shown(&ended, 100)), AgentState::Idle);
+        // It ended and the agent took it up by itself: working, though the
+        // last hook said idle.
+        let woke = format!(
+            "● Die Tests sind grün.\r\n\r\n✶ Pondering… (4s)\r\n\r\n\
+             {rule}\r\n❯\u{a0}\r\n{rule}\r\n  ⏵⏵ bypass permissions on · 1 shell · esc to interrupt"
+        );
+        assert_eq!(state(&shown(&woke, 100)), AgentState::Working);
+        // Output that only says so is not the agent's status: what it
+        // wrote, a status row further up, a command's output in a tool
+        // result.
+        for said in [
+            "● The CI job says: 2 shells still running.",
+            "✻ Crunched for 9s · done 3:25 PM · 1 shell still running\r\n\r\n● Fertig.",
+            "● Bash(cargo test)\r\n  ⎿  3 tasks still running · 1 shell still running",
+        ] {
+            let screen = format!(
+                "{said}\r\n\r\n{rule}\r\n❯\u{a0}\r\n{rule}\r\n  ⏵⏵ bypass permissions on (shift+tab to cycle)"
+            );
+            let screen = shown(&screen, 100);
+            assert_eq!(background_jobs(&screen), None, "{said}");
+            assert_eq!(state(&screen), AgentState::Idle, "{said}");
+        }
     }
 
     /// The first real report passed on Claude Code's own status

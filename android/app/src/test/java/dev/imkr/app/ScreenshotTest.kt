@@ -443,6 +443,14 @@ class ScreenshotTest {
     @Test
     fun `depth 0 to 3, the deepest bee shut`() = deep("tree_deepest_shut", mapOf("session::bee3" to false))
 
+    /** Bug #1804: a bee whose turn is over but whose tests still run is no green done one. */
+    @Test
+    fun `a bee waiting for a job in the background`() =
+        capture("tree_background") {
+            val bar = SessionsBar("codingmachine", "Pixel 9")
+            SessionsScreen(bar, SessionsUiState.Shown(IN_BACKGROUND, folds = emptyMap()), sessionActions)
+        }
+
     @Test
     fun `depth 0 to 3, the keeper shut`() = deep("tree_keeper_shut", mapOf("session::keeper" to false))
 
@@ -967,4 +975,23 @@ private val BUSY =
                     closed = emptyList(),
                 ),
             ),
+    )
+
+/** [DEEP] with its deepest bee waiting for a job in the background instead of done. */
+private val IN_BACKGROUND =
+    DEEP.copy(
+        machines =
+            DEEP.machines.map { machine ->
+                machine.copy(
+                    sessions =
+                        machine.sessions.map {
+                            if (it.name == "bee3") {
+                                val waits = pane(4, "claude", 1, "bee3").doing(AgentState.BACKGROUND, 20)
+                                session("bee3", waits).copy(depth = 3u)
+                            } else {
+                                it
+                            }
+                        },
+                )
+            },
     )

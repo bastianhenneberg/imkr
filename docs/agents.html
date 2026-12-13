@@ -195,14 +195,29 @@ main { min-width: 0; }
 <main class="">
 <article class="doc"><h1 id="agents">Agents</h1>
 <p>Every pane running a coding agent shows what it is doing: <code>● working</code>, <code>◆ blocked</code> (it waits
-for you), <code>✦ done</code> (finished while you were elsewhere), <code>✓ idle</code> or <code>✗ failed</code> (its turn ended
-in an error: a used up limit, a refused login, an API error; magenta, with the reason). A window
+for you), <code>◔ background</code> (its turn is over, but a job it started still runs), <code>✦ done</code>
+(finished while you were elsewhere), <code>✓ idle</code> or <code>✗ failed</code> (its turn ended in an error: a used
+up limit, a refused login, an API error; magenta, with the reason). A window
 tab turns red when an agent there waits or failed, the bell rings, and <code>Ctrl+B a</code> takes you to it.
 An agent counts as failed when its <code>StopFailure</code> hook says so, or, without hooks (Codex, or a
 Claude Code before 2.1.78, which <code>imkr hooks --install</code> leaves the hook out for), when it
 is quiet for 5 seconds with an error like „usage limit“ or „API Error“ at the bottom of its screen. You also get a desktop notification when an agent waits or finishes
 while you look elsewhere or are detached: through <code>notify-send</code>, or as OSC 9 for terminals like
 Ghostty and WezTerm, or not at all (setting <code>notifications = "system" | "terminal" | "off"</code>).</p>
+<p><strong>Waiting in the background.</strong> Claude Code can end its turn while a job it started still runs —
+a shell with the tests, a monitor, a background agent — and takes it up by itself when the job
+ends. Such an agent is not done and needs nothing from you: imkr shows it as <code>◔ background</code>, in
+the working colour, dim, in the sidebar, the tabs, <code>imkr agents</code>, the phone and its API. It does
+not count as waiting for you (only <code>◆ blocked</code> and open questions do), rings nothing and sorts
+after the working ones. When the job ends and the agent works on, it is <code>● working</code> again —
+even though no hook says so, its spinner does; when the job ends without a turn after it, the
+agent is done (<code>✦</code> while you were elsewhere, with the notification). No hook tells about
+background jobs, so imkr reads them where Claude Code shows them: its status row under the last
+answer (<code>✻ Crunched for 3m 9s · done 3:25 PM · 1 shell, 6 monitors still running</code>) and its
+footer (<code>⏵⏵ bypass permissions on · 2 background tasks</code>, also cut to a narrow pane:
+<code>· 1 shell ·</code>), never what the agent or a command wrote. Codex has background terminals too, but
+polls them within its turn and does not wake up for them, so it is never <code>background</code>;
+<code>imkr wait --until background</code> waits for the state.</p>
 <p>A desktop notification says what happened and to whom: the tool in the title (<em>Codex · finished
 its turn</em>, <em>Claude · is waiting for your answer</em>, <em>Agent</em> when imkr does not know which), the
 project, window and bee in the text — never the terminal title or a piece of the screen. Events

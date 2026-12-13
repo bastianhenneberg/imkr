@@ -15,6 +15,18 @@ use super::{
     AgentStart, App, INBOX_LINES, Mode, Place, digit_char, imkr_path, set_account, unix_now,
 };
 
+/// Whether an agent that was `was` and is `now` has finished: quiet after
+/// work. One that waited for a job in the background finishes only when
+/// the job ended without a turn after it; stopping to wait is no finish.
+/// (Whether it had a turn at all, `App::no_turn_yet`, is the caller's.)
+fn finishes(was: Option<AgentState>, now: AgentState) -> bool {
+    now == AgentState::Idle
+        && matches!(
+            was,
+            Some(AgentState::Working | AgentState::Blocked | AgentState::Background)
+        )
+}
+
 fn on_path(program: &str) -> bool {
     std::process::Command::new("sh")
         .args(["-c", "command -v \"$0\" >/dev/null", program])
@@ -76,11 +88,7 @@ impl App {
         }
         for (&id, &(state, _)) in &seen {
             let was = self.agents.get(&id).map(|(s, _)| *s);
-            // Quiet after work, unless there was no turn: an agent that
-            // has just started, or whose input still stands unsent.
-            let finished = state == AgentState::Idle
-                && matches!(was, Some(AgentState::Working | AgentState::Blocked))
-                && !self.no_turn_yet(id);
+            let finished = finishes(was, state) && !self.no_turn_yet(id);
             let kept = match state {
                 AgentState::Idle if finished => Some(AgentState::Done),
                 AgentState::Working | AgentState::Blocked | AgentState::Failed
@@ -106,7 +114,8 @@ impl App {
                 let word = match state {
                     AgentState::Blocked => "blocked",
                     AgentState::Failed => "failed",
-                    AgentState::Working => "working",
+                    // Not done yet: it goes on when its job ends.
+                    AgentState::Working | AgentState::Background => "working",
                     _ => "idle",
                 };
                 let fingerprint = match state {
@@ -471,5 +480,26 @@ impl App {
         }
         self.split(Axis::Row);
         (self.ws.focus != focus).then_some(self.ws.focus)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An agent that stops to wait for a job in the background is not
+    /// done (Bug #1804: it showed green while its tests still ran); it is
+    /// done when the job ended and it went quiet, and not before.
+    #[test]
+    fn waiting_in_the_background_is_no_finish() {
+        use AgentState::{Background, Blocked, Done, Failed, Idle, Working};
+        assert!(!finishes(Some(Working), Background));
+        assert!(finishes(Some(Background), Idle));
+        assert!(!finishes(Some(Background), Working));
+        assert!(finishes(Some(Working), Idle));
+        assert!(finishes(Some(Blocked), Idle));
+        for was in [None, Some(Idle), Some(Done), Some(Failed)] {
+            assert!(!finishes(was, Idle), "{was:?}");
+        }
     }
 }

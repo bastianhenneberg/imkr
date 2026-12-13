@@ -3320,12 +3320,13 @@ fn lean(state: &serde_json::Value) -> serde_json::Value {
         "later",
         "questions",
     ];
-    const PANE: [&str; 9] = [
+    const PANE: [&str; 10] = [
         "pane",
         "program",
         "workspace",
         "dir",
         "state",
+        "background",
         "since",
         "title",
         "rect",
@@ -5442,6 +5443,13 @@ mod tests {
             pane.get("tail").is_none() && pane.get("meta").is_none(),
             "{pane}"
         );
+        // Waiting in the background: working with the flag, which apps
+        // from before do not read (Bug #1804).
+        let mut waits = listed("w", "working", 3);
+        waits["all_panes"][0]["background"] = true.into();
+        let waits = super::lean(&listing(vec![waits], vec![]));
+        assert_eq!(waits["sessions"][0]["all_panes"][0]["background"], true);
+        assert_eq!(waits["sessions"][0]["all_panes"][0]["state"], "working");
         // An older imkr there: its agents' panes are all there is.
         let old = &lean["hosts"][0]["sessions"][0];
         assert_eq!(old["agent_panes"][0]["state"], "idle", "{old}");

@@ -306,7 +306,8 @@ pub fn urgency(state: AgentState) -> u8 {
         AgentState::Failed => 1,
         AgentState::Done => 2,
         AgentState::Working => 3,
-        AgentState::Idle => 4,
+        AgentState::Background => 4,
+        AgentState::Idle => 5,
     }
 }
 
@@ -365,6 +366,7 @@ pub fn state_style(state: AgentState) -> Style {
     let t = theme::current();
     match state {
         AgentState::Working => Style::new().fg(t.warning),
+        AgentState::Background => Style::new().fg(t.warning).add_modifier(Modifier::DIM),
         AgentState::Blocked => Style::new().fg(t.danger).add_modifier(Modifier::BOLD),
         AgentState::Done => Style::new().fg(t.success).add_modifier(Modifier::BOLD),
         AgentState::Idle => Style::new().fg(t.success),

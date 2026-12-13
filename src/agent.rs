@@ -25,6 +25,11 @@ pub enum AgentState {
     /// Stopped by an error: a used up limit, a refused login, an API error.
     /// It waits for the user like `Blocked`, but nothing will answer it.
     Failed,
+    /// Its turn is over, but a job it started still runs in the background
+    /// (a shell, a monitor, an agent): it goes on by itself when the job
+    /// ends. Not done, and nothing for the user to do. Only shown, never
+    /// reported: Claude Code says so on its screen, no hook tells it.
+    Background,
 }
 
 impl AgentState {
@@ -35,6 +40,7 @@ impl AgentState {
             AgentState::Idle => "✓",
             AgentState::Done => "✦",
             AgentState::Failed => "✗",
+            AgentState::Background => "◔",
         }
     }
 
@@ -46,6 +52,7 @@ impl AgentState {
             Self::Idle,
             Self::Done,
             Self::Failed,
+            Self::Background,
         ]
         .into_iter()
         .find(|state| state.name() == name)
@@ -58,6 +65,7 @@ impl AgentState {
             AgentState::Idle => "idle",
             AgentState::Done => "done",
             AgentState::Failed => "failed",
+            AgentState::Background => "background",
         }
     }
 }
@@ -477,12 +485,75 @@ pub fn state(
     })
 }
 
+/// Agents that go on by themselves after their turn: when a job they
+/// started in the background ends, they take it up without a prompt and
+/// without a hook saying so. Codex has background terminals too, but polls
+/// them within its turn and does not wake up for them.
+const WAKES_FOR_JOBS: &[&str] = &["claude"];
+
+/// What an `Idle` agent named `agent` is doing after its turn, from its
+/// screen: working again while its spinner runs (`spinner`), a turn taken
+/// up by itself that no hook reports; waiting in the background while it
+/// names jobs of its own still running (`jobs`); else `state`.
+pub fn past_its_turn(
+    state: AgentState,
+    agent: Option<&str>,
+    spinner: impl FnOnce() -> bool,
+    jobs: impl FnOnce() -> bool,
+) -> AgentState {
+    if state != AgentState::Idle || !agent.is_some_and(|a| WAKES_FOR_JOBS.contains(&a)) {
+        state
+    } else if spinner() {
+        AgentState::Working
+    } else if jobs() {
+        AgentState::Background
+    } else {
+        state
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn argv(args: &[&str]) -> Vec<String> {
         args.iter().map(std::string::ToString::to_string).collect()
+    }
+
+    /// Only Claude Code wakes for its jobs: an idle one naming jobs waits
+    /// in the background, one whose spinner runs works again (no hook says
+    /// so), Codex and the others stay idle; a reported state other than
+    /// idle is never looked at.
+    #[test]
+    fn an_idle_claude_is_looked_at_again() {
+        let never = || -> bool { panic!("not looked at") };
+        let yes = || true;
+        let no = || false;
+        let idle = AgentState::Idle;
+        assert_eq!(
+            past_its_turn(idle, Some("claude"), no, yes),
+            AgentState::Background
+        );
+        assert_eq!(
+            past_its_turn(idle, Some("claude"), yes, never),
+            AgentState::Working
+        );
+        assert_eq!(past_its_turn(idle, Some("claude"), no, no), idle);
+        for agent in [Some("codex"), Some("pi"), None] {
+            assert_eq!(past_its_turn(idle, agent, never, never), idle, "{agent:?}");
+        }
+        for state in [
+            AgentState::Working,
+            AgentState::Blocked,
+            AgentState::Failed,
+            AgentState::Done,
+        ] {
+            assert_eq!(past_its_turn(state, Some("claude"), never, never), state);
+        }
+        assert_eq!(
+            AgentState::from_name("background"),
+            Some(AgentState::Background)
+        );
     }
 
     fn screen(text: &str) -> crate::term::Parser {

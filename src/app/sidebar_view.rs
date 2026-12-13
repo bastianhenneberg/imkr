@@ -68,7 +68,7 @@ fn info_leaves(info: &protocol::SessionInfo) -> Vec<sidebar::PaneLeaf> {
             window: pane.workspace,
             window_name: pane.dir.clone(),
             program: pane.program.clone(),
-            state: AgentState::from_name(&pane.state),
+            state: pane.agent_state(),
             since: Duration::from_secs(pane.since),
             title: pane.title.clone(),
             meta: String::new(),
@@ -641,7 +641,7 @@ impl App {
                         .any(|(h, s, p)| h == host && *s == session.name && *p == agent.pane)
                 })
             });
-            agents.sort_by_key(|a| AgentState::from_name(&a.state).map_or(9, sidebar::urgency));
+            agents.sort_by_key(|a| a.agent_state().map_or(9, sidebar::urgency));
             for agent in agents {
                 let place = Place {
                     host: host.clone(),
@@ -1027,6 +1027,7 @@ mod tests {
                         workspace: 1,
                         dir: format!("{host}-dir-{s}"),
                         state: "working".into(),
+                        background: false,
                         since: 5,
                         meta: "opus 5.5 · 300k".into(),
                         tail: "x".repeat(tail),
@@ -1087,6 +1088,7 @@ mod tests {
                 workspace: 1,
                 dir: name.into(),
                 state: "idle".into(),
+                background: false,
                 since: 5,
                 meta: String::new(),
                 tail: String::new(),
@@ -1172,6 +1174,7 @@ mod tests {
                 workspace: 1,
                 dir: name.into(),
                 state: state.into(),
+                background: false,
                 since: 5,
                 meta: String::new(),
                 tail: String::new(),

@@ -1192,6 +1192,7 @@ impl App {
             AgentState::Failed,
             AgentState::Done,
             AgentState::Working,
+            AgentState::Background,
             AgentState::Idle,
         ] {
             let count = self

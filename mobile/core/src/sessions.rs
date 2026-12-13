@@ -7,6 +7,10 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
 pub enum AgentState {
     Working,
+    /// Its turn is over, but a job of its own still runs in the
+    /// background; it goes on by itself when it ends. Not done, and
+    /// nothing for the user to do.
+    Background,
     /// Waits for an answer from the user.
     Blocked,
     Idle,
@@ -29,15 +33,16 @@ impl AgentState {
     }
 
     /// Where a session's agents come in its dots: waiting for the user
-    /// first, then failed, still working, finished, idle
-    /// (`src/protocol.rs` `SESSION_ORDER`).
+    /// first, then failed, still working, waiting in the background,
+    /// finished, idle (`src/protocol.rs` `SESSION_ORDER`).
     fn rank(self) -> u8 {
         match self {
             Self::Blocked => 0,
             Self::Failed => 1,
             Self::Working => 2,
-            Self::Done => 3,
-            Self::Idle => 4,
+            Self::Background => 3,
+            Self::Done => 4,
+            Self::Idle => 5,
         }
     }
 }
@@ -347,22 +352,31 @@ fn dots(panes: &[Pane]) -> Vec<AgentDot> {
     dots
 }
 
-/// A pane's agent state as `/api/state` names it.
-pub(crate) fn agent(name: &str) -> Option<AgentState> {
-    AgentState::from_name(name)
+/// A pane's agent state as `/api/state` names it: one waiting in the
+/// background comes as `working` with `background` set (`src/protocol.rs`
+/// `AgentInfo`), so that apps from before show it working.
+pub(crate) fn agent(name: &str, background: bool) -> Option<AgentState> {
+    match AgentState::from_name(name)? {
+        AgentState::Working if background => Some(AgentState::Background),
+        state => Some(state),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// A pane with an agent in `state`, as imkr names it; `background`
+    /// as it comes over the wire, working with the flag.
     fn pane(id: u64, window: u8, state: &str) -> Pane {
+        let background = state == "background";
+        let state = if background { "working" } else { state };
         Pane {
             id,
             program: "claude".into(),
             window,
             dir: "imkr".into(),
-            agent: agent(state),
+            agent: agent(state, background),
             since: 0,
             title: String::new(),
             rect: None,
@@ -582,6 +596,7 @@ mod tests {
             pane(4, 1, "done"),
             pane(5, 4, "failed"),
             pane(6, 1, ""),
+            pane(7, 5, "background"),
         ];
         let order: Vec<(AgentState, u8)> =
             dots(&panes).iter().map(|d| (d.state, d.window)).collect();
@@ -591,6 +606,7 @@ mod tests {
                 (AgentState::Blocked, 2),
                 (AgentState::Failed, 4),
                 (AgentState::Working, 1),
+                (AgentState::Background, 5),
                 (AgentState::Done, 1),
                 (AgentState::Idle, 3),
             ]
@@ -606,9 +622,14 @@ mod tests {
             ("done", AgentState::Done),
             ("failed", AgentState::Failed),
         ] {
-            assert_eq!(agent(name), Some(state));
+            assert_eq!(agent(name, false), Some(state));
         }
-        assert_eq!(agent(""), None);
-        assert_eq!(agent("waiting"), None);
+        assert_eq!(agent("", false), None);
+        assert_eq!(agent("waiting", false), None);
+        // Waiting in the background comes as working with a flag, which
+        // apps from before do not read: they show it working.
+        assert_eq!(agent("working", true), Some(AgentState::Background));
+        assert_eq!(agent("background", false), None);
+        assert_eq!(agent("idle", true), Some(AgentState::Idle));
     }
 }

@@ -13,6 +13,9 @@ object Honey {
     /** `accent`, and `warning` (working agents): focused borders, keepers and bees. */
     val accent = Color(0xFFFABE00)
 
+    /** `warning` dim, as a terminal draws it: agents waiting for a job in the background. */
+    val accentDim = accent.copy(alpha = 0.55f)
+
     /** `on_accent`: `Color::Black`. */
     val onAccent = Color(0xFF000000)
 
