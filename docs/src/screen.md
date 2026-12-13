@@ -41,6 +41,22 @@ also in another session or on another machine. Enter or a click on a changed fil
 diff in a floating pane, `o` in the sidebar opens it in `$EDITOR`. `Ctrl+B b` shows or hides it
 (as in TUIOS), `Ctrl+B e` moves the keyboard into it, the settings put it left or right.
 
+*Sidebar layout* in the settings (`[sidebar] layout = "tabs"`) shows one section at a time
+behind tabs instead of all under each other: `Win` (windows, plugins and popups), `Sess` (the
+session tree and phones), `Git` and `Files`, each only while it has something to show. A tab that
+is not open still says what needs you in it — `Win◆` an agent of yours waits, `Sess?2●` two open
+questions and an agent at work somewhere, `Git3` three changed files — so nothing hides behind
+it. A click on a tab opens it; with the keyboard in the sidebar (`Ctrl+B e`) `[` and `]` open
+the tab before and after. Each terminal attached to the session keeps its own tab; a new one
+starts on the tab chosen last.
+
+```text
+ Win◆  Sess  Git3  Files
+Sessions
+⌂ codingmachine
+├ ?1 ⚑ imkr               ❶
+```
+
 In `Ctrl+B S` each session has a dot per agent, in its state's colour and with the number of
 its window inside: `❶ ❷` is window 1 waiting and window 2 working; two dots with one number are
 two agents in one window. Windows without an agent have no dot.

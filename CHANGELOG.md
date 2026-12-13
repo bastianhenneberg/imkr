@@ -9,6 +9,11 @@
   with how many agents it has, coloured by the one that needs you most. A click on a pane goes
   to it, also in another session or on another machine. The *Agents* section is part of the tree
   now. Plain symbols only, no Nerd Font needed.
+- The sidebar can show its sections behind tabs (*Sidebar layout* in the settings,
+  `[sidebar] layout = "tabs"`; one under the other stays the default): `Win`, `Sess`, `Git`,
+  `Files`, each only when it has something to show. A closed tab shows what needs you in it
+  (an agent's state, `?N` questions, changed files). Click a tab, or `[` and `]` with the keyboard
+  in the sidebar; each attached terminal keeps its own tab.
 - A keeper's session always heads its own tree, also when another keeper started it — in the
   sidebar, `Ctrl+B S` and the phone app; its bees stay under it and `by …` still names who
   started it. Before, `laravel-rust-starter` hung under `laravel-rust`.

@@ -32,6 +32,7 @@ position = "left"   # "left" or "right" bottom corner
 [sidebar]
 enabled = true
 side = "right"      # "left" or "right"
+layout = "stacked"  # sections one under the other, or "tabs": one at a time
 
 [bars]
 control = "bottom"  # imkr badge, mode and hints: "top" or "bottom"

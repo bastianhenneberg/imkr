@@ -1007,6 +1007,15 @@ impl App {
                 },
             ),
             Mode::Picker => ("GO TO", t.cyan, "type to filter · Enter go · Esc cancel"),
+            Mode::Sidebar(_)
+                if self.config.sidebar.layout == crate::config::SidebarLayout::Tabs =>
+            {
+                (
+                    "SIDEBAR",
+                    t.blue,
+                    "[ ] tab · j k move · Enter go/open · h fold · f files · o edit · r name · x close · Esc back",
+                )
+            }
             Mode::Sidebar(_) => (
                 "SIDEBAR",
                 t.blue,
@@ -1223,6 +1232,16 @@ mod tests {
     use crate::theme;
 
     use super::{bar_plugin_spans, clip};
+
+    /// The sidebar's hint names the tab keys only when it has tabs.
+    #[test]
+    fn the_sidebar_hint_names_the_tab_keys_with_tabs() {
+        let (mut app, _rx) = super::super::App::for_test();
+        app.mode = super::super::Mode::Sidebar(0);
+        assert!(!app.mode_badge().2.contains("[ ] tab"));
+        app.config.sidebar.layout = crate::config::SidebarLayout::Tabs;
+        assert!(app.mode_badge().2.starts_with("[ ] tab · j k move"));
+    }
 
     #[test]
     fn the_bar_shows_what_plugins_say_and_drops_what_does_not_fit() {

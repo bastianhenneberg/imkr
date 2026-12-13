@@ -121,6 +121,31 @@ pub struct Data {
     /// Devices with `imkr remote` of this machine open, and the pane each
     /// shows as a terminal. Shown only when there are any.
     pub phones: Vec<(String, Option<String>)>,
+    /// The open tab, with the sections behind tabs; `None` for them one
+    /// under the other.
+    pub tab: Option<Tab>,
+}
+
+/// A section of the sidebar, as a tab when they are shown one at a time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tab {
+    #[default]
+    Windows,
+    Sessions,
+    Git,
+    Files,
+}
+
+impl Tab {
+    /// Its name on the tab bar: short, so that all fit into the sidebar.
+    pub fn label(self) -> &'static str {
+        match self {
+            Tab::Windows => "Win",
+            Tab::Sessions => "Sess",
+            Tab::Git => "Git",
+            Tab::Files => "Files",
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -146,6 +171,8 @@ pub enum Target {
     Pane(PaneId),
     /// The changed file at this index in `Data::changes`.
     Change(usize),
+    /// A tab of the tab bar.
+    Tab(Tab),
     /// The file tree's entry at this index.
     File(usize),
     /// This session's questions and answers: its `?N`, opened in a
@@ -230,8 +257,30 @@ pub fn state_style(state: AgentState) -> Style {
 }
 
 /// The sidebar's rows for an inner width of `width`, each with what a click
-/// on it does.
+/// on it does: every section one under the other, or with tabs the open
+/// one's (the tab bar is drawn above them, `tab_bar`).
 pub fn lines(data: &Data, width: u16) -> Vec<(Line<'static>, Option<Target>)> {
+    let sections = sections(data, width);
+    match data.tab {
+        None => sections.into_iter().flat_map(|(_, rows)| rows).collect(),
+        Some(tab) => {
+            let open = open_tab(&sections, tab);
+            sections
+                .into_iter()
+                .filter(|(tab, _)| *tab == open)
+                .flat_map(|(_, rows)| rows)
+                .skip_while(|(line, _)| line.width() == 0)
+                .collect()
+        }
+    }
+}
+
+/// A row of the sidebar and what a click on it does.
+type Row = (Line<'static>, Option<Target>);
+
+/// The sidebar's sections, each with its rows; one without any is left out.
+fn sections(data: &Data, width: u16) -> Vec<(Tab, Vec<Row>)> {
+    let mut sections = Vec::new();
     let width = usize::from(width);
     let t = theme::current();
     // Each section has a colour of its own, workspaces the colour they have
@@ -305,6 +354,8 @@ pub fn lines(data: &Data, width: u16) -> Vec<(Line<'static>, Option<Target>)> {
         }
     }
 
+    sections.push((Tab::Windows, std::mem::take(&mut out)));
+
     session_tree(data, width, &mut out);
 
     if !data.phones.is_empty() {
@@ -319,6 +370,8 @@ pub fn lines(data: &Data, width: u16) -> Vec<(Line<'static>, Option<Target>)> {
             out.push((Line::from(spans), None));
         }
     }
+
+    sections.push((Tab::Sessions, std::mem::take(&mut out)));
 
     if let Some(branch) = &data.branch {
         out.push((Line::default(), None));
@@ -359,6 +412,8 @@ pub fn lines(data: &Data, width: u16) -> Vec<(Line<'static>, Option<Target>)> {
         }
     }
 
+    sections.push((Tab::Git, std::mem::take(&mut out)));
+
     if let Some((root, entries)) = &data.files {
         out.push((Line::default(), None));
         out.push((
@@ -392,7 +447,104 @@ pub fn lines(data: &Data, width: u16) -> Vec<(Line<'static>, Option<Target>)> {
             ));
         }
     }
-    out
+    sections.push((Tab::Files, out));
+    sections.retain(|(_, rows)| !rows.is_empty());
+    sections
+}
+
+/// The tab that shows of `wanted`: itself, or the first while it has
+/// nothing to show (no repository, the file tree off).
+fn open_tab<T>(sections: &[(Tab, T)], wanted: Tab) -> Tab {
+    if sections.iter().any(|(tab, _)| *tab == wanted) {
+        wanted
+    } else {
+        Tab::Windows
+    }
+}
+
+/// The tabs that have something to show, in their order.
+pub fn tabs(data: &Data) -> Vec<Tab> {
+    sections(data, WIDTH)
+        .into_iter()
+        .map(|(tab, _)| tab)
+        .collect()
+}
+
+/// The tab bar over the open section, `None` with the sections one under
+/// the other. A tab that is not open says what needs the user most in
+/// it: the state of the agent that does in its colour, `?N` for open
+/// questions, the number of changed files.
+fn tab_bar(data: &Data, width: u16) -> Option<Vec<(Tab, Span<'static>)>> {
+    let open = open_tab(&sections(data, width), data.tab?);
+    let t = theme::current();
+    let shown = |state: Option<AgentState>| state.filter(|s| *s != AgentState::Idle);
+    let mut spans = Vec::new();
+    for tab in tabs(data) {
+        let mut parts: Vec<Span<'static>> = Vec::new();
+        if tab != open {
+            match tab {
+                Tab::Windows => {
+                    let state = data
+                        .workspaces
+                        .iter()
+                        .filter_map(|ws| ws.state)
+                        .min_by_key(|s| urgency(*s));
+                    if let Some(state) = shown(state) {
+                        parts.push(Span::styled(state.symbol(), state_style(state)));
+                    }
+                }
+                Tab::Sessions => {
+                    let questions: usize = data.sessions.iter().map(|s| s.questions).sum();
+                    if questions > 0 {
+                        parts.push(Span::styled(
+                            format!("?{questions}"),
+                            Style::new().fg(t.accent),
+                        ));
+                    }
+                    let state = data
+                        .sessions
+                        .iter()
+                        .flat_map(|s| s.dots.iter().map(|(state, _)| *state))
+                        .min_by_key(|s| urgency(*s));
+                    if let Some(state) = shown(state) {
+                        parts.push(Span::styled(state.symbol(), state_style(state)));
+                    }
+                }
+                Tab::Git if !data.changes.is_empty() => {
+                    parts.push(Span::styled(
+                        data.changes.len().to_string(),
+                        Style::new().fg(t.warning),
+                    ));
+                }
+                Tab::Git | Tab::Files => {}
+            }
+        }
+        let style = if tab == open {
+            Style::new()
+                .fg(t.accent)
+                .add_modifier(Modifier::BOLD | Modifier::REVERSED)
+        } else {
+            Style::new().fg(t.muted)
+        };
+        spans.push((tab, Span::styled(format!(" {}", tab.label()), style)));
+        for part in parts {
+            spans.push((
+                tab,
+                part.patch_style(if tab == open { style } else { Style::new() }),
+            ));
+        }
+        spans.push((tab, Span::styled(" ", style)));
+    }
+    // Too wide: the room between the tabs goes first.
+    let used: usize = spans.iter().map(|(_, s)| s.width()).sum();
+    if used > usize::from(width) {
+        for (_, span) in &mut spans {
+            if span.content == " " {
+                span.content = "".into();
+            }
+        }
+    }
+    Some(spans)
 }
 
 /// A node of the session tree: a session with its windows, panes and the
@@ -792,7 +944,7 @@ fn selection_index(lines: &[(Line, Option<Target>)]) -> Vec<Option<usize>> {
 /// How far to scroll a sidebar of `height` rows so the `selected` clickable
 /// row shows, starting from `scroll`.
 pub fn scroll_to_show(data: &Data, height: u16, selected: usize, scroll: usize) -> usize {
-    let height = usize::from(height.max(1));
+    let height = usize::from(content_height(data, height).max(1));
     let Some(row) = selection_index(&lines(data, WIDTH))
         .iter()
         .position(|index| *index == Some(selected))
@@ -811,7 +963,14 @@ pub fn scroll_to_show(data: &Data, height: u16, selected: usize, scroll: usize) 
 
 /// The furthest the sidebar can scroll with `height` rows.
 pub fn max_scroll(data: &Data, height: u16) -> usize {
-    lines(data, WIDTH).len().saturating_sub(usize::from(height))
+    lines(data, WIDTH)
+        .len()
+        .saturating_sub(usize::from(content_height(data, height)))
+}
+
+/// The rows of a sidebar `height` high that scroll: all but the tab bar.
+fn content_height(data: &Data, height: u16) -> u16 {
+    height.saturating_sub(u16::from(data.tab.is_some()))
 }
 
 /// `text` cut to `room` characters keeping its end, for paths.
@@ -860,7 +1019,15 @@ pub fn draw(frame: &mut Frame, area: Rect, data: &Data, selected: Option<usize>,
                 .fg(theme::current().accent)
                 .add_modifier(Modifier::BOLD),
         ));
-    let inner = block.inner(area);
+    let mut inner = block.inner(area);
+    frame.render_widget(Clear, area);
+    frame.render_widget(block, area);
+    if let Some(bar) = tab_bar(data, inner.width) {
+        let bar: Vec<Span> = bar.into_iter().map(|(_, span)| span).collect();
+        frame.render_widget(Paragraph::new(Line::from(bar)), Rect { height: 1, ..inner });
+        inner.y += 1;
+        inner.height = inner.height.saturating_sub(1);
+    }
     let all = lines(data, inner.width);
     let indices = selection_index(&all);
     let rows: Vec<Line> = all
@@ -877,9 +1044,8 @@ pub fn draw(frame: &mut Frame, area: Rect, data: &Data, selected: Option<usize>,
             }
         })
         .collect();
-    frame.render_widget(Clear, area);
     let scroll = u16::try_from(scroll).unwrap_or(u16::MAX);
-    frame.render_widget(Paragraph::new(rows).block(block).scroll((scroll, 0)), area);
+    frame.render_widget(Paragraph::new(rows).scroll((scroll, 0)), inner);
 }
 
 /// The clickable rows' targets, top to bottom.
@@ -895,9 +1061,23 @@ pub fn targets(data: &Data) -> Vec<Target> {
 
 /// What the row at `pos` does when clicked, for a sidebar drawn at `area`.
 pub fn target_at(data: &Data, area: Rect, pos: Position, scroll: usize) -> Option<Target> {
-    let inner = Block::bordered().inner(area);
+    let mut inner = Block::bordered().inner(area);
     if !inner.contains(pos) {
         return None;
+    }
+    if let Some(bar) = tab_bar(data, inner.width) {
+        if pos.y == inner.y {
+            let col = usize::from(pos.x - inner.x);
+            let mut at = 0;
+            for (tab, span) in bar {
+                at += span.width();
+                if col < at {
+                    return Some(Target::Tab(tab));
+                }
+            }
+            return None;
+        }
+        inner.y += 1;
     }
     let row = usize::from(pos.y - inner.y) + scroll;
     let lines = lines(data, inner.width);
@@ -1054,6 +1234,7 @@ mod tests {
                 path: "src/app.rs".into(),
             }],
             files: None,
+            tab: None,
         }
     }
 
@@ -1444,6 +1625,74 @@ mod tests {
         assert_eq!(at(x + 1), Some(Target::SessionQuestions(1)));
         assert_eq!(at(x + 4), Some(Target::Session(1)), "the name goes there");
         assert_eq!(at(x + 8), Some(Target::Session(1)));
+    }
+
+    /// Behind tabs only the open section shows, under a tab bar that
+    /// fits the sidebar; the tabs that are not open say what needs the
+    /// user in them, so nothing is hidden. A click on a tab opens it, the
+    /// rows under the bar keep their targets.
+    #[test]
+    fn tabs_show_one_section_and_mark_the_others() {
+        let mut data = data();
+        data.files = Some(("imkr".into(), Vec::new()));
+        data.sessions[0].questions = 2;
+        data.tab = Some(Tab::Git);
+        let text =
+            |data: &Data| -> Vec<String> { lines(data, 28).iter().map(|(l, _)| text(l)).collect() };
+        let bar = |data: &Data| -> String {
+            tab_bar(data, 28)
+                .unwrap()
+                .iter()
+                .map(|(_, span)| span.content.to_string())
+                .collect()
+        };
+        // Git open: its rows only; window 2's agent waits (◆), a session
+        // asks two questions and its agent waits too.
+        assert_eq!(text(&data), ["Git  main", " M src/app.rs"]);
+        assert_eq!(bar(&data), " Win◆  Sess?2◆  Git  Files ");
+        assert!(bar(&data).chars().count() <= 28);
+        data.tab = Some(Tab::Sessions);
+        assert_eq!(bar(&data), " Win◆  Sess  Git1  Files ");
+        let rows = text(&data);
+        assert_eq!(rows[0], "Sessions", "{rows:#?}");
+        assert!(rows.iter().any(|r| r.contains("◆ claude")), "{rows:#?}");
+        assert!(
+            !rows
+                .iter()
+                .any(|r| r.starts_with("Windows") || r.starts_with("Git"))
+        );
+        // The open tab stands out.
+        let open = tab_bar(&data, 28)
+            .unwrap()
+            .into_iter()
+            .find(|(tab, _)| *tab == Tab::Sessions)
+            .unwrap()
+            .1;
+        assert!(open.style.add_modifier.contains(Modifier::REVERSED));
+        // A click on a tab opens it; below the bar the rows are one lower.
+        let area = Rect::new(0, 0, 30, 20);
+        let click = |x, y| target_at(&data, area, Position::new(x, y), 0);
+        assert_eq!(click(2, 1), Some(Target::Tab(Tab::Windows)));
+        assert_eq!(click(9, 1), Some(Target::Tab(Tab::Sessions)));
+        assert_eq!(click(15, 1), Some(Target::Tab(Tab::Git)));
+        assert_eq!(click(22, 1), Some(Target::Tab(Tab::Files)));
+        assert_eq!(click(28, 1), None, "past the last tab");
+        let agent = rows.iter().position(|r| r.contains("◆ claude")).unwrap();
+        let y = u16::try_from(agent).unwrap() + 2;
+        assert_eq!(click(5, y), Some(Target::Pane(7)));
+        // A tab with nothing to show is left out, and asked for, the first
+        // shows instead.
+        data.files = None;
+        data.branch = None;
+        data.changes.clear();
+        data.tab = Some(Tab::Git);
+        assert_eq!(tabs(&data), [Tab::Windows, Tab::Sessions]);
+        assert_eq!(text(&data)[0], "Windows");
+        // One under the other: no bar, every section.
+        data.tab = None;
+        assert!(tab_bar(&data, 28).is_none());
+        let rows = text(&data);
+        assert!(rows.contains(&"Windows".to_owned()) && rows.contains(&"Sessions".to_owned()));
     }
 
     /// The sessions as the app draws them: machine, sessions, windows

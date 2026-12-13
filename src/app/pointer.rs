@@ -349,6 +349,7 @@ impl App {
             Some(sidebar::Target::SessionQuestions(i)) => self.questions_of_row(i),
             Some(sidebar::Target::Popup(i)) => self.toggle_popup_at(i),
             Some(sidebar::Target::SessionPane(i, pane)) => self.go_to_row_pane(i, pane),
+            Some(sidebar::Target::Tab(tab)) => self.open_sidebar_tab(tab),
             Some(sidebar::Target::Pane(id)) => self.reveal(id),
             Some(sidebar::Target::Change(i)) => self.open_change(i, false),
             Some(sidebar::Target::File(i)) => {

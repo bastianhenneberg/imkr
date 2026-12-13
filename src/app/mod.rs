@@ -921,6 +921,9 @@ struct Client {
     resend_images: bool,
     /// The window this client shows, with `own_window_per_client`.
     workspace: u8,
+    /// The sidebar's open tab on this client, with its sections behind
+    /// tabs: each terminal keeps its own.
+    sidebar_tab: sidebar::Tab,
     /// When the user last typed, clicked or pasted here. A resize or focus
     /// change says nothing: every client sends a resize when it attaches,
     /// so a terminal reconnecting on an idle machine looked like the user.
@@ -1145,6 +1148,10 @@ pub struct App {
     files: FileTree,
     /// How many rows the sidebar is scrolled down.
     sidebar_scroll: usize,
+    /// The sidebar's open tab for the client drawn or heard from now
+    /// (`Client::sidebar_tab`); after that the one chosen last, which a
+    /// new client starts with.
+    sidebar_tab: sidebar::Tab,
     /// The focused pane as last seen, and the one before it, for `Ctrl+B ;`.
     current_focus: Option<PaneId>,
     last_focus: Option<PaneId>,

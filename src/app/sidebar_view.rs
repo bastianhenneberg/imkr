@@ -219,6 +219,8 @@ impl App {
             branch,
             changes: self.git.as_ref().map_or_default(|g| g.changes.clone()),
             files: self.file_rows(),
+            tab: (self.config.sidebar.layout == crate::config::SidebarLayout::Tabs)
+                .then_some(self.sidebar_tab),
         }
     }
 
@@ -631,6 +633,12 @@ impl App {
         false
     }
 
+    /// Opens tab `tab` of the sidebar, at its top.
+    pub(super) fn open_sidebar_tab(&mut self, tab: sidebar::Tab) {
+        self.sidebar_tab = tab;
+        self.sidebar_scroll = 0;
+    }
+
     /// Keeps the row the sidebar's keyboard is on in view.
     pub(super) fn scroll_sidebar_to_selection(&mut self) {
         let (Mode::Sidebar(selected), Some(area)) = (self.mode, self.sidebar) else {
@@ -694,8 +702,24 @@ impl App {
     /// The sidebar with the keyboard: j/k move, Enter goes there, r names
     /// the row's workspace or pane, x closes the row's pane, Esc leaves. In
     /// the file tree Enter opens a folder or a file, h closes the folder, f
-    /// jumps there.
+    /// jumps there. Behind tabs, `[` and `]` open the tab before and after.
     pub(super) fn sidebar_key(&mut self, key: KeyEvent, selected: usize) {
+        // With the sections behind tabs, `[` and `]` open the tab before
+        // and after: first, as a tab may have no row to select.
+        if let KeyCode::Char(c @ ('[' | ']')) = key.code {
+            let data = self.sidebar_data();
+            let tabs = sidebar::tabs(&data);
+            if data.tab.is_some() && !tabs.is_empty() {
+                let at = tabs
+                    .iter()
+                    .position(|t| *t == self.sidebar_tab)
+                    .unwrap_or(0);
+                let step = if c == ']' { 1 } else { tabs.len() - 1 };
+                self.open_sidebar_tab(tabs[(at + step) % tabs.len()]);
+                self.mode = Mode::Sidebar(0);
+                return;
+            }
+        }
         let targets = sidebar::targets(&self.sidebar_data());
         if targets.is_empty() {
             self.mode = Mode::Normal;
@@ -724,6 +748,7 @@ impl App {
                     sidebar::Target::Change(i) => self.open_change(i, false),
                     sidebar::Target::Questions => self.open_questions(&protocol::session_name()),
                     sidebar::Target::SessionQuestions(i) => self.questions_of_row(i),
+                    sidebar::Target::Tab(tab) => self.open_sidebar_tab(tab),
                     sidebar::Target::File(i) => {
                         if self.open_file(i) {
                             self.mode = Mode::Sidebar(selected);
@@ -765,7 +790,8 @@ impl App {
                 | sidebar::Target::Popup(_)
                 | sidebar::Target::SessionPane(..)
                 | sidebar::Target::Questions
-                | sidebar::Target::SessionQuestions(_) => {}
+                | sidebar::Target::SessionQuestions(_)
+                | sidebar::Target::Tab(_) => {}
             },
             KeyCode::Char('x') => match target {
                 sidebar::Target::Pane(id) => self.mode = Mode::Confirm(Action::ClosePane(id)),
@@ -935,6 +961,70 @@ mod tests {
             "{}",
             items[starter].hint
         );
+    }
+
+    /// With the sidebar's sections behind tabs, `]` and `[` (the sidebar
+    /// having the keyboard) open the next and the one before; each
+    /// terminal keeps its own, and a new one starts on the one chosen
+    /// last. One under the other, the keys do nothing.
+    #[test]
+    fn each_client_keeps_its_own_sidebar_tab() {
+        use crate::protocol::ClientMsg;
+        use crate::sidebar::Tab;
+        use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+
+        let (mut app, _rx) = App::for_test();
+        app.config.sidebar.layout = crate::config::SidebarLayout::Tabs;
+        let mut ends = Vec::new();
+        let mut join = |app: &mut App| {
+            let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+            ends.push(theirs);
+            let id = app.next_client_id;
+            app.connect(ours).unwrap();
+            app.attach(id, false).unwrap();
+            id
+        };
+        let first = join(&mut app);
+        let second = join(&mut app);
+        let press = |app: &mut App, id, key: char| {
+            app.mode = super::super::Mode::Sidebar(0);
+            let key = KeyEvent::new(KeyCode::Char(key), KeyModifiers::NONE);
+            app.handle(super::super::AppEvent::ClientMsg(
+                id,
+                ClientMsg::Event(Event::Key(key)),
+            ));
+        };
+        let tab_of = |app: &App, id| app.clients.iter().find(|c| c.id == id).unwrap().sidebar_tab;
+        assert_eq!(app.sidebar_data().tab, Some(Tab::Windows));
+        press(&mut app, first, ']');
+        assert_eq!(
+            (tab_of(&app, first), tab_of(&app, second)),
+            (Tab::Sessions, Tab::Windows)
+        );
+        // The other terminal goes back from its own tab: round to the last.
+        press(&mut app, second, '[');
+        let last = *crate::sidebar::tabs(&app.sidebar_data()).last().unwrap();
+        assert_eq!(
+            (tab_of(&app, first), tab_of(&app, second)),
+            (Tab::Sessions, last)
+        );
+        press(&mut app, first, ']');
+        let after = crate::sidebar::tabs(&app.sidebar_data())
+            .into_iter()
+            .cycle()
+            .skip_while(|t| *t != Tab::Sessions)
+            .nth(1)
+            .unwrap();
+        assert_eq!(tab_of(&app, first), after);
+        assert_eq!(tab_of(&app, second), last, "untouched by the other's keys");
+        // A terminal attached now starts on the tab chosen last.
+        let third = join(&mut app);
+        assert_eq!(tab_of(&app, third), after);
+        // One under the other: no tabs, and the keys change nothing.
+        app.config.sidebar.layout = crate::config::SidebarLayout::Stacked;
+        press(&mut app, third, ']');
+        assert_eq!(tab_of(&app, third), after);
+        assert_eq!(app.sidebar_data().tab, None);
     }
 
     /// The sidebar is built for every frame and every mouse move: what

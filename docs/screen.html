@@ -229,6 +229,19 @@ circles are a Nerd Font's).</p>
 also in another session or on another machine. Enter or a click on a changed file shows its
 diff in a floating pane, <code>o</code> in the sidebar opens it in <code>$EDITOR</code>. <code>Ctrl+B b</code> shows or hides it
 (as in TUIOS), <code>Ctrl+B e</code> moves the keyboard into it, the settings put it left or right.</p>
+<p><em>Sidebar layout</em> in the settings (<code>[sidebar] layout = "tabs"</code>) shows one section at a time
+behind tabs instead of all under each other: <code>Win</code> (windows, plugins and popups), <code>Sess</code> (the
+session tree and phones), <code>Git</code> and <code>Files</code>, each only while it has something to show. A tab that
+is not open still says what needs you in it — <code>Win◆</code> an agent of yours waits, <code>Sess?2●</code> two open
+questions and an agent at work somewhere, <code>Git3</code> three changed files — so nothing hides behind
+it. A click on a tab opens it; with the keyboard in the sidebar (<code>Ctrl+B e</code>) <code>[</code> and <code>]</code> open
+the tab before and after. Each terminal attached to the session keeps its own tab; a new one
+starts on the tab chosen last.</p>
+<pre><code class="language-text"> Win◆  Sess  Git3  Files
+Sessions
+⌂ codingmachine
+├ ?1 ⚑ imkr               ❶
+</code></pre>
 <p>In <code>Ctrl+B S</code> each session has a dot per agent, in its state's colour and with the number of
 its window inside: <code>❶ ❷</code> is window 1 waiting and window 2 working; two dots with one number are
 two agents in one window. Windows without an agent have no dot.</p>

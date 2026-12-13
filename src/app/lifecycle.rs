@@ -443,6 +443,7 @@ impl App {
             git_job: super::GitJob::default(),
             files: FileTree::default(),
             sidebar_scroll: 0,
+            sidebar_tab: sidebar::Tab::default(),
             current_focus: None,
             last_focus: None,
             state_path: persist::path().ok(),
@@ -1280,6 +1281,7 @@ impl App {
         clients.sort_by_key(|c| Some(c.id) == self.active);
         clients.retain_mut(|client| {
             client.workspace = self.view(client.workspace);
+            self.sidebar_tab = client.sidebar_tab;
             if client.terminal.draw(|frame| self.draw(frame)).is_err() {
                 return false;
             }
@@ -1333,6 +1335,10 @@ impl App {
         for client in &mut self.clients {
             if all || Some(client.id) == active {
                 client.workspace = n;
+            }
+            // The sidebar's tab is each terminal's own, always.
+            if Some(client.id) == active {
+                client.sidebar_tab = self.sidebar_tab;
             }
         }
     }

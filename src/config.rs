@@ -22,6 +22,16 @@ pub enum Side {
     Right,
 }
 
+/// How the sidebar shows its sections: one under the other, or one at a
+/// time behind tabs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SidebarLayout {
+    #[default]
+    Stacked,
+    Tabs,
+}
+
 /// Where the session's name shows after a switch: the middle of the
 /// screen, or the middle of its top or bottom third.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -688,6 +698,8 @@ pub struct Sidebar {
     pub side: Side,
     /// The file tree of the focused pane's project.
     pub files: bool,
+    /// Its sections one under the other, or behind tabs.
+    pub layout: SidebarLayout,
 }
 
 /// `[sidebar]` as a table, or `sidebar = false` as imkr wrote it before the
@@ -718,6 +730,7 @@ impl Default for Sidebar {
             enabled: true,
             side: Side::Right,
             files: true,
+            layout: SidebarLayout::Stacked,
         }
     }
 }
@@ -922,6 +935,22 @@ pub const SETTINGS: &[Setting] = &[
             c.sidebar.side = match c.sidebar.side {
                 Side::Left => Side::Right,
                 Side::Right => Side::Left,
+            }
+        },
+    },
+    Setting {
+        name: "Sidebar layout",
+        value: |c| {
+            match c.sidebar.layout {
+                SidebarLayout::Stacked => "stacked",
+                SidebarLayout::Tabs => "tabs",
+            }
+            .to_owned()
+        },
+        step: |c, _| {
+            c.sidebar.layout = match c.sidebar.layout {
+                SidebarLayout::Stacked => SidebarLayout::Tabs,
+                SidebarLayout::Tabs => SidebarLayout::Stacked,
             }
         },
     },
@@ -1381,6 +1410,32 @@ mod tests {
                 "a message points at a settings row {quoted:?} that does not exist"
             );
         }
+    }
+
+    /// The sidebar's sections stay one under the other unless the config
+    /// or the settings row asks for tabs; both write the same value.
+    #[test]
+    fn the_sidebar_layout_is_stacked_until_tabs_are_chosen() {
+        assert_eq!(Config::default().sidebar.layout, SidebarLayout::Stacked);
+        let config = Config::parse("[sidebar]\nlayout = \"tabs\"\n").unwrap();
+        assert_eq!(config.sidebar.layout, SidebarLayout::Tabs);
+        assert!(config.sidebar.enabled, "the rest keeps its defaults");
+        assert!(Config::parse("[sidebar]\nlayout = \"tiles\"\n").is_err());
+        let row = SETTINGS
+            .iter()
+            .find(|s| s.name == "Sidebar layout")
+            .unwrap();
+        let mut config = Config::default();
+        assert_eq!((row.value)(&config), "stacked");
+        (row.step)(&mut config, true);
+        assert_eq!(config.sidebar.layout, SidebarLayout::Tabs);
+        assert_eq!((row.value)(&config), "tabs");
+        let saved = toml::to_string_pretty(&config).unwrap();
+        assert!(saved.contains("layout = \"tabs\""), "{saved}");
+        assert_eq!(
+            Config::parse(&saved).unwrap().sidebar.layout,
+            SidebarLayout::Tabs
+        );
     }
 
     #[test]

@@ -103,7 +103,9 @@ impl App {
                         client.typed_at = Some(now);
                     }
                 }
-                if let Some(n) = self.client_mut(id).map(|c| c.workspace) {
+                if let Some(client) = self.client_mut(id) {
+                    let (n, tab) = (client.workspace, client.sidebar_tab);
+                    self.sidebar_tab = tab;
                     self.view(n);
                 }
                 self.handle_event(event)
@@ -273,6 +275,7 @@ impl App {
             shown_images: HashMap::new(),
             resend_images: true,
             workspace: self.workspace,
+            sidebar_tab: self.sidebar_tab,
             typed_at: None,
         });
         self.run_hooks("attach", Vec::new());
