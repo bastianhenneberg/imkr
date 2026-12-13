@@ -1,6 +1,7 @@
 package dev.imkr.app.navigation
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -79,8 +80,23 @@ class AppViewModel(
 ) : ViewModel() {
     val backStack = mutableStateListOf<Route>(Route.Starting)
 
+    private var pairedNow: Paired? by mutableStateOf(null)
+
     /** The machine this device is paired with, once known. */
-    var paired: Paired? by mutableStateOf(null)
+    var paired: Paired?
+        get() = pairedNow
+        private set(pairing) {
+            if (pairing != pairedNow) pairings++
+            pairedNow = pairing
+        }
+
+    /**
+     * Counts the pairings worked with since the app started: a new pairing,
+     * by link or by a move to TLS, counts one up. The screens are kept per
+     * pairing, so a new one connects them anew and the old connections close
+     * with the screens built on them.
+     */
+    var pairings: Int by mutableIntStateOf(0)
         private set
 
     /**

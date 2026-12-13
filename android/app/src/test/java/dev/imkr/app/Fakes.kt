@@ -74,6 +74,9 @@ class FakeCore : Core {
     var client = FakeClient()
     val connected = mutableListOf<Paired>()
 
+    /** The client a connection gets: [client], unless a test gives each its own. */
+    var connecting: (Paired) -> FakeClient = { client }
+
     /** What `upgradeToTls` does: return the moved pairing, null, or throw. */
     var upgrading: (Paired) -> Paired? = { null }
     val upgraded = mutableListOf<Paired>()
@@ -96,7 +99,7 @@ class FakeCore : Core {
 
     override fun connect(paired: Paired): Client {
         connected += paired
-        return client
+        return connecting(paired)
     }
 
     override fun upgradeToTls(paired: Paired): Paired? {

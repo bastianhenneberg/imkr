@@ -22,6 +22,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
+import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
@@ -80,8 +81,14 @@ fun ImkrNavDisplay(
     graph: AppGraph,
     navigation: AppViewModel,
 ) {
+    // Each screen is kept per pairing: paired anew, by link or by the move to TLS,
+    // the screens are built anew on the new pairing, and the old ones close their
+    // connections as they go. Navigation 3 reads the entries again only when the
+    // back stack changes, so the pairing is part of it here.
+    val pairing = navigation.pairings
+    val screens = screens(graph, navigation)
     NavDisplay(
-        backStack = navigation.backStack,
+        backStack = navigation.backStack.map { OnPairing(it, pairing) },
         onBack = navigation::back,
         // One ViewModel per screen, gone with it.
         entryDecorators =
@@ -89,50 +96,65 @@ fun ImkrNavDisplay(
                 rememberSaveableStateHolderNavEntryDecorator(),
                 rememberViewModelStoreNavEntryDecorator(),
             ),
-        entryProvider =
-            entryProvider {
-                entry<Route.Starting> { }
-                entry<Route.Pair> { route ->
-                    SecureWindow()
-                    val context = LocalContext.current
-                    val pairing =
-                        viewModel {
-                            PairViewModel(
-                                graph.core,
-                                graph.store,
-                                graph.pairingLog,
-                                graph.io,
-                                phoneName(context),
-                                route.link,
-                            )
-                        }
-                    val state by pairing.state.collectAsStateWithLifecycle()
-                    state.paired?.let { paired -> LaunchedEffect(paired) { navigation.onPaired(paired) } }
-                    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { pairing.forgetCode() }
-                    PairScreen(state, route.reason, pairing)
-                }
-                entry<Route.Sessions> {
-                    val paired = navigation.paired ?: return@entry
-                    Sessions(graph, navigation, paired)
-                }
-                entry<Route.Pane> { route ->
-                    // Terminal content is private: no screenshots, no recents thumbnail.
-                    SecureWindow()
-                    val paired = navigation.paired ?: return@entry
-                    PaneEntry(graph, navigation, paired, route)
-                }
-                entry<Route.Questions> { route -> Questions(graph, navigation, route) }
-                entry<Route.NewSession> {
-                    val paired = navigation.paired ?: return@entry
-                    NewSession(graph, navigation, paired)
-                }
-                entry<Route.Settings> { route ->
-                    val paired = navigation.paired ?: return@entry
-                    Settings(graph, navigation, paired, route)
-                }
-            },
+        entryProvider = { shown ->
+            val screen = screens(shown.route)
+            NavEntry(shown, metadata = screen.metadata) { screen.Content() }
+        },
     )
 }
+
+/** [route], shown while the app works with its [pairing]-th pairing. */
+private data class OnPairing(
+    val route: Route,
+    val pairing: Int,
+)
+
+/** The screen of each route. */
+private fun screens(
+    graph: AppGraph,
+    navigation: AppViewModel,
+): (Route) -> NavEntry<Route> =
+    entryProvider {
+        entry<Route.Starting> { }
+        entry<Route.Pair> { route ->
+            SecureWindow()
+            val context = LocalContext.current
+            val pairing =
+                viewModel {
+                    PairViewModel(
+                        graph.core,
+                        graph.store,
+                        graph.pairingLog,
+                        graph.io,
+                        phoneName(context),
+                        route.link,
+                    )
+                }
+            val state by pairing.state.collectAsStateWithLifecycle()
+            state.paired?.let { paired -> LaunchedEffect(paired) { navigation.onPaired(paired) } }
+            LifecycleEventEffect(Lifecycle.Event.ON_STOP) { pairing.forgetCode() }
+            PairScreen(state, route.reason, pairing)
+        }
+        entry<Route.Sessions> {
+            val paired = navigation.paired ?: return@entry
+            Sessions(graph, navigation, paired)
+        }
+        entry<Route.Pane> { route ->
+            // Terminal content is private: no screenshots, no recents thumbnail.
+            SecureWindow()
+            val paired = navigation.paired ?: return@entry
+            PaneEntry(graph, navigation, paired, route)
+        }
+        entry<Route.Questions> { route -> Questions(graph, navigation, route) }
+        entry<Route.NewSession> {
+            val paired = navigation.paired ?: return@entry
+            NewSession(graph, navigation, paired)
+        }
+        entry<Route.Settings> { route ->
+            val paired = navigation.paired ?: return@entry
+            Settings(graph, navigation, paired, route)
+        }
+    }
 
 /** One pane of [paired]'s machine, with its session's windows over it. */
 @Composable

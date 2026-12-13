@@ -17,6 +17,11 @@
 - A keeper's session always heads its own tree, also when another keeper started it — in the
   sidebar, `Ctrl+B S` and the phone app; its bees stay under it and `by …` still names who
   started it. Before, `laravel-rust-starter` hung under `laravel-rust`.
+- Android app: pairing again while the app runs — by a link, with another machine or a new
+  certificate — shows the new machine's sessions at once; before, the list kept asking the old
+  address ("Cannot reach …") until the app was restarted. The same goes for the move of an
+  older pairing to TLS at start: the list works over TLS from then on, not over the old port.
+  The old connections are closed.
 
 ## 0.21.177 — 2026-12-13
 
