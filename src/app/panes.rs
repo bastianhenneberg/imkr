@@ -375,7 +375,7 @@ mod tests {
     /// apart and leaves the window shown at the computer alone.
     #[test]
     fn a_split_goes_by_the_pane_asked_for() {
-        let world = std::env::temp_dir().join(format!("imkr-split-{}", std::process::id()));
+        let world = crate::testdir::root().join(format!("imkr-split-{}", std::process::id()));
         let (left, right) = (world.join("left"), world.join("right"));
         std::fs::create_dir_all(&left).unwrap();
         std::fs::create_dir_all(&right).unwrap();
@@ -430,7 +430,8 @@ mod tests {
     /// closing the session, which the phone asks for as such.
     #[test]
     fn a_window_closes_but_not_the_last() {
-        let world = std::env::temp_dir().join(format!("imkr-close-window-{}", std::process::id()));
+        let world =
+            crate::testdir::root().join(format!("imkr-close-window-{}", std::process::id()));
         std::fs::create_dir_all(&world).unwrap();
         let (mut app, _rx) = super::App::for_test();
         app.ws = Workspace::new(1);

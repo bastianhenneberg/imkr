@@ -699,7 +699,7 @@ mod tests {
     /// with what to do, not as a broken connection.
     #[test]
     fn an_older_session_is_named_older() {
-        let dir = std::env::temp_dir().join(format!("imkr-older-session-{}", std::process::id()));
+        let dir = crate::testdir::root().join(format!("imkr-older-session-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let socket = dir.join("old.sock");

@@ -529,7 +529,7 @@ mod tests {
 
     #[test]
     fn makes_a_worktree_out_of_the_projects_once() {
-        let base = std::env::temp_dir().join(format!("imkr-wt-{}", std::process::id()));
+        let base = crate::testdir::root().join(format!("imkr-wt-{}", std::process::id()));
         let repo = base.join("api");
         std::fs::create_dir_all(&repo).unwrap();
         let run = |args: &[&str]| {
@@ -646,7 +646,7 @@ mod tests {
 
     #[test]
     fn worktrees_are_set_up_listed_merged_and_removed() {
-        let base = std::env::temp_dir().join(format!("imkr-wt2-{}", std::process::id()));
+        let base = crate::testdir::root().join(format!("imkr-wt2-{}", std::process::id()));
         let repo = base.join("web");
         std::fs::create_dir_all(repo.join("config")).unwrap();
         let git_in = |dir: &Path, args: &[&str]| {
@@ -711,7 +711,7 @@ mod tests {
 
     #[test]
     fn an_old_worktree_is_found_by_the_name_in_its_folder() {
-        let base = std::env::temp_dir().join(format!("imkr-wt3-{}", std::process::id()));
+        let base = crate::testdir::root().join(format!("imkr-wt3-{}", std::process::id()));
         let repo = base.join("web");
         std::fs::create_dir_all(&repo).unwrap();
         let git_in = |dir: &Path, args: &[&str]| {

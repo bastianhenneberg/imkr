@@ -1364,7 +1364,7 @@ mod tests {
 
     #[test]
     fn a_socket_directory_must_be_a_real_own_directory() {
-        let base = std::env::temp_dir().join(format!("imkr-own-{}", std::process::id()));
+        let base = crate::testdir::root().join(format!("imkr-own-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(base.join("real")).unwrap();
         std::os::unix::fs::symlink(base.join("real"), base.join("link")).unwrap();

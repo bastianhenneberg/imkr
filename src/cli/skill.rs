@@ -74,7 +74,7 @@ mod tests {
 
     #[test]
     fn installing_brings_a_keeper_skill_but_keeps_one_from_elsewhere() {
-        let home = std::env::temp_dir().join(format!("imkr-skills-{}", std::process::id()));
+        let home = crate::testdir::root().join(format!("imkr-skills-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         let keeper = home.join(".claude/skills/keeper/SKILL.md");
         install_skills(&home, false).unwrap();

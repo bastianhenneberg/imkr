@@ -215,7 +215,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     fn an_agent_on_the_old_path_of_a_renamed_account_is_seen() {
         use std::os::unix::process::CommandExt;
-        let base = std::env::temp_dir().join(format!("imkr-runs-in-{}", std::process::id()));
+        let base = crate::testdir::root().join(format!("imkr-runs-in-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let store = Store {
             root: base.join("accounts"),
@@ -269,7 +269,7 @@ mod tests {
 
     #[test]
     fn one_renewer_per_machine() {
-        let base = std::env::temp_dir().join(format!("imkr-renewer-{}", std::process::id()));
+        let base = crate::testdir::root().join(format!("imkr-renewer-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let store = Store {
             root: base.join("accounts"),

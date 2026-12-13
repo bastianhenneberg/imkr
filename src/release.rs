@@ -341,7 +341,7 @@ mod tests {
 
     #[test]
     fn replacing_swaps_the_file_and_leaves_it_runnable() {
-        let dir = std::env::temp_dir().join(format!("imkr-replace-{}", std::process::id()));
+        let dir = crate::testdir::root().join(format!("imkr-replace-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let target = dir.join("imkr");
         let fresh = dir.join("fresh");
@@ -370,7 +370,7 @@ mod tests {
     #[test]
     fn an_unwritable_directory_says_where_the_problem_is() {
         let missing = Path::new("/this/does/not/exist/imkr");
-        let fresh = std::env::temp_dir().join(format!("imkr-fresh-{}", std::process::id()));
+        let fresh = crate::testdir::root().join(format!("imkr-fresh-{}", std::process::id()));
         std::fs::write(&fresh, b"new").unwrap();
         let err = replace_binary(missing, &fresh).unwrap_err();
         assert!(err.to_string().contains("cannot write to"), "{err}");

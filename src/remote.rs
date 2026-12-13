@@ -3464,7 +3464,7 @@ mod tests {
     static TOLD: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
 
     fn here(test: &str) -> Here {
-        let dir = std::env::temp_dir().join(format!("imkr-remote-{test}-{}", std::process::id()));
+        let dir = crate::testdir::root().join(format!("imkr-remote-{test}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         Here {

@@ -662,7 +662,7 @@ mod tests {
 
     #[test]
     fn bar_is_off_unless_asked_for_and_stays_out_of_the_wire() {
-        let dir = std::env::temp_dir().join(format!("imkr-plugin-bar-{}", std::process::id()));
+        let dir = crate::testdir::root().join(format!("imkr-plugin-bar-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
@@ -726,7 +726,7 @@ mod tests {
 
     #[test]
     fn catalogs_list_their_plugins() {
-        let base = std::env::temp_dir().join(format!("imkr-catalog-{}", std::process::id()));
+        let base = crate::testdir::root().join(format!("imkr-catalog-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         // Directories of plugins, no catalog.toml.
         std::fs::create_dir_all(base.join("brain")).unwrap();
@@ -778,7 +778,7 @@ mod tests {
 
     #[test]
     fn sources_link_their_plugins_and_take_them_back() {
-        let base = std::env::temp_dir().join(format!("imkr-sources-{}", std::process::id()));
+        let base = crate::testdir::root().join(format!("imkr-sources-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let plugins = base.join("plugins");
         let repo = base.join("repo");
@@ -833,7 +833,7 @@ mod tests {
 
     #[test]
     fn plugin_files_load_and_broken_ones_are_named() {
-        let dir = std::env::temp_dir().join(format!("imkr-plugins-{}", std::process::id()));
+        let dir = crate::testdir::root().join(format!("imkr-plugins-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(

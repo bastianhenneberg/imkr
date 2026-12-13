@@ -1944,7 +1944,7 @@ mod tests {
     }
 
     fn log_in(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("imkr-send-{}-{name}", std::process::id()));
+        let dir = crate::testdir::root().join(format!("imkr-send-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir.join("got")

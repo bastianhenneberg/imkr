@@ -101,7 +101,7 @@ mod tests {
     impl Dir {
         fn new(name: &str) -> Dir {
             let dir =
-                std::env::temp_dir().join(format!("imkr-migrate-{name}-{}", std::process::id()));
+                crate::testdir::root().join(format!("imkr-migrate-{name}-{}", std::process::id()));
             let _ = fs::remove_dir_all(&dir);
             fs::create_dir_all(dir.join("state")).unwrap();
             Dir(dir)

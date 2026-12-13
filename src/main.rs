@@ -56,6 +56,8 @@ mod sittings;
 mod styled;
 mod template;
 mod term;
+#[cfg(test)]
+mod testdir;
 mod theme;
 mod tmux;
 mod transcribe;

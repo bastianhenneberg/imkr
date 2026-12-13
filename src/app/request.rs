@@ -1059,7 +1059,7 @@ mod tests {
     /// An app with one pane, 7, running a stand-in agent.
     fn app_with_pane(name: &str) -> super::App {
         let (mut app, _rx) = super::App::for_test();
-        let log = std::env::temp_dir()
+        let log = crate::testdir::root()
             .join(format!("imkr-notepad-{}-{name}", std::process::id()))
             .join("got");
         let _ = std::fs::remove_dir_all(log.parent().unwrap());

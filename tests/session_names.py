@@ -227,6 +227,11 @@ finally:
     for name in running():
         subprocess.run([str(BIN), "-s", name, "kill-server"], env=ENV,
                        capture_output=True, timeout=10)
+    # /tmp is memory here: a world left behind stays in RAM or swap.
+    if os.environ.get("KEEP_WORLD"):
+        print(f"world kept: {ROOT}")
+    else:
+        shutil.rmtree(ROOT, ignore_errors=True)
 
 print("PASS" if not failed else "FAIL:\n  " + "\n  ".join(failed))
 sys.exit(1 if failed else 0)

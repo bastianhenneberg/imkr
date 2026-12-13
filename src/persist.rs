@@ -1135,7 +1135,7 @@ mod tests {
 
     #[test]
     fn survives_a_round_trip_through_a_file() {
-        let dir = std::env::temp_dir().join(format!("imkr-test-{}", std::process::id()));
+        let dir = crate::testdir::root().join(format!("imkr-test-{}", std::process::id()));
         let path = dir.join("session.json");
         let saved = sample();
         write(&path, &to_json(&saved).unwrap()).unwrap();
@@ -1214,7 +1214,7 @@ mod tests {
 
     #[test]
     fn hives_collect_sessions_and_are_managed() {
-        let dir = std::env::temp_dir().join(format!("imkr-saves-{}", std::process::id()));
+        let dir = crate::testdir::root().join(format!("imkr-saves-{}", std::process::id()));
         // SAFETY: the only test that sets IMKR_STATE and XDG_STATE_HOME; the
         // latter keeps the state files `revive` writes out of the real one.
         unsafe { std::env::set_var("IMKR_STATE", dir.join("state.json")) };
@@ -1471,7 +1471,7 @@ mod tests {
     #[test]
     fn scrollback_is_kept_private_and_pruned() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("imkr-scroll-{}", std::process::id()));
+        let dir = crate::testdir::root().join(format!("imkr-scroll-{}", std::process::id()));
         let state = dir.join("work.json");
         write_scrollback(&state, 1, "one\ntwo").unwrap();
         write_scrollback(&state, 2, "other").unwrap();

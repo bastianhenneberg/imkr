@@ -917,7 +917,7 @@ mod tests {
 
     #[test]
     fn the_keeper_is_told_once_and_only_of_an_answer_that_landed() {
-        let dir = std::env::temp_dir().join(format!("imkr-tell-{}", std::process::id()));
+        let dir = crate::testdir::root().join(format!("imkr-tell-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let file = dir.join("keeper.json");
         change(&file, |b| {
@@ -1135,7 +1135,7 @@ mod tests {
 
     #[test]
     fn a_board_survives_being_changed_under_its_lock() {
-        let dir = std::env::temp_dir().join(format!("imkr-questions-{}", std::process::id()));
+        let dir = crate::testdir::root().join(format!("imkr-questions-{}", std::process::id()));
         let file = dir.join("s.json");
         let _ = std::fs::remove_dir_all(&dir);
         let id = change(&file, |b| {

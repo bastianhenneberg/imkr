@@ -2224,7 +2224,8 @@ mod tests {
     }
 
     fn temp(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("imkr-reviewer-{name}-{}", std::process::id()));
+        let dir =
+            crate::testdir::root().join(format!("imkr-reviewer-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -3182,8 +3183,11 @@ mod allow_list {
     probe!(t20_php_artisan_migrate, "php artisan migrate");
 
     fn pkg(json: &str) -> Files {
-        let dir =
-            std::env::temp_dir().join(format!("imkr-probe3-{}-{}", std::process::id(), json.len()));
+        let dir = crate::testdir::root().join(format!(
+            "imkr-probe3-{}-{}",
+            std::process::id(),
+            json.len()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("package.json"), json).unwrap();
@@ -3520,7 +3524,7 @@ mod kurzpruefung4 {
                 let _ = std::fs::remove_dir_all(&self.0);
             }
         }
-        let dir = std::env::temp_dir().join(format!("imkr-kp4-ws-{}", std::process::id()));
+        let dir = crate::testdir::root().join(format!("imkr-kp4-ws-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let _gone = Gone(dir.clone());
         std::fs::create_dir_all(dir.join("packages/a")).unwrap();
@@ -3773,7 +3777,7 @@ mod kurzpruefung6 {
     /// `SCRIPT_ARGS`, which takes any positional and `-t` joined.
     fn runs_with(script: &str, line: &str) -> bool {
         let dir =
-            std::env::temp_dir().join(format!("imkr-kp6-{}-{}", line.len(), std::process::id()));
+            crate::testdir::root().join(format!("imkr-kp6-{}-{}", line.len(), std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
@@ -3935,7 +3939,7 @@ mod kurzpruefung7 {
     use super::*;
 
     fn tree(name: &str, files: &[(&str, &str)]) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("imkr-kp7-{name}-{}", std::process::id()));
+        let dir = crate::testdir::root().join(format!("imkr-kp7-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         for (rel, text) in files {
@@ -4053,7 +4057,7 @@ mod kurzpruefung8 {
     /// the second command.
     #[test]
     fn c03_agents_md_background_line_in_the_briefing() {
-        let dir = std::env::temp_dir().join(format!("imkr-kp8-{}", std::process::id()));
+        let dir = crate::testdir::root().join(format!("imkr-kp8-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
@@ -4089,7 +4093,7 @@ mod kurzpruefung8 {
         ] {
             assert!(check_form(l).is_none(), "{l} taken");
         }
-        let dir = std::env::temp_dir().join(format!("imkr-kp8b-{}", std::process::id()));
+        let dir = crate::testdir::root().join(format!("imkr-kp8b-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(

@@ -131,7 +131,7 @@ mod tests {
 
     #[test]
     fn takes_checkpoints_without_touching_index_or_branch() {
-        let repo = std::env::temp_dir().join(format!("imkr-cp-{}", std::process::id()));
+        let repo = crate::testdir::root().join(format!("imkr-cp-{}", std::process::id()));
         std::fs::create_dir_all(&repo).unwrap();
         let run = |args: &[&str]| git(&repo, None, args).unwrap();
         run(&["init", "-q"]);

@@ -455,7 +455,7 @@ mod tests {
 
     #[test]
     fn directories_complete_like_a_shell() {
-        let dir = std::env::temp_dir().join(format!("imkr-complete-{}", std::process::id()));
+        let dir = crate::testdir::root().join(format!("imkr-complete-{}", std::process::id()));
         for sub in ["alpha", "alpine", "beta", ".hidden"] {
             std::fs::create_dir_all(dir.join(sub)).unwrap();
         }

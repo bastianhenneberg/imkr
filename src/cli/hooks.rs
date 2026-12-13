@@ -288,7 +288,7 @@ mod tests {
     /// which keep their place: Codex trusts hooks by position.
     #[test]
     fn codex_hooks_join_the_ones_there() {
-        let dir = std::env::temp_dir().join(format!("imkr-codex-hooks-{}", std::process::id()));
+        let dir = crate::testdir::root().join(format!("imkr-codex-hooks-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         assert!(
             install_codex_hooks(&dir).unwrap().is_none(),

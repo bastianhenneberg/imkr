@@ -143,7 +143,7 @@ mod tests {
 
     #[test]
     fn a_switch_of_the_account_starts_a_new_stretch() {
-        let dir = std::env::temp_dir().join(format!("imkr-sittings-{}", std::process::id()));
+        let dir = crate::testdir::root().join(format!("imkr-sittings-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut seen = Seen {
             session: "518e05aa-6de1",

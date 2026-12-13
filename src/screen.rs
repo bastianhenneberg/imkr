@@ -1474,7 +1474,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     fn fake_hyprland(monitors: &'static str) -> (Hyprland, std::path::PathBuf) {
         use std::os::unix::net::UnixListener;
-        let dir = std::env::temp_dir().join(format!(
+        let dir = crate::testdir::root().join(format!(
             "imkr-screen-test-{}-{:?}",
             std::process::id(),
             std::thread::current().id()

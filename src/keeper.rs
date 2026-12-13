@@ -1476,7 +1476,7 @@ mod tests {
     use super::*;
 
     fn temp(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("imkr-keeper-{name}-{}", std::process::id()));
+        let dir = crate::testdir::root().join(format!("imkr-keeper-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -1609,7 +1609,7 @@ mod tests {
     #[test]
     fn a_bee_gets_the_trust_its_starter_has_and_no_more() {
         use crate::account::{Account, Store};
-        let base = std::env::temp_dir().join(format!("imkr-beetrust-{}", std::process::id()));
+        let base = crate::testdir::root().join(format!("imkr-beetrust-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let store = Store {
             root: base.join("state/accounts"),
@@ -1695,7 +1695,7 @@ mod tests {
         assert!(!super::inherits(Some(&usage(90.0))));
         assert!(!super::inherits(Some(&usage(97.0))));
 
-        let base = std::env::temp_dir().join(format!("imkr-inherit-{}", std::process::id()));
+        let base = crate::testdir::root().join(format!("imkr-inherit-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let store = crate::account::Store {
             root: base.join("accounts"),
@@ -1742,7 +1742,7 @@ mod tests {
 
     #[test]
     fn a_folder_that_is_not_there_starts_nothing() {
-        let here = std::env::temp_dir().join(format!("imkr-keeper-dir-{}", std::process::id()));
+        let here = crate::testdir::root().join(format!("imkr-keeper-dir-{}", std::process::id()));
         std::fs::create_dir_all(&here).unwrap();
         assert!(existing_dir(&here).is_ok());
         let gone = here.join("not-there");
@@ -1757,7 +1757,8 @@ mod tests {
 
     #[test]
     fn a_keeper_folder_has_a_place_for_commands() {
-        let dir = std::env::temp_dir().join(format!("imkr-keeper-befehle-{}", std::process::id()));
+        let dir =
+            crate::testdir::root().join(format!("imkr-keeper-befehle-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         prepare(&dir).unwrap();
         assert!(dir.join("briefings").is_dir());

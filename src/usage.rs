@@ -783,7 +783,7 @@ mod tests {
     /// Keeping and reading the numbers again, and which window binds.
     #[test]
     fn kept_numbers_age_and_the_fullest_window_binds() {
-        let root = std::env::temp_dir().join(format!("imkr-usage-{}", std::process::id()));
+        let root = crate::testdir::root().join(format!("imkr-usage-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let window = |label: &str, used: f64| Window {
             label: label.into(),
@@ -847,7 +847,7 @@ mod tests {
 
     #[test]
     fn codex_limits_and_tokens_come_from_its_logs() {
-        let dir = std::env::temp_dir().join(format!("imkr-codex-{}", std::process::id()));
+        let dir = crate::testdir::root().join(format!("imkr-codex-{}", std::process::id()));
         let day = dir.join("2026/10/16");
         std::fs::create_dir_all(&day).unwrap();
         let now = 1_792_177_200;

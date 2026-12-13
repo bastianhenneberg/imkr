@@ -404,7 +404,7 @@ mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
     fn scratch() -> PathBuf {
-        let p = std::env::temp_dir().join(format!(
+        let p = crate::testdir::root().join(format!(
             "imkr-handoff-test-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()

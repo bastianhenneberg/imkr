@@ -530,7 +530,7 @@ mod tests {
 
     #[test]
     fn reads_model_and_context_from_the_transcript_end() {
-        let dir = std::env::temp_dir().join(format!("imkr-transcript-{}", std::process::id()));
+        let dir = crate::testdir::root().join(format!("imkr-transcript-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("t.jsonl");
         let lines = [

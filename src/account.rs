@@ -1606,7 +1606,7 @@ mod tests {
     /// subscription's (a real setup: `standard` and `bob`).
     #[test]
     fn the_same_subscription_twice_is_found_and_used_up_together() {
-        let base = std::env::temp_dir().join(format!("imkr-same-login-{}", std::process::id()));
+        let base = crate::testdir::root().join(format!("imkr-same-login-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let store = Store {
             root: base.join("state/accounts"),
@@ -1650,7 +1650,7 @@ mod tests {
     /// third account standing between them in the list.
     #[test]
     fn the_freest_account_is_picked_by_its_numbers_not_by_the_order() {
-        let base = std::env::temp_dir().join(format!("imkr-freest-{}", std::process::id()));
+        let base = crate::testdir::root().join(format!("imkr-freest-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let store = Store {
             root: base.join("state/accounts"),
@@ -1755,7 +1755,7 @@ mod tests {
     /// an account the numbers show below the threshold in every window.
     #[test]
     fn ahead_of_the_limit_only_an_account_below_the_threshold_counts() {
-        let base = std::env::temp_dir().join(format!("imkr-ahead-{}", std::process::id()));
+        let base = crate::testdir::root().join(format!("imkr-ahead-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let store = Store {
             root: base.join("state/accounts"),
@@ -1848,7 +1848,7 @@ mod tests {
     /// (otherwise `account add` removes the fresh `bob` for it).
     #[test]
     fn a_spent_login_is_no_subscription() {
-        let base = std::env::temp_dir().join(format!("imkr-spent-login-{}", std::process::id()));
+        let base = crate::testdir::root().join(format!("imkr-spent-login-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let store = Store {
             root: base.join("state/accounts"),
@@ -1884,7 +1884,7 @@ mod tests {
     /// `~/.claude` without a login of its own is no account in the list.
     #[test]
     fn every_account_keeps_its_name() {
-        let base = std::env::temp_dir().join(format!("imkr-names-{}", std::process::id()));
+        let base = crate::testdir::root().join(format!("imkr-names-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let store = Store {
             root: base.join("state/accounts"),
@@ -1956,7 +1956,7 @@ mod tests {
     /// lists say so instead of moving the mark.
     #[test]
     fn the_standard_mark_stays_where_it_was_set() {
-        let base = std::env::temp_dir().join(format!("imkr-mark-{}", std::process::id()));
+        let base = crate::testdir::root().join(format!("imkr-mark-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let store = Store {
             root: base.join("state/accounts"),
@@ -1992,7 +1992,7 @@ mod tests {
     /// machine's list does not bring the old name back.
     #[test]
     fn an_account_is_renamed_without_stopping_its_agents() {
-        let base = std::env::temp_dir().join(format!("imkr-rename-{}", std::process::id()));
+        let base = crate::testdir::root().join(format!("imkr-rename-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let store = Store {
             root: base.join("state/accounts"),
@@ -2042,7 +2042,7 @@ mod tests {
     }
 
     fn rename_world(name: &str) -> (PathBuf, Store) {
-        let base = std::env::temp_dir().join(format!("imkr-{name}-{}", std::process::id()));
+        let base = crate::testdir::root().join(format!("imkr-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let store = Store {
             root: base.join("state/accounts"),
@@ -2322,7 +2322,7 @@ mod tests {
     /// accounts without a login and providers name no side.
     #[test]
     fn moves_between_own_accounts_are_approved_ahead() {
-        let base = std::env::temp_dir().join(format!("imkr-moves-{}", std::process::id()));
+        let base = crate::testdir::root().join(format!("imkr-moves-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let store = Store {
             root: base.join("state/accounts"),
@@ -2369,7 +2369,7 @@ mod tests {
     /// folder above), and touches nothing else.
     #[test]
     fn a_switch_carries_the_trust_in_exactly_this_folder() {
-        let base = std::env::temp_dir().join(format!("imkr-trust-{}", std::process::id()));
+        let base = crate::testdir::root().join(format!("imkr-trust-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let store = Store {
             root: base.join("state/accounts"),
@@ -2424,7 +2424,7 @@ mod tests {
     /// resets further ahead than a week.
     #[test]
     fn a_reset_further_ahead_than_a_week_is_no_reset() {
-        let base = std::env::temp_dir().join(format!("imkr-reset-{}", std::process::id()));
+        let base = crate::testdir::root().join(format!("imkr-reset-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let store = Store {
             root: base.join("state/accounts"),
@@ -2501,7 +2501,7 @@ mod tests {
     /// the user means to start in.
     #[test]
     fn a_default_account_and_names_by_subscription() {
-        let base = std::env::temp_dir().join(format!("imkr-default-{}", std::process::id()));
+        let base = crate::testdir::root().join(format!("imkr-default-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let store = Store {
             root: base.join("state/accounts"),
@@ -2537,7 +2537,7 @@ mod tests {
     /// default not logged in here does not count yet.
     #[test]
     fn lists_from_another_machine_are_joined() {
-        let base = std::env::temp_dir().join(format!("imkr-merge-{}", std::process::id()));
+        let base = crate::testdir::root().join(format!("imkr-merge-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let store = Store {
             root: base.join("state/accounts"),
@@ -2588,7 +2588,7 @@ model = "qwen3-coder"
 
     #[test]
     fn codex_logins_are_read_from_the_id_token() {
-        let base = std::env::temp_dir().join(format!("imkr-codex-login-{}", std::process::id()));
+        let base = crate::testdir::root().join(format!("imkr-codex-login-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let store = Store {
             root: base.join("state/accounts"),
@@ -2610,7 +2610,7 @@ model = "qwen3-coder"
 
     #[test]
     fn accounts_share_all_but_their_login() {
-        let base = std::env::temp_dir().join(format!("imkr-accounts-{}", std::process::id()));
+        let base = crate::testdir::root().join(format!("imkr-accounts-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let store = Store {
             root: base.join("state/accounts"),
@@ -2776,7 +2776,7 @@ model = "qwen3-coder"
     /// session ID”).
     #[test]
     fn a_conversation_that_was_never_saved_is_seen_as_missing() {
-        let base = std::env::temp_dir().join(format!("imkr-resume-{}", std::process::id()));
+        let base = crate::testdir::root().join(format!("imkr-resume-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let store = Store {
             root: base.join("state/accounts"),

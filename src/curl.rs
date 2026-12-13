@@ -157,7 +157,7 @@ mod tests {
     /// nothing, and echoes stdin back through `--data-binary`'s twin, `-T`.
     #[test]
     fn config_through_the_pipe_and_body_through_stdin() {
-        let dir = std::env::temp_dir().join(format!("imkr-curl-run-{}", std::process::id()));
+        let dir = crate::testdir::root().join(format!("imkr-curl-run-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let out = dir.join("got");
         // Four mebibytes: more than a pipe holds, so both ends must flow.

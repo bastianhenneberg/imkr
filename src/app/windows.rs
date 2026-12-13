@@ -821,7 +821,7 @@ mod tests {
     /// when git is done.
     #[test]
     fn a_slow_git_holds_up_no_frame() {
-        let world = std::env::temp_dir().join(format!("imkr-slow-git-{}", std::process::id()));
+        let world = crate::testdir::root().join(format!("imkr-slow-git-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&world);
         let repo = world.join("repo");
         std::fs::create_dir_all(&repo).unwrap();

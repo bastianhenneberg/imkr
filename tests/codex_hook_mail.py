@@ -278,6 +278,11 @@ trust_level = "trusted"
                     os.kill(int(entry.name), signal.SIGTERM)
             except (FileNotFoundError, ProcessLookupError, PermissionError):
                 pass
+        # /tmp is memory here: a world left behind stays in RAM or swap.
+        if os.environ.get('KEEP_WORLD'):
+            print(f'world kept: {root}', flush=True)
+        else:
+            shutil.rmtree(root, ignore_errors=True)
 
 
 if __name__ == '__main__':

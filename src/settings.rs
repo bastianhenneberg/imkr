@@ -732,7 +732,7 @@ mod tests {
 
     #[test]
     fn apply_backs_up_and_keeps_age() {
-        let root = std::env::temp_dir().join(format!("imkr-settings-{}", std::process::id()));
+        let root = crate::testdir::root().join(format!("imkr-settings-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("templates")).unwrap();
         let config = root.join("config.toml");

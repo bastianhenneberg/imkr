@@ -539,7 +539,7 @@ mod tests {
     }
 
     fn scratch(test: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("imkr-live-{test}-{}", std::process::id()));
+        let dir = crate::testdir::root().join(format!("imkr-live-{test}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
     }

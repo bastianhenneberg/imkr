@@ -525,7 +525,8 @@ pub(crate) mod tests {
 
     #[test]
     fn the_key_goes_in_a_header_and_never_into_an_error() {
-        let dir = std::env::temp_dir().join(format!("imkr-transcribe-key-{}", std::process::id()));
+        let dir =
+            crate::testdir::root().join(format!("imkr-transcribe-key-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("key");
         std::fs::write(&file, "sk-secret-123\n").unwrap();

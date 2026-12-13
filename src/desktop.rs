@@ -439,7 +439,7 @@ mod tests {
     }
     #[test]
     fn remote_notifier_has_one_owner_and_failover() {
-        let path = std::env::temp_dir().join(format!("imkr-desktop-lock-{}", std::process::id()));
+        let path = crate::testdir::root().join(format!("imkr-desktop-lock-{}", std::process::id()));
         let first = lock(&path).unwrap().unwrap();
         for _ in 0..15 {
             assert!(lock(&path).unwrap().is_none());
