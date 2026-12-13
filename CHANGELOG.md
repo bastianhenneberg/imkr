@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.182 — 2026-12-13
 
 - The sidebar's width can be changed: drag its edge towards the panes, or in the sidebar
   (`Ctrl+B e`) press Ctrl+←/→ for one column, Alt+←/→ for five, as for panes; the panes
