@@ -59,10 +59,102 @@ const HEAD_WITHIN: Duration = Duration::from_secs(20);
 /// before pairing (`/pair`), so without a ceiling anyone who reaches the port
 /// could open threads until the machine runs out.
 const MAX_CONNECTIONS: usize = 64;
-/// Connections being served now.
-static OPEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// Of those, from one address (an IPv6 /64) at once: one that opens
+/// connections and sends nothing cannot keep the others out.
+const PER_ADDRESS: usize = 16;
+/// Connections being served now, plain and TLS.
+static CONNECTIONS: Budget = Budget::new(MAX_CONNECTIONS, PER_ADDRESS);
+/// A paired device's connections that stay open (`/api/events`,
+/// `/api/watch`, a terminal's `/ws`): a budget of their own, so a full
+/// `CONNECTIONS` does not cut a phone off, and they do not fill it.
+static STREAMS: Budget = Budget::new(32, 8);
 
-/// A place among the `MAX_CONNECTIONS`, given back when dropped.
+/// Places for connections, `max` in all and `per_address` for one
+/// address, as (address, how many).
+struct Budget {
+    max: usize,
+    per_address: usize,
+    open: std::sync::Mutex<Vec<(IpAddr, usize)>>,
+}
+
+impl Budget {
+    const fn new(max: usize, per_address: usize) -> Self {
+        Self {
+            max,
+            per_address,
+            open: std::sync::Mutex::new(Vec::new()),
+        }
+    }
+
+    /// A place for a connection from `ip`, `None` when the budget or that
+    /// address's share of it is full.
+    fn take(&'static self, ip: IpAddr) -> Option<Place> {
+        let key = address_key(ip);
+        let mut open = self.open.lock_ok();
+        let all: usize = open.iter().map(|(_, n)| n).sum();
+        let at = open.iter().position(|(k, _)| *k == key);
+        let mine = at.map_or(0, |i| open[i].1);
+        if all >= self.max || mine >= self.per_address {
+            return None;
+        }
+        match at {
+            Some(i) => open[i].1 += 1,
+            None => open.push((key, 1)),
+        }
+        Some(Place { budget: self, key })
+    }
+
+    #[cfg(test)]
+    fn open(&self) -> usize {
+        self.open.lock_ok().iter().map(|(_, n)| n).sum()
+    }
+}
+
+/// How connections are counted by address: an IPv4 address alone, IPv6 by
+/// its /64, which one machine has for itself and makes up addresses in.
+fn address_key(ip: IpAddr) -> IpAddr {
+    match ip.to_canonical() {
+        IpAddr::V6(v6) => {
+            let mut bytes = v6.octets();
+            bytes[8..].fill(0);
+            IpAddr::from(bytes)
+        }
+        v4 @ IpAddr::V4(_) => v4,
+    }
+}
+
+/// A connection's place in a `Budget`, given back when dropped.
+struct Place {
+    budget: &'static Budget,
+    key: IpAddr,
+}
+
+impl Place {
+    /// This connection as a paired device's lasting one: a place in
+    /// `streams` instead of this one, or `None` when that is full.
+    fn into_stream(self, streams: &'static Budget) -> Option<Place> {
+        streams.take(self.key)
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let mut open = self.budget.open.lock_ok();
+        if let Some(i) = open.iter().position(|(k, _)| *k == self.key) {
+            open[i].1 -= 1;
+            if open[i].1 == 0 {
+                open.swap_remove(i);
+            }
+        }
+    }
+}
+
+/// Whether `request` asks for a connection that stays open.
+fn lasting(request: &HttpRequest) -> bool {
+    request.method == "GET" && matches!(request.path.as_str(), "/api/events" | "/api/watch" | "/ws")
+}
+
+/// A place among `max` of something, given back when dropped.
 struct Slot(&'static std::sync::atomic::AtomicUsize);
 
 impl Slot {
@@ -501,7 +593,11 @@ fn serve(asked: Option<&str>, background: bool) -> Result<()> {
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
         // Full: the connection is closed unanswered rather than queued.
-        let Some(slot) = Slot::take(&OPEN, MAX_CONNECTIONS) else {
+        let Some(place) = stream
+            .peer_addr()
+            .ok()
+            .and_then(|peer| CONNECTIONS.take(peer.ip()))
+        else {
             continue;
         };
         let offered = tls.as_ref().and_then(|tls| {
@@ -510,10 +606,7 @@ fn serve(asked: Option<&str>, background: bool) -> Result<()> {
         });
         let _ = std::thread::Builder::new()
             .name("remote".into())
-            .spawn(move || {
-                let _slot = slot;
-                handle(stream, offered);
-            });
+            .spawn(move || handle(stream, offered, place));
     }
     Ok(())
 }
@@ -563,22 +656,25 @@ struct TlsOffer {
 }
 
 /// Serves the apps' API over TLS, one thread a connection, within the same
-/// `MAX_CONNECTIONS` as the page.
+/// `CONNECTIONS` as the page.
 fn serve_tls(listener: &TcpListener, certificate: &crate::remote_tls::Served, offer: TlsOffer) {
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
-        let Some(slot) = Slot::take(&OPEN, MAX_CONNECTIONS) else {
+        let Some(place) = stream
+            .peer_addr()
+            .ok()
+            .and_then(|peer| CONNECTIONS.take(peer.ip()))
+        else {
             continue;
         };
         let served = certificate.current();
         let _ = std::thread::Builder::new()
             .name("remote-tls".into())
-            .spawn(move || {
-                let _slot = slot;
-                match served {
-                    Ok((config, fingerprint)) => handle_tls(stream, config, fingerprint, offer),
-                    Err(e) => log("-", &format!("TLS: {e:#}")),
+            .spawn(move || match served {
+                Ok((config, fingerprint)) => {
+                    handle_tls(stream, config, fingerprint, offer, place);
                 }
+                Err(e) => log("-", &format!("TLS: {e:#}")),
             });
     }
 }
@@ -1682,7 +1778,7 @@ struct Here {
 }
 
 /// Answers one connection; what goes wrong goes into the log.
-fn handle(stream: TcpStream, tls: Option<(TlsOffer, String)>) {
+fn handle(stream: TcpStream, tls: Option<(TlsOffer, String)>, place: Place) {
     let peer = stream
         .peer_addr()
         .map_or("?".into(), |addr| addr.ip().to_string());
@@ -1702,6 +1798,12 @@ fn handle(stream: TcpStream, tls: Option<(TlsOffer, String)>) {
             tls,
             tell: crate::question::tell_keeper,
             dictation: crate::config::Config::load().0.transcribe,
+        };
+        let Some(_place) = place_for(place, &request, &here.dir) else {
+            return Ok(
+                Response::error("503 Service Unavailable", "too many live connections")
+                    .write_to(&mut stream)?,
+            );
         };
         if (request.method.as_str(), request.path.as_str()) == ("GET", "/api/events") {
             stream.set_write_timeout(Some(Duration::from_secs(30)))?;
@@ -1739,6 +1841,17 @@ fn handle(stream: TcpStream, tls: Option<(TlsOffer, String)>) {
     }
 }
 
+/// The place `request` is served in: a paired device's lasting connection
+/// moves from `CONNECTIONS` to `STREAMS` (`None` when that is full),
+/// everything else keeps `place`.
+fn place_for(place: Place, request: &HttpRequest, dir: &Path) -> Option<Place> {
+    if lasting(request) && request.device(dir).is_some() {
+        place.into_stream(&STREAMS)
+    } else {
+        Some(place)
+    }
+}
+
 /// Answers one connection on the apps' TLS port: the handshake with this
 /// machine's certificate, then only the apps' API (`/api/…`). The page and
 /// its terminals stay on the plain port.
@@ -1747,6 +1860,7 @@ fn handle_tls(
     config: std::sync::Arc<rustls::ServerConfig>,
     fingerprint: String,
     offer: TlsOffer,
+    place: Place,
 ) {
     let peer = stream
         .peer_addr()
@@ -1768,6 +1882,14 @@ fn handle_tls(
             tls: Some((offer, fingerprint)),
             tell: crate::question::tell_keeper,
             dictation: crate::config::Config::load().0.transcribe,
+        };
+        let Some(_place) = place_for(place, &request, &here.dir) else {
+            let stream = reader.get_mut();
+            Response::error("503 Service Unavailable", "too many live connections")
+                .write_to(stream)?;
+            stream.conn.send_close_notify();
+            stream.flush()?;
+            return Ok(());
         };
         if (request.method.as_str(), request.path.as_str()) == ("GET", "/api/events") {
             let stream = reader.get_mut();
@@ -4905,6 +5027,73 @@ mod tests {
             Some(Duration::from_secs(30))
         );
         client.join().unwrap();
+    }
+
+    /// One address gets its share of the connections, not all of them:
+    /// the measured case was 64 idle connections from one address and the
+    /// 65th, anyone's, closed unanswered.
+    #[test]
+    fn one_address_takes_only_its_share() {
+        static BUDGET: Budget = Budget::new(4, 2);
+        let ip = |text: &str| text.parse::<IpAddr>().unwrap();
+        let first = BUDGET.take(ip("192.168.1.66")).unwrap();
+        let _second = BUDGET.take(ip("192.168.1.66")).unwrap();
+        assert!(BUDGET.take(ip("192.168.1.66")).is_none());
+        assert!(BUDGET.take(ip("::ffff:192.168.1.66")).is_none());
+        let _phone = BUDGET.take(ip("100.64.1.2")).unwrap();
+        let _page = BUDGET.take(ip("127.0.0.1")).unwrap();
+        // Full in all.
+        assert!(BUDGET.take(ip("100.64.1.3")).is_none());
+        drop(first);
+        assert!(BUDGET.take(ip("192.168.1.66")).is_some());
+    }
+
+    /// An IPv6 host makes up addresses in its /64: they count as one.
+    #[test]
+    fn an_ipv6_network_counts_as_one_address() {
+        static BUDGET: Budget = Budget::new(8, 2);
+        let ip = |text: &str| text.parse::<IpAddr>().unwrap();
+        let _a = BUDGET.take(ip("2001:db8:1:2::1")).unwrap();
+        let _b = BUDGET.take(ip("2001:db8:1:2:aaaa:bbbb:cccc:dddd")).unwrap();
+        assert!(BUDGET.take(ip("2001:db8:1:2:1234::9")).is_none());
+        let other = BUDGET.take(ip("2001:db8:1:3::1"));
+        assert!(other.is_some());
+        assert_eq!(BUDGET.open(), 3);
+    }
+
+    /// A paired device's live connection moves to `STREAMS`, giving its
+    /// place among the connections back; anyone else's stays where it is.
+    #[test]
+    fn a_paired_stream_leaves_the_connections_budget() {
+        static GENERAL: Budget = Budget::new(4, 4);
+        let here = here("streams-budget");
+        with_device(&here, "phone", &"f".repeat(64));
+        let ip: IpAddr = "100.64.1.2".parse().unwrap();
+        let request = |path: &str, token: &str| HttpRequest {
+            peer: ip.to_string(),
+            method: "GET".into(),
+            path: path.into(),
+            query: HashMap::new(),
+            headers: [("authorization".to_owned(), format!("Bearer {token}"))].into(),
+            body: Vec::new(),
+        };
+        let streams_before = STREAMS.open();
+        for path in ["/api/events", "/api/watch", "/ws"] {
+            let place = GENERAL.take(ip).unwrap();
+            let place = place_for(place, &request(path, &"f".repeat(64)), &here.dir).unwrap();
+            assert!(std::ptr::eq(place.budget, &raw const STREAMS), "{path}");
+            assert_eq!(GENERAL.open(), 0, "{path}");
+            assert_eq!(STREAMS.open(), streams_before + 1, "{path}");
+        }
+        for (path, token) in [
+            ("/api/events", "0".repeat(64)),
+            ("/api/state", "f".repeat(64)),
+        ] {
+            let place = GENERAL.take(ip).unwrap();
+            let place = place_for(place, &request(path, &token), &here.dir).unwrap();
+            assert!(std::ptr::eq(place.budget, &raw const GENERAL), "{path}");
+        }
+        let _ = std::fs::remove_dir_all(&here.dir);
     }
 
     #[test]
