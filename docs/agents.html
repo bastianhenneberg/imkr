@@ -777,9 +777,15 @@ the sidebar, <code>Ctrl+B S</code>, <code>Ctrl+B A</code>, <code>imkr ls</code>,
 its machine; its own bar and terminal title carry the mark too, so you know which window you talk
 to. A keeper is always at the root of its machine's tree, also one another keeper started.
 The mark is kept with the session, through restarts, <code>imkr update</code> and <code>imkr revive</code>.
+A session that starts a bee with <code>imkr spawn</code> is a keeper's from then on, also one not begun
+with <code>imkr keeper</code> and a bee that starts bees of its own (it heads them as their own tree; its
+line still says <code>by</code> whom it was started). With <code>--host</code> the mark goes to the session that ran
+the command, on its own machine.
 <code>imkr keeper --mark [SESSION]</code> marks one afterwards (this one without a name), <code>--unmark</code> takes
-it off; in <code>Ctrl+B S</code>, <code>f</code> does both for the selected session, on other machines too. Bees need no mark of their own: they sit under their keeper, as every session started
-for another does.</p>
+it off; in <code>Ctrl+B S</code>, <code>f</code> does both for the selected session, on other machines too. Taken off
+by hand, the mark stays off when that session starts its next bee, until it is marked again.
+Bees need no mark of their own: they sit under their keeper, as every session started for
+another does.</p>
 <p>From the keeper, one command starts a bee:</p>
 <pre><code class="language-bash">imkr spawn api-fix --brief briefings/api-fix.md --dir ~/src/api --worktree --task 9133
 imkr spawn api-fix --brief briefings/api-fix.md --host server --dir ~/src/api

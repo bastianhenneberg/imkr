@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- A session that starts a bee with `imkr spawn` is a keeper's from then on (⚑ in the app, the
+  sidebar, `imkr ls` and its bar), also when it was not begun with `imkr keeper`; a bee that
+  starts bees becomes a keeper of its own tree. A session whose mark was taken off by hand
+  (`imkr keeper --unmark`, `f` in `Ctrl+B S`) stays unmarked when it starts more bees, across
+  restarts, until it is marked again.
+
 ## 0.21.183 — 2026-12-13
 
 - The sidebar's session tree can show fewer sessions: **here** (the session you are in with its
