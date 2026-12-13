@@ -1,7 +1,7 @@
 """End to end for starting and closing sessions, windows and panes from the phone: a phone paired
 with machine A starts a session there and on machine B behind it, splits its pane, opens a
 window, closes a pane, a window and the session, through `imkr remote` on A and ssh to B.
-Machine C runs an imkr from before `start`, `split` and `close`: the phone is told it is too old,
+Machine C runs an imkr from before `dirs`, `start`, `split` and `close`: the phone is told it is too old,
 nothing else. A folder with shell characters is refused before anything starts or goes to ssh.
 
 The machines are three test worlds on this one; an ssh shim runs the command in the world it
@@ -139,11 +139,11 @@ def world(name, extra=''):
 a, env_a = world('proofbox', f'remote_listen = "127.0.0.1:{PORT}"\nhosts = ["boxb", "boxc"]\n')
 b, env_b = world('boxb')
 c, env_c = world('boxc')
-# B runs this imkr; C one from before `start`, `split` and `close`, which knows the rest.
+# B runs this imkr; C one from before `dirs`, `start`, `split` and `close`, which knows the rest.
 (b / '.local/bin/imkr').symlink_to(IMKR)
 (c / '.local/bin/imkr').write_text(f'''#!/bin/sh
 for word in "$@"; do
-    case "$word" in start|split|close) echo "unknown arguments: $*" >&2; exit 1;; esac
+    case "$word" in dirs|start|split|close) echo "unknown arguments: $*" >&2; exit 1;; esac
 done
 exec {IMKR} "$@"
 ''')
@@ -175,6 +175,16 @@ def api(path, body, token=None):
     conn.request('POST', path, json.dumps(body), headers)
     answer = conn.getresponse()
     return answer.status, json.loads(answer.read() or b'{}')
+
+def seen_on(host, session):
+    """The panes the phone sees in `session` on `host`, as `GET /api/state` says now."""
+    conn = http.client.HTTPConnection('127.0.0.1', PORT, timeout=30)
+    conn.request('GET', '/api/state', headers={'Authorization': 'Bearer ' + token})
+    state = json.loads(conn.getresponse().read() or b'{}')
+    for machine in state.get('hosts', []):
+        if machine['host'] == host:
+            return next((s['panes'] for s in machine['sessions'] if s['name'] == session), 0)
+    return None
 
 def running(env):
     return [s['name'] for s in json.loads(cli(env, 'ls', '--json').stdout or '[]') if not s.get('dormant')]
@@ -301,15 +311,19 @@ try:
     status, beside = api('/api/split', {'host': 'boxb', 'session': 'bnew', 'pane': there.get('pane'),
                                         'how': 'beside'}, token)
     check('split on B: at once, beside', status == 200 and len(panes(env_b, 'bnew')) == 2, (status, beside))
+    # The phone reads it back at once, not one look around (15 s) later.
+    check('split on B: the phone sees it at once', seen_on('boxb', 'bnew') == 2, seen_on('boxb', 'bnew'))
     status, said = api('/api/close', {'host': 'boxb', 'session': 'bnew', 'close': 'pane',
                                       'pane': beside.get('pane')}, token)
     check('close on B: a pane', status == 200 and len(panes(env_b, 'bnew')) == 1, (status, said))
+    check('close on B: the phone sees it at once', seen_on('boxb', 'bnew') == 1, seen_on('boxb', 'bnew'))
     status, said = api('/api/close', {'host': 'boxb', 'session': 'bnew', 'close': 'session'}, token)
     check('close on B: the session', status == 200 and 'bnew' not in running(env_b), (status, running(env_b)))
 
     # C's imkr is from before: told so, in a line, and nothing there changed.
     c_before = panes(env_c, 'cwork')
-    for path, body in (('/api/start', {'host': 'boxc', 'dir': '~/proj'}),
+    for path, body in (('/api/dirs', {'host': 'boxc', 'dir': '~'}),
+                       ('/api/start', {'host': 'boxc', 'dir': '~/proj'}),
                        ('/api/split', {'host': 'boxc', 'session': 'cwork', 'pane': 0, 'how': 'below'}),
                        ('/api/close', {'host': 'boxc', 'session': 'cwork', 'close': 'pane', 'pane': 0})):
         status, said = api(path, body, token)

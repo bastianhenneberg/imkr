@@ -2228,7 +2228,8 @@ fn dirs(body: &[u8]) -> Response {
     }
     let names = if let Some(host) = &asked.host {
         known_host(host).and_then(|()| {
-            let out = crate::client::remote_output(host, &["dirs", &asked.dir], "")?;
+            let out = crate::client::remote_output(host, &["dirs", &asked.dir], "")
+                .map_err(|e| older_there(host, e))?;
             serde_json::from_str::<Vec<String>>(out.trim())
                 .with_context(|| format!("{host} answered {:?}", out.trim()))
         })
@@ -2309,6 +2310,7 @@ fn start(body: &[u8], device: &str) -> Response {
                     .lock_ok()
                     .push((host.clone(), session.to_owned()));
             }
+            ask_again(host);
             Ok(value)
         })
     } else {
@@ -2358,6 +2360,7 @@ fn split(body: &[u8]) -> Response {
             }
             let out =
                 crate::client::remote_output(host, &args, "").map_err(|e| older_there(host, e))?;
+            ask_again(host);
             serde_json::from_str::<serde_json::Value>(out.trim())
                 .with_context(|| format!("{host} answered {:?}", out.trim()))
         })
@@ -2431,9 +2434,9 @@ fn close(body: &[u8], device: &str) -> Response {
                 }
                 None => args.push("kill-server"),
             }
-            crate::client::remote_output(host, &args, "")
-                .map(drop)
-                .map_err(|e| older_there(host, e))
+            crate::client::remote_output(host, &args, "").map_err(|e| older_there(host, e))?;
+            ask_again(host);
+            Ok(())
         })
     } else {
         session_path(&asked.session).and_then(|path| match what {
@@ -2880,7 +2883,33 @@ fn other_machines() -> Vec<protocol::HostInfo> {
             add_machine(&mut found, host);
         }
     }
-    if asked { found } else { polled_machines() }
+    let mut found = if asked { found } else { polled_machines() };
+    for (fresh, at) in ASKED_AGAIN.lock_ok().iter() {
+        if at.elapsed() < HOSTS_EVERY
+            && let Some(known) = found.iter_mut().find(|h| h.host == fresh.host)
+        {
+            *known = fresh.clone();
+        }
+    }
+    found
+}
+
+/// A machine's sessions as asked right after the phone changed something
+/// there, with when: newer than the look around, they count over it for
+/// `HOSTS_EVERY`, so the phone sees the change at once.
+static ASKED_AGAIN: std::sync::Mutex<Vec<(protocol::HostInfo, std::time::Instant)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Asks `host` for its sessions again, after a change made there from here.
+/// Without an answer the look around stays as it was.
+fn ask_again(host: &str) {
+    let Ok(sessions) = crate::client::remote_sessions(host) else {
+        return;
+    };
+    let fresh = protocol::HostInfo::answered(host.to_owned(), Ok(sessions));
+    let mut asked = ASKED_AGAIN.lock_ok();
+    asked.retain(|(known, at)| known.host != host && at.elapsed() < HOSTS_EVERY);
+    asked.push((fresh, std::time::Instant::now()));
 }
 
 /// Adds `host` to the machines `found` so far, once: what one session got
