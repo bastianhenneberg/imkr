@@ -1364,9 +1364,13 @@ pub(crate) trait Socket: Read + Write {
     fn until(&mut self, _deadline: Option<Instant>) {}
 }
 
-impl Socket for TcpStream {
+impl Socket for Timed {
     fn tcp(&self) -> &TcpStream {
-        self
+        &self.tcp
+    }
+
+    fn until(&mut self, deadline: Option<Instant>) {
+        self.until = deadline;
     }
 }
 
@@ -1383,15 +1387,15 @@ impl Socket for rustls::StreamOwned<rustls::ServerConnection, Timed> {
     }
 }
 
-/// The TCP socket under TLS, whose reads give up at a deadline while one
-/// is set (`Socket::until`).
+/// A TCP socket whose reads give up at a deadline while one is set
+/// (`Socket::until`): what a request is read from, plain or under TLS.
 pub(crate) struct Timed {
     tcp: TcpStream,
     until: Option<Instant>,
 }
 
 impl Timed {
-    fn new(tcp: TcpStream) -> Self {
+    pub(crate) fn new(tcp: TcpStream) -> Self {
         Self { tcp, until: None }
     }
 }
@@ -1421,31 +1425,40 @@ impl Write for Timed {
 
 /// The request coming in, `None` when the connection closes before it.
 pub(crate) fn read_request<S: Socket>(reader: &mut BufReader<S>) -> Result<Option<HttpRequest>> {
-    read_request_within(reader, HEAD_WITHIN, |_| false)
+    read_request_within(reader, HEAD_WITHIN, |_| None)
 }
+
+/// How long a recording to dictate may take to come in, head and body:
+/// up to `transcribe::MAX_AUDIO` over a slow mobile link.
+const DICTATION_WITHIN: Duration = Duration::from_secs(120);
 
 /// `read_request` for `imkr remote`: a paired device may also send a
 /// recording to dictate (`POST /api/dictate`), up to
 /// `transcribe::MAX_AUDIO`. Everyone else, and every other request, stays
-/// under `MAX_BODY`, so nobody unpaired makes the server hold megabytes.
+/// under `MAX_BODY`, so nobody unpaired makes the server hold megabytes,
+/// and within `HEAD_WITHIN`; a recording within `DICTATION_WITHIN`.
 fn read_app_request<S: Socket>(
     reader: &mut BufReader<S>,
     dir: &Path,
 ) -> Result<Option<HttpRequest>> {
     read_request_within(reader, HEAD_WITHIN, |head| {
-        (head.method.as_str(), head.path.as_str()) == ("POST", "/api/dictate")
-            && head.device(dir).is_some()
+        ((head.method.as_str(), head.path.as_str()) == ("POST", "/api/dictate")
+            && head.device(dir).is_some())
+        .then_some(DICTATION_WITHIN)
     })
 }
 
-/// `read_request`, with `within` for the whole head: the read timeout is set
-/// to what is left before every read, so a trickle of bytes cannot stretch it.
+/// `read_request`, with `within` for the whole request, head and body:
+/// every read waits only for what is left (`Timed`), so a trickle of bytes
+/// cannot stretch it. A request `large` takes (it gives how long all of it
+/// may take) may carry up to `transcribe::MAX_AUDIO`.
 pub(crate) fn read_request_within<S: Socket>(
     reader: &mut BufReader<S>,
     within: Duration,
-    large: impl Fn(&HttpRequest) -> bool,
+    large: impl Fn(&HttpRequest) -> Option<Duration>,
 ) -> Result<Option<HttpRequest>> {
-    let deadline = std::time::Instant::now() + within;
+    let started = std::time::Instant::now();
+    let deadline = started + within;
     let before_timeout = reader.get_ref().tcp().read_timeout()?;
     reader.get_mut().until(Some(deadline));
     let mut head = Vec::new();
@@ -1455,7 +1468,6 @@ pub(crate) fn read_request_within<S: Socket>(
         if left.is_zero() {
             bail!("request head not complete within {} s", within.as_secs());
         }
-        reader.get_ref().tcp().set_read_timeout(Some(left))?;
         let buffer = reader.fill_buf()?;
         if buffer.is_empty() {
             if head.is_empty() {
@@ -1478,8 +1490,6 @@ pub(crate) fn read_request_within<S: Socket>(
             line_start = head.len();
         }
     }
-    reader.get_mut().until(None);
-    reader.get_ref().tcp().set_read_timeout(before_timeout)?;
     let head = String::from_utf8_lossy(&head);
     let mut lines = head.lines();
     let first = lines.next().unwrap_or_default();
@@ -1505,7 +1515,8 @@ pub(crate) fn read_request_within<S: Socket>(
         headers,
         body: Vec::new(),
     };
-    let limit = if length > MAX_BODY && large(&request) {
+    let large = (length > MAX_BODY).then(|| large(&request)).flatten();
+    let limit = if large.is_some() {
         crate::transcribe::MAX_AUDIO
     } else {
         MAX_BODY
@@ -1513,8 +1524,15 @@ pub(crate) fn read_request_within<S: Socket>(
     if length > limit {
         bail!("body too long");
     }
+    if let Some(within) = large {
+        reader.get_mut().until(Some(started + within));
+    }
     request.body = vec![0; length];
-    reader.read_exact(&mut request.body)?;
+    reader
+        .read_exact(&mut request.body)
+        .context("body not complete in time")?;
+    reader.get_mut().until(None);
+    reader.get_ref().tcp().set_read_timeout(before_timeout)?;
     Ok(Some(request))
 }
 
@@ -1670,7 +1688,7 @@ fn handle(stream: TcpStream, tls: Option<(TlsOffer, String)>) {
         .map_or("?".into(), |addr| addr.ip().to_string());
     let result = (|| -> Result<()> {
         stream.set_read_timeout(Some(Duration::from_secs(30)))?;
-        let mut reader = BufReader::new(stream.try_clone()?);
+        let mut reader = BufReader::new(Timed::new(stream.try_clone()?));
         let dir = crate::persist::state_dir()?;
         // Closed without a word: `keep_running` looking whether it runs.
         let Some(mut request) = read_app_request(&mut reader, &dir)? else {
@@ -4584,9 +4602,9 @@ mod tests {
         stream
             .set_read_timeout(Some(Duration::from_secs(30)))
             .unwrap();
-        let mut reader = BufReader::new(stream);
+        let mut reader = BufReader::new(Timed::new(stream));
         let started = std::time::Instant::now();
-        let read = read_request_within(&mut reader, Duration::from_millis(400), |_| false);
+        let read = read_request_within(&mut reader, Duration::from_millis(400), |_| None);
         assert!(read.is_err());
         assert!(
             started.elapsed() < Duration::from_secs(2),
@@ -4626,7 +4644,7 @@ mod tests {
         let connection = rustls::ServerConnection::new(config).unwrap();
         let mut reader = BufReader::new(rustls::StreamOwned::new(connection, Timed::new(stream)));
         let started = std::time::Instant::now();
-        let read = read_request_within(&mut reader, Duration::from_millis(400), |_| false);
+        let read = read_request_within(&mut reader, Duration::from_millis(400), |_| None);
         assert!(read.is_err());
         assert!(
             started.elapsed() < Duration::from_secs(2),
@@ -4636,6 +4654,75 @@ mod tests {
         drop(reader);
         client.join().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The deadline covers the body too: a head sent whole and a body a
+    /// byte at a time must not hold the connection.
+    #[test]
+    fn a_trickling_body_loses_its_connection_at_the_deadline() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = std::thread::spawn(move || {
+            let mut stream = TcpStream::connect(addr).unwrap();
+            stream
+                .write_all(b"POST /pair HTTP/1.1\r\nContent-Length: 100\r\n\r\n")
+                .unwrap();
+            for _ in 0..30 {
+                std::thread::sleep(Duration::from_millis(100));
+                if stream.write_all(b"a").is_err() {
+                    return;
+                }
+            }
+        });
+        let (stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .unwrap();
+        let mut reader = BufReader::new(Timed::new(stream));
+        let started = std::time::Instant::now();
+        let read = read_request_within(&mut reader, Duration::from_millis(400), |_| None);
+        assert!(read.is_err());
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            started.elapsed()
+        );
+        drop(reader);
+        client.join().unwrap();
+    }
+
+    /// A recording to dictate is large and comes over a phone's link: it
+    /// has the time `large` gives it, not the head's.
+    #[test]
+    fn a_recording_has_longer_than_a_head() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let size = MAX_BODY + 4;
+        let client = std::thread::spawn(move || {
+            let mut stream = TcpStream::connect(addr).unwrap();
+            let head = format!("POST /api/dictate HTTP/1.1\r\nContent-Length: {size}\r\n\r\n");
+            stream.write_all(head.as_bytes()).unwrap();
+            for _ in 0..4 {
+                std::thread::sleep(Duration::from_millis(250));
+                stream.write_all(&vec![1; size / 4]).unwrap();
+            }
+        });
+        let (stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .unwrap();
+        let mut reader = BufReader::new(Timed::new(stream));
+        let request = read_request_within(&mut reader, Duration::from_millis(400), |_| {
+            Some(Duration::from_secs(5))
+        })
+        .unwrap()
+        .unwrap();
+        assert_eq!(request.body.len(), size);
+        assert_eq!(
+            reader.get_ref().tcp().read_timeout().unwrap(),
+            Some(Duration::from_secs(30))
+        );
+        client.join().unwrap();
     }
 
     #[test]
@@ -4652,14 +4739,14 @@ mod tests {
         stream
             .set_read_timeout(Some(Duration::from_secs(30)))
             .unwrap();
-        let mut reader = BufReader::new(stream);
-        let request = read_request_within(&mut reader, Duration::from_secs(5), |_| false)
+        let mut reader = BufReader::new(Timed::new(stream));
+        let request = read_request_within(&mut reader, Duration::from_secs(5), |_| None)
             .unwrap()
             .unwrap();
         assert_eq!(request.path, "/x");
         assert_eq!(request.body, b"hi");
         assert_eq!(
-            reader.get_ref().read_timeout().unwrap(),
+            reader.get_ref().tcp().read_timeout().unwrap(),
             Some(Duration::from_secs(30))
         );
         client.join().unwrap();
@@ -5335,7 +5422,7 @@ b"}"#,
             stream
                 .set_read_timeout(Some(Duration::from_secs(10)))
                 .unwrap();
-            let mut reader = BufReader::new(stream);
+            let mut reader = BufReader::new(Timed::new(stream));
             let read = read_app_request(&mut reader, &here.dir);
             assert_eq!(
                 read.is_ok(),

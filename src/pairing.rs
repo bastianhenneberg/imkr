@@ -734,7 +734,7 @@ pub fn pair(args: &[String]) -> Result<()> {
         stream.set_nonblocking(false)?;
         stream.set_read_timeout(Some(Duration::from_secs(10)))?;
         let peer = stream.peer_addr()?.ip();
-        let mut reader = BufReader::new(stream.try_clone()?);
+        let mut reader = BufReader::new(crate::remote::Timed::new(stream.try_clone()?));
         let Ok(Some(request)) = crate::remote::read_request(&mut reader) else {
             continue;
         };
