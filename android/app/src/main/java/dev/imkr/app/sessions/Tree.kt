@@ -61,19 +61,26 @@ data class Lines(
 sealed interface Row {
     val lines: Lines
 
+    /** A machine; shut, [hidden] says what goes on in all of its sessions. */
     data class MachineRow(
         val machine: Machine,
         val home: Boolean,
         val open: Boolean,
         override val lines: Lines,
+        val hidden: Summary = Summary.NONE,
     ) : Row
 
-    /** A session; [byLines] for the line under it that says who started it. */
+    /**
+     * A session; [byLines] for the line under it that says who started it.
+     * Shut, [hidden] says what goes on in the sessions under it (its own
+     * agents keep their dots).
+     */
     data class SessionRow(
         val session: Session,
         val open: Boolean,
         override val lines: Lines,
         val byLines: Lines?,
+        val hidden: Summary = Summary.NONE,
     ) : Row
 
     /** A window of a session, the group its panes hang from. */
@@ -139,7 +146,8 @@ fun treeRows(
             val tints = roots.map { tintOf(it.session) } + listOfNotNull(Tint.Closed.takeIf { closed })
             // Home by its address, not its place: the list may show another machine alone.
             val home = machine.host == null
-            add(Row.MachineRow(machine, home, open, Lines(emptyList(), down = tints.firstOrNull())))
+            val hidden = if (open) Summary.NONE else summaryOf(machine.sessions)
+            add(Row.MachineRow(machine, home, open, Lines(emptyList(), down = tints.firstOrNull()), hidden))
             roots.forEachIndexed { j, node ->
                 addSession(node, emptyList(), next = tints.getOrNull(j + 1), Shape(folds, windows))
             }
@@ -152,6 +160,9 @@ private class Node(
     val session: Session,
 ) {
     val kids = mutableListOf<Node>()
+
+    /** Every session under it, down to the deepest. */
+    val below: List<Session> get() = kids.flatMap { listOf(it.session) + it.below }
 }
 
 /** The sessions under their starters: each under the nearest session above it that is less deep. */
@@ -195,6 +206,7 @@ private fun MutableList<Row>.addSession(
             open,
             Lines(rails, Joint(tintOf(session), next), down),
             byLines = session.by?.let { Lines(under + down) },
+            hidden = if (open) Summary.NONE else summaryOf(node.below),
         ),
     )
     windows.forEachIndexed { i, window ->

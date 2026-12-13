@@ -275,7 +275,11 @@ line, a little dimmer, has the colour of what it leads to (a window's, honey to 
 bee). Rows are 40 dp high so more fits; the arrow before a session and `?1` still take a tap
 within 48 dp. The gear in the bar opens the settings: notifications, *Unpair* set apart at the
 bottom (it asks first), and under it the app's version and the machine it is paired with. The
-arrow before a session shuts it: its windows and its bees go, the session stays. Closed and stopped sessions (◌) wait in a *Closed (n)* group
+arrow before a session shuts it: its windows and its bees go, the session stays. A shut row
+still says what goes on under it, as the sidebar's shut tabs do: a shut keeper or bee keeps its
+own dots and adds a bee and its bees' tally, a shut machine the tally of all its sessions —
+`?1 ◆2 ✗1 ●4 ✦1` is one open question, two agents waiting, one failed, four working and one
+done (idle ones are left out); a screen reader says it in words. Closed and stopped sessions (◌) wait in a *Closed (n)* group
 at the bottom of their machine, shut to begin with. What you open or shut stays so, also after
 the app restarts. Glyphs and colours are those of the TUI's built-in theme,
 on its dark background; Nerd Fonts' symbols are built in (Symbols Nerd Font Mono, MIT).

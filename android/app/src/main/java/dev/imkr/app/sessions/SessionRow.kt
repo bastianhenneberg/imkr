@@ -105,6 +105,7 @@ internal fun SessionRow(
                     QuestionsMark(session) { actions.questions(session.host, session.name) }
                 }
                 SessionName(session, Modifier.weight(1f))
+                BeesMarks(row.hidden)
             }
         }
         ByLine(row, look)
@@ -253,6 +254,22 @@ private fun SessionName(
         style = Mono,
         maxLines = 1,
     )
+}
+
+/**
+ * What the bees under a shut session do, after its own dots: a bee, then the
+ * marks ([HiddenMarks]), so they are not read as its own agents'.
+ */
+@Composable
+private fun BeesMarks(hidden: Summary) {
+    if (hidden.isEmpty) return
+    Icon(
+        painterResource(R.drawable.ic_bee),
+        contentDescription = null,
+        tint = Honey.accent,
+        modifier = Modifier.padding(start = 2.dp, end = 4.dp).size(LATER_ICON),
+    )
+    HiddenMarks(hidden)
 }
 
 /** The arrow that opens and shuts a session's panes and bees: [FOLD_WIDTH] wide, a 48 dp touch target. */

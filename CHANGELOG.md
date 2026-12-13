@@ -7,6 +7,12 @@
   starts bees stays a bee: under its keeper, with its own bees nested below. A session whose mark was taken off by hand
   (`imkr keeper --unmark`, `f` in `Ctrl+B S`) stays unmarked when it starts more bees, across
   restarts, until it is marked again.
+- App: a shut row in the session list says what goes on under it, so a folded keeper or machine
+  no longer hides work or a question. A shut keeper or bee keeps its own dots and adds a bee with
+  its bees' tally (down to the deepest), a shut machine the tally of all its sessions:
+  `?1 ◆2 ✗1 ●4 ✦1` — open questions, then agents waiting, failed, working and done, in the dots'
+  colours; idle ones are left out. A screen reader says it in words (*Under it: 1 open question,
+  2 waiting, …*). Open rows are unchanged.
 
 ## 0.21.183 — 2026-12-13
 

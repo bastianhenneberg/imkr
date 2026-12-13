@@ -175,6 +175,16 @@ class SessionsScreenTest {
         compose.onNode(open("⇄ kiserver, no sessions")).assertExists()
     }
 
+    /** Shut, a machine and a keeper say in words what goes on under them, the marks themselves are not read. */
+    @Test
+    fun `shut rows say what works and waits under them`() {
+        val folds = mapOf("machine:laptop" to false, "session::imkr" to false)
+        show(SessionsUiState.Shown(STATE, folds = folds))
+        compose.onNode(shut("⇄ laptop, Under it: 1 failed, 1 done")).assertExists()
+        compose.onNodeWithContentDescription("Under it: 1 waiting").assertExists()
+        compose.onNode(hasText("◆1", substring = true)).assertDoesNotExist()
+    }
+
     @Test
     fun `a session, a bee and a window each say what they are`() {
         show(SessionsUiState.Shown(STATE))
@@ -306,7 +316,7 @@ class SessionsScreenTest {
         show(SessionsUiState.Shown(STATE, folds = mapOf("closed:codingmachine" to true, "machine:laptop" to false)))
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("web-port", substring = true))
         compose.onNodeWithText("◌ apple-shell").assertExists()
-        compose.onNode(shut("⇄ laptop")).assertExists()
+        compose.onNode(shut("⇄ laptop, Under it: 1 failed, 1 done")).assertExists()
         compose.onNodeWithContentDescription("codex in notes, failed, for 9 seconds").assertDoesNotExist()
     }
 
@@ -329,12 +339,12 @@ class SessionsScreenTest {
             SessionsScreen(SessionsBar("codingmachine", "Pixel 8"), state, actions)
         }
         compose.onNode(open("⌂ codingmachine")).performClick()
-        compose.onNode(shut("⌂ codingmachine")).assertExists()
+        compose.onNode(shut(HOME_SHUT)).assertExists()
         compose.onNode(hasText("imkr", substring = true)).assertDoesNotExist()
         compose.runOnIdle { vm = started() }
         compose.waitForIdle()
         // A new screen with a new view model, the same preferences: still shut.
-        compose.onNode(shut("⌂ codingmachine")).assertExists()
+        compose.onNode(shut(HOME_SHUT)).assertExists()
         compose.onNode(hasText("imkr", substring = true)).assertDoesNotExist()
         assertEquals(mapOf("machine:codingmachine" to false), store.stored)
     }
@@ -600,3 +610,6 @@ class SessionsScreenTest {
         compose.onNodeWithText(said).assertExists()
     }
 }
+
+/** codingmachine of [STATE] shut, as a screen reader says it: what goes on there with it. */
+private const val HOME_SHUT = "⌂ codingmachine, Under it: 1 open question, 1 waiting, 1 working"

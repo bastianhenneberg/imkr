@@ -446,6 +446,43 @@ class ScreenshotTest {
     @Test
     fun `depth 0 to 3, the keeper shut`() = deep("tree_keeper_shut", mapOf("session::keeper" to false))
 
+    /** [BUSY] with its keeper and laptop shut: what works and waits under each, on the shut row. */
+    private fun busyShut(name: String) = busy(name, mapOf("session::imkr" to false, "machine:laptop" to false))
+
+    @Test
+    fun `a shut keeper and a shut machine say what works and waits under them`() = busyShut("shut_busy")
+
+    @Test
+    @Config(qualifiers = NARROW)
+    fun `a shut keeper and a shut machine, narrow`() = busyShut("shut_busy_narrow")
+
+    /** [BUSY] as [folds] leave it. */
+    private fun busy(
+        name: String,
+        folds: Map<String, Boolean>,
+    ) = capture(name) {
+        val bar = SessionsBar("codingmachine", "Pixel 9")
+        SessionsScreen(bar, SessionsUiState.Shown(BUSY, folds = folds), sessionActions)
+    }
+
+    /**
+     * Every bee of [BUSY] shut: only windows-port has a bee of its own, and
+     * only it says what goes on under it; the others keep their own dots.
+     */
+    @Test
+    fun `a shut bee says what its own bee does`() =
+        busy(
+            "shut_bee",
+            BUSY.machines[0]
+                .sessions
+                .filter { it.depth > 0u }
+                .associate { "session::${it.name}" to false },
+        )
+
+    @Test
+    fun `shut machines say what goes on on each`() =
+        busy("shut_machines", mapOf("machine:codingmachine" to false, "machine:laptop" to false))
+
     @Test
     fun `a 220 column pane is read at its size, its left part in view`() {
         assertEquals(220, WIDE_PANE.lines().maxOf { it.codePointCount(0, it.length) })
@@ -862,6 +899,64 @@ private val DEEP =
                             session("bee2", pane(3, "codex", 1, "bee2").doing(AgentState.IDLE, 600)).copy(depth = 2u),
                             session("bee3", pane(4, "claude", 1, "bee3").doing(AgentState.DONE, 20)).copy(depth = 3u),
                             session("other", pane(5, "zsh", 1, "other")),
+                        ),
+                    closed = emptyList(),
+                ),
+            ),
+    )
+
+/** A bee of the keeper at [depth], its one claude in [state]. */
+private fun bee(
+    name: String,
+    state: AgentState,
+    depth: Int = 1,
+) = session(name, pane(0, "claude", 1, name).doing(state, 60)).copy(depth = depth.toUByte())
+
+/**
+ * A keeper with eight bees, one of them with a bee of its own that asks
+ * (depth 2): two wait, four work, one is done, one failed, one is idle. A
+ * session of its own, and laptop with one agent working and one waiting.
+ */
+private val BUSY =
+    State(
+        machine = "codingmachine",
+        version = "0.21.183",
+        device = null,
+        machines =
+            listOf(
+                Machine(
+                    host = null,
+                    name = "codingmachine",
+                    problem = null,
+                    sessions =
+                        listOf(
+                            session(
+                                "imkr",
+                                pane(0, "claude", 1, "imkr").doing(AgentState.WORKING, 40, "Orchestrating"),
+                            ).copy(keeper = true),
+                            bee("app-eingeklappt", AgentState.WORKING),
+                            bee("app-springen", AgentState.BLOCKED),
+                            bee("tls-pinning", AgentState.WORKING),
+                            bee("docs-phone", AgentState.DONE),
+                            bee("push-retry", AgentState.WORKING),
+                            bee("sidebar-tabs", AgentState.FAILED),
+                            bee("review-bees", AgentState.IDLE),
+                            bee("windows-port", AgentState.WORKING),
+                            bee("windows-pty", AgentState.BLOCKED, depth = 2).copy(keeper = true, questions = 1u),
+                            session("dotfiles", pane(1, "zsh", 1, "dotfiles")),
+                        ),
+                    closed = emptyList(),
+                ),
+                Machine(
+                    host = "laptop",
+                    name = "laptop",
+                    problem = null,
+                    sessions =
+                        listOf(
+                            session("site", pane(4, "claude", 1, "site").doing(AgentState.WORKING, 30))
+                                .copy(host = "laptop"),
+                            session("notes", pane(5, "codex", 2, "notes").doing(AgentState.BLOCKED, 9))
+                                .copy(host = "laptop", questions = 2u, keeper = true),
                         ),
                     closed = emptyList(),
                 ),

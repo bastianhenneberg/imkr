@@ -222,7 +222,7 @@ private fun MachineHeading(
         text = (if (row.home) Glyphs.HOME else Glyphs.AWAY) + " " + machine.name,
         open = row.open,
         look = FoldLook(if (off) Honey.muted else Honey.cyan, look, row.lines, bold = !off),
-        note = note,
+        aside = Aside(note, row.hidden),
         onToggle = onToggle,
     )
 }
@@ -238,16 +238,27 @@ private data class FoldLook(
     val bold: Boolean = false,
 )
 
-/** A heading that opens and shuts what is under it. */
+/**
+ * What a [Fold] heading says at its right: a [note] on the machine, and
+ * while it is shut what goes on under it ([hidden]).
+ */
+private data class Aside(
+    val note: String? = null,
+    val hidden: Summary = Summary.NONE,
+)
+
+/** A heading that opens and shuts what is under it, its [aside] at the right. */
 @Composable
 private fun Fold(
     text: String,
     open: Boolean,
     look: FoldLook,
-    note: String? = null,
+    aside: Aside = Aside(),
     onToggle: () -> Unit,
 ) {
     val said = stringResource(if (open) R.string.sessions_open else R.string.sessions_shut)
+    val note = aside.note
+    val under = hiddenSaid(aside.hidden)
     Surface(
         onClick = onToggle,
         color = Color.Transparent,
@@ -256,7 +267,7 @@ private fun Fold(
                 .fillMaxWidth()
                 .treeLines(look.lines, look.tree)
                 .clearAndSetSemantics {
-                    contentDescription = listOfNotNull(text, note).joinToString(", ")
+                    contentDescription = listOfNotNull(text, note, under).joinToString(", ")
                     stateDescription = said
                 },
     ) {
@@ -275,6 +286,7 @@ private fun Fold(
                 modifier = Modifier.weight(1f),
             )
             note?.let { Text(it, style = Mono, color = Honey.muted, maxLines = 1) }
+            HiddenMarks(aside.hidden, Modifier.padding(start = 8.dp))
         }
     }
 }
