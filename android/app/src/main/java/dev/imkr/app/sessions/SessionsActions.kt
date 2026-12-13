@@ -26,6 +26,12 @@ interface SessionsActions {
         on: Boolean,
     )
 
+    /** Closes [session], ending every program in it; the person was asked first. */
+    fun close(session: Session)
+
+    /** Opens the form for a new session. */
+    fun newSession()
+
     /** Opens or shuts a group of the list, by its [Folds] key. */
     fun fold(
         key: String,

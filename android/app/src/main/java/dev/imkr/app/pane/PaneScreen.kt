@@ -21,7 +21,10 @@ import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
@@ -35,6 +38,7 @@ import dev.imkr.app.ui.BAR_HEIGHT
 import dev.imkr.app.ui.BarToggle
 import dev.imkr.app.ui.Tipped
 import dev.imkr.app.ui.problemText
+import uniffi.imkr_mobile.CloseTarget
 
 /**
  * A pane's text, and what to type into it; over it, once its session is known,
@@ -50,9 +54,19 @@ fun PaneScreen(
     modifier: Modifier = Modifier,
 ) {
     val view = rememberPaneView()
+    var asked by remember { mutableStateOf<CloseTarget?>(null) }
+    val session = heading.session
+    asked?.let { target ->
+        if (session != null) {
+            CloseDialog(session, closing(session, target), onDismiss = { asked = null }) {
+                asked = null
+                actions.change(PaneChange.Shut(it))
+            }
+        }
+    }
     Scaffold(
         modifier = modifier,
-        topBar = { PaneBar(heading, state.phoneSize, view, actions) },
+        topBar = { PaneBar(heading, state.phoneSize, view, actions) { asked = it } },
     ) { padding ->
         Column(
             Modifier
@@ -90,6 +104,7 @@ fun PaneScreen(
                 state.readProblem?.let { Problem(stringResource(R.string.pane_stale, problemText(it))) }
                 state.sendProblem?.let { Problem(problemText(it)) }
                 state.scrollProblem?.let { Problem(stringResource(R.string.pane_not_scrolled, problemText(it))) }
+                heading.change.problem?.let { Problem(stringResource(R.string.pane_not_changed, problemText(it))) }
                 DictationLine(state.dictation)
                 KeyBar(enabled = !state.sending, onKey = actions::key)
                 Input(draft, state.sending, state.dictation, actions)
@@ -100,8 +115,9 @@ fun PaneScreen(
 
 /**
  * The pane's title, back, the switch that shows the window's layout (when
- * the window has more than one pane), the notepad with its number of notes
- * and the phone size switch, in a low bar.
+ * the window has more than one pane), the notepad with its number of notes,
+ * the phone size switch and the menu that splits and closes ([PaneMenu]), in
+ * a low bar; closing asks first ([onAsk]).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -110,6 +126,7 @@ private fun PaneBar(
     phoneSizeOn: Boolean,
     view: PaneView,
     actions: PaneActions,
+    onAsk: (CloseTarget) -> Unit,
 ) {
     TopAppBar(
         // One line, a low bar: the pane below keeps its rows.
@@ -144,6 +161,7 @@ private fun PaneBar(
                 view.reset()
                 actions.phoneSize(on)
             }
+            PaneMenu(heading, { actions.change(PaneChange.Split(it)) }, onAsk)
         },
     )
 }

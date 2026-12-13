@@ -26,6 +26,16 @@
     <string name="sessions_later">Later at the computer</string>
     <string name="sessions_later_off">Not later any more</string>
     <string name="sessions_later_said">Marked for later at the computer, from %1$s</string>
+    <string name="sessions_not_closed">Not closed: %1$s</string>
+    <string name="sessions_close">Close session…</string>
+    <string name="sessions_close_title">Close session %1$s?</string>
+    <string name="sessions_close_ends">Every program in it ends.</string>
+    <plurals name="sessions_close_agents">
+        <item quantity="one">Every program in it ends, the agent %1$s too.</item>
+        <item quantity="other">Every program in it ends, the agents %1$s too.</item>
+    </plurals>
+    <string name="sessions_close_confirm">Close session</string>
+    <string name="dialog_cancel">Cancel</string>
     <string name="sessions_none">no sessions</string>
     <string name="sessions_off">off</string>
     <string name="sessions_closed">Closed (%1$d)</string>
@@ -125,6 +135,19 @@
     <string name="pane_label">%1$s in %2$s</string>
     <string name="pane_back">Back</string>
     <string name="pane_phone_size">Phone size</string>
+    <string name="pane_more">Windows and panes</string>
+    <string name="pane_split_beside">New pane beside</string>
+    <string name="pane_split_below">New pane below</string>
+    <string name="pane_new_window">New window</string>
+    <string name="pane_close">Close pane…</string>
+    <string name="pane_close_window">Close window…</string>
+    <string name="pane_close_title">Close the pane of %1$s?</string>
+    <string name="pane_close_window_title">Close window %1$d?</string>
+    <string name="pane_close_ends">What runs there ends.</string>
+    <string name="pane_close_agents">What runs there ends, agents included: %1$s.</string>
+    <string name="pane_close_last">It is the session\'s last: closing it closes the session. %1$s</string>
+    <string name="pane_close_confirm">Close</string>
+    <string name="pane_not_changed">Not done: %1$s</string>
     <string name="pane_layout">Panes of the window</string>
     <plurals name="pane_notes">
         <item quantity="one">Notepad, %1$d note waiting</item>
@@ -187,6 +210,20 @@
     <string name="problem_wrong_code">The code was not accepted: %1$s. Run imkr remote pair again for a new one.</string>
     <string name="problem_not_in_vpn">%1$s is neither this phone nor inside a VPN (Tailscale or NetBird). Without one, the app does not connect.</string>
     <string name="problem_wrong_certificate">%1$s is not the machine this phone was paired with: it did not show the certificate from the pairing. If the machine got a new one (imkr remote rotate-cert), pair again; if not, someone may be in between.</string>
+    <string name="start_title">New session</string>
+    <string name="start_machine">Machine</string>
+    <string name="start_folder">Folder</string>
+    <string name="start_up">Up</string>
+    <string name="start_home">Home</string>
+    <string name="start_no_folders">No folders in here.</string>
+    <string name="start_agent">Agent</string>
+    <string name="start_shell">Shell</string>
+    <string name="start_name">Name (optional)</string>
+    <string name="start_message">First message to the agent (optional)</string>
+    <string name="start_start">Start in %1$s</string>
+    <string name="start_waiting">Starting…</string>
+    <string name="start_waiting_agent">Starting: the machine waits until the agent is ready.</string>
+
     <string name="problem_unreachable">Cannot reach %1$s, port %2$d: %3$s.</string>
     <string name="problem_server">The machine said: %1$s (HTTP %2$d).</string>
     <string name="problem_too_old">The imkr on the machine is too old for this: update it there.</string>

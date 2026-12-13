@@ -33,6 +33,8 @@ import dev.imkr.app.notify.NoticesViewModel
 import dev.imkr.app.pairing.PairScreen
 import dev.imkr.app.pairing.PairViewModel
 import dev.imkr.app.pairing.phoneName
+import dev.imkr.app.pane.Changed
+import dev.imkr.app.pane.Changes
 import dev.imkr.app.pane.DictateStep
 import dev.imkr.app.pane.Microphone
 import dev.imkr.app.pane.Notepad
@@ -41,6 +43,7 @@ import dev.imkr.app.pane.NotesViewModel
 import dev.imkr.app.pane.OnThePhone
 import dev.imkr.app.pane.PaneActions
 import dev.imkr.app.pane.PaneAddress
+import dev.imkr.app.pane.PaneChange
 import dev.imkr.app.pane.PaneHeading
 import dev.imkr.app.pane.PaneScreen
 import dev.imkr.app.pane.PaneViewModel
@@ -59,6 +62,9 @@ import dev.imkr.app.sessions.SessionsViewModel
 import dev.imkr.app.settings.SettingsActions
 import dev.imkr.app.settings.SettingsFacts
 import dev.imkr.app.settings.SettingsScreen
+import dev.imkr.app.start.NewSessionActions
+import dev.imkr.app.start.NewSessionScreen
+import dev.imkr.app.start.NewSessionViewModel
 import dev.imkr.app.ui.SecureWindow
 import uniffi.imkr_mobile.NoticeKind
 import uniffi.imkr_mobile.Paired
@@ -66,6 +72,7 @@ import uniffi.imkr_mobile.Pane
 import uniffi.imkr_mobile.PaneFit
 import uniffi.imkr_mobile.PaneKey
 import uniffi.imkr_mobile.Session
+import uniffi.imkr_mobile.SessionStarts
 
 /** The app's screens, by [AppViewModel.backStack]. */
 @Composable
@@ -115,6 +122,10 @@ fun ImkrNavDisplay(
                     PaneEntry(graph, navigation, paired, route)
                 }
                 entry<Route.Questions> { route -> Questions(graph, navigation, route) }
+                entry<Route.NewSession> {
+                    val paired = navigation.paired ?: return@entry
+                    NewSession(graph, navigation, paired)
+                }
                 entry<Route.Settings> { route ->
                     val paired = navigation.paired ?: return@entry
                     Settings(graph, navigation, paired, route)
@@ -199,14 +210,22 @@ private fun PaneEntry(
                 }
 
                 override fun dictate(step: DictateStep) = pane.dictation.take(step)
+
+                override fun change(change: PaneChange) =
+                    when (change) {
+                        is PaneChange.Split -> windows.split(route.at.pane, change.how)
+                        is PaneChange.Shut -> windows.shut(change.what, route.at.pane)
+                    }
             }
         }
+    val change = followChanges(windows, navigation, route)
     // No recording in the background: leaving the app drops what is being recorded.
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { pane.dictation.cancel() }
     val counted = notesWaiting(null, session, route.at.pane)
     LaunchedEffect(counted) { notes.counted(counted) }
     val waiting = notesWaiting(notepad.open, session, route.at.pane)
-    val heading = PaneHeading(route.label, session, route.at.pane, navigation.paneLayout, waiting)
+    val heading =
+        PaneHeading(route.label, session, route.at.pane, navigation.paneLayout, waiting, change)
     PaneScreen(heading, state, pane.draft, actions)
     if (noting) {
         val noteActions =
@@ -313,9 +332,85 @@ private fun Sessions(
                 ) = sessions.fold(key, open)
 
                 override fun settings(device: String) = navigation.open(Route.Settings(device))
+
+                override fun close(session: Session) = sessions.close(session.host, session.name)
+
+                override fun newSession() = navigation.open(Route.NewSession)
             }
         }
     SessionsScreen(SessionsBar(paired.machine, paired.name), state, actions)
+}
+
+/**
+ * Follows what a split or close from [route]'s pane came to: the new pane,
+ * the pane left in its place, or back to the sessions once nothing is left.
+ */
+@Composable
+private fun followChanges(
+    windows: WindowsViewModel,
+    navigation: AppViewModel,
+    route: Route.Pane,
+): Changes {
+    val change by windows.change.collectAsStateWithLifecycle()
+    val resources = LocalResources.current
+    change.done?.let { done ->
+        LaunchedEffect(done) {
+            windows.followed()
+            val next =
+                when (done) {
+                    is Changed.Split -> done.pane to resources.getString(R.string.start_shell)
+                    is Changed.Shut -> done.next?.let { it.id to it.program }
+                }
+            if (next == null) {
+                navigation.back()
+            } else if (next.first != route.at.pane) {
+                val at = route.at.copy(pane = next.first)
+                navigation.switchTo(Route.Pane(at, resources.getString(R.string.pane_label, next.second, at.session)))
+            }
+        }
+    }
+    return change
+}
+
+/** The form for a new session on [paired]'s machine or one behind it; started, its pane takes its place. */
+@Composable
+private fun NewSession(
+    graph: AppGraph,
+    navigation: AppViewModel,
+    paired: Paired,
+) {
+    val form = viewModel { NewSessionViewModel(graph.core.connect(paired), graph.io, graph.seen) }
+    val state by form.state.collectAsStateWithLifecycle()
+    val resources = LocalResources.current
+    state.started?.let { started ->
+        LaunchedEffect(started) {
+            val program =
+                resources.getString(
+                    if (state.starts == SessionStarts.AGENT) R.string.start_agent else R.string.start_shell,
+                )
+            val label = resources.getString(R.string.pane_label, program, started.session)
+            navigation.switchTo(Route.Pane(PaneAddress(started.host, started.session, started.pane), label))
+        }
+    }
+    val actions =
+        remember(form) {
+            object : NewSessionActions {
+                override fun back() = navigation.back()
+
+                override fun choose(host: String?) = form.choose(host)
+
+                override fun into(folder: String) = form.into(folder)
+
+                override fun up() = form.up()
+
+                override fun home() = form.home()
+
+                override fun starts(starts: SessionStarts) = form.starts(starts)
+
+                override fun start() = form.start()
+            }
+        }
+    NewSessionScreen(state, form.name, form.message, actions)
 }
 
 /** The settings, with the notification settings over them when opened. */

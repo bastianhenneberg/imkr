@@ -1,8 +1,10 @@
 package dev.imkr.app.pane
 
+import uniffi.imkr_mobile.CloseTarget
 import uniffi.imkr_mobile.Pane
 import uniffi.imkr_mobile.PaneFit
 import uniffi.imkr_mobile.PaneKey
+import uniffi.imkr_mobile.PaneSplit
 
 /** What the pane screen asks for. */
 interface PaneActions : PaneScroll {
@@ -29,6 +31,9 @@ interface PaneActions : PaneScroll {
     /** Another pane of the session, from the window tabs or the layout. */
     fun switchTo(pane: Pane)
 
+    /** A split or a close from the pane's menu; a close was asked first. */
+    fun change(change: PaneChange)
+
     /** Opens the pane's notepad. */
     fun notes()
 
@@ -43,4 +48,17 @@ interface PaneScroll {
 
     /** Back to the end of what the pane's program scrolled back. */
     fun toEnd()
+}
+
+/** What the pane's menu changes in its session. */
+sealed interface PaneChange {
+    /** A shell in a new pane beside or below this one, or in a new window. */
+    data class Split(
+        val how: PaneSplit,
+    ) : PaneChange
+
+    /** Closes this pane, its window or its session, as [what] says. */
+    data class Shut(
+        val what: CloseTarget,
+    ) : PaneChange
 }

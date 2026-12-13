@@ -281,6 +281,17 @@ class AppViewModelTest {
         }
 
     @Test
+    fun `a started session's pane takes the form's place, back leads to the sessions`() =
+        runTest(main.dispatcher) {
+            val vm = started(FakeStore(Stored.Found(paired())))
+            advanceUntilIdle()
+            vm.open(Route.NewSession)
+            val started = Route.Pane(PaneAddress("laptop", "site", 0u), "Agent in site")
+            vm.switchTo(started)
+            assertEquals(listOf(Route.Sessions, started), vm.backStack)
+        }
+
+    @Test
     fun `the window's layout starts folded and stays as left from pane to pane`() =
         runTest(main.dispatcher) {
             val vm = started(FakeStore(Stored.Found(paired())))

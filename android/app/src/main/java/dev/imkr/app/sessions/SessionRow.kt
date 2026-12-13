@@ -6,12 +6,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -21,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -54,7 +57,8 @@ private val ARROW_REACH = 7.dp
  * A session as the sidebar draws it — `?N` for a keeper's questions, its
  * agents' dots on the right — behind an arrow that opens and shuts its panes
  * and bees. A tap on the row opens its first agent's pane; a long press offers
- * to mark it "later at the computer", or to take that mark off.
+ * to mark it "later at the computer", or to take that mark off, and to close
+ * it, asked first.
  */
 @Composable
 internal fun SessionRow(
@@ -84,10 +88,7 @@ internal fun SessionRow(
                         },
                     ).treeLines(row.lines, look, reach = ARROW_REACH, drop = ARROW_REACH),
         ) {
-            LaterMenu(menu, laterLabel, onDismiss = { menu = false }) {
-                menu = false
-                actions.later(session, session.later == null)
-            }
+            SessionMenu(session, menu, laterLabel, onDismiss = { menu = false }, actions)
             Row(
                 Modifier
                     .padding(
@@ -133,21 +134,71 @@ private fun ByLine(
     )
 }
 
-/** The long press's menu: one item, [label], which [onChoose] marks or unmarks the session with. */
+/**
+ * The long press's menu: [laterLabel], which marks or unmarks the session,
+ * and closing it, asked first.
+ */
 @Composable
-private fun LaterMenu(
+private fun SessionMenu(
+    session: Session,
     open: Boolean,
-    label: String,
+    laterLabel: String,
     onDismiss: () -> Unit,
-    onChoose: () -> Unit,
+    actions: SessionsActions,
 ) {
+    var closing by remember { mutableStateOf(false) }
     DropdownMenu(expanded = open, onDismissRequest = onDismiss) {
         DropdownMenuItem(
-            text = { Text(label) },
+            text = { Text(laterLabel) },
             leadingIcon = { Icon(painterResource(R.drawable.ic_later), contentDescription = null) },
-            onClick = onChoose,
+            onClick = {
+                onDismiss()
+                actions.later(session, session.later == null)
+            },
+        )
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.sessions_close)) },
+            leadingIcon = { Icon(painterResource(R.drawable.ic_close), contentDescription = null) },
+            onClick = {
+                onDismiss()
+                closing = true
+            },
         )
     }
+    if (closing) {
+        CloseSessionDialog(session, onDismiss = { closing = false }) {
+            closing = false
+            actions.close(session)
+        }
+    }
+}
+
+/**
+ * Asks before [session] is closed, by its name: every program in it ends,
+ * and an agent that runs there is named.
+ */
+@Composable
+internal fun CloseSessionDialog(
+    session: Session,
+    onDismiss: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val agents = session.panes.filter { it.agent != null }.map { it.program }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.sessions_close_title, session.name)) },
+        text = {
+            Text(
+                if (agents.isEmpty()) {
+                    stringResource(R.string.sessions_close_ends)
+                } else {
+                    pluralStringResource(R.plurals.sessions_close_agents, agents.size, agents.joinToString())
+                },
+            )
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.sessions_close_confirm)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.dialog_cancel)) } },
+    )
 }
 
 /**

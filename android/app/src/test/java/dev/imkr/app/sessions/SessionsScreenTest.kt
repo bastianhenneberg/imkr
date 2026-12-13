@@ -40,7 +40,9 @@ import dev.imkr.app.FakeFoldStore
 import dev.imkr.app.STATE
 import dev.imkr.app.core.Problem
 import dev.imkr.app.markedLater
+import dev.imkr.app.pane
 import dev.imkr.app.pane.PaneAddress
+import dev.imkr.app.session
 import dev.imkr.app.ui.Honey
 import dev.imkr.app.update.Release
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -62,9 +64,19 @@ class SessionsScreenTest {
     private val settingsFor = mutableListOf<String>()
     private val boards = mutableListOf<Pair<String?, String>>()
     private val marks = mutableListOf<Pair<String, Boolean>>()
+    private val closes = mutableListOf<String>()
+    private var newSessions = 0
 
     private val actions =
         object : SessionsActions {
+            override fun close(session: Session) {
+                closes += session.name
+            }
+
+            override fun newSession() {
+                newSessions++
+            }
+
             override fun refresh() {
                 refreshed++
             }
@@ -457,5 +469,39 @@ class SessionsScreenTest {
         compose.onNodeWithContentDescription("Settings").performTouchInput { longClick() }
         compose.onNodeWithText("Settings").assertIsDisplayed()
         assertEquals(emptyList<String>(), settingsFor)
+    }
+
+    @Test
+    fun `a long press closes a session after asking by its name, naming its agent`() {
+        show(SessionsUiState.Shown(STATE))
+        compose.onNode(hasText("android4-design") and hasClickAction()).performTouchInput { longClick() }
+        compose.onNodeWithText("Close session…").performClick()
+        compose.onNodeWithText("Close session android4-design?").assertExists()
+        compose.onNodeWithText("Every program in it ends, the agent claude too.").assertExists()
+        compose.onNodeWithText("Cancel").performClick()
+        assertEquals(emptyList<String>(), closes)
+        compose.onNode(hasText("android4-design") and hasClickAction()).performTouchInput { longClick() }
+        compose.onNodeWithText("Close session…").performClick()
+        compose.onNodeWithText("Close session").performClick()
+        assertEquals(listOf("android4-design"), closes)
+        assertEquals(emptyList<Pair<PaneAddress, String>>(), opened)
+    }
+
+    @Test
+    fun `a session without an agent is closed with a plain question`() {
+        val bare = session("bare", pane(0, "zsh", 1, "bare"))
+        show(SessionsUiState.Shown(STATE.copy(machines = listOf(STATE.machines[0].copy(sessions = listOf(bare))))))
+        compose.onNode(hasText("bare") and hasClickAction()).performTouchInput { longClick() }
+        compose.onNodeWithText("Close session…").performClick()
+        compose.onNodeWithText("Every program in it ends.").assertExists()
+    }
+
+    @Test
+    fun `the bar opens the form for a new session, and a close that failed says so`() {
+        show(SessionsUiState.Shown(STATE, closeProblem = Problem.TooOld))
+        compose.onNodeWithContentDescription("New session").performClick()
+        assertEquals(1, newSessions)
+        val said = "Not closed: The imkr on the machine is too old for this: update it there."
+        compose.onNodeWithText(said).assertExists()
     }
 }

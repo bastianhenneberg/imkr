@@ -6,6 +6,9 @@ import dev.imkr.app.FakeClient
 import dev.imkr.app.MainDispatcherRule
 import dev.imkr.app.SPLIT
 import dev.imkr.app.STATE
+import dev.imkr.app.core.Problem
+import dev.imkr.app.pane
+import dev.imkr.app.session
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -19,6 +22,8 @@ import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import uniffi.imkr_mobile.ClientException
+import uniffi.imkr_mobile.CloseTarget
+import uniffi.imkr_mobile.PaneSplit
 import uniffi.imkr_mobile.Session
 import uniffi.imkr_mobile.State
 import kotlin.time.Duration.Companion.seconds
@@ -80,5 +85,65 @@ class WindowsViewModelTest {
             assertEquals("site", laptop?.name)
             assertEquals("laptop", laptop?.host)
             assertNull(viewModel(null, "site").session.value)
+        }
+
+    @Test
+    fun `a split goes to the machine, the new pane comes back to show, the tabs are read at once`() =
+        runTest(main.dispatcher) {
+            client.answer = { withSplit }
+            val vm = viewModel(null, "android-fenster")
+            look(vm)
+            val before = client.calls
+            vm.split(1u, PaneSplit.BELOW)
+            runCurrent()
+            assertEquals(listOf(listOf<Any?>(null, "android-fenster", 1uL, PaneSplit.BELOW)), client.splits)
+            assertEquals(Changes(done = Changed.Split(9u)), vm.change.value)
+            assertEquals(before + 1, client.calls)
+            vm.followed()
+            assertEquals(Changes(), vm.change.value)
+        }
+
+    @Test
+    fun `closing names the pane to show next, of the window, of another window, or none`() =
+        runTest(main.dispatcher) {
+            client.answer = { withSplit }
+            val vm = viewModel(null, "android-fenster")
+            look(vm)
+            val next = { what: CloseTarget, shown: Int ->
+                vm.shut(what, shown.toULong())
+                runCurrent()
+                val done = vm.change.value.done as Changed.Shut
+                vm.followed()
+                done.next?.id?.toInt()
+            }
+            assertEquals(0, next(CloseTarget.Pane(1u), 1))
+            assertEquals(3, next(CloseTarget.Window(1u), 1))
+            assertEquals(null, next(CloseTarget.Session, 1))
+            assertEquals(CloseTarget.Session, client.shuts.last()[2])
+        }
+
+    @Test
+    fun `a refused change says why, and only one is asked at a time`() =
+        runTest(main.dispatcher) {
+            val vm = viewModel(null, "android-fenster")
+            look(vm)
+            client.splitting = { throw ClientException.TooOld() }
+            vm.split(1u, PaneSplit.WINDOW)
+            vm.split(1u, PaneSplit.WINDOW)
+            runCurrent()
+            assertEquals(1, client.splits.size)
+            assertEquals(Changes(problem = Problem.TooOld), vm.change.value)
+        }
+
+    @Test
+    fun `a closed pane leaves its window's other pane on screen, not the first window's`() =
+        runTest(main.dispatcher) {
+            val two = session("zwei", pane(0, "claude", 1, "a"), pane(1, "zsh", 2, "b"), pane(2, "cargo", 2, "b"))
+            client.answer = { STATE.copy(machines = listOf(STATE.machines[0].copy(sessions = listOf(two)))) }
+            val vm = viewModel(null, "zwei")
+            look(vm)
+            vm.shut(CloseTarget.Pane(2u), 2u)
+            runCurrent()
+            assertEquals(1uL, (vm.change.value.done as Changed.Shut).next?.id)
         }
 }

@@ -17,10 +17,13 @@ import kotlinx.coroutines.delay
 import uniffi.imkr_mobile.AgentDot
 import uniffi.imkr_mobile.AgentState
 import uniffi.imkr_mobile.ClientException
+import uniffi.imkr_mobile.CloseTarget
 import uniffi.imkr_mobile.LaterMark
 import uniffi.imkr_mobile.LiveEvent
 import uniffi.imkr_mobile.LiveException
 import uniffi.imkr_mobile.Machine
+import uniffi.imkr_mobile.NewPane
+import uniffi.imkr_mobile.NewSession
 import uniffi.imkr_mobile.NotepadEdit
 import uniffi.imkr_mobile.Notice
 import uniffi.imkr_mobile.NoticeException
@@ -35,10 +38,12 @@ import uniffi.imkr_mobile.PaneNote
 import uniffi.imkr_mobile.PaneRect
 import uniffi.imkr_mobile.PaneScreen
 import uniffi.imkr_mobile.PaneSpan
+import uniffi.imkr_mobile.PaneSplit
 import uniffi.imkr_mobile.PaneUpdate
 import uniffi.imkr_mobile.PushTarget
 import uniffi.imkr_mobile.Session
 import uniffi.imkr_mobile.SessionBoard
+import uniffi.imkr_mobile.StartedSession
 import uniffi.imkr_mobile.State
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.LinkedBlockingQueue
@@ -559,6 +564,57 @@ class FakeClient : Client {
             null -> Unit
         }
         return notes.toList()
+    }
+
+    /** The folders asked for, as (host, dir); what `folders` answers, or throws. */
+    val listed = mutableListOf<Pair<String?, String>>()
+    var folders: (String) -> List<String> = { listOf("api", "site") }
+
+    override fun folders(
+        host: String?,
+        dir: String,
+    ): List<String> {
+        listed += host to dir
+        return folders(dir)
+    }
+
+    /** The sessions asked for; what `startSession` answers, or throws. */
+    val starts = mutableListOf<NewSession>()
+    var starting: (NewSession) -> StartedSession = {
+        val name = it.name ?: it.dir.substringAfterLast('/')
+        StartedSession(it.host, name, 0u, asking = false, sent = it.message != null)
+    }
+
+    override fun startSession(asked: NewSession): StartedSession {
+        starts += asked
+        return starting(asked)
+    }
+
+    /** The splits asked for: host, session, pane, how; what `split` answers, or throws. */
+    val splits = mutableListOf<List<Any?>>()
+    var splitting: () -> NewPane = { NewPane(9u, 1u) }
+
+    override fun split(
+        host: String?,
+        session: String,
+        pane: ULong,
+        how: PaneSplit,
+    ): NewPane {
+        splits += listOf(host, session, pane, how)
+        return splitting()
+    }
+
+    /** What was closed: host, session, target; what `shut` does besides, or throws. */
+    val shuts = mutableListOf<List<Any?>>()
+    var shutting: () -> Unit = {}
+
+    override fun shut(
+        host: String?,
+        session: String,
+        what: CloseTarget,
+    ) {
+        shuts += listOf(host, session, what)
+        shutting()
     }
 
     override fun close() {

@@ -6,7 +6,8 @@ import uniffi.imkr_mobile.Session
  * What a pane screen is about: its title [label], and once known its
  * [session], whose windows and layout show over the pane numbered [pane];
  * the layout only while [layout] (folded away to begin with). [notes] is the
- * number of notes on its notepad not handed to the agent yet.
+ * number of notes on its notepad not handed to the agent yet. [change]: a
+ * split or close from here on its way, or why the last one failed.
  */
 data class PaneHeading(
     val label: String,
@@ -14,6 +15,7 @@ data class PaneHeading(
     val pane: ULong = 0u,
     val layout: Boolean = false,
     val notes: Int = 0,
+    val change: Changes = Changes(),
 )
 
 /**

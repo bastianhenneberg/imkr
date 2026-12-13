@@ -116,6 +116,15 @@ private fun TreeList(
                 )
             }
         }
+        shown.closeProblem?.let { problem ->
+            item(key = "close-problem") {
+                Text(
+                    stringResource(R.string.sessions_not_closed, problemText(problem)),
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
+        }
         shown.update?.let { release ->
             item(key = "update") { UpdateHint(release) }
         }

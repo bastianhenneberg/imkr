@@ -14,6 +14,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
@@ -32,6 +33,7 @@ import dev.imkr.app.pane.NotesActions
 import dev.imkr.app.pane.NotesViewModel
 import dev.imkr.app.pane.PaneActions
 import dev.imkr.app.pane.PaneAddress
+import dev.imkr.app.pane.PaneChange
 import dev.imkr.app.pane.PaneHeading
 import dev.imkr.app.pane.PaneScreen
 import dev.imkr.app.pane.PaneUiState
@@ -48,6 +50,10 @@ import dev.imkr.app.sessions.SessionsUiState
 import dev.imkr.app.settings.SettingsActions
 import dev.imkr.app.settings.SettingsFacts
 import dev.imkr.app.settings.SettingsScreen
+import dev.imkr.app.start.NewSessionActions
+import dev.imkr.app.start.NewSessionScreen
+import dev.imkr.app.start.NewSessionUiState
+import dev.imkr.app.start.Place
 import dev.imkr.app.ui.ImkrTheme
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -67,6 +73,7 @@ import uniffi.imkr_mobile.PaneKey
 import uniffi.imkr_mobile.PaneNote
 import uniffi.imkr_mobile.PaneSpan
 import uniffi.imkr_mobile.Session
+import uniffi.imkr_mobile.SessionStarts
 import uniffi.imkr_mobile.State
 import java.util.TimeZone
 
@@ -83,6 +90,10 @@ class ScreenshotTest {
 
     private val sessionActions =
         object : SessionsActions {
+            override fun close(session: Session) = Unit
+
+            override fun newSession() = Unit
+
             override fun refresh() = Unit
 
             override fun open(
@@ -110,6 +121,8 @@ class ScreenshotTest {
 
     private val paneActions =
         object : PaneActions {
+            override fun change(change: PaneChange) = Unit
+
             override fun send(enter: Boolean) = Unit
 
             override fun key(key: PaneKey) = Unit
@@ -578,6 +591,77 @@ class ScreenshotTest {
         assertTrue("$fit", fit != null && fit.cols.toInt() > 100 && fit.rows.toInt() < 20)
         compose.onRoot().captureRoboImage("src/test/screenshots/pane_phone_size_landscape.png")
     }
+
+    @Test
+    fun `a new session, its machine, agent and folder chosen`() =
+        capture("start_form") {
+            val machines = listOf(Place(null, "codingmachine"), Place("laptop", "laptop"), Place("desktop", "desktop"))
+            val state = NewSessionUiState(machines, "laptop", "~/Development", listOf("api", "imkr", "site"))
+            NewSessionScreen(state, TextFieldState(), TextFieldState("Look at the failing test"), startActions)
+        }
+
+    @Test
+    @OptIn(ExperimentalRoborazziApi::class)
+    fun `the pane's menu splits and closes`() {
+        showSplit(layout = false)
+        compose.onNodeWithContentDescription("Windows and panes").performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        captureScreenRoboImage("src/test/screenshots/pane_menu.png")
+    }
+
+    /** Asked with the session's name: its last window closes the session, the agent in it named. */
+    @Test
+    @OptIn(ExperimentalRoborazziApi::class)
+    fun `closing the last window asks to close the session`() {
+        val alone = SPLIT.copy(panes = SPLIT.panes.filter { it.window.toInt() == 1 })
+        compose.setContent {
+            ImkrTheme {
+                PaneScreen(
+                    PaneHeading("zsh in android-fenster", alone, 1u),
+                    PaneUiState(text = "$ "),
+                    TextFieldState(),
+                    paneActions,
+                )
+            }
+        }
+        compose.onNodeWithContentDescription("Windows and panes").performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNodeWithText("Close window…").performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        captureScreenRoboImage("src/test/screenshots/pane_close_last.png")
+    }
+
+    @Test
+    @OptIn(ExperimentalRoborazziApi::class)
+    fun `closing a session asks by its name`() {
+        compose.setContent {
+            ImkrTheme {
+                SessionsScreen(SessionsBar("codingmachine", "Pixel 9"), SessionsUiState.Shown(STATE), sessionActions)
+            }
+        }
+        compose
+            .onNode(hasText("android4-design") and hasClickAction())
+            .performSemanticsAction(SemanticsActions.OnLongClick)
+        compose.onNodeWithText("Close session…").performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        captureScreenRoboImage("src/test/screenshots/sessions_close.png")
+    }
+
+    private val startActions =
+        object : NewSessionActions {
+            override fun back() = Unit
+
+            override fun choose(host: String?) = Unit
+
+            override fun into(folder: String) = Unit
+
+            override fun up() = Unit
+
+            override fun home() = Unit
+
+            override fun starts(starts: SessionStarts) = Unit
+
+            override fun start() = Unit
+        }
 }
 
 private const val PHONE = "w412dp-h915dp-xxhdpi"

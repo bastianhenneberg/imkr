@@ -55,9 +55,11 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.GraphicsMode
+import uniffi.imkr_mobile.CloseTarget
 import uniffi.imkr_mobile.Pane
 import uniffi.imkr_mobile.PaneFit
 import uniffi.imkr_mobile.PaneKey
+import uniffi.imkr_mobile.PaneSplit
 import uniffi.imkr_mobile.Session
 
 @RunWith(RobolectricTestRunner::class)
@@ -70,6 +72,10 @@ class PaneScreenTest {
 
     private val actions =
         object : PaneActions {
+            override fun change(change: PaneChange) {
+                asked += change
+            }
+
             override fun send(enter: Boolean) {
                 asked += if (enter) "send" else "type"
             }
@@ -568,5 +574,89 @@ class PaneScreenTest {
         show(PaneUiState(text = ""))
         compose.onNodeWithContentDescription("Back").performClick()
         assertEquals(1, backs)
+    }
+
+    @Test
+    fun `the menu splits the pane beside, below, or opens a window`() {
+        showIn(pane = 1, layout = false)
+        val items =
+            listOf(
+                "New pane beside" to PaneSplit.BESIDE,
+                "New pane below" to PaneSplit.BELOW,
+                "New window" to PaneSplit.WINDOW,
+            )
+        for ((item, how) in items) {
+            compose.onNodeWithContentDescription("Windows and panes").performClick()
+            compose.onNodeWithText(item).performClick()
+            assertEquals(PaneChange.Split(how), asked.last())
+        }
+    }
+
+    @Test
+    fun `closing a pane asks first, by its program, and nothing closes without yes`() {
+        showIn(pane = 1, layout = false)
+        compose.onNodeWithContentDescription("Windows and panes").performClick()
+        compose.onNodeWithText("Close pane…").performClick()
+        compose.onNodeWithText("Close the pane of zsh?").assertExists()
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithText("Close the pane of zsh?").assertDoesNotExist()
+        assertEquals(emptyList<Any>(), asked)
+        compose.onNodeWithContentDescription("Windows and panes").performClick()
+        compose.onNodeWithText("Close pane…").performClick()
+        compose.onNodeWithText("Close").performClick()
+        assertEquals(listOf<Any>(PaneChange.Shut(CloseTarget.Pane(1u))), asked)
+    }
+
+    @Test
+    fun `closing a window names the agents that end with it`() {
+        showIn(pane = 1, layout = false)
+        compose.onNodeWithContentDescription("Windows and panes").performClick()
+        compose.onNodeWithText("Close window…").performClick()
+        compose.onNodeWithText("Close window 1?").assertExists()
+        compose.onNodeWithText("What runs there ends, agents included: claude.").assertExists()
+        compose.onNodeWithText("Close").performClick()
+        assertEquals(listOf<Any>(PaneChange.Shut(CloseTarget.Window(1u))), asked)
+    }
+
+    @Test
+    fun `the last window is offered as closing the session, by its name`() {
+        val alone = SPLIT.copy(panes = SPLIT.panes.filter { it.window.toInt() == 1 })
+        showIn(pane = 1, session = alone, layout = false)
+        compose.onNodeWithContentDescription("Windows and panes").performClick()
+        compose.onNodeWithText("Close window…").performClick()
+        compose.onNodeWithText("Close session android-fenster?").assertExists()
+        val said =
+            "It is the session's last: closing it closes the session. " +
+                "What runs there ends, agents included: claude."
+        compose.onNodeWithText(said).assertExists()
+        compose.onNodeWithText("Close session").performClick()
+        assertEquals(listOf<Any>(PaneChange.Shut(CloseTarget.Session)), asked)
+    }
+
+    @Test
+    fun `while a change is on its way the menu waits, and a failed one says so`() {
+        compose.setContent {
+            val heading =
+                PaneHeading(
+                    "zsh in android-fenster",
+                    SPLIT,
+                    1u,
+                    change = Changes(changing = true, problem = Problem.TooOld),
+                )
+            PaneScreen(heading, PaneUiState(text = "$ "), draft, actions)
+        }
+        compose.onNodeWithContentDescription("Windows and panes").assertIsNotEnabled()
+        compose.onNodeWithText("Not done: The imkr on the machine is too old for this: update it there.").assertExists()
+    }
+
+    @Test
+    fun `the last pane is offered as closing the session too`() {
+        val alone = SPLIT.copy(panes = SPLIT.panes.filter { it.id == 1uL })
+        showIn(pane = 1, session = alone, layout = false)
+        compose.onNodeWithContentDescription("Windows and panes").performClick()
+        compose.onNodeWithText("Close pane…").performClick()
+        compose.onNodeWithText("Close session android-fenster?").assertExists()
+        compose.onNodeWithText("Close session").performClick()
+        assertEquals(listOf<Any>(PaneChange.Shut(CloseTarget.Session)), asked)
     }
 }

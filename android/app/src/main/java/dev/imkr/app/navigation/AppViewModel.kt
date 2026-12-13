@@ -48,6 +48,9 @@ sealed interface Route {
         val open: UInt? = null,
     ) : Route
 
+    /** The form for a new session. */
+    data object NewSession : Route
+
     /** The app's settings; the machine lists this phone as [device]. */
     data class Settings(
         val device: String,
@@ -228,9 +231,13 @@ class AppViewModel(
         backStack.add(route)
     }
 
-    /** Another pane in place of the one on screen: back still leads to the sessions. */
+    /**
+     * Another pane in place of the one on screen, or of the form that started
+     * its session: back still leads to the sessions.
+     */
     fun switchTo(pane: Route.Pane) {
-        if (backStack.lastOrNull() is Route.Pane) backStack.removeAt(backStack.lastIndex)
+        val top = backStack.lastOrNull()
+        if (top is Route.Pane || top == Route.NewSession) backStack.removeAt(backStack.lastIndex)
         backStack.add(pane)
     }
 

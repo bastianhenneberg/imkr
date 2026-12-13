@@ -11,8 +11,10 @@ import dev.imkr.app.FakeFoldStore
 import dev.imkr.app.MainDispatcherRule
 import dev.imkr.app.STATE
 import dev.imkr.app.core.Problem
+import dev.imkr.app.markedLater
 import dev.imkr.app.update.Release
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -24,6 +26,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import uniffi.imkr_mobile.ClientException
+import uniffi.imkr_mobile.CloseTarget
+import uniffi.imkr_mobile.State
 import kotlin.time.Duration.Companion.seconds
 
 class SessionsViewModelTest {
@@ -207,4 +211,42 @@ class SessionsViewModelTest {
         store.clear()
         assertTrue(client.closed)
     }
+
+    @Test
+    fun `closing a session goes to the machine, and the list is read again`() =
+        runTest(main.dispatcher) {
+            val vm = viewModel()
+            look(vm)
+            vm.close("laptop", "site")
+            runCurrent()
+            assertEquals(listOf(listOf<Any?>("laptop", "site", CloseTarget.Session)), client.shuts)
+            assertEquals(2, client.calls)
+            assertEquals(null, (vm.state.value as SessionsUiState.Shown).closeProblem)
+        }
+
+    @Test
+    fun `a close the machine refused says so apart from the list`() =
+        runTest(main.dispatcher) {
+            val vm = viewModel()
+            look(vm)
+            client.shutting = { throw ClientException.TooOld() }
+            vm.close(null, "imkr")
+            runCurrent()
+            val shown = vm.state.value as SessionsUiState.Shown
+            assertEquals(Problem.TooOld, shown.closeProblem)
+            assertEquals(null, shown.problem)
+        }
+
+    @Test
+    fun `what another screen saw since shows at once`() =
+        runTest(main.dispatcher) {
+            val seen = MutableStateFlow<State?>(null)
+            val vm = SessionsViewModel(client, main.dispatcher, folds, appVersion, seen, pollEvery = 5.seconds)
+            look(vm)
+            val started = STATE.markedLater("imkr")
+            seen.value = started
+            runCurrent()
+            assertEquals(started, (vm.state.value as SessionsUiState.Shown).state)
+            assertEquals(1, client.calls)
+        }
 }

@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import uniffi.imkr_mobile.CloseTarget
 import uniffi.imkr_mobile.State
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -31,7 +32,8 @@ sealed interface SessionsUiState {
      * What the machine showed last; [problem] if the latest look failed;
      * [folds] the groups opened or shut by hand, by [Folds] key; [update] the
      * machine's imkr release when it is newer than this app; [markProblem] if
-     * marking a session "later at the computer" (or taking it off) failed.
+     * marking a session "later at the computer" (or taking it off) failed,
+     * [closeProblem] if closing one did.
      */
     data class Shown(
         val state: State,
@@ -40,6 +42,7 @@ sealed interface SessionsUiState {
         val problem: Problem? = null,
         val folds: Map<String, Boolean> = emptyMap(),
         val markProblem: Problem? = null,
+        val closeProblem: Problem? = null,
     ) : SessionsUiState
 
     /** Nothing to show yet: the first look failed. */
@@ -57,7 +60,8 @@ sealed interface SessionsUiState {
  * again every [pollEvery] while the screen is collecting [state] — not in
  * the background — and at once on [refresh]. [appVersion] is this app's
  * version, compared with the machine's imkr. Each answer is kept in [seen]
- * for the window tabs over a pane.
+ * for the window tabs over a pane; what another screen saw there since (a
+ * session started, a pane split) is shown at once.
  */
 class SessionsViewModel(
     private val client: Client,
@@ -71,6 +75,7 @@ class SessionsViewModel(
     private var last: SessionsUiState = SessionsUiState.Loading
     private val folds = MutableStateFlow(emptyMap<String, Boolean>())
     private val markProblem = MutableStateFlow<Problem?>(null)
+    private val closeProblem = MutableStateFlow<Problem?>(null)
 
     init {
         viewModelScope.launch {
@@ -95,6 +100,11 @@ class SessionsViewModel(
         }.combine(folds) { shown, folds -> if (shown is SessionsUiState.Shown) shown.copy(folds = folds) else shown }
             .combine(markProblem) { shown, problem ->
                 if (shown is SessionsUiState.Shown) shown.copy(markProblem = problem) else shown
+            }.combine(closeProblem) { shown, problem ->
+                if (shown is SessionsUiState.Shown) shown.copy(closeProblem = problem) else shown
+            }.combine(seen) { shown, latest ->
+                // Every look here keeps its answer in [seen] too: it is the newest there is.
+                if (shown is SessionsUiState.Shown && latest != null) shown.copy(state = latest) else shown
             }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), last)
 
     /** Pull to refresh, or retry after a failure. */
@@ -116,6 +126,22 @@ class SessionsViewModel(
         viewModelScope.launch {
             val marked = withContext(io) { asking { client.setLater(host, session, on) } }
             markProblem.value = (marked as? Answer.Err)?.problem
+            refresh()
+        }
+    }
+
+    /**
+     * Closes [session] (on [host] behind the machine), ending every program
+     * in it; the list is read again, so it is gone from it.
+     */
+    fun close(
+        host: String?,
+        session: String,
+    ) {
+        closeProblem.value = null
+        viewModelScope.launch {
+            val closed = withContext(io) { asking { client.shut(host, session, CloseTarget.Session) } }
+            closeProblem.value = (closed as? Answer.Err)?.problem
             refresh()
         }
     }
