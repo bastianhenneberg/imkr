@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.181 — 2026-12-13
 
 - Android app: **Clear** in the key bar above the line to type sends Ctrl-L to the pane: a shell
   clears its screen, Claude Code draws its own anew. Nothing typed goes with it, and an agent's
