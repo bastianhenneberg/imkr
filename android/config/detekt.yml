@@ -12,6 +12,28 @@ style:
     active: true
   UnusedVariable:
     active: true
+  # The app logs nothing: text printed or logged ends up in logcat and bug
+  # reports, and the pairing (Paired) prints its token in its toString().
+  ForbiddenMethodCall:
+    active: true
+    methods:
+      - reason: 'The app logs nothing: logcat is readable in bug reports, and Paired prints its token.'
+        value: 'kotlin.io.print'
+      - reason: 'The app logs nothing: logcat is readable in bug reports, and Paired prints its token.'
+        value: 'kotlin.io.println'
+      - reason: 'The app logs nothing: System.out and System.err go to logcat.'
+        value: 'java.io.PrintStream.print'
+      - reason: 'The app logs nothing: System.out and System.err go to logcat.'
+        value: 'java.io.PrintStream.println'
+      - reason: 'The app logs nothing: a stack trace goes to logcat. Say the problem on screen.'
+        value: 'kotlin.Throwable.printStackTrace'
+  ForbiddenImport:
+    active: true
+    forbiddenImports:
+      - reason: 'The app logs nothing: logcat is readable in bug reports, and Paired prints its token.'
+        value: 'android.util.Log'
+      - reason: 'The app logs nothing: logcat is readable in bug reports, and Paired prints its token.'
+        value: 'timber.log.*'
 
 naming:
   # Composables are named like types (PairScreen), as Compose requires.
