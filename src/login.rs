@@ -233,6 +233,16 @@ mod tests {
             .env("CLAUDE_CONFIG_DIR", dir(&old))
             .spawn()
             .unwrap();
+        // `spawn` returns before the child's exec is through: until then
+        // its command line and environment are ours, or empty. On one busy
+        // CPU the scan below could reach it in that moment (1 in 100 full
+        // runs). The kernel sets both together: wait for the command line.
+        let pid = agent.id();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !crate::platform::cmdline(pid).is_some_and(|argv| argv.starts_with(b"claude\0")) {
+            assert!(std::time::Instant::now() < until, "the agent never ran");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
         let before = claude_runs_in(&old, &dir(&old));
         let new = store.rename("claude", "acme", "info").unwrap();
         let after = claude_runs_in(&new, &dir(&new));
