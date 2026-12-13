@@ -99,32 +99,55 @@ mod tests {
     use std::os::fd::AsRawFd;
 
     /// One holder at a time: a second one is refused without waiting, gets
-    /// it once the first is dropped, and one that waits gets it as soon as
+    /// it once the first is dropped, and one that waits gets it only after
     /// the holder lets go.
+    ///
+    /// Two things here are not this test's to time. The waiting thread may
+    /// start late on a busy machine, so its lock is ordered against the
+    /// release, not timed. And another test may be forking a child at the
+    /// moment of a drop: until that child execs it shares the descriptor,
+    /// and with it the lock, so "free again" is asked until it comes.
     #[test]
     fn a_lock_file_has_one_holder() {
+        use std::sync::atomic::{AtomicBool, Ordering};
         let path = crate::testdir::root().join("lock-file/sub/one.lock");
         let first = lock_file(&path, false).unwrap().expect("free");
         assert!(lock_file(&path, false).unwrap().is_none());
         drop(first);
-        let second = lock_file(&path, false).unwrap().expect("free again");
+        let second = once_free(&path);
+        let released = std::sync::Arc::new(AtomicBool::new(false));
+        let (started, has_started) = std::sync::mpsc::channel();
         let waiter = std::thread::spawn({
             let path = path.clone();
+            let released = released.clone();
             move || {
-                let start = Instant::now();
+                started.send(()).unwrap();
                 let held = lock_file(&path, true).unwrap();
-                (held.is_some(), start.elapsed())
+                (held.is_some(), released.load(Ordering::SeqCst))
             }
         });
+        has_started.recv().unwrap();
         std::thread::sleep(Duration::from_millis(300));
+        released.store(true, Ordering::SeqCst);
         drop(second);
-        let (got, waited) = waiter.join().unwrap();
+        let (got, after_release) = waiter.join().unwrap();
         assert!(got);
-        assert!(
-            waited >= Duration::from_millis(250),
-            "did not wait: {waited:?}"
-        );
+        assert!(after_release, "the waiter took the lock while it was held");
     }
+
+    /// The lock at `path` without waiting, asked again for up to ten
+    /// seconds while a forked child of another test still shares it.
+    fn once_free(path: &Path) -> std::fs::File {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(file) = lock_file(path, false).unwrap() {
+                return file;
+            }
+            assert!(Instant::now() < deadline, "not free again");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     use std::path::{Path, PathBuf};
     use std::process::{Child, Command, Stdio};
     use std::time::{Duration, Instant};
