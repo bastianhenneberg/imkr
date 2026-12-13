@@ -11,6 +11,15 @@
   wait for each other.
 - `imkr remote`: on the apps' TLS port, a client sending its handshake a byte at a time held its
   connection, one of 64, for as long as it kept sending, past the 20 s a request head may take.
+- `imkr remote`: the 20 s now hold for a whole request, its body too (a recording to dictate has
+  120 s), and one address gets 16 of the 64 connections, not all: an idle client no longer keeps
+  the page and the apps out. A phone's live connections (notifications, a watched pane, a
+  terminal) have a budget of their own.
+- `imkr remote`: before pairing, the page answers only under this machine's address or own name
+  (also `NAME.….ts.net`, `NAME.netbird.cloud`, `NAME.local`), else *421 Misdirected Request*: a
+  website whose name was pointed at the machine can no longer use up the pairing code.
+- `imkr remote`: a machine behind whose imkr hangs answers the phone *no answer within 60 s*
+  (starting a session: 180 s) instead of holding the request.
 
 ## 0.21.178 — 2026-12-13
 
