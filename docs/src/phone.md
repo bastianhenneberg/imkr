@@ -139,6 +139,9 @@ whether the page or an app tries it; a code that ran out is only said to have ex
 POST /api/pair   {"code": "ABCD-EFGH", "name": "Pixel"}
               →  {"token": "…", "name": "Pixel", "machine": "laptop", "version": "…"}
 GET  /api/state                        Authorization: Bearer <token>
+GET  /api/state/live                   (Server-Sent Events)
+              →  event: state    data: the state, of each session and pane what the apps read
+              →  event: change   data: the same, each session the device has unchanged by its name
 POST /api/send   {"session", "pane", "text", "enter", "host"?}   Authorization: Bearer <token>
 POST /api/keys   {"session", "pane", "keys": ["esc", "ctrl-c", …], "host"?}
 POST /api/read   {"session", "pane", "lines"?, "host"?, "fit"?: {"cols", "rows"}, "styled"?}
@@ -199,6 +202,18 @@ be read (its session ended) is one `problem` event; screens follow when it can b
 With `cols` and `rows` the pane keeps that size for the device while it is watched, renewed
 every three seconds; `/api/release` gives it back. A comment line keeps a quiet connection open
 every 15 seconds.
+
+`/api/state/live` is how the apps keep the session list and a pane's window tabs current: one
+connection, quiet while nothing changes, instead of asking for `/api/state` every five seconds
+(a new TLS connection and the whole state each time). imkr looks at the state every two seconds,
+once for all devices watching, and sends a `change` only when something the apps show changed:
+a session came, went or was marked, an agent turned. A session the device already has as it is
+now comes as its name alone, in its place in the list; the agents' last lines and the tokens
+they used, which change all the time, are left out. The agents' ages (`since`) are not resent
+as they count on: the app counts them on itself. A comment line every minute shows a quiet
+connection is alive, as on `/api/events`. An app talking to an older imkr gets *404* there and
+asks for `/api/state` every five seconds as before; older apps keep asking for `/api/state`,
+which is unchanged.
 
 `/api/state` lists every machine imkr knows under `hosts`, the ones that did not answer too:
 those carry a `problem` — `offline`, `imkr there is too old or missing`, or what went wrong — and

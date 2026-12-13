@@ -6,7 +6,8 @@ the core reads it back, and the user's Ctrl-C (which an agent may not type) stop
 in it. Another certificate pinned is refused; a pairing from before TLS moves to it. A phone
 reading a pane with its own size gives the pane that size until it leaves or its lease runs out.
 The core dictates: its recording goes over TLS to `imkr remote`, on to a fake speech-to-text
-service (`[transcribe]`), and the text comes back. The core marks a session "later at the
+service (`[transcribe]`), and the text comes back. The core watches the sessions live and
+sees one it starts come as a change. The core marks a session "later at the
 computer" and puts a note on a pane's notepad; `imkr ls` shows the mark, `imkr note` the note
 and the API the terminal's; a note handed over is typed in only once the agent is idle.
 
@@ -411,6 +412,11 @@ try:
     started = steps.get('start', {})
     check('start: a shell session in the home, listed with its pane', started.get('session') == 'corenew'
           and started.get('asking') is False and started.get('panes') == [[started.get('pane'), 1]], started)
+    live = steps.get('state live', {})
+    check('the sessions live over TLS: all first, the started one as a change within 3 s',
+          'work' in (live.get('before') or []) and 'corenew' not in (live.get('before') or [])
+          and 'corenew' in (live.get('after') or []) and live.get('device') == 'Pixel e2e'
+          and (live.get('seconds') or 99) < 3, live)
     split = steps.get('split', {})
     windows = sorted({w for _, w in split.get('panes') or []})
     check('split: below in window 1, and a window of its own', (split.get('below') or [0, 0])[1] == 1

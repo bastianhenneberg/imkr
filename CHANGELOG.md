@@ -11,6 +11,12 @@
   second instead of every two).
 - The state folder (`~/.local/state/imkr`) is for your account alone (0700): it was open to every
   account of the machine, with briefings, hosts and agents' session ids in it.
+- Android app: the session list and a pane's window tabs are kept current over one live
+  connection (`GET /api/state/live`) instead of asking for the whole state every five seconds,
+  each time over a new TLS connection. With a pane open on mobile data the app used about
+  24 MiB an hour and woke the radio every five seconds; now it sends only what changed, when it
+  changes, and a change shows within about two seconds instead of up to five. With an older imkr
+  the app asks every five seconds as before.
 
 ## 0.21.179 — 2026-12-13
 

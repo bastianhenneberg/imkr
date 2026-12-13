@@ -304,6 +304,9 @@ whether the page or an app tries it; a code that ran out is only said to have ex
 <pre><code class="language-text">POST /api/pair   {&quot;code&quot;: &quot;ABCD-EFGH&quot;, &quot;name&quot;: &quot;Pixel&quot;}
               →  {&quot;token&quot;: &quot;…&quot;, &quot;name&quot;: &quot;Pixel&quot;, &quot;machine&quot;: &quot;laptop&quot;, &quot;version&quot;: &quot;…&quot;}
 GET  /api/state                        Authorization: Bearer &lt;token&gt;
+GET  /api/state/live                   (Server-Sent Events)
+              →  event: state    data: the state, of each session and pane what the apps read
+              →  event: change   data: the same, each session the device has unchanged by its name
 POST /api/send   {&quot;session&quot;, &quot;pane&quot;, &quot;text&quot;, &quot;enter&quot;, &quot;host&quot;?}   Authorization: Bearer &lt;token&gt;
 POST /api/keys   {&quot;session&quot;, &quot;pane&quot;, &quot;keys&quot;: [&quot;esc&quot;, &quot;ctrl-c&quot;, …], &quot;host&quot;?}
 POST /api/read   {&quot;session&quot;, &quot;pane&quot;, &quot;lines&quot;?, &quot;host&quot;?, &quot;fit&quot;?: {&quot;cols&quot;, &quot;rows&quot;}, &quot;styled&quot;?}
@@ -360,6 +363,17 @@ be read (its session ended) is one <code>problem</code> event; screens follow wh
 With <code>cols</code> and <code>rows</code> the pane keeps that size for the device while it is watched, renewed
 every three seconds; <code>/api/release</code> gives it back. A comment line keeps a quiet connection open
 every 15 seconds.</p>
+<p><code>/api/state/live</code> is how the apps keep the session list and a pane's window tabs current: one
+connection, quiet while nothing changes, instead of asking for <code>/api/state</code> every five seconds
+(a new TLS connection and the whole state each time). imkr looks at the state every two seconds,
+once for all devices watching, and sends a <code>change</code> only when something the apps show changed:
+a session came, went or was marked, an agent turned. A session the device already has as it is
+now comes as its name alone, in its place in the list; the agents' last lines and the tokens
+they used, which change all the time, are left out. The agents' ages (<code>since</code>) are not resent
+as they count on: the app counts them on itself. A comment line every minute shows a quiet
+connection is alive, as on <code>/api/events</code>. An app talking to an older imkr gets <em>404</em> there and
+asks for <code>/api/state</code> every five seconds as before; older apps keep asking for <code>/api/state</code>,
+which is unchanged.</p>
 <p><code>/api/state</code> lists every machine imkr knows under <code>hosts</code>, the ones that did not answer too:
 those carry a <code>problem</code> — <code>offline</code>, <code>imkr there is too old or missing</code>, or what went wrong — and
 no sessions. Each pane in a session's <code>all_panes</code> carries its <code>rect</code>, <code>{"x", "y", "w", "h"}</code>:
