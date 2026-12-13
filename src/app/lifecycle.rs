@@ -17,15 +17,15 @@ use crate::layout::PaneId;
 use crate::locks::Recover;
 use crate::pane::{Pane, Spawn};
 use crate::persist::{self, Saved, SavedPane};
-use crate::protocol::{self, ServerMsg};
+use crate::protocol::{self, ClientMsg, Request, ServerMsg};
 use crate::sidebar;
 use crate::theme;
 use crate::upgrade::{self, Handover};
 use crate::workspace::Workspace;
 
 use super::{
-    AgentStart, App, AppEvent, Mark, Mode, Places, Popup, RemoteAlert, hosted_command, imkr_path,
-    marks_path, pane_inner, placements, screen_layout, unix_now, view_command,
+    AgentStart, App, AppEvent, Client, Mark, Mode, Places, Popup, RemoteAlert, hosted_command,
+    imkr_path, marks_path, pane_inner, placements, screen_layout, unix_now, view_command,
 };
 
 /// How often the server looks at agent states without other events.
@@ -37,9 +37,29 @@ const FRAME: Duration = Duration::from_millis(8);
 /// How often agents, hooks, git and files are looked at while busy.
 const UPKEEP: Duration = Duration::from_millis(100);
 
-/// Whether `event` comes from the user or a client, to be drawn at once.
-fn is_input(event: &AppEvent) -> bool {
-    !matches!(event, AppEvent::PtyOutput)
+/// Whether `event` comes from the user or a client, to be drawn at once
+/// and looked at (the upkeep) right after. Not program output, and not a
+/// connection that only asks for the pane list: every other session here
+/// does that every `LOCAL_EVERY` (`watch_places`), and as input it ran the
+/// whole upkeep for each of its three events, with many sessions dozens of
+/// times a second in every one of them.
+fn is_input(event: &AppEvent, attached: &[Client]) -> bool {
+    match event {
+        AppEvent::PtyOutput
+        | AppEvent::ClientConnected(_)
+        | AppEvent::ClientMsg(_, ClientMsg::Request(Request::List)) => false,
+        // An attached client going away changes the screen.
+        AppEvent::ClientGone(id) => attached.iter().any(|c| c.id == *id),
+        _ => true,
+    }
+}
+
+/// Whether the upkeep is due, last run at `last` (`None`: right away, after
+/// input): every `UPKEEP` while programs write (`busy`), else every `TICK`,
+/// as when nothing at all happens.
+fn upkeep_due(last: Option<Instant>, busy: bool) -> bool {
+    let every = if busy { UPKEEP } else { TICK };
+    last.is_none_or(|at| at.elapsed() >= every)
 }
 
 /// The screen size assumed until a client tells us its real one.
@@ -1146,13 +1166,16 @@ impl App {
 
     fn event_loop(&mut self, rx: &Receiver<AppEvent>) {
         let mut last_upkeep: Option<Instant> = None;
+        // Program output since the last upkeep.
+        let mut busy = false;
         while !self.quit && !crate::server::stopped() {
             (_, self.body, self.sidebar) = self.areas(self.screen);
             self.sync_sizes();
             // What looks at agents, git and files, at most every UPKEEP:
             // a burst of output would run it a thousand times a second.
-            if last_upkeep.is_none_or(|at| at.elapsed() >= UPKEEP) {
+            if upkeep_due(last_upkeep, busy) {
                 last_upkeep = Some(Instant::now());
+                busy = false;
                 self.update_agents();
                 self.check_hooks();
                 self.refresh_shown();
@@ -1203,7 +1226,8 @@ impl App {
                     Err(RecvTimeoutError::Disconnected) => break,
                 },
             };
-            let mut input = is_input(&event);
+            let mut input = is_input(&event, &self.clients);
+            busy |= matches!(event, AppEvent::PtyOutput);
             self.handle(event);
             // Output alone waits for the rest of the frame, so programs that
             // print fast are drawn at FRAME, not at every read; what the
@@ -1216,7 +1240,8 @@ impl App {
                     rx.recv_timeout(left).map_err(|_| ())
                 };
                 let Ok(event) = next else { break };
-                input |= is_input(&event);
+                input |= is_input(&event, &self.clients);
+                busy |= matches!(event, AppEvent::PtyOutput);
                 self.handle(event);
             }
             if input {
@@ -1391,6 +1416,38 @@ impl App {
 #[cfg(test)]
 mod tests {
     use crate::protocol;
+
+    /// Another session asking for the pane list is no input: it neither
+    /// runs the upkeep at once nor makes it run at the busy rate. A key is.
+    #[test]
+    fn a_pane_list_asked_from_elsewhere_is_no_input() {
+        use super::{is_input, upkeep_due};
+        use crate::app::AppEvent;
+        use crate::protocol::{ClientMsg, Request};
+        use std::time::{Duration, Instant};
+        let (app, _rx) = super::App::for_test();
+        let list = AppEvent::ClientMsg(7, ClientMsg::Request(Request::List));
+        assert!(!is_input(&list, &app.clients));
+        let (a, _b) = std::os::unix::net::UnixStream::pair().unwrap();
+        assert!(!is_input(&AppEvent::ClientConnected(a), &app.clients));
+        assert!(!is_input(&AppEvent::ClientGone(7), &app.clients));
+        assert!(!is_input(&AppEvent::PtyOutput, &app.clients));
+        let key = AppEvent::ClientMsg(
+            7,
+            ClientMsg::Event(ratatui::crossterm::event::Event::FocusGained),
+        );
+        assert!(is_input(&key, &app.clients));
+        assert!(is_input(
+            &AppEvent::ClientMsg(7, ClientMsg::KillServer),
+            &app.clients
+        ));
+
+        let ago = |ms| Instant::now().checked_sub(Duration::from_millis(ms));
+        assert!(upkeep_due(None, false));
+        assert!(upkeep_due(ago(150), true));
+        assert!(!upkeep_due(ago(150), false));
+        assert!(upkeep_due(ago(600), false));
+    }
 
     /// A detached session asks git nothing: only a client sees what it
     /// says, in the sidebar.
