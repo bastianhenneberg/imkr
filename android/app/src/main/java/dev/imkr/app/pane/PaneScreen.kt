@@ -21,6 +21,7 @@ import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,6 +56,8 @@ fun PaneScreen(
 ) {
     val view = rememberPaneView()
     var asked by remember { mutableStateOf<CloseTarget?>(null) }
+    // Read in the draw phase while the text moves: only coming to or leaving the end recomposes.
+    val readingBack by remember(view) { derivedStateOf { view.up > 0f } }
     val session = heading.session
     asked?.let { target ->
         if (session != null) {
@@ -86,7 +89,7 @@ fun PaneScreen(
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     PaneText(shown, view, actions::fit, actions::wheel, Modifier.fillMaxSize())
                     // Read above the end, here or in the program: one tap back.
-                    if (view.up > 0f || state.scrolledBack > 0) {
+                    if (readingBack || state.scrolledBack > 0) {
                         ToEnd(
                             onClick = {
                                 view.toEnd()

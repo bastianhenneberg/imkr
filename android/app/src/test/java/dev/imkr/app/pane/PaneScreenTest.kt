@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
+import dev.imkr.app.Recompositions
 import dev.imkr.app.SPLIT
 import dev.imkr.app.core.Problem
 import org.junit.Assert.assertEquals
@@ -317,6 +318,25 @@ class PaneScreenTest {
         compose.onNodeWithContentDescription("To the end").performClick()
         compose.onNodeWithContentDescription("To the end").assertDoesNotExist()
         assertEquals(listOf<Any>("to the end"), asked)
+    }
+
+    @Test
+    fun `dragging through the text recomposes the screen only when the button to the end comes`() {
+        val text = (1..300).joinToString("\n") { "line $it" }
+        val counted = Recompositions()
+        compose.setContent {
+            counted.Counted { PaneScreen(PaneHeading("claude in work"), PaneUiState(text = text), draft, actions) }
+        }
+        val pane = compose.onNodeWithText(text)
+        pane.performTouchInput { down(center) }
+        // The first steps bring the button to the end; what it takes is not counted.
+        repeat(3) { pane.performTouchInput { moveBy(Offset(0f, 30f)) } }
+        compose.onNodeWithContentDescription("To the end").assertExists()
+        counted.forced = 0
+        repeat(DRAG_STEPS) { pane.performTouchInput { moveBy(Offset(0f, 30f)) } }
+        pane.performTouchInput { up() }
+        // The text moves in the draw phase: no step recomposes the screen around it.
+        assertEquals(0, counted.forced)
     }
 
     @Test
@@ -660,3 +680,6 @@ class PaneScreenTest {
         assertEquals(listOf<Any>(PaneChange.Shut(CloseTarget.Session)), asked)
     }
 }
+
+/** Steps of a drag a test measures over. */
+private const val DRAG_STEPS = 20
