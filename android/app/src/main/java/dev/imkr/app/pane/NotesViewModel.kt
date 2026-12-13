@@ -43,7 +43,7 @@ class NotesViewModel(
     private val client: Client,
     private val io: CoroutineDispatcher,
     private val at: PaneAddress,
-) : ViewModel() {
+) : ViewModel(client) {
     private val shown = MutableStateFlow(NotesUiState())
     val state: StateFlow<NotesUiState> = shown.asStateFlow()
 
@@ -118,9 +118,5 @@ class NotesViewModel(
     private suspend fun reread() {
         val read = withContext(io) { asking { client.notepad(at.host, at.session, at.pane, null) } }
         if (read is Answer.Ok) shown.update { it.copy(notes = read.value) }
-    }
-
-    override fun onCleared() {
-        client.close()
     }
 }

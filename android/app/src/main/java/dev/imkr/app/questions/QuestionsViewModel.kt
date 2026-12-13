@@ -73,7 +73,7 @@ class QuestionsViewModel(
     private val host: String?,
     private val session: String,
     open: UInt? = null,
-) : ViewModel() {
+) : ViewModel(client) {
     private val shown = MutableStateFlow(QuestionsUiState(opened = open?.let(Entry::Question)))
     val state: StateFlow<QuestionsUiState> = shown.asStateFlow()
 
@@ -141,10 +141,6 @@ class QuestionsViewModel(
             }
             refresh()
         }
-    }
-
-    override fun onCleared() {
-        client.close()
     }
 }
 
