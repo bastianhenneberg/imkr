@@ -118,7 +118,9 @@ mod tests {
         assert!(!out.status.success(), "the test did not fail: {said}");
         let dir = said
             .lines()
-            .find_map(|line| line.strip_prefix("root="))
+            // With one test thread (one CPU) the harness prints the test's
+            // name first, on the same line.
+            .find_map(|line| line.split_once("root=").map(|(_, dir)| dir))
             .unwrap_or_else(|| panic!("no root said: {said}"));
         assert_ne!(
             Path::new(dir),
