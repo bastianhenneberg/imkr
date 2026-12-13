@@ -127,6 +127,27 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+      # The caches android.yml fills on main (a tag's run reads main's caches):
+      # Gradle's downloads and Robolectric's Android jar, so a release does not
+      # fail on Maven Central (v0.21.180 and v0.21.181 did). Read only: this job
+      # holds the signing key, and nothing it saw goes into a cache.
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-provider: basic
+          cache-read-only: true
+      # The same key as in android.yml.
+      - name: robolectric cache key
+        id: robolectric
+        run: |
+          gradle=android/app/build.gradle.kts
+          version=$(sed -n 's/.*"org\.robolectric:robolectric:\([^"]*\)".*/\1/p' "$gradle")
+          sdk=$(sed -n 's/^ *targetSdk = \([0-9][0-9]*\)$/\1/p' "$gradle")
+          [ -n "$version" ] && [ -n "$sdk" ] || { echo "no Robolectric version or targetSdk in $gradle" >&2; exit 1; }
+          echo "key=robolectric-$version-sdk$sdk" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: ${{ steps.robolectric.outputs.key }}
       - name: toolchain
         run: |
           rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update

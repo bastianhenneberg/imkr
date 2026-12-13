@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- CI: the Android builds (android.yml and the release's android job) keep Gradle's downloads
+  and Robolectric's Android jar in the GitHub Actions cache instead of fetching them from Maven
+  Central on every run; two release builds failed on those downloads alone (a 429, a plugin not
+  found). The release job only reads the cache: it holds the signing key.
+
 ## 0.21.181 — 2026-12-13
 
 - Android app: **Clear** in the key bar above the line to type sends Ctrl-L to the pane: a shell
