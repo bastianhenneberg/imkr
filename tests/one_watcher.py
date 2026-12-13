@@ -1,7 +1,7 @@
 """End to end for the machine's one watcher (src/app/feed.rs): of three sessions on one machine
 only one asks the host from the settings through ssh and lists the VPN, all three show what it
 found; when that session ends, another one asks from then on, and a session started later shows
-the host at once. Also: a server makes the state folder private, which imkr left 0755.
+the host at once. One that hangs is not taken for news. Also: a server makes the state folder private, which imkr left 0755.
 
 Before, every session asked for itself: three sessions, three ssh calls to the host every five
 seconds and three `tailscale status` a minute.
@@ -79,7 +79,8 @@ def places(session):
         header = reader.read(5)
         reply = json.loads(reader.read(struct.unpack('>I', header[1:])[0]))
     reply = reply['Ok']
-    return {h['host']: sorted(s['name'] for s in h.get('sessions') or []) for h in reply}
+    return {h['host']: h.get('problem') or sorted(s['name'] for s in h.get('sessions') or [])
+            for h in reply}
 
 
 def shows(session, want, within):
@@ -89,6 +90,21 @@ def shows(session, want, within):
         if got.get('far') == want or time.time() > until:
             return got
         time.sleep(0.2)
+
+
+def server(session):
+    """The process id of `session`'s server."""
+    for proc in Path('/proc').iterdir():
+        try:
+            argv = (proc / 'cmdline').read_bytes().split(b'\0')
+            environ = (proc / 'environ').read_bytes()
+        except OSError:
+            continue
+        values = environ.split(b'\0')
+        if f'XDG_RUNTIME_DIR={root}/run'.encode() in values and b'server' in argv \
+                and f'IMKR_SESSION={session}'.encode() in values:
+            return int(proc.name)
+    raise AssertionError(f'no server for {session}')
 
 
 def ssh_calls():
@@ -114,7 +130,20 @@ try:
         got = places(name)
         check(f'{name} shows the host and its session', got.get('far') == ['web'], got)
 
-    # The one that asks is s0, started first. It ends; another one asks from then on.
+    # The one that asks is s0, started first. It hangs, holding the lock: the others show
+    # that there is no news of the host rather than what it had, and are back once it is.
+    s0 = server('s0')
+    os.kill(s0, 19)  # SIGSTOP
+    try:
+        got = shows('s1', 'no news', 45)
+        check('with the asking session hanging, s1 says there is no news of the host',
+              got.get('far') == 'no news', got)
+    finally:
+        os.kill(s0, 18)  # SIGCONT
+    got = shows('s1', ['web'], 10)
+    check('and shows the host again once it goes on', got.get('far') == ['web'], got)
+
+    # The one that asks is s0. It ends; another one asks from then on.
     imkr('-s', 's0', 'kill-server')
     far('api')
     for name in ('s1', 's2'):

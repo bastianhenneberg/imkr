@@ -65,14 +65,10 @@ pub(super) fn watch_places(places: Arc<Mutex<Places>>, hosts: Arc<Mutex<Vec<Stri
             });
     }
     let _ = thread::Builder::new().name("places".into()).spawn(move || {
-        let mut seen = None;
-        let mut states = HashMap::new();
+        let mut reader = Reader::default();
         let mut own_at: Option<Instant> = None;
         loop {
-            if let Some(found) = feed.changed(&mut seen) {
-                let own = protocol::session_name();
-                take_in(&mut places.lock_ok(), &found, &own, &mut states);
-            }
+            reader.step(&feed, &places, crate::client::local_sessions);
             if own_at.is_none_or(|at| at.elapsed() >= OWN_EVERY) {
                 own_at = Some(Instant::now());
                 let remote_devices = crate::remote::connected();
@@ -84,6 +80,58 @@ pub(super) fn watch_places(places: Arc<Mutex<Places>>, hosts: Arc<Mutex<Vec<Stri
             thread::sleep(READ_EVERY);
         }
     });
+}
+
+/// A server's look at the feed, kept between rounds.
+#[derive(Default)]
+struct Reader {
+    /// The file's time and size when last read, and what it held.
+    seen: Option<(std::time::SystemTime, u64)>,
+    last: Option<Found>,
+    /// What changes what counts of `last`: whether the one asking keeps
+    /// up with the sessions here, whether the hosts are old.
+    counted: Option<(bool, bool)>,
+    /// When this server listed the sessions here itself, the one asking
+    /// hanging.
+    listed_at: Option<Instant>,
+    /// The state each agent elsewhere was last seen in.
+    states: HashMap<(String, String, PaneId), String>,
+}
+
+impl Reader {
+    /// Takes what changed in `feed` into `places`. While the one asking
+    /// hangs, lists the sessions here itself (`list`), every `OWN_EVERY`.
+    fn step(
+        &mut self,
+        feed: &Feed,
+        places: &Mutex<Places>,
+        list: impl FnOnce() -> Vec<protocol::SessionInfo>,
+    ) {
+        let own = protocol::session_name();
+        let now = crate::feed::unix_now();
+        let local_fresh = feed.local_fresh();
+        let mut changed = false;
+        if let Some(found) = feed.changed(&mut self.seen) {
+            self.last = Some(found);
+            changed = true;
+        }
+        if let Some(last) = &self.last {
+            let counted = (local_fresh, last.hosts_stale(now));
+            if changed || self.counted != Some(counted) {
+                self.counted = Some(counted);
+                let found = last.clone().counting(local_fresh, now);
+                take_in(&mut places.lock_ok(), &found, &own, &mut self.states);
+            }
+        }
+        if !local_fresh && self.listed_at.is_none_or(|at| at.elapsed() >= OWN_EVERY) {
+            self.listed_at = Some(Instant::now());
+            let found = Found {
+                local: Some(list()),
+                ..Found::default()
+            };
+            take_in(&mut places.lock_ok(), &found, &own, &mut self.states);
+        }
+    }
 }
 
 /// Takes what the feed `found` into `places`: the sessions here but `own`,
@@ -209,6 +257,7 @@ fn ask_here(feed: &Feed, found: &Mutex<Found>, last: &Mutex<String>) {
         }
         found.lock_ok().local = Some(local);
         publish(feed, found, last);
+        feed.beat();
         // Contacts' messages through AI Brain (none without such a
         // contact); test servers leave them to the user's own.
         if brain_at.is_none_or(|at| at.elapsed() >= BRAIN_EVERY)
@@ -271,7 +320,11 @@ fn ask_hosts(feed: &Feed, found: &Mutex<Found>, last: &Mutex<String>, hosts: &Mu
                 (host, sessions.map_err(|e| format!("{e:#}")))
             })
             .collect();
-        found.lock_ok().hosts = Some(asked.clone());
+        {
+            let mut found = found.lock_ok();
+            found.hosts = Some(asked.clone());
+            found.hosts_at = crate::feed::unix_now();
+        }
         publish(feed, found, last);
         // Messages there for agents here, from machines that cannot
         // reach this one (see `client::fetch_outbox`).
@@ -342,5 +395,60 @@ mod tests {
         take_in(&mut places, &found, "imkr", &mut states);
         let titles: Vec<_> = places.alerts.iter().map(|a| a.title.as_str()).collect();
         assert_eq!(titles, ["claude needs you"]);
+    }
+
+    /// A server reads the feed while the one asking keeps up, lists the
+    /// sessions here itself while it hangs, and shows the hosts as without
+    /// news once they were not asked for long.
+    #[test]
+    fn a_hanging_watcher_does_not_freeze_the_sidebar() {
+        use super::Reader;
+        use crate::feed::{Feed, HOSTS_STALE, unix_now};
+        use std::sync::Mutex;
+        let dir = crate::testdir::root().join("feed-reader");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let feed = Feed::at(&dir);
+        let session = |name: &str| SessionInfo {
+            name: name.into(),
+            ..SessionInfo::default()
+        };
+        let mut found = Found {
+            local: Some(vec![session("api")]),
+            hosts: Some(vec![("far".into(), Ok(vec![session("web")]))]),
+            hosts_at: unix_now(),
+            ..Found::default()
+        };
+        let mut last = String::new();
+        feed.publish(&found, &mut last);
+        feed.beat();
+        let places = Mutex::new(Places::default());
+        let mut reader = Reader::default();
+        reader.step(&feed, &places, || panic!("listed itself while fed"));
+        let names = |places: &Mutex<Places>| -> Vec<String> {
+            places
+                .lock()
+                .unwrap()
+                .local
+                .iter()
+                .map(|s| s.name.clone())
+                .collect()
+        };
+        assert_eq!(names(&places), ["api"]);
+
+        // The one asking stops: no beat for longer than it may take.
+        std::fs::remove_file(dir.join("places.beat")).unwrap();
+        reader.step(&feed, &places, || vec![session("api"), session("new")]);
+        assert_eq!(names(&places), ["api", "new"]);
+
+        // Its hosts were asked long ago.
+        found.hosts_at = unix_now() - HOSTS_STALE.as_secs() - 1;
+        feed.publish(&found, &mut last);
+        reader.step(&feed, &places, Vec::new);
+        let hosts = places.lock().unwrap().hosts.clone();
+        assert_eq!(
+            *hosts,
+            vec![("far".to_owned(), Err(crate::protocol::NO_NEWS.to_owned()))]
+        );
     }
 }

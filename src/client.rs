@@ -565,7 +565,10 @@ pub fn local_sessions() -> Vec<SessionInfo> {
                 name: name.clone(),
                 ..SessionInfo::default()
             };
-            let reply = session_socket(&name).and_then(|path| request_at(&path, Request::List));
+            // A session that hangs is listed without its panes, after a
+            // while: it must not hold up the list of all the others.
+            let reply = session_socket(&name)
+                .and_then(|path| request_within(&path, Request::List, LIST_WITHIN));
             if let Ok(panes) = reply {
                 let panes = panes.as_array().cloned().unwrap_or_default();
                 let mut windows: Vec<u64> = panes
@@ -1127,7 +1130,21 @@ pub fn request(request: Request) -> Result<serde_json::Value> {
 
 /// Sends `request` to the server at `path`.
 pub fn request_at(path: &Path, request: Request) -> Result<serde_json::Value> {
+    request_within(path, request, None)
+}
+
+/// How long a session may take to send its pane list.
+const LIST_WITHIN: Option<std::time::Duration> = Some(std::time::Duration::from_secs(2));
+
+/// `request_at`, given up after `within` without a reply (`None`: never).
+fn request_within(
+    path: &Path,
+    request: Request,
+    within: Option<std::time::Duration>,
+) -> Result<serde_json::Value> {
     let mut stream = UnixStream::connect(path).with_context(|| unavailable_session(path))?;
+    stream.set_read_timeout(within)?;
+    stream.set_write_timeout(within)?;
     ClientMsg::Request(request).write_to(&mut stream)?;
     loop {
         match ServerMsg::read_from(&mut stream)? {
@@ -2273,5 +2290,25 @@ mod tests {
         for name in ["CLAUDE_CONFIG_DIR", "HOME", "IMKR_SESSION", "PATH"] {
             assert!(!is_agent_session_var(name), "{name}");
         }
+    }
+
+    /// A session that takes the pane list request and never answers is
+    /// given up on, so the list of all the others goes on.
+    #[test]
+    fn a_hanging_session_does_not_hold_up_the_list() {
+        let dir = crate::testdir::root().join("hanging-session");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("hangs.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let started = std::time::Instant::now();
+        let reply = super::request_within(
+            &path,
+            crate::protocol::Request::List,
+            Some(std::time::Duration::from_millis(300)),
+        );
+        assert!(reply.is_err());
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        drop(listener);
     }
 }

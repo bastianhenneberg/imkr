@@ -151,7 +151,9 @@ const NO_SESSIONS: &str = "no sessions";
 /// Why a machine's sessions are unknown, in a few words for a list:
 /// `error` is what asking it failed with, or such words already.
 pub fn short_problem(error: &str) -> String {
-    if error.contains("command not found")
+    if error == NO_NEWS {
+        NO_NEWS.into()
+    } else if error.contains("command not found")
         || error.contains("unknown arguments")
         || error == TOO_OLD
     {
@@ -164,6 +166,10 @@ pub fn short_problem(error: &str) -> String {
 }
 
 const TOO_OLD: &str = "imkr there is too old or missing";
+
+/// A machine the server asking for all (`crate::feed`) has not heard from
+/// for a while: it hangs, and what it had may be old.
+pub const NO_NEWS: &str = "no news";
 
 /// A session as `imkr ls --json` lists it, for the session list and the
 /// sidebar, here and from other machines.

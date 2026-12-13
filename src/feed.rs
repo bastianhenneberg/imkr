@@ -9,10 +9,16 @@
 //! The one that asks is whoever got the lock first. The others wait for it,
 //! each in a thread that blocks on the lock: when that server ends, one of
 //! them asks from then on, nothing polls to find out.
+//!
+//! One that hangs without ending keeps the lock: then nothing it found
+//! must stand as if new. It touches `places.beat` after every round of
+//! the sessions here; once that is older than `LOCAL_STALE`, every server
+//! lists them itself again, as before. Hosts not asked for `HOSTS_STALE`
+//! say so (`protocol::NO_NEWS`) instead of what they had.
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 
@@ -24,6 +30,11 @@ pub type HostSessions = Vec<(
     String,
     std::result::Result<Vec<protocol::SessionInfo>, String>,
 )>;
+
+/// How long the sessions here count without a new round of the one
+/// asking (every second), and the hosts (every five, ssh may take a few).
+pub const LOCAL_STALE: Duration = Duration::from_secs(5);
+pub const HOSTS_STALE: Duration = Duration::from_secs(30);
 
 /// What the one asking found, as `places.json` holds it. `None`: not asked
 /// yet.
@@ -37,6 +48,35 @@ pub struct Found {
     pub tailnet: Option<Vec<String>>,
     /// Machines of the register that are not hosts here yet.
     pub unreached: Option<Vec<String>>,
+    /// When the hosts were asked last, seconds since 1970.
+    #[serde(default)]
+    pub hosts_at: u64,
+}
+
+impl Found {
+    /// What still counts `now` (seconds since 1970): the sessions here
+    /// only while the one asking keeps up (`local_fresh`), each host as
+    /// asked only within `HOSTS_STALE`, else that there is no news.
+    #[must_use]
+    pub fn counting(mut self, local_fresh: bool, now: u64) -> Self {
+        if !local_fresh {
+            self.local = None;
+        }
+        if self.hosts_stale(now) {
+            self.hosts = self.hosts.map(|hosts| {
+                hosts
+                    .into_iter()
+                    .map(|(host, _)| (host, Err(protocol::NO_NEWS.to_owned())))
+                    .collect()
+            });
+        }
+        self
+    }
+
+    /// Whether the hosts were asked longer than `HOSTS_STALE` before `now`.
+    pub fn hosts_stale(&self, now: u64) -> bool {
+        self.hosts.is_some() && now.saturating_sub(self.hosts_at) > HOSTS_STALE.as_secs()
+    }
 }
 
 /// Where the machine's watcher keeps its lock and what it found.
@@ -44,6 +84,7 @@ pub struct Found {
 pub struct Feed {
     lock: PathBuf,
     file: PathBuf,
+    beat: PathBuf,
 }
 
 impl Feed {
@@ -56,6 +97,7 @@ impl Feed {
         Self {
             lock: dir.join("places.lock"),
             file: dir.join("places.json"),
+            beat: dir.join("places.beat"),
         }
     }
 
@@ -65,6 +107,7 @@ impl Feed {
     pub fn try_lead(&self) -> Option<File> {
         let lock = crate::platform::lock_file(&self.lock, false).ok()??;
         let _ = std::fs::remove_file(&self.file);
+        let _ = std::fs::remove_file(&self.beat);
         Some(lock)
     }
 
@@ -84,6 +127,25 @@ impl Feed {
         }
     }
 
+    /// Says that the sessions here were listed just now.
+    pub fn beat(&self) {
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&self.beat);
+        if let Ok(file) = file {
+            let _ = file.set_modified(SystemTime::now());
+        }
+    }
+
+    /// Whether the sessions here were listed within `LOCAL_STALE`.
+    pub fn local_fresh(&self) -> bool {
+        std::fs::metadata(&self.beat)
+            .and_then(|meta| meta.modified())
+            .is_ok_and(|at| at.elapsed().unwrap_or_default() <= LOCAL_STALE)
+    }
+
     /// What the file holds while a server keeps it up to date: none holds
     /// the lock once the last one ended, and what it left is old.
     pub fn current(&self) -> Option<Found> {
@@ -93,7 +155,10 @@ impl Feed {
         {
             return None;
         }
-        self.changed(&mut None)
+        Some(
+            self.changed(&mut None)?
+                .counting(self.local_fresh(), unix_now()),
+        )
     }
 
     /// What the file holds, if it changed since `seen` (its time and size
@@ -110,9 +175,17 @@ impl Feed {
     }
 }
 
+/// Seconds since 1970.
+pub fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
 /// What the machine's watcher found last, `None` while no server runs
 /// here: for whoever wants the sessions here and elsewhere without asking
-/// each one (`imkr remote`).
+/// each one (`imkr remote`). Without the sessions here while the one
+/// asking hangs, and with no news of the hosts.
 pub fn latest() -> Option<Found> {
     Feed::here().ok()?.current()
 }
@@ -188,5 +261,42 @@ mod tests {
         found.tailnet = Some(vec!["laptop".into()]);
         feed.publish(&found, &mut last);
         assert!(feed.changed(&mut seen) == Some(found));
+    }
+
+    /// A watcher that hangs: the sessions here stop counting once it has
+    /// not listed them for `LOCAL_STALE`, the hosts say there is no news
+    /// once not asked for `HOSTS_STALE`.
+    #[test]
+    fn what_a_hanging_watcher_found_stops_counting() {
+        let feed = Feed::at(&world("feed-stale"));
+        assert!(!feed.local_fresh(), "never listed");
+        feed.beat();
+        assert!(feed.local_fresh());
+        let old = std::time::SystemTime::now() - super::LOCAL_STALE - Duration::from_secs(1);
+        std::fs::File::options()
+            .write(true)
+            .open(&feed.beat)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        assert!(!feed.local_fresh());
+
+        let now = super::unix_now();
+        let found = Found {
+            local: Some(vec![SessionInfo::default()]),
+            hosts: Some(vec![("far".into(), Ok(vec![SessionInfo::default()]))]),
+            hosts_at: now - 10,
+            ..Found::default()
+        };
+        assert!(found.clone().counting(true, now) == found);
+        assert!(found.clone().counting(false, now).local.is_none());
+        let late = now + super::HOSTS_STALE.as_secs();
+        assert_eq!(
+            found.counting(true, late).hosts,
+            Some(vec![(
+                "far".into(),
+                Err(crate::protocol::NO_NEWS.to_owned())
+            )])
+        );
     }
 }
