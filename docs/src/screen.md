@@ -49,6 +49,14 @@ also in another session or on another machine. Enter or a click on a changed fil
 diff in a floating pane, `o` in the sidebar opens it in `$EDITOR`. `Ctrl+B b` shows or hides it
 (as in TUIOS), `Ctrl+B e` moves the keyboard into it, the settings put it left or right.
 
+Its width is 30 columns unless `[sidebar] width` says otherwise. Drag its edge towards the
+panes to make it wider or narrower, or in the sidebar (`Ctrl+B e`) press Ctrl+←/→ (one column)
+or Alt+←/→ (five), like resizing a pane: the edge moves the way the arrow points. The panes
+beside it rewrap at once. What is set this way holds for every session on the machine and
+survives a restart, without touching the config file. The session tree needs about the length
+of a window's name plus 18 columns to show it whole: 30 shows 12 characters, 36 shows 18,
+44 shows 26.
+
 *Sidebar layout* in the settings (`[sidebar] layout = "tabs"`) shows one section at a time
 behind tabs instead of all under each other: `Win` (windows, plugins and popups), `Sess` (the
 session tree and phones), `Git` and `Files`, each only while it has something to show. A tab that
@@ -134,7 +142,8 @@ The terminal's title shows the window and the focused pane, e.g. `imkr · 2 api 
   new window.
 - The buttons in a pane's top border split it side by side (`┃`) or top and bottom (`━`), zoom
   it (`⤢`) or close it (`×`, asks first). Floating panes have `×` only.
-- The sidebar's bottom border opens a new window, a new floating pane or the settings.
+- The sidebar's bottom border opens a new window, a new floating pane or the settings; its
+  edge towards the panes, dragged, sets its width.
 - Right click a pane for its menu (split, zoom, float, rename, move to another window, make it
   a popup, close), a window tab for the window's (rename, layout, move to another session, new
   window, worktree). Programs that use the mouse get the right click; Shift+right click opens

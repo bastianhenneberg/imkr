@@ -23,17 +23,17 @@ use super::{
 /// to a transcript's end, a few kilobytes to the program.
 const MAX_WHEEL_STEPS: u32 = 1000;
 
-/// The panes' area and the sidebar's, if it is on and there is room for it
-/// next to panes at least as wide.
+/// The panes' area and the sidebar's, `width` columns wide, if it is on
+/// and there is room for it next to panes at least as wide.
 /// A focused sidebar is shown even when it is turned off.
 /// `gap` columns keep the sidebar apart from the panes.
 fn split_sidebar(
     body: Rect,
     config: &config::Sidebar,
+    width: u16,
     focused: bool,
     gap: u16,
 ) -> (Rect, Option<Rect>) {
-    let width = sidebar::WIDTH;
     if !(config.enabled || focused) || body.width < 2 * width + gap {
         return (body, None);
     }
@@ -88,6 +88,7 @@ impl App {
     /// The bar lines, the panes' area and the sidebar's. Focus mode leaves
     /// all of the screen to the panes; a focused sidebar still shows.
     pub(super) fn areas(&self, screen: Rect) -> (ScreenLayout, Rect, Option<Rect>) {
+        let width = self.sidebar_width();
         if self.focus_mode {
             let layout = ScreenLayout {
                 top: None,
@@ -95,7 +96,7 @@ impl App {
                 bottom: None,
             };
             let (body, sidebar) = if self.sidebar_focused() {
-                split_sidebar(screen, &self.config.sidebar, true, 0)
+                split_sidebar(screen, &self.config.sidebar, width, true, 0)
             } else {
                 (screen, None)
             };
@@ -108,10 +109,53 @@ impl App {
         let (body, sidebar) = split_sidebar(
             layout.body,
             &self.config.sidebar,
+            width,
             self.sidebar_focused(),
             spacing.gap_x,
         );
         (layout, body, sidebar)
+    }
+
+    /// The widest the sidebar can be on this screen and still show: as
+    /// wide as the panes beside it, see `split_sidebar`.
+    pub(super) fn sidebar_room(&self) -> u16 {
+        if self.focus_mode {
+            return self.screen.width / 2;
+        }
+        let spacing = &self.config.spacing;
+        let body = screen_layout(self.screen, &self.config.bars, spacing).body;
+        body.width.saturating_sub(spacing.gap_x) / 2
+    }
+
+    /// The column that moves the sidebar's width when dragged: its border
+    /// on the panes' side, and the gap between it and the panes.
+    fn on_sidebar_edge(&self, pos: Position) -> bool {
+        let Some(area) = self.sidebar else {
+            return false;
+        };
+        if pos.y < area.y || pos.y >= area.bottom() {
+            return false;
+        }
+        let gap = if self.focus_mode {
+            0
+        } else {
+            self.config.spacing.gap_x
+        };
+        match self.config.sidebar.side {
+            Side::Right => pos.x >= area.x.saturating_sub(gap) && pos.x <= area.x,
+            Side::Left => pos.x + 1 >= area.right() && pos.x < area.right() + gap,
+        }
+    }
+
+    /// The sidebar's width with its edge dragged to column `x`.
+    fn sidebar_width_at(&self, x: u16) -> u16 {
+        let Some(area) = self.sidebar else {
+            return self.sidebar_width();
+        };
+        match self.config.sidebar.side {
+            Side::Right => area.right().saturating_sub(x),
+            Side::Left => (x + 1).saturating_sub(area.x),
+        }
     }
 
     /// The panes of `ws` that are shown, with their areas. In focus mode
@@ -200,6 +244,7 @@ impl App {
                         self.selection = None;
                     }
                 }
+                Some(Drag::Sidebar) => self.keep_sidebar_width(),
                 Some(_) => {}
                 None => self.forward_to_focused(event)?,
             },
@@ -246,6 +291,10 @@ impl App {
             } else {
                 self.switch_workspace(n);
             }
+            return Ok(());
+        }
+        if self.on_sidebar_edge(pos) {
+            self.drag = Some(Drag::Sidebar);
             return Ok(());
         }
         if let Some(area) = self.sidebar
@@ -393,6 +442,10 @@ impl App {
             Some(Drag::Divider) => {
                 let path = self.divider.clone();
                 self.ws.layout.move_divider(&path, pos, self.body);
+            }
+            Some(Drag::Sidebar) => {
+                let width = self.sidebar_width_at(pos.x);
+                self.set_sidebar_width(width, false);
             }
             Some(Drag::Select) => {
                 let Some(sel) = self.selection else {
@@ -626,7 +679,7 @@ mod tests {
     fn sidebar_keeps_the_gap_from_the_panes() {
         let body = Rect::new(0, 0, 100, 20);
         let config = config::Sidebar::default();
-        let (panes, side) = split_sidebar(body, &config, false, 2);
+        let (panes, side) = split_sidebar(body, &config, 30, false, 2);
         let side = side.unwrap();
         assert_eq!(panes.right() + 2, side.x);
         assert_eq!(side.right(), body.right());
@@ -636,22 +689,40 @@ mod tests {
     fn sidebar_takes_its_side_when_there_is_room() {
         let body = Rect::new(0, 1, 120, 30);
         let mut config = config::Sidebar::default();
-        let (panes, side) = split_sidebar(body, &config, false, 0);
+        let (panes, side) = split_sidebar(body, &config, 30, false, 0);
         assert_eq!(panes, Rect::new(0, 1, 90, 30));
         assert_eq!(side, Some(Rect::new(90, 1, 30, 30)));
 
         config.side = Side::Left;
-        let (panes, side) = split_sidebar(body, &config, false, 0);
+        let (panes, side) = split_sidebar(body, &config, 30, false, 0);
         assert_eq!(panes, Rect::new(30, 1, 90, 30));
         assert_eq!(side, Some(Rect::new(0, 1, 30, 30)));
 
         assert_eq!(
-            split_sidebar(Rect::new(0, 0, 50, 20), &config, false, 0).1,
+            split_sidebar(Rect::new(0, 0, 50, 20), &config, 30, false, 0).1,
             None
         );
         config.enabled = false;
-        assert_eq!(split_sidebar(body, &config, false, 0), (body, None));
-        assert!(split_sidebar(body, &config, true, 0).1.is_some());
+        assert_eq!(split_sidebar(body, &config, 30, false, 0), (body, None));
+        assert!(split_sidebar(body, &config, 30, true, 0).1.is_some());
+    }
+
+    /// The sidebar goes when the panes beside it would be narrower than
+    /// it is at its own width: a wide one sooner, a narrow one later.
+    #[test]
+    fn the_sidebar_hides_by_its_own_width() {
+        let config = config::Sidebar::default();
+        let shown = |columns, width| {
+            split_sidebar(Rect::new(0, 0, columns, 20), &config, width, false, 1)
+                .1
+                .map(|side| side.width)
+        };
+        assert_eq!(shown(89, 44), Some(44));
+        assert_eq!(shown(88, 44), None);
+        assert_eq!(shown(49, 24), Some(24));
+        assert_eq!(shown(48, 24), None);
+        assert_eq!(shown(61, 30), Some(30));
+        assert_eq!(shown(60, 30), None);
     }
 
     #[test]
@@ -661,6 +732,210 @@ mod tests {
         assert_eq!(word_bounds(line, 12), Some((11, 15)));
         assert_eq!(word_bounds(line, 20), Some((18, 27)));
         assert_eq!(word_bounds(line, 5), None);
+    }
+}
+
+#[cfg(test)]
+mod sidebar_width_tests {
+    use std::path::{Path, PathBuf};
+
+    use ratatui::crossterm::event::{
+        KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+    };
+    use ratatui::layout::Rect;
+
+    use crate::config::Side;
+    use crate::persist::SidebarWidth;
+    use crate::sidebar;
+
+    use super::super::{App, Mode};
+
+    fn kept_in(name: &str) -> PathBuf {
+        let dir = crate::testdir::root().join(format!("sidebar-width-{name}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir.join("sidebar.toml")
+    }
+
+    /// An app on a 120 × 30 screen, the sidebar on `side`, its width set
+    /// by hand kept at `path`.
+    fn app_on(side: Side, path: &Path) -> App {
+        let (mut app, rx) = App::for_test();
+        std::mem::forget(rx);
+        app.config.sidebar.side = side;
+        app.screen = Rect::new(0, 0, 120, 30);
+        app.sidebar_width_path = Some(path.to_path_buf());
+        app.lay_out();
+        app
+    }
+
+    impl App {
+        fn lay_out(&mut self) {
+            (_, self.body, self.sidebar) = self.areas(self.screen);
+        }
+    }
+
+    fn mouse(app: &mut App, kind: MouseEventKind, column: u16, row: u16) {
+        app.mouse(MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        })
+        .unwrap();
+        app.lay_out();
+    }
+
+    fn drag(app: &mut App, from: u16, to: u16) {
+        mouse(app, MouseEventKind::Down(MouseButton::Left), from, 5);
+        mouse(app, MouseEventKind::Drag(MouseButton::Left), to, 5);
+        mouse(app, MouseEventKind::Up(MouseButton::Left), to, 5);
+    }
+
+    /// Dragging the sidebar's edge towards the panes widens it and the
+    /// panes give way; on the left it is the other edge. Once let go, the
+    /// width is kept for every session.
+    #[test]
+    fn dragging_the_sidebar_edge_sets_its_width() {
+        let path = kept_in("drag");
+        let mut app = app_on(Side::Right, &path);
+        let side = app.sidebar.unwrap();
+        assert_eq!(side.width, sidebar::DEFAULT_WIDTH);
+        let panes = app.body.width;
+        mouse(&mut app, MouseEventKind::Down(MouseButton::Left), side.x, 5);
+        mouse(
+            &mut app,
+            MouseEventKind::Drag(MouseButton::Left),
+            side.x - 14,
+            5,
+        );
+        assert_eq!(app.sidebar.unwrap().width, 44);
+        assert_eq!(app.body.width, panes - 14, "the panes give way");
+        assert!(!path.exists(), "kept only once let go");
+        mouse(
+            &mut app,
+            MouseEventKind::Up(MouseButton::Left),
+            side.x - 14,
+            5,
+        );
+        assert_eq!(
+            SidebarWidth::load(&path),
+            Some(SidebarWidth {
+                width: 44,
+                config_width: 30
+            })
+        );
+
+        let path = kept_in("drag-left");
+        let mut app = app_on(Side::Left, &path);
+        let edge = app.sidebar.unwrap().right() - 1;
+        drag(&mut app, edge, edge - 6);
+        assert_eq!(app.sidebar.unwrap().width, 24);
+        assert_eq!(app.sidebar.unwrap().x, 0);
+    }
+
+    /// A press inside the sidebar, not on its edge, is a click there.
+    #[test]
+    fn only_the_edge_drags() {
+        let path = kept_in("inside");
+        let mut app = app_on(Side::Right, &path);
+        let side = app.sidebar.unwrap();
+        drag(&mut app, side.x + 3, side.x - 10);
+        assert_eq!(app.sidebar.unwrap().width, sidebar::DEFAULT_WIDTH);
+        drag(&mut app, side.right() - 1, side.x - 10);
+        assert_eq!(app.sidebar.unwrap().width, sidebar::DEFAULT_WIDTH);
+    }
+
+    /// Never narrower than `MIN_WIDTH`, never wider than the panes beside
+    /// it: dragged past either, it stops there and stays shown.
+    #[test]
+    fn dragging_stops_at_the_limits() {
+        let path = kept_in("limits");
+        let mut app = app_on(Side::Right, &path);
+        let edge = app.sidebar.unwrap().x;
+        drag(&mut app, edge, 119);
+        assert_eq!(app.sidebar.unwrap().width, sidebar::MIN_WIDTH);
+        let edge = app.sidebar.unwrap().x;
+        drag(&mut app, edge, 0);
+        let side = app.sidebar.expect("still shown");
+        assert_eq!(side.width, (120 - app.config.spacing.gap_x) / 2);
+        assert!(app.body.width >= side.width);
+
+        app.screen = Rect::new(0, 0, 400, 30);
+        app.lay_out();
+        let edge = app.sidebar.unwrap().x;
+        drag(&mut app, edge, 0);
+        assert_eq!(app.sidebar.unwrap().width, sidebar::MAX_WIDTH);
+    }
+
+    /// In the sidebar (Ctrl+B e), Ctrl and Alt with ←/→ move its edge by
+    /// 1 and 5, as they resize panes after the prefix.
+    #[test]
+    fn keys_in_the_sidebar_set_its_width() {
+        let key = |code, modifiers| KeyEvent::new(code, modifiers);
+        for (side, wider) in [(Side::Right, KeyCode::Left), (Side::Left, KeyCode::Right)] {
+            let narrower = if wider == KeyCode::Left {
+                KeyCode::Right
+            } else {
+                KeyCode::Left
+            };
+            let path = kept_in(&format!("keys-{side:?}"));
+            let mut app = app_on(side, &path);
+            app.mode = Mode::Sidebar(0);
+            app.sidebar_key(key(wider, KeyModifiers::CONTROL), 0);
+            assert_eq!(app.sidebar_width(), 31, "{side:?}");
+            app.sidebar_key(key(wider, KeyModifiers::ALT), 0);
+            assert_eq!(app.sidebar_width(), 36, "{side:?}");
+            assert_eq!(SidebarWidth::load(&path).map(|s| s.width), Some(36));
+            app.sidebar_key(key(narrower, KeyModifiers::ALT), 0);
+            assert_eq!(app.sidebar_width(), 31, "{side:?}");
+            for _ in 0..10 {
+                app.sidebar_key(key(narrower, KeyModifiers::ALT), 0);
+            }
+            assert_eq!(app.sidebar_width(), sidebar::MIN_WIDTH, "{side:?}");
+            assert!(
+                matches!(app.mode, Mode::Sidebar(_)),
+                "the sidebar keeps the keys"
+            );
+        }
+    }
+
+    /// `[sidebar] width` sets it; one set by hand wins until the config
+    /// says another width, and what is out of bounds is brought in.
+    #[test]
+    fn the_config_width_and_the_one_set_by_hand() {
+        let parse = |text| crate::config::Config::parse(text).unwrap().sidebar.width;
+        assert_eq!(parse(""), sidebar::DEFAULT_WIDTH);
+        assert_eq!(parse("[sidebar]\nwidth = 44\n"), 44);
+        let path = kept_in("config");
+        let mut app = app_on(Side::Right, &path);
+        app.config.sidebar.width = 40;
+        assert_eq!(app.sidebar_width(), 40);
+        app.set_sidebar_width(50, true);
+        assert_eq!(app.sidebar_width(), 50);
+        app.config.sidebar.width = 36;
+        assert_eq!(app.sidebar_width(), 36, "a changed config wins");
+        app.config.sidebar.width = 40;
+        assert_eq!(app.sidebar_width(), 50, "…while it says what it said");
+        app.sidebar_set = None;
+        app.config.sidebar.width = 5;
+        assert_eq!(app.sidebar_width(), sidebar::MIN_WIDTH);
+        app.config.sidebar.width = 500;
+        assert_eq!(app.sidebar_width(), sidebar::MAX_WIDTH);
+    }
+
+    /// A width set by hand in one session shows in the others at their
+    /// next upkeep, and in a session started later.
+    #[test]
+    fn other_sessions_take_up_the_width() {
+        let path = kept_in("follow");
+        let mut one = app_on(Side::Right, &path);
+        let mut other = app_on(Side::Right, &path);
+        one.set_sidebar_width(42, true);
+        assert_eq!(other.sidebar_width(), 30);
+        other.follow_sidebar_width();
+        assert_eq!(other.sidebar_width(), 42);
+        let (set, _) = super::super::sidebar_view::read_sidebar_width(&path);
+        assert_eq!(set.map(|s| s.width), Some(42));
     }
 }
 

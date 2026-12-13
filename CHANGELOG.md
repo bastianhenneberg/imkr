@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- The sidebar's width can be changed: drag its edge towards the panes, or in the sidebar
+  (`Ctrl+B e`) press Ctrl+←/→ for one column, Alt+←/→ for five, as for panes; the panes
+  rewrap at once. `[sidebar] width = N` in the config sets it (default 30, 20 to 80, never
+  wider than the panes beside it). A width set by hand is kept for every session on the machine
+  in `sidebar.toml` in the state folder, not in the config file, so its comments stay; changing
+  `width` in the config wins over it again. The sidebar now hides on a narrow screen by its own
+  width: a wide one sooner, a narrow one later.
 - CI: the Android builds (android.yml and the release's android job) keep Gradle's downloads
   and Robolectric's Android jar in the GitHub Actions cache instead of fetching them from Maven
   Central on every run; two release builds failed on those downloads alone (a 429, a plugin not

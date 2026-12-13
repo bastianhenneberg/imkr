@@ -33,6 +33,7 @@ position = "left"   # "left" or "right" bottom corner
 enabled = true
 side = "right"      # "left" or "right"
 layout = "stacked"  # sections one under the other, or "tabs": one at a time
+width = 30          # columns, border included: 20 to 80, see below
 
 [bars]
 control = "bottom"  # imkr badge, mode and hints: "top" or "bottom"
@@ -122,6 +123,14 @@ A terminal and everything else (hooks, scripts, agents) are told separately, so 
 runs first does not use up the message meant for you. The server shows the first of them in the control
 bar when it starts or reloads the config, and above the settings (`Ctrl+B` `,`). `imkr settings check` lists the lines every time and
 exits with an error while there are any.
+
+The sidebar's width can also be set by hand: drag its edge towards the panes with the mouse,
+or in the sidebar (`Ctrl+B e`) press Ctrl+←/→ for one column and Alt+←/→ for five. That
+width is kept in `sidebar.toml` in the state folder (`~/.local/state/imkr`), not in this
+file, so its comments stay; every session on the machine takes it up within a second. It
+holds until `width` here is changed: then this file wins again. Either way the sidebar is
+between 20 and 80 columns wide and never wider than the panes beside it; on a screen too
+narrow for that it hides, as it does at any width.
 
 Old forms are still read: `sidebar = false` (or `true`) means `[sidebar]` with
 `enabled = false`. imkr names the line so you can write the new form; saving from the settings

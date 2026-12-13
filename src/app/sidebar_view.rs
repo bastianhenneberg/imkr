@@ -1,19 +1,28 @@
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
-use ratatui::crossterm::event::{KeyCode, KeyEvent};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::agent::AgentState;
+use crate::config::Side;
 use crate::layout::PaneId;
 use crate::locks::Recover;
 use crate::pane::Pane;
+use crate::persist::SidebarWidth;
 use crate::protocol::{self, RenameTarget};
 use crate::sidebar;
 
 use super::places::KnownHosts;
 use super::{Action, App, Boss, Mode, Place, hosted_command, root_hosts, tilde, tree_order};
+
+/// The sidebar's width set by hand as kept at `path`, and when that file
+/// last changed.
+pub(super) fn read_sidebar_width(path: &Path) -> (Option<SidebarWidth>, Option<SystemTime>) {
+    let changed = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    (SidebarWidth::load(path), changed)
+}
 
 /// The sessions on the client's machine, with their agents if the client
 /// sent them, else just by name, as clients from before do.
@@ -221,7 +230,89 @@ impl App {
             tab: (self.config.sidebar.layout == crate::config::SidebarLayout::Tabs)
                 .then_some(self.sidebar_tab),
             nerd_font: self.config.nerd_font,
+            width: self
+                .sidebar
+                .map_or_else(|| self.sidebar_width(), |area| area.width),
         }
+    }
+
+    /// The sidebar's width: as set by hand, unless the config's `[sidebar]
+    /// width` changed since; within `sidebar::MIN_WIDTH` and `MAX_WIDTH`.
+    pub(super) fn sidebar_width(&self) -> u16 {
+        sidebar::clamp_width(SidebarWidth::over(
+            self.sidebar_set,
+            self.config.sidebar.width,
+        ))
+    }
+
+    /// Sets the sidebar's width by hand, no wider than the screen leaves
+    /// room for (`sidebar_room`), and with `keep` writes it down for every
+    /// session; dragging keeps it once the button is let go.
+    pub(super) fn set_sidebar_width(&mut self, width: u16, keep: bool) {
+        let width = sidebar::clamp_width(width.min(self.sidebar_room()));
+        if width != self.sidebar_width() {
+            self.sidebar_set = Some(SidebarWidth {
+                width,
+                config_width: self.config.sidebar.width,
+            });
+        }
+        if keep {
+            self.keep_sidebar_width();
+        }
+    }
+
+    /// Writes the sidebar's width set by hand down for every session.
+    pub(super) fn keep_sidebar_width(&mut self) {
+        let (Some(set), Some(path)) = (self.sidebar_set, self.sidebar_width_path.clone()) else {
+            return;
+        };
+        if SidebarWidth::load(&path) == Some(set) {
+            return;
+        }
+        match set.save(&path) {
+            Ok(()) => self.sidebar_set_seen = read_sidebar_width(&path).1,
+            Err(e) => self.flash = Some(format!("sidebar width not kept: {e:#}")),
+        }
+    }
+
+    /// Takes up the sidebar's width another session set by hand.
+    pub(super) fn follow_sidebar_width(&mut self) {
+        if matches!(self.drag, Some(super::Drag::Sidebar)) {
+            return;
+        }
+        let Some(path) = &self.sidebar_width_path else {
+            return;
+        };
+        let (set, changed) = read_sidebar_width(path);
+        if changed != self.sidebar_set_seen {
+            self.sidebar_set = set;
+            self.sidebar_set_seen = changed;
+        }
+    }
+
+    /// Ctrl or Alt with ←/→ in the sidebar: moves its edge towards the
+    /// panes by 1 or 5 columns, as they resize panes after the prefix.
+    fn sidebar_resize_key(&mut self, key: KeyEvent) -> bool {
+        let step = if key.modifiers.contains(KeyModifiers::ALT) {
+            5
+        } else if key.modifiers.contains(KeyModifiers::CONTROL) {
+            1
+        } else {
+            return false;
+        };
+        let wider = match (key.code, self.config.sidebar.side) {
+            (KeyCode::Left, Side::Right) | (KeyCode::Right, Side::Left) => true,
+            (KeyCode::Right, Side::Right) | (KeyCode::Left, Side::Left) => false,
+            _ => return false,
+        };
+        let now = self.sidebar_width();
+        let width = if wider {
+            now.saturating_add(step)
+        } else {
+            now.saturating_sub(step)
+        };
+        self.set_sidebar_width(width, true);
+        true
     }
 
     /// The sessions for the sidebar: those here, this one with its own
@@ -700,10 +791,14 @@ impl App {
     }
 
     /// The sidebar with the keyboard: j/k move, Enter goes there, r names
-    /// the row's workspace or pane, x closes the row's pane, Esc leaves. In
+    /// the row's workspace or pane, x closes the row's pane, Ctrl/Alt ←→
+    /// make it wider or narrower, Esc leaves. In
     /// the file tree Enter opens a folder or a file, h closes the folder, f
     /// jumps there. Behind tabs, `[` and `]` open the tab before and after.
     pub(super) fn sidebar_key(&mut self, key: KeyEvent, selected: usize) {
+        if self.sidebar_resize_key(key) {
+            return;
+        }
         // With the sections behind tabs, `[` and `]` open the tab before
         // and after: first, as a tab may have no row to select.
         if let KeyCode::Char(c @ ('[' | ']')) = key.code {

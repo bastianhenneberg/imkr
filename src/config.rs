@@ -701,6 +701,11 @@ pub struct Sidebar {
     pub files: bool,
     /// Its sections one under the other, or behind tabs.
     pub layout: SidebarLayout,
+    /// Its width in columns, border included, from `sidebar::MIN_WIDTH`
+    /// to `sidebar::MAX_WIDTH`. Dragging its edge or `Ctrl+B e` with
+    /// Ctrl/Alt ←→ changes it without touching this file, see
+    /// `persist::SidebarWidth`.
+    pub width: u16,
 }
 
 /// `[sidebar]` as a table, or `sidebar = false` as imkr wrote it before the
@@ -732,6 +737,7 @@ impl Default for Sidebar {
             side: Side::Right,
             files: true,
             layout: SidebarLayout::Stacked,
+            width: crate::sidebar::DEFAULT_WIDTH,
         }
     }
 }

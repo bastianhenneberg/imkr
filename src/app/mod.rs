@@ -38,7 +38,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Result;
 use ratatui::backend::CrosstermBackend;
@@ -360,6 +360,8 @@ enum Drag {
     Select,
     /// Moving the divider between tiled panes at this path in the layout.
     Divider,
+    /// Moving the sidebar's edge towards the panes: its width.
+    Sidebar,
 }
 
 /// Selected text in a pane, from `anchor` to `head`, as (absolute row,
@@ -1153,6 +1155,13 @@ pub struct App {
     last_focus: Option<PaneId>,
     /// Where the layout is saved to survive a restart, see `persist`.
     state_path: Option<PathBuf>,
+    /// Where the sidebar's width set by hand is kept, `None` in tests.
+    sidebar_width_path: Option<PathBuf>,
+    /// The sidebar's width set by hand, see `App::sidebar_width`.
+    sidebar_set: Option<persist::SidebarWidth>,
+    /// When the file at `sidebar_width_path` changed as last read or
+    /// written: another session's change shows up as a newer one.
+    sidebar_set_seen: Option<SystemTime>,
     /// The Omarchy theme in use when the theme was last applied.
     followed: Option<theme::Stamp>,
     /// What was saved last, to write only when something changed.

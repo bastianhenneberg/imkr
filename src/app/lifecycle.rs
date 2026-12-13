@@ -193,6 +193,10 @@ impl App {
         config_note: Option<String>,
     ) -> App {
         let body = screen_layout(DEFAULT_SCREEN, &config.bars, &config.spacing).body;
+        let sidebar_width_path = persist::sidebar_width_path().ok();
+        let (sidebar_set, sidebar_set_seen) = sidebar_width_path
+            .as_deref()
+            .map_or((None, None), super::sidebar_view::read_sidebar_width);
 
         App {
             desktop: crate::desktop::Queue::default(),
@@ -273,6 +277,9 @@ impl App {
             current_focus: None,
             last_focus: None,
             state_path: persist::path().ok(),
+            sidebar_width_path,
+            sidebar_set,
+            sidebar_set_seen,
             followed: None,
             last_saved: String::new(),
             last_save_at: Instant::now(),
@@ -348,6 +355,9 @@ impl App {
             None,
         );
         app.state_path = None;
+        app.sidebar_width_path = None;
+        app.sidebar_set = None;
+        app.sidebar_set_seen = None;
         (app, rx)
     }
 
@@ -1009,6 +1019,7 @@ impl App {
                 self.check_hooks();
                 self.refresh_shown();
                 self.follow_omarchy();
+                self.follow_sidebar_width();
                 self.pass_on_alerts();
                 if self.config.notifications == Notifications::System {
                     crate::desktop::send(self.desktop.drain(Instant::now()));

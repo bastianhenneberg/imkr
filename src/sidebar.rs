@@ -20,8 +20,18 @@ use crate::filetree::Entry;
 use crate::layout::PaneId;
 use crate::theme;
 
-/// The sidebar's width, border included.
-pub const WIDTH: u16 = 30;
+/// The sidebar's width, border included, unless the config's
+/// `[sidebar] width` or the user's dragging says otherwise.
+pub const DEFAULT_WIDTH: u16 = 30;
+/// The narrowest and widest the sidebar can be set to. It is never wider
+/// than the panes beside it either, see `App::areas`.
+pub const MIN_WIDTH: u16 = 20;
+pub const MAX_WIDTH: u16 = 80;
+
+/// `width` within `MIN_WIDTH` and `MAX_WIDTH`.
+pub fn clamp_width(width: u16) -> u16 {
+    width.clamp(MIN_WIDTH, MAX_WIDTH)
+}
 
 pub struct WorkspaceRow {
     pub number: u8,
@@ -127,6 +137,14 @@ pub struct Data {
     /// The terminal's font is a Nerd Font (`Config::nerd_font`): the
     /// session tree and the tab bar draw the app's icons, see `Icons`.
     pub nerd_font: bool,
+    /// The sidebar's width, border included, as it is drawn.
+    pub width: u16,
+}
+
+/// The columns inside the sidebar's border: what its rows are laid out
+/// for, as `draw` does.
+fn inner_width(data: &Data) -> u16 {
+    data.width.saturating_sub(2)
 }
 
 /// What the session tree and the tab bar mark things with: plain
@@ -534,7 +552,7 @@ fn open_tab<T>(sections: &[(Tab, T)], wanted: Tab) -> Tab {
 
 /// The tabs that have something to show, in their order.
 pub fn tabs(data: &Data) -> Vec<Tab> {
-    sections(data, WIDTH)
+    sections(data, inner_width(data))
         .into_iter()
         .map(|(tab, _)| tab)
         .collect()
@@ -1034,7 +1052,7 @@ fn selection_index(lines: &[(Line, Option<Target>)]) -> Vec<Option<usize>> {
 /// row shows, starting from `scroll`.
 pub fn scroll_to_show(data: &Data, height: u16, selected: usize, scroll: usize) -> usize {
     let height = usize::from(content_height(data, height).max(1));
-    let Some(row) = selection_index(&lines(data, WIDTH))
+    let Some(row) = selection_index(&lines(data, inner_width(data)))
         .iter()
         .position(|index| *index == Some(selected))
     else {
@@ -1052,7 +1070,7 @@ pub fn scroll_to_show(data: &Data, height: u16, selected: usize, scroll: usize) 
 
 /// The furthest the sidebar can scroll with `height` rows.
 pub fn max_scroll(data: &Data, height: u16) -> usize {
-    lines(data, WIDTH)
+    lines(data, inner_width(data))
         .len()
         .saturating_sub(usize::from(content_height(data, height)))
 }
@@ -1139,7 +1157,7 @@ pub fn draw(frame: &mut Frame, area: Rect, data: &Data, selected: Option<usize>,
 
 /// The clickable rows' targets, top to bottom.
 pub fn targets(data: &Data) -> Vec<Target> {
-    let mut targets: Vec<Target> = lines(data, WIDTH)
+    let mut targets: Vec<Target> = lines(data, inner_width(data))
         .into_iter()
         .filter_map(|(_, target)| target)
         .collect();
@@ -1325,6 +1343,7 @@ mod tests {
             files: None,
             tab: None,
             nerd_font: false,
+            width: DEFAULT_WIDTH,
         }
     }
 

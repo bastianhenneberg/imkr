@@ -175,6 +175,50 @@ pub fn path() -> Result<PathBuf> {
     path_for(&crate::protocol::session_name())
 }
 
+/// The sidebar's width as the user set it by dragging its edge or with
+/// keys: for every session of this account on this machine. Kept here and
+/// not in the config file, which `Config::save` would write anew without
+/// the user's comments. `config_width` is the config's `[sidebar] width`
+/// it was set under: once the user changes that, the config wins again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SidebarWidth {
+    pub width: u16,
+    pub config_width: u16,
+}
+
+impl SidebarWidth {
+    /// The width to draw with config width `configured`: the one set by
+    /// hand while the config still says what it said then.
+    pub fn over(set: Option<Self>, configured: u16) -> u16 {
+        set.filter(|set| set.config_width == configured)
+            .map_or(configured, |set| set.width)
+    }
+
+    /// Reads it from `path`; `None` when it was never set or cannot be read.
+    pub fn load(path: &Path) -> Option<Self> {
+        toml::from_str(&fs::read_to_string(path).ok()?).ok()
+    }
+
+    /// Writes it to `path`, one session at a time (`platform::lock_file`)
+    /// and whole: the others read it when it changes.
+    pub fn save(self, path: &Path) -> Result<()> {
+        let _held = crate::platform::lock_file(&path.with_extension("lock"), true)?;
+        let fresh = path.with_extension("toml.new");
+        fs::write(&fresh, toml::to_string(&self)?)
+            .with_context(|| format!("failed to write {}", fresh.display()))?;
+        fs::rename(&fresh, path).with_context(|| format!("failed to write {}", path.display()))
+    }
+}
+
+/// Where `SidebarWidth` is kept: in the state folder, or next to a test
+/// server's socket like `path`.
+pub fn sidebar_width_path() -> Result<PathBuf> {
+    if let Some(socket) = crate::protocol::test_socket() {
+        return Ok(socket.with_extension("sidebar.toml"));
+    }
+    Ok(state_dir()?.join("sidebar.toml"))
+}
+
 /// Where session `name` is saved, without the overrides of `path`.
 pub fn path_for(name: &str) -> Result<PathBuf> {
     let file = if name == crate::protocol::DEFAULT_SESSION {
