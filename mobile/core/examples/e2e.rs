@@ -100,6 +100,7 @@ fn main() {
         serde_json::json!({ "step": "watch", "screen": watched, "stopped": watch.next() == Ok(None) })
     );
     typed_direct(&client, session, pane);
+    cleared(&client, session, pane);
     // The wheel over the pane: `cat` does not take the mouse, so nothing goes in.
     let scrolled = client.scroll(None, session, pane, 3);
     println!(
@@ -465,5 +466,28 @@ fn typed_direct(client: &ImkrClient, session: &str, pane: u64) {
     println!(
         "{}",
         serde_json::json!({ "step": "direct", "screen": direct })
+    );
+}
+
+/// The key bar's Clear: Ctrl-L reaches the pane as form feed. `cat`'s
+/// terminal echoes it as `^L` behind the text typed before it.
+fn cleared(client: &ImkrClient, session: &str, pane: u64) {
+    client
+        .send(None, session, pane, "ff-ok", false)
+        .expect("typed");
+    client
+        .keys(None, session, pane, vec![PaneKey::CtrlL, PaneKey::Enter])
+        .expect("ctrl-l, enter");
+    let mut screen = String::new();
+    for _ in 0..30 {
+        screen = client.read(None, session, pane, None).expect("read").text;
+        if screen.lines().any(|l| l.trim_end() == "ff-ok^L") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    println!(
+        "{}",
+        serde_json::json!({ "step": "ctrl-l", "screen": screen })
     );
 }

@@ -207,6 +207,20 @@ class PaneViewModelTest {
         }
 
     @Test
+    fun `a machine too old for Clear says so, the pane stays as it was`() =
+        runTest(main.dispatcher) {
+            client.typing = { throw ClientException.TooOld() }
+            val vm = viewModel()
+            look(vm)
+            vm.key(PaneKey.CTRL_L)
+            runCurrent()
+            assertEquals(listOf<Any?>("laptop", "work", 3uL, listOf(PaneKey.CTRL_L)), client.keyed.single())
+            assertEquals(Problem.TooOld, vm.state.value.sendProblem)
+            assertFalse(vm.state.value.sending)
+            assertEquals("$ ls\nREADME.md\n$ ", vm.state.value.text)
+        }
+
+    @Test
     fun `a failed read keeps the text and says why`() =
         runTest(main.dispatcher) {
             val vm = viewModel()

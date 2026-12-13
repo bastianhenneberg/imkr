@@ -458,6 +458,14 @@ class ScreenshotTest {
         compose.onRoot().captureRoboImage("src/test/screenshots/pane_windows_landscape.png")
     }
 
+    /** A small phone, 360 dp wide: the key bar, Clear last, as far as it fits; the rest scrolls into view. */
+    @Test
+    @Config(qualifiers = NARROW)
+    fun `a pane on a narrow phone`() {
+        showPane()
+        compose.onRoot().captureRoboImage("src/test/screenshots/pane_narrow.png")
+    }
+
     @Test
     @Config(qualifiers = LANDSCAPE)
     fun `a pane in landscape`() {
@@ -666,6 +674,7 @@ class ScreenshotTest {
 
 private const val PHONE = "w412dp-h915dp-xxhdpi"
 private const val LANDSCAPE = "w915dp-h412dp-land-xxhdpi"
+private const val NARROW = "w360dp-h780dp-xxhdpi"
 
 /** A line of code in the screen of a pane. */
 private val ARRANGE =

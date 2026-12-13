@@ -292,6 +292,9 @@ pub enum PaneKey {
     /// Deletes the character before the cursor, typing straight into the
     /// pane; the user's key too. An older imkr refuses it.
     Backspace,
+    /// Clears what the pane shows: a shell empties its screen, an agent
+    /// draws its own anew. The user's key too; an older imkr refuses it.
+    CtrlL,
 }
 
 impl PaneKey {
@@ -307,6 +310,7 @@ impl PaneKey {
             Self::Enter => "enter",
             Self::CtrlC => "ctrl-c",
             Self::Backspace => "backspace",
+            Self::CtrlL => "ctrl-l",
         }
     }
 }
@@ -425,7 +429,8 @@ impl ImkrClient {
         self.call("api/send", Some(&body)).map(drop)
     }
 
-    /// Types `keys` into a pane, one after the other, as the user.
+    /// Types `keys` into a pane, one after the other, as the user. A
+    /// machine too old for one of them types none: `ClientError::TooOld`.
     pub fn keys(
         &self,
         host: Option<String>,
@@ -439,7 +444,14 @@ impl ImkrClient {
             "pane": pane,
             "keys": keys.into_iter().map(PaneKey::name).collect::<Vec<_>>(),
         });
-        self.call("api/keys", Some(&body)).map(drop)
+        match self.call("api/keys", Some(&body)) {
+            // Its words for a key name it does not know, here as on a
+            // machine behind it; the app only sends names it knows.
+            Err(ClientError::Server { detail, .. }) if detail.contains("is no key imkr types") => {
+                Err(ClientError::TooOld)
+            }
+            other => other.map(drop),
+        }
     }
 
     /// Turns the wheel `lines` notches over a pane, positive up to older
@@ -2099,6 +2111,7 @@ mod tests {
                     PaneKey::Enter,
                     PaneKey::CtrlC,
                     PaneKey::Backspace,
+                    PaneKey::CtrlL,
                 ],
             )
             .unwrap();
@@ -2109,7 +2122,33 @@ mod tests {
             body,
             serde_json::json!({ "host": null, "session": "work", "pane": 4,
                 "keys": ["esc", "tab", "up", "down", "left", "right", "enter", "ctrl-c",
-                         "backspace"] })
+                         "backspace", "ctrl-l"] })
+        );
+    }
+
+    /// An imkr from before a key refuses its name, itself (400) or on a
+    /// machine behind it (409, in `imkr send`'s words): too old, nothing typed.
+    #[test]
+    fn a_key_the_machine_does_not_know_is_too_old() {
+        for (status, words) in [
+            (400, r#"{"error":"\"ctrl-l\" is no key imkr types"}"#),
+            (
+                409,
+                r#"{"error":"laptop: \"ctrl-l\" is no key imkr types: up, down, ctrl-c"}"#,
+            ),
+        ] {
+            let (port, served) = machine(move |_, _| (status, words.into()));
+            let old = plain("127.0.0.1", port, TOKEN).keys(None, "work", 4, vec![PaneKey::CtrlL]);
+            served.join().unwrap();
+            assert_eq!(old, Err(ClientError::TooOld), "{status}");
+        }
+        // Any other refusal stays the machine's own words.
+        let (port, served) = machine(|_, _| (409, r#"{"error":"no pane 4"}"#.into()));
+        let gone = plain("127.0.0.1", port, TOKEN).keys(None, "work", 4, vec![PaneKey::CtrlL]);
+        served.join().unwrap();
+        assert!(
+            matches!(&gone, Err(ClientError::Server { status: 409, detail }) if detail == "no pane 4"),
+            "{gone:?}"
         );
     }
 

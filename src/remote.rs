@@ -5941,6 +5941,9 @@ b"}"#,
         // Backspace, the phone typing straight into a pane, is a known key too.
         let reply = keys(r#"{"session":"no/such","pane":0,"keys":["backspace"]}"#);
         assert_eq!(reply.status, "409 Conflict");
+        // Ctrl-L, the app's Clear key, as well.
+        let reply = keys(r#"{"session":"no/such","pane":0,"keys":["ctrl-l"]}"#);
+        assert_eq!(reply.status, "409 Conflict");
         let _ = std::fs::remove_dir_all(&here.dir);
     }
 

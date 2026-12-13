@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Android app: **Clear** in the key bar above the line to type sends Ctrl-L to the pane: a shell
+  clears its screen, Claude Code draws its own anew. Nothing typed goes with it, and an agent's
+  conversation stays (no `/clear`). `ctrl-l` is a key only the user types, like `ctrl-c`:
+  `/api/keys` takes it, an agent's `imkr send --key ctrl-l` is refused. An imkr from before it
+  refuses the key, and the app says the machine's imkr is too old.
+
 ## 0.21.180 — 2026-12-13
 
 - Idle load no longer grows with the square of the sessions: one server per machine lists the

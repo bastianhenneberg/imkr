@@ -32,8 +32,9 @@ import uniffi.imkr_mobile.PaneKey
 /**
  * A key of the key bar, named [label] for screen readers and its tooltip:
  * drawn as [icon] where a keyboard's own symbol is unmistakable (Tab, Enter,
- * the arrows), else as its name (Esc, Ctrl-C: no symbol says them without
- * doubt — a stop or cancel sign reads as closing the pane or the draft).
+ * the arrows), else as its name (Esc, Ctrl-C, Clear: no symbol says them
+ * without doubt — a stop or cancel sign reads as closing the pane or the
+ * draft, an eraser as deleting the draft).
  */
 private data class KeyButton(
     val key: PaneKey,
@@ -51,6 +52,8 @@ private val KEYS =
         KeyButton(PaneKey.RIGHT, R.string.key_right, R.drawable.ic_key_right),
         KeyButton(PaneKey.ENTER, R.string.key_enter, R.drawable.ic_key_enter),
         KeyButton(PaneKey.CTRL_C, R.string.key_ctrl_c),
+        // Ctrl-L: a shell clears its screen, an agent draws its own anew; nothing typed is sent.
+        KeyButton(PaneKey.CTRL_L, R.string.key_clear),
     )
 
 /** How high a key is drawn; a tap still lands within 48 dp, by Compose's touch target. */

@@ -34,14 +34,16 @@ pub const NAMED: &[&str] = &[
 /// Keys only the user types (`imkr remote`, the phone app, the board), never an
 /// agent: Ctrl-C stops what runs in the pane, which is the user's to decide, and
 /// Backspace edits a line (the phone types straight into a pane with it), which
-/// an agent's keys never do.
-pub const FOR_THE_USER: &[&str] = &["ctrl-c", "backspace"];
+/// an agent's keys never do, and Ctrl-L clears what the user sees (the app's
+/// Clear key): a shell empties its screen, an agent draws its own anew.
+pub const FOR_THE_USER: &[&str] = &["ctrl-c", "backspace", "ctrl-l"];
 
 /// [`named`], and with `for_the_user` the keys of [`FOR_THE_USER`] too.
 pub fn named_for(name: &str, app_cursor: bool, for_the_user: bool) -> Option<Vec<u8>> {
     let user_key = match name {
         "ctrl-c" => KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
         "backspace" => KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE),
+        "ctrl-l" => KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL),
         _ => return named(name, app_cursor),
     };
     if for_the_user {
@@ -264,6 +266,17 @@ mod tests {
         assert_eq!(named_for("backspace", false, false), None);
         assert_eq!(named_for("backspace", false, true), Some(vec![0x7f]));
         assert_eq!(named_for("backspace", true, true), Some(vec![0x7f]));
+    }
+
+    /// Ctrl-L, the app's Clear key: form feed, which a shell takes as
+    /// "clear the screen" and a full screen program as "draw anew". The
+    /// user's, like Ctrl-C, never an agent's.
+    #[test]
+    fn ctrl_l_is_for_the_user_only() {
+        assert_eq!(named_for("ctrl-l", false, false), None);
+        assert_eq!(named_for("ctrl-l", false, true), Some(vec![0x0c]));
+        assert_eq!(named_for("ctrl-l", true, true), Some(vec![0x0c]));
+        assert_eq!(named("ctrl-l", false), None);
     }
 
     #[test]

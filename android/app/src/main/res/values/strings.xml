@@ -199,6 +199,7 @@
     <string name="key_right">Right</string>
     <string name="key_enter">Enter</string>
     <string name="key_ctrl_c">Ctrl-C</string>
+    <string name="key_clear">Clear</string>
 
     <string name="agent_working">working</string>
     <string name="agent_blocked">waiting</string>

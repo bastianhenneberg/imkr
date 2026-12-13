@@ -438,7 +438,7 @@ class PaneScreenTest {
     @Test
     fun `every key of the bar types its key`() {
         show(PaneUiState(text = ""))
-        for (said in listOf("Esc", "Tab", "Enter", "Ctrl-C", "Up", "Down", "Left", "Right")) {
+        for (said in listOf("Esc", "Tab", "Enter", "Ctrl-C", "Clear", "Up", "Down", "Left", "Right")) {
             compose.onNodeWithContentDescription(said).performScrollTo().performClick()
         }
         assertEquals(
@@ -447,6 +447,7 @@ class PaneScreenTest {
                 PaneKey.TAB,
                 PaneKey.ENTER,
                 PaneKey.CTRL_C,
+                PaneKey.CTRL_L,
                 PaneKey.UP,
                 PaneKey.DOWN,
                 PaneKey.LEFT,
@@ -467,7 +468,7 @@ class PaneScreenTest {
                 .assertTouchWidthIsEqualTo(48.dp)
                 .assertTouchHeightIsEqualTo(48.dp)
         }
-        for (said in listOf("Esc", "Tab", "Up", "Down", "Left", "Right", "Enter", "Ctrl-C")) {
+        for (said in listOf("Esc", "Tab", "Up", "Down", "Left", "Right", "Enter", "Ctrl-C", "Clear")) {
             compose
                 .onNodeWithContentDescription(said)
                 .performScrollTo()

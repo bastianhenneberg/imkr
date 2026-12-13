@@ -173,8 +173,8 @@ For a session on another machine (`host`) imkr runs `imkr question ls` and `imkr
 answer --open --by DEVICE` there; an imkr there too old for `--open` refuses the answer, so
 nothing is overwritten either.
 
-`/api/keys` types named keys as the user: those of `imkr send --key`, and `ctrl-c` and `backspace`,
-which only the user may type (an agent's `imkr send --key ctrl-c` is refused). `/api/read` gives a pane's last
+`/api/keys` types named keys as the user: those of `imkr send --key`, and `ctrl-c`, `backspace`
+and `ctrl-l`, which only the user may type (an agent's `imkr send --key ctrl-c` is refused). `/api/read` gives a pane's last
 `lines` lines (at most 2000, history included), or its screen without `lines`. With `fit` the
 pane first takes that size for the device asking, for 12 seconds; every read renews it.
 `/api/release` gives the pane back at once. While devices hold a pane it has the smallest of their
@@ -317,8 +317,13 @@ The line to type is one rounded field over the whole width, as in chat apps; it 
 text up to four lines, and longer text scrolls inside it, so the pane above keeps its room with the
 keyboard open too. The round send arrow in its bottom right corner types the text and presses
 Enter; a long press on it offers **Type only, without Enter**. Above it, the key bar has the keys a
-phone keyboard lacks: Tab, the arrows and Enter as their keyboard symbols, Esc and Ctrl-C by name
-(no symbol says them without doubt). A long press on a key shows its name. Keys, the field and
+phone keyboard lacks: Tab, the arrows and Enter as their keyboard symbols, Esc, Ctrl-C and
+Clear by name (no symbol says them without doubt). **Clear** sends Ctrl-L: a shell clears its
+screen, Claude Code and other full screen programs draw theirs anew. It types nothing else, so a
+half-typed line stays where it is, and it never clears an agent's conversation (that would be
+`/clear`). Ctrl-L is the user's key, like Ctrl-C: an agent's `imkr send --key ctrl-l` is
+refused, and an imkr from before it says it is too old. The bar scrolls sideways where the phone
+is too narrow for all its keys. A long press on a key shows its name. Keys, the field and
 its two round controls are drawn slim, but each still takes a tap within 48 dp.
 
 The keyboard symbol at the start of the field switches to typing straight into the pane: the

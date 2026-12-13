@@ -158,6 +158,10 @@ try:
     r = cli('-s', 'work', 'send', '--pane', str(cat_pane), '--key', 'ctrl-c')
     check('an agent cannot type ctrl-c', r.returncode != 0 and 'is no key imkr types' in r.stderr,
           r.stdout + r.stderr)
+    # Ctrl-L, the app's Clear key, is the user's as well.
+    r = cli('-s', 'work', 'send', '--pane', str(cat_pane), '--key', 'ctrl-l')
+    check('an agent cannot type ctrl-l', r.returncode != 0 and 'is no key imkr types' in r.stderr,
+          r.stdout + r.stderr)
 
     text = 'hello from the core 7319'
     r = subprocess.run([E2E, link, 'work', 'cat', text, IMKR], env=env, text=True, capture_output=True,
@@ -222,6 +226,9 @@ try:
     check('typed straight in: Backspace deletes, Enter sends the line',
           [line.rstrip() for line in direct.splitlines()].count('bs-ok-') >= 2 and 'bs-ok-x' not in direct,
           direct)
+    cleared = steps.get('ctrl-l', {}).get('screen', '')
+    check('the user\'s ctrl-l reached the pane as form feed (cat echoes ^L)',
+          'ff-ok^L' in [line.rstrip() for line in cleared.splitlines()], cleared)
     if OUT:
         (OUT / 'pane.txt').write_text(screen)
         (OUT / 'e2e.jsonl').write_text(r.stdout)
