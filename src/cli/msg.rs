@@ -388,6 +388,7 @@ fn wait_for_answer(socket: &std::path::Path, pane: PaneId) -> Result<()> {
             pane,
             lines: Some(40),
             styled: false,
+            as_shown: false,
         },
     )?;
     println!("{}", screen["text"].as_str().unwrap_or_default());

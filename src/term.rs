@@ -305,6 +305,30 @@ impl Parser {
         (point.line.0.max(0) as u16, point.column.0 as u16)
     }
 
+    /// Where the cursor is as text: the absolute row it is on (0 the
+    /// oldest of the history, as `abs_row` counts) and how many chars of
+    /// that row lie before it, blanks included, as `abs_row_styled` adds
+    /// them. `None` while the program hides it.
+    pub fn cursor_chars(&self) -> Option<(usize, usize)> {
+        if self.hide_cursor() {
+            return None;
+        }
+        let (row, col) = self.cursor_position();
+        let abs = self.history_len() + usize::from(row);
+        let line = self.abs_line(abs);
+        let cells = &self.term.grid()[line];
+        let before = (0..usize::from(col).min(self.term.columns()))
+            .map(|col| &cells[Column(col)])
+            .filter(|cell| {
+                !cell
+                    .flags
+                    .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+            })
+            .map(|cell| 1 + cell.zerowidth().map_or(0, <[char]>::len))
+            .sum();
+        Some((abs, before))
+    }
+
     pub fn hide_cursor(&self) -> bool {
         !self.term.mode().contains(TermMode::SHOW_CURSOR)
     }

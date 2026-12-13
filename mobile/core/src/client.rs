@@ -495,6 +495,8 @@ impl ImkrClient {
             "pane": pane,
             "lines": READ_LINES,
             "styled": true,
+            // The rows as the pane shows them, and its cursor.
+            "as_shown": true,
         });
         if let Some(fit) = fit {
             body["fit"] = serde_json::json!({ "cols": fit.cols, "rows": fit.rows });
@@ -819,6 +821,7 @@ pub(crate) fn pane_screen(answer: &str) -> Result<PaneScreen, ClientError> {
     Ok(crate::screen::screen(
         wire.text,
         wire.styles.as_deref().unwrap_or_default(),
+        wire.cursor,
     ))
 }
 
@@ -1088,6 +1091,10 @@ mod wire {
         /// One list of runs per line, from an imkr that knows `styled`.
         #[serde(default)]
         pub styles: Option<Vec<Vec<crate::screen::Run>>>,
+        /// The cursor's line and the chars before it, from an imkr that
+        /// knows `as_shown`.
+        #[serde(default)]
+        pub cursor: Option<(usize, usize)>,
     }
 
     /// Where an imkr with TLS serves the apps (`GET /api/tls`).
@@ -2190,8 +2197,8 @@ mod tests {
         assert_eq!(body, serde_json::json!({ "endpoint": null, "on": [] }));
     }
 
-    /// Looks are asked for; a machine too old to send them gives the text,
-    /// which is drawn plain.
+    /// Looks and the rows as shown are asked for; a machine too old to send
+    /// them gives the text, which is drawn plain and without a cursor.
     #[test]
     fn a_pane_is_read_as_its_text() {
         let (port, served) =
@@ -2206,10 +2213,12 @@ mod tests {
             body,
             serde_json::json!({
                 "host": "laptop", "session": "work", "pane": 2, "lines": 200, "styled": true,
+                "as_shown": true,
             })
         );
         assert_eq!(text.text, "$ echo hi\nhi\n$ ");
         assert_eq!(text.spans, []);
+        assert_eq!(text.cursor, None, "too old to say");
     }
 
     #[test]
@@ -2224,7 +2233,8 @@ mod tests {
         assert_eq!(
             body,
             serde_json::json!({ "host": null, "session": "work", "pane": 2, "lines": 200,
-                                "styled": true, "fit": { "cols": 48, "rows": 40 } })
+                                "styled": true, "as_shown": true,
+                                "fit": { "cols": 48, "rows": 40 } })
         );
 
         let (port, served) = machine(|head, _| checks_token(head, "{}"));

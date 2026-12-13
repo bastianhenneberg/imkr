@@ -157,14 +157,15 @@ pub fn notify(args: &[String]) -> Result<()> {
 }
 
 /// `imkr read [--pane N] [--lines N] [--fit COLSxROWS|off --holder NAME]
-/// [--styled]`: what is on a pane's screen, or its last N lines with the
-/// history. With `--fit` the pane takes that size for `NAME` first, for a
-/// while (`Request::Fit`); `--styled` prints `{"text", "styles"}` as JSON,
-/// with how each line looks (`crate::styled`): how `imkr remote` reads a
-/// pane of another machine for a phone.
+/// [--styled] [--as-shown]`: what is on a pane's screen, or its last N
+/// lines with the history. With `--fit` the pane takes that size for `NAME`
+/// first, for a while (`Request::Fit`); `--styled` prints `{"text",
+/// "styles"}` as JSON, with how each line looks (`crate::styled`), and
+/// `--as-shown` the rows as the terminal shows them and `"cursor"` with it:
+/// how `imkr remote` reads a pane of another machine for a phone.
 pub fn read(args: &[String]) -> Result<()> {
     const USAGE: &str = "usage: imkr read [--pane N | ADDRESS] [--lines N] \
-                         [--fit COLSxROWS|off --holder NAME] [--styled]";
+                         [--fit COLSxROWS|off --holder NAME] [--styled] [--as-shown]";
     // Without this, `--help` read the own pane.
     if wants_help(args) {
         println!("{USAGE}");
@@ -172,12 +173,16 @@ pub fn read(args: &[String]) -> Result<()> {
     }
     let mut rest = args.to_vec();
     let styled = take_flag(&mut rest, "--styled");
+    let as_shown = take_flag(&mut rest, "--as-shown");
     let lines = take_value(&mut rest, "--lines")?
         .map(|n| n.parse::<usize>().context("--lines takes a number"))
         .transpose()?;
     let print = |value: &serde_json::Value| {
         if styled {
-            let shown = serde_json::json!({ "text": value["text"], "styles": value["styles"] });
+            let mut shown = serde_json::json!({ "text": value["text"], "styles": value["styles"] });
+            if as_shown {
+                shown["cursor"] = value["cursor"].clone();
+            }
             println!("{shown}");
         } else {
             println!("{}", value["text"].as_str().unwrap_or_default());
@@ -230,6 +235,9 @@ pub fn read(args: &[String]) -> Result<()> {
             if styled {
                 args.push("--styled");
             }
+            if as_shown {
+                args.push("--as-shown");
+            }
             print!("{}", client::remote_output(&machine, &args, "")?);
             return Ok(());
         }
@@ -247,6 +255,7 @@ pub fn read(args: &[String]) -> Result<()> {
                 pane,
                 lines,
                 styled,
+                as_shown,
             },
         )?;
         print(&value);
@@ -259,6 +268,7 @@ pub fn read(args: &[String]) -> Result<()> {
         pane,
         lines,
         styled,
+        as_shown,
     })?;
     print(&value);
     Ok(())

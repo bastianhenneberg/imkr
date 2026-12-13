@@ -692,12 +692,17 @@ pub enum Request {
     },
     /// The text on a pane's screen, or its last `lines` lines including the
     /// history. With `styled` also how each line looks (`styles`, see
-    /// `crate::styled`); an older server leaves that out.
+    /// `crate::styled`); an older server leaves that out. With `as_shown`
+    /// the rows as the terminal shows them, wrapped ones not joined, and
+    /// `cursor`, see `crate::styled::read`; an older server joins them and
+    /// says no cursor.
     Read {
         pane: PaneId,
         lines: Option<usize>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         styled: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        as_shown: bool,
     },
     /// Name a pane or a workspace, or clear its name with `None`.
     Rename {

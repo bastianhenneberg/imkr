@@ -2958,6 +2958,10 @@ struct ReadPane {
     /// Also how each line looks: `styles`, see `crate::styled`.
     #[serde(default)]
     styled: bool,
+    /// The rows as the terminal shows them and where its cursor is
+    /// (`cursor`), see `crate::styled::read`.
+    #[serde(default)]
+    as_shown: bool,
 }
 
 #[derive(Deserialize)]
@@ -2969,8 +2973,9 @@ struct FitSize {
 /// The text of a pane (`Request::Read`), for the app's pane view:
 /// `{"text": …}`, with `styled` and `"styles": [[run, …], …]` one list per
 /// line (`crate::styled::Run`), left out where the pane's imkr is too old
-/// to tell. With `fit` the pane takes the size of `device`'s screen first,
-/// see `fit`.
+/// to tell. With `as_shown` the rows as the terminal shows them and
+/// `"cursor": [line, chars]` or `null`, left out where it is too old. With
+/// `fit` the pane takes the size of `device`'s screen first, see `fit`.
 fn read(body: &[u8], device: &str) -> Response {
     let Ok(read) = serde_json::from_slice::<ReadPane>(body) else {
         return Response::error("400 Bad Request", "expected session, pane");
@@ -3006,6 +3011,10 @@ fn read_pane(read: &ReadPane, device: &str, fitting: bool) -> Result<serde_json:
             if read.styled {
                 args.push("--styled");
             }
+            // An older imkr there joins the rows and says no cursor.
+            if read.as_shown {
+                args.push("--as-shown");
+            }
             let text = ssh_output(host, &args, "")?;
             Ok(styled_or_text(read.styled, &text))
         });
@@ -3020,14 +3029,22 @@ fn read_pane(read: &ReadPane, device: &str, fitting: bool) -> Result<serde_json:
                 pane: read.pane,
                 lines,
                 styled: read.styled,
+                as_shown: read.as_shown,
             },
         )
     })?;
-    Ok(if read.styled && !value["styles"].is_null() {
+    let mut answer = if read.styled && !value["styles"].is_null() {
         serde_json::json!({ "text": value["text"], "styles": value["styles"] })
     } else {
         serde_json::json!({ "text": value["text"] })
-    })
+    };
+    // Only where the session's imkr said: an older one has no cursor.
+    if read.as_shown
+        && let Some(cursor) = value.get("cursor")
+    {
+        answer["cursor"] = cursor.clone();
+    }
+    Ok(answer)
 }
 
 /// How often `/api/watch` looks at a pane here, and at one on another
@@ -3044,13 +3061,16 @@ const FIT_EVERY: Duration = Duration::from_secs(3);
 /// connection, and the device sees it is alive.
 const WATCH_HEARTBEAT: Duration = Duration::from_secs(15);
 
-/// `GET /api/watch?session=S&pane=N[&host=H][&lines=N][&cols=C&rows=R]`:
+/// `GET /api/watch?session=S&pane=N[&host=H][&lines=N][&cols=C&rows=R][&as_shown=1]`:
 /// a pane live, as Server-Sent Events, while the device keeps it open
 /// (`open`) and stays paired. The first `screen` event has every line as
 /// `/api/read` with `styled` would give them, each later one only what
 /// changed (`crate::styled::Patch`); nothing is sent while nothing
 /// changes. A pane that cannot be read is a `problem` event, once. With
 /// `cols` and `rows` the pane keeps the device's size while it is watched.
+/// With `as_shown` the lines are the rows as the terminal shows them, and
+/// each event says where the cursor is (`Patch::cursor`), also when only
+/// that changed.
 fn watch(
     here: &Here,
     request: &HttpRequest,
@@ -3076,6 +3096,7 @@ fn watch(
             .zip(number(query, "rows"))
             .map(|(cols, rows)| FitSize { cols, rows }),
         styled: true,
+        as_shown: query.get("as_shown").is_some_and(|v| v == "1"),
     };
     let every = if read.host.is_some() {
         WATCH_THERE_EVERY
@@ -3096,7 +3117,7 @@ fn watch(
         &request.peer,
         &format!("{} watches {session} pane {pane}", device.name),
     );
-    let mut shown: Option<Vec<crate::styled::Line>> = None;
+    let mut shown: Option<(Vec<crate::styled::Line>, Option<crate::styled::Cursor>)> = None;
     let mut problem: Option<String> = None;
     let (mut fitted, mut checked, mut beat) = (None::<Instant>, Instant::now(), Instant::now());
     loop {
@@ -3117,16 +3138,23 @@ fn watch(
         match read_pane(&read, &device.name, fitting) {
             Ok(value) => {
                 problem = None;
+                let cursor = serde_json::from_value(value["cursor"].clone()).unwrap_or_default();
                 let lines = crate::styled::Styled {
                     text: value["text"].as_str().unwrap_or_default().to_owned(),
                     styles: serde_json::from_value(value["styles"].clone()).unwrap_or_default(),
+                    cursor,
                 }
                 .into_lines();
-                if shown.as_ref() != Some(&lines) {
-                    let patch = crate::styled::patch(shown.as_deref().unwrap_or_default(), &lines);
+                let now = (lines, cursor);
+                if shown.as_ref() != Some(&now) {
+                    let before = shown.as_ref().map_or(&[][..], |(lines, _)| lines);
+                    let patch = crate::styled::Patch {
+                        cursor,
+                        ..crate::styled::patch(before, &now.0)
+                    };
                     let data = serde_json::to_string(&patch).map_err(std::io::Error::other)?;
                     write!(out, "event: screen\ndata: {data}\n\n")?;
-                    shown = Some(lines);
+                    shown = Some(now);
                     beat = began;
                 }
             }

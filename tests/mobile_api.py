@@ -213,13 +213,15 @@ try:
           and moved.get('same_as_link') is True and moved.get('tls_state') == MACHINE
           and moved.get('again') is False, moved)
     # Read back through the core (`Request::Read` on the pane, before Ctrl-C ends it): once
-    # as typed (the terminal echoes it), once from `cat` — so Enter arrived too.
+    # as typed (the terminal echoes it), once from `cat` — so Enter arrived too. The core reads
+    # the rows as the pane shows them (`as_shown`): a line wider than the pane comes in rows.
     screen = steps.get('read', {}).get('screen', '')
-    check('the core reads the pane: the text, and Enter reached it', screen.count(text) >= 2,
-          screen)
+    check('the core reads the pane: the text, and Enter reached it',
+          screen.replace('\n', '').count(text) >= 2, screen)
     watched = steps.get('watch', {})
     check('the core watches the pane over TLS: the whole screen first, stop ends it',
-          watched.get('screen', '').count(text) >= 2 and watched.get('stopped') is True, watched)
+          watched.get('screen', '').replace('\n', '').count(text) >= 2
+          and watched.get('stopped') is True, watched)
     # Typed straight in: Backspace (DEL) took the x back before Enter, so the echoed
     # line and cat's repeat of it are both without it.
     direct = steps.get('direct', {}).get('screen', '')
@@ -598,6 +600,41 @@ try:
     conn, stream = watching(f'session=work&pane={ticking}', token=None)
     check('watch: not for a stranger', stream.readline().startswith(b'HTTP/1.1 401'))
     conn.close()
+
+    # As shown: a phone at its own size gets the rows as the terminal shows them, a line that
+    # wraps not joined, and where the cursor is; the cursor moving alone is an event too.
+    cli('-s', 'work', 'new', '--', 'sh', '-c',
+        "printf 'P%.0s' $(seq 70); printf ' > '; sleep 2; printf '\\033[3D'; sleep 600")
+    shell = max(p['pane'] for s in json.loads(cli('remote', 'state').stdout)['sessions']
+                if s['name'] == 'work' for p in s['all_panes'])
+    time.sleep(0.5)
+    at48 = {'session': 'work', 'pane': shell, 'lines': 20, 'styled': True, 'fit': {'cols': 48, 'rows': 20}}
+    status, as_read = api('/api/read', {**at48, 'as_shown': True}, token)
+    rows = as_read.get('text', '').split('\n')
+    check('as shown: the long line in the rows of 48 columns, the cursor after its prompt',
+          status == 200 and rows[-2:] == ['P' * 48, 'P' * 22 + ' >']
+          and as_read.get('cursor') == [len(rows) - 1, 25]
+          and len(as_read.get('styles', [])) == len(rows), as_read)
+    status, joined = api('/api/read', at48, token)
+    check('without as_shown: joined as before, no cursor',
+          status == 200 and joined.get('text', '').split('\n')[-1] == 'P' * 70 + ' >'
+          and 'cursor' not in joined, joined)
+    r = cli('-s', 'work', 'read', '--pane', str(shell), '--lines', '20', '--styled', '--as-shown')
+    printed = json.loads(r.stdout or '{}')
+    check('imkr read --as-shown prints the rows and the cursor, as imkr remote asks another machine',
+          r.returncode == 0 and printed.get('text') == as_read.get('text')
+          and printed.get('cursor') == as_read.get('cursor'), (r.stdout, r.stderr))
+    conn, stream = watching(f'session=work&pane={shell}&lines=20&cols=48&rows=20&as_shown=1')
+    while stream.readline() not in (b'\r\n', b''):
+        pass
+    moved = [d for e, d in events_for(stream, 3.0) if e == 'screen']
+    conn.close()
+    first = moved[0] if moved else {}
+    lines = [l[0] for l in first.get('lines', [])]
+    check('watch as shown: the rows, and the cursor in each event',
+          lines[-2:] == ['P' * 48, 'P' * 22 + ' >'] and first.get('cursor') == [len(lines) - 1, 25], first)
+    check('watch as shown: the cursor moving alone sends it, no line again',
+          len(moved) == 2 and moved[1]['lines'] == [] and moved[1]['cursor'] == [len(lines) - 1, 22], moved)
     conn, stream = watching('session=work', token=token)
     check('watch: wants a pane', stream.readline().startswith(b'HTTP/1.1 400'))
     conn.close()

@@ -69,13 +69,16 @@ struct Open {
 type Line = (String, Vec<Run>);
 
 /// A change on the wire (imkr's `styled::Patch`): drop `drop` lines from
-/// the top, keep `keep`, then `lines`, then the last `tail`.
+/// the top, keep `keep`, then `lines`, then the last `tail`. `cursor`
+/// comes whole each time, from an imkr that knows `as_shown`.
 #[derive(Deserialize)]
 struct Patch {
     drop: usize,
     keep: usize,
     tail: usize,
     lines: Vec<Line>,
+    #[serde(default)]
+    cursor: Option<(usize, usize)>,
 }
 
 impl std::fmt::Debug for PaneWatch {
@@ -100,7 +103,11 @@ impl PaneWatch {
         pane: u64,
         fit: Option<PaneFit>,
     ) -> Self {
-        let mut query = format!("session={}&pane={pane}&lines={LINES}", encode(session));
+        // As shown: the rows as the pane shows them, and its cursor.
+        let mut query = format!(
+            "session={}&pane={pane}&lines={LINES}&as_shown=1",
+            encode(session)
+        );
         if let Some(host) = host {
             let _ = write!(query, "&host={}", encode(&host));
         }
@@ -256,6 +263,7 @@ fn read(open: &mut Open) -> Result<PaneUpdate, ClientError> {
             "screen" => {
                 let patch: Patch =
                     serde_json::from_str(&frame.data).map_err(|_| not_understood(200))?;
+                let cursor = patch.cursor;
                 open.lines = apply(&open.lines, patch).ok_or_else(|| not_understood(200))?;
                 let text = open
                     .lines
@@ -266,7 +274,7 @@ fn read(open: &mut Open) -> Result<PaneUpdate, ClientError> {
                 let styles: Vec<Vec<Run>> =
                     open.lines.iter().map(|(_, runs)| runs.clone()).collect();
                 return Ok(PaneUpdate::Screen {
-                    screen: screen(text, &styles),
+                    screen: screen(text, &styles, cursor),
                 });
             }
             "problem" => {
@@ -325,6 +333,7 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::screen::PaneCursor;
     use std::io::{BufRead, Write};
     use std::net::TcpListener;
     use std::sync::Arc;
@@ -421,12 +430,45 @@ mod tests {
         let asked = served.join().unwrap();
         assert!(
             asked.starts_with(
-                "GET /api/watch?session=work%2F2&pane=3&lines=200&host=lap%20top&cols=48&rows=20 \
+                "GET /api/watch?session=work%2F2&pane=3&lines=200&as_shown=1&host=lap%20top&cols=48&rows=20 \
                  HTTP/1.1\r\n"
             ),
             "{asked}"
         );
         assert!(asked.contains(&format!("Authorization: Bearer {TOKEN}\r\n")));
+    }
+
+    /// Each frame says where the cursor is, also one that changes nothing
+    /// else (the cursor moved along a line); a frame of an older imkr says
+    /// none.
+    #[test]
+    fn each_frame_says_where_the_cursor_is() {
+        let body = [
+            r#"{"drop":0,"keep":0,"tail":0,"lines":[["out",[]],["$ ",[]]],"cursor":[1,2]}"#,
+            r#"{"drop":0,"keep":2,"tail":0,"lines":[],"cursor":[1,5]}"#,
+            r#"{"drop":0,"keep":2,"tail":0,"lines":[]}"#,
+        ]
+        .iter()
+        .fold(String::new(), |mut body, data| {
+            let _ = write!(body, "event: screen\ndata: {data}\n\n");
+            body
+        });
+        let (port, _served, go) = machine(STREAM, body);
+        let watch = PaneWatch::new(paired(port), None, "work", 1, None);
+        let cursor = |update: Option<PaneUpdate>| match update {
+            Some(PaneUpdate::Screen { screen }) => screen.cursor,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            cursor(watch.next().unwrap()),
+            Some(PaneCursor { offset: 6, past: 0 })
+        );
+        assert_eq!(
+            cursor(watch.next().unwrap()),
+            Some(PaneCursor { offset: 6, past: 3 })
+        );
+        assert_eq!(cursor(watch.next().unwrap()), None);
+        go.send(()).unwrap();
     }
 
     #[test]
@@ -563,6 +605,7 @@ mod tests {
             keep,
             tail,
             lines: lines(new),
+            cursor: None,
         };
         let old = lines(&["a", "b", "c"]);
         assert_eq!(

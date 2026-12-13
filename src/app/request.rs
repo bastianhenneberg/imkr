@@ -500,6 +500,7 @@ impl App {
                 pane,
                 lines,
                 styled,
+                as_shown,
             } => {
                 let p = self.panes.get(&pane).ok_or(format!("no pane {pane}"))?;
                 // `input`: what stands unsent in its input line, `null`
@@ -509,10 +510,15 @@ impl App {
                     "pane": pane,
                     "input": p.input_line(),
                 });
-                if styled {
-                    let read = crate::styled::read(&p.screen(), lines);
+                if styled || as_shown {
+                    let read = crate::styled::read(&p.screen(), lines, as_shown);
                     reply["text"] = read.text.into();
-                    reply["styles"] = serde_json::json!(read.styles);
+                    if styled {
+                        reply["styles"] = serde_json::json!(read.styles);
+                    }
+                    if as_shown {
+                        reply["cursor"] = serde_json::json!(read.cursor);
+                    }
                 } else {
                     reply["text"] = p.read(lines).into();
                 }

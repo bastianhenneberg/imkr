@@ -367,6 +367,7 @@ fn run_one(command: &[String]) -> Result<()> {
                 pane: at.id,
                 lines,
                 styled: false,
+                as_shown: false,
             })?;
             println!("{}", reply["text"].as_str().unwrap_or_default());
             Ok(())
