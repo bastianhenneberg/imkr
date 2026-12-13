@@ -7,9 +7,11 @@ bees and was still listed without `keeper` (no ⚑ in the app, the sidebar or
 the bar), as only `imkr keeper` and `--mark` set it.
 
 Checks: `boss`, a plain session, starts a bee from its pane: `ls --json` says
-`keeper: true` and its bar shows ⚑ instead of ⬢. A bee that starts a bee is
-a keeper too, its own root, still `by` its keeper. A session unmarked by hand
-stays unmarked when it starts another bee. A session already a keeper stays one.
+`keeper: true` and its bar shows ⚑ instead of ⬢. A bee (a session started
+for another) that starts a bee stays a bee: in the session list (Ctrl+B S) it
+sits under its keeper, its own bee nested one step deeper. A session unmarked
+by hand stays unmarked when it starts another bee. A session already a
+keeper stays one.
 
 No login, network endpoint, real config, or existing imkr server is used.
 Desktop isolation: notifications off, PATH notify-send shim, private DBus/runtime.
@@ -18,6 +20,7 @@ import fcntl
 import json
 import os
 import pty
+import re
 import select
 import shutil
 import struct
@@ -119,6 +122,53 @@ def run(binary):
             assert result.returncode == 0, result.stderr
             return result
 
+        def screen(raw, rows=30, cols=100):
+            """The terminal's lines after `raw`: text placed by cursor moves."""
+            grid = [[' '] * cols for _ in range(rows)]
+            row = col = 0
+            for m in re.finditer(r'\x1b\[([0-9;?]*)([A-Za-z])|\x1b[^\[]|([^\x1b])', raw):
+                if m.group(3) is not None:
+                    ch = m.group(3)
+                    if ch == '\r':
+                        col = 0
+                    elif ch == '\n':
+                        row = min(row + 1, rows - 1)
+                    elif ch >= ' ' and col < cols:
+                        grid[row][col] = ch
+                        col += 1
+                elif m.group(2) == 'H':
+                    parts = (m.group(1) or '1;1').split(';')
+                    row = min(int(parts[0] or 1), rows) - 1
+                    col = min(int(parts[1] if len(parts) > 1 and parts[1] else 1), cols) - 1
+            return [''.join(line).rstrip() for line in grid]
+
+        def picker(name, wanted):
+            """Session `name`'s list of sessions (Ctrl+B S) as a client draws it."""
+            pid, fd = pty.fork()
+            if pid == 0:
+                fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack('HHHH', 30, 100, 0, 0))
+                os.execve(str(binary), [str(binary), '-s', name], env)
+            seen = b''
+            sent = False
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                if select.select([fd], [], [], 0.2)[0]:
+                    try:
+                        seen += os.read(fd, 65536)
+                    except OSError:
+                        break
+                if not sent and f' {name} '.encode() in seen:
+                    time.sleep(0.5)
+                    os.write(fd, b'\x02S')
+                    sent = True
+                lines = screen(seen.decode(errors='replace'))
+                if sent and all(any(w in line for line in lines) for w in wanted):
+                    break
+            os.kill(pid, 9)
+            os.waitpid(pid, 0)
+            os.close(fd)
+            return screen(seen.decode(errors='replace'))
+
         def badge(name):
             """The bar of session `name` as a client draws it."""
             pid, fd = pty.fork()
@@ -158,15 +208,25 @@ def run(binary):
             assert not keeper('bee1')
             print('PASS: boss started bee1 and is a keeper, its bar shows ⚑', flush=True)
 
-            # A bee that starts a bee: a keeper of its own, a root that
-            # still says who started it.
+            # A bee that starts a bee stays a bee: under its keeper, its
+            # own bee nested below it.
             spawn('bee2', 'bee1')
             now = sessions()
-            assert now['bee1'].get('keeper'), now['bee1']
+            assert not now['bee1'].get('keeper'), now['bee1']
             assert now['bee1'].get('by', '').endswith(':boss/0'), now['bee1']
             assert now['bee2'].get('by', '').endswith(':bee1/0'), now['bee2']
-            print(f'PASS: bee1 started bee2 and is a keeper, by {now["bee1"]["by"]}',
-                  flush=True)
+            lines = picker('boss', ['this session', '↳ bee1', '↳ bee2'])
+            row = {n: next((i, line) for i, line in enumerate(lines) if n in line)
+                   for n in ('this session', '↳ bee1', '↳ bee2')}
+            (r0, boss_line), (r1, line1), (r2, line2) = (row['this session'], row['↳ bee1'],
+                                                         row['↳ bee2'])
+            assert '⚑ boss' in boss_line, boss_line
+            assert '⚑' in boss_line and '⚑' not in line1, (boss_line, line1)
+            assert r0 < r1 < r2, (r0, r1, r2)
+            assert line2.index('↳') == line1.index('↳') + 2, (line1, line2)
+            print('PASS: bee1 started bee2 and stays a bee; the list shows', flush=True)
+            for line in (boss_line, line1, line2):
+                print('    ' + line.strip(' │'), flush=True)
 
             # Already a keeper: stays one.
             spawn('bee3', 'boss')

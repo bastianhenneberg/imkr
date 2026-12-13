@@ -1053,7 +1053,8 @@ fn finish_spawn(spawn: &Spawn, bee: Bee, asking: bool, chosen: Option<String>) -
         let keeper = spawn.keeper.clone().unwrap_or_else(protocol::session_name);
         record(&self::dir(&keeper)?, bee.clone())?;
         // Run from a pane or for a named keeper: that session starts bees,
-        // so it is a keeper's, also on a machine where the bee runs elsewhere.
+        // so it is a keeper's (a bee's stays a bee), also on a machine where
+        // the bee runs elsewhere.
         if spawn.keeper.is_some() || protocol::caller().is_some() {
             mark_spawner(&keeper);
         }
@@ -1106,7 +1107,7 @@ fn finish_spawn(spawn: &Spawn, bee: Bee, asking: bool, chosen: Option<String>) -
 }
 
 /// Marks session `name` on this machine as a keeper's, as it started a
-/// bee: unless the mark was taken off by hand there. Not running here, it
+/// bee: unless the mark was taken off by hand there or it is a bee itself. Not running here, it
 /// stays unmarked; the bee runs either way.
 fn mark_spawner(name: &str) {
     let Ok(socket) = protocol::session_socket(name) else {

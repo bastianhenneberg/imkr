@@ -726,8 +726,9 @@ pub enum Request {
     },
     /// Marks this session as a keeper's, or takes the mark off. With
     /// `spawned` the mark comes from a bee this session started
-    /// (`imkr spawn`): it is set unless someone took it off by hand, and
-    /// `mark` is not read. An older server ignores the field and marks.
+    /// (`imkr spawn`): it is set unless someone took it off by hand or the
+    /// session was started for another (a bee, `by`), and `mark` is not
+    /// read. An older server ignores the field and marks.
     Keeper {
         mark: bool,
         #[serde(default)]

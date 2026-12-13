@@ -458,8 +458,10 @@ impl App {
             Request::Keeper { mark, spawned } => {
                 if spawned {
                     // A bee started from here: a keeper from now on,
-                    // unless someone took the mark off by hand.
-                    self.keeper |= !self.unmarked;
+                    // unless someone took the mark off by hand, or this is
+                    // a bee itself, which stays under its keeper with its
+                    // own bees nested below.
+                    self.keeper |= !self.unmarked && self.by.is_none();
                 } else {
                     if self.keeper && !mark {
                         crate::brain::keeper_ended(&protocol::session_name());
@@ -1217,6 +1219,23 @@ mod tests {
         let (mut fresh, _rx) = super::App::for_test();
         fresh.request(keeper(false, true)).unwrap();
         assert!(fresh.keeper);
+    }
+
+    /// A bee (started for another, `by`) that starts bees stays a bee: it
+    /// sits under its keeper, its bees nested below. Marked by hand, it is
+    /// a keeper.
+    #[test]
+    fn a_bee_that_spawns_stays_a_bee() {
+        let keeper = |mark, spawned| Request::Keeper { mark, spawned };
+        let (mut app, _rx) = super::App::for_test();
+        app.by = Some("laptop:boss/0".into());
+        let reply = app.request(keeper(true, true)).unwrap();
+        assert_eq!(reply["keeper"], false);
+        assert!(!app.saved().keeper);
+        app.request(keeper(true, false)).unwrap();
+        assert!(app.keeper);
+        app.request(keeper(true, true)).unwrap();
+        assert!(app.keeper);
     }
 
     use super::super::imkrs_line;
