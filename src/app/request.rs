@@ -850,12 +850,14 @@ impl App {
                 let Some(pane) = self.panes.get(&id) else {
                     continue;
                 };
+                // Once: it reads /proc, and four fields need it.
+                let program = pane.program();
                 panes.push(serde_json::json!({
                     "pane": id,
                     "workspace": n,
                     "floating": ws.is_floating(id),
                     "focused": n == self.workspace && id == self.ws.focus,
-                    "program": pane.program(),
+                    "program": program,
                     "state": self.shown_state(id).map(AgentState::name),
                     "since": self.agents.get(&id).map(|(_, since)| since.elapsed().as_secs()),
                     "cwd": pane.cwd(),
@@ -880,14 +882,14 @@ impl App {
                     // shows how many wait.
                     "notes": pane.notes.iter().filter(|n| !n.sent).count(),
                     "meta": pane.meta().map(agent::Meta::label),
-                    "title": Some(pane.title()).filter(|t| !t.is_empty()),
-                    "account": pane.account(),
+                    "title": Some(pane.title_for(program.as_deref())).filter(|t| !t.is_empty()),
+                    "account": pane.account_for(program.as_deref()),
                     // Whether its input line is seen empty, `null` where
                     // imkr sees none: `imkr spawn` types the briefing only
                     // into an agent that shows it is ready.
                     "input_empty": input_standing(
                         pane.input_line(),
-                        pane.program().as_deref(),
+                        program.as_deref(),
                         &pane.screen()
                     )
                     .map(|text| text.is_empty()),

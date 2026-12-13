@@ -1452,15 +1452,26 @@ impl Pane {
 
     /// The account its agent runs in, when not `standard`.
     pub fn account(&self) -> Option<String> {
-        self.accounts.get(&self.program()?).cloned()
+        self.account_for(self.program().as_deref())
+    }
+
+    /// `account` for the `program` running, as `program` found it: that
+    /// reads /proc, and a pane list asks for it more than once per pane.
+    pub fn account_for(&self, program: Option<&str>) -> Option<String> {
+        self.accounts.get(program?).cloned()
     }
 
     /// What the program says it does, from its terminal title: Claude
     /// Code puts a summary of its task there. Spinners and the like in
     /// front are cut off; a title that only names the program is none.
     pub fn title(&self) -> String {
+        self.title_for(self.program().as_deref())
+    }
+
+    /// `title` for the `program` running, as `program` found it.
+    pub fn title_for(&self, program: Option<&str>) -> String {
         let title = self.parser.lock_ok().title().unwrap_or_default();
-        clean_title(&title, self.program().as_deref())
+        clean_title(&title, program)
     }
 
     /// What the sidebar tells about its agent: model and context, and the
