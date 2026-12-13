@@ -151,7 +151,11 @@ impl Drop for Place {
 
 /// Whether `request` asks for a connection that stays open.
 fn lasting(request: &HttpRequest) -> bool {
-    request.method == "GET" && matches!(request.path.as_str(), "/api/events" | "/api/watch" | "/ws")
+    request.method == "GET"
+        && matches!(
+            request.path.as_str(),
+            "/api/events" | "/api/watch" | "/api/state/live" | "/ws"
+        )
 }
 
 /// A place among `max` of something, given back when dropped.
@@ -1793,15 +1797,12 @@ fn handle(stream: TcpStream, tls: Option<(TlsOffer, String)>, place: Place) {
                     .write_to(&mut stream)?,
             );
         };
-        if (request.method.as_str(), request.path.as_str()) == ("GET", "/api/events") {
+        if streamed(&request) {
             stream.set_write_timeout(Some(Duration::from_secs(30)))?;
             let tcp = stream.try_clone()?;
-            return Ok(events(&here, &request, &mut stream, || still_open(&tcp))?);
-        }
-        if (request.method.as_str(), request.path.as_str()) == ("GET", "/api/watch") {
-            stream.set_write_timeout(Some(Duration::from_secs(30)))?;
-            let tcp = stream.try_clone()?;
-            return Ok(watch(&here, &request, &mut stream, || still_open(&tcp))?);
+            return Ok(stream_to(&here, &request, &mut stream, || {
+                still_open(&tcp)
+            })?);
         }
         let response = if request.method == "GET" && request.path == "/ws" {
             match request.device(&here.dir) {
@@ -1837,6 +1838,29 @@ fn place_for(place: Place, request: &HttpRequest, dir: &Path) -> Option<Place> {
         place.into_stream(&STREAMS)
     } else {
         Some(place)
+    }
+}
+
+/// Whether `request` asks for one of the streams of Server-Sent Events.
+fn streamed(request: &HttpRequest) -> bool {
+    request.method == "GET"
+        && matches!(
+            request.path.as_str(),
+            "/api/events" | "/api/watch" | "/api/state/live"
+        )
+}
+
+/// Serves the stream `request` asks for (`streamed`) while `open`.
+fn stream_to(
+    here: &Here,
+    request: &HttpRequest,
+    out: &mut impl Write,
+    open: impl Fn() -> bool,
+) -> std::io::Result<()> {
+    match request.path.as_str() {
+        "/api/events" => events(here, request, out, open),
+        "/api/watch" => watch(here, request, out, open),
+        _ => state_live(here, request, out, open, &LIVE_STATE),
     }
 }
 
@@ -1879,18 +1903,10 @@ fn handle_tls(
             stream.flush()?;
             return Ok(());
         };
-        if (request.method.as_str(), request.path.as_str()) == ("GET", "/api/events") {
+        if streamed(&request) {
             let stream = reader.get_mut();
             let tcp = stream.sock.tcp.try_clone()?;
-            events(&here, &request, stream, || still_open(&tcp))?;
-            stream.conn.send_close_notify();
-            stream.flush()?;
-            return Ok(());
-        }
-        if (request.method.as_str(), request.path.as_str()) == ("GET", "/api/watch") {
-            let stream = reader.get_mut();
-            let tcp = stream.sock.tcp.try_clone()?;
-            watch(&here, &request, stream, || still_open(&tcp))?;
+            stream_to(&here, &request, stream, || still_open(&tcp))?;
             stream.conn.send_close_notify();
             stream.flush()?;
             return Ok(());
@@ -3133,6 +3149,323 @@ fn watch(
     }
     log(&request.peer, &format!("{} stopped watching", device.name));
     Ok(())
+}
+
+/// How often `/api/state/live` looks whether the state changed: a change
+/// shows on the phone within this, where it asked every five seconds before.
+const STATE_EVERY: Duration = Duration::from_secs(2);
+
+/// The state every open `/api/state/live` sends from: built once per
+/// `STATE_EVERY` however many devices watch it.
+static LIVE_STATE: LiveState = LiveState::new(STATE_EVERY);
+
+/// One state for every live stream: the first stream that wants a newer one
+/// than it has builds it, at most once per `every`; the others wait for it.
+struct LiveState {
+    every: Duration,
+    built: std::sync::Mutex<Built>,
+    ready: std::sync::Condvar,
+}
+
+/// The latest state built, its number (0: none yet) and when.
+struct Built {
+    number: u64,
+    at: Option<Instant>,
+    building: bool,
+    state: serde_json::Value,
+}
+
+impl LiveState {
+    const fn new(every: Duration) -> Self {
+        Self {
+            every,
+            built: std::sync::Mutex::new(Built {
+                number: 0,
+                at: None,
+                building: false,
+                state: serde_json::Value::Null,
+            }),
+            ready: std::sync::Condvar::new(),
+        }
+    }
+
+    /// A state newer than number `seen`, with its number: the one built
+    /// within `every`, or else the next, built with `build` once `every` has
+    /// passed since the last.
+    fn after(
+        &self,
+        seen: u64,
+        build: impl FnOnce() -> serde_json::Value,
+    ) -> (u64, serde_json::Value) {
+        let mut built = self.built.lock_ok();
+        loop {
+            // Older than `every`: built for streams that have ended since.
+            let fresh = built.at.is_some_and(|at| at.elapsed() < self.every);
+            if built.number > seen && fresh {
+                return (built.number, built.state.clone());
+            }
+            if built.building {
+                built = self
+                    .ready
+                    .wait(built)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                continue;
+            }
+            let wait = built
+                .at
+                .map_or(Duration::ZERO, |at| self.every.saturating_sub(at.elapsed()));
+            if !wait.is_zero() {
+                built = self
+                    .ready
+                    .wait_timeout(built, wait)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .0;
+                continue;
+            }
+            built.building = true;
+            drop(built);
+            // Ends the build even when `build` panics: the others would wait forever.
+            let _building = Building(self);
+            let state = build();
+            let mut finished = self.built.lock_ok();
+            finished.number += 1;
+            finished.at = Some(Instant::now());
+            finished.building = false;
+            finished.state = state;
+            self.ready.notify_all();
+            return (finished.number, finished.state.clone());
+        }
+    }
+}
+
+/// Ends a build that did not finish, so another stream builds.
+struct Building<'a>(&'a LiveState);
+
+impl Drop for Building<'_> {
+    fn drop(&mut self) {
+        self.0.built.lock_ok().building = false;
+        self.0.ready.notify_all();
+    }
+}
+
+/// `GET /api/state/live`: the state as `/api/state` gives it, as Server-Sent
+/// Events, while the device keeps it open (`open`) and stays paired; of each
+/// session and pane only what the apps read (`lean`). The first `state`
+/// event is all of it; a `change` event follows only when something besides
+/// the panes' ages changed (`state_change`): the ages (`since`) count on by
+/// themselves on the device. A comment every `live::HEARTBEAT` while nothing
+/// changes, as on `/api/events`.
+fn state_live(
+    here: &Here,
+    request: &HttpRequest,
+    out: &mut impl Write,
+    open: impl Fn() -> bool,
+    shared: &LiveState,
+) -> std::io::Result<()> {
+    let Some(device) = request.device(&here.dir) else {
+        return Response::error("401 Unauthorized", "not paired").write_to(out);
+    };
+    note_seen(&here.dir, &device.name, &request.peer, None);
+    out.write_all(
+        b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\n\
+          Connection: close\r\nX-Content-Type-Options: nosniff\r\n\r\n",
+    )?;
+    let paired = || {
+        load_devices(&here.dir)
+            .iter()
+            .any(|d| same_secret(&d.token, &device.token))
+    };
+    let build = || lean(&(here.state)(None));
+    let (mut number, mut sent) = shared.after(0, build);
+    sent["device"] = device.name.clone().into();
+    write!(out, "event: state\ndata: {sent}\n\n")?;
+    out.flush()?;
+    log(&request.peer, &format!("{} watches the state", device.name));
+    let (mut sent_at, mut beat) = (Instant::now(), Instant::now());
+    while open() && paired() {
+        let (newer, mut now) = shared.after(number, build);
+        number = newer;
+        now["device"] = device.name.clone().into();
+        if let Some(change) = state_change(&sent, &now, sent_at.elapsed().as_secs()) {
+            write!(out, "event: change\ndata: {change}\n\n")?;
+            (sent, sent_at, beat) = (now, Instant::now(), Instant::now());
+        } else if beat.elapsed() >= crate::live::HEARTBEAT {
+            out.write_all(b":\n\n")?;
+            beat = Instant::now();
+        }
+        out.flush()?;
+    }
+    log(
+        &request.peer,
+        &format!("{} stopped watching the state", device.name),
+    );
+    Ok(())
+}
+
+/// Of `state` (as `state` gives it) what the apps read: the machine, its
+/// version and the device; of each session (here and on the machines
+/// reached) its name, panes, marks and its panes, of each pane where it
+/// sits and what runs there. Not what the page shows besides, which
+/// changes all the time while agents work (their last lines, the tokens
+/// they used). An older imkr on another machine sends only the agents'
+/// panes: those then.
+fn lean(state: &serde_json::Value) -> serde_json::Value {
+    use serde_json::{Map, Value};
+    const SESSION: [&str; 7] = [
+        "name",
+        "panes",
+        "dormant",
+        "by",
+        "keeper",
+        "later",
+        "questions",
+    ];
+    const PANE: [&str; 9] = [
+        "pane",
+        "program",
+        "workspace",
+        "dir",
+        "state",
+        "since",
+        "title",
+        "rect",
+        "notes",
+    ];
+    fn only(value: &Value, keys: &[&str]) -> Map<String, Value> {
+        keys.iter()
+            .filter_map(|k| Some(((*k).to_owned(), value.get(*k)?.clone())))
+            .collect()
+    }
+    fn session(value: &Value) -> Value {
+        let mut kept = only(value, &SESSION);
+        let all = value["all_panes"].as_array().filter(|all| !all.is_empty());
+        let (key, panes) = match all {
+            Some(all) => ("all_panes", all),
+            None => match value["agent_panes"].as_array() {
+                Some(agents) => ("agent_panes", agents),
+                None => return Value::Object(kept),
+            },
+        };
+        let panes = panes
+            .iter()
+            .map(|p| Value::Object(only(p, &PANE)))
+            .collect();
+        kept.insert(key.to_owned(), Value::Array(panes));
+        Value::Object(kept)
+    }
+    fn sessions(value: &Value) -> Value {
+        value
+            .as_array()
+            .map_or_else(Vec::new, |all| all.iter().map(session).collect())
+            .into()
+    }
+    let hosts: Vec<Value> = state["hosts"].as_array().map_or_else(Vec::new, |hosts| {
+        hosts
+            .iter()
+            .map(|h| {
+                let mut host = only(h, &["host", "problem"]);
+                host.insert("sessions".into(), sessions(&h["sessions"]));
+                Value::Object(host)
+            })
+            .collect()
+    });
+    let mut lean = only(state, &["machine", "version", "device"]);
+    lean.insert("sessions".into(), sessions(&state["sessions"]));
+    lean.insert("hosts".into(), hosts.into());
+    Value::Object(lean)
+}
+
+/// How far a pane's age may lag behind the time since it was sent before it
+/// counts as begun anew: whole seconds, rounded on both ends.
+const AGE_SLACK: u64 = 2;
+
+/// What to send for `now` when the device has `sent`, `aged` seconds ago:
+/// `None` when they differ only in the panes' ages counting on. Otherwise
+/// `now`, but with every session the device already has as it is now given
+/// by its name alone, in its place in the list.
+fn state_change(
+    sent: &serde_json::Value,
+    now: &serde_json::Value,
+    aged: u64,
+) -> Option<serde_json::Value> {
+    if same_but_older(sent, now, aged) {
+        return None;
+    }
+    let mut change = now.clone();
+    shorten(&sent["sessions"], &mut change["sessions"], aged);
+    if let Some(hosts) = change["hosts"].as_array_mut() {
+        for host in hosts {
+            if let Some(before) = sent["hosts"]
+                .as_array()
+                .and_then(|all| all.iter().find(|h| h["host"] == host["host"]))
+            {
+                shorten(&before["sessions"], &mut host["sessions"], aged);
+            }
+        }
+    }
+    Some(change)
+}
+
+/// Replaces each session of `now` that `sent` has, unchanged and alone
+/// with its name, by that name.
+fn shorten(sent: &serde_json::Value, now: &mut serde_json::Value, aged: u64) {
+    let (Some(sent), Some(now)) = (sent.as_array(), now.as_array_mut()) else {
+        return;
+    };
+    let named = |list: &[serde_json::Value], name: &serde_json::Value| {
+        list.iter().filter(|s| s["name"] == *name).count()
+    };
+    let names: Vec<serde_json::Value> = now.iter().map(|s| s["name"].clone()).collect();
+    for session in now.iter_mut() {
+        let name = session["name"].clone();
+        if !name.is_string()
+            || named(sent, &name) != 1
+            || names.iter().filter(|n| **n == name).count() != 1
+        {
+            continue;
+        }
+        if sent
+            .iter()
+            .find(|s| s["name"] == name)
+            .is_some_and(|before| same_but_older(before, session, aged))
+        {
+            *session = name;
+        }
+    }
+}
+
+/// Whether `now` is `sent` with nothing changed but its ages (`since`)
+/// counting on: by `aged` seconds, give or take `AGE_SLACK`, or not at all
+/// (a pane without an agent). An age that lags further began anew.
+fn same_but_older(sent: &serde_json::Value, now: &serde_json::Value, aged: u64) -> bool {
+    use serde_json::Value;
+    match (sent, now) {
+        (Value::Object(a), Value::Object(b)) => {
+            a.len() == b.len()
+                && a.iter().all(|(key, old)| {
+                    b.get(key)
+                        .is_some_and(|new| match (key.as_str(), old, new) {
+                            ("since", Value::Number(old), Value::Number(new)) => {
+                                match (old.as_u64(), new.as_u64()) {
+                                    // A pane without an agent stays at 0.
+                                    (Some(old), Some(new)) => {
+                                        new == old || new + AGE_SLACK >= old + aged
+                                    }
+                                    _ => old == new,
+                                }
+                            }
+                            _ => same_but_older(old, new, aged),
+                        })
+                })
+        }
+        (Value::Array(a), Value::Array(b)) => {
+            a.len() == b.len()
+                && a.iter()
+                    .zip(b)
+                    .all(|(old, new)| same_but_older(old, new, aged))
+        }
+        _ => sent == now,
+    }
 }
 
 /// What `imkr read [--styled]` printed on another machine, as `/api/read`
@@ -5060,6 +5393,230 @@ mod tests {
         assert_eq!(BUDGET.open(), 3);
     }
 
+    /// A session as `/api/state` lists it, its agent `since` seconds in its state.
+    fn listed(name: &str, state: &str, since: u64) -> serde_json::Value {
+        let pane = serde_json::json!({
+            "pane": 0, "program": "claude", "workspace": 1, "dir": "imkr", "state": state,
+            "since": since, "title": "", "rect": {"x": 0, "y": 0, "w": 80, "h": 24}, "notes": 0,
+            "tail": "the agent's last lines", "meta": "opus · 12k",
+        });
+        // A shell beside it: its age stays 0.
+        let shell = serde_json::json!({
+            "pane": 1, "program": "sh", "workspace": 1, "dir": "imkr", "state": "", "since": 0,
+            "title": "", "rect": {"x": 80, "y": 0, "w": 80, "h": 24}, "notes": 0,
+        });
+        serde_json::json!({
+            "name": name, "panes": 2, "windows": 1, "by": "", "keeper": false, "questions": 0,
+            "agents": {state: 1}, "agent_panes": [pane.clone()], "all_panes": [pane, shell],
+        })
+    }
+
+    fn listing(
+        sessions: Vec<serde_json::Value>,
+        there: Vec<serde_json::Value>,
+    ) -> serde_json::Value {
+        serde_json::json!({
+            "machine": "proofbox", "version": "0.21.0", "device": null, "sessions": sessions,
+            "hosts": [{"host": "laptop", "sessions": there}],
+        })
+    }
+
+    /// Of the state the live stream sends what the apps read: not the
+    /// agents' last lines or tokens, which change all the time.
+    #[test]
+    fn the_live_state_has_what_the_apps_read() {
+        let mut old = listed("old", "idle", 5);
+        old["all_panes"] = serde_json::json!([]);
+        let lean = lean(&listing(vec![listed("a", "working", 3)], vec![old]));
+        let a = &lean["sessions"][0];
+        assert_eq!(a["name"], "a");
+        assert!(
+            a.get("agent_panes").is_none() && a.get("agents").is_none(),
+            "{a}"
+        );
+        let pane = &a["all_panes"][0];
+        assert_eq!(pane["state"], "working");
+        assert_eq!(pane["since"], 3);
+        assert_eq!(pane["rect"]["w"], 80);
+        assert!(
+            pane.get("tail").is_none() && pane.get("meta").is_none(),
+            "{pane}"
+        );
+        // An older imkr there: its agents' panes are all there is.
+        let old = &lean["hosts"][0]["sessions"][0];
+        assert_eq!(old["agent_panes"][0]["state"], "idle", "{old}");
+        assert!(old.get("all_panes").is_none(), "{old}");
+        assert_eq!(lean["machine"], "proofbox");
+        assert_eq!(lean["hosts"][0]["host"], "laptop");
+    }
+
+    /// Ages counting on are no change; an age begun anew, another state or a
+    /// session more is. A change gives every session the device has as it
+    /// is now by its name alone.
+    #[test]
+    fn only_a_change_goes_to_the_device_and_only_what_changed() {
+        let sent = lean(&listing(
+            vec![listed("a", "working", 10), listed("b", "idle", 100)],
+            vec![listed("c", "done", 50)],
+        ));
+        let older = lean(&listing(
+            vec![listed("a", "working", 40), listed("b", "idle", 130)],
+            vec![listed("c", "done", 80)],
+        ));
+        assert_eq!(state_change(&sent, &older, 30), None);
+        // Rounded at both ends: a second short is still the same age.
+        let rounded = lean(&listing(
+            vec![listed("a", "working", 39), listed("b", "idle", 129)],
+            vec![listed("c", "done", 79)],
+        ));
+        assert_eq!(state_change(&sent, &rounded, 30), None);
+        // Begun anew in the same state: the age has to be sent.
+        let anew = lean(&listing(
+            vec![listed("a", "working", 40), listed("b", "idle", 2)],
+            vec![listed("c", "done", 80)],
+        ));
+        let change = state_change(&sent, &anew, 30).expect("an age begun anew");
+        assert_eq!(change["sessions"][0], "a");
+        assert_eq!(change["sessions"][1]["all_panes"][0]["since"], 2);
+        assert_eq!(change["hosts"][0]["sessions"][0], "c");
+        // Another state there, a new session here, in its place.
+        let moved = lean(&listing(
+            vec![
+                listed("a", "working", 40),
+                listed("aa", "working", 0),
+                listed("b", "idle", 130),
+            ],
+            vec![listed("c", "blocked", 0)],
+        ));
+        let change = state_change(&sent, &moved, 30).expect("changed");
+        assert_eq!(change["sessions"][0], "a");
+        assert_eq!(change["sessions"][1]["name"], "aa");
+        assert_eq!(change["sessions"][2], "b");
+        assert_eq!(
+            change["hosts"][0]["sessions"][0]["all_panes"][0]["state"],
+            "blocked"
+        );
+        assert_eq!(change["machine"], "proofbox");
+        // A session gone: the list without it.
+        let gone = lean(&listing(
+            vec![listed("b", "idle", 130)],
+            vec![listed("c", "done", 80)],
+        ));
+        let change = state_change(&sent, &gone, 30).expect("one gone");
+        assert_eq!(change["sessions"], serde_json::json!(["b"]));
+    }
+
+    /// Two sessions of one name: neither is given by its name, which would
+    /// not say which.
+    #[test]
+    fn a_name_twice_goes_whole() {
+        let sent = lean(&listing(
+            vec![
+                listed("a", "idle", 1),
+                listed("a", "idle", 1),
+                listed("b", "idle", 1),
+            ],
+            vec![],
+        ));
+        let mut now = sent.clone();
+        now["sessions"][2] =
+            lean(&listing(vec![listed("b", "done", 0)], vec![]))["sessions"][0].clone();
+        let change = state_change(&sent, &now, 0).expect("b changed");
+        assert_eq!(change["sessions"][0]["name"], "a");
+        assert_eq!(change["sessions"][1]["name"], "a");
+        assert_eq!(change["sessions"][2]["all_panes"][0]["state"], "done");
+    }
+
+    /// However many streams wait, the state is built once per period; a
+    /// state built for streams that ended long ago is not handed out.
+    #[test]
+    fn the_live_state_is_built_once_for_every_stream() {
+        static BUILT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let build = || {
+            let n = BUILT.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+            std::thread::sleep(Duration::from_millis(20));
+            serde_json::json!({ "built": n })
+        };
+        let shared = std::sync::Arc::new(LiveState::new(Duration::from_millis(300)));
+        let streams: Vec<_> = (0..4)
+            .map(|_| {
+                let shared = shared.clone();
+                std::thread::spawn(move || {
+                    let (first, a) = shared.after(0, build);
+                    let (second, b) = shared.after(first, build);
+                    (first, a, second, b)
+                })
+            })
+            .collect();
+        let seen: Vec<_> = streams.into_iter().map(|s| s.join().unwrap()).collect();
+        assert_eq!(
+            BUILT.load(std::sync::atomic::Ordering::SeqCst),
+            2,
+            "{seen:?}"
+        );
+        for (first, a, second, b) in &seen {
+            assert_eq!((*first, a["built"].as_u64()), (1, Some(1)));
+            assert_eq!((*second, b["built"].as_u64()), (2, Some(2)));
+        }
+        std::thread::sleep(Duration::from_millis(350));
+        let (_, late) = shared.after(0, build);
+        assert_eq!(late["built"], 3, "a stream long after gets a new state");
+    }
+
+    static LIVE_SHOWN: std::sync::Mutex<Option<serde_json::Value>> = std::sync::Mutex::new(None);
+
+    /// The live stream: the whole state first, a change only when there is
+    /// one, then it ends when the device goes.
+    #[test]
+    fn the_state_streams_to_a_paired_device() {
+        let mut here = here("state-live");
+        here.state = |_| LIVE_SHOWN.lock_ok().clone().unwrap_or_default();
+        let token = "e".repeat(64);
+        with_device(&here, "phone", &token);
+        *LIVE_SHOWN.lock_ok() = Some(listing(vec![listed("a", "working", 1)], vec![]));
+        let request = HttpRequest {
+            peer: "100.64.0.9".into(),
+            method: "GET".into(),
+            path: "/api/state/live".into(),
+            query: HashMap::new(),
+            headers: [("authorization".to_owned(), format!("Bearer {token}"))].into(),
+            body: Vec::new(),
+        };
+        let shared = LiveState::new(Duration::from_millis(5));
+        let looks = std::cell::Cell::new(0);
+        let mut out = Vec::new();
+        let open = || {
+            looks.set(looks.get() + 1);
+            if looks.get() == 4 {
+                *LIVE_SHOWN.lock_ok() = Some(listing(vec![listed("a", "done", 0)], vec![]));
+            }
+            looks.get() < 8
+        };
+        state_live(&here, &request, &mut out, open, &shared).unwrap();
+        let out = String::from_utf8(out).unwrap();
+        let (head, events) = out.split_once("\r\n\r\n").unwrap();
+        assert!(
+            head.starts_with("HTTP/1.1 200 OK") && head.contains("text/event-stream"),
+            "{head}"
+        );
+        let events: Vec<&str> = events.split_terminator("\n\n").collect();
+        assert_eq!(events.len(), 2, "{events:?}");
+        let state: serde_json::Value =
+            serde_json::from_str(events[0].strip_prefix("event: state\ndata: ").unwrap()).unwrap();
+        assert_eq!(state["device"], "phone");
+        assert_eq!(state["sessions"][0]["all_panes"][0]["state"], "working");
+        assert!(state["sessions"][0]["all_panes"][0].get("tail").is_none());
+        let change: serde_json::Value =
+            serde_json::from_str(events[1].strip_prefix("event: change\ndata: ").unwrap()).unwrap();
+        assert_eq!(change["sessions"][0]["all_panes"][0]["state"], "done");
+        // A device forgotten, or one never paired, gets nothing of it.
+        save_devices(&here.dir, &[]).unwrap();
+        let mut out = Vec::new();
+        state_live(&here, &request, &mut out, || true, &shared).unwrap();
+        assert!(String::from_utf8(out).unwrap().starts_with("HTTP/1.1 401"));
+        let _ = std::fs::remove_dir_all(&here.dir);
+    }
+
     /// A paired device's live connection moves to `STREAMS`, giving its
     /// place among the connections back; anyone else's stays where it is.
     #[test]
@@ -5077,7 +5634,7 @@ mod tests {
             body: Vec::new(),
         };
         let streams_before = STREAMS.open();
-        for path in ["/api/events", "/api/watch", "/ws"] {
+        for path in ["/api/events", "/api/watch", "/api/state/live", "/ws"] {
             let place = GENERAL.take(ip).unwrap();
             let place = place_for(place, &request(path, &"f".repeat(64)), &here.dir).unwrap();
             assert!(std::ptr::eq(place.budget, &raw const STREAMS), "{path}");
