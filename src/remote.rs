@@ -1062,11 +1062,45 @@ fn pairing_path(dir: &Path) -> PathBuf {
     dir.join("remote-pairing.json")
 }
 
+/// The paired devices, read again only when the file changed: every
+/// request asks, and a live connection asks every second.
 fn load_devices(dir: &Path) -> Vec<Device> {
-    std::fs::read_to_string(devices_path(dir))
+    use std::os::unix::fs::MetadataExt;
+    /// What tells one devices file from the next: it is only ever replaced
+    /// whole (`write_private`), so a new one has another inode.
+    type Seen = (u64, u64, i64, i64, u64);
+    static READ: std::sync::Mutex<Vec<(PathBuf, Seen, Vec<Device>)>> =
+        std::sync::Mutex::new(Vec::new());
+    let path = devices_path(dir);
+    let Ok(meta) = std::fs::metadata(&path) else {
+        return Vec::new();
+    };
+    let seen = (
+        meta.dev(),
+        meta.ino(),
+        meta.mtime(),
+        meta.mtime_nsec(),
+        meta.len(),
+    );
+    if let Some((_, _, devices)) = READ
+        .lock_ok()
+        .iter()
+        .find(|(p, s, _)| *p == path && *s == seen)
+    {
+        return devices.clone();
+    }
+    let devices: Vec<Device> = std::fs::read_to_string(&path)
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    let mut read = READ.lock_ok();
+    read.retain(|(p, _, _)| *p != path);
+    // One file in the server; tests have a world each.
+    if read.len() >= 8 {
+        read.remove(0);
+    }
+    read.push((path, seen, devices.clone()));
+    devices
 }
 
 /// The names of the devices paired with `imkr remote` in `dir`.
@@ -4335,6 +4369,33 @@ mod tests {
     /// Sessions started on other machines are known at once, and only
     /// until the look around lists them: the list does not grow with
     /// every start from the phone.
+    /// The devices are read again whenever the file is replaced, as
+    /// `imkr remote forget` in another process does, even within the same
+    /// second and at the same size.
+    #[test]
+    fn a_forgotten_device_is_gone_at_once() {
+        let here = here("forgotten-at-once");
+        let device = |name: &str| Device {
+            name: name.into(),
+            token: format!("{name:0>64}"),
+            paired: 1,
+            push: None,
+        };
+        save_devices(&here.dir, &[device("aaaa")]).unwrap();
+        assert_eq!(device_names(&here.dir), ["aaaa"]);
+        save_devices(&here.dir, &[device("bbbb")]).unwrap();
+        assert_eq!(device_names(&here.dir), ["bbbb"]);
+        // Written by another process, as `imkr remote forget` would.
+        let text = serde_json::to_vec_pretty(&[device("cccc")]).unwrap();
+        let other = here.dir.join("other.json");
+        std::fs::write(&other, text).unwrap();
+        std::fs::rename(&other, devices_path(&here.dir)).unwrap();
+        assert_eq!(device_names(&here.dir), ["cccc"]);
+        std::fs::remove_file(devices_path(&here.dir)).unwrap();
+        assert_eq!(device_names(&here.dir), Vec::<String>::new());
+        let _ = std::fs::remove_dir_all(&here.dir);
+    }
+
     #[test]
     fn sessions_started_there_are_kept_only_a_while() {
         let started = Started::new();
