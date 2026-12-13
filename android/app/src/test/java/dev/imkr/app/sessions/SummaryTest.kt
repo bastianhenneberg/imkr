@@ -30,6 +30,14 @@ class SummaryTest {
         assertEquals("●3", text(summary))
     }
 
+    /** Bug #1804: waiting for its own job in the background is no done one, and needs nobody. */
+    @Test
+    fun `an agent waiting in the background counts as working`() {
+        val summary = summaryOf(listOf(agent("a", AgentState.BACKGROUND, AgentState.WORKING)))
+        assertEquals(Summary(agents = mapOf(AgentState.WORKING to 2)), summary)
+        assertEquals("●2", text(summary))
+    }
+
     @Test
     fun `only waiting, a blocked agent and a keeper that asks`() {
         val asks = session("keeper").copy(keeper = true, questions = 2u)

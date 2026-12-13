@@ -27,12 +27,17 @@ data class Summary(
     }
 }
 
-/** What goes on in [sessions], all of their agents and questions together. */
+/**
+ * What goes on in [sessions], all of their agents and questions together. One
+ * waiting for a job in the background counts as working: not done, and
+ * nothing for the person to do (src/sidebar.rs `below_marks`).
+ */
 fun summaryOf(sessions: List<Session>): Summary {
     val agents =
         sessions
             .flatMap { session -> session.panes.mapNotNull { it.agent } }
             .filter { it != AgentState.IDLE }
+            .map { if (it == AgentState.BACKGROUND) AgentState.WORKING else it }
             .groupingBy { it }
             .eachCount()
     return Summary(sessions.sumOf { it.questions.toInt() }, agents)

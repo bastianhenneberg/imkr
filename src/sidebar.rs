@@ -1182,11 +1182,17 @@ fn below_marks(sessions: &[SessionRow], i: usize, bee: &str) -> Vec<(Style, Stri
             format!("?{questions}"),
         ));
     }
+    // One waiting in the background counts with the working ones: it is
+    // not done, and nothing for the user to do.
+    let counted = |s: AgentState| match s {
+        AgentState::Background => AgentState::Working,
+        s => s,
+    };
     for state in crate::protocol::SESSION_ORDER {
         let n = below
             .iter()
             .flat_map(|s| &s.dots)
-            .filter(|(s, _)| *s == state && state != AgentState::Idle)
+            .filter(|(s, _)| counted(*s) == state && state != AgentState::Idle)
             .count();
         if n > 0 {
             marks.push((state_style(state), format!("{}{n}", state.symbol())));
@@ -1770,6 +1776,31 @@ mod tests {
         let mut nerd = keeper_and_bees();
         nerd.nerd_font = true;
         assert!(session_text(&nerd, 40, "imkr").ends_with("\u{F0CA0} \u{F0FA1} ?1 ◆1 ●4 ✦1"));
+    }
+
+    /// Bug #1804: a bee waiting for a job in the background counts with
+    /// the working ones in its keeper's tally, not as done and not apart;
+    /// its own circle has its own style.
+    #[test]
+    fn a_bee_waiting_in_the_background_counts_as_working() {
+        let mut data = keeper_and_bees();
+        let fuenf = data
+            .sessions
+            .iter_mut()
+            .find(|s| s.name == "fuenf")
+            .unwrap();
+        fuenf.dots = vec![(AgentState::Background, Some(1))];
+        assert_eq!(
+            session_text(&data, 40, "imkr"),
+            "⚑ imkr                   ❶ » ?1 ◆1 ●4 ✦1"
+        );
+        let rows = lines(&data, 40);
+        let (line, _) = rows
+            .iter()
+            .find(|(l, _)| l.to_string().contains("fuenf"))
+            .unwrap();
+        let circle = line.spans.iter().find(|s| s.content.contains('❶')).unwrap();
+        assert_eq!(circle.style, state_style(AgentState::Background));
     }
 
     #[test]
