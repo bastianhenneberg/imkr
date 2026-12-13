@@ -1227,21 +1227,9 @@ fn save_devices(dir: &Path, devices: &[Device]) -> Result<()> {
 /// read, changed and written again by the threads of `imkr remote` and by
 /// `imkr remote forget`, none of them may write over another's change.
 fn devices_locked(dir: &Path) -> Result<std::fs::File> {
-    use std::os::fd::AsRawFd;
-    use std::os::unix::fs::OpenOptionsExt;
-    std::fs::create_dir_all(dir)?;
-    let lock = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .mode(0o600)
-        .open(dir.join("remote-devices.lock"))
-        .context("the devices' lock")?;
-    // SAFETY: flock on a descriptor we own; released when `lock` closes.
-    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) } != 0 {
-        bail!("cannot lock the devices");
-    }
-    Ok(lock)
+    crate::platform::lock_file(&dir.join("remote-devices.lock"), true)
+        .context("cannot lock the devices")?
+        .context("a waiting lock is always taken")
 }
 
 /// Writes a file only this user reads: tokens let anyone type into panes.
