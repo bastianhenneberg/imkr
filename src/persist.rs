@@ -185,7 +185,6 @@ pub fn path_for(name: &str) -> Result<PathBuf> {
     Ok(state_dir()?.join(file))
 }
 
-/// `$XDG_STATE_HOME/imkr`, falling back to `~/.local/state/imkr`.
 /// The sessions of this machine that ran when it was last looked, see
 /// `note_running`.
 fn running_file() -> Result<PathBuf> {
@@ -216,6 +215,7 @@ pub fn were_running() -> Vec<String> {
         })
 }
 
+/// `$XDG_STATE_HOME/imkr`, falling back to `~/.local/state/imkr`.
 pub fn state_dir() -> Result<PathBuf> {
     let base = match std::env::var_os("XDG_STATE_HOME") {
         Some(dir) => PathBuf::from(dir),

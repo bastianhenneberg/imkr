@@ -1450,15 +1450,11 @@ impl Pane {
             .is_some_and(|at| at.elapsed() < DRAFT_HOLDS)
     }
 
-    /// The name to show for this pane: the agent, else the foreground program.
-    /// The agent running on another machine that this pane shows, see
     /// The account its agent runs in, when not `standard`.
     pub fn account(&self) -> Option<String> {
         self.accounts.get(&self.program()?).cloned()
     }
 
-    /// What the sidebar tells about its agent: model and context, and the
-    /// account when not `standard`.
     /// What the program says it does, from its terminal title: Claude
     /// Code puts a summary of its task there. Spinners and the like in
     /// front are cut off; a title that only names the program is none.
@@ -1467,6 +1463,8 @@ impl Pane {
         clean_title(&title, self.program().as_deref())
     }
 
+    /// What the sidebar tells about its agent: model and context, and the
+    /// account when not `standard`.
     pub fn meta_label(&self) -> String {
         let parts: Vec<String> = self
             .meta()
@@ -1477,6 +1475,7 @@ impl Pane {
         parts.join(" · ")
     }
 
+    /// The agent running on another machine that this pane shows, see
     /// `remote`.
     pub fn remote_agent(&self) -> Option<(String, AgentState)> {
         self.remote.lock_ok().clone()
@@ -1488,6 +1487,7 @@ impl Pane {
         self.taps.lock_ok().retain(|tap| tap.send(bytes));
     }
 
+    /// The name to show for this pane: the agent, else the foreground program.
     pub fn program(&self) -> Option<String> {
         if let Some((agent, _)) = self.remote_agent() {
             return Some(agent);

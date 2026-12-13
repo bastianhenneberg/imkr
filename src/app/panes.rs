@@ -8,7 +8,6 @@ use crate::workspace::Workspace;
 
 use super::{App, imkr_path, pane_inner, set_account};
 
-/// Notes account `name` of `tool` in `accounts`: `standard` is no entry.
 /// The agent and account of a command `<tool@account> …`, see
 /// `Config::expand_agents`.
 fn placeholder_account(command: &[String], default_agent: &str) -> Option<(String, String)> {

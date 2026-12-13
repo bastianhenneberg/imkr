@@ -235,7 +235,6 @@ impl Workspace {
         }
     }
 
-    /// Splits the focused tiled pane and focuses `new`.
     /// Shows the focused pane alone over the whole workspace, or ends that.
     pub fn toggle_zoom(&mut self) {
         self.zoomed = match self.zoomed {
@@ -260,6 +259,7 @@ impl Workspace {
         self.layout.swap(self.focus, other);
     }
 
+    /// Splits the focused tiled pane and focuses `new`.
     pub fn split(&mut self, axis: Axis, new: PaneId) -> bool {
         self.split_at(axis, new, 0.5)
     }

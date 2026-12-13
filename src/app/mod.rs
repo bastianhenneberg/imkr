@@ -402,12 +402,12 @@ enum Word {
     End,
 }
 
-/// The entries of the quit menu, in order.
 /// How long a phone holds a pane at its size without asking again
 /// (`Request::Fit`). It asks with every read, every 2 s while it shows the
 /// pane; reads through ssh to another machine take longer.
 pub(crate) const FIT_LEASE: Duration = Duration::from_secs(12);
 
+/// The entries of the quit menu, in order.
 const MENU: [(char, MenuEntry); 3] = [
     ('d', MenuEntry::Detach),
     ('x', MenuEntry::ClosePane),
@@ -1563,6 +1563,7 @@ struct AgentStart {
     keeper: Option<(Place, String)>,
 }
 
+/// Notes account `name` of `tool` in `accounts`: `standard` is no entry.
 fn set_account(accounts: &mut BTreeMap<String, String>, tool: &str, name: &str) {
     if name == crate::account::STANDARD {
         accounts.remove(tool);

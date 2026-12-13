@@ -1140,10 +1140,10 @@ pub const AGENT_LIST_KEYS: &[KeyHint] = &[
     ("Esc", "cancel"),
 ];
 
-/// The keys of the inbox (`Ctrl+B i`).
 /// The keys of the orchestration view (`Ctrl+B O`).
 pub const CREW_KEYS: &[KeyHint] = &[("↑↓", "select"), ("Enter", "go there"), ("Esc", "close")];
 
+/// The keys of the inbox (`Ctrl+B i`).
 pub const INBOX_KEYS: &[KeyHint] = &[
     ("↑↓", "select"),
     ("digit", "choose that option"),

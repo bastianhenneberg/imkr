@@ -14,6 +14,7 @@ use super::{Action, App, DIR_ROWS, Mode, NewStart, Place, Prompt, PromptFor, cen
 
 /// Names are cut to this many characters.
 const MAX_NAME: usize = 32;
+/// The longest directory typed in a prompt.
 const MAX_PATH: usize = 400;
 
 /// The keys under a confirmation: `y` or, for a name in use, only how to

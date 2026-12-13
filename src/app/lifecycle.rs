@@ -65,22 +65,6 @@ fn restored_history(text: &str) -> Vec<u8> {
     bytes
 }
 
-/// Whether Enter has to go into a pane again, `ENTER_AGAIN` after it was
-/// typed there.
-///
-/// `took`: the agent itself said it took the input line (`took_input`:
-/// its `UserPromptSubmit` count went up, or, without hooks, it reported a
-/// turn). That is the only proof that the Enter arrived. What is on the
-/// screen is none: an agent redraws its input line whether it took the
-/// Enter or not, and once it has taken it the text stands in its
-/// transcript, which from outside looks the same.
-///
-/// `typed_since`: the user has touched this pane since. Then never — an
-/// Enter would send whatever they are writing, the very mistake this is
-/// here to stop. Their own Enter is theirs to press.
-///
-/// `shown`: the end of what was typed is still on the screen at all. Gone
-/// from there, nothing can be stuck in an input line.
 /// What to say about the agents a restart could not pick up again,
 /// each as "codex in pane 3", or nothing when there were none. Says how to
 /// do it by hand, because the shell they ran in is all that came back.
@@ -326,7 +310,6 @@ fn remote_change(before: Option<&String>, now: &str) -> Option<&'static str> {
 /// and keep how long they were before, see `App::carried`.
 pub(super) const CARRIED_FOR: Duration = Duration::from_secs(120);
 
-/// The longest directory typed in a prompt.
 /// The sessions to bring back after a restart, sorted: those running here
 /// (`own` and the running ones of `local`), and those of `before` that
 /// stopped without being ended. When the machine shuts down, the servers

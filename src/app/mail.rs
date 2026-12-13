@@ -168,6 +168,22 @@ fn no_turn(addressed: bool, fresh_start: bool, unsent: bool) -> bool {
     !addressed || fresh_start || unsent
 }
 
+/// Whether Enter has to go into a pane again, `ENTER_AGAIN` after it was
+/// typed there.
+///
+/// `took`: the agent itself said it took the input line (`took_input`:
+/// its `UserPromptSubmit` count went up, or, without hooks, it reported a
+/// turn). That is the only proof that the Enter arrived. What is on the
+/// screen is none: an agent redraws its input line whether it took the
+/// Enter or not, and once it has taken it the text stands in its
+/// transcript, which from outside looks the same.
+///
+/// `typed_since`: the user has touched this pane since. Then never — an
+/// Enter would send whatever they are writing, the very mistake this is
+/// here to stop. Their own Enter is theirs to press.
+///
+/// `shown`: the end of what was typed is still on the screen at all. Gone
+/// from there, nothing can be stuck in an input line.
 pub(super) fn enter_again(took: bool, typed_since: bool, shown: bool) -> bool {
     !took && !typed_since && shown
 }
