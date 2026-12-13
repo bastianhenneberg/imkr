@@ -2290,10 +2290,43 @@ fn known_host(host: &str) -> Result<()> {
     }
 }
 
-/// Sessions started from here on other machines, as (host, session):
-/// known before the next look around lists them, so the phone can open
-/// the pane it lands in at once.
-static STARTED_THERE: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+/// Sessions started from here on other machines: known before the next
+/// look around lists them, so the phone can open the pane it lands in at
+/// once.
+static STARTED_THERE: Started = Started::new();
+
+/// How long a session started on another machine counts as there without
+/// the look around listing it: a few rounds of `HOSTS_EVERY`.
+const STARTED_KEPT: Duration = Duration::from_secs(60);
+
+/// Sessions started on other machines, as (host, session, when): each kept
+/// `STARTED_KEPT`, so the list does not grow with every start.
+struct Started(std::sync::Mutex<Vec<(String, String, Instant)>>);
+
+impl Started {
+    const fn new() -> Self {
+        Self(std::sync::Mutex::new(Vec::new()))
+    }
+
+    fn add(&self, host: &str, session: &str, at: Instant) {
+        let mut started = self.0.lock_ok();
+        started.retain(|(_, _, when)| at.saturating_duration_since(*when) < STARTED_KEPT);
+        started.push((host.to_owned(), session.to_owned(), at));
+    }
+
+    /// Whether `session` was started on `host` less than `STARTED_KEPT`
+    /// before `now`.
+    fn has(&self, host: &str, session: &str, now: Instant) -> bool {
+        let mut started = self.0.lock_ok();
+        started.retain(|(_, _, when)| now.saturating_duration_since(*when) < STARTED_KEPT);
+        started.iter().any(|(h, s, _)| h == host && s == session)
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.0.lock_ok().len()
+    }
+}
 
 #[derive(Deserialize)]
 struct ListDirs {
@@ -2393,9 +2426,7 @@ fn start(body: &[u8], device: &str) -> Response {
             let value: serde_json::Value = serde_json::from_str(out.trim())
                 .with_context(|| format!("{host} answered {:?}", out.trim()))?;
             if let Some(session) = value["session"].as_str() {
-                STARTED_THERE
-                    .lock_ok()
-                    .push((host.clone(), session.to_owned()));
+                STARTED_THERE.add(host, session, Instant::now());
             }
             ask_again(host);
             Ok(value)
@@ -3055,8 +3086,6 @@ fn polled_machines() -> Vec<protocol::HostInfo> {
     polled.hosts.clone()
 }
 
-/// Whether `session` runs on `host`, one of the machines the page shows:
-/// nothing else is handed to ssh.
 /// A session's board, asked for by `POST /api/questions` and
 /// `/api/answer`: on this machine, or on `host`.
 #[derive(Deserialize)]
@@ -3165,6 +3194,8 @@ fn answer(here: &Here, body: &[u8], device: &str) -> Response {
     }
 }
 
+/// Whether `session` runs on `host`, one of the machines the page shows:
+/// nothing else is handed to ssh.
 fn known_machine(host: &str, session: &str) -> Result<()> {
     if !protocol::valid_session_name(session) {
         bail!("no session {session}");
@@ -3173,10 +3204,7 @@ fn known_machine(host: &str, session: &str) -> Result<()> {
     let Some(machine) = machines.iter().find(|m| m.host == host) else {
         bail!("{host} is not one of the machines here");
     };
-    let started = STARTED_THERE
-        .lock_ok()
-        .iter()
-        .any(|(h, s)| h == host && s == session);
+    let started = STARTED_THERE.has(host, session, Instant::now());
     if !started && !machine.sessions.iter().any(|s| s.name == session) {
         bail!("no session {session} on {host}");
     }
@@ -4302,6 +4330,25 @@ mod tests {
             .collect();
         assert!(others.is_empty(), "left behind: {others:?}");
         let _ = std::fs::remove_dir_all(&here.dir);
+    }
+
+    /// Sessions started on other machines are known at once, and only
+    /// until the look around lists them: the list does not grow with
+    /// every start from the phone.
+    #[test]
+    fn sessions_started_there_are_kept_only_a_while() {
+        let started = Started::new();
+        let first = Instant::now();
+        for n in 0..100 {
+            started.add("desktop", &format!("s{n}"), first);
+        }
+        assert!(started.has("desktop", "s7", first));
+        assert!(!started.has("laptop", "s7", first));
+        let later = first + STARTED_KEPT + Duration::from_secs(1);
+        assert!(!started.has("desktop", "s7", later));
+        started.add("desktop", "new", later);
+        assert_eq!(started.len(), 1);
+        assert!(started.has("desktop", "new", later));
     }
 
     #[test]
