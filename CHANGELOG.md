@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Security: a paired machine's ssh key could still change who gets in when the session was named
+  first or in the middle of the line (`imkr --session x hosts rm …`, `imkr remote -s x pair`), or
+  through `imkr accounts`. The gate now reads a command as imkr itself does and refuses those, and
+  `imkr remote rotate-cert`, wherever `-s`, `--session` or `--host` stand.
+- `imkr remote`: two apps asking for notifications at the same moment could lose one's setting,
+  or tear the devices file so that every device read as unpaired. Changes to the devices now
+  wait for each other.
+- `imkr remote`: on the apps' TLS port, a client sending its handshake a byte at a time held its
+  connection, one of 64, for as long as it kept sending, past the 20 s a request head may take.
+
 ## 0.21.178 — 2026-12-13
 
 - The sidebar's sessions read like the phone app's tree: machine, sessions, their windows and
