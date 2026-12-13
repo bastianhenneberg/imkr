@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.183 — 2026-12-13
 
 - The sidebar's session tree can show fewer sessions: **here** (the session you are in with its
   family: its keeper and all the keeper's bees, or its own bees, as the tree draws them, bees on
