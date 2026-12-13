@@ -51,9 +51,11 @@ pub struct PaneWatch {
     open: Mutex<Option<Open>>,
 }
 
-struct Watching {
-    stopped: bool,
-    /// The open stream's socket, for [`PaneWatch::stop`].
+/// Whether a stream was stopped, and its socket while open, to end it
+/// from another thread.
+#[derive(Default)]
+pub(crate) struct Watching {
+    pub stopped: bool,
     socket: Option<TcpStream>,
 }
 
@@ -108,10 +110,7 @@ impl PaneWatch {
         Self {
             paired,
             query,
-            state: Mutex::new(Watching {
-                stopped: false,
-                socket: None,
-            }),
+            state: Mutex::new(Watching::default()),
             open: Mutex::new(None),
         }
     }
@@ -138,9 +137,7 @@ impl PaneWatch {
         let update = read(stream);
         if update.is_err() {
             *open = None;
-            let mut state = lock(&self.state);
-            state.socket = None;
-            if state.stopped {
+            if lost_stream(&self.state) {
                 return Ok(None);
             }
         }
@@ -149,69 +146,102 @@ impl PaneWatch {
 
     /// Ends watching; a waiting or later [`PaneWatch::next`] gives `None`.
     pub fn stop(&self) {
-        let mut state = lock(&self.state);
-        state.stopped = true;
-        if let Some(socket) = state.socket.take() {
-            let _ = socket.shutdown(Shutdown::Both);
-        }
+        stop_stream(&self.state);
     }
 }
 
 impl PaneWatch {
     /// The open stream; `None` if [`PaneWatch::stop`] came while connecting.
     fn connect(&self) -> Result<Option<Open>, ClientError> {
-        let paired = &self.paired;
-        let at = endpoint(&paired.host, paired.port, paired.fingerprint.as_deref())?;
-        let head = format!(
-            "GET /api/watch?{} HTTP/1.1\r\nHost: {}\r\nAccept: text/event-stream\r\n\
-             Authorization: Bearer {}\r\n\r\n",
-            self.query, at.addr, paired.token
-        );
-        let unreachable = |reason: String| ClientError::Unreachable {
-            host: paired.host.clone(),
-            port: paired.port,
-            reason,
-        };
-        let opened = http::open(at.addr, at.transport, CONNECT, SILENCE, head.as_bytes()).map_err(
-            |failure| match failure {
-                Failure::Io(e) => unreachable(reason(&e)),
-                Failure::WrongCertificate => ClientError::WrongCertificate {
-                    host: paired.host.clone(),
-                },
-                Failure::TooLarge { status, .. } | Failure::NotUnderstood { status, .. } => {
-                    not_understood(status)
-                }
-            },
+        let target = format!("/api/watch?{}", self.query);
+        let reader = open_stream(
+            &self.paired,
+            &target,
+            SILENCE,
+            "the machine's imkr is too old to watch a pane",
+            &self.state,
         )?;
-        match opened.status {
-            200 => {}
-            401 => return Err(ClientError::NotPaired),
-            status => {
-                return Err(ClientError::Server {
-                    status,
-                    detail: if status == 404 {
-                        "the machine's imkr is too old to watch a pane".to_owned()
-                    } else {
-                        format!("the machine answered {status}")
-                    },
-                });
-            }
-        }
-        let socket = opened
-            .socket
-            .try_clone()
-            .map_err(|e| unreachable(reason(&e)))?;
-        let mut state = lock(&self.state);
-        if state.stopped {
-            let _ = socket.shutdown(Shutdown::Both);
-            return Ok(None);
-        }
-        state.socket = Some(socket);
-        Ok(Some(Open {
-            reader: opened.reader,
+        Ok(reader.map(|reader| Open {
+            reader,
             lines: Vec::new(),
         }))
     }
+}
+
+/// Opens the stream of Server-Sent Events at `target` on the machine of
+/// `paired`, waiting at most `silence` for each read; keeps its socket in
+/// `watching` for `stop_stream`. `None` if stopped while connecting. A
+/// machine without it (404) is `Server` with status 404 and `too_old`.
+pub(crate) fn open_stream(
+    paired: &Paired,
+    target: &str,
+    silence: Duration,
+    too_old: &str,
+    watching: &Mutex<Watching>,
+) -> Result<Option<BufReader<Box<dyn Read + Send>>>, ClientError> {
+    let at = endpoint(&paired.host, paired.port, paired.fingerprint.as_deref())?;
+    let head = format!(
+        "GET {target} HTTP/1.1\r\nHost: {}\r\nAccept: text/event-stream\r\n\
+         Authorization: Bearer {}\r\n\r\n",
+        at.addr, paired.token
+    );
+    let unreachable = |reason: String| ClientError::Unreachable {
+        host: paired.host.clone(),
+        port: paired.port,
+        reason,
+    };
+    let opened = http::open(at.addr, at.transport, CONNECT, silence, head.as_bytes()).map_err(
+        |failure| match failure {
+            Failure::Io(e) => unreachable(reason(&e)),
+            Failure::WrongCertificate => ClientError::WrongCertificate {
+                host: paired.host.clone(),
+            },
+            Failure::TooLarge { status, .. } | Failure::NotUnderstood { status, .. } => {
+                not_understood(status)
+            }
+        },
+    )?;
+    match opened.status {
+        200 => {}
+        401 => return Err(ClientError::NotPaired),
+        status => {
+            return Err(ClientError::Server {
+                status,
+                detail: if status == 404 {
+                    too_old.to_owned()
+                } else {
+                    format!("the machine answered {status}")
+                },
+            });
+        }
+    }
+    let socket = opened
+        .socket
+        .try_clone()
+        .map_err(|e| unreachable(reason(&e)))?;
+    let mut state = lock(watching);
+    if state.stopped {
+        let _ = socket.shutdown(Shutdown::Both);
+        return Ok(None);
+    }
+    state.socket = Some(socket);
+    Ok(Some(opened.reader))
+}
+
+/// Ends the stream `watching` keeps: a waiting read ends, and no other opens.
+pub(crate) fn stop_stream(watching: &Mutex<Watching>) {
+    let mut state = lock(watching);
+    state.stopped = true;
+    if let Some(socket) = state.socket.take() {
+        let _ = socket.shutdown(Shutdown::Both);
+    }
+}
+
+/// After a read that failed: the stream is gone; whether it was stopped.
+pub(crate) fn lost_stream(watching: &Mutex<Watching>) -> bool {
+    let mut state = lock(watching);
+    state.socket = None;
+    state.stopped
 }
 
 /// The next update on `open`, its lines changed with it.
@@ -266,7 +296,7 @@ fn apply(old: &[Line], patch: Patch) -> Option<Vec<Line>> {
     Some(lines)
 }
 
-fn not_understood(status: u16) -> ClientError {
+pub(crate) fn not_understood(status: u16) -> ClientError {
     ClientError::Server {
         status,
         detail: "an answer this app does not understand".to_owned(),
@@ -286,7 +316,7 @@ fn encode(text: &str) -> String {
     out
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)

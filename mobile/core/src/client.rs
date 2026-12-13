@@ -900,6 +900,12 @@ pub(crate) struct Endpoint {
     pub transport: Transport,
 }
 
+/// The state in `value`, as `/api/state` and `/api/state/live` give it.
+pub(crate) fn state_from(value: serde_json::Value) -> Result<State, ClientError> {
+    let wire: wire::State = serde_json::from_value(value).map_err(|e| not_understood(&e))?;
+    Ok(wire.into())
+}
+
 /// Where `host` is, and how to speak to it: over TLS to the certificate
 /// `fingerprint` names, anywhere; without one, plain HTTP, only where that
 /// stays on this device or inside a VPN.
@@ -1252,8 +1258,6 @@ mod wire {
         pub since: u64,
         #[serde(default)]
         pub title: String,
-        #[serde(default)]
-        pub tail: String,
         /// Not from an older imkr: then the apps place the panes side by side.
         #[serde(default)]
         pub rect: Option<Rect>,
@@ -1372,7 +1376,6 @@ mod wire {
                 agent: agent(&pane.state),
                 since: pane.since,
                 title: pane.title,
-                tail: pane.tail,
                 rect: pane.rect.map(|r| crate::sessions::PaneRect {
                     x: r.x,
                     y: r.y,
@@ -1499,7 +1502,6 @@ mod tests {
                 agent: Some(AgentState::Blocked),
                 since: 42,
                 title: "Fix the pairing".into(),
-                tail: "Push the branch? (y/n)".into(),
                 rect: Some(PaneRect {
                     x: 0,
                     y: 0,

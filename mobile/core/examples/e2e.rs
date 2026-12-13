@@ -11,7 +11,8 @@
 //! machine as a recording, which hands it to the speech-to-text service the
 //! script set up, and its text comes back. It marks the session "later
 //! at the computer" and puts a note on the notepad of its shell. Last it
-//! starts a session with a shell in the home, splits its pane, opens a
+//! watches the sessions live, starts a session with a shell in the home (it
+//! comes as a change), splits its pane, opens a
 //! window, and closes the window, a pane and the session.
 //!
 //! `cargo run -p imkr-mobile --example e2e -- LINK SESSION PROGRAM TEXT IMKR`:
@@ -19,7 +20,7 @@
 
 use imkr_mobile::{
     ClientError, CloseTarget, ImkrClient, Listener, LiveError, LiveEvent, NewSession, NotepadEdit,
-    NoticeKind, Paired, PaneKey, PaneSplit, PaneUpdate, PaneWatch, SessionStarts, pair,
+    NoticeKind, Paired, PaneKey, PaneSplit, PaneUpdate, PaneWatch, SessionStarts, StateWatch, pair,
     parse_pair_link, upgrade_to_tls,
 };
 
@@ -115,13 +116,13 @@ fn main() {
     questions(&paired, imkr, session);
     dictate(&paired);
     later_and_notes(&client, session);
-    sessions(&client);
+    sessions(&client, &paired);
 }
 
 /// A session with a shell in the home, its pane split below and into a
 /// new window; then the window, a pane and the session closed. Each step
 /// with the panes the state lists for it afterwards.
-fn sessions(client: &ImkrClient) {
+fn sessions(client: &ImkrClient, paired: &Paired) {
     let listed = |name: &str| -> Option<Vec<(u64, u8)>> {
         let state = client.state().ok()?;
         let found = state.machines[0].sessions.iter().find(|s| s.name == name)?;
@@ -133,6 +134,24 @@ fn sessions(client: &ImkrClient) {
         serde_json::json!({ "step": "folders", "dirs": folders.as_ref().ok(),
             "error": folders.err().map(|e| e.to_string()) })
     );
+    // The sessions watched live over TLS: all of them first, then the one
+    // started below as a change, without asking again.
+    let live = std::sync::Arc::new(StateWatch::new(paired.clone()));
+    let first = live.next().expect("the state live").expect("not stopped");
+    let names = |state: &imkr_mobile::State| -> Vec<String> {
+        state.machines[0]
+            .sessions
+            .iter()
+            .map(|s| s.name.clone())
+            .collect()
+    };
+    let before = names(&first);
+    let stopper = live.clone();
+    // Should the change never come: not waiting forever.
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(20));
+        stopper.stop();
+    });
     let started = client
         .start_session(NewSession {
             host: None,
@@ -146,6 +165,21 @@ fn sessions(client: &ImkrClient) {
         "{}",
         serde_json::json!({ "step": "start", "session": started.session, "pane": started.pane,
             "asking": started.asking, "panes": listed("corenew") })
+    );
+    let since = std::time::Instant::now();
+    let mut after = Vec::new();
+    while let Ok(Some(state)) = live.next() {
+        after = names(&state);
+        if after.iter().any(|n| n == "corenew") {
+            break;
+        }
+    }
+    let seconds = since.elapsed().as_secs_f64();
+    live.stop();
+    println!(
+        "{}",
+        serde_json::json!({ "step": "state live", "before": before, "after": after,
+            "seconds": seconds, "device": first.device })
     );
     let below = client
         .split(None, "corenew", started.pane, PaneSplit::Below)

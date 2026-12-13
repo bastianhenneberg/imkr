@@ -120,8 +120,6 @@ pub struct Pane {
     pub since: u64,
     /// What it says it does.
     pub title: String,
-    /// For a waiting or finished agent, the bottom of its screen.
-    pub tail: String,
     /// Where it sits in its window, to draw the window's layout small;
     /// `None` from an older imkr, which does not send it.
     pub rect: Option<PaneRect>,
@@ -367,7 +365,6 @@ mod tests {
             agent: agent(state),
             since: 0,
             title: String::new(),
-            tail: String::new(),
             rect: None,
             notes: 0,
         }
