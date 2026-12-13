@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.179 — 2026-12-13
 
 - Security: a paired machine's ssh key could still change who gets in when the session was named
   first or in the middle of the line (`imkr --session x hosts rm …`, `imkr remote -s x pair`), or
