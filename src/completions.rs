@@ -214,6 +214,24 @@ const COMMANDS: &[Command] = &[
     ),
     cmd("rename-session", "rename the session", &[], Sessions),
     cmd(
+        "start",
+        "a session in a folder, with the default agent or a shell",
+        &["--dir", "--shell", "--message", "--json"],
+        Nothing,
+    ),
+    cmd(
+        "split",
+        "a shell beside or below a pane, or in a new window",
+        &["--pane", "--below", "--window"],
+        Nothing,
+    ),
+    cmd(
+        "close",
+        "close a pane, or a window with its panes",
+        &["--pane", "--window"],
+        Nothing,
+    ),
+    cmd(
         "kill-server",
         "end the session and every pane in it",
         &[],
