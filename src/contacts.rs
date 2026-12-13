@@ -99,20 +99,9 @@ fn write<T: Serialize>(name: &str, value: &T) -> Result<()> {
 /// Runs `f` while holding the lock on the contact files: the remote server
 /// answers on many threads, and the CLI changes them too.
 fn locked<T>(f: impl FnOnce() -> T) -> Result<T> {
-    use std::os::fd::AsRawFd;
     let lock = path("contacts.lock")?;
-    if let Some(dir) = lock.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let file = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(&lock)?;
-    // SAFETY: flock on a descriptor we own; released when `file` closes.
-    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
-        bail!("cannot lock {}", lock.display());
-    }
+    let _held = crate::platform::lock_file(&lock, true)
+        .with_context(|| format!("cannot lock {}", lock.display()))?;
     Ok(f())
 }
 
@@ -688,7 +677,6 @@ struct Fetched {
 /// always asking first then. Only with a contact through AI Brain, so
 /// machines without one never run the CLI. How many came.
 pub fn fetch_brain() -> Result<usize> {
-    use std::os::fd::AsRawFd;
     let contacts = load();
     if !contacts.iter().any(|c| c.brain.is_some()) {
         return Ok(0);
@@ -696,15 +684,9 @@ pub fn fetch_brain() -> Result<usize> {
     // One fetch per machine at a time: every session's server asks, and two
     // at once both got the same unconfirmed message and both took it in.
     // Its own lock, not `locked`: `take_in` takes that one inside.
-    let lock = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(path("contact-brain.lock")?)?;
-    // SAFETY: flock on a descriptor we own; released when `lock` closes.
-    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+    let Some(_lock) = crate::platform::lock_file(&path("contact-brain.lock")?, false)? else {
         return Ok(0);
-    }
+    };
     let out = brain_cli(&["fetch", "--json"], "")?;
     let fetched = serde_json::from_str::<FetchedAll>(&out)
         .context("ai-brain-harness answered no list of messages")?

@@ -21,7 +21,6 @@
 //! confirmed. Clearing the same ✦ twice costs nothing, leaving it once does.
 
 use std::io::Write;
-use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -342,15 +341,9 @@ pub fn read() -> Result<usize> {
     if !connected() || !crate::config::Config::load().0.brain_inbox {
         return Ok(0);
     }
-    let lock = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(path("imkr-brain.lock")?)?;
-    // SAFETY: flock on a descriptor we own; released when `lock` closes.
-    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+    let Some(_lock) = crate::platform::lock_file(&path("imkr-brain.lock")?, false)? else {
         return Ok(0);
-    }
+    };
     let out = cli(&["read", "--json"], "")?;
     let fetched = serde_json::from_str::<Fetched>(&out)
         .context("ai-brain-harness answered no list of ticked-off events")?

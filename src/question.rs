@@ -220,20 +220,11 @@ pub fn locked<B, T>(file: &Path, what: &str, f: impl FnOnce(&mut B) -> Result<T>
 where
     B: serde::de::DeserializeOwned + Serialize + Default,
 {
-    use std::os::fd::AsRawFd;
     let dir = file.parent().context("a board needs a folder")?;
     std::fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
     let lock_path = file.with_extension("lock");
-    let lock = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(&lock_path)
-        .with_context(|| format!("cannot open {}", lock_path.display()))?;
-    // SAFETY: flock on a descriptor we own; released when `lock` closes.
-    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) } != 0 {
-        bail!("cannot lock {}", lock_path.display());
-    }
+    let _lock = crate::platform::lock_file(&lock_path, true)
+        .with_context(|| format!("cannot lock {}", lock_path.display()))?;
     let mut board: B = load(file, what)?;
     let out = f(&mut board)?;
     let tmp = file.with_extension("json.tmp");

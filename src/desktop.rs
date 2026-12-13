@@ -4,7 +4,6 @@ use std::fmt::Write as _;
 use std::{
     collections::HashMap,
     fs::File,
-    os::fd::AsRawFd,
     sync::{Mutex, OnceLock},
 };
 
@@ -357,23 +356,8 @@ pub fn remote_alert(
 }
 
 fn lock(path: &std::path::Path) -> std::io::Result<Option<File>> {
-    let file = File::options()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(path)?;
-    // One notifier for each remote host on this desktop; the fd holds ownership.
-    // SAFETY: flock on a descriptor this function holds open.
-    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
-        Ok(Some(file))
-    } else {
-        let error = std::io::Error::last_os_error();
-        if error.kind() == std::io::ErrorKind::WouldBlock {
-            Ok(None)
-        } else {
-            Err(error)
-        }
-    }
+    // One notifier for each remote host on this desktop; the file holds ownership.
+    crate::platform::lock_file(path, false)
 }
 
 pub fn remote_owner(host: &str) -> bool {

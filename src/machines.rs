@@ -401,15 +401,10 @@ fn change_register(change: impl FnOnce(&mut Vec<Entry>)) -> Vec<Entry> {
 fn change_register_noting(
     change: impl FnOnce(&mut Vec<Entry>),
 ) -> (Vec<Entry>, crate::pairing::Changes) {
-    use std::os::fd::AsRawFd;
-    let lock = dir().ok().and_then(|dir| {
-        std::fs::create_dir_all(&dir).ok()?;
-        std::fs::File::create(dir.join("register.lock")).ok()
-    });
-    if let Some(file) = &lock {
-        // SAFETY: flock on a descriptor we own; released when it closes.
-        unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) };
-    }
+    // Held until the end; without it the change goes ahead unlocked.
+    let _lock = dir()
+        .ok()
+        .and_then(|dir| crate::platform::lock_file(&dir.join("register.lock"), true).ok());
     let mut entries = register();
     let before = entries.clone();
     change(&mut entries);

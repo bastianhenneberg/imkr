@@ -21,12 +21,11 @@
 
 use std::collections::HashMap;
 use std::io::Write;
-use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::locks::Recover;
@@ -81,20 +80,9 @@ fn load(dir: &Path) -> Vec<Spooled> {
 /// Holds the spool's lock until dropped: servers of several sessions
 /// write the spool and the relay's marks.
 fn locked(dir: &Path) -> Result<std::fs::File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    std::fs::create_dir_all(dir)?;
-    let lock = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .mode(0o600)
-        .open(dir.join("live-events.lock"))
-        .context("the live events' lock")?;
-    // SAFETY: flock on a descriptor we own; released when `lock` closes.
-    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) } != 0 {
-        bail!("cannot lock the live events");
-    }
-    Ok(lock)
+    crate::platform::lock_file(&dir.join("live-events.lock"), true)
+        .context("cannot lock the live events")?
+        .context("a waiting lock is always taken")
 }
 
 /// Adds an event of `kind` that happened `at` to `events`, with the next

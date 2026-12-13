@@ -189,19 +189,10 @@ pub fn brief_message(brief: &str, task: Option<u64>) -> String {
 }
 
 fn lock(dir: &Path) -> Result<std::fs::File> {
-    use std::os::fd::AsRawFd;
-    std::fs::create_dir_all(dir)?;
     let path = dir.join("bees.lock");
-    let file = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(&path)?;
-    // SAFETY: flock on a descriptor we own; released when `file` closes.
-    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
-        bail!("cannot lock {}", path.display());
-    }
-    Ok(file)
+    crate::platform::lock_file(&path, true)
+        .with_context(|| format!("cannot lock {}", path.display()))?
+        .context("a waiting lock is always taken")
 }
 
 /// The bees of the keeper in `dir`, oldest first.

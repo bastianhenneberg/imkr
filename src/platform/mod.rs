@@ -41,6 +41,33 @@ pub fn restart_as(cmd: &mut std::process::Command) -> std::io::Error {
     cmd.exec()
 }
 
+/// Opens the lock file at `path`, made with its folder if missing, and
+/// holds it locked until the file returned is dropped: for one process of
+/// this machine at a time. With `wait` it waits for another holder; without,
+/// it is `None` while one holds it. std's lock: `flock` on Unix, as before,
+/// and `LockFileEx` on Windows.
+pub fn lock_file(path: &std::path::Path, wait: bool) -> std::io::Result<Option<std::fs::File>> {
+    use std::os::unix::fs::OpenOptionsExt;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .open(path)?;
+    if wait {
+        file.lock()?;
+        return Ok(Some(file));
+    }
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(e)) => Err(e),
+    }
+}
+
 /// The NUL-separated parts of a `cmdline` or `environ` as `cmdline` and
 /// `environ` return them, without empty ones.
 pub fn parts(raw: &[u8]) -> impl Iterator<Item = &[u8]> {
@@ -55,6 +82,34 @@ mod tests {
 
     use super::*;
     use std::os::fd::AsRawFd;
+
+    /// One holder at a time: a second one is refused without waiting, gets
+    /// it once the first is dropped, and one that waits gets it as soon as
+    /// the holder lets go.
+    #[test]
+    fn a_lock_file_has_one_holder() {
+        let path = crate::testdir::root().join("lock-file/sub/one.lock");
+        let first = lock_file(&path, false).unwrap().expect("free");
+        assert!(lock_file(&path, false).unwrap().is_none());
+        drop(first);
+        let second = lock_file(&path, false).unwrap().expect("free again");
+        let waiter = std::thread::spawn({
+            let path = path.clone();
+            move || {
+                let start = Instant::now();
+                let held = lock_file(&path, true).unwrap();
+                (held.is_some(), start.elapsed())
+            }
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        drop(second);
+        let (got, waited) = waiter.join().unwrap();
+        assert!(got);
+        assert!(
+            waited >= Duration::from_millis(250),
+            "did not wait: {waited:?}"
+        );
+    }
     use std::path::{Path, PathBuf};
     use std::process::{Child, Command, Stdio};
     use std::time::{Duration, Instant};

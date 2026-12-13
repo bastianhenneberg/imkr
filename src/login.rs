@@ -13,7 +13,6 @@
 //! and never twice at once (a lock per account).
 
 use std::fs::File;
-use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -136,20 +135,15 @@ pub fn renew(
 /// Waits for and holds the renewal lock of `account`, until dropped.
 fn lock(store: &Store, account: &Account) -> Option<File> {
     let path = locks(store).join(format!("{}-{}.lock", account.tool, account.name));
-    std::fs::create_dir_all(path.parent()?).ok()?;
-    let file = File::create(path).ok()?;
-    // SAFETY: flock on a descriptor we own; released when `file` closes.
-    (unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } == 0).then_some(file)
+    crate::platform::lock_file(&path, true).ok().flatten()
 }
 
 /// The lock that makes one imkr on this machine the one watching the
 /// logins, while it holds it; `None` when another one does.
 pub fn take_renewer(store: &Store) -> Option<File> {
-    let path = locks(store).join("renew.lock");
-    std::fs::create_dir_all(path.parent()?).ok()?;
-    let file = File::create(path).ok()?;
-    // SAFETY: flock on a descriptor we own; released when `file` closes.
-    (unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0).then_some(file)
+    crate::platform::lock_file(&locks(store).join("renew.lock"), false)
+        .ok()
+        .flatten()
 }
 
 fn locks(store: &Store) -> PathBuf {

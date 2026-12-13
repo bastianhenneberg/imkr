@@ -1129,20 +1129,9 @@ fn prune(dir: &Path) {
 /// Everything that touches the permission file holds this lock: the
 /// command that asks and the server that answers are two processes.
 fn locked<T>(f: impl FnOnce() -> T) -> Result<T> {
-    use std::os::fd::AsRawFd;
     let lock = state("computer-use.lock")?;
-    if let Some(dir) = lock.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let file = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(&lock)?;
-    // SAFETY: flock on a descriptor we own; released when `file` closes.
-    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
-        bail!("cannot lock {}", lock.display());
-    }
+    let _held = crate::platform::lock_file(&lock, true)
+        .with_context(|| format!("cannot lock {}", lock.display()))?;
     Ok(f())
 }
 
