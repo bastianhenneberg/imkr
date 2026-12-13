@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.180 — 2026-12-13
 
 - Idle load no longer grows with the square of the sessions: one server per machine lists the
   sessions there and asks the other machines (ssh), the VPN and AI Brain, and writes what it
