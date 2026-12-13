@@ -1,5 +1,6 @@
 package dev.imkr.app.sessions
 
+import dev.imkr.app.STATE
 import dev.imkr.app.pane
 import dev.imkr.app.session
 import org.junit.Assert.assertEquals
@@ -257,5 +258,13 @@ class TreeTest {
     fun `a session's fold is kept by its machine and name`() {
         assertEquals("session::bee" to true, Folds.session(machine.sessions[1]))
         assertEquals("session:laptop:site" to true, Folds.session(session("site").copy(host = "laptop")))
+    }
+
+    @Test
+    fun `the machine paired with is home by its address, also when the list shows another alone`() {
+        val rows = treeRows(STATE.machines, emptyMap()).filterIsInstance<Row.MachineRow>()
+        assertEquals(listOf(true, false, false, false), rows.map { it.home })
+        val laptop = treeRows(STATE.machines.filter { it.name == "laptop" }, emptyMap())
+        assertEquals(false, (laptop.first() as Row.MachineRow).home)
     }
 }

@@ -6,6 +6,7 @@ import dev.imkr.app.FakeClient
 import dev.imkr.app.MainDispatcherRule
 import dev.imkr.app.SPLIT
 import dev.imkr.app.STATE
+import dev.imkr.app.WAITING_STATE
 import dev.imkr.app.core.Problem
 import dev.imkr.app.pane
 import dev.imkr.app.session
@@ -186,5 +187,32 @@ class WindowsViewModelTest {
             until("the split shown") { vm.session.value == SPLIT }
             assertEquals(withSplit, seen.value)
             assertEquals(0, client.calls)
+        }
+
+    @Test
+    fun `the other sessions that wait come with the live watch, the next first, without asking`() =
+        runTest(main.dispatcher) {
+            client.watchingState = { feed -> feed.states.put { STATE } }
+            val vm = WindowsViewModel(client, io, null, "android4-design", seen, pollEvery = 5.seconds)
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.waiting.collect { } }
+            look(vm)
+            // In STATE only the keeper imkr waits besides the session shown.
+            until("the keeper counted") { vm.waiting.value.map { it.name } == listOf("imkr") }
+            client.stateFeeds
+                .single()
+                .states
+                .put { WAITING_STATE }
+            until("laptop's review counted, next") { vm.waiting.value.map { it.name } == listOf("review", "imkr") }
+            assertEquals(0, client.calls)
+            assertEquals(1, client.stateFeeds.size)
+        }
+
+    @Test
+    fun `the waiting sessions are known at once from the list's last look`() =
+        runTest(main.dispatcher) {
+            seen.value = WAITING_STATE
+            client.answer = { throw ClientException.Unreachable("100.64.1.2", 7681u, "no answer in time") }
+            val vm = viewModel("laptop", "review")
+            assertEquals(listOf("imkr", "android4-design"), vm.waiting.value.map { it.name })
         }
 }

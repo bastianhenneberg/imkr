@@ -48,7 +48,9 @@ import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
 import dev.imkr.app.Recompositions
 import dev.imkr.app.SPLIT
+import dev.imkr.app.WAITING_STATE
 import dev.imkr.app.core.Problem
+import dev.imkr.app.sessions.waitingAfter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -121,6 +123,10 @@ class PaneScreenTest {
 
             override fun notes() {
                 asked += "notes"
+            }
+
+            override fun nextWaiting() {
+                asked += "next waiting"
             }
         }
 
@@ -581,6 +587,30 @@ class PaneScreenTest {
         show(PaneUiState(text = "$ "))
         compose.onNodeWithContentDescription("Notepad, 0 notes waiting").assertExists()
         compose.onNodeWithText("0", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun `the count of sessions that wait elsewhere goes to the next, a 48 dp target, the pane keeps its height`() {
+        val waiting = waitingAfter(WAITING_STATE, null, "android4-review")
+        val heading = PaneHeading("zsh in android-fenster", SPLIT, 1u, waiting = waiting)
+        compose.setContent { PaneScreen(heading, PaneUiState(text = "$ "), draft, actions) }
+        compose
+            .onNodeWithContentDescription("3 other sessions wait for you: go to review")
+            .assertTouchWidthIsEqualTo(48.dp)
+            .assertTouchHeightIsEqualTo(48.dp)
+            .performClick()
+        compose.onNodeWithText("3", useUnmergedTree = true).assertExists()
+        assertEquals(listOf<Any>("next waiting"), asked)
+        // In the bar: the tabs, and the pane under them, start under its 48 dp, as without the count.
+        assertEquals(48.dp, compose.onNodeWithTag(TABS_TAG).getUnclippedBoundsInRoot().top)
+    }
+
+    @Test
+    fun `nothing waits elsewhere, no count`() {
+        val heading = PaneHeading("zsh in android-fenster", SPLIT, 1u)
+        compose.setContent { PaneScreen(heading, PaneUiState(text = "$ "), draft, actions) }
+        compose.onNodeWithContentDescription("wait for you", substring = true).assertDoesNotExist()
+        assertEquals(48.dp, compose.onNodeWithTag(TABS_TAG).getUnclippedBoundsInRoot().top)
     }
 
     @Test

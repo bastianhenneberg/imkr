@@ -34,7 +34,8 @@ sealed interface SessionsUiState {
      * [folds] the groups opened or shut by hand, by [Folds] key; [update] the
      * machine's imkr release when it is newer than this app; [markProblem] if
      * marking a session "later at the computer" (or taking it off) failed,
-     * [closeProblem] if closing one did.
+     * [closeProblem] if closing one did. [filter]: which sessions are
+     * shown.
      */
     data class Shown(
         val state: State,
@@ -44,6 +45,7 @@ sealed interface SessionsUiState {
         val folds: Map<String, Boolean> = emptyMap(),
         val markProblem: Problem? = null,
         val closeProblem: Problem? = null,
+        val filter: ListFilter = ListFilter(),
     ) : SessionsUiState
 
     /** Nothing to show yet: the first look failed. */
@@ -79,11 +81,19 @@ class SessionsViewModel(
     private val markProblem = MutableStateFlow<Problem?>(null)
     private val closeProblem = MutableStateFlow<Problem?>(null)
 
+    /** The list's filter, as stored, then as last chosen; `null` while it loads. */
+    private val filter = MutableStateFlow<ListFilter?>(null)
+
     init {
         viewModelScope.launch {
             val stored = withContext(io) { foldStore.load() }
             // Stored first, then what was folded while they loaded.
             folds.update { stored + it }
+        }
+        viewModelScope.launch {
+            val stored = withContext(io) { foldStore.loadFilter() }
+            // Chosen while it loaded: that stays.
+            filter.update { it ?: stored }
         }
     }
 
@@ -104,6 +114,8 @@ class SessionsViewModel(
                 if (shown is SessionsUiState.Shown) shown.copy(markProblem = problem) else shown
             }.combine(closeProblem) { shown, problem ->
                 if (shown is SessionsUiState.Shown) shown.copy(closeProblem = problem) else shown
+            }.combine(filter) { shown, filter ->
+                if (shown is SessionsUiState.Shown) shown.copy(filter = filter ?: ListFilter()) else shown
             }.combine(seen) { shown, latest ->
                 // Every look here keeps its answer in [seen] too: it is the newest there is.
                 if (shown is SessionsUiState.Shown && latest != null) shown.copy(state = latest) else shown
@@ -146,6 +158,12 @@ class SessionsViewModel(
             closeProblem.value = (closed as? Answer.Err)?.problem
             refresh()
         }
+    }
+
+    /** Shows the sessions [filter] leaves, and keeps it so. */
+    fun filter(filter: ListFilter) {
+        this.filter.value = filter
+        viewModelScope.launch { withContext(io) { foldStore.saveFilter(filter) } }
     }
 
     /** Opens or shuts the group [key], and keeps it so. */

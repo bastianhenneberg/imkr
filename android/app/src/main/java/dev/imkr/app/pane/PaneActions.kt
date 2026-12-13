@@ -7,7 +7,9 @@ import uniffi.imkr_mobile.PaneKey
 import uniffi.imkr_mobile.PaneSplit
 
 /** What the pane screen asks for. */
-interface PaneActions : PaneScroll {
+interface PaneActions :
+    PaneScroll,
+    PaneMoves {
     /** Types the draft into the pane, followed by Enter if [enter]. */
     fun send(enter: Boolean)
 
@@ -16,8 +18,6 @@ interface PaneActions : PaneScroll {
 
     /** Types [typed] straight into the pane, as the keyboard gave it. */
     fun direct(typed: List<Typed>)
-
-    fun back()
 
     /** The pane's text area fits [fit] at the size the text is shown at. */
     fun fit(fit: PaneFit)
@@ -28,9 +28,6 @@ interface PaneActions : PaneScroll {
     /** The window's layout of panes shown ([on]) or folded away. */
     fun showLayout(on: Boolean)
 
-    /** Another pane of the session, from the window tabs or the layout. */
-    fun switchTo(pane: Pane)
-
     /** A split or a close from the pane's menu; a close was asked first. */
     fun change(change: PaneChange)
 
@@ -39,6 +36,18 @@ interface PaneActions : PaneScroll {
 
     /** The microphone's [step]: pressed, let go, taken away, or its permission refused. */
     fun dictate(step: DictateStep)
+}
+
+/** Where the pane screen goes from here. */
+interface PaneMoves {
+    /** Back to where the pane was opened from. */
+    fun back()
+
+    /** Another pane of the session, from the window tabs or the layout. */
+    fun switchTo(pane: Pane)
+
+    /** Opens the next session that waits for the person, in the list's order ([PaneHeading.waiting]). */
+    fun nextWaiting()
 }
 
 /** What a swipe over the pane's text asks of its program. */

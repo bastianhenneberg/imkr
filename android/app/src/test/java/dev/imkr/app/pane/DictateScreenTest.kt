@@ -63,6 +63,8 @@ class DictateScreenTest {
 
             override fun notes() = Unit
 
+            override fun nextWaiting() = Unit
+
             override fun dictate(step: DictateStep) {
                 asked += step.toString()
             }

@@ -35,9 +35,9 @@ import java.io.File
 
 /**
  * What the screens are built from: the core, the stored pairing, where blocking
- * calls run, the session list's open and shut groups, the machine's latest
- * answer, whether panes take the phone's size, the app's own version, and
- * notifications.
+ * calls run, the session list's open and shut groups and its filter, the
+ * machine's latest answer, whether panes take the phone's size, the app's own
+ * version, and notifications.
  */
 class AppGraph(
     context: Context,

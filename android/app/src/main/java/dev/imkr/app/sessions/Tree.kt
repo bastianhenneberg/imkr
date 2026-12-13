@@ -121,23 +121,28 @@ fun windowsOf(session: Session): List<Window> =
 
 /**
  * The session list as a tree, as far as [folds] open it: a machine, under it
- * its sessions, under each its windows with their panes and then the sessions
+ * its sessions, under each its [windows] with their panes and then the sessions
  * it started (its bees), and the machine's closed group last.
  */
 fun treeRows(
     machines: List<Machine>,
     folds: Map<String, Boolean>,
+    windows: (Session) -> List<Window> = ::windowsOf,
 ): List<Row> =
     buildList {
-        machines.forEachIndexed { i, machine ->
+        for (machine in machines) {
             val (key, starts) = Folds.machine(machine)
             val open = folds[key] ?: starts
             val roots = if (open) forest(machine.sessions) else emptyList()
             val closed = open && machine.closed.isNotEmpty()
             // What the machine's line leads to, from the top: its sessions, then the closed group.
             val tints = roots.map { tintOf(it.session) } + listOfNotNull(Tint.Closed.takeIf { closed })
-            add(Row.MachineRow(machine, home = i == 0, open, Lines(emptyList(), down = tints.firstOrNull())))
-            roots.forEachIndexed { j, node -> addSession(node, emptyList(), next = tints.getOrNull(j + 1), folds) }
+            // Home by its address, not its place: the list may show another machine alone.
+            val home = machine.host == null
+            add(Row.MachineRow(machine, home, open, Lines(emptyList(), down = tints.firstOrNull())))
+            roots.forEachIndexed { j, node ->
+                addSession(node, emptyList(), next = tints.getOrNull(j + 1), Shape(folds, windows))
+            }
             if (closed) addClosed(machine, folds)
         }
     }
@@ -162,17 +167,23 @@ private fun forest(sessions: List<Session>): List<Node> {
     return roots
 }
 
+/** What the tree shows of a session: as far as [folds] open it, its [windows]. */
+private class Shape(
+    val folds: Map<String, Boolean>,
+    val windows: (Session) -> List<Window>,
+)
+
 /** A session with [rails] before it and [next], its next sibling's tint (`null`: it is the last). */
 private fun MutableList<Row>.addSession(
     node: Node,
     rails: List<Tint?>,
     next: Tint?,
-    folds: Map<String, Boolean>,
+    shape: Shape,
 ) {
     val session = node.session
     val (key, starts) = Folds.session(session)
-    val open = folds[key] ?: starts
-    val windows = if (open) windowsOf(session) else emptyList()
+    val open = shape.folds[key] ?: starts
+    val windows = if (open) shape.windows(session) else emptyList()
     val kids = if (open) node.kids else emptyList()
     // What the session's line leads to, from the top: its windows, then its bees.
     val tints = windows.map { Tint.Window(it.number) } + kids.map { tintOf(it.session) }
@@ -196,7 +207,7 @@ private fun MutableList<Row>.addSession(
             add(Row.PaneRow(session, pane, Lines(inWindow, Joint(tint, more))))
         }
     }
-    kids.forEachIndexed { i, kid -> addSession(kid, under, next = tints.getOrNull(windows.size + i + 1), folds) }
+    kids.forEachIndexed { i, kid -> addSession(kid, under, next = tints.getOrNull(windows.size + i + 1), shape) }
 }
 
 /** The closed group: always the machine's last row, its sessions under it. */

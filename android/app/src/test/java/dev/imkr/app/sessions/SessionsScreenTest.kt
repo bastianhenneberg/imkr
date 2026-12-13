@@ -16,6 +16,8 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTouchHeightIsEqualTo
 import androidx.compose.ui.test.assertTouchWidthIsEqualTo
 import androidx.compose.ui.test.assertWidthIsEqualTo
@@ -23,8 +25,9 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
-import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -37,7 +40,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.imkr.app.FakeClient
 import dev.imkr.app.FakeFoldStore
+import dev.imkr.app.NOTHING_WAITS
 import dev.imkr.app.STATE
+import dev.imkr.app.WAITING_STATE
 import dev.imkr.app.core.Problem
 import dev.imkr.app.markedLater
 import dev.imkr.app.pane
@@ -48,6 +53,7 @@ import dev.imkr.app.update.Release
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -66,6 +72,7 @@ class SessionsScreenTest {
     private val marks = mutableListOf<Pair<String, Boolean>>()
     private val closes = mutableListOf<String>()
     private var newSessions = 0
+    private val filters = mutableListOf<ListFilter>()
 
     private val actions =
         object : SessionsActions {
@@ -106,6 +113,10 @@ class SessionsScreenTest {
                 settingsFor += device
             }
 
+            override fun filter(filter: ListFilter) {
+                filters += filter
+            }
+
             override fun later(
                 session: Session,
                 on: Boolean,
@@ -133,7 +144,7 @@ class SessionsScreenTest {
     }
 
     private fun scrollTo(said: String) {
-        compose.onNode(hasScrollAction()).performScrollToNode(hasContentDescription(said))
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasContentDescription(said))
     }
 
     @Test
@@ -184,7 +195,7 @@ class SessionsScreenTest {
         compose.onNode(hasText("android4-review", substring = true) and hasContentDescription(bee)).assertExists()
         scrollTo("Session site")
         compose.onNode(hasText("site", substring = true) and hasContentDescription("Session")).assertExists()
-        compose.onNode(hasScrollAction()).performScrollToIndex(0)
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(0)
         // Its panes hang under their windows: window 1 holds the agent, window 2 the shell.
         compose.onNodeWithContentDescription("Window 1 imkr, 1 pane").assertExists()
         compose.onNodeWithContentDescription("Window 2 imkr, 1 pane").assertExists()
@@ -293,7 +304,7 @@ class SessionsScreenTest {
     @Test
     fun `an open closed group lists them, a shut machine nothing`() {
         show(SessionsUiState.Shown(STATE, folds = mapOf("closed:codingmachine" to true, "machine:laptop" to false)))
-        compose.onNode(hasScrollAction()).performScrollToNode(hasText("web-port", substring = true))
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("web-port", substring = true))
         compose.onNodeWithText("◌ apple-shell").assertExists()
         compose.onNode(shut("⇄ laptop")).assertExists()
         compose.onNodeWithContentDescription("codex in notes, failed, for 9 seconds").assertDoesNotExist()
@@ -459,8 +470,92 @@ class SessionsScreenTest {
             .assertHasClickAction()
             .assertTouchWidthIsEqualTo(48.dp)
             .assertTouchHeightIsEqualTo(48.dp)
-        // The list starts under a 48 dp bar (and its own 8 dp of padding).
-        assertEquals(56.dp, compose.onNode(open("⌂ codingmachine")).getUnclippedBoundsInRoot().top)
+        // The list starts under a 48 dp bar, the 48 dp row of "Needs me" (and its own 8 dp of padding).
+        assertEquals(104.dp, compose.onNode(open("⌂ codingmachine")).getUnclippedBoundsInRoot().top)
+    }
+
+    @Test
+    fun `needs me counts what waits and switches the filter`() {
+        show(SessionsUiState.Shown(WAITING_STATE))
+        compose
+            .onNodeWithContentDescription("Needs me: show only what waits for you, 3 sessions", substring = true)
+            .assertIsNotSelected()
+            .assertTouchHeightIsEqualTo(48.dp)
+            .performClick()
+        assertEquals(listOf(ListFilter(needsMe = true)), filters)
+    }
+
+    @Test
+    fun `needs me on shows only what waits, on every machine`() {
+        show(SessionsUiState.Shown(WAITING_STATE, filter = ListFilter(needsMe = true)))
+        compose.onNodeWithContentDescription("Needs me", substring = true).assertIsSelected().performClick()
+        assertEquals(listOf(ListFilter()), filters)
+        compose.onNode(hasText("android4-design") and hasClickAction()).assertExists()
+        // Below the fold of the small test screen: scrolled to.
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("review") and hasClickAction())
+        compose.onNode(hasText("review") and hasClickAction()).assertExists()
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(0)
+        // The keeper asks: it stays; its quiet bee's bee goes, as do the done and the failed one on laptop.
+        compose.onNode(hasText("imkr") and hasClickAction()).assertExists()
+        // Not in the list at all: scrolling to them finds nothing (not just below the fold).
+        for (gone in listOf("android4-review", "site", "notes")) {
+            val found =
+                runCatching { compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(gone)) }.isSuccess
+            assertFalse(gone, found)
+        }
+        val kiserver = hasContentDescription("kiserver", substring = true)
+        assertFalse(runCatching { compose.onNode(hasScrollToIndexAction()).performScrollToNode(kiserver) }.isSuccess)
+    }
+
+    @Test
+    fun `needs me on leaves out the windows where nothing waits`() {
+        show(SessionsUiState.Shown(WAITING_STATE, filter = ListFilter(needsMe = true)))
+        compose.onNodeWithContentDescription("Window 1 android4-design", substring = true).assertExists()
+        compose.onNodeWithContentDescription("Window 2 android4-design", substring = true).assertDoesNotExist()
+        compose.onNodeWithContentDescription("Window 2 imkr", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun `a machine chip shows that machine alone, All all of them, needs me stays as chosen`() {
+        show(SessionsUiState.Shown(WAITING_STATE, filter = ListFilter(needsMe = true)))
+        compose.onNode(hasText("All") and hasClickAction()).assertIsSelected()
+        compose.onNode(hasText("laptop") and hasClickAction() and isSelectable()).assertIsNotSelected().performClick()
+        assertEquals(listOf(ListFilter(needsMe = true, machine = "laptop")), filters)
+    }
+
+    @Test
+    fun `on laptop alone, needs me counts laptop's and the list holds laptop only`() {
+        show(SessionsUiState.Shown(WAITING_STATE, filter = ListFilter(machine = "laptop")))
+        compose.onNode(hasText("laptop") and isSelectable()).assertIsSelected()
+        compose.onNodeWithContentDescription("1 session", substring = true).assertExists()
+        compose.onNode(open("⇄ laptop")).assertExists()
+        compose.onNode(open("⌂ codingmachine")).assertDoesNotExist()
+        compose.onNode(hasText("All") and hasClickAction()).performClick()
+        assertEquals(listOf(ListFilter()), filters)
+    }
+
+    @Test
+    fun `with one machine there are no machine chips`() {
+        show(SessionsUiState.Shown(STATE.copy(machines = STATE.machines.take(1))))
+        compose.onNode(hasText("All") and hasClickAction()).assertDoesNotExist()
+        compose.onNodeWithContentDescription("Needs me", substring = true).assertExists()
+    }
+
+    @Test
+    fun `needs me with nothing waiting says so and shows all again`() {
+        show(SessionsUiState.Shown(NOTHING_WAITS, filter = ListFilter(needsMe = true, machine = "laptop")))
+        compose.onNodeWithText("Nothing waits for you").assertExists()
+        compose.onNodeWithText("Show all sessions").performClick()
+        // The machine chosen stays.
+        assertEquals(listOf(ListFilter(machine = "laptop")), filters)
+    }
+
+    @Test
+    fun `needs me off, nothing waiting, the chip carries no number`() {
+        show(SessionsUiState.Shown(NOTHING_WAITS))
+        compose.onNodeWithContentDescription("0 sessions", substring = true).assertExists()
+        compose.onNodeWithText("0", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithText("Nothing waits for you").assertDoesNotExist()
     }
 
     @Test

@@ -14,6 +14,7 @@ import dev.imkr.app.pane.Microphone
 import dev.imkr.app.pane.MicrophoneException
 import dev.imkr.app.pane.PhoneSizeStore
 import dev.imkr.app.sessions.FoldStore
+import dev.imkr.app.sessions.ListFilter
 import kotlinx.coroutines.delay
 import uniffi.imkr_mobile.AgentDot
 import uniffi.imkr_mobile.AgentState
@@ -344,6 +345,52 @@ val STATE =
             ),
     )
 
+/**
+ * [STATE] with three sessions that wait: the keeper imkr asks, android4-design
+ * is blocked, and on laptop "review" is blocked in its second window.
+ */
+val WAITING_STATE =
+    STATE.copy(
+        machines =
+            STATE.machines.map { machine ->
+                if (machine.name != "laptop") {
+                    machine
+                } else {
+                    val review =
+                        session(
+                            "review",
+                            pane(6, "zsh", 1, "review"),
+                            pane(7, "claude", 2, "review").doing(AgentState.BLOCKED, 40, "Allow the push?"),
+                        ).copy(host = "laptop")
+                    machine.copy(sessions = machine.sessions + review)
+                }
+            },
+    )
+
+/** [STATE] with nothing that waits: the keeper's question answered, the blocked agent idle. */
+val NOTHING_WAITS =
+    STATE.copy(
+        machines =
+            STATE.machines.map { machine ->
+                machine.copy(
+                    sessions =
+                        machine.sessions.map { session ->
+                            session.copy(
+                                questions = 0u,
+                                panes =
+                                    session.panes.map {
+                                        if (it.agent == AgentState.BLOCKED) it.copy(agent = AgentState.IDLE) else it
+                                    },
+                                dots =
+                                    session.dots.map {
+                                        if (it.state == AgentState.BLOCKED) it.copy(state = AgentState.IDLE) else it
+                                    },
+                            )
+                        },
+                )
+            },
+    )
+
 /** What the core says of a machine that does not answer. */
 private const val OFFLINE = "offline"
 
@@ -368,6 +415,13 @@ class FakePhoneSizeStore(
 
 class FakeFoldStore : FoldStore {
     val stored = mutableMapOf<String, Boolean>()
+    var filter = ListFilter()
+
+    override fun loadFilter(): ListFilter = filter
+
+    override fun saveFilter(filter: ListFilter) {
+        this.filter = filter
+    }
 
     override fun load(): Map<String, Boolean> = stored.toMap()
 

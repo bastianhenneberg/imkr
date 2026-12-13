@@ -226,6 +226,19 @@ class SessionsViewModelTest {
         }
 
     @Test
+    fun `the filter comes from the store and goes back to it`() =
+        runTest(main.dispatcher) {
+            folds.filter = ListFilter(needsMe = true)
+            val vm = viewModel()
+            look(vm)
+            assertEquals(SessionsUiState.Shown(STATE, filter = ListFilter(needsMe = true)), vm.state.value)
+            vm.filter(ListFilter(needsMe = false, machine = "laptop"))
+            runCurrent()
+            assertEquals(SessionsUiState.Shown(STATE, filter = ListFilter(machine = "laptop")), vm.state.value)
+            assertEquals(ListFilter(machine = "laptop"), folds.filter)
+        }
+
+    @Test
     fun `the client is closed with the screen`() {
         val store = ViewModelStore()
         ViewModelProvider.create(store, viewModelFactory { initializer { viewModel() } })[SessionsViewModel::class]

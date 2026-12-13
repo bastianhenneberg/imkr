@@ -16,6 +16,7 @@ import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
@@ -33,6 +34,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Density
@@ -73,13 +75,18 @@ internal fun SessionList(
     shown: SessionsUiState.Shown,
     actions: SessionsActions,
 ) {
+    val state = remember(shown.state, shown.filter) { filtered(shown.state, shown.filter) }
+    val needsMe = shown.filter.needsMe
     val working =
-        shown.state.machines.any { machine ->
+        state.machines.any { machine ->
             machine.sessions.any { session -> session.panes.any { it.agent == AgentState.WORKING } }
         }
     val frame = rememberSpinnerFrame(working)
     val look = rememberTreeLook()
-    val rows = remember(shown.state.machines, shown.folds) { treeRows(shown.state.machines, shown.folds) }
+    val rows =
+        remember(state.machines, shown.folds, needsMe) {
+            treeRows(state.machines, shown.folds, if (needsMe) ::waitingWindows else ::windowsOf)
+        }
     // Rows, arrows and marks as low as a row: see [ROW].
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides ROW) {
         TreeList(shown, rows, look, actions, frame::value)
@@ -127,6 +134,9 @@ private fun TreeList(
         }
         shown.update?.let { release ->
             item(key = "update") { UpdateHint(release) }
+        }
+        if (shown.filter.needsMe && rows.isEmpty()) {
+            item(key = "nothing-waits") { NothingWaits { actions.filter(shown.filter.copy(needsMe = false)) } }
         }
         for (row in rows) {
             item(key = row.key, contentType = row::class) { TreeRow(row, look, actions, frame) }
@@ -448,3 +458,28 @@ internal val AgentState.label: Int
             AgentState.DONE -> R.string.agent_done
             AgentState.FAILED -> R.string.agent_failed
         }
+
+/** "Needs me" with nothing that waits: said so, and a way back to every session. */
+@Composable
+private fun NothingWaits(onShowAll: () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(Glyphs.look(AgentState.IDLE).glyph, style = MaterialTheme.typography.headlineMedium, color = Honey.success)
+        Text(
+            stringResource(R.string.sessions_nothing_waits),
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+        Text(
+            stringResource(R.string.sessions_nothing_waits_more),
+            color = Honey.muted,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+        TextButton(onClick = onShowAll, modifier = Modifier.padding(top = 8.dp)) {
+            Text(stringResource(R.string.sessions_show_all))
+        }
+    }
+}

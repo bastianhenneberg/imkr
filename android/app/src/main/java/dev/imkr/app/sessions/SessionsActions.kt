@@ -38,6 +38,9 @@ interface SessionsActions {
         open: Boolean,
     )
 
+    /** Shows the sessions [filter] leaves. */
+    fun filter(filter: ListFilter)
+
     /** Opens the settings; the machine lists this phone as [device]. */
     fun settings(device: String)
 }

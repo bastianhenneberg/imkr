@@ -42,6 +42,15 @@
     <string name="sessions_open">open</string>
     <string name="sessions_shut">shut</string>
     <string name="sessions_session">Session %1$s</string>
+    <string name="sessions_needs_me">Needs me</string>
+    <plurals name="sessions_needs_me_said">
+        <item quantity="one">Needs me: show only what waits for you, %1$d session</item>
+        <item quantity="other">Needs me: show only what waits for you, %1$d sessions</item>
+    </plurals>
+    <string name="sessions_all_machines">All</string>
+    <string name="sessions_nothing_waits">Nothing waits for you</string>
+    <string name="sessions_nothing_waits_more">No agent is blocked and no keeper asks. A session that needs you shows here.</string>
+    <string name="sessions_show_all">Show all sessions</string>
     <plurals name="sessions_questions">
         <item quantity="one">%1$d open question of %2$s</item>
         <item quantity="other">%1$d open questions of %2$s</item>
@@ -152,6 +161,10 @@
     <plurals name="pane_notes">
         <item quantity="one">Notepad, %1$d note waiting</item>
         <item quantity="other">Notepad, %1$d notes waiting</item>
+    </plurals>
+    <plurals name="pane_waiting">
+        <item quantity="one">%1$d other session waits for you: go to %2$s</item>
+        <item quantity="other">%1$d other sessions wait for you: go to %2$s</item>
     </plurals>
     <string name="notes_title">Notes for the agent</string>
     <string name="notes_how">A note waits here until you hand it over; then it is typed in once the agent is idle, never into a question.</string>

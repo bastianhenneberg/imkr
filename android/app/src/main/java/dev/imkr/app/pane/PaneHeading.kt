@@ -8,6 +8,8 @@ import uniffi.imkr_mobile.Session
  * the layout only while [layout] (folded away to begin with). [notes] is the
  * number of notes on its notepad not handed to the agent yet. [change]: a
  * split or close from here on its way, or why the last one failed.
+ * [waiting]: the other sessions that wait for the person, the next one to
+ * go to first.
  */
 data class PaneHeading(
     val label: String,
@@ -16,6 +18,7 @@ data class PaneHeading(
     val layout: Boolean = false,
     val notes: Int = 0,
     val change: Changes = Changes(),
+    val waiting: List<Session> = emptyList(),
 )
 
 /**

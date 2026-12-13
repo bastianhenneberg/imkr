@@ -8,6 +8,7 @@ import dev.imkr.app.core.Look
 import dev.imkr.app.core.Problem
 import dev.imkr.app.core.asking
 import dev.imkr.app.core.states
+import dev.imkr.app.sessions.waitingAfter
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,7 +35,8 @@ import kotlin.time.Duration.Companion.seconds
  * answer ([seen], which the session list keeps too), then watched live
  * while the screen collects [session] (asked every [pollEvery] of a machine
  * too old for that); a failed look keeps what was known (the pane's own
- * reading says what is wrong). It splits and
+ * reading says what is wrong). The same answers say which other sessions
+ * wait for the person ([waiting]). It splits and
  * closes from the pane screen, and asks again at once after each.
  */
 class WindowsViewModel(
@@ -55,9 +57,21 @@ class WindowsViewModel(
             ((look as? Look.Answered)?.answer as? Answer.Ok)?.let { seen.value = it.value }
         }
 
+    /** The machine's latest answer, while the screen looks: one watch for the tabs and the waiting sessions. */
+    private val known: StateFlow<State?> =
+        combine(seen, looking) { state, _ -> state }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), seen.value)
+
     val session: StateFlow<Session?> =
-        combine(seen, looking) { state, _ -> state?.let(::find) }
+        known
+            .map { it?.let(::find) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), seen.value?.let(::find))
+
+    /** The other sessions that wait for the person, the next one to go to first ([waitingAfter]). */
+    val waiting: StateFlow<List<Session>> =
+        known
+            .map { state -> state?.let { waitingAfter(it, host, name) }.orEmpty() }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), waitingNow())
 
     /** A shell beside or below [pane], or in a new window; [change] says which pane it is. */
     fun split(
@@ -109,6 +123,8 @@ class WindowsViewModel(
                 }
         }
     }
+
+    private fun waitingNow(): List<Session> = seen.value?.let { waitingAfter(it, host, name) }.orEmpty()
 
     private fun find(state: State): Session? =
         state.machines

@@ -280,6 +280,24 @@ at the bottom of their machine, shut to begin with. What you open or shut stays 
 the app restarts. Glyphs and colours are those of the TUI's built-in theme,
 on its dark background; Nerd Fonts' symbols are built in (Symbols Nerd Font Mono, MIT).
 
+**What waits for you.** A session waits for you when its keeper asks (`?1`) or an agent in it is
+blocked (the red ◆), as the list marks them; a failed or finished agent does not count. The chip
+*Needs me* over the list carries how many sessions wait, on every machine the list shows, in red.
+Tap it and the list shows only those, each with its machine and only the windows where something
+waits (a blocked agent's; a keeper that asks shows its agent's window). A keeper stays above its
+waiting bee, without windows of its own. When nothing waits it says *Nothing waits for you* and
+offers to show all sessions again. Beside it, with more than one machine, chips choose the machine:
+*All* (the default) or one by name, and the list shows only that machine's sessions; both work
+together (*laptop* and *Needs me*: what waits on laptop), and *Needs me* then counts that machine.
+Like the folds, the choices stay after the app restarts, and the chips say the list is filtered; a
+machine that is no longer there means *All*. In an open pane, a red count in the bar's title (*3 >*) says how many *other*
+sessions wait; one tap opens the next of them in the list's order, starting after the session on
+screen and round to the top: on its blocked agent's pane, else (a keeper that asks) on its first
+agent. It replaces the pane on screen, so Back still leads to the list, and from there the count
+takes you to the next one again. Nothing waits elsewhere, no count. The number comes from the
+same live view of the machine the window tabs use, not from extra asking. Back from a pane, the
+list is where you left it.
+
 Over an open pane sit its session's windows as tabs (number and name, the one on screen
 underlined; they scroll sideways when there are many): a tap opens that window's agent, else its
 first pane. When the window has more than one pane, the layout symbol in the pane's bar (beside

@@ -44,10 +44,12 @@ import dev.imkr.app.questions.Entry
 import dev.imkr.app.questions.QuestionsActions
 import dev.imkr.app.questions.QuestionsScreen
 import dev.imkr.app.questions.QuestionsUiState
+import dev.imkr.app.sessions.ListFilter
 import dev.imkr.app.sessions.SessionsActions
 import dev.imkr.app.sessions.SessionsBar
 import dev.imkr.app.sessions.SessionsScreen
 import dev.imkr.app.sessions.SessionsUiState
+import dev.imkr.app.sessions.waitingAfter
 import dev.imkr.app.settings.SettingsActions
 import dev.imkr.app.settings.SettingsFacts
 import dev.imkr.app.settings.SettingsScreen
@@ -114,6 +116,8 @@ class ScreenshotTest {
 
             override fun settings(device: String) = Unit
 
+            override fun filter(filter: ListFilter) = Unit
+
             override fun later(
                 session: Session,
                 on: Boolean,
@@ -147,6 +151,8 @@ class ScreenshotTest {
             override fun dictate(step: DictateStep) = Unit
 
             override fun notes() = Unit
+
+            override fun nextWaiting() = Unit
         }
 
     private fun capture(
@@ -312,6 +318,64 @@ class ScreenshotTest {
     @Test
     @Config(qualifiers = LANDSCAPE)
     fun `sessions in landscape`() = sessions("sessions_landscape", mapOf("closed:codingmachine" to true))
+
+    /** The list of [WAITING_STATE] (or of [state]), "Needs me" [on] or off. */
+    private fun needsMe(
+        name: String,
+        on: Boolean,
+        state: State = WAITING_STATE,
+        machine: String? = null,
+    ) = capture(name) {
+        val bar = SessionsBar("codingmachine", "Pixel 9")
+        val shown = SessionsUiState.Shown(state, filter = ListFilter(needsMe = on, machine = machine))
+        SessionsScreen(bar, shown, sessionActions)
+    }
+
+    @Test
+    fun `needs me off, the chip counts what waits`() = needsMe("needs_me_off", on = false)
+
+    @Test
+    fun `needs me on, only what waits with its machine and windows`() = needsMe("needs_me_on", on = true)
+
+    @Test
+    fun `needs me on and nothing waits`() = needsMe("needs_me_empty", on = true, state = NOTHING_WAITS)
+
+    @Test
+    fun `needs me on laptop only`() = needsMe("needs_me_laptop", on = true, machine = "laptop")
+
+    @Test
+    fun `laptop only, needs me off`() = needsMe("machine_laptop", on = false, machine = "laptop")
+
+    @Test
+    @Config(qualifiers = NARROW)
+    fun `needs me off on a narrow phone`() = needsMe("needs_me_off_narrow", on = false)
+
+    @Test
+    @Config(qualifiers = NARROW)
+    fun `needs me on on a narrow phone`() = needsMe("needs_me_on_narrow", on = true)
+
+    @Test
+    @Config(qualifiers = NARROW)
+    fun `nothing waits, narrow`() = needsMe("needs_me_empty_narrow", on = true, state = NOTHING_WAITS)
+
+    /** A pane of android4-review, the other sessions of [WAITING_STATE] that wait counted in its bar. */
+    private fun waitingPane(name: String) =
+        capture(name) {
+            val heading =
+                PaneHeading(
+                    "codex in android4-review",
+                    WAITING_STATE.machines[0].sessions.first { it.name == "android4-review" },
+                    waiting = waitingAfter(WAITING_STATE, null, "android4-review"),
+                )
+            PaneScreen(heading, PaneUiState(text = WIDE_PANE, phoneSize = false), TextFieldState(), paneActions)
+        }
+
+    @Test
+    fun `a pane counts the sessions that wait elsewhere`() = waitingPane("pane_waiting")
+
+    @Test
+    @Config(qualifiers = NARROW)
+    fun `a pane counts the sessions that wait elsewhere on a narrow phone`() = waitingPane("pane_waiting_narrow")
 
     private val questionActions =
         object : QuestionsActions {

@@ -19,6 +19,15 @@
   with `nerd_font`), there while there are any; `Win` shows the windows only. Closed, the tab
   shows the state of an agent in a popup that needs you and `✗N` for broken plugin files. One
   under the other they stay their own section after the windows.
+- Android app: a chip **Needs me** over the session list counts the sessions that wait for you (a
+  keeper's open question `?N`, or a blocked agent), on every machine, and shows only those when
+  tapped, each with its machine and only the windows where something waits; *Nothing waits for
+  you* when the list is empty. Beside it, with more than one machine, chips show *All* machines or
+  one alone, also together with *Needs me*. The choices stay after a restart, as the folds do. In an open pane a red count in the bar's title
+  says how many other sessions wait, and one tap opens the next (in the list's order after the one
+  on screen, round to the top) on its blocked agent: from one waiting pane to the next is one tap
+  instead of Back, a swipe and a tap. The count comes from the live view the pane already has. The
+  list kept its scroll position on Back already, measured with a test.
 
 ## 0.21.182 — 2026-12-13
 

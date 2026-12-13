@@ -55,11 +55,13 @@ import dev.imkr.app.questions.Entry
 import dev.imkr.app.questions.QuestionsActions
 import dev.imkr.app.questions.QuestionsScreen
 import dev.imkr.app.questions.QuestionsViewModel
+import dev.imkr.app.sessions.ListFilter
 import dev.imkr.app.sessions.SessionsActions
 import dev.imkr.app.sessions.SessionsBar
 import dev.imkr.app.sessions.SessionsScreen
 import dev.imkr.app.sessions.SessionsUiState
 import dev.imkr.app.sessions.SessionsViewModel
+import dev.imkr.app.sessions.waitingPane
 import dev.imkr.app.settings.SettingsActions
 import dev.imkr.app.settings.SettingsFacts
 import dev.imkr.app.settings.SettingsScreen
@@ -191,6 +193,7 @@ private fun PaneEntry(
     val notes = viewModel { NotesViewModel(graph.core.connect(paired), graph.io, route.at) }
     val state by pane.state.collectAsStateWithLifecycle()
     val session by windows.session.collectAsStateWithLifecycle()
+    val others by windows.waiting.collectAsStateWithLifecycle()
     val notepad by notes.state.collectAsStateWithLifecycle()
     var noting by rememberSaveable { mutableStateOf(false) }
     val resources = LocalResources.current
@@ -233,6 +236,14 @@ private fun PaneEntry(
 
                 override fun dictate(step: DictateStep) = pane.dictation.take(step)
 
+                override fun nextWaiting() {
+                    val next = windows.waiting.value.firstOrNull() ?: return
+                    val shown = waitingPane(next) ?: return
+                    val at = PaneAddress(next.host, next.name, shown.id)
+                    val label = resources.getString(R.string.pane_label, shown.program, at.session)
+                    navigation.switchTo(Route.Pane(at, label))
+                }
+
                 override fun change(change: PaneChange) =
                     when (change) {
                         is PaneChange.Split -> windows.split(route.at.pane, change.how)
@@ -247,7 +258,7 @@ private fun PaneEntry(
     LaunchedEffect(counted) { notes.counted(counted) }
     val waiting = notesWaiting(notepad.open, session, route.at.pane)
     val heading =
-        PaneHeading(route.label, session, route.at.pane, navigation.paneLayout, waiting, change)
+        PaneHeading(route.label, session, route.at.pane, navigation.paneLayout, waiting, change, others)
     PaneScreen(heading, state, pane.draft, actions)
     if (noting) {
         val noteActions =
@@ -354,6 +365,8 @@ private fun Sessions(
                 ) = sessions.fold(key, open)
 
                 override fun settings(device: String) = navigation.open(Route.Settings(device))
+
+                override fun filter(filter: ListFilter) = sessions.filter(filter)
 
                 override fun close(session: Session) = sessions.close(session.host, session.name)
 
