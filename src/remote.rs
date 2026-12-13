@@ -950,6 +950,9 @@ fn set_push(dir: &Path, device: &Device, body: &[u8]) -> Response {
             })
         }
     };
+    let Ok(_lock) = devices_locked(dir) else {
+        return Response::error("500 Internal Server Error", "could not save the device");
+    };
     let mut devices = load_devices(dir);
     let Some(entry) = devices.iter_mut().find(|d| d.name == device.name) else {
         return Response::error("401 Unauthorized", "not paired");
@@ -1075,6 +1078,7 @@ pub fn device_names(dir: &Path) -> Vec<String> {
 /// Forgets the device `name` (or `all`): its token and where it took
 /// notifications. How many went.
 fn forget(dir: &Path, name: &str) -> Result<usize> {
+    let _lock = devices_locked(dir)?;
     let mut devices = load_devices(dir);
     let before = devices.len();
     devices.retain(|d| name != "all" && d.name != name);
@@ -1089,22 +1093,53 @@ fn save_devices(dir: &Path, devices: &[Device]) -> Result<()> {
     write_private(&devices_path(dir), &serde_json::to_vec_pretty(devices)?)
 }
 
+/// Holds the lock of the devices file and the pairing code until dropped:
+/// read, changed and written again by the threads of `imkr remote` and by
+/// `imkr remote forget`, none of them may write over another's change.
+fn devices_locked(dir: &Path) -> Result<std::fs::File> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::create_dir_all(dir)?;
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .open(dir.join("remote-devices.lock"))
+        .context("the devices' lock")?;
+    // SAFETY: flock on a descriptor we own; released when `lock` closes.
+    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) } != 0 {
+        bail!("cannot lock the devices");
+    }
+    Ok(lock)
+}
+
 /// Writes a file only this user reads: tokens let anyone type into panes.
+/// Put in place whole, from a file of this write's own: two writers at
+/// once leave one's file or the other's, never one torn between them.
 pub(crate) fn write_private(path: &PathBuf, bytes: &[u8]) -> Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
+    static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let tmp = path.with_extension("tmp");
+    let write = WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut name = path.file_name().unwrap_or_default().to_owned();
+    name.push(format!(".{}.{write}.tmp", std::process::id()));
+    let tmp = path.with_file_name(name);
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create(true)
         .truncate(true)
         .mode(0o600)
         .open(&tmp)?;
-    file.write_all(bytes)?;
-    std::fs::rename(tmp, path)?;
-    Ok(())
+    let written = file
+        .write_all(bytes)
+        .and_then(|()| std::fs::rename(&tmp, path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    Ok(written?)
 }
 
 pub(crate) fn now() -> u64 {
@@ -1122,6 +1157,7 @@ pub(crate) fn random_bytes<const N: usize>() -> Result<[u8; N]> {
 /// A new pairing code, replacing any earlier one: `ABCD-EFGH`, without
 /// letters that look alike.
 fn new_code(dir: &Path) -> Result<String> {
+    let _lock = devices_locked(dir)?;
     let code = random_code()?;
     let pairing = Pairing {
         code: code.clone(),
@@ -1185,6 +1221,8 @@ fn pair(dir: &Path, code: &str, name: &str) -> Result<(String, String), &'static
     if name.trim().eq_ignore_ascii_case(&protocol::machine_name()) {
         return Err(NAMED_AS_MACHINE);
     }
+    // Also counts the wrong codes of requests at once one by one.
+    let _lock = devices_locked(dir).map_err(|_| "could not save the device")?;
     let path = pairing_path(dir);
     let pairing: Option<Pairing> = std::fs::read_to_string(&path)
         .ok()
@@ -4145,6 +4183,75 @@ mod tests {
             assert_eq!(reply.status, "401 Unauthorized", "{header}");
             assert_eq!(body(&reply)["error"], "not paired");
         }
+        let _ = std::fs::remove_dir_all(&here.dir);
+    }
+
+    /// Devices taking notifications at the same moment (every app asks on
+    /// start) each change the one devices file: none may lose another's
+    /// change, and the file must never be left torn, where every device
+    /// would read as unpaired.
+    #[test]
+    fn devices_changed_at_once_all_keep_their_change() {
+        let here = here("at-once");
+        let names: Vec<String> = (0..8).map(|i| format!("phone{i}")).collect();
+        let devices: Vec<Device> = names
+            .iter()
+            .map(|name| Device {
+                name: name.clone(),
+                token: format!("{name:0>64}"),
+                paired: now(),
+                push: None,
+            })
+            .collect();
+        save_devices(&here.dir, &devices).unwrap();
+        std::thread::scope(|scope| {
+            for device in &devices {
+                let dir = &here.dir;
+                scope.spawn(move || {
+                    for round in 0..25 {
+                        let endpoint = format!("https://push.example/{}/{round}", device.name);
+                        let body = registration(&endpoint).to_string();
+                        let reply = set_push(dir, device, body.as_bytes());
+                        assert_eq!(reply.status, "200 OK", "{}", body_text(&reply));
+                    }
+                });
+            }
+        });
+        let mut kept = endpoints(&here.dir, "test");
+        kept.sort();
+        let wanted: Vec<String> = names
+            .iter()
+            .map(|name| format!("https://push.example/{name}/24"))
+            .collect();
+        assert_eq!(kept, wanted);
+        let _ = std::fs::remove_dir_all(&here.dir);
+    }
+
+    /// Writers of one file at once, without a lock (who is connected, a
+    /// state file): each write lands whole or is replaced whole.
+    #[test]
+    fn private_files_written_at_once_are_never_torn() {
+        let here = here("written-at-once");
+        let path = here.dir.join("file.json");
+        let texts: Vec<String> = (0..8).map(|i| format!("{i}").repeat(4096)).collect();
+        std::thread::scope(|scope| {
+            for text in &texts {
+                let path = &path;
+                scope.spawn(move || {
+                    for _ in 0..50 {
+                        write_private(path, text.as_bytes()).unwrap();
+                    }
+                });
+            }
+        });
+        let left = std::fs::read_to_string(&path).unwrap();
+        assert!(texts.contains(&left), "torn: {left:.20}…");
+        let others: Vec<_> = std::fs::read_dir(&here.dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .filter(|name| name != "file.json")
+            .collect();
+        assert!(others.is_empty(), "left behind: {others:?}");
         let _ = std::fs::remove_dir_all(&here.dir);
     }
 
