@@ -2944,7 +2944,20 @@ mod tests {
             [Some(t.accent), Some(t.accent), Some(t.workspace(3))]
         );
         // A keeper's joint in honey, a session of its own's grey.
-        assert_eq!(spans("├ ?1 ⚑ imkr")[0], Some(t.accent));
+        assert_eq!(spans("├  ?1  ⚑ imkr")[0], Some(t.accent));
+        // The questions chip keeps its honey ground among the coloured
+        // lines, and the key under the keeper's line hangs on lines in the
+        // colours they lead to: on to starter, down to window 1.
+        let chip = rows[start..]
+            .iter()
+            .find_map(|(line, _)| line.spans.iter().find(|s| s.content.trim() == "?1"))
+            .unwrap();
+        assert_eq!(
+            (chip.style.fg, chip.style.bg),
+            (Some(t.on_accent), Some(t.accent))
+        );
+        let key = spans("Ctrl+B K answers");
+        assert_eq!(key[..2], [Some(t.accent), Some(t.workspace(1))]);
         assert_eq!(spans("└ site")[0], Some(t.muted));
         // A keeper's windows in their colours, not in the keeper's.
         assert_eq!(spans("│ ├ 1 ● claude")[1], Some(t.workspace(1)));
