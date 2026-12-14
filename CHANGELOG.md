@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.188 — 2026-12-14
 
 - The sidebar's Sessions heading names the machine it shows also when the name is long: it is
   cut with `…`. A Mac's name like `Bastians-MacBook-Pro.local` did not fit the default width,
