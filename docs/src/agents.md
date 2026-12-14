@@ -1039,11 +1039,14 @@ imkr question pane                # the board as panes too, see below
 ```
 
 The board belongs to the session, one per session, never to a window or a pane: a pane is a
-running program, the board is data. The sidebar shows **`?2`** at every session with two open
-questions — in practice mostly keepers — at its name among the sessions and at the heading of
-its agents, or, when it is the only session, on a line of its own (*?2 questions to you · Ctrl+B
-K*); a session without open questions shows nothing. A click on the mark, or **Ctrl+B K** for
-this session, opens the questions in a dialog over the window — another session's on this
+running program, the board is data. The sidebar shows a button **` ?2 `** before every session
+with two open questions — in practice mostly keepers — in honey behind it, so it reads as
+something to click (with `nerd_font` the app's speech bubble with a question mark, ` 󰠗 2 `).
+Under your own session a line names the key: *Ctrl+B K answers*. A session without open
+questions shows neither. The `?1` in a keeper's tally at the right (`» ?1 ◆1`) counts its bees'
+questions; it is text, not a button, and a click there goes to the keeper like the rest of its
+row. A click on the button, or **Ctrl+B K** for this session, opens the questions in a dialog
+over the window — another session's on this
 machine too, without going there; the rest of its row still goes there. For a session on
 another machine the click goes there, and Ctrl+B K opens them. The dialog shows the open ones, each on one row —
 number, time, where it comes from and the question cut to the width. **Tab** goes on to your
@@ -1079,7 +1082,7 @@ refused tells it nothing. `imkr question show F3` without a terminal prints the
 entry whole. A keeper window from before gets the current answers pane with `imkr
 question pane` (or `imkr -s SESSION question pane` from elsewhere): it adds what is missing and
 opens the answers pane anew — it only shows, nothing is lost — and changes nothing else. Nothing is ever deleted from the board. Numbers count on per session and are
-never given twice. The sidebar shows `?2` before a session with two open questions, `imkr ls
+never given twice. The sidebar shows the button ` ?2 ` before a session with two open questions, `imkr ls
 --json` as `questions`. `frage` works as well as `question`, `-s` names another session.
 
 The board is a file per session, `~/.local/state/imkr/questions/SESSION.json`, written under a

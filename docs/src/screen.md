@@ -12,7 +12,8 @@ joined by lines. A window with one pane is one line — its number in the window
 agent's state (`●` works, `◆` waits for you, `◔` waits for a job of its own in the background, `✓` quiet, `✦` done, `✗` failed) or `$` for a
 shell, the program and how long the agent has been so, with what it says it does underneath;
 a window with more panes has a line of its own with its panes under it. Its name shows only
-where it differs from the session's. A session shows `?N` for its open questions, `⚑` for a
+where it differs from the session's. A session shows a button ` ?N ` in honey for its open
+questions (with *Ctrl+B K answers* under your own session), `⚑` for a
 keeper's, `◷` when marked for later, and at the right a circle per agent with its window's
 number, in its state's colour: red waits for you, yellow works, green is done, grey is quiet —
 `❶ ❷` is an agent at work in each of two windows. A session with sessions under it (a keeper
@@ -53,7 +54,7 @@ Sessions             all ▾
   └ 1 ● claude           12s
 ```
 
-A click on a session goes there (on its `?N` opens its questions), on a pane goes to that pane,
+A click on a session goes there (on its ` ?N ` button opens its questions), on a pane goes to that pane,
 also in another session or on another machine. Enter or a click on a changed file shows its
 diff in a floating pane, `o` in the sidebar opens it in `$EDITOR`. `Ctrl+B b` shows or hides it
 (as in TUIOS), `Ctrl+B e` moves the keyboard into it, the settings put it left or right.

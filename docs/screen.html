@@ -204,7 +204,8 @@ joined by lines. A window with one pane is one line — its number in the window
 agent's state (<code>●</code> works, <code>◆</code> waits for you, <code>◔</code> waits for a job of its own in the background, <code>✓</code> quiet, <code>✦</code> done, <code>✗</code> failed) or <code>$</code> for a
 shell, the program and how long the agent has been so, with what it says it does underneath;
 a window with more panes has a line of its own with its panes under it. Its name shows only
-where it differs from the session's. A session shows <code>?N</code> for its open questions, <code>⚑</code> for a
+where it differs from the session's. A session shows a button <code>?N</code> in honey for its open
+questions (with <em>Ctrl+B K answers</em> under your own session), <code>⚑</code> for a
 keeper's, <code>◷</code> when marked for later, and at the right a circle per agent with its window's
 number, in its state's colour: red waits for you, yellow works, green is done, grey is quiet —
 <code>❶ ❷</code> is an agent at work in each of two windows. A session with sessions under it (a keeper
@@ -240,7 +241,7 @@ the line along.</p>
 └ site                    ❶
   └ 1 ● claude           12s
 </code></pre>
-<p>A click on a session goes there (on its <code>?N</code> opens its questions), on a pane goes to that pane,
+<p>A click on a session goes there (on its <code>?N</code> button opens its questions), on a pane goes to that pane,
 also in another session or on another machine. Enter or a click on a changed file shows its
 diff in a floating pane, <code>o</code> in the sidebar opens it in <code>$EDITOR</code>. <code>Ctrl+B b</code> shows or hides it
 (as in TUIOS), <code>Ctrl+B e</code> moves the keyboard into it, the settings put it left or right.</p>

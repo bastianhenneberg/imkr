@@ -6,6 +6,13 @@
   colour of its hive (the theme's accent, honey in `imkr`), a machine and a window's number are
   bold, and each tree line has the colour of what it leads to: a keeper's lines to its windows
   are in the windows' colours, a bee's line to its own bees in honey instead of grey.
+- A session's open questions now look like a button. App: an outlined, lightly filled honey chip
+  with a speech bubble and the number before a keeper's name (Material's *contact_support*),
+  still a 48 dp target that opens its board. Sidebar: ` ?2 ` with honey behind it (with
+  `nerd_font` the same speech bubble), and under your own session a line *Ctrl+B K answers*;
+  a click on it opens the questions too. The tallies of the sessions under a row (`» ?1 ◆1` in
+  the sidebar, `?1 ◆2` in a shut row in the app) stay plain text, so only a session's own
+  questions read as something to press.
 
 ## 0.21.184 — 2026-12-14
 

@@ -275,15 +275,15 @@ The app shows the sessions as imkr's sidebar does: one heading per machine (⌂ 
 others), a machine that is off greyed and shut with *off* beside it, one without sessions saying
 so. Each level has its own mark, one symbol per session: a **session** is bold behind a terminal
 symbol, a **keeper** behind a hive, its name in honey too, and a **bee** (a session another one started) behind a bee,
-both in honey. Keepers come first with their open questions (`?1`), their bees under them, and each session's agents as numbered dots in the colour
+both in honey. Keepers come first with their open questions (a button with a speech bubble and the number), their bees under them, and each session's agents as numbered dots in the colour
 of their state. Under a session hang its **windows**, as imkr numbers them: a window symbol, the
 number and name in the window's colour, and how many panes it has; a tap opens its agent's pane.
 Under each window, a line per **pane**: the state's glyph (a working agent's spins; a prompt for a
 shell), the program and how long it has been so, then its title. Lines as in a file tree join
 machine, session, window and pane, and each bee to its session, down to a bee's bee's bee; each
 line, a little dimmer, has the colour of what it leads to (a window's, honey to a keeper or a
-bee). Rows are 40 dp high so more fits; the arrow before a session and `?1` still take a tap
-within 48 dp. The gear in the bar opens the settings: notifications, *Unpair* set apart at the
+bee). Rows are 40 dp high so more fits; the arrow before a session and the questions button still
+take a tap within 48 dp. The gear in the bar opens the settings: notifications, *Unpair* set apart at the
 bottom (it asks first), and under it the app's version and the machine it is paired with. The
 arrow before a session shuts it: its windows and its bees go, the session stays. A shut row
 still says what goes on under it, as the sidebar's shut tabs do: a shut keeper or bee keeps its
@@ -417,8 +417,10 @@ appears as it is typed, at up to ten screens a second. It does so only while the
 screen: leave it, or the app, and the connection closes. With a machine whose imkr does not know
 `/api/watch` yet the app reads the pane every two seconds instead, and at once after you type.
 
-A keeper's open questions show as `?1` before its name; tap it (a target of its own, not the
-row) for the keeper's board: its open questions, your last answers and its last answers, one row
+A keeper's open questions show as a button before its name: a speech bubble with a question mark
+and how many, outlined and lightly filled in honey. (The `?1` in a shut row's tally counts the
+questions of the sessions under it; it is text, and a tap there opens or shuts the row as before.)
+Tap the button (a target of its own, 48 dp, not the row) for the keeper's board: its open questions, your last answers and its last answers, one row
 each, cut to the screen. Tap a row to read it whole in a dialog: where it comes from, when it was
 asked, what it is about, the recommendation and, once given, your answer and where you gave it.
 An open question has a field under it: write the answer, over several lines if you like, or
