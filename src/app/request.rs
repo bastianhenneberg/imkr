@@ -969,6 +969,9 @@ impl App {
             );
             return Err(why);
         }
+        // Asked before typing: a shell that takes a command line may have
+        // started the agent by the time the keys are in (`watch_enter`).
+        let agent = self.agent_now(pane).is_some();
         let p = self.panes.get_mut(&pane).ok_or(format!("no pane {pane}"))?;
         let done = send_into(p, text, enter, guard, clear)?;
         if let Some(note) = send_note(&done, &from, text, enter) {
@@ -997,7 +1000,7 @@ impl App {
                 "pane {pane}: {why}. Whoever typed it can delete it in the pane"
             )),
             SendDone::Typed => {
-                if enter {
+                if enter && agent {
                     // Nobody's message: there is no delivery to confirm.
                     self.watch_enter(pane, text, 0, "");
                 }
@@ -1393,5 +1396,67 @@ mod tests {
         assert!(line.contains(&format!("{} characters", text.chars().count())));
         assert!(!line.contains("Ende des Berichts"));
         assert!(line.chars().count() < REPORT_IN_FULL);
+    }
+
+    /// A command line typed into a shell that starts an agent: the shell
+    /// takes its Enter, the agent never sees the line. It is not watched as
+    /// a message that agent has to take, even when the agent is up before
+    /// the Enter is in — under load it was, and its command line on the
+    /// screen then stood for an untaken message: `imkr account switch`
+    /// refused ("a message is typed … not taken yet") and mail waited.
+    /// The stand-in shell starts the agent on the first key it gets, so the
+    /// agent is there within the 20 ms before the Enter.
+    #[test]
+    fn a_command_line_that_starts_an_agent_is_no_message_for_it() {
+        let dir = crate::testdir::root().join(format!("imkr-starts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let agent = dir.join("claude");
+        std::os::unix::fs::symlink("/bin/cat", &agent).unwrap();
+        let log = dir.join("got");
+        let rule = "─".repeat(40);
+        let script = format!(
+            "stty raw -echo; printf '%s\\r\\n❯ \\r\\n%s\\r\\n' '{rule}' '{rule}'; : > '{}'; \
+             head -c 1 > /dev/null; exec '{}'",
+            log.display(),
+            agent.display()
+        );
+        let (mut app, _rx) = super::App::for_test();
+        app.panes
+            .insert(7, crate::app::tests::running(script, &log));
+        assert_eq!(app.agent_now(7), None, "a shell, no agent yet");
+        app.request(Request::Send {
+            pane: 7,
+            text: "claude".into(),
+            enter: true,
+            guard: false,
+            clear: false,
+            no_rights: false,
+            from: None,
+        })
+        .unwrap();
+        let start = std::time::Instant::now();
+        while app.panes[&7].program().as_deref() != Some("claude") {
+            assert!(start.elapsed().as_secs() < 10, "the agent never started");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(
+            app.entered.iter().all(|e| e.pane != 7),
+            "the shell's command line is watched as a message for the agent"
+        );
+        // What is typed into the agent once it runs is watched.
+        app.request(Request::Send {
+            pane: 7,
+            text: "hallo".into(),
+            enter: true,
+            guard: false,
+            clear: false,
+            no_rights: false,
+            from: None,
+        })
+        .unwrap();
+        let watched: Vec<_> = app.entered.iter().map(|e| e.text.as_str()).collect();
+        assert_eq!(watched, ["hallo"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

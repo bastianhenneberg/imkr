@@ -17,6 +17,15 @@
   after the first Enter, until the agent takes it, instead of once after 2 s. An agent still
   busy starting lost the Enter after the briefing and the one retry with it. Never into a pane
   somebody typed in since, as before.
+- Question board: in a pane narrower than its rows (an 80-column terminal with the 38-column
+  sidebar leaves a keeper's third column four or five), each row is cut at the pane's edge.
+  Before, the terminal wrapped them, and the heading with the number of open questions was
+  pushed out at the top.
+- A command line typed into a shell that starts an agent (`imkr send`, a spawn, mail) no longer
+  counts as a message that agent has not taken. imkr asked whether an agent runs there only
+  after the keys were in; when the shell had started it by then, `imkr account switch` refused
+  with "a message is typed … not taken yet" and mail for the agent waited while the command
+  line stood on the screen. Seen under load right after an agent started.
 
 ## 0.21.186 — 2026-12-14
 

@@ -467,9 +467,10 @@ impl App {
         text: &str,
         enter: bool,
     ) -> Result<(), String> {
+        let agent = self.agent_now(pane).is_some();
         let p = self.panes.get_mut(&pane).ok_or(format!("no pane {pane}"))?;
         type_keys(p, text, enter)?;
-        if enter {
+        if enter && agent {
             // Nobody's message: there is no delivery to confirm.
             self.watch_enter(pane, text, 0, "");
         }
@@ -480,12 +481,14 @@ impl App {
     /// program that is still starting swallows the Enter after a paste, and
     /// then the text stands in its input line while the agent sits idle
     /// with work it never began (seen with `imkr spawn`).
+    ///
+    /// Only for text typed into an agent, which the caller asks before it
+    /// types: a shell always takes its Enter, and for it an "it is not
+    /// working" would mean nothing. Asked after, a shell that ran the
+    /// command line typed in may have started an agent already, and its
+    /// command line, still on the screen above, stood for a message that
+    /// agent never took: a switch of account refused, mail waited.
     pub(super) fn watch_enter(&mut self, pane: PaneId, text: &str, seq: u64, from: &str) {
-        // Only agents: a shell always takes its Enter, and for it an
-        // "it is not working" would mean nothing.
-        if self.agent_now(pane).is_none() {
-            return;
-        }
         let prompts = self.panes.get(&pane).map_or(0, |p| p.prompts);
         self.entered.retain(|e| e.pane != pane);
         self.entered.push(Entered {
@@ -1221,6 +1224,7 @@ impl App {
                 }
                 continue;
             }
+            let agent = self.agent_now(id).is_some();
             let Some(pane) = self.panes.get_mut(&id) else {
                 continue;
             };
@@ -1237,7 +1241,9 @@ impl App {
             }
             thread::sleep(Duration::from_millis(20));
             let _ = pane.write(b"\r");
-            self.watch_enter(id, &mail.text, mail.seq, &mail.from);
+            if agent {
+                self.watch_enter(id, &mail.text, mail.seq, &mail.from);
+            }
             self.mail_sent.insert(id, Instant::now());
             self.mail_held.remove(&mail.seq);
             self.note_became(id, protocol::MailWhat::Typed, None, mail.seq);
