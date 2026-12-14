@@ -38,7 +38,7 @@ pub struct Theme {
     pub surface: Color,
     /// A keeper's hive and name, and the bee before a bee's name: in every
     /// theme the yellow Claude Code writes "Update available" in, 256-colour
-    /// 220 (`KEEPER`), on a light theme's ground its darker 178
+    /// 220 (`KEEPER`), on a light theme's ground its darker 94
     /// (`LIGHT_KEEPER`), as Bastian chose (14.12.2026); a theme's own
     /// `keeper` in its `colors.toml` wins.
     pub keeper: Color,
@@ -75,8 +75,10 @@ const HONEY_RGB: Color = Color::Rgb(250, 190, 0);
 pub const KEEPER: Color = Color::Indexed(220);
 
 /// The keeper's yellow on a light theme's ground (`mode = "light"` in its
-/// `colors.toml`): the palette's 178 (`#d7af00`), the same yellow darker.
-pub const LIGHT_KEEPER: Color = Color::Indexed(178);
+/// `colors.toml`): the palette's 94 (`#875f00`), the same gold darker, at
+/// least 3:1 on every light theme's ground. 178 and 136 were too pale on
+/// Catppuccin Latte (1.85:1 and 2.95:1).
+pub const LIGHT_KEEPER: Color = Color::Indexed(94);
 
 impl Theme {
     /// The hues windows take, the theme's yellow left out (`set_apart`): a
@@ -501,7 +503,7 @@ green = "#a6e3a1"
     }
 
     /// In every theme the keeper is 220, Claude Code's "Update available"
-    /// yellow, in a light one (`mode = "light"`) the darker 178. What the
+    /// yellow, in a light one (`mode = "light"`) the darker 94. What the
     /// windows leave out is one of the theme's own colours, not the text's,
     /// and no window takes it.
     #[test]
@@ -531,10 +533,10 @@ green = "#a6e3a1"
             }
         }
         assert_eq!(KEEPER, Color::Indexed(220));
-        assert_eq!(LIGHT_KEEPER, Color::Indexed(178));
+        assert_eq!(LIGHT_KEEPER, Color::Indexed(94));
     }
 
-    /// Catppuccin Latte is light: its keeper is 178; Catppuccin and Tokyo
+    /// Catppuccin Latte is light: its keeper is 94; Catppuccin and Tokyo
     /// Night are dark: 220. Neither is the working state's colour.
     #[test]
     fn a_light_theme_takes_the_darker_yellow() {
@@ -552,6 +554,38 @@ green = "#a6e3a1"
         assert_eq!(parse("accent = \"#7aa2f7\"").unwrap().keeper, KEEPER);
         let light = "accent = \"#7aa2f7\"\nmode = \"light\"";
         assert_eq!(parse(light).unwrap().keeper, LIGHT_KEEPER);
+    }
+
+    /// The 256-colour palette's colour `n` (16 to 231, the colour cube) as
+    /// xterm and most terminals draw it.
+    fn cube(n: u8) -> Color {
+        let level = |i: u8| if i == 0 { 0 } else { 55 + 40 * i };
+        let i = n - 16;
+        Color::Rgb(level(i / 36), level(i / 6 % 6), level(i % 6))
+    }
+
+    /// The light keeper reads on every light theme's ground: at least 3:1,
+    /// the least for text and lines to be told apart.
+    #[test]
+    fn the_light_keeper_reads_on_every_light_theme() {
+        let Color::Indexed(n) = LIGHT_KEEPER else {
+            panic!("{LIGHT_KEEPER:?}");
+        };
+        let colour = cube(n);
+        assert_eq!(colour, Color::Rgb(0x87, 0x5f, 0x00));
+        assert_eq!(cube(220), Color::Rgb(0xff, 0xd7, 0x00));
+        let mut light = 0;
+        for (name, text) in omarchy_themes() {
+            let table: toml::Table = toml::from_str(&text).unwrap();
+            if table.get("mode").and_then(toml::Value::as_str) != Some("light") {
+                continue;
+            }
+            light += 1;
+            let ground = table["background"].as_str().and_then(hex).unwrap();
+            let ratio = contrast(colour, ground).unwrap();
+            assert!(ratio >= 3.0, "{name}: {ratio:.2}");
+        }
+        assert!(light >= 3, "{light}");
     }
 
     /// imkr's own theme: a keeper in 220, not in honey, the working state's

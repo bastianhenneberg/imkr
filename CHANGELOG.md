@@ -11,8 +11,8 @@
   keeps the shorter tree, a window of one pane on one line.
 - A keeper's hive and name and a bee's bee are in one yellow in every theme on the desktop: the
   bright yellow Claude Code writes *Update available* in (256-colour 220), on a light theme
-  (`mode = "light"`) the same yellow darker (178), so they no longer look like working agents,
-  whose yellow reads as orange beside it. The lines under keepers and bees follow. `keeper =
+  (`mode = "light"`) the same gold darker (94, at least 3:1 on every light theme's ground), so
+  they no longer look like working agents, whose yellow reads as orange beside it. The lines under keepers and bees follow. `keeper =
   "#rrggbb"` in a theme's `colors.toml` still sets it; the windows' colours and the app stay as
   they are.
 

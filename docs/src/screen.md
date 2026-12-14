@@ -39,7 +39,7 @@ circles, the bee after a row and an agent's glyph show it.
 A keeper's symbol and name and the bee before a bee's name are in the keeper's colour: in every
 theme the bright yellow Claude Code writes *Update available* in (256-colour 220, `#ffd700`), so
 they stand apart from working agents, whose yellow or honey reads as orange beside it. A light
-theme (`mode = "light"` in its `colors.toml`) takes the same yellow darker (178, `#d7af00`), to
+theme (`mode = "light"` in its `colors.toml`) takes the same gold darker (94, `#875f00`), to
 read on its pale ground. `keeper = "#rrggbb"` in a theme's `colors.toml` sets it. A bee's name
 stays in the text's colour. The app keeps its honey.
 
