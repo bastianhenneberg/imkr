@@ -59,7 +59,7 @@ window's edge when that padding is 0.
 Themes: `imkr` is honey on your terminal's colours. `omarchy` follows the current Omarchy theme
 and changes with it. Any installed Omarchy theme (`catppuccin`, `gruvbox`, `tokyo-night`, …) can be
 picked by name, its `colors.toml` provides the colours. In the settings, ←/→ step through them.
-Themes colour more than the accent: a keeper takes the accent (a `keeper` colour in
+Themes colour more than the accent: a keeper takes the theme's yellow (a `keeper` colour in
 `colors.toml` overrides it), every window has its own colour in tabs and sidebar, never the keeper's,
 every mode its own badge, floating panes their own border, and the bars a surface of their
 own. The settings show the chosen theme's colours.

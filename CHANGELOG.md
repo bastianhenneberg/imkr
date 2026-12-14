@@ -24,10 +24,10 @@
   hooks.
 - A keeper has a colour of its own again, in the sidebar and the app: its hive and its name, and
   the bee before a bee's name, are in the keeper's colour; a bee's name stays in the text's. The
-  keeper's colour is the theme's accent — honey in `imkr`, as in the app — and never a window's:
-  windows leave it out (in `imkr` there are now five window colours; window 6 is blue again, in
-  the app too). A theme whose accent is too close to its text (Kanagawa) takes the one of its own
-  other colours furthest from its text, red and windows; `keeper = "#rrggbb"` in a theme's
+  keeper's colour is the theme's yellow — honey in `imkr`, as in the app — and never a window's:
+  windows in the sidebar and tabs leave it out (in `imkr` there are now five window colours there;
+  the app keeps its window colours). A theme whose yellow is too close to its text takes its
+  `bright_yellow`, then its orange, then its accent; `keeper = "#rrggbb"` in a theme's
   `colors.toml` sets it.
 - Without `nerd_font` the sidebar and `Ctrl+B S` draw an agent's window number as the digit on its
   state's colour, in black or white as reads better, instead of `❶`, which some fonts draw as a
@@ -35,7 +35,8 @@
 - The app draws the sidebar's symbols, the same Nerd Font code points: the hive
   (`md-hexagon_multiple_outline`), a session's terminal, a window, a shell's prompt, the questions
   button and the clock for later, instead of Material icons of its own. Every symbol of a row has
-  one size, its text's.
+  one size, its text's. The app's title colours stay as they were: a keeper's hive and name and a
+  bee's bee in honey, a bee's name in the text's colour, windows in their own colours.
 - A working agent's symbol is `✢`, the resting frame of Claude Code's spinner, in the TUI (sidebar,
   status bar, menus) and the app, instead of `●`; the app still turns it where it did. A row's
   circles come in the same order on both, most urgent first, then by window.

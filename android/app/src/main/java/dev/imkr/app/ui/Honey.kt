@@ -13,7 +13,7 @@ object Honey {
     /** `accent`, and `warning` (working agents): focused borders. */
     val accent = Color(0xFFFABE00)
 
-    /** `keeper`: a keeper's hive and name and the bee before a bee's name, neither text nor a window. */
+    /** `keeper`: a keeper's hive and name and the bee before a bee's name, not the text's colour. */
     val keeper = accent
 
     /** `warning` dim, as a terminal draws it: agents waiting for a job in the background. */
@@ -47,9 +47,12 @@ object Honey {
     val surface = Color(0xFF282C34)
     val text = Color(0xFFDCDFE4)
 
-    /** The colour of window [n], the same as in the TUI (`Theme::workspace`): never the keeper's honey. */
+    /**
+     * The colour of window [n]: the app keeps its own, as it was (the TUI's `Theme::workspace` before a
+     * keeper's colour left the windows); window 6 shares the keeper's honey here.
+     */
     fun window(n: Int): Color {
-        val palette = listOf(blue, magenta, cyan, success, orange)
+        val palette = listOf(blue, magenta, cyan, success, orange, accent)
         return palette[(maxOf(n, 1) - 1) % palette.size]
     }
 }

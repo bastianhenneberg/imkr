@@ -35,10 +35,11 @@ A line several branches share runs down in pieces, each in the colour of the bra
 piece's lower end: down to the first branch in its colour, from there to the next in the next's.
 
 A keeper's symbol and name and the bee before a bee's name are in the keeper's colour, which is
-neither the text's nor any window's: the theme's accent (honey in `imkr`, as in the app). Windows
-leave that colour out. A theme whose accent is too close to its text (or unreadable on its
-background) takes the one of its own other colours that stands furthest apart; `keeper = "#rrggbb"`
-in a theme's `colors.toml` sets it. A bee's name stays in the text's colour.
+neither the text's nor any window's: the theme's yellow (honey in `imkr`, as in the app), even
+where working agents show in it too. Windows leave that colour out. A theme whose yellow is too
+close to its text takes its other yellow (`bright_yellow`), then its orange, then its accent;
+failing all of them, the one of its own other colours that stands furthest apart.
+`keeper = "#rrggbb"` in a theme's `colors.toml` sets it. A bee's name stays in the text's colour.
 
 With `nerd_font = true` (*Nerd Font* in the settings) the tree carries the app's icons instead,
 the Material Design icons Nerd Fonts include: a terminal (`md-console`) before a session, a hive

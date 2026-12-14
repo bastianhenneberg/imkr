@@ -225,10 +225,11 @@ bees' (the colour of its bee), grey where nothing runs — so a red line leads t
 A line several branches share runs down in pieces, each in the colour of the branch at the
 piece's lower end: down to the first branch in its colour, from there to the next in the next's.</p>
 <p>A keeper's symbol and name and the bee before a bee's name are in the keeper's colour, which is
-neither the text's nor any window's: the theme's accent (honey in <code>imkr</code>, as in the app). Windows
-leave that colour out. A theme whose accent is too close to its text (or unreadable on its
-background) takes the one of its own other colours that stands furthest apart; <code>keeper = "#rrggbb"</code>
-in a theme's <code>colors.toml</code> sets it. A bee's name stays in the text's colour.</p>
+neither the text's nor any window's: the theme's yellow (honey in <code>imkr</code>, as in the app), even
+where working agents show in it too. Windows leave that colour out. A theme whose yellow is too
+close to its text takes its other yellow (<code>bright_yellow</code>), then its orange, then its accent;
+failing all of them, the one of its own other colours that stands furthest apart.
+<code>keeper = "#rrggbb"</code> in a theme's <code>colors.toml</code> sets it. A bee's name stays in the text's colour.</p>
 <p>With <code>nerd_font = true</code> (<em>Nerd Font</em> in the settings) the tree carries the app's icons instead,
 the Material Design icons Nerd Fonts include: a terminal (<code>md-console</code>) before a session, a hive
 (<code>md-hexagon_multiple_outline</code>) for a keeper's instead of <code>⚑</code>, a bee (<code>md-bee</code>) for one started

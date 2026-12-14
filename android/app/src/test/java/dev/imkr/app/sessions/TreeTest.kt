@@ -6,7 +6,6 @@ import dev.imkr.app.pane
 import dev.imkr.app.session
 import dev.imkr.app.ui.Honey
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.imkr_mobile.AgentState.BACKGROUND
@@ -309,16 +308,6 @@ class TreeTest {
         assertEquals(Honey.keeper, kindTone(Kind.Keeper))
         assertEquals(Honey.keeper, kindTone(Kind.Bee))
         assertEquals(Honey.text, kindTone(Kind.Session))
-    }
-
-    /** No window has the keeper's honey (the TUI's `Theme::workspace` leaves it out too), nor the text's colour. */
-    @Test
-    fun `no window takes the keeper's colour`() {
-        for (n in 1..9) {
-            assertNotEquals("window $n", Honey.keeper, Honey.window(n))
-            assertNotEquals("window $n", Honey.text, Honey.window(n))
-        }
-        assertEquals(Honey.blue, Honey.window(6))
     }
 
     /**

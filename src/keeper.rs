@@ -16,7 +16,7 @@ use crate::client;
 use crate::layout::PaneId;
 use crate::protocol::{self, Request};
 
-/// What marks a keeper's session in every list, in the theme's accent.
+/// What marks a keeper's session in every list, in the keeper's colour.
 pub const MARK: &str = "⚑";
 
 /// The skill a keeper's agent is started with.

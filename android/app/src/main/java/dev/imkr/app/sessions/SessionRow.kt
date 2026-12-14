@@ -213,9 +213,8 @@ internal fun kindTone(kind: Kind): Color =
 /**
  * One symbol for what the session is — a hive for a keeper, a bee for a
  * session another one started, else a terminal — then the name in bold. A
- * keeper's hive and name and a bee's bee are in the keeper's honey, which no
- * window and no text has; a bee's name is in the text's colour. Then its
- * agents' dots.
+ * keeper's hive and name and a bee's bee are in honey, a bee's name is in the
+ * text's colour, as the app always drew them. Then its agents' dots.
  */
 @Composable
 private fun SessionName(

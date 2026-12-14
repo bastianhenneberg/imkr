@@ -50,7 +50,6 @@ import dev.imkr.app.markedLater
 import dev.imkr.app.pane
 import dev.imkr.app.pane.PaneAddress
 import dev.imkr.app.session
-import dev.imkr.app.ui.Honey
 import dev.imkr.app.update.Release
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -200,8 +199,8 @@ class SessionsScreenTest {
         compose.onNode(hasText("android4-design", substring = true) and hasContentDescription(bee)).assertExists()
         val notKeeper = hasText("android4-design", substring = true) and hasContentDescription(keeper)
         compose.onNode(notKeeper).assertDoesNotExist()
-        // A keeper's name in the keeper's honey, a bee's in the text's own colour.
-        assertEquals(Honey.keeper, nameTone("imkr"))
+        // A keeper's name in honey, a bee's in the text's own colour, as in 0.21.188.
+        assertEquals(Color(0xFFFABE00), nameTone("imkr"))
         assertEquals(Color.Unspecified, nameTone("android4-design"))
         scrollTo("Session android4-review")
         compose.onNode(hasText("android4-review", substring = true) and hasContentDescription(bee)).assertExists()

@@ -37,7 +37,8 @@ pub struct Theme {
     /// The background of the bars, a shade off the terminal's.
     pub surface: Color,
     /// A keeper's hive and name, and the bee before a bee's name: the
-    /// theme's accent, neither the text's colour nor a window's.
+    /// theme's yellow, as the app's keeper is honey; never the text's
+    /// colour nor a window's.
     pub keeper: Color,
 }
 
@@ -63,8 +64,7 @@ const HONEY_RGB: Color = Color::Rgb(250, 190, 0);
 
 impl Theme {
     /// The hues windows take, the keeper's left out: a window never looks
-    /// like a keeper (honey's yellow is its keeper's honey, Tokyo Night's
-    /// blue its accent).
+    /// like a keeper (a theme's yellow is its keeper's).
     pub fn palette(&self) -> Vec<Color> {
         let hues = self.hues();
         let kept: Vec<Color> = hues
@@ -211,14 +211,26 @@ pub fn parse(text: &str) -> Option<Theme> {
         keeper: accent,
     };
     theme.keeper = color("keeper").unwrap_or_else(|| {
+        let yellows: Vec<Color> = YELLOWS.iter().filter_map(|k| color(k)).collect();
         let others: Vec<Color> = OTHER_COLOURS.iter().filter_map(|k| color(k)).collect();
-        keeper_for(&theme, color("foreground"), color("background"), &others)
+        keeper_for(
+            &theme,
+            color("foreground"),
+            color("background"),
+            &yellows,
+            &others,
+        )
     });
     Some(theme)
 }
 
-/// The colours of a theme besides its accent a keeper may take when the
-/// accent does not stand out, in its `colors.toml`.
+/// The keeper's colours in a theme's `colors.toml`, the first there and apart
+/// from the text taken: its yellow, as the app's keeper is honey (Bastian,
+/// 14.12.2026), then its other yellow, then its orange.
+const YELLOWS: [&str; 3] = ["yellow", "bright_yellow", "orange"];
+
+/// The colours of a theme besides its yellows and accent a keeper may take
+/// when none of those stands out, in its `colors.toml`.
 const OTHER_COLOURS: [&str; 7] = [
     "brown",
     "bright_yellow",
@@ -239,19 +251,25 @@ const APART: f64 = 20.0;
 /// stay, or a grey theme would keep two window colours.
 const SAME: f64 = 10.0;
 
-/// The keeper's colour for a theme without a `keeper` of its own: the
-/// theme's accent, the colour it names its own, when it stands apart from
-/// the text and reads on the background. Otherwise, as in grey themes, the
-/// one of the theme's `others` furthest from the text, red and every
-/// window hue, readable ones first. Never a colour from outside the theme.
+/// The keeper's colour for a theme without a `keeper` of its own: the first
+/// of its `yellows` apart from the text, even where it is the working
+/// state's colour, as honey is in the app. Without one, the theme's accent
+/// when it stands apart from the text and reads on the background.
+/// Otherwise, as in grey themes, the one of the theme's `others` furthest
+/// from the text, red and every window hue, readable ones first. Never a
+/// colour from outside the theme.
 fn keeper_for(
     theme: &Theme,
     text: Option<Color>,
     background: Option<Color>,
+    yellows: &[Color],
     others: &[Color],
 ) -> Color {
     let readable = |c: Color| background.is_none_or(|bg| contrast(c, bg).is_some_and(|r| r >= 3.0));
     let from_text = |c: Color| text.and_then(|t| distance(c, t)).unwrap_or(f64::MAX);
+    if let Some(&yellow) = yellows.iter().find(|&&c| from_text(c) >= APART) {
+        return yellow;
+    }
     if from_text(theme.accent) >= APART && readable(theme.accent) {
         return theme.accent;
     }
@@ -400,7 +418,7 @@ green = "#a6e3a1"
         assert_eq!(theme.surface, Color::Rgb(0x22, 0x22, 0x22));
         assert_eq!(theme.workspace(1), theme.blue);
         assert_eq!(theme.workspace(2), theme.magenta);
-        // Its yellow falls back to its accent, the keeper's: five hues.
+        // No yellow: the keeper is the accent, also the warning's: five hues.
         assert_eq!(theme.workspace(6), theme.blue);
         assert_eq!(theme.cyan, HONEY.cyan);
     }
@@ -432,8 +450,7 @@ green = "#a6e3a1"
     }
 
     /// In every theme a keeper's colour is neither the text's nor any
-    /// window's, and one of the theme's own: honey's windows leave honey
-    /// out, an Omarchy theme's its accent.
+    /// window's, and one of the theme's own: the windows leave it out.
     #[test]
     fn a_keepers_colour_is_neither_texts_nor_a_windows() {
         let mut themes = vec![(BUILTIN.to_owned(), HONEY, None)];
@@ -467,17 +484,44 @@ green = "#a6e3a1"
         assert_eq!(HONEY.workspace(5), HONEY.orange);
     }
 
-    /// Tokyo Night's accent is its blue, window 1's colour: the keeper
-    /// takes the accent, and the windows leave that blue out.
+    /// A keeper takes its theme's yellow, as the app's keeper is honey,
+    /// even where that is the working state's colour, and the windows
+    /// leave it out: Catppuccin Latte's keeper is its #df8e1d, Tokyo Night's
+    /// its #e0af68, and their windows keep five hues.
     #[test]
-    fn a_keeper_takes_the_accent_and_the_windows_give_it_up() {
-        let themes = omarchy_themes();
-        let (_, text) = themes.iter().find(|(n, _)| n == "tokyo-night").unwrap();
-        let theme = parse(text).unwrap();
-        assert_eq!(theme.accent, theme.blue);
-        assert_eq!(theme.keeper, theme.accent);
-        assert_eq!(theme.workspace(1), theme.magenta);
-        assert_eq!(theme.palette().len(), 5);
+    fn a_keeper_takes_the_themes_yellow_and_the_windows_give_it_up() {
+        for (name, yellow) in [
+            ("catppuccin-latte", Color::Rgb(0xdf, 0x8e, 0x1d)),
+            ("tokyo-night", Color::Rgb(0xe0, 0xaf, 0x68)),
+        ] {
+            let theme = parse(&text_of(name)).unwrap();
+            assert_eq!(theme.keeper, yellow, "{name}");
+            assert_eq!(theme.keeper, theme.warning, "{name}");
+            assert_eq!(theme.palette().len(), 5, "{name}");
+            assert!((1..=9).all(|n| theme.workspace(n) != yellow), "{name}");
+            assert_eq!(theme.workspace(1), theme.blue, "{name}");
+        }
+    }
+
+    /// A yellow too close to the text gives way to the other yellow, then to
+    /// the orange; without any, the accent.
+    #[test]
+    fn a_yellow_like_the_text_gives_way_to_the_next() {
+        let base = "accent = \"#7aa2f7\"\nforeground = \"#cccccc\"\nbackground = \"#111111\"\n";
+        let keeper = |rest: &str| parse(&format!("{base}{rest}")).unwrap().keeper;
+        let near = "yellow = \"#cdcbc0\"\n";
+        assert_eq!(
+            keeper(&format!(
+                "{near}bright_yellow = \"#ffd700\"\norange = \"#ff8800\""
+            )),
+            Color::Rgb(0xff, 0xd7, 0x00)
+        );
+        assert_eq!(
+            keeper(&format!("{near}orange = \"#ff8800\"")),
+            Color::Rgb(0xff, 0x88, 0x00)
+        );
+        assert_eq!(keeper(near), Color::Rgb(0x7a, 0xa2, 0xf7));
+        assert_eq!(keeper(""), Color::Rgb(0x7a, 0xa2, 0xf7));
     }
 
     /// A theme's own `keeper` wins, and a window of that colour gives it up.
@@ -489,21 +533,12 @@ green = "#a6e3a1"
         assert_eq!(theme.workspace(2), theme.cyan);
     }
 
-    /// An accent that is the text's colour (Kanagawa) gives way to another
-    /// of the theme's own colours, never the text and never honey.
+    /// Without a yellow, an accent that is the text's colour gives way to
+    /// another of the theme's own colours, never the text and never honey.
     #[test]
     fn an_accent_like_the_text_gives_way_to_another_of_the_themes_colours() {
         let text = "accent = \"#cccccc\"\nforeground = \"#cccccc\"\nbackground = \"#111111\"\nbrown = \"#888888\"\nbright_red = \"#ff55aa\"";
         assert_eq!(parse(text).unwrap().keeper, Color::Rgb(0xff, 0x55, 0xaa));
-        let themes = omarchy_themes();
-        let (_, kanagawa) = themes.iter().find(|(n, _)| n == "kanagawa").unwrap();
-        let theme = parse(kanagawa).unwrap();
-        assert_ne!(theme.keeper, theme.accent);
-        assert_ne!(theme.keeper, HONEY.keeper);
-        // Lumon's accent is apart enough from its text, and not white.
-        let (_, lumon) = themes.iter().find(|(n, _)| n == "lumon").unwrap();
-        let theme = parse(lumon).unwrap();
-        assert_eq!(theme.keeper, theme.accent);
     }
 
     /// A window's number on a state's colour reads: black on honey, light

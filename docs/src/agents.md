@@ -738,7 +738,7 @@ briefings and tasks, the reports and the proofs. It never writes back. A keeper 
 its folder is missing — a new machine, one after a crash — gets it back from there first; a
 folder that is here always wins. Unmarking a keeper leaves it there as an archive.
 
-A keeper's session is marked ⚑ (in the theme's accent) wherever sessions and agents are listed —
+A keeper's session is marked ⚑ (in the keeper's colour, the theme's yellow) wherever sessions and agents are listed —
 the sidebar, `Ctrl+B S`, `Ctrl+B A`, `imkr ls`, `imkr agents`, the phone page — and comes first on
 its machine; its own bar and terminal title carry the mark too, so you know which window you talk
 to. A keeper is always at the root of its machine's tree, also one another keeper started.
