@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.190 — 2026-12-14
 
 - A Claude Code agent no longer stays blocked after its question was answered. With permissions
   skipped, Claude Code still asks before a command such as `rm -f $P/*` (a safety check that
