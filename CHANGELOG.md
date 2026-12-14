@@ -15,6 +15,11 @@
   they no longer look like working agents, whose yellow reads as orange beside it. The lines under keepers and bees follow. `keeper =
   "#rrggbb"` in a theme's `colors.toml` still sets it; the windows' colours and the app stay as
   they are.
+- The settings (Ctrl+B ,) show the theme's colours again, each with what it stands for: an agent
+  working, waiting, done, failed and idle, the keeper, every window and the accent. Only the list
+  of settings scrolls now; the colours, the note and the keys stay under it, in sight however short
+  the window. Before, they stood below the last setting and a window lower than about 50 rows never
+  showed them (#1837).
 
 ## 0.21.192 — 2026-12-14
 

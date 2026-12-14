@@ -63,7 +63,10 @@ picked by name, its `colors.toml` provides the colours. In the settings, ←/→
 Themes colour more than the accent: a keeper takes the theme's yellow (a `keeper` colour in
 `colors.toml` overrides it), every window has its own colour in tabs and sidebar, never the keeper's,
 every mode its own badge, floating panes their own border, and the bars a surface of their
-own. The settings show the chosen theme's colours.
+own. Under the list, the settings show the chosen theme's colours, each with what it stands for:
+an agent working, waiting, done, failed or idle, the keeper, each window colour, and the accent.
+Only the list scrolls, so the colours and the keys stay in sight in a short window, and they
+change as soon as ←/→ picks another theme.
 
 Your own commands go in the `Ctrl+B c` menu, run with `sh -c` in the focused pane's directory,
 in a floating pane unless `float = false`:

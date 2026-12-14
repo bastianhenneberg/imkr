@@ -494,7 +494,7 @@ pub fn draw_settings(
         .unwrap_or(0)
         .max(6);
 
-    let mut lines = Vec::new();
+    let mut list = Vec::new();
     for (i, setting) in SETTINGS.iter().enumerate() {
         let pad = name_width - setting.name.chars().count() + GROUP_GAP;
         let value = format!("‹ {:^value_width$} ›", (setting.value)(config));
@@ -508,75 +508,148 @@ pub fn draw_settings(
         if i == selected {
             line = line.patch_style(Style::new().bg(theme::current().subtle));
         }
-        lines.push(line);
+        list.push(line);
     }
-    // The colours of the chosen theme, to see what it looks like.
-    let t = theme::current();
-    let mut swatch = vec![Span::raw(" ")];
-    for color in [t.accent, t.danger, t.success, t.warning]
-        .into_iter()
-        .chain(t.palette())
-    {
-        swatch.push(Span::styled("■ ", Style::new().fg(color)));
-    }
-    lines.push(Line::default());
-    lines.push(Line::from(swatch));
-    lines.push(Line::default());
-    lines.push(Line::from(vec![
-        Span::styled("↑↓", key_style()),
-        Span::raw(" select   "),
-        Span::styled("←→ Enter", key_style()),
-        Span::raw(" change   "),
-        Span::styled("Esc", key_style()),
-        Span::raw(" close"),
-    ]));
+    let list_width = list.iter().map(Line::width).max().unwrap_or(0);
+    // Inside the borders and the padding of 2 on each side.
+    let inner_width = usize::from(area.width.saturating_sub(6));
+    // Under the list, always in sight: the theme's colours, what the note
+    // says and the keys. Only the list scrolls.
+    let swatch_lines = swatches(list_width.min(inner_width));
+    let keys = [("↑↓", "select"), ("←→ Enter", "change"), ("Esc", "close")];
+    let key_rows = key_lines(&keys, list_width.min(inner_width));
+    let content_width = list
+        .iter()
+        .chain(&swatch_lines)
+        .chain(&key_rows)
+        .map(Line::width)
+        .max()
+        .unwrap_or(0);
+    let mut footer = vec![Line::default()];
+    footer.extend(swatch_lines);
     // The note does not widen the box, a long path is cut off instead.
-    let width = cells(lines.iter().map(Line::width).max().unwrap_or(0)).saturating_add(6);
     if let Some(note) = note {
-        let hint = lines.len() - 1;
-        lines.insert(
-            hint,
-            Line::styled(note.to_owned(), Style::new().add_modifier(Modifier::DIM)),
-        );
+        footer.push(Line::styled(
+            note.to_owned(),
+            Style::new().add_modifier(Modifier::DIM),
+        ));
     }
-    let height = cells(lines.len()).saturating_add(2);
-    let width = width.min(area.width);
-    let height = height.min(area.height);
+    footer.extend(key_rows);
+    let width = cells(content_width).saturating_add(6).min(area.width);
+    let height = cells(list.len() + footer.len())
+        .saturating_add(2)
+        .min(area.height);
     let popup = Rect::new(
         area.x + (area.width - width) / 2,
         area.y + (area.height - height) / 2,
         width,
         height,
     );
-    // On a short screen the list scrolls so the selected setting shows.
-    let rows = height.saturating_sub(2);
-    let overflow = cells(lines.len()).saturating_sub(rows);
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(Style::new().fg(theme::current().accent))
+        .title(Span::styled(" ⬢ Settings ", key_style()))
+        .padding(Padding::horizontal(2));
+    let inner = block.inner(popup);
+    frame.render_widget(Clear, popup);
+    frame.render_widget(block, popup);
+    // On a short box the blank line above the colours goes first, so the
+    // list keeps a few rows.
+    if usize::from(inner.height) < footer.len() + 3 {
+        footer.remove(0);
+    }
+    // The list keeps at least the selected row; the footer takes the rest
+    // and gives up its first rows only on a screen too short for both.
+    let footer_rows = cells(footer.len()).min(inner.height.saturating_sub(1));
+    let skipped = footer.len() - usize::from(footer_rows);
+    let list_rows = inner.height - footer_rows;
+    // The selected setting shows, with the one after it where there is room.
+    let overflow = cells(list.len()).saturating_sub(list_rows);
     let scroll = cells(selected)
         .saturating_add(2)
-        .saturating_sub(rows)
-        .min(overflow);
-    draw_box_scrolled(frame, popup, " ⬢ Settings ".into(), 2, lines, scroll);
+        .saturating_sub(list_rows)
+        .min(overflow)
+        .min(cells(selected));
+    let (list_area, footer_area) = (
+        Rect {
+            height: list_rows,
+            ..inner
+        },
+        Rect {
+            y: inner.y + list_rows,
+            height: footer_rows,
+            ..inner
+        },
+    );
+    frame.render_widget(Paragraph::new(list).scroll((scroll, 0)), list_area);
+    frame.render_widget(Paragraph::new(footer.split_off(skipped)), footer_area);
+}
+
+/// The colours of the current theme, each with what it stands for, in rows
+/// no wider than `max_width`: the agents' states as the sidebar shows them,
+/// the keeper's, the windows' and the accent.
+fn swatches(max_width: usize) -> Vec<Line<'static>> {
+    use crate::agent::AgentState;
+    let t = theme::current();
+    let swatch =
+        |style: Style, what: String| vec![Span::styled("■", style), Span::raw(format!(" {what}"))];
+    let mut entries = vec![vec![Span::styled("Colours", Style::new().fg(t.muted))]];
+    for (state, what) in [
+        (AgentState::Working, "working"),
+        (AgentState::Blocked, "waiting"),
+        (AgentState::Done, "done"),
+        (AgentState::Failed, "failed"),
+        (AgentState::Idle, "idle"),
+    ] {
+        entries.push(swatch(crate::sidebar::state_style(state), what.to_owned()));
+    }
+    entries.push(swatch(Style::new().fg(t.keeper), "keeper".to_owned()));
+    for n in 1..=t.palette().len() {
+        let n = u8::try_from(n).unwrap_or(u8::MAX);
+        let what = if n == 1 {
+            "window 1".to_owned()
+        } else {
+            n.to_string()
+        };
+        entries.push(swatch(Style::new().fg(t.workspace(n)), what));
+    }
+    entries.push(swatch(Style::new().fg(t.accent), "accent".to_owned()));
+    wrap(entries, max_width, 2)
 }
 
 /// Keys with what they do, like the bottom of a menu, in rows no wider
 /// than `max_width`.
 fn key_lines(keys: &[(&str, &str)], max_width: usize) -> Vec<Line<'static>> {
+    let entries = keys
+        .iter()
+        .map(|(key, what)| {
+            vec![
+                Span::styled(key.to_string(), key_style()),
+                Span::raw(format!(" {what}")),
+            ]
+        })
+        .collect();
+    wrap(entries, max_width, 3)
+}
+
+/// `entries` side by side, `gap` blanks apart, in rows no wider than
+/// `max_width`; an entry is never split.
+fn wrap(entries: Vec<Vec<Span<'static>>>, max_width: usize, gap: usize) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     let mut spans: Vec<Span<'static>> = Vec::new();
     let mut width = 0;
-    for (key, what) in keys {
-        let entry = key.chars().count() + 1 + what.chars().count();
-        if width > 0 && width + 3 + entry > max_width {
+    for entry in entries {
+        let entry_width: usize = entry.iter().map(Span::width).sum();
+        if width > 0 && width + gap + entry_width > max_width {
             lines.push(Line::from(std::mem::take(&mut spans)));
             width = 0;
         }
         if width > 0 {
-            spans.push(Span::raw("   "));
-            width += 3;
+            spans.push(Span::raw(" ".repeat(gap)));
+            width += gap;
         }
-        spans.push(Span::styled(key.to_string(), key_style()));
-        spans.push(Span::raw(format!(" {what}")));
-        width += entry;
+        spans.extend(entry);
+        width += entry_width;
     }
     lines.push(Line::from(spans));
     lines
@@ -717,6 +790,7 @@ mod tests {
     use super::*;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
+    use ratatui::style::Color;
 
     fn render(width: u16, height: u16, draw: impl Fn(&mut Frame, Rect)) -> String {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
@@ -907,6 +981,98 @@ mod tests {
         let last = SETTINGS.len() - 1;
         let screen = render(80, 12, |f, a| draw_settings(f, a, &config, last, None));
         assert!(screen.contains(SETTINGS[last].name));
+    }
+
+    /// On a short screen only the list scrolls: the theme's colours and the
+    /// keys stay in sight under it, and so does the selected setting.
+    #[test]
+    fn settings_keep_the_colours_in_sight_on_a_short_screen() {
+        let config = Config::default();
+        for selected in [0, SETTINGS.len() / 2, SETTINGS.len() - 1] {
+            for height in [24, 14] {
+                let screen = render(80, height, |f, a| {
+                    draw_settings(f, a, &config, selected, Some("saved"));
+                });
+                let name = SETTINGS[selected].name;
+                for shown in [
+                    name, "working", "keeper", "window 1", "accent", "saved", "Esc",
+                ] {
+                    assert!(
+                        screen.contains(shown),
+                        "{shown:?} missing at height {height}, {name:?} selected:\n{screen}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// In a narrow, short box the blank line above the colours makes way,
+    /// so the list keeps more than the selected row.
+    #[test]
+    fn settings_drop_the_blank_line_before_the_list_shrinks() {
+        let config = Config::default();
+        // Nine rows inside the box: eight of the blank line, colours, note
+        // and keys would leave one to the list; without the blank line, two.
+        let screen = render(45, 13, |f, a| {
+            draw_settings(f, a, &config, 0, Some("saved"));
+        });
+        for setting in &SETTINGS[..2] {
+            assert!(screen.contains(setting.name), "{screen}");
+        }
+        assert!(
+            screen.contains("accent") && screen.contains("Esc"),
+            "{screen}"
+        );
+    }
+
+    /// Each colour stands next to what it means, drawn in the colour the
+    /// sidebar and the windows use for it.
+    #[test]
+    fn settings_name_each_colour_of_the_theme() {
+        // Every colour its own, so none can stand in for another.
+        let t = theme::Theme {
+            accent: Color::Indexed(1),
+            danger: Color::Indexed(2),
+            success: Color::Indexed(3),
+            warning: Color::Indexed(4),
+            blue: Color::Indexed(5),
+            cyan: Color::Indexed(6),
+            magenta: Color::Indexed(7),
+            orange: Color::Indexed(8),
+            keeper: Color::Indexed(9),
+            ..theme::HONEY
+        };
+        theme::set(t);
+        let mut terminal = Terminal::new(TestBackend::new(100, 60)).unwrap();
+        terminal
+            .draw(|f| draw_settings(f, f.area(), &Config::default(), 0, None))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let row = |y: u16| {
+            (0..100)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect::<String>()
+        };
+        // The colour of the square in front of `what`.
+        let colour_of = |what: &str| {
+            (0..60)
+                .find_map(|y| {
+                    let text = row(y);
+                    let at = text.find(&format!("■ {what}"))?;
+                    let x = text[..at].chars().count();
+                    Some(buffer[(u16::try_from(x).unwrap(), y)].fg)
+                })
+                .unwrap_or_else(|| panic!("no colour for {what:?}"))
+        };
+        assert_eq!(colour_of("working"), t.warning);
+        assert_eq!(colour_of("waiting"), t.danger);
+        assert_eq!(colour_of("failed"), t.magenta);
+        assert_eq!(colour_of("idle"), t.success);
+        assert_eq!(colour_of("keeper"), t.keeper);
+        assert_eq!(colour_of("window 1"), t.workspace(1));
+        assert_eq!(colour_of("2 "), t.workspace(2));
+        assert_eq!(colour_of("accent"), t.accent);
+        theme::set(theme::HONEY);
     }
 
     #[test]
