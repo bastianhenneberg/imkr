@@ -10,18 +10,6 @@
   At the bottom line the app shows the screen from that line on, and the old output is a swipe
   down away. An app or a machine from before this one works as it did.
 
-## 0.21.190 — 2026-12-14
-
-- A Claude Code agent no longer stays blocked after its question was answered. With permissions
-  skipped, Claude Code still asks before a command such as `rm -f $P/*` (a safety check that
-  blocks by itself after two minutes), and its permission hook says blocked. That was right:
-  "blocked and asks: tab to amend · ctrl+x r to report unwanted prompt · esc to cancel" told the
-  keeper of a dialog that really waited. Wrong was what came after: once the dialog was answered,
-  no hook came until the next tool started, so a bee running a long build stayed `◆ blocked` for
-  minutes with its spinner going, in `imkr agents`, the sidebar and the phone. While its spinner
-  runs above its input line and nothing on its screen asks, it now counts as working; while a
-  dialog shows it is blocked, spinner or not. `imkr explain` says when the screen beats the
-  hooks.
 - A keeper has a colour of its own again, in the sidebar and the app: its hive and its name, and
   the bee before a bee's name, are in the keeper's colour; a bee's name stays in the text's. The
   keeper's colour is the theme's yellow — honey in `imkr`, as in the app — and never a window's:
@@ -43,6 +31,19 @@
   circles come in the same order on both, most urgent first, then by window.
 - Tree lines: a line several branches share runs down in pieces, each in the colour of the branch
   at its lower end, in the sidebar and the app; tests now check every piece. Both legends say so.
+
+## 0.21.190 — 2026-12-14
+
+- A Claude Code agent no longer stays blocked after its question was answered. With permissions
+  skipped, Claude Code still asks before a command such as `rm -f $P/*` (a safety check that
+  blocks by itself after two minutes), and its permission hook says blocked. That was right:
+  "blocked and asks: tab to amend · ctrl+x r to report unwanted prompt · esc to cancel" told the
+  keeper of a dialog that really waited. Wrong was what came after: once the dialog was answered,
+  no hook came until the next tool started, so a bee running a long build stayed `◆ blocked` for
+  minutes with its spinner going, in `imkr agents`, the sidebar and the phone. While its spinner
+  runs above its input line and nothing on its screen asks, it now counts as working; while a
+  dialog shows it is blocked, spinner or not. `imkr explain` says when the screen beats the
+  hooks.
 
 ## 0.21.189 — 2026-12-14
 
