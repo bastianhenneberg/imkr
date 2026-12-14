@@ -36,13 +36,18 @@ rows between sessions too: under a machine its cyan, under a keeper and a bee th
 under a window the window's, under a session of its own its name's. A state colours no line: the
 circles, the bee after a row and an agent's glyph show it.
 
-A keeper's symbol and name and the bee before a bee's name are in the keeper's colour, which is
-neither the text's nor any window's: the theme's yellow (honey in `imkr`, as in the app), even
-where working agents show in it too. Windows leave that colour out. A theme whose yellow is too
-close to its text, or no yellow or orange at all (a hue outside 25–70°, like Matte Black's red),
-takes its other yellow (`bright_yellow`), then its orange, by the same test, then its accent;
-failing all of them, the one of its own other colours that stands furthest apart.
-`keeper = "#rrggbb"` in a theme's `colors.toml` sets it. A bee's name stays in the text's colour.
+A keeper's symbol and name and the bee before a bee's name are in the keeper's colour: in every
+theme the bright yellow Claude Code writes *Update available* in (256-colour 220, `#ffd700`), so
+they stand apart from working agents, whose yellow or honey reads as orange beside it. A light
+theme (`mode = "light"` in its `colors.toml`) takes the same yellow darker (178, `#d7af00`), to
+read on its pale ground. `keeper = "#rrggbb"` in a theme's `colors.toml` sets it. A bee's name
+stays in the text's colour. The app keeps its honey.
+
+Windows leave the theme's yellow out (honey in `imkr`), so none looks like a keeper. A theme
+whose yellow is too close to its text, or no yellow or orange at all (a hue outside 25–70°, like
+Matte Black's red), leaves out its other yellow (`bright_yellow`), then its orange, by the same
+test, then its accent; failing all of them, the one of its own other colours that stands
+furthest apart. A theme with a `keeper` of its own leaves that out.
 
 With `nerd_font = true` (*Nerd Font* in the settings) the tree carries the app's icons instead,
 the Material Design icons Nerd Fonts include: a terminal (`md-console`) before a session, a hive

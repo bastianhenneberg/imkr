@@ -9,6 +9,12 @@
   another session goes there), a click on a pane's line goes to the pane. The lines keep the
   colour of what they come from. `[sidebar] compact = true` (*Sidebar compact* in the settings)
   keeps the shorter tree, a window of one pane on one line.
+- A keeper's hive and name and a bee's bee are in one yellow in every theme on the desktop: the
+  bright yellow Claude Code writes *Update available* in (256-colour 220), on a light theme
+  (`mode = "light"`) the same yellow darker (178), so they no longer look like working agents,
+  whose yellow reads as orange beside it. The lines under keepers and bees follow. `keeper =
+  "#rrggbb"` in a theme's `colors.toml` still sets it; the windows' colours and the app stay as
+  they are.
 
 ## 0.21.192 — 2026-12-14
 

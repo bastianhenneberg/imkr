@@ -226,13 +226,17 @@ the same colour. A line has the colour of what it comes from, all along, its joi
 rows between sessions too: under a machine its cyan, under a keeper and a bee the keeper's colour,
 under a window the window's, under a session of its own its name's. A state colours no line: the
 circles, the bee after a row and an agent's glyph show it.</p>
-<p>A keeper's symbol and name and the bee before a bee's name are in the keeper's colour, which is
-neither the text's nor any window's: the theme's yellow (honey in <code>imkr</code>, as in the app), even
-where working agents show in it too. Windows leave that colour out. A theme whose yellow is too
-close to its text, or no yellow or orange at all (a hue outside 25–70°, like Matte Black's red),
-takes its other yellow (<code>bright_yellow</code>), then its orange, by the same test, then its accent;
-failing all of them, the one of its own other colours that stands furthest apart.
-<code>keeper = "#rrggbb"</code> in a theme's <code>colors.toml</code> sets it. A bee's name stays in the text's colour.</p>
+<p>A keeper's symbol and name and the bee before a bee's name are in the keeper's colour: in every
+theme the bright yellow Claude Code writes <em>Update available</em> in (256-colour 220, <code>#ffd700</code>), so
+they stand apart from working agents, whose yellow or honey reads as orange beside it. A light
+theme (<code>mode = "light"</code> in its <code>colors.toml</code>) takes the same yellow darker (178, <code>#d7af00</code>), to
+read on its pale ground. <code>keeper = "#rrggbb"</code> in a theme's <code>colors.toml</code> sets it. A bee's name
+stays in the text's colour. The app keeps its honey.</p>
+<p>Windows leave the theme's yellow out (honey in <code>imkr</code>), so none looks like a keeper. A theme
+whose yellow is too close to its text, or no yellow or orange at all (a hue outside 25–70°, like
+Matte Black's red), leaves out its other yellow (<code>bright_yellow</code>), then its orange, by the same
+test, then its accent; failing all of them, the one of its own other colours that stands
+furthest apart. A theme with a <code>keeper</code> of its own leaves that out.</p>
 <p>With <code>nerd_font = true</code> (<em>Nerd Font</em> in the settings) the tree carries the app's icons instead,
 the Material Design icons Nerd Fonts include: a terminal (<code>md-console</code>) before a session, a hive
 (<code>md-hexagon_multiple_outline</code>) for a keeper's instead of <code>⚑</code>, a bee (<code>md-bee</code>) for one started
