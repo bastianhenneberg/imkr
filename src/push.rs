@@ -409,47 +409,35 @@ fn cut(text: &str, max: usize) -> String {
 mod tests {
     #[test]
     fn a_push_reaches_its_address_with_the_body_intact() {
-        use std::io::{Read, Write};
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let server = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            stream
-                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
-                .unwrap();
-            let mut got = Vec::new();
-            let mut buf = [0; 4096];
-            while let Ok(n) = stream.read(&mut buf) {
-                if n == 0 {
-                    break;
-                }
-                got.extend_from_slice(&buf[..n]);
-                let text = String::from_utf8_lossy(&got);
-                if let Some((head, body)) = text.split_once("\r\n\r\n")
-                    && head
-                        .lines()
-                        .find_map(|l| l.strip_prefix("Content-Length: "))
-                        .and_then(|l| l.trim().parse::<usize>().ok())
-                        == Some(body.len())
-                {
-                    break;
-                }
-            }
-            stream
-                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
-                .unwrap();
-            String::from_utf8(got).unwrap()
-        });
+        let (port, server) = listener(std::time::Duration::from_secs(10));
         let body = serde_json::json!({ "text": "a \"quoted\" back\\slash\nline" });
         super::post(&format!("http://127.0.0.1:{port}/secret-topic?x=1"), &body).unwrap();
-        let request = server.join().unwrap();
+        let got = server.join().unwrap().expect("the push");
         assert!(
-            request.starts_with("POST /secret-topic?x=1 HTTP/1.1"),
-            "{request}"
+            got.head.starts_with("POST /secret-topic?x=1 HTTP/1.1"),
+            "{}",
+            got.head
         );
-        let sent = request.split_once("\r\n\r\n").unwrap().1;
         assert_eq!(
-            serde_json::from_str::<serde_json::Value>(sent).unwrap(),
+            serde_json::from_slice::<serde_json::Value>(&got.body).unwrap(),
+            body
+        );
+    }
+
+    /// The listener's port comes from the system and may have just been
+    /// someone else's: a test elsewhere that waits for its own server by
+    /// connecting and hanging up lands here first. The push that follows is
+    /// still the one taken.
+    #[test]
+    fn a_stranger_on_the_listeners_port_is_not_the_push() {
+        let (port, server) = listener(std::time::Duration::from_secs(10));
+        drop(std::net::TcpStream::connect(("127.0.0.1", port)).unwrap());
+        let body = serde_json::json!({ "text": "hello" });
+        super::post(&format!("http://127.0.0.1:{port}/topic"), &body).unwrap();
+        let got = server.join().unwrap().expect("the push");
+        assert!(got.head.starts_with("POST /topic HTTP/1.1"), "{}", got.head);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&got.body).unwrap(),
             body
         );
     }
@@ -461,7 +449,9 @@ mod tests {
     }
 
     /// A one-shot HTTP listener: the request it got, or `None` when
-    /// nothing came within `wait`.
+    /// nothing came within `wait`. A connection that hangs up without a
+    /// request is someone else's waiting for their own server on a port
+    /// that was free a moment ago, and passed over.
     fn listener(wait: std::time::Duration) -> (u16, std::thread::JoinHandle<Option<Got>>) {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -469,47 +459,51 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         let server = std::thread::spawn(move || {
             let until = std::time::Instant::now() + wait;
-            let mut stream = loop {
-                match listener.accept() {
-                    Ok((stream, _)) => break stream,
+            loop {
+                let mut stream = match listener.accept() {
+                    Ok((stream, _)) => stream,
                     Err(_) if std::time::Instant::now() < until => {
                         std::thread::sleep(std::time::Duration::from_millis(20));
+                        continue;
                     }
                     Err(_) => return None,
-                }
-            };
-            stream.set_nonblocking(false).unwrap();
-            stream
-                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
-                .unwrap();
-            let mut got = Vec::new();
-            let mut buf = [0; 4096];
-            let mut split = None;
-            while let Ok(n) = stream.read(&mut buf) {
-                if n == 0 {
-                    break;
-                }
-                got.extend_from_slice(&buf[..n]);
-                split = split.or_else(|| got.windows(4).position(|w| w == b"\r\n\r\n"));
-                if let Some(at) = split {
-                    let head = String::from_utf8_lossy(&got[..at]).into_owned();
-                    let length = head
-                        .lines()
-                        .find_map(|l| l.strip_prefix("Content-Length: "))
-                        .and_then(|l| l.trim().parse::<usize>().ok());
-                    if length == Some(got.len() - at - 4) {
+                };
+                stream.set_nonblocking(false).unwrap();
+                stream
+                    .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                    .unwrap();
+                let mut got = Vec::new();
+                let mut buf = [0; 4096];
+                let mut split = None;
+                while let Ok(n) = stream.read(&mut buf) {
+                    if n == 0 {
                         break;
                     }
+                    got.extend_from_slice(&buf[..n]);
+                    split = split.or_else(|| got.windows(4).position(|w| w == b"\r\n\r\n"));
+                    if let Some(at) = split {
+                        let head = String::from_utf8_lossy(&got[..at]).into_owned();
+                        let length = head
+                            .lines()
+                            .find_map(|l| l.strip_prefix("Content-Length: "))
+                            .and_then(|l| l.trim().parse::<usize>().ok());
+                        if length == Some(got.len() - at - 4) {
+                            break;
+                        }
+                    }
                 }
+                if got.is_empty() {
+                    continue;
+                }
+                stream
+                    .write_all(b"HTTP/1.1 201 Created\r\nContent-Length: 0\r\n\r\n")
+                    .unwrap();
+                let at = split.expect("a request head");
+                return Some(Got {
+                    head: String::from_utf8_lossy(&got[..at]).into_owned(),
+                    body: got[at + 4..].to_vec(),
+                });
             }
-            stream
-                .write_all(b"HTTP/1.1 201 Created\r\nContent-Length: 0\r\n\r\n")
-                .unwrap();
-            let at = split.expect("a request head");
-            Some(Got {
-                head: String::from_utf8_lossy(&got[..at]).into_owned(),
-                body: got[at + 4..].to_vec(),
-            })
         });
         (port, server)
     }
