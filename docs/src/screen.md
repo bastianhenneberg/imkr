@@ -28,11 +28,10 @@ buttons. *Ctrl+B ?* ends with a legend of these symbols, in the theme and font i
 
 The colours are the app's, taken from the theme (`theme` in the config), so every theme brings
 its own: a machine in bold cyan, a window's number in bold in the window's colour and its name in
-the same colour. Each line has the colour of the state of what it leads to: to an agent's pane its
-agent's, to a window its most urgent agent's, to a session the most urgent of its own agents and its
-bees' (the colour of its bee), grey where nothing runs — so a red line leads to what waits for you.
-A line several branches share runs down in pieces, each in the colour of the branch at the
-piece's lower end: down to the first branch in its colour, from there to the next in the next's.
+the same colour. A line has the colour of what it comes from, all along, its joints and the empty
+rows between sessions too: under a machine its cyan, under a keeper and a bee the keeper's colour,
+under a window the window's, under a session of its own its name's. A state colours no line: the
+circles, the bee after a row and an agent's glyph show it.
 
 A keeper's symbol and name and the bee before a bee's name are in the keeper's colour, which is
 neither the text's nor any window's: the theme's yellow (honey in `imkr`, as in the app), even

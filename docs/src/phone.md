@@ -287,9 +287,9 @@ number and name in the window's colour, and how many panes it has; a tap opens i
 Under each window, a line per **pane**: the state's glyph (a working agent's spins; a prompt for a
 shell), the program and how long it has been so, then its title. Lines as in a file tree join
 machine, session, window and pane, and each bee to its session, down to a bee's bee's bee; each
-line, a little dimmer, has the colour of the state of what it leads to, as in the sidebar: to a
-pane its agent's, to a window its most urgent agent's, to a session the most urgent of its own and
-its bees', grey where nothing runs — a red line leads to what waits for you. A keeper or a bee with
+line, a little dimmer, has the colour of what it comes from, as in the sidebar: under a machine its
+cyan, under a keeper and a bee the keeper's honey, under a window the window's colour, under a
+session of its own the text's. A state colours no line; the dots and the bee show it. A keeper or a bee with
 bees under it shows after its dots, as the sidebar does, a bee in the colour of the most urgent
 state among them (waiting, failed, working, done, idle) and how many of them are in it: a red bee
 and 1 is one waiting for you. Rows are 40 dp high so more fits; the arrow before a session and the

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- A line in the session tree has the colour of what it comes from, in the sidebar and the app: the
+  machine's cyan under a machine, the keeper's colour under a keeper and its bees, a window's colour
+  under a window, a session's name's under a session of its own, all along a line, through the
+  empty rows and in its joints. Lines no longer take the colour of a state: the circles, the bee
+  after a row and an agent's glyph show that. The legend in Ctrl+B ? and in the app's Symbols says
+  so.
+
 ## 0.21.191 — 2026-12-14
 
 - Clear (Ctrl-L) in a shell on the phone now leaves the prompt at the top of an empty screen, as a
