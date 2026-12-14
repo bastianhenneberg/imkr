@@ -409,7 +409,9 @@ pub(crate) mod tests {
 
     /// A speech-to-text service on a port of its own that takes one request
     /// and answers it with `status` and `body` after `delay`; what it got
-    /// comes out of the handle.
+    /// comes out of the handle. The port was free a moment ago and may still
+    /// be known elsewhere: a connection that hangs up without a request is
+    /// someone else's waiting for their own server, and passed over.
     pub(crate) fn fake_service(
         status: u16,
         body: &'static str,
@@ -418,13 +420,17 @@ pub(crate) mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let served = std::thread::spawn(move || {
-            let (stream, _) = listener.accept().unwrap();
-            stream
-                .set_read_timeout(Some(Duration::from_secs(10)))
-                .unwrap();
-            let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
-            let mut got = Got::default();
-            reader.read_line(&mut got.line).unwrap();
+            let (stream, mut reader, mut got) = loop {
+                let (stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(10)))
+                    .unwrap();
+                let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+                let mut got = Got::default();
+                if reader.read_line(&mut got.line).unwrap() > 0 {
+                    break (stream, reader, got);
+                }
+            };
             loop {
                 let mut line = String::new();
                 reader.read_line(&mut line).unwrap();
@@ -564,6 +570,20 @@ pub(crate) mod tests {
         assert_eq!((*status, detail.as_str()), (500, "CUDA out of memory"));
         assert!(url.ends_with(at.as_str()), "{at} in {url}");
         assert_eq!(failure.status(), "502 Bad Gateway");
+    }
+
+    /// The fake's port comes from the system and may have just been someone
+    /// else's: a test elsewhere that waits for its own server by connecting
+    /// and hanging up lands here first. The request that follows is still
+    /// the one served.
+    #[test]
+    fn a_stranger_on_the_fakes_port_is_not_the_request() {
+        let (url, served) = fake_service(200, r#"{"text":"hello"}"#, Duration::ZERO);
+        let addr = url.strip_prefix("http://").unwrap();
+        drop(std::net::TcpStream::connect(addr).unwrap());
+        let said = transcribe(&setting(&url, Api::Openai), WAV).unwrap();
+        assert_eq!(said, "hello");
+        assert_eq!(served.join().unwrap().field("file").unwrap(), WAV);
     }
 
     #[test]
