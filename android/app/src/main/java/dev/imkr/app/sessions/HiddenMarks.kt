@@ -1,7 +1,9 @@
 package dev.imkr.app.sessions
 
+import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -14,32 +16,28 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import dev.imkr.app.R
 import dev.imkr.app.ui.Glyphs
-import dev.imkr.app.ui.Honey
+import dev.imkr.app.ui.SymbolsFont
 
 /**
- * What goes on behind a shut row, as the sidebar's shut tabs say it: `?N`
- * for open questions in the accent, then each state's glyph in its colour
- * with how many agents are in it — `?1 ◆2 ●5`.
+ * The mark for the sessions under a row, as the sidebar draws it with
+ * `nerd_font` (src/sidebar.rs `below_marks`): a bee in the colour of the most
+ * urgent state among them and how many are in it — `󰾡3`.
  */
-internal fun hiddenMarks(summary: Summary): AnnotatedString =
+internal fun hiveMark(hive: Hive): AnnotatedString =
     buildAnnotatedString {
-        val parts = mutableListOf<Pair<String, SpanStyle>>()
-        if (summary.questions > 0) {
-            parts += "?${summary.questions}" to SpanStyle(color = Honey.accent, fontWeight = FontWeight.Bold)
-        }
-        for ((state, count) in summary.shown) {
-            val look = Glyphs.look(state)
-            parts += "${look.glyph}$count" to look.style
-        }
-        parts.forEachIndexed { i, (text, style) ->
-            if (i > 0) append(" ")
-            withStyle(style) { append(text) }
+        val look = Glyphs.look(hive.state)
+        val weight = if (look.bold) FontWeight.Bold else null
+        val style = SpanStyle(color = Glyphs.stateColor(hive.state), fontWeight = weight)
+        withStyle(style) {
+            withStyle(SpanStyle(fontFamily = SymbolsFont)) { append(Glyphs.BEE) }
+            append("${hive.count}")
         }
     }
 
 /**
  * What a screen reader says for [summary]: "Under it: 2 open questions, 1
- * waiting, 3 working"; `null` when it is empty.
+ * waiting, 3 working", each agent counted while shut; an open row's mark, of
+ * sessions, "Under it: 2 working". `null` when it is empty.
  */
 @Composable
 internal fun hiddenSaid(summary: Summary): String? {
@@ -50,24 +48,38 @@ internal fun hiddenSaid(summary: Summary): String? {
         } else {
             emptyList()
         }
+    val shown = summary.shown.ifEmpty { listOfNotNull(summary.hive?.let { it.state to it.count }) }
     val agents =
-        summary.shown.map { (state, count) ->
+        shown.map { (state, count) ->
             stringResource(R.string.sessions_hidden_agents, count, stringResource(state.label))
         }
     return stringResource(R.string.sessions_hidden_said, (questions + agents).joinToString(", "))
 }
 
-/** [summary] after a shut row's name, said in words; nothing when it is empty. */
+/**
+ * [summary] at a row's right: the questions under a shut row as their chip,
+ * whose tap opens the row ([onOpen]) to show whose they are, then the bee
+ * ([hiveMark]); said in words. Nothing when it is empty.
+ */
 @Composable
 internal fun HiddenMarks(
     summary: Summary,
+    onOpen: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val said = hiddenSaid(summary) ?: return
-    Text(
-        hiddenMarks(summary),
-        style = Mono,
-        maxLines = 1,
-        modifier = modifier.clearAndSetSemantics { contentDescription = said },
-    )
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        if (summary.questions > 0) {
+            val label = pluralStringResource(R.plurals.sessions_hidden_questions, summary.questions, summary.questions)
+            QuestionsChip(summary.questions, label, onOpen)
+        }
+        summary.hive?.let { hive ->
+            Text(
+                hiveMark(hive),
+                style = Mono,
+                maxLines = 1,
+                modifier = Modifier.clearAndSetSemantics { contentDescription = said },
+            )
+        }
+    }
 }

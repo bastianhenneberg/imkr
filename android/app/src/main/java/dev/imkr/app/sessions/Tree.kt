@@ -1,33 +1,57 @@
 package dev.imkr.app.sessions
 
+import uniffi.imkr_mobile.AgentState
 import uniffi.imkr_mobile.Machine
 import uniffi.imkr_mobile.Pane
 import uniffi.imkr_mobile.Session
 
-/** What a tree line leads to, which gives it its colour. */
+/**
+ * What a tree line leads to, which gives it its colour: the state of what is
+ * there, so a red line leads to what waits for the person (src/sidebar.rs
+ * `tint`).
+ */
 sealed interface Tint {
-    data object Session : Tint
-
-    data object Keeper : Tint
-
-    data object Bee : Tint
-
-    /** A window and its panes, in the window's colour. */
-    data class Window(
-        val number: Int,
+    /**
+     * An agent's pane, a window's most urgent agent, a session's most urgent
+     * agent with its bees' down to the deepest; idle where nothing runs.
+     */
+    data class State(
+        val state: AgentState,
     ) : Tint
 
     /** The closed group and the sessions in it. */
     data object Closed : Tint
 }
 
-/** What leads to [session]: a keeper, a bee (a session another one started), else a session. */
-fun tintOf(session: Session): Tint =
+/** What a session is, which gives it its symbol: a keeper, a bee (a session another one started), else a session. */
+enum class Kind { Session, Keeper, Bee }
+
+fun kindOf(session: Session): Kind =
     when {
-        session.keeper -> Tint.Keeper
-        session.depth > 0u -> Tint.Bee
-        else -> Tint.Session
+        session.keeper -> Kind.Keeper
+        session.depth > 0u -> Kind.Bee
+        else -> Kind.Session
     }
+
+/** The order states count in, most urgent first (src/protocol.rs `SESSION_ORDER`). */
+internal val STATE_ORDER =
+    listOf(
+        AgentState.BLOCKED,
+        AgentState.FAILED,
+        AgentState.WORKING,
+        AgentState.BACKGROUND,
+        AgentState.DONE,
+        AgentState.IDLE,
+    )
+
+/** The most urgent of [states], idle without one. */
+fun urgent(states: List<AgentState>): AgentState = states.minByOrNull { STATE_ORDER.indexOf(it) } ?: AgentState.IDLE
+
+/** A session's state as its keeper counts it: the most urgent of its agents' (src/sidebar.rs `session_state`). */
+fun stateOf(session: Session): AgentState {
+    val states = session.dots.map { it.state } + session.panes.mapNotNull { it.agent }
+    return urgent(states)
+}
 
 /**
  * How a row joins the line of its parent: in from above to the row, [to]
@@ -119,6 +143,12 @@ data class Window(
     val panes: List<Pane>,
 )
 
+/** What a line to a window shows: its most urgent agent's state. */
+val Window.tint: Tint get() = Tint.State(urgent(panes.mapNotNull { it.agent }))
+
+/** What a line to a pane shows: its agent's state, idle for a shell. */
+val Pane.tint: Tint get() = Tint.State(agent ?: AgentState.IDLE)
+
 /** [session]'s windows, by number, each with its panes. */
 fun windowsOf(session: Session): List<Window> =
     session.panes
@@ -143,10 +173,10 @@ fun treeRows(
             val roots = if (open) forest(machine.sessions) else emptyList()
             val closed = open && machine.closed.isNotEmpty()
             // What the machine's line leads to, from the top: its sessions, then the closed group.
-            val tints = roots.map { tintOf(it.session) } + listOfNotNull(Tint.Closed.takeIf { closed })
+            val tints = roots.map { it.tint } + listOfNotNull(Tint.Closed.takeIf { closed })
             // Home by its address, not its place: the list may show another machine alone.
             val home = machine.host == null
-            val hidden = if (open) Summary.NONE else summaryOf(machine.sessions)
+            val hidden = if (open) Summary.NONE else shutSummary(machine.sessions)
             add(Row.MachineRow(machine, home, open, Lines(emptyList(), down = tints.firstOrNull()), hidden))
             roots.forEachIndexed { j, node ->
                 addSession(node, emptyList(), next = tints.getOrNull(j + 1), Shape(folds, windows))
@@ -163,6 +193,9 @@ private class Node(
 
     /** Every session under it, down to the deepest. */
     val below: List<Session> get() = kids.flatMap { listOf(it.session) + it.below }
+
+    /** What a line to it shows: the most urgent state of it and every session under it. */
+    val tint: Tint get() = Tint.State(urgent((listOf(session) + below).map(::stateOf)))
 }
 
 /** The sessions under their starters: each under the nearest session above it that is less deep. */
@@ -197,26 +230,25 @@ private fun MutableList<Row>.addSession(
     val windows = if (open) shape.windows(session) else emptyList()
     val kids = if (open) node.kids else emptyList()
     // What the session's line leads to, from the top: its windows, then its bees.
-    val tints = windows.map { Tint.Window(it.number) } + kids.map { tintOf(it.session) }
+    val tints = windows.map { it.tint } + kids.map { it.tint }
     val down = tints.firstOrNull()
     val under = rails + next
     add(
         Row.SessionRow(
             session,
             open,
-            Lines(rails, Joint(tintOf(session), next), down),
+            Lines(rails, Joint(node.tint, next), down),
             byLines = session.by?.let { Lines(under + down) },
-            hidden = if (open) Summary.NONE else summaryOf(node.below),
+            hidden = if (open) openSummary(node.below) else shutSummary(node.below),
         ),
     )
     windows.forEachIndexed { i, window ->
-        val tint = Tint.Window(window.number)
         val after = tints.getOrNull(i + 1)
-        add(Row.WindowRow(session, window, Lines(under, Joint(tint, after), down = tint)))
+        val panes = window.panes.map { it.tint }
+        add(Row.WindowRow(session, window, Lines(under, Joint(window.tint, after), down = panes.firstOrNull())))
         val inWindow = under + after
         window.panes.forEachIndexed { j, pane ->
-            val more = tint.takeIf { j < window.panes.lastIndex }
-            add(Row.PaneRow(session, pane, Lines(inWindow, Joint(tint, more))))
+            add(Row.PaneRow(session, pane, Lines(inWindow, Joint(panes[j], panes.getOrNull(j + 1)))))
         }
     }
     kids.forEachIndexed { i, kid -> addSession(kid, under, next = tints.getOrNull(windows.size + i + 1), shape) }

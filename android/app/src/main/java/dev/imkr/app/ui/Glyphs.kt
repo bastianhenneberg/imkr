@@ -23,6 +23,14 @@ object Glyphs {
     const val OPEN = "▾"
     const val SHUT = "▸"
 
+    /**
+     * A bee, Nerd Fonts' `md-bee` as the sidebar draws it with `nerd_font`
+     * (src/sidebar.rs `Icons::bee`): before a session a keeper started, and
+     * with a number after a row's dots for the sessions under it. Drawn in
+     * [SymbolsFont].
+     */
+    val BEE = String(Character.toChars(0xF0FA1))
+
     /** The machine this phone is paired with, and those it reaches (`App::machine_label`). */
     const val HOME = "⌂"
     const val AWAY = "⇄"
@@ -52,6 +60,13 @@ object Glyphs {
             AgentState.DONE -> Look("✦", Honey.success, bold = true)
             AgentState.FAILED -> Look("✗", Honey.magenta, bold = true)
         }
+
+    /**
+     * The colour of [state] where it marks more than one agent — the bee for
+     * the sessions under a row, a tree line — idle ones grey as their dots are
+     * (src/sidebar.rs `hive_style`).
+     */
+    fun stateColor(state: AgentState): Color = if (state == AgentState.IDLE) Honey.muted else look(state).color
 
     /**
      * An agent's dot after its session's name (src/sidebar.rs `dots_in`, with a

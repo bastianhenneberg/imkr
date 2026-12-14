@@ -82,13 +82,26 @@ class SettingsScreenTest {
     }
 
     @Test
-    fun `only a divider lies between notifications and unpairing, no empty space`() {
+    fun `only a divider lies between notifications, the symbols and unpairing, no empty space`() {
         show()
 
         fun row(text: String) = compose.onNode(hasText(text) and hasClickAction()).getUnclippedBoundsInRoot()
         val notices = row("Notifications")
+        val symbols = row("Symbols")
         val unpair = row("Unpair from codingmachine")
-        assertTrue("${notices.bottom} ${unpair.top}", unpair.top - notices.bottom <= 1.dp)
+        assertTrue("${notices.bottom} ${symbols.top}", symbols.top - notices.bottom in 0.dp..1.dp)
+        assertTrue("${symbols.bottom} ${unpair.top}", unpair.top - symbols.bottom in 0.dp..1.dp)
+    }
+
+    @Test
+    fun `symbols opens the legend, close shuts it`() {
+        show()
+        compose.onNode(hasText("Symbols") and hasClickAction()).performClick()
+        // Each entry is said as its meaning.
+        compose.onNodeWithContentDescription("Waits for you: a question or a permission").assertExists()
+        compose.onNodeWithText("Close").performClick()
+        compose.onNodeWithContentDescription("Waits for you: a question or a permission").assertDoesNotExist()
+        assertEquals(emptyList<String>(), asked)
     }
 
     @Test

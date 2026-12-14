@@ -29,6 +29,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import dev.imkr.app.R
+import dev.imkr.app.sessions.SymbolsLegend
 import dev.imkr.app.ui.BAR_HEIGHT
 import dev.imkr.app.ui.Honey
 
@@ -69,6 +70,8 @@ fun SettingsScreen(
 ) {
     var asking by rememberSaveable { mutableStateOf(false) }
     if (asking) Unpair(facts.machine, facts.device, onConfirm = actions::unpair, onDismiss = { asking = false })
+    var legend by rememberSaveable { mutableStateOf(false) }
+    if (legend) Legend(onDismiss = { legend = false })
     Scaffold(
         modifier = modifier,
         topBar = {
@@ -100,6 +103,12 @@ fun SettingsScreen(
                 },
                 modifier = Modifier.clickable(role = Role.Button, onClick = actions::notices),
             )
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.legend)) },
+                supportingContent = { Text(stringResource(R.string.legend_what)) },
+                leadingContent = { Icon(painterResource(R.drawable.ic_questions), contentDescription = null) },
+                modifier = Modifier.clickable(role = Role.Button) { legend = true },
+            )
             HorizontalDivider()
             val danger = MaterialTheme.colorScheme.error
             ListItem(
@@ -126,6 +135,17 @@ private fun About(facts: SettingsFacts) {
             Text(line, style = MaterialTheme.typography.bodySmall, color = Honey.muted)
         }
     }
+}
+
+/** What the session list's symbols mean ([SymbolsLegend]), over the settings. */
+@Composable
+private fun Legend(onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.legend)) },
+        text = { SymbolsLegend(Modifier.verticalScroll(rememberScrollState())) },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.legend_close)) } },
+    )
 }
 
 /** Asks before forgetting, and says what stays on the machine. */

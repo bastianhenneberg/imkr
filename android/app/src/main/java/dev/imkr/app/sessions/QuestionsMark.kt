@@ -40,8 +40,7 @@ private const val CHIP_FILL = 0.16f
 /**
  * A keeper's open questions as a button: the speech bubble with a question
  * mark and how many, outlined and filled in the accent, a 48 dp target that
- * opens its board. The tally of the bees under a shut row (`?N`) is text,
- * not this.
+ * opens its board.
  */
 @Composable
 internal fun QuestionsMark(
@@ -49,15 +48,36 @@ internal fun QuestionsMark(
     onClick: () -> Unit,
 ) {
     val count = session.questions.toInt()
-    val said = pluralStringResource(R.plurals.sessions_questions, count, count, session.name)
+    QuestionsChip(count, pluralStringResource(R.plurals.sessions_questions, count, count, session.name), onClick)
+}
+
+/**
+ * The questions button's look and target: [count] in the accent's chip,
+ * [said] for a screen reader, [onClick] on a tap. A shut row shows the
+ * questions under it so too; without [onClick] (the legend) it is the look
+ * alone.
+ */
+@Composable
+internal fun QuestionsChip(
+    count: Int,
+    said: String,
+    onClick: (() -> Unit)?,
+) {
     Box(
         contentAlignment = Alignment.Center,
         modifier =
             Modifier
                 .padding(end = 4.dp)
-                .minimumInteractiveComponentSize()
-                .semantics { contentDescription = said }
-                .clickable(role = Role.Button, onClick = onClick),
+                .then(
+                    if (onClick == null) {
+                        Modifier
+                    } else {
+                        Modifier
+                            .minimumInteractiveComponentSize()
+                            .semantics { contentDescription = said }
+                            .clickable(role = Role.Button, onClick = onClick)
+                    },
+                ),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,

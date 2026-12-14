@@ -22,6 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -38,6 +39,7 @@ import dev.imkr.app.R
 import dev.imkr.app.pane.PaneAddress
 import dev.imkr.app.ui.Glyphs
 import dev.imkr.app.ui.Honey
+import dev.imkr.app.ui.SymbolsFont
 import dev.imkr.app.ui.appendWithSymbols
 import uniffi.imkr_mobile.Session
 
@@ -105,7 +107,7 @@ internal fun SessionRow(
                     QuestionsMark(session) { actions.questions(session.host, session.name) }
                 }
                 SessionName(session, Modifier.weight(1f))
-                BeesMarks(row.hidden)
+                HiddenMarks(row.hidden, onOpen = { actions.fold(Folds.session(session).first, true) })
             }
         }
         ByLine(row, look)
@@ -212,18 +214,30 @@ private fun SessionName(
     session: Session,
     modifier: Modifier,
 ) {
-    val (icon, said) =
-        when (tintOf(session)) {
-            Tint.Keeper -> R.drawable.ic_keeper to R.string.sessions_keeper
-            Tint.Bee -> R.drawable.ic_bee to R.string.sessions_bee
-            else -> R.drawable.ic_session to R.string.sessions_kind
+    val tint = if (session.keeper || session.depth > 0u) Honey.accent else Honey.text
+    when (kindOf(session)) {
+        // The sidebar's bee (`md-bee`), drawn from the same font: Material has none.
+        Kind.Bee -> {
+            val said = stringResource(R.string.sessions_bee)
+            Text(
+                Glyphs.BEE,
+                color = tint,
+                fontFamily = SymbolsFont,
+                fontSize = with(LocalDensity.current) { ICON.toSp() },
+                modifier = Modifier.padding(end = 6.dp).semantics { contentDescription = said },
+            )
         }
-    Icon(
-        painterResource(icon),
-        contentDescription = stringResource(said),
-        tint = if (session.keeper || session.depth > 0u) Honey.accent else Honey.text,
-        modifier = Modifier.padding(end = 6.dp).size(ICON),
-    )
+
+        Kind.Keeper, Kind.Session -> {
+            val keeper = session.keeper
+            Icon(
+                painterResource(if (keeper) R.drawable.ic_keeper else R.drawable.ic_session),
+                contentDescription = stringResource(if (keeper) R.string.sessions_keeper else R.string.sessions_kind),
+                tint = tint,
+                modifier = Modifier.padding(end = 6.dp).size(ICON),
+            )
+        }
+    }
     Text(
         buildAnnotatedString {
             val tone = if (session.keeper) Honey.accent else Color.Unspecified
@@ -254,22 +268,6 @@ private fun SessionName(
         style = Mono,
         maxLines = 1,
     )
-}
-
-/**
- * What the bees under a shut session do, after its own dots: a bee, then the
- * marks ([HiddenMarks]), so they are not read as its own agents'.
- */
-@Composable
-private fun BeesMarks(hidden: Summary) {
-    if (hidden.isEmpty) return
-    Icon(
-        painterResource(R.drawable.ic_bee),
-        contentDescription = null,
-        tint = Honey.accent,
-        modifier = Modifier.padding(start = 2.dp, end = 4.dp).size(LATER_ICON),
-    )
-    HiddenMarks(hidden)
 }
 
 /** The arrow that opens and shuts a session's panes and bees: [FOLD_WIDTH] wide, a 48 dp touch target. */

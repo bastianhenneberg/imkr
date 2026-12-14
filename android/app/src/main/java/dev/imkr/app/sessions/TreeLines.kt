@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import dev.imkr.app.ui.Glyphs
 import dev.imkr.app.ui.Honey
 
 /** The list's edge: a machine's heading starts there. */
@@ -50,17 +51,17 @@ internal fun rememberTreeLook(): TreeLook {
 /**
  * How opaque a line is over the background: dimmer than the text it leads
  * to, still 3:1 or more against the background for each colour (muted's
- * is the lowest, 3.2:1).
+ * is the lowest, 3.2:1). A colour already dimmer, the background's honey,
+ * keeps its own (about 3.8:1).
  */
 internal const val LINE_ALPHA = 0.7f
 
-/** A line's colour: that of what it leads to, as its row shows it, dimmed. */
+/** A line's colour: the state of what it leads to, as its bee or dot shows it, dimmed. */
 internal fun Tint.color(): Color =
     when (this) {
-        Tint.Session, Tint.Closed -> Honey.muted
-        Tint.Keeper, Tint.Bee -> Honey.accent
-        is Tint.Window -> Honey.window(number)
-    }.copy(alpha = LINE_ALPHA)
+        Tint.Closed -> Honey.muted
+        is Tint.State -> Glyphs.stateColor(state)
+    }.let { it.copy(alpha = minOf(it.alpha, LINE_ALPHA)) }
 
 /**
  * Draws [lines] behind a row, each in the colour of what it leads to: rails

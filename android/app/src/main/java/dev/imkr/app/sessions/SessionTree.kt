@@ -286,7 +286,7 @@ private fun Fold(
                 modifier = Modifier.weight(1f),
             )
             note?.let { Text(it, style = Mono, color = Honey.muted, maxLines = 1) }
-            HiddenMarks(aside.hidden, Modifier.padding(start = 8.dp))
+            HiddenMarks(aside.hidden, onOpen = onToggle, modifier = Modifier.padding(start = 8.dp))
         }
     }
 }

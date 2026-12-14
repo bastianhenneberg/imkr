@@ -1,16 +1,24 @@
 package dev.imkr.app.sessions
 
 import dev.imkr.app.STATE
+import dev.imkr.app.doing
 import dev.imkr.app.pane
 import dev.imkr.app.session
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import uniffi.imkr_mobile.AgentState.BACKGROUND
+import uniffi.imkr_mobile.AgentState.BLOCKED
+import uniffi.imkr_mobile.AgentState.DONE
+import uniffi.imkr_mobile.AgentState.FAILED
+import uniffi.imkr_mobile.AgentState.IDLE
+import uniffi.imkr_mobile.AgentState.WORKING
 import uniffi.imkr_mobile.Machine
 
 class TreeTest {
     /**
      * A keeper with two panes, its bee, that bee's bee and its bee (depth 0 to 3),
-     * another session, two closed ones.
+     * another session, two closed ones. The keeper's agent works, its bee is
+     * done, the bee's bee waits for the person, the deepest is idle.
      */
     private val machine =
         Machine(
@@ -19,10 +27,11 @@ class TreeTest {
             problem = null,
             sessions =
                 listOf(
-                    session("keeper", pane(0, "claude", 1, "k"), pane(1, "zsh", 2, "k")).copy(keeper = true),
-                    session("bee", pane(2, "claude", 1, "b")).copy(depth = 1u),
-                    session("bee2", pane(3, "codex", 1, "c")).copy(depth = 2u, by = "by laptop:x/0"),
-                    session("bee3", pane(4, "claude", 1, "d")).copy(depth = 3u),
+                    session("keeper", pane(0, "claude", 1, "k").doing(WORKING, 5), pane(1, "zsh", 2, "k"))
+                        .copy(keeper = true),
+                    session("bee", pane(2, "claude", 1, "b").doing(DONE, 5)).copy(depth = 1u),
+                    session("bee2", pane(3, "codex", 1, "c").doing(BLOCKED, 5)).copy(depth = 2u, by = "by laptop:x/0"),
+                    session("bee3", pane(4, "claude", 1, "d").doing(IDLE, 5)).copy(depth = 3u),
                     session("other", pane(5, "zsh", 1, "o")),
                 ),
             closed = listOf(session("old").copy(dormant = "closed"), session("older").copy(dormant = "stopped")),
@@ -53,10 +62,10 @@ class TreeTest {
             } + if (lines.down != null) "┬ " else "  "
 
     /**
-     * The same rows' lines by colour, a letter for what each leads to: Keeper,
-     * Bee, Session, Closed, window N's number; `.` for no line. Per row the
-     * rails, then the joint in to the row and on to its next sibling, then
-     * the line down.
+     * The same rows' lines by colour, a letter for the state of what each
+     * leads to: `!` waits, Failed, Working, background (G), Done, Idle, and
+     * Closed; `.` for no line. Per row the rails, then the joint in to the
+     * row and on to its next sibling, then the line down.
      */
     private fun tinted(folds: Map<String, Boolean> = emptyMap()): List<String> =
         treeRows(listOf(machine), folds).map { row ->
@@ -68,12 +77,12 @@ class TreeTest {
     private fun letter(tint: Tint?): String =
         when (tint) {
             null -> "."
-            Tint.Keeper -> "K"
-            Tint.Bee -> "B"
-            Tint.Session -> "S"
             Tint.Closed -> "C"
-            is Tint.Window -> "${tint.number}"
+            is Tint.State -> stateLetters.getValue(tint.state)
         }
+
+    private val stateLetters =
+        mapOf(BLOCKED to "!", FAILED to "F", WORKING to "W", BACKGROUND to "G", DONE to "D", IDLE to "I")
 
     @Test
     fun `sessions, their windows, panes and bees down to depth 3 hang from their parents`() {
@@ -104,42 +113,64 @@ class TreeTest {
         )
     }
 
+    /**
+     * A line has the state colour of what it leads to (src/sidebar.rs `tint`):
+     * a pane its agent's, a window its most urgent agent's, a session the
+     * most urgent of its own and its bees' down to the deepest, so a line
+     * waiting for the person (`!`) leads down to bee2.
+     */
     @Test
-    fun `each line has the colour of what it leads to`() {
-        val session = machine.sessions[4].copy(keeper = false)
+    fun `each line has the state colour of what it leads to`() {
         assertEquals(
             listOf(
-                // box: down to the keeper.
-                "  K",
-                // keeper: in from the box, on to the next root session; down to window 1.
-                " KS 1",
-                // Window 1, on to window 2; its pane; window 2, on to the bee; its pane.
-                "S 12 1",
-                "S2 1. .",
-                "S 2B 2",
-                "SB 2. .",
-                // The bee, the last of the keeper's: down to its window, whose line goes on to bee2.
-                "S B. 1",
-                "S. 1B 1",
-                "S.B 1. .",
-                // bee2, its window and pane, bee3, its window and pane.
-                "S. B. 1",
-                "S.. 1B 1",
-                "S..B 1. .",
-                "S.. B. 1",
-                "S... 1. 1",
-                "S.... 1. .",
-                // The other session, the last before the closed group.
-                " SC 1",
-                "C 1. 1",
-                "C. 1. .",
+                // box: down to the keeper, red for bee2 under it.
+                "  !",
+                // keeper: in from the box, on to the next root session (idle); down to window 1 at work.
+                " !I W",
+                // Window 1 on to window 2, a shell; its pane; window 2, on to the bee; its pane.
+                "I WI W",
+                "II W. .",
+                "I I! I",
+                "I! I. .",
+                // The bee, red for its bee2; down to its window, done, whose line goes on to bee2.
+                "I !. D",
+                "I. D! D",
+                "I.! D. .",
+                // bee2 waits, its window and pane; bee3, idle, its window and pane.
+                "I. !. !",
+                "I.. !I !",
+                "I..I !. .",
+                "I.. I. I",
+                "I... I. I",
+                "I.... I. .",
+                // The other session, a shell, the last before the closed group.
+                " IC I",
+                "C I. I",
+                "C. I. .",
                 " C. .",
             ),
             tinted(),
         )
-        assertEquals(Tint.Session, tintOf(session))
-        assertEquals(Tint.Keeper, tintOf(session.copy(keeper = true, depth = 1u)))
-        assertEquals(Tint.Bee, tintOf(session.copy(depth = 1u)))
+    }
+
+    /** In a window of two panes each pane's line has its own agent's colour, the window's its most urgent. */
+    @Test
+    fun `a window's panes each take their own state`() {
+        val split =
+            session("split", pane(0, "claude", 1, "web").doing(BLOCKED, 5), pane(1, "zsh", 1, "web"))
+        val rows = treeRows(listOf(machine.copy(sessions = listOf(split), closed = emptyList())), emptyMap())
+        val lines = rows.map { row -> row.lines.joint?.let { letter(it.to) + letter(it.next) } }
+        // box, the session, its window (down to its first pane), the waiting agent, the shell.
+        assertEquals(listOf(null, "!.", "!.", "!I", "I."), lines)
+        assertEquals("!", letter(rows[2].lines.down))
+    }
+
+    @Test
+    fun `a session's kind gives its symbol`() {
+        val session = machine.sessions[4]
+        assertEquals(Kind.Session, kindOf(session))
+        assertEquals(Kind.Keeper, kindOf(session.copy(keeper = true, depth = 1u)))
+        assertEquals(Kind.Bee, kindOf(session.copy(depth = 1u)))
     }
 
     @Test
@@ -235,7 +266,7 @@ class TreeTest {
             lines,
         )
         val starter = rows.filterIsInstance<Row.SessionRow>().single { it.session.name == "laravel-rust-starter" }
-        assertEquals(Tint.Keeper, tintOf(starter.session))
+        assertEquals(Kind.Keeper, kindOf(starter.session))
     }
 
     @Test

@@ -249,4 +249,18 @@
     <string name="problem_server">The machine said: %1$s (HTTP %2$d).</string>
     <string name="problem_too_old">The imkr on the machine is too old for this: update it there.</string>
     <string name="problem_internal">The app\'s core failed: %1$s. This is a bug in imkr.</string>
+    <string name="legend">Symbols</string>
+    <string name="legend_what">What the session list\'s signs and colours mean</string>
+    <string name="legend_close">Close</string>
+    <string name="legend_working">An agent at work, in window 1</string>
+    <string name="legend_background">Its turn is over, a job of its own still runs</string>
+    <string name="legend_blocked">Waits for you: a question or a permission</string>
+    <string name="legend_failed">Failed</string>
+    <string name="legend_done">Done, not looked at yet</string>
+    <string name="legend_idle">Idle</string>
+    <string name="legend_keeper">A keeper: it starts bees and hands them work</string>
+    <string name="legend_bee">Before a name: a bee, a session a keeper started</string>
+    <string name="legend_hive">After the circles: the sessions under it, in the colour of the most urgent state among them, and how many are in it (3 at work, 1 waits)</string>
+    <string name="legend_questions">Open questions: a tap opens them</string>
+    <string name="legend_lines">A line has the colour of the state of what it leads to</string>
 </resources>
