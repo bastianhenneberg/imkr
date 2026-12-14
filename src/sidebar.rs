@@ -179,6 +179,9 @@ struct Icons {
     window: &'static str,
     /// A pane without an agent: the app's prompt, `md-console_line`.
     shell: &'static str,
+    /// A session's open questions: Material's `contact_support`, the
+    /// app's, `md-comment_question`.
+    questions: &'static str,
 }
 
 impl Icons {
@@ -191,6 +194,7 @@ impl Icons {
                 later: "\u{F0150}",
                 window: "\u{F0614}",
                 shell: "\u{F07B7}",
+                questions: "\u{F0817}",
             }
         } else {
             Icons {
@@ -200,6 +204,7 @@ impl Icons {
                 later: crate::protocol::LATER_MARK,
                 window: "",
                 shell: "$",
+                questions: "?",
             }
         }
     }
@@ -1165,10 +1170,7 @@ fn draw_node(
             .iter()
             .map(|(rail, color)| Span::styled(*rail, Style::new().fg(*color)))
             .collect();
-        spans.push(Span::styled(
-            fit(&note, width.saturating_sub(2 * text.len())),
-            dim,
-        ));
+        spans.extend(fit_spans(note, width.saturating_sub(2 * text.len())));
         out.push((Line::from(spans), target));
     }
     for (n, kid) in tree.kids.iter().enumerate() {
@@ -1178,13 +1180,51 @@ fn draw_node(
 }
 
 /// A line's spans, what stands at its right edge, what a click on it does
-/// and the lines under it.
+/// and the lines under it, each as its spans.
 type Drawn = (
     Vec<Span<'static>>,
     Vec<Span<'static>>,
     Option<Target>,
-    Vec<String>,
+    Vec<Vec<Span<'static>>>,
 );
+
+/// The keys that open this session's questions, as the sidebar names them
+/// under its line.
+const QUESTIONS_KEY: &str = "Ctrl+B K";
+
+/// The button a session's open questions are drawn as, in the accent's
+/// colours: ` ?2 `, with a Nerd Font the app's speech bubble ` 󰠗 2 `. Its
+/// span is this text alone, which is how a click finds it.
+fn questions_chip(questions: usize, nerd_font: bool) -> String {
+    // A Nerd Font's icon is drawn up to two cells wide over the space after it.
+    let icon = Icons::new(nerd_font).questions;
+    let space = if nerd_font { " " } else { "" };
+    format!(" {icon}{space}{questions} ")
+}
+
+/// `spans` cut to `room` cells, an ellipsis where they are cut.
+fn fit_spans(spans: Vec<Span<'static>>, room: usize) -> Vec<Span<'static>> {
+    let mut left = room;
+    let mut out = Vec::new();
+    let total: usize = spans.iter().map(|s| s.content.chars().count()).sum();
+    if total <= room {
+        return spans;
+    }
+    for span in spans {
+        if left == 0 {
+            break;
+        }
+        let n = span.content.chars().count();
+        if n < left {
+            left -= n;
+            out.push(span);
+        } else {
+            out.push(Span::styled(fit(&span.content, left), span.style));
+            left = 0;
+        }
+    }
+    out
+}
 
 /// What goes on in the sessions under session `i` in the tree (those after
 /// it while deeper, its bees down to the deepest), after its own dots: a
@@ -1249,11 +1289,12 @@ fn session_line(data: &Data, i: usize, room: usize) -> Drawn {
     } else {
         Style::new()
     };
-    // A span of its own: a click on it opens the questions.
-    let asks = if session.questions > 0 {
-        format!("?{} ", session.questions)
+    // A button of its own, a space after it: a click on it opens the
+    // questions.
+    let (asks, gap) = if session.questions > 0 {
+        (questions_chip(session.questions, data.nerd_font), " ")
     } else {
-        String::new()
+        (String::new(), "")
     };
     // What it is, as the app shows it: a keeper's, a bee, or a session of
     // its own; in a keeper's colour but for one of its own.
@@ -1275,7 +1316,12 @@ fn session_line(data: &Data, i: usize, room: usize) -> Drawn {
     badge.extend(below_marks(&data.sessions, i, icons.bee));
     let badge_width: usize = badge.iter().map(|(_, b)| b.chars().count()).sum();
     let room = room.saturating_sub(
-        badge_width + 1 + asks.chars().count() + kind.chars().count() + flag.chars().count(),
+        badge_width
+            + 1
+            + asks.chars().count()
+            + gap.len()
+            + kind.chars().count()
+            + flag.chars().count(),
     );
     let name = fit(&session.name, room);
     // A worker from another machine names it after its own name, the name
@@ -1286,8 +1332,13 @@ fn session_line(data: &Data, i: usize, room: usize) -> Drawn {
             room.saturating_sub(name.chars().count()),
         )
     });
+    let chip = Style::new()
+        .fg(t.on_accent)
+        .bg(t.accent)
+        .add_modifier(Modifier::BOLD);
     let spans = vec![
-        Span::styled(asks, style.fg(t.accent)),
+        Span::styled(asks, chip),
+        Span::raw(gap),
         Span::styled(kind, kind_style),
         Span::styled(flag, style.fg(t.accent)),
         // A keeper's name in its symbol's colour, as in the app.
@@ -1306,7 +1357,21 @@ fn session_line(data: &Data, i: usize, room: usize) -> Drawn {
     };
     // Its orchestrator is not above it: somewhere else, gone, or it is a
     // keeper, which heads its own tree.
-    let notes = session.by.iter().cloned().collect();
+    let mut notes: Vec<Vec<Span<'static>>> = session
+        .by
+        .iter()
+        .map(|by| vec![Span::styled(by.clone(), dim)])
+        .collect();
+    // For this session the key that opens its questions, under its line.
+    if session.current && session.questions > 0 {
+        notes.push(vec![
+            Span::styled(
+                QUESTIONS_KEY,
+                Style::new().fg(t.accent).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(" answers", dim),
+        ]);
+    }
     (spans, right, target, notes)
 }
 
@@ -1366,10 +1431,10 @@ fn pane_line(data: &Data, i: usize, pane: &PaneLeaf, numbered: bool, room: usize
     };
     let mut notes = Vec::new();
     if pane.state.is_some() && !pane.title.is_empty() {
-        notes.push(pane.title.clone());
+        notes.push(vec![Span::styled(pane.title.clone(), dim)]);
     }
     if pane.focused && !pane.meta.is_empty() {
-        notes.push(pane.meta.clone());
+        notes.push(vec![Span::styled(pane.meta.clone(), dim)]);
     }
     (spans, vec![Span::styled(age, dim)], target, notes)
 }
@@ -1534,13 +1599,14 @@ pub fn target_at(data: &Data, area: Rect, pos: Position, scroll: usize) -> Optio
     let row = usize::from(pos.y - inner.y) + scroll;
     let lines = lines(data, inner.width);
     let (line, target) = lines.get(row)?;
-    // On a session's `?N` its questions, beside it the session.
+    // On a session's questions button its questions, beside it the session.
     if let Some(Target::Session(i)) = target {
         let col = usize::from(pos.x - inner.x);
+        let chip = questions_chip(data.sessions[*i].questions, data.nerd_font);
         let mut at = 0;
         for span in &line.spans {
             let width = span.width();
-            if span.content.contains('?') && (at..at + width).contains(&col) {
+            if span.content == chip && (at..at + width).contains(&col) {
                 return Some(Target::SessionQuestions(*i));
             }
             at += width;
@@ -2022,7 +2088,7 @@ mod tests {
         // A keeper's session carries its mark.
         // And its open questions to the user.
         // A click on them opens them.
-        assert_eq!(find("?2 ⚑ imker").unwrap().1, Some(Target::Questions));
+        assert_eq!(find(" ?2  ⚑ imker").unwrap().1, Some(Target::Questions));
         assert_eq!(find("└ ◷ worker").unwrap().1, Some(Target::Session(1)));
         // No line in for the one whose orchestrator is not above it.
         assert!(
@@ -2144,7 +2210,7 @@ mod tests {
             .into_iter()
             .map(|(line, target)| (line.to_string(), target))
             .collect();
-        let line = rows.iter().find(|(l, _)| l.starts_with("?3 imker"));
+        let line = rows.iter().find(|(l, _)| l.starts_with(" ?3  imker"));
         assert_eq!(
             line.map(|r| r.1),
             Some(Some(Target::Questions)),
@@ -2159,7 +2225,7 @@ mod tests {
             .into_iter()
             .map(|(line, target)| (line.to_string(), target))
             .collect();
-        let other = rows.iter().find(|(l, _)| l.starts_with("?2 bee"));
+        let other = rows.iter().find(|(l, _)| l.starts_with(" ?2  bee"));
         assert_eq!(
             other.map(|r| r.1),
             Some(Some(Target::Session(1))),
@@ -2174,6 +2240,114 @@ mod tests {
         let head = rows.iter().find(|(l, _)| l.starts_with("imker"));
         assert_eq!(head.map(|r| r.1), Some(None), "{rows:#?}");
         assert!(!rows.iter().any(|(l, _)| l.contains('?')), "{rows:#?}");
+    }
+
+    /// A session's open questions are a button: the accent behind them,
+    /// with or without a Nerd Font, and a click on it opens them. The
+    /// tally of the bees under a session (`» ?1`) is text, and a click on
+    /// it goes to the session. Under this session only, the key that
+    /// opens its questions; a click there opens them too.
+    #[test]
+    fn a_sessions_questions_are_a_button_and_its_key_stands_under_it() {
+        let t = theme::current();
+        let mut data = data();
+        data.tab = Some(Tab::Sessions);
+        let bee = |name: &str| SessionRow {
+            depth: 1,
+            questions: 1,
+            ..row(name)
+        };
+        data.sessions = vec![
+            SessionRow {
+                current: true,
+                keeper: true,
+                questions: 2,
+                ..row("imkr")
+            },
+            bee("docs"),
+            SessionRow {
+                keeper: true,
+                questions: 1,
+                ..row("site")
+            },
+            bee("hero"),
+        ];
+        let area = Rect::new(0, 0, 40, 20);
+        for nerd_font in [false, true] {
+            data.nerd_font = nerd_font;
+            let width = Block::bordered().inner(area).width;
+            let rows = lines(&data, width);
+            let row_of = |name: &str| {
+                rows.iter()
+                    .position(|(line, _)| text(line).contains(name))
+                    .unwrap_or_else(|| panic!("{name}: {rows:#?}"))
+            };
+            // The span `matches` picks on row `y`, and the column it starts at.
+            let span_at = |y: usize, matches: &dyn Fn(&Span) -> bool| {
+                let mut col = 0;
+                for span in &rows[y].0.spans {
+                    if matches(span) {
+                        return (col, span.clone());
+                    }
+                    col += span.width();
+                }
+                panic!("not on row {y}: {:#?}", rows[y]);
+            };
+            let click = |x: usize, y: usize| {
+                // One row down for the tab bar, one cell in for the border.
+                let pos =
+                    Position::new(u16::try_from(x + 1).unwrap(), u16::try_from(y + 2).unwrap());
+                target_at(&data, area, pos, 0)
+            };
+            let button = Style::new()
+                .fg(t.on_accent)
+                .bg(t.accent)
+                .add_modifier(Modifier::BOLD);
+            for (name, n) in [("imkr", 2), ("docs", 1), ("site", 1), ("hero", 1)] {
+                let y = row_of(&format!(" {name}"));
+                let (_, chip) = span_at(y, &|s| s.content == questions_chip(n, nerd_font));
+                assert_eq!(chip.style, button, "{name}");
+            }
+            // Another session's button opens its questions, its name goes
+            // there.
+            let site = row_of(" site");
+            let (x, chip) = span_at(site, &|s| s.content == questions_chip(1, nerd_font));
+            assert_eq!(click(x, site), Some(Target::SessionQuestions(2)));
+            assert_eq!(
+                click(x + chip.width() - 1, site),
+                Some(Target::SessionQuestions(2))
+            );
+            assert_eq!(click(x + chip.width() + 2, site), Some(Target::Session(2)));
+            // Its tally of hero's question is text, not a button.
+            let (x, tally) = span_at(site, &|s| {
+                s.content.trim() == "?1" && s.content != questions_chip(1, nerd_font)
+            });
+            assert_eq!(tally.style.bg, None, "{tally:?}");
+            assert_eq!(click(x, site), Some(Target::Session(2)));
+            // The key under this session's line, nowhere else.
+            let keys: Vec<usize> = rows
+                .iter()
+                .enumerate()
+                .filter(|(_, (line, _))| text(line).contains("Ctrl+B K answers"))
+                .map(|(y, _)| y)
+                .collect();
+            assert_eq!(keys, [row_of(" imkr") + 1], "{rows:#?}");
+            let (_, key) = span_at(keys[0], &|s| s.content == "Ctrl+B K");
+            assert_eq!(key.style.fg, Some(t.accent));
+            assert_eq!(rows[keys[0]].1, Some(Target::Questions));
+        }
+        // Without questions, neither the button nor the key.
+        for session in &mut data.sessions {
+            session.questions = 0;
+        }
+        let rows = lines(&data, 38);
+        assert!(
+            !rows.iter().any(|(line, _)| {
+                let text = text(line);
+                text.contains('?') || text.contains("Ctrl+B K")
+            }),
+            "{rows:#?}"
+        );
     }
 
     /// In the list of sessions a click on another session's `?N` opens
@@ -2199,7 +2373,7 @@ mod tests {
             .collect();
         let y = text
             .iter()
-            .position(|l| l.contains("?1 plain"))
+            .position(|l| l.contains(" ?1  plain"))
             .expect("?1 plain");
         let x = text[y].chars().position(|c| c == '?').unwrap();
         let at = |x: usize| {
@@ -2481,7 +2655,7 @@ mod tests {
         data.sessions[0].questions = 2;
         data.view = SessionsView::All;
         let tree = tree_text(&lines(&data, 28));
-        assert!(tree.contains(&"├ ?2 ⚑ imkr               ❶".to_owned()));
+        assert!(tree.contains(&"├  ?2  ⚑ imkr             ❶".to_owned()));
         assert!(
             !tree.iter().any(|l| l.starts_with("elsewhere")),
             "{tree:#?}"
@@ -2710,7 +2884,8 @@ mod tests {
             tree,
             [
                 "⌂ codingmachine",
-                "├ ?1 ⚑ imkr           ❶ » ◆1",
+                "├  ?1  ⚑ imkr         ❶ » ◆1",
+                "│ │ Ctrl+B K answers",
                 "│ ├ 1 ● claude           40s",
                 "│ │   Orchestrating",
                 "│ │   opus 5.5 · 300k",
@@ -2854,7 +3029,8 @@ mod tests {
             tree_text(&rows),
             [
                 "⌂ codingmachine",
-                "├ ?1 \u{F10F2} imkr           \u{F0CA0} \u{F0FA1} ◆1",
+                "├  \u{F0817} 1  \u{F10F2} imkr        \u{F0CA0} \u{F0FA1} ◆1",
+                "│ │ Ctrl+B K answers",
                 "│ ├ \u{F0614} 1 ● claude         40s",
                 "│ │   Orchestrating",
                 "│ │   opus 5.5 · 300k",
