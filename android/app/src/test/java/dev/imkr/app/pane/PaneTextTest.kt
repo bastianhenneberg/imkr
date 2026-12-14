@@ -5,6 +5,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onRoot
@@ -90,6 +92,38 @@ class PaneTextTest {
         cursor = PaneCursor(shell.length.toUInt(), 0u)
         compose.waitForIdle()
         assertEquals(atPrompt, view.x)
+    }
+
+    /** The rows of pixels with something drawn on them, as a share of the pane's height from its top. */
+    private fun drawnRows(): List<Float> {
+        val image = compose.onRoot().captureToImage().toPixelMap()
+        val background = image[image.width - 1, image.height - 1]
+        return (0 until image.height)
+            .filter { y -> (0 until image.width).any { x -> image[x, y] != background } }
+            .map { it / image.height.toFloat() }
+    }
+
+    /**
+     * Ctrl-L in a shell (#1828): the old screen went into the history and the prompt is the screen's top row,
+     * nothing below it. As a terminal shows it, the prompt is at the top of an empty screen; the old text is
+     * in the history above, read by dragging down.
+     */
+    @Test
+    fun `after ctrl-l the prompt is at the top, the old text above it in the history`() {
+        val old = List(60) { "old output line $it" }
+        val text = (old + "$ ").joinToString("\n")
+        val cursor = PaneCursor(text.length.toUInt(), 0u)
+        val shown = PaneShown(AnnotatedString(text), cursor, screenTop = 60)
+        compose.setContent { PaneText(shown, view, {}, {}, Modifier.size(300.dp, 400.dp)) }
+        compose.waitForIdle()
+        val drawn = drawnRows()
+        assertTrue("nothing drawn", drawn.isNotEmpty())
+        // The prompt's row alone: 400 dp hold some 25 rows at 12 sp.
+        assertTrue("drawn down to ${drawn.last()} of the height", drawn.last() < 0.1f)
+        compose.onRoot().performTouchInput { swipeDown() }
+        compose.waitForIdle()
+        assertTrue("${view.up}", view.up > 0f)
+        assertTrue("the history shows when dragged down", drawnRows().any { it > 0.5f })
     }
 
     /** Lines [from] to [from] + 199 of a pane's history, as the phone holds them. */

@@ -311,9 +311,9 @@ GET  /api/state/live                   (Server-Sent Events)
 POST /api/send   {&quot;session&quot;, &quot;pane&quot;, &quot;text&quot;, &quot;enter&quot;, &quot;host&quot;?}   Authorization: Bearer &lt;token&gt;
 POST /api/keys   {&quot;session&quot;, &quot;pane&quot;, &quot;keys&quot;: [&quot;esc&quot;, &quot;ctrl-c&quot;, …], &quot;host&quot;?}
 POST /api/read   {&quot;session&quot;, &quot;pane&quot;, &quot;lines&quot;?, &quot;host&quot;?, &quot;fit&quot;?: {&quot;cols&quot;, &quot;rows&quot;}, &quot;styled&quot;?, &quot;as_shown&quot;?}
-              →  {&quot;text&quot;: &quot;…&quot;, &quot;styles&quot;?: [[[start, end, fg, bg, attrs], …], …], &quot;cursor&quot;?: [line, chars] | null}
+              →  {&quot;text&quot;: &quot;…&quot;, &quot;styles&quot;?: [[[start, end, fg, bg, attrs], …], …], &quot;cursor&quot;?: [line, chars] | null, &quot;screen&quot;?: line}
 GET  /api/watch?session=S&amp;pane=N[&amp;host=H][&amp;lines=N][&amp;cols=C&amp;rows=R][&amp;as_shown=1]   (Server-Sent Events)
-              →  event: screen   data: {&quot;drop&quot;, &quot;keep&quot;, &quot;tail&quot;, &quot;lines&quot;: [[text, [run, …]], …], &quot;cursor&quot;}
+              →  event: screen   data: {&quot;drop&quot;, &quot;keep&quot;, &quot;tail&quot;, &quot;lines&quot;: [[text, [run, …]], …], &quot;cursor&quot;, &quot;screen&quot;?}
               →  event: problem  data: {&quot;error&quot;: &quot;…&quot;}
 POST /api/release {&quot;session&quot;, &quot;pane&quot;, &quot;host&quot;?}
 GET  /api/tls    →  {&quot;host&quot;: null | &quot;192.168.1.20&quot;, &quot;port&quot;: 4658, &quot;fingerprint&quot;: &quot;3f9a…&quot;}
@@ -358,8 +358,12 @@ machine's pane imkr asks <code>imkr read --styled</code> there, which prints the
 width, the history too, and <code>cursor</code> says where the cursor is: its line in <code>text</code> and how many
 characters of that line lie before it, blanks past the line's end counted (a shell's prompt ends
 in one), or <code>null</code> while the program hides it (Claude Code draws its own). Empty rows at the end
-are left out only below the cursor. For another machine's pane it is <code>imkr read --as-shown</code>
-there; an imkr too old for it joins the rows and leaves <code>cursor</code> out.</p>
+are left out only below the cursor. <code>screen</code> is the line the terminal's screen begins at (0 when
+it begins above the lines read), the history above it: a terminal shows that line at its top, even
+with nothing below it. After Ctrl-L the old screen is history and the prompt the screen's top row,
+so a phone puts the prompt at the top of an empty screen rather than right under the old output.
+For another machine's pane it is <code>imkr read --as-shown</code> there; an imkr too old for it joins the
+rows and leaves <code>cursor</code> out, one a little newer leaves <code>screen</code> out.</p>
 <p><code>/api/watch</code> shows a pane live, for as long as the device keeps the connection open and stays
 paired. imkr reads the pane (its last <code>lines</code> lines, 200 by default, at most 2000) up to ten times
 a second, on another machine once a second, and sends a <code>screen</code> event only when something
@@ -370,8 +374,9 @@ own line, a new line at the bottom drops one at the top and sends the new one. A
 be read (its session ended) is one <code>problem</code> event; screens follow when it can be read again.
 With <code>cols</code> and <code>rows</code> the pane keeps that size for the device while it is watched, renewed
 every three seconds; <code>/api/release</code> gives it back. With <code>as_shown=1</code> the lines are the rows as
-the terminal shows them, and every <code>screen</code> event has <code>cursor</code> as <code>/api/read</code> says it, whole,
-also when only the cursor moved (then with no lines); without, <code>cursor</code> is <code>null</code>. A comment line
+the terminal shows them, and every <code>screen</code> event has <code>cursor</code> and <code>screen</code> as <code>/api/read</code> says
+them, whole, also when only they changed (then with no lines); without, <code>cursor</code> is <code>null</code> and
+<code>screen</code> left out. A comment line
 keeps a quiet connection open every 15 seconds.</p>
 <p><code>/api/state/live</code> is how the apps keep the session list and a pane's window tabs current: one
 connection, quiet while nothing changes, instead of asking for <code>/api/state</code> every five seconds
@@ -490,7 +495,10 @@ sideways (and up into its history). Pinch to zoom where your fingers are; double
 overview — the whole width on the screen — and again for 12 sp at the left edge and the bottom
 line, where the prompt is. At the bottom line the view moves sideways by itself to keep the
 cursor on the screen, a shell's prompt and what is typed after it; reading further up it stays
-where you put it. Upright and sideways, with the key bar and the line to type below.</p>
+where you put it. At the bottom line the pane's screen begins at the top, as in a terminal: after
+Clear (Ctrl-L) the prompt stands at the top of an empty screen, and the old output is in the
+history above it, a swipe down away; <code>clear</code> throws the history away as well. Upright and
+sideways, with the key bar and the line to type below.</p>
 <p>A shell draws its prompt anew whenever its pane changes size — the phone opening the pane, the
 keyboard coming or going. Where the prompt is longer than the phone is wide, zsh leaves the part
 of the old prompt that wrapped standing above the new one, so a prompt can show twice, and back at

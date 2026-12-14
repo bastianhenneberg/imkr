@@ -146,9 +146,9 @@ GET  /api/state/live                   (Server-Sent Events)
 POST /api/send   {"session", "pane", "text", "enter", "host"?}   Authorization: Bearer <token>
 POST /api/keys   {"session", "pane", "keys": ["esc", "ctrl-c", …], "host"?}
 POST /api/read   {"session", "pane", "lines"?, "host"?, "fit"?: {"cols", "rows"}, "styled"?, "as_shown"?}
-              →  {"text": "…", "styles"?: [[[start, end, fg, bg, attrs], …], …], "cursor"?: [line, chars] | null}
+              →  {"text": "…", "styles"?: [[[start, end, fg, bg, attrs], …], …], "cursor"?: [line, chars] | null, "screen"?: line}
 GET  /api/watch?session=S&pane=N[&host=H][&lines=N][&cols=C&rows=R][&as_shown=1]   (Server-Sent Events)
-              →  event: screen   data: {"drop", "keep", "tail", "lines": [[text, [run, …]], …], "cursor"}
+              →  event: screen   data: {"drop", "keep", "tail", "lines": [[text, [run, …]], …], "cursor", "screen"?}
               →  event: problem  data: {"error": "…"}
 POST /api/release {"session", "pane", "host"?}
 GET  /api/tls    →  {"host": null | "192.168.1.20", "port": 4658, "fingerprint": "3f9a…"}
@@ -197,8 +197,12 @@ The text joins a row that wraps with the next: a line is a line as the program w
 width, the history too, and `cursor` says where the cursor is: its line in `text` and how many
 characters of that line lie before it, blanks past the line's end counted (a shell's prompt ends
 in one), or `null` while the program hides it (Claude Code draws its own). Empty rows at the end
-are left out only below the cursor. For another machine's pane it is `imkr read --as-shown`
-there; an imkr too old for it joins the rows and leaves `cursor` out.
+are left out only below the cursor. `screen` is the line the terminal's screen begins at (0 when
+it begins above the lines read), the history above it: a terminal shows that line at its top, even
+with nothing below it. After Ctrl-L the old screen is history and the prompt the screen's top row,
+so a phone puts the prompt at the top of an empty screen rather than right under the old output.
+For another machine's pane it is `imkr read --as-shown` there; an imkr too old for it joins the
+rows and leaves `cursor` out, one a little newer leaves `screen` out.
 
 `/api/watch` shows a pane live, for as long as the device keeps the connection open and stays
 paired. imkr reads the pane (its last `lines` lines, 200 by default, at most 2000) up to ten times
@@ -210,8 +214,9 @@ own line, a new line at the bottom drops one at the top and sends the new one. A
 be read (its session ended) is one `problem` event; screens follow when it can be read again.
 With `cols` and `rows` the pane keeps that size for the device while it is watched, renewed
 every three seconds; `/api/release` gives it back. With `as_shown=1` the lines are the rows as
-the terminal shows them, and every `screen` event has `cursor` as `/api/read` says it, whole,
-also when only the cursor moved (then with no lines); without, `cursor` is `null`. A comment line
+the terminal shows them, and every `screen` event has `cursor` and `screen` as `/api/read` says
+them, whole, also when only they changed (then with no lines); without, `cursor` is `null` and
+`screen` left out. A comment line
 keeps a quiet connection open every 15 seconds.
 
 `/api/state/live` is how the apps keep the session list and a pane's window tabs current: one
@@ -344,7 +349,10 @@ sideways (and up into its history). Pinch to zoom where your fingers are; double
 overview — the whole width on the screen — and again for 12 sp at the left edge and the bottom
 line, where the prompt is. At the bottom line the view moves sideways by itself to keep the
 cursor on the screen, a shell's prompt and what is typed after it; reading further up it stays
-where you put it. Upright and sideways, with the key bar and the line to type below.
+where you put it. At the bottom line the pane's screen begins at the top, as in a terminal: after
+Clear (Ctrl-L) the prompt stands at the top of an empty screen, and the old output is in the
+history above it, a swipe down away; `clear` throws the history away as well. Upright and
+sideways, with the key bar and the line to type below.
 
 A shell draws its prompt anew whenever its pane changes size — the phone opening the pane, the
 keyboard coming or going. Where the prompt is longer than the phone is wide, zsh leaves the part

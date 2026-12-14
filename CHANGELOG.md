@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Clear (Ctrl-L) in a shell on the phone now leaves the prompt at the top of an empty screen, as a
+  terminal does. Ctrl-L moves the old screen into the history and puts the prompt on the screen's
+  top row. The app drew the history and the screen as one text from the bottom up, so the old
+  output stood right above the prompt as if nothing had been cleared (#1828). `/api/read`,
+  `/api/watch` and `imkr read --as-shown` now say which line the screen begins at (`screen`).
+  At the bottom line the app shows the screen from that line on, and the old output is a swipe
+  down away. An app or a machine from before this one works as it did.
+
 ## 0.21.190 — 2026-12-14
 
 - A Claude Code agent no longer stays blocked after its question was answered. With permissions

@@ -28,6 +28,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import uniffi.imkr_mobile.PaneCursor
 import uniffi.imkr_mobile.PaneFit
 import uniffi.imkr_mobile.PaneKey
+import uniffi.imkr_mobile.PaneScreen
 import uniffi.imkr_mobile.PaneSpan
 import uniffi.imkr_mobile.PaneUpdate
 import kotlin.time.Duration
@@ -41,6 +42,8 @@ data class PaneUiState(
     val spans: List<PaneSpan> = emptyList(),
     /** Where the program's cursor is in [text]; `null` while it hides it, or the machine is too old to say. */
     val cursor: PaneCursor? = null,
+    /** The line of [text] the pane's screen begins at, the history above; `null` when the machine is too old to say. */
+    val screenTop: Int? = null,
     /** The latest read failed: [text] may be old, or there is none. */
     val readProblem: Problem? = null,
     /** Something is being typed into the pane. */
@@ -185,6 +188,7 @@ class PaneViewModel(
                 text = read.text,
                 spans = read.spans,
                 cursor = read.cursor,
+                screenTop = read.screenTop,
                 readProblem = read.problem,
                 sending = typed.sending,
                 sendProblem = typed.problem,
@@ -330,7 +334,7 @@ class PaneViewModel(
 
                         is PaneUpdate.Screen -> {
                             val screen = update.screen
-                            Reading(withoutBlankEnd(screen.text, screen.cursor), screen.spans, screen.cursor)
+                            screen.reading()
                         }
 
                         // What /api/read says for the same: the machine's words.
@@ -360,7 +364,7 @@ class PaneViewModel(
         return when (answer) {
             is Answer.Ok -> {
                 val screen = answer.value
-                Reading(withoutBlankEnd(screen.text, screen.cursor), screen.spans, screen.cursor)
+                screen.reading()
             }
 
             is Answer.Err -> {
@@ -379,6 +383,7 @@ class PaneViewModel(
         val text: String? = null,
         val spans: List<PaneSpan> = emptyList(),
         val cursor: PaneCursor? = null,
+        val screenTop: Int? = null,
         val problem: Problem? = null,
         val unpaired: Boolean = false,
     )
@@ -390,6 +395,8 @@ class PaneViewModel(
     )
 
     private companion object {
+        fun PaneScreen.reading() = Reading(withoutBlankEnd(text, cursor), spans, cursor, screenTop?.toInt())
+
         fun failed(problem: Problem) =
             when (problem) {
                 Problem.NotPaired -> Typing(unpaired = true)

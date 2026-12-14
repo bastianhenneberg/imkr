@@ -6,8 +6,10 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
@@ -43,6 +45,8 @@ import uniffi.imkr_mobile.PaneFit
  * computer's width and is wider than the screen.
  * The program's cursor is a honey block where typing shows; at the bottom
  * line the view moves sideways to keep it on screen.
+ * At the bottom line the pane's screen begins at the top, as in a terminal: after Ctrl-L the prompt on an
+ * empty screen, the old text above it in the history, read by dragging down.
  * A drag past the text's top or bottom turns [onWheel] (notches, positive
  * up), one notch per line: a full screen agent scrolls its own transcript,
  * which the text does not hold. New text does not move the lines being
@@ -61,13 +65,16 @@ fun PaneText(
 ) {
     val (text, cursor) = shown
     val measurer = rememberTextMeasurer(cacheSize = 0)
-    val layout = remember(text) { measurer.measure(text, STYLE, softWrap = false) }
     val cell = remember(measurer) { measurer.cell() }
+    // The rows the phone shows at the readable size: the pane's screen from its top line on fills them.
+    var rows by remember { mutableIntStateOf(0) }
+    val onScreen = remember(shown, rows) { shown.onScreen(rows) }
+    val layout = remember(onScreen) { measurer.measure(onScreen, STYLE, softWrap = false) }
     val current by rememberUpdatedState(layout)
     val reportFit by rememberUpdatedState(onFit)
     val wheel by rememberUpdatedState(onWheel)
     val notches = remember(view) { Notches { cell.height * view.zoom } }
-    val lines = remember(text) { text.text.lines() }
+    val lines = remember(onScreen) { onScreen.text.lines() }
     val seen = remember { Seen(lines) }
     val block = remember(layout, cursor, cell) { cursor?.let { layout.block(it, cell) } }
     val shownBlock by rememberUpdatedState(block)
@@ -88,7 +95,9 @@ fun PaneText(
             .clipToBounds()
             .onSizeChanged {
                 seen.viewport = it.toSize()
-                reportFit(phoneFit(it.toSize(), cell))
+                val fit = phoneFit(it.toSize(), cell)
+                rows = fit.rows.toInt()
+                reportFit(fit)
                 seen.reveal(shownBlock, view, current.size.toSize())
             }.semantics { this.text = AnnotatedString(text.text) }
             .pointerInput(view) {

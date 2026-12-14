@@ -764,6 +764,27 @@ class ScreenshotTest {
     }
 
     /**
+     * Ctrl-L in a shell at the phone's size (#1828): the old rows went into
+     * the history, the prompt is the screen's top row. As in a terminal it
+     * is at the top of an empty screen, not right under the old rows.
+     */
+    @Test
+    fun `a shell after ctrl-l shows its prompt at the top of an empty screen`() {
+        compose.setContent {
+            var state by remember { mutableStateOf(PaneUiState(text = "")) }
+            val actions =
+                object : PaneActions by paneActions {
+                    override fun fit(fit: PaneFit) {
+                        state = clearedAt(fit.cols.toInt())
+                    }
+                }
+            ImkrTheme { PaneScreen(PaneHeading("zsh in imkr"), state, TextFieldState(), actions) }
+        }
+        compose.waitForIdle()
+        compose.onRoot().captureRoboImage("src/test/screenshots/pane_shell_phone_cleared.png")
+    }
+
+    /**
      * "Phone size" off, a shell at the computer's 302 columns with a long
      * command typed: at the bottom line the view moved right to the cursor.
      */
@@ -936,6 +957,22 @@ private fun shellAt(cols: Int): Pair<String, PaneCursor> {
     val last = (SHELL_PROMPT + typed).length % cols
     val cursor = PaneCursor(text.length.toUInt(), (last - rows.last().length).coerceAtLeast(0).toUInt())
     return text to cursor
+}
+
+/**
+ * [shellAt] after Ctrl-L, as imkr sends it: its rows the history, then the
+ * screen ([PaneUiState.screenTop]) with the prompt alone on its top row, the
+ * cursor on the prompt's blank.
+ */
+private fun clearedAt(cols: Int): PaneUiState {
+    val (old, _) = shellAt(cols)
+    val prompt = SHELL_PROMPT.trimEnd()
+    val text = old + "\n" + prompt
+    return PaneUiState(
+        text = text,
+        cursor = PaneCursor(text.length.toUInt(), (SHELL_PROMPT.length - prompt.length).toUInt()),
+        screenTop = old.lines().size,
+    )
 }
 
 /** [text] broken into lines of at most [cols], the ones after the first indented by [indent]. */
