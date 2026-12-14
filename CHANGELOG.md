@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.185 — 2026-12-14
 
 - Sidebar: the session tree takes the app's colours from the theme. A keeper's name is in the
   colour of its hive (the theme's accent, honey in `imkr`), a machine and a window's number are
