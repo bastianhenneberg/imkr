@@ -352,6 +352,24 @@ val STATE =
     )
 
 /**
+ * [STATE] with a session of its own after the keeper and its bees on the
+ * paired machine: the gap between a machine's sessions under an open keeper.
+ */
+val KEEPER_THEN_SESSION =
+    STATE.copy(
+        machines =
+            STATE.machines.mapIndexed { i, machine ->
+                if (i > 0) {
+                    machine
+                } else {
+                    machine.copy(
+                        sessions = machine.sessions + session("web", pane(6, "zsh", 1, "web")),
+                    )
+                }
+            },
+    )
+
+/**
  * [STATE] with three sessions that wait: the keeper imkr asks, android4-design
  * is blocked, and on laptop "review" is blocked in its second window.
  */

@@ -159,6 +159,26 @@ class TreeTest {
         assertEquals(Tint.Machine(off = true), rows.first().lines.down)
     }
 
+    /**
+     * As the sidebar's empty row (src/sidebar.rs `draw_node`): a machine's session after its first stands a
+     * gap below what is above it, the machine's line passing through; its first and the bees have none.
+     */
+    @Test
+    fun `a machine's sessions after its first are set apart, its bees are not`() {
+        val gaps =
+            treeRows(listOf(machine), emptyMap())
+                .filterIsInstance<Row.SessionRow>()
+                .associate { it.session.name to it.gapLines }
+        val machineLine = Lines(listOf(Tint.Machine(false)))
+        assertEquals(
+            mapOf("keeper" to null, "bee" to null, "bee2" to null, "bee3" to null, "other" to machineLine),
+            gaps,
+        )
+        // Shut, the keeper's tree is one row: the gap is there all the same.
+        val shut = treeRows(listOf(machine), mapOf(Folds.session(machine.sessions[0]).first to false))
+        assertEquals(listOf(null, machineLine), shut.filterIsInstance<Row.SessionRow>().map { it.gapLines })
+    }
+
     /** In a window of two panes the lines to its panes have the window's colour, whatever its agents do. */
     @Test
     fun `a window's panes hang on lines in its colour`() {

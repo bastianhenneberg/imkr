@@ -44,6 +44,7 @@ import dev.imkr.app.questions.Entry
 import dev.imkr.app.questions.QuestionsActions
 import dev.imkr.app.questions.QuestionsScreen
 import dev.imkr.app.questions.QuestionsUiState
+import dev.imkr.app.sessions.Folds
 import dev.imkr.app.sessions.ListFilter
 import dev.imkr.app.sessions.SessionsActions
 import dev.imkr.app.sessions.SessionsBar
@@ -229,9 +230,10 @@ class ScreenshotTest {
     private fun sessions(
         name: String,
         folds: Map<String, Boolean>,
+        state: State = STATE,
     ) = capture(name) {
         val bar = SessionsBar("codingmachine", "Pixel 9")
-        SessionsScreen(bar, SessionsUiState.Shown(STATE, folds = folds), sessionActions)
+        SessionsScreen(bar, SessionsUiState.Shown(state, folds = folds), sessionActions)
     }
 
     @Test
@@ -338,6 +340,18 @@ class ScreenshotTest {
     @Config(qualifiers = NARROW)
     fun `sessions all open on a narrow phone`() =
         sessions("sessions_open_narrow", mapOf("closed:codingmachine" to true, "off:desktop" to true))
+
+    @Test
+    fun `an open keeper with its bees, a gap, the next session`() =
+        sessions("sessions_gap", mapOf("machine:laptop" to false), KEEPER_THEN_SESSION)
+
+    @Test
+    fun `every session shut, a gap between each`() =
+        sessions(
+            "sessions_gap_shut",
+            KEEPER_THEN_SESSION.machines.flatMap { it.sessions }.associate { Folds.session(it).first to false },
+            KEEPER_THEN_SESSION,
+        )
 
     @Test
     fun `sessions all shut`() =

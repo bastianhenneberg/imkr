@@ -1,9 +1,12 @@
 package dev.imkr.app.sessions
 
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -51,6 +55,13 @@ import uniffi.imkr_mobile.Session
  */
 private val FOLD_WIDTH = 32.dp
 
+/**
+ * The space above a machine's session that is not its first: about the
+ * sidebar's empty row, so an open keeper with its bees stands apart from
+ * the next session.
+ */
+internal val GAP = 16.dp
+
 /** How far from its arrow's middle the line of a session's fold button stops and starts. */
 private val ARROW_REACH = 7.dp
 
@@ -73,6 +84,7 @@ internal fun SessionRow(
     var menu by remember { mutableStateOf(false) }
     val laterLabel = stringResource(if (session.later == null) R.string.sessions_later else R.string.sessions_later_off)
     Column(Modifier.fillMaxWidth()) {
+        row.gapLines?.let { Gap(it, look) }
         Surface(
             color = Color.Transparent,
             modifier =
@@ -111,6 +123,27 @@ internal fun SessionRow(
         }
         ByLine(row, look)
     }
+}
+
+/**
+ * The empty space above a machine's session that is not its first, as the
+ * sidebar's empty row: [GAP] high, the lines above passing through it. A tap
+ * in it does nothing, as a click on the sidebar's: it takes the tap itself,
+ * else the row above or the session below would, as the nearest small
+ * target (see [NESTED_ROW]), and open what the finger was not on.
+ */
+@Composable
+private fun Gap(
+    lines: Lines,
+    look: TreeLook,
+) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(GAP)
+            .treeLines(lines, look)
+            .pointerInput(Unit) { detectTapGestures() },
+    )
 }
 
 /** Who opened the session, under it, when the machine says. */

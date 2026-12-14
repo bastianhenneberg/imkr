@@ -105,7 +105,9 @@ sealed interface Row {
     /**
      * A session; [byLines] for the line under it that says who started it.
      * Shut, [hidden] says what goes on in the sessions under it (its own
-     * agents keep their dots).
+     * agents keep their dots). [gapLines] for the empty space above a
+     * machine's session that is not its first, as the sidebar sets its
+     * sessions apart: the lines that pass through it.
      */
     data class SessionRow(
         val session: Session,
@@ -113,6 +115,7 @@ sealed interface Row {
         override val lines: Lines,
         val byLines: Lines?,
         val hidden: Summary = Summary.NONE,
+        val gapLines: Lines? = null,
     ) : Row
 
     /** A window of a session, the group its panes hang from. */
@@ -182,7 +185,7 @@ fun treeRows(
             val hidden = if (open) Summary.NONE else shutSummary(machine.sessions)
             add(Row.MachineRow(machine, home, open, Lines(emptyList(), down = own.takeIf { count > 0 }), hidden))
             roots.forEachIndexed { j, node ->
-                addSession(node, emptyList(), joint(own, j, count), Shape(folds, windows))
+                addSession(node, emptyList(), joint(own, j, count), Shape(folds, windows), gap = j > 0)
             }
             if (closed) addClosed(machine, own, folds)
         }
@@ -227,12 +230,16 @@ private fun joint(
     count: Int,
 ) = Joint(from, from.takeIf { i < count - 1 })
 
-/** A session with [rails] before it and its [joint] to its parent. */
+/**
+ * A session with [rails] before it and its [joint] to its parent; with [gap]
+ * set apart from what is above it, its parent's line passing through.
+ */
 private fun MutableList<Row>.addSession(
     node: Node,
     rails: List<Tint?>,
     joint: Joint,
     shape: Shape,
+    gap: Boolean = false,
 ) {
     val session = node.session
     val (key, starts) = Folds.session(session)
@@ -251,6 +258,7 @@ private fun MutableList<Row>.addSession(
             Lines(rails, joint, down),
             byLines = session.by?.let { Lines(under + down) },
             hidden = if (open) openSummary(node.below) else shutSummary(node.below),
+            gapLines = Lines(rails + joint.to).takeIf { gap },
         ),
     )
     windows.forEachIndexed { i, window ->
