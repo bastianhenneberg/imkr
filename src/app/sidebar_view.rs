@@ -1226,7 +1226,7 @@ mod tests {
             .into_iter()
             .find(|(_, t)| *t == Some(sidebar::Target::NextWaiting))
             .map(|(line, _)| line.to_string());
-        assert_eq!(elsewhere.as_deref(), Some("elsewhere ◆1"));
+        assert_eq!(elsewhere.as_deref(), Some("elsewhere ∴1"));
     }
 
     /// `m` in the sidebar shows this machine's sessions, then the next

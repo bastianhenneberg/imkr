@@ -416,15 +416,15 @@ fn legend_in(nerd: bool) -> Vec<Line<'static>> {
             .collect();
         lines.push(row(symbol, meaning));
     }
-    let keeper = format!("{} name", icons.keeper);
+    // What a session is in the text's colour: a colour tells a state.
     lines.push(row(
-        vec![Span::styled(keeper, Style::new().fg(t.accent))],
+        vec![Span::raw(format!("{} name", icons.keeper))],
         "a keeper: it starts bees and hands them work",
     ));
     if nerd {
         lines.push(row(
-            vec![Span::styled(icons.bee, Style::new().fg(t.accent))],
-            "before a name: a bee, a session a keeper started",
+            vec![Span::raw(format!("{} name", icons.bee))],
+            "a bee: a session a keeper started",
         ));
     }
     let bee = if nerd { icons.bee } else { HIVE_MARK };
@@ -441,13 +441,7 @@ fn legend_in(nerd: bool) -> Vec<Line<'static>> {
         "and how many are in that state (3 at work, 1 waits)",
     ));
     lines.push(row(
-        vec![Span::styled(
-            questions_chip(2, nerd),
-            Style::new()
-                .fg(t.on_accent)
-                .bg(t.accent)
-                .add_modifier(Modifier::BOLD),
-        )],
+        vec![Span::styled(questions_chip(2, nerd), chip_style())],
         "2 open questions: a click or Ctrl+B K opens them",
     ));
     lines.push(row(
@@ -717,21 +711,22 @@ fn tab_bar(data: &Data, width: u16) -> Option<Vec<(Tab, Span<'static>)>> {
                         parts.push(Span::styled(state.symbol(), state_style(state)));
                     }
                 }
+                // As a shut row: the questions button, then the bee for
+                // the sessions in their most urgent state, quiet ones left
+                // out.
                 Tab::Sessions => {
                     let questions: usize = data.sessions.iter().map(|s| s.questions).sum();
                     if questions > 0 {
                         parts.push(Span::styled(
-                            format!("?{questions}"),
-                            Style::new().fg(t.accent),
+                            questions_chip(questions, data.nerd_font),
+                            chip_style(),
                         ));
                     }
-                    let state = data
-                        .sessions
-                        .iter()
-                        .flat_map(|s| s.dots.iter().map(|(state, _)| *state))
-                        .min_by_key(|s| urgency(*s));
-                    if let Some(state) = shown(state) {
-                        parts.push(Span::styled(state.symbol(), state_style(state)));
+                    let shown_hive =
+                        hive_state(&data.sessions).filter(|(state, _)| *state != AgentState::Idle);
+                    if let Some((state, n)) = shown_hive {
+                        let (style, text) = bee_mark(state, n, data.nerd_font);
+                        parts.push(Span::styled(text, style));
                     }
                 }
                 Tab::Plugins => {
@@ -1081,18 +1076,19 @@ fn elsewhere_line(data: &Data, width: usize) -> Option<Row> {
     let (questions, blocked) = elsewhere(data)?;
     let t = theme::current();
     let mut spans = vec![Span::styled("elsewhere", Style::new().fg(t.muted))];
+    // As a shut row: the questions button, then a red bee for the
+    // sessions that wait for a yes.
     if questions > 0 {
+        spans.push(Span::raw(" "));
         spans.push(Span::styled(
-            format!(" ?{questions}"),
-            Style::new().fg(t.accent),
+            questions_chip(questions, data.nerd_font),
+            chip_style(),
         ));
     }
     if blocked > 0 {
-        let state = AgentState::Blocked;
-        spans.push(Span::styled(
-            format!(" {}{blocked}", state.symbol()),
-            state_style(state),
-        ));
+        let (style, text) = bee_mark(AgentState::Blocked, blocked, data.nerd_font);
+        spans.push(Span::raw(" "));
+        spans.push(Span::styled(text, style));
     }
     let mut used = 0;
     spans.retain(|span| {
@@ -1423,14 +1419,28 @@ fn below_marks(sessions: &[SessionRow], i: usize, nerd_font: bool) -> Vec<(Style
     let Some((state, n)) = hive_state(below) else {
         return Vec::new();
     };
+    vec![bee_mark(state, n, nerd_font)]
+}
+
+/// The bee for `n` sessions in `state`, in its colour (`hive_style`):
+/// `󰾡3`, `∴3` without a Nerd Font. No space after the bee: a Nerd Font's
+/// icon stays one cell wide when no space follows it.
+fn bee_mark(state: AgentState, n: usize, nerd_font: bool) -> (Style, String) {
     let bee = if nerd_font {
         Icons::new(true).bee
     } else {
         HIVE_MARK
     };
-    // No space after the bee: a Nerd Font's icon stays one cell wide when
-    // no space follows it.
-    vec![(hive_style(state), format!("{bee}{n}"))]
+    (hive_style(state), format!("{bee}{n}"))
+}
+
+/// The style of the questions button (`questions_chip`): the accent behind.
+fn chip_style() -> Style {
+    let t = theme::current();
+    Style::new()
+        .fg(t.on_accent)
+        .bg(t.accent)
+        .add_modifier(Modifier::BOLD)
 }
 
 /// A session's line in `room` cells: `?N` for its questions, ⚑ for a
@@ -1457,14 +1467,15 @@ fn session_line(data: &Data, i: usize, room: usize) -> Drawn {
         (String::new(), "")
     };
     // What it is, as the app shows it: a keeper's, a bee, or a session of
-    // its own; in a keeper's colour but for one of its own.
+    // its own; in the text's colour, so that a colour in the row always
+    // tells a state.
     let icons = Icons::new(data.nerd_font);
-    let (kind, kind_style) = if session.keeper {
-        (icons.keeper, style.fg(t.accent))
+    let kind = if session.keeper {
+        icons.keeper
     } else if session.depth > 0 {
-        (icons.bee, style.fg(t.accent))
+        icons.bee
     } else {
-        (icons.session, style)
+        icons.session
     };
     let kind = Icons::spaced(kind);
     let flag = if session.later {
@@ -1492,17 +1503,12 @@ fn session_line(data: &Data, i: usize, room: usize) -> Drawn {
             room.saturating_sub(name.chars().count()),
         )
     });
-    let chip = Style::new()
-        .fg(t.on_accent)
-        .bg(t.accent)
-        .add_modifier(Modifier::BOLD);
     let spans = vec![
-        Span::styled(asks, chip),
+        Span::styled(asks, chip_style()),
         Span::raw(gap),
-        Span::styled(kind, kind_style),
+        Span::styled(kind, style),
         Span::styled(flag, style.fg(t.accent)),
-        // A keeper's name in its symbol's colour, as in the app.
-        Span::styled(name, if session.keeper { kind_style } else { style }),
+        Span::styled(name, style),
         Span::styled(place, dim),
     ];
     let right = badge
@@ -2203,12 +2209,94 @@ mod tests {
             );
             assert_eq!(find(&questions_chip(2, nerd)).style.bg, Some(t.accent));
             let keeper = if nerd { "\u{F10F2} name" } else { "⚑ name" };
-            assert_eq!(find(keeper).style.fg, Some(t.accent));
+            assert_eq!(find(keeper).style.fg, None);
             // The bee before a name is the Nerd Font's alone.
-            let marked = legend.iter().any(|l| text(l).contains("before a name"));
+            let marked = legend.iter().any(|l| text(l).contains("a bee: a session"));
             assert_eq!(marked, nerd);
         }
         theme::set(theme::HONEY);
+    }
+
+    /// A bee at work whose own bee is done: its keeper's bee is yellow for
+    /// it (one at work), its own bee green (its bee is done), and the line
+    /// to it yellow, for the line counts the bee itself and the bee mark
+    /// only the bees under a row.
+    #[test]
+    fn a_bee_at_work_with_a_bee_that_is_done() {
+        let t = theme::Theme {
+            accent: Color::Rgb(136, 57, 239),
+            ..theme::HONEY
+        };
+        theme::set(t);
+        let agent = |name: &str, state: AgentState, depth: usize, id: PaneId| SessionRow {
+            depth,
+            dots: vec![(state, Some(1))],
+            panes: vec![leaf(id, 1, name, "claude", Some(state))],
+            ..row(name)
+        };
+        let mut data = data();
+        data.tab = Some(Tab::Sessions);
+        data.sessions = vec![
+            SessionRow {
+                keeper: true,
+                ..agent("imkr", AgentState::Working, 0, 1)
+            },
+            agent("api", AgentState::Working, 1, 2),
+            agent("api-tests", AgentState::Done, 2, 3),
+            agent("docs", AgentState::Done, 1, 4),
+        ];
+        let rows = lines(&data, 40);
+        let line = |name: &str| {
+            rows.iter()
+                .map(|(l, _)| l)
+                .find(|l| text(l).contains(name) && !text(l).contains("claude"))
+                .unwrap_or_else(|| panic!("{name}"))
+        };
+        let mark = |name: &str| line(name).spans.last().cloned().unwrap();
+        assert_eq!(mark(" imkr").content, "∴1");
+        assert_eq!(mark(" imkr").style, hive_style(AgentState::Working));
+        assert_eq!(mark(" api ").content, "∴1");
+        assert_eq!(mark(" api ").style, hive_style(AgentState::Done));
+        let joint = line(" api ")
+            .spans
+            .iter()
+            .find(|s| s.content.contains('├'))
+            .unwrap();
+        assert_eq!(joint.style.fg, Some(t.warning));
+        theme::set(theme::HONEY);
+    }
+
+    /// In a window of two panes each pane's line has its own agent's
+    /// colour, the window's line its most urgent agent's.
+    #[test]
+    fn a_windows_panes_each_take_their_own_state() {
+        let t = theme::current();
+        let mut data = data();
+        data.tab = Some(Tab::Sessions);
+        data.sessions = vec![SessionRow {
+            dots: vec![(AgentState::Blocked, Some(1))],
+            panes: vec![
+                leaf(1, 1, "web", "claude", Some(AgentState::Blocked)),
+                leaf(2, 1, "web", "zsh", None),
+            ],
+            ..row("split")
+        }];
+        let rows = lines(&data, 40);
+        let joint = |text: &str| {
+            let (line, _) = rows
+                .iter()
+                .find(|(l, _)| l.to_string().contains(text))
+                .unwrap_or_else(|| panic!("{text}"));
+            line.spans
+                .iter()
+                .find(|s| !s.content.trim().is_empty())
+                .unwrap()
+                .style
+                .fg
+        };
+        assert_eq!(joint("2 panes"), Some(t.danger));
+        assert_eq!(joint("◆ claude"), Some(t.danger));
+        assert_eq!(joint("$ zsh"), Some(t.muted));
     }
 
     /// Bug #1804: a bee waiting for a job in the background counts with
@@ -2754,8 +2842,22 @@ mod tests {
         // Git open: its rows only; window 2's agent waits (◆), a session
         // asks two questions and its agent waits too.
         assert_eq!(text(&data), ["Git  main", " M src/app.rs"]);
-        assert_eq!(bar(&data), " Win◆  Sess?2◆  Git  Files ");
+        // The shut Sessions tab as a shut row: the questions button and a
+        // red bee for the one session waiting; too wide with them, the bar
+        // gives up the room between its tabs.
+        assert_eq!(bar(&data), " Win◆ Sess ?2 ∴1 Git Files");
         assert!(bar(&data).chars().count() <= 28);
+        let part = |content: &str| {
+            tab_bar(&data, 28)
+                .unwrap()
+                .into_iter()
+                .find(|(_, span)| span.content == content)
+                .unwrap()
+                .1
+                .style
+        };
+        assert_eq!(part(" ?2 ").bg, Some(theme::current().accent));
+        assert_eq!(part("∴1"), hive_style(AgentState::Blocked));
         data.tab = Some(Tab::Sessions);
         assert_eq!(bar(&data), " Win◆  Sess  Git1  Files ");
         let rows = text(&data);
@@ -3004,7 +3106,7 @@ mod tests {
                 "  └ docs",
                 "    └ 1 $ zsh",
                 // imkr's question, android waiting; site only works.
-                "elsewhere ?1 ◆1",
+                "elsewhere  ?1  ∴1",
             ],
             "{tree:#?}"
         );
@@ -3018,15 +3120,15 @@ mod tests {
         // need an answer.
         data.sessions[4].dots = vec![(AgentState::Blocked, Some(1))];
         data.sessions[4].offline = true;
-        assert!(tree_text(&lines(&data, 28)).contains(&"elsewhere ?1 ◆1".to_owned()));
+        assert!(tree_text(&lines(&data, 28)).contains(&"elsewhere  ?1  ∴1".to_owned()));
         data.sessions[4].offline = false;
         assert!(
-            tree_text(&lines(&data, 28)).contains(&"elsewhere ?1 ◆2".to_owned()),
+            tree_text(&lines(&data, 28)).contains(&"elsewhere  ?1  ∴2".to_owned()),
             "{:#?}",
             tree_text(&lines(&data, 28))
         );
         data.sessions[4].dots = vec![(AgentState::Done, Some(1)), (AgentState::Failed, Some(2))];
-        assert!(tree_text(&lines(&data, 28)).contains(&"elsewhere ?1 ◆1".to_owned()));
+        assert!(tree_text(&lines(&data, 28)).contains(&"elsewhere  ?1  ∴1".to_owned()));
         // Nothing waits elsewhere: no line.
         data.sessions[0].questions = 0;
         data.sessions[1].dots.clear();
@@ -3109,7 +3211,7 @@ mod tests {
                 .iter()
                 .any(|l| l.contains("laptop") || l.contains("site"))
         );
-        assert_eq!(tree.last().unwrap(), "elsewhere ◆1", "{tree:#?}");
+        assert_eq!(tree.last().unwrap(), "elsewhere ∴1", "{tree:#?}");
         let heading = rows
             .iter()
             .find(|(_, t)| *t == Some(Target::SessionsView))
@@ -3130,7 +3232,7 @@ mod tests {
                 "⇄ laptop",
                 "└ site                      ❶",
                 "  └ 1 ● claude             40s",
-                "elsewhere ?1 ◆1"
+                "elsewhere  ?1  ∴1"
             ],
             "{tree:#?}"
         );
@@ -3434,10 +3536,12 @@ mod tests {
         ] {
             theme::set(t);
             let rows = lines(&data, 28);
+            // What a session is in the text's colour, a keeper too: in a
+            // row a colour tells a state.
             let keeper = span(&rows, "⚑ imkr", "imkr");
-            assert_eq!(keeper.fg, Some(t.accent));
+            assert_eq!(keeper.fg, None);
             assert_eq!(keeper.fg, span(&rows, "⚑ imkr", "⚑").fg);
-            assert_eq!(span(&rows, "⚑ starter", "starter").fg, Some(t.accent));
+            assert_eq!(span(&rows, "⚑ starter", "starter").fg, None);
             assert_eq!(span(&rows, "└ android", "android").fg, None);
             assert_eq!(span(&rows, "└ site", "site").fg, None);
             let machine = span(&rows, "⌂ codingmachine", "codingmachine");
@@ -3530,18 +3634,20 @@ mod tests {
         };
         assert_eq!(
             bar(&data),
-            " \u{F0614} ◆  \u{F018D} ?2◆  \u{F062C} Git  \u{F0256}  "
+            " \u{F0614} ◆  \u{F018D}  \u{F0817} 2 \u{F0FA1}1  \u{F062C} Git  \u{F0256}  "
         );
         data.tab = Some(Tab::Windows);
         assert_eq!(
             bar(&data),
-            " \u{F0614} Win  \u{F018D} ?2◆  \u{F062C} 1  \u{F0256}  "
+            " \u{F0614} Win  \u{F018D}  \u{F0817} 2 \u{F0FA1}1  \u{F062C} 1  \u{F0256}  "
         );
         let area = Rect::new(0, 0, 30, 20);
         let click = |x, y| target_at(&data, area, Position::new(x, y), 0);
         assert_eq!(click(2, 1), Some(Target::Tab(Tab::Windows)));
         assert_eq!(click(10, 1), Some(Target::Tab(Tab::Sessions)));
-        assert_eq!(click(17, 1), Some(Target::Tab(Tab::Git)));
-        assert_eq!(click(22, 1), Some(Target::Tab(Tab::Files)));
+        // On the Sessions tab's questions and bee: the tab.
+        assert_eq!(click(17, 1), Some(Target::Tab(Tab::Sessions)));
+        assert_eq!(click(20, 1), Some(Target::Tab(Tab::Git)));
+        assert_eq!(click(25, 1), Some(Target::Tab(Tab::Files)));
     }
 }
