@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Releases no longer stop at the Mac binary when GitHub is short of macOS runners. A job that
+  gets no runner for fifteen minutes is cancelled before it starts ("The job was not acquired by
+  Runner"); that happened to the Mac binary of seven releases from 0.21.155 to 0.21.194, and
+  each needed a manual rerun. A new workflow reruns the failed jobs of a release or CI run when
+  every one of them was cancelled that way, up to the third attempt; any other failure stays red
+  (#1836).
+
 ## 0.21.194 — 2026-12-14
 
 - App: after an open session of a machine the next one stands 16 dp apart, as the sidebar's
