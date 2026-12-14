@@ -4,12 +4,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -21,7 +19,7 @@ import androidx.compose.ui.unit.dp
 import dev.imkr.app.R
 import dev.imkr.app.ui.Glyphs
 import dev.imkr.app.ui.Honey
-import dev.imkr.app.ui.SymbolsFont
+import dev.imkr.app.ui.Symbol
 import dev.imkr.app.ui.appendWithSymbols
 import uniffi.imkr_mobile.AgentState
 
@@ -45,11 +43,11 @@ fun SymbolsLegend(modifier: Modifier = Modifier) {
             }
         }
         Entry(stringResource(R.string.legend_keeper)) {
-            Icon(painterResource(R.drawable.ic_keeper), null, tint = Honey.text, modifier = Modifier.width(ICON))
-            Text(" name", style = Mono, color = Honey.text, fontWeight = FontWeight.Bold)
+            Symbol(Glyphs.KEEPER, Honey.keeper, Modifier.width(ICON))
+            Text(" name", style = Mono, color = Honey.keeper, fontWeight = FontWeight.Bold)
         }
         Entry(stringResource(R.string.legend_bee)) {
-            Text(Glyphs.BEE, style = Mono.copy(fontFamily = SymbolsFont), color = Honey.text)
+            Symbol(Glyphs.BEE, Honey.keeper, Modifier.width(ICON))
             Text(" name", style = Mono, color = Honey.text, fontWeight = FontWeight.Bold)
         }
         Entry(stringResource(R.string.legend_hive)) {

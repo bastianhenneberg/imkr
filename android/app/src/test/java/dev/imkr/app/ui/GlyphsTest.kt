@@ -77,12 +77,12 @@ class GlyphsTest {
 
     @Test
     fun `windows have the TUI's colours`() {
-        // `Theme::palette`: blue, magenta, cyan, success, orange, warning, round again.
+        // `Theme::palette`: blue, magenta, cyan, success, orange, round again; not the keeper's honey.
         assertEquals(Color(97, 175, 239), Honey.window(1))
         assertEquals(Color(198, 120, 221), Honey.window(2))
         assertEquals(Color(86, 182, 194), Honey.window(3))
         assertEquals(Color(232, 145, 74), Honey.window(5))
-        assertEquals(Honey.window(1), Honey.window(7))
+        assertEquals(Honey.window(1), Honey.window(6))
     }
 
     /** The character at [codePoint], as the TUI writes it with `char::from_u32`. */

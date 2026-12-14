@@ -10,8 +10,11 @@ import androidx.compose.ui.graphics.Color
  * hues come from: a phone has no terminal palette to take them from.
  */
 object Honey {
-    /** `accent`, and `warning` (working agents): focused borders, keepers and bees. */
+    /** `accent`, and `warning` (working agents): focused borders. */
     val accent = Color(0xFFFABE00)
+
+    /** `keeper`: a keeper's hive and name and the bee before a bee's name, neither text nor a window. */
+    val keeper = accent
 
     /** `warning` dim, as a terminal draws it: agents waiting for a job in the background. */
     val accentDim = accent.copy(alpha = 0.55f)
@@ -44,9 +47,9 @@ object Honey {
     val surface = Color(0xFF282C34)
     val text = Color(0xFFDCDFE4)
 
-    /** The colour of window [n], the same as in the TUI (`Theme::workspace`). */
+    /** The colour of window [n], the same as in the TUI (`Theme::workspace`): never the keeper's honey. */
     fun window(n: Int): Color {
-        val palette = listOf(blue, magenta, cyan, success, orange, accent)
+        val palette = listOf(blue, magenta, cyan, success, orange)
         return palette[(maxOf(n, 1) - 1) % palette.size]
     }
 }

@@ -258,9 +258,9 @@
     <string name="legend_failed">Failed</string>
     <string name="legend_done">Done, not looked at yet</string>
     <string name="legend_idle">Idle</string>
-    <string name="legend_keeper">A keeper: it starts bees and hands them work</string>
-    <string name="legend_bee">A bee: a session a keeper started</string>
+    <string name="legend_keeper">A keeper, in the keeper\'s colour: it starts bees and hands them work</string>
+    <string name="legend_bee">A bee, its symbol in the keeper\'s colour: a session a keeper started</string>
     <string name="legend_hive">After the circles: the sessions under it, in the colour of the most urgent state among them, and how many are in it (3 at work, 1 waits)</string>
     <string name="legend_questions">Open questions: a tap opens them</string>
-    <string name="legend_lines">A line has the colour of the state of what it leads to</string>
+    <string name="legend_lines">A line has the colour of the state of what it leads to; a line several branches share takes, piece by piece, the colour of the branch at the end of that piece</string>
 </resources>

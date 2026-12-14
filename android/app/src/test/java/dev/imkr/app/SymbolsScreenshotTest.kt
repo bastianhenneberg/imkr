@@ -162,6 +162,36 @@ class SymbolsScreenshotTest {
     }
 
     /**
+     * The sidebar's `big_tree` (src/sidebar.rs tests): a keeper with three bees, one with a bee of its own,
+     * a window of two panes, an agent in every state, and a session of its own. A line its branches share
+     * takes, piece by piece, the colour of the branch at the piece's lower end.
+     */
+    @Test
+    fun `a bigger tree as the sidebar draws it`() {
+        val keeper =
+            session(
+                "imkr",
+                pane(0, "claude", 1, "imkr").doing(WORKING, SINCE),
+                pane(1, "claude", 2, "web").doing(BLOCKED, SINCE),
+                pane(2, "zsh", 2, "web"),
+                pane(3, "claude", 3, "docs").doing(DONE, SINCE),
+            ).copy(keeper = true)
+        val bee = { name: String, depth: UByte, id: Int, state: AgentState ->
+            session(name, pane(id, "claude", 1, name).doing(state, SINCE)).copy(depth = depth)
+        }
+        val sessions =
+            listOf(
+                keeper,
+                bee("api", 1u, 4, WORKING),
+                bee("api-tests", 2u, 5, FAILED),
+                bee("review", 1u, 6, IDLE),
+                bee("notes", 1u, 7, DONE),
+                session("site", pane(8, "zsh", 1, "site")),
+            )
+        show("symbols_big_tree", listOf(machine("codingmachine", sessions)), emptyMap())
+    }
+
+    /**
      * Shut rows: a keeper with a bee that asks keeps its own dots and adds the
      * questions under it as their button, then its bee; a shut machine a bee
      * for all of its sessions.

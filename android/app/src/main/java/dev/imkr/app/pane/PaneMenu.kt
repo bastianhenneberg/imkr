@@ -7,6 +7,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -17,6 +18,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import dev.imkr.app.R
+import dev.imkr.app.ui.Glyphs
+import dev.imkr.app.ui.MENU_SYMBOL
+import dev.imkr.app.ui.Symbol
 import dev.imkr.app.ui.Tipped
 import uniffi.imkr_mobile.CloseTarget
 import uniffi.imkr_mobile.PaneSplit
@@ -44,22 +48,25 @@ internal fun PaneMenu(
             }
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            val item = @Composable { text: Int, icon: Int, onClick: () -> Unit ->
+            val item = @Composable { text: Int, icon: @Composable () -> Unit, onClick: () -> Unit ->
                 DropdownMenuItem(
                     text = { Text(stringResource(text)) },
-                    leadingIcon = { Icon(painterResource(icon), contentDescription = null) },
+                    leadingIcon = icon,
                     onClick = {
                         open = false
                         onClick()
                     },
                 )
             }
-            item(R.string.pane_split_beside, R.drawable.ic_pane_next) { onSplit(PaneSplit.BESIDE) }
-            item(R.string.pane_split_below, R.drawable.ic_key_down) { onSplit(PaneSplit.BELOW) }
-            item(R.string.pane_new_window, R.drawable.ic_window) { onSplit(PaneSplit.WINDOW) }
+            val drawn = { icon: Int -> @Composable { Icon(painterResource(icon), contentDescription = null) } }
+            item(R.string.pane_split_beside, drawn(R.drawable.ic_pane_next)) { onSplit(PaneSplit.BESIDE) }
+            item(R.string.pane_split_below, drawn(R.drawable.ic_key_down)) { onSplit(PaneSplit.BELOW) }
+            // The sidebar's window symbol, as on a window's row.
+            val windowSymbol = @Composable { Symbol(Glyphs.WINDOW, LocalContentColor.current, size = MENU_SYMBOL) }
+            item(R.string.pane_new_window, windowSymbol) { onSplit(PaneSplit.WINDOW) }
             HorizontalDivider()
-            item(R.string.pane_close, R.drawable.ic_close) { onAsk(CloseTarget.Pane(heading.pane)) }
-            item(R.string.pane_close_window, R.drawable.ic_close) { onAsk(CloseTarget.Window(window)) }
+            item(R.string.pane_close, drawn(R.drawable.ic_close)) { onAsk(CloseTarget.Pane(heading.pane)) }
+            item(R.string.pane_close_window, drawn(R.drawable.ic_close)) { onAsk(CloseTarget.Window(window)) }
         }
     }
 }

@@ -13,6 +13,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -31,7 +32,10 @@ import androidx.compose.ui.unit.dp
 import dev.imkr.app.R
 import dev.imkr.app.sessions.SymbolsLegend
 import dev.imkr.app.ui.BAR_HEIGHT
+import dev.imkr.app.ui.Glyphs
 import dev.imkr.app.ui.Honey
+import dev.imkr.app.ui.MENU_SYMBOL
+import dev.imkr.app.ui.Symbol
 
 /**
  * What the settings show: the paired [machine], the name it lists this
@@ -106,7 +110,7 @@ fun SettingsScreen(
             ListItem(
                 headlineContent = { Text(stringResource(R.string.legend)) },
                 supportingContent = { Text(stringResource(R.string.legend_what)) },
-                leadingContent = { Icon(painterResource(R.drawable.ic_questions), contentDescription = null) },
+                leadingContent = { Symbol(Glyphs.QUESTIONS, LocalContentColor.current, size = MENU_SYMBOL) },
                 modifier = Modifier.clickable(role = Role.Button) { legend = true },
             )
             HorizontalDivider()

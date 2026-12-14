@@ -31,6 +31,21 @@ object Glyphs {
      */
     val BEE = String(Character.toChars(0xF0FA1))
 
+    /**
+     * The sidebar's other symbols with `nerd_font` (src/sidebar.rs `Icons`), the
+     * same code points, so both draw the same: a keeper's session
+     * (`md-hexagon_multiple_outline`), a session of its own (`md-console`), a
+     * window (`md-application_outline`), a shell (`md-console_line`), open
+     * questions (`md-comment_question`), marked for later (`md-clock_outline`).
+     * Drawn in [SymbolsFont].
+     */
+    val KEEPER = String(Character.toChars(0xF10F2))
+    val SESSION = String(Character.toChars(0xF018D))
+    val WINDOW = String(Character.toChars(0xF0614))
+    val SHELL = String(Character.toChars(0xF07B7))
+    val QUESTIONS = String(Character.toChars(0xF0817))
+    val LATER = String(Character.toChars(0xF0150))
+
     /** The machine this phone is paired with, and those it reaches (`App::machine_label`). */
     const val HOME = "⌂"
     const val AWAY = "⇄"

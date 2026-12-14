@@ -6,11 +6,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -22,7 +24,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -39,7 +40,8 @@ import dev.imkr.app.R
 import dev.imkr.app.pane.PaneAddress
 import dev.imkr.app.ui.Glyphs
 import dev.imkr.app.ui.Honey
-import dev.imkr.app.ui.SymbolsFont
+import dev.imkr.app.ui.MENU_SYMBOL
+import dev.imkr.app.ui.Symbol
 import dev.imkr.app.ui.appendWithSymbols
 import uniffi.imkr_mobile.Session
 
@@ -48,9 +50,6 @@ import uniffi.imkr_mobile.Session
  * around it, so the session's symbol is near.
  */
 private val FOLD_WIDTH = 32.dp
-
-/** The "later at the computer" mark after a session's name: smaller than its symbol, a mark on it. */
-private val LATER_ICON = 14.dp
 
 /** How far from its arrow's middle the line of a session's fold button stops and starts. */
 private val ARROW_REACH = 7.dp
@@ -153,7 +152,7 @@ private fun SessionMenu(
     DropdownMenu(expanded = open, onDismissRequest = onDismiss) {
         DropdownMenuItem(
             text = { Text(laterLabel) },
-            leadingIcon = { Icon(painterResource(R.drawable.ic_later), contentDescription = null) },
+            leadingIcon = { Symbol(Glyphs.LATER, LocalContentColor.current, size = MENU_SYMBOL) },
             onClick = {
                 onDismiss()
                 actions.later(session, session.later == null)
@@ -204,11 +203,19 @@ internal fun CloseSessionDialog(
     )
 }
 
+/** The colour of a session's symbol: the keeper's honey for a keeper's hive and a bee's bee, else the text's. */
+internal fun kindTone(kind: Kind): Color =
+    when (kind) {
+        Kind.Keeper, Kind.Bee -> Honey.keeper
+        Kind.Session -> Honey.text
+    }
+
 /**
  * One symbol for what the session is — a hive for a keeper, a bee for a
- * session another one started, else a terminal — the name in bold, both in
- * the text's colour, so that a colour in the row always tells a state; then
- * its agents' dots.
+ * session another one started, else a terminal — then the name in bold. A
+ * keeper's hive and name and a bee's bee are in the keeper's honey, which no
+ * window and no text has; a bee's name is in the text's colour. Then its
+ * agents' dots.
  */
 @Composable
 private fun SessionName(
@@ -219,28 +226,27 @@ private fun SessionName(
         // The sidebar's bee (`md-bee`), drawn from the same font: Material has none.
         Kind.Bee -> {
             val said = stringResource(R.string.sessions_bee)
-            Text(
+            Symbol(
                 Glyphs.BEE,
-                color = Honey.text,
-                fontFamily = SymbolsFont,
-                fontSize = with(LocalDensity.current) { ICON.toSp() },
-                modifier = Modifier.padding(end = 6.dp).semantics { contentDescription = said },
+                kindTone(Kind.Bee),
+                Modifier.padding(end = 6.dp).width(ICON).semantics { contentDescription = said },
             )
         }
 
         Kind.Keeper, Kind.Session -> {
             val keeper = session.keeper
-            Icon(
-                painterResource(if (keeper) R.drawable.ic_keeper else R.drawable.ic_session),
-                contentDescription = stringResource(if (keeper) R.string.sessions_keeper else R.string.sessions_kind),
-                tint = Honey.text,
-                modifier = Modifier.padding(end = 6.dp).size(ICON),
+            val said = stringResource(if (keeper) R.string.sessions_keeper else R.string.sessions_kind)
+            Symbol(
+                if (keeper) Glyphs.KEEPER else Glyphs.SESSION,
+                kindTone(kindOf(session)),
+                Modifier.padding(end = 6.dp).width(ICON).semantics { contentDescription = said },
             )
         }
     }
     Text(
         buildAnnotatedString {
-            withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(session.name) }
+            val tone = if (session.keeper) Honey.keeper else Color.Unspecified
+            withStyle(SpanStyle(color = tone, fontWeight = FontWeight.Bold)) { append(session.name) }
             session.elsewhere?.let { withStyle(SpanStyle(color = Honey.muted)) { append(" · $it") } }
         },
         style = Mono,
@@ -249,12 +255,8 @@ private fun SessionName(
         modifier = modifier,
     )
     session.later?.let { later ->
-        Icon(
-            painterResource(R.drawable.ic_later),
-            contentDescription = stringResource(R.string.sessions_later_said, later.by),
-            tint = Honey.cyan,
-            modifier = Modifier.padding(horizontal = 6.dp).size(LATER_ICON),
-        )
+        val said = stringResource(R.string.sessions_later_said, later.by)
+        Symbol(Glyphs.LATER, Honey.cyan, Modifier.padding(horizontal = 6.dp).semantics { contentDescription = said })
     }
     Text(
         buildAnnotatedString {

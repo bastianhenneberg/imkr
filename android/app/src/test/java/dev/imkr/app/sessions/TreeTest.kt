@@ -4,7 +4,10 @@ import dev.imkr.app.STATE
 import dev.imkr.app.doing
 import dev.imkr.app.pane
 import dev.imkr.app.session
+import dev.imkr.app.ui.Honey
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.imkr_mobile.AgentState.BACKGROUND
 import uniffi.imkr_mobile.AgentState.BLOCKED
@@ -297,5 +300,53 @@ class TreeTest {
         assertEquals(listOf(true, false, false, false), rows.map { it.home })
         val laptop = treeRows(STATE.machines.filter { it.name == "laptop" }, emptyMap())
         assertEquals(false, (laptop.first() as Row.MachineRow).home)
+    }
+
+    /** A keeper's hive and a bee's bee in the keeper's honey, a session's own symbol in the text's colour. */
+    @Test
+    fun `a keeper and a bee's bee in the keeper's honey`() {
+        assertEquals(Honey.accent, Honey.keeper)
+        assertEquals(Honey.keeper, kindTone(Kind.Keeper))
+        assertEquals(Honey.keeper, kindTone(Kind.Bee))
+        assertEquals(Honey.text, kindTone(Kind.Session))
+    }
+
+    /** No window has the keeper's honey (the TUI's `Theme::workspace` leaves it out too), nor the text's colour. */
+    @Test
+    fun `no window takes the keeper's colour`() {
+        for (n in 1..9) {
+            assertNotEquals("window $n", Honey.keeper, Honey.window(n))
+            assertNotEquals("window $n", Honey.text, Honey.window(n))
+        }
+        assertEquals(Honey.blue, Honey.window(6))
+    }
+
+    /**
+     * Bastian's rule (14.12.2026), as in the sidebar: a line down a column is shared by the branches off it,
+     * and each piece takes the colour of the branch at its lower end, down to that branch's joint. So every
+     * piece in a column — a rail through a row, a line down under a row — has the colour of the next joint
+     * below it in that column: no change of colour inside one piece, no grey piece in a coloured one.
+     */
+    @Test
+    fun `every piece of a line has the colour of its branch`() {
+        val rows = treeRows(listOf(machine), emptyMap())
+        val pieces = mutableMapOf<Int, MutableList<Pair<Int, Tint>>>()
+        var joints = 0
+        rows.forEachIndexed { y, row ->
+            val lines = row.lines
+            lines.joint?.let { joint ->
+                joints++
+                pieces.remove(lines.column).orEmpty().forEach { (at, tint) ->
+                    assertEquals("column ${lines.column}, row $at to the joint in row $y", joint.to, tint)
+                }
+            }
+            lines.rails.forEachIndexed { x, rail -> rail?.let { pieces.getOrPut(x) { mutableListOf() } += y to it } }
+            lines.down?.let { down ->
+                val x = if (lines.joint != null) lines.column + 1 else lines.column
+                pieces.getOrPut(x) { mutableListOf() } += y to down
+            }
+        }
+        assertTrue("$joints", joints > 8)
+        assertTrue("lines that end without a joint: $pieces", pieces.values.all { it.isEmpty() })
     }
 }

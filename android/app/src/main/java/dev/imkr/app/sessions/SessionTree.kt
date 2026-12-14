@@ -10,8 +10,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -23,7 +23,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -44,6 +43,7 @@ import dev.imkr.app.R
 import dev.imkr.app.pane.PaneAddress
 import dev.imkr.app.ui.Glyphs
 import dev.imkr.app.ui.Honey
+import dev.imkr.app.ui.Symbol
 import dev.imkr.app.ui.problemText
 import dev.imkr.app.ui.withSymbols
 import dev.imkr.app.update.UpdateHint
@@ -321,12 +321,7 @@ private fun WindowRow(
             Modifier.padding(start = look.textStart(row.lines), end = EDGE),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
-                painterResource(R.drawable.ic_window),
-                contentDescription = null,
-                tint = color,
-                modifier = Modifier.padding(end = 6.dp).size(ICON),
-            )
+            Symbol(Glyphs.WINDOW, color, Modifier.padding(end = 6.dp).width(ICON))
             Text(
                 buildAnnotatedString {
                     withStyle(SpanStyle(color = color, fontWeight = FontWeight.Bold)) { append("${window.number}") }
@@ -412,7 +407,7 @@ private fun PaneLine(
         Box(Modifier.padding(end = 6.dp).size(ICON), contentAlignment = Alignment.Center) {
             when {
                 state == null -> {
-                    Icon(painterResource(R.drawable.ic_shell), contentDescription = null, tint = Honey.muted)
+                    Symbol(Glyphs.SHELL, Honey.muted)
                 }
 
                 agent == AgentState.WORKING -> {
