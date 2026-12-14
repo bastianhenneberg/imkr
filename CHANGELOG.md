@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.187 — 2026-12-14
 
 - Pairing right after starting `imkr remote` works. With no device paired yet, `imkr remote`
   makes a code of its own once it is ready; when `imkr remote pair` ran while it started, that
