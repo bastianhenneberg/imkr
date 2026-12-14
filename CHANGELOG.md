@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.192 — 2026-12-14
 
 - A line in the session tree has the colour of what it comes from, in the sidebar and the app: the
   machine's cyan under a machine, the keeper's colour under a keeper and its bees, a window's colour
