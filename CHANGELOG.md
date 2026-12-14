@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.194 — 2026-12-14
 
 - App: after an open session of a machine the next one stands 16 dp apart, as the sidebar's
   empty row sets sessions apart, so an open keeper with its bees ends clearly before the next
