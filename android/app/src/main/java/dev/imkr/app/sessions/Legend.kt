@@ -45,11 +45,12 @@ fun SymbolsLegend(modifier: Modifier = Modifier) {
             }
         }
         Entry(stringResource(R.string.legend_keeper)) {
-            Icon(painterResource(R.drawable.ic_keeper), null, tint = Honey.accent, modifier = Modifier.width(ICON))
-            Text(" name", style = Mono, color = Honey.accent, fontWeight = FontWeight.Bold)
+            Icon(painterResource(R.drawable.ic_keeper), null, tint = Honey.text, modifier = Modifier.width(ICON))
+            Text(" name", style = Mono, color = Honey.text, fontWeight = FontWeight.Bold)
         }
         Entry(stringResource(R.string.legend_bee)) {
-            Text(Glyphs.BEE, style = Mono.copy(fontFamily = SymbolsFont), color = Honey.accent)
+            Text(Glyphs.BEE, style = Mono.copy(fontFamily = SymbolsFont), color = Honey.text)
+            Text(" name", style = Mono, color = Honey.text, fontWeight = FontWeight.Bold)
         }
         Entry(stringResource(R.string.legend_hive)) {
             Text(

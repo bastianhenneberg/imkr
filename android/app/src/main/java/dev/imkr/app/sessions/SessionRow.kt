@@ -206,22 +206,22 @@ internal fun CloseSessionDialog(
 
 /**
  * One symbol for what the session is — a hive for a keeper, a bee for a
- * session another one started, else a terminal — the name in bold (a
- * keeper's in its symbol's honey), then its agents' dots.
+ * session another one started, else a terminal — the name in bold, both in
+ * the text's colour, so that a colour in the row always tells a state; then
+ * its agents' dots.
  */
 @Composable
 private fun SessionName(
     session: Session,
     modifier: Modifier,
 ) {
-    val tint = if (session.keeper || session.depth > 0u) Honey.accent else Honey.text
     when (kindOf(session)) {
         // The sidebar's bee (`md-bee`), drawn from the same font: Material has none.
         Kind.Bee -> {
             val said = stringResource(R.string.sessions_bee)
             Text(
                 Glyphs.BEE,
-                color = tint,
+                color = Honey.text,
                 fontFamily = SymbolsFont,
                 fontSize = with(LocalDensity.current) { ICON.toSp() },
                 modifier = Modifier.padding(end = 6.dp).semantics { contentDescription = said },
@@ -233,15 +233,14 @@ private fun SessionName(
             Icon(
                 painterResource(if (keeper) R.drawable.ic_keeper else R.drawable.ic_session),
                 contentDescription = stringResource(if (keeper) R.string.sessions_keeper else R.string.sessions_kind),
-                tint = tint,
+                tint = Honey.text,
                 modifier = Modifier.padding(end = 6.dp).size(ICON),
             )
         }
     }
     Text(
         buildAnnotatedString {
-            val tone = if (session.keeper) Honey.accent else Color.Unspecified
-            withStyle(SpanStyle(color = tone, fontWeight = FontWeight.Bold)) { append(session.name) }
+            withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(session.name) }
             session.elsewhere?.let { withStyle(SpanStyle(color = Honey.muted)) { append(" · $it") } }
         },
         style = Mono,
