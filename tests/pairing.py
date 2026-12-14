@@ -28,6 +28,10 @@ WORLD_ADDR = {"gamma": "127.0.0.1", "alpha": "127.0.0.2", "beta": "127.0.0.3", "
               "quiet": "127.0.0.5"}
 FOREIGN = "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQforeignforeignforeign someone@else\n"
 PORT = 47581
+# Everything a run makes outside BASE, and the processes it leaves
+# running, for the cleanup at the end, pass or fail.
+RUNTIMES = []
+PROCS = []
 
 def log(*a):
     print(time.strftime("%H:%M:%S"), *a, flush=True)
@@ -49,6 +53,7 @@ def setup():
     for name, addr in WORLD_ADDR.items():
         home = os.path.join(BASE, name)
         runtime = tempfile.mkdtemp(prefix=f"pw{name[0]}", dir="/tmp")
+        RUNTIMES.append(runtime)
         for d in [".cargo/bin", ".ssh", ".config/imkr", ".local/state"]:
             os.makedirs(os.path.join(home, d), exist_ok=True)
         os.chmod(os.path.join(home, ".ssh"), 0o700)
@@ -169,6 +174,7 @@ def main():
     pair = subprocess.Popen(["imkr", "hosts", "pair", "--listen", f"127.0.0.2:{PORT}"],
                             env=worlds["alpha"]["env"], cwd=worlds["alpha"]["home"],
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    PROCS.append(pair)
     code = None
     for line in pair.stdout:
         log("alpha pair:", line.rstrip())
@@ -284,12 +290,29 @@ def main():
         "no backup, no key of its own, no key in its register")
     log("PASS")
 
+def cleanup():
+    """Stops the worlds' servers and takes the whole test world away: about
+    170 MB a run, in /tmp, which is often memory."""
+    for proc in PROCS:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=10)
+    if os.path.exists(os.path.join(BASE, "worlds.json")):
+        worlds = json.load(open(os.path.join(BASE, "worlds.json")))
+        for name, w in worlds.items():
+            subprocess.run(["imkr", "kill-server"], env=w["env"], capture_output=True, timeout=20)
+    # A server on its way out may still write its state: try again a while.
+    for path in [BASE] + RUNTIMES:
+        for _ in range(20):
+            shutil.rmtree(path, ignore_errors=True)
+            if not os.path.exists(path):
+                break
+            time.sleep(0.5)
+        else:
+            print(f"could not remove {path}", file=sys.stderr)
+
 if __name__ == "__main__":
     try:
         main()
     finally:
-        base = BASE
-        if os.path.exists(os.path.join(base, "worlds.json")):
-            worlds = json.load(open(os.path.join(base, "worlds.json")))
-            for name, w in worlds.items():
-                subprocess.run(["imkr", "kill-server"], env=w["env"], capture_output=True, timeout=20)
+        cleanup()
