@@ -147,6 +147,10 @@ pub struct Data {
     /// The terminal's font is a Nerd Font (`Config::nerd_font`): the
     /// session tree and the tab bar draw the app's icons, see `Icons`.
     pub nerd_font: bool,
+    /// `[sidebar] compact`: a window of one pane is that pane's line, as
+    /// the tree was drawn before; else every window has a line of its own
+    /// with its panes under it, as the app draws it.
+    pub compact: bool,
     /// The sidebar's width, border included, as it is drawn.
     pub width: u16,
     /// Every session in the tree, one machine's, or the one the user is in
@@ -285,6 +289,11 @@ pub enum Target {
     /// A pane of the session at this index in `Data::sessions`, another
     /// than this one.
     SessionPane(usize, PaneId),
+    /// A window of the session at this index in `Data::sessions`, another
+    /// than this one: goes to the pane given, its first agent's or else its
+    /// first, as the app opens a window. Its own target, so that the
+    /// window's line and its pane's are two rows to select.
+    SessionWindow(usize, PaneId),
     Pane(PaneId),
     /// The changed file at this index in `Data::changes`.
     Change(usize),
@@ -811,8 +820,9 @@ enum Node<'a> {
     Session(usize),
     /// Why a machine's sessions are not shown.
     Problem(&'a str),
-    /// A window with more than one pane, its panes under it.
-    Window(&'a [PaneLeaf]),
+    /// A window of the session at this index, its panes under it: every
+    /// window, or in the compact tree one with more than one pane.
+    Window(usize, &'a [PaneLeaf]),
     /// A pane of the session at this index, with its window's number in
     /// front when its window has no line of its own.
     Pane(usize, &'a PaneLeaf, bool),
@@ -1131,7 +1141,7 @@ fn forest<'a>(data: &'a Data, rows: &[usize]) -> Vec<Tree<'a>> {
                 });
                 continue;
             }
-            let mut kids = windows(i, session);
+            let mut kids = windows(i, session, data.compact);
             kids.extend(take(data, rows, at, session.depth + 1));
             trees.push(Tree {
                 node: Node::Session(i),
@@ -1154,19 +1164,20 @@ fn forest<'a>(data: &'a Data, rows: &[usize]) -> Vec<Tree<'a>> {
     trees
 }
 
-/// A session's windows: a window of one pane is that pane's line, a
-/// window of more has a line with its panes under it.
-fn windows(i: usize, session: &SessionRow) -> Vec<Tree<'_>> {
+/// A session's windows, as the app draws them: each a line with its panes
+/// under it, one pane too. In the `compact` tree a window of one pane is
+/// that pane's line.
+fn windows(i: usize, session: &SessionRow, compact: bool) -> Vec<Tree<'_>> {
     session
         .panes
         .chunk_by(|a, b| a.window == b.window)
         .map(|panes| match panes {
-            [pane] => Tree {
+            [pane] if compact => Tree {
                 node: Node::Pane(i, pane, true),
                 kids: Vec::new(),
             },
             panes => Tree {
-                node: Node::Window(panes),
+                node: Node::Window(i, panes),
                 kids: panes
                     .iter()
                     .map(|pane| Tree {
@@ -1197,7 +1208,7 @@ fn origin(data: &Data, node: &Node) -> Style {
                 None
             }
         }
-        Node::Window(panes) => Some(t.workspace(panes[0].window)),
+        Node::Window(_, panes) => Some(t.workspace(panes[0].window)),
         // Nothing comes from them; their notes hang on blank rails.
         Node::Pane(..) | Node::Problem(_) => None,
     };
@@ -1264,9 +1275,12 @@ fn draw_node(
             None,
             Vec::new(),
         ),
-        Node::Window(panes) => {
+        Node::Window(i, panes) => {
             let pane = &panes[0];
-            let right = format!("{} panes", panes.len());
+            let right = match panes.len() {
+                1 => "1 pane".to_owned(),
+                n => format!("{n} panes"),
+            };
             let room = room.saturating_sub(right.chars().count() + 1);
             // Its number in bold, as in the app; the name gives way first.
             let number = fit(
@@ -1288,7 +1302,7 @@ fn draw_node(
                     Span::styled(name, color),
                 ],
                 vec![Span::styled(right, dim)],
-                None,
+                window_target(data, i, panes),
                 Vec::new(),
             )
         }
@@ -1318,6 +1332,22 @@ fn draw_node(
         let last = n + 1 == tree.kids.len();
         draw_node(data, kid, &under, Some((own, last)), n > 0, width, out);
     }
+}
+
+/// What a click on the line of a window of session `i` does: in this
+/// session it shows the window, as its row under Windows does; in another
+/// it goes there, to its first agent's pane or else its first, as the app
+/// opens a window; on a machine that is off, nothing.
+fn window_target(data: &Data, i: usize, panes: &[PaneLeaf]) -> Option<Target> {
+    let session = &data.sessions[i];
+    if session.current {
+        return Some(Target::Workspace(panes[0].window));
+    }
+    let pane = panes
+        .iter()
+        .find(|p| p.state.is_some())
+        .unwrap_or(&panes[0]);
+    (!session.offline).then_some(Target::SessionWindow(i, pane.pane))
 }
 
 /// A line's spans, what stands at its right edge, what a click on it does
@@ -1950,6 +1980,7 @@ mod tests {
             files: None,
             tab: None,
             nerd_font: false,
+            compact: false,
             width: DEFAULT_WIDTH,
             view: SessionsView::All,
             machine: None,
@@ -2093,10 +2124,11 @@ mod tests {
         assert_eq!(click(site), Some(Target::Session(8)));
         assert_eq!(click(zwei), Some(Target::Session(2)));
         assert_eq!(click(sieben), Some(Target::Session(7)));
-        // The keyboard passes them by.
+        // The keyboard passes them by: from sieben to its window, its
+        // agent, then site.
         let order = targets(&data);
         let at = |target| order.iter().position(|t| *t == target).unwrap();
-        assert_eq!(at(Target::Session(8)), at(Target::Session(7)) + 2);
+        assert_eq!(at(Target::Session(8)), at(Target::Session(7)) + 3);
     }
 
     /// A keeper's row says how its bees are, down to the deepest, in one
@@ -2365,10 +2397,14 @@ mod tests {
         assert!(texts[1].starts_with("▸ 1 imkr") && texts[1].ends_with("✢ 1"));
         assert!(texts[2].contains('…') && texts[2].ends_with("◆ 2"));
         assert_eq!(rows[2].1, Some(Target::Workspace(2)));
-        let agent = texts
+        // The agent's window on a line of its own, the agent under it.
+        let window = texts
             .iter()
-            .position(|t| t.starts_with("└ 2 api › ◆ claude"))
+            .position(|t| t.starts_with("└ 2 api") && t.ends_with("1 pane"))
             .unwrap_or_else(|| panic!("{texts:#?}"));
+        assert_eq!(rows[window].1, Some(Target::Workspace(2)));
+        let agent = window + 1;
+        assert!(texts[agent].starts_with("  └ ◆ claude"), "{texts:#?}");
         assert!(texts[agent].ends_with("3m"));
         assert_eq!(rows[agent].1, Some(Target::Pane(7)));
         assert!(
@@ -2406,6 +2442,7 @@ mod tests {
                 Target::Workspace(1),
                 Target::Workspace(2),
                 Target::SessionsView,
+                Target::Workspace(2),
                 Target::Pane(7),
                 Target::Change(0)
             ]
@@ -2629,9 +2666,10 @@ mod tests {
         assert!(at("⌂ omarchy") < at("⇄ workstation"), "{text:#?}");
         assert!(at("imkr") < at("deploy-tui"));
         assert!(at("deploy-tui") < at("deploy-web"));
-        // Each session's agent under it.
+        // Each session's window under it, its agent under that.
+        assert!(text[at("deploy-web") + 1].contains("1 d"), "{text:#?}");
         assert!(
-            text[at("deploy-web") + 1].contains("1 d › ✓ claude"),
+            text[at("deploy-web") + 2].contains("└ ✓ claude"),
             "{text:#?}"
         );
     }
@@ -3100,9 +3138,10 @@ mod tests {
     fn every_piece_of_a_line_has_the_colour_of_what_it_comes_from() {
         let t = apart();
         theme::set(t);
-        for nerd_font in [false, true] {
+        for (nerd_font, compact) in [(false, false), (true, false), (false, true), (true, true)] {
             let mut data = big_tree();
             data.nerd_font = nerd_font;
+            data.compact = compact;
             let rows = lines(&data, 40);
             let start = rows
                 .iter()
@@ -3134,8 +3173,13 @@ mod tests {
                 let text = tree[y].0.to_string();
                 if text.contains("codingmachine") {
                     Some(t.cyan)
-                } else if text.contains("panes") {
-                    Some(t.workspace(2))
+                } else if text.contains(" pane") {
+                    // A window's line: its colour, by its number.
+                    let number = text
+                        .split_whitespace()
+                        .find_map(|word| word.parse::<u8>().ok())
+                        .unwrap();
+                    Some(t.workspace(number))
                 } else if ["imkr", "api", "review", "notes"]
                     .iter()
                     .any(|name| text.contains(name))
@@ -3177,8 +3221,20 @@ mod tests {
                 }
             }
             assert!(checked > 30, "{checked}");
-            // The machine's, the keeper's, the window's and the session's.
-            assert_eq!(colours.len(), 4, "{colours:?}");
+            // The machine's, the keeper's, the windows' and the session's:
+            // every window's in the app's tree, in the compact one only the
+            // window of two panes has a line.
+            // (Window 3's is the machine's cyan in this theme.)
+            let windows: &[u8] = if compact { &[2] } else { &[1, 2, 3] };
+            let mut wanted = vec![Some(t.cyan), Some(t.keeper), None];
+            for &n in windows {
+                if !wanted.contains(&Some(t.workspace(n))) {
+                    wanted.push(Some(t.workspace(n)));
+                }
+            }
+            colours.sort_by_key(|c| format!("{c:?}"));
+            wanted.sort_by_key(|c| format!("{c:?}"));
+            assert_eq!(colours, wanted);
         }
         theme::set(theme::HONEY);
     }
@@ -3284,10 +3340,12 @@ mod tests {
                 "⌂ codingmachine",
                 "└ ⚑ starter               ∴1",
                 "  │ by laravel-rust/0",
-                "  ├ 1 ✢ claude           40s",
+                "  ├ 1 starter         1 pane",
+                "  │ └ ✢ claude           40s",
                 "  │",
                 "  └ docs",
-                "    └ 1 $ zsh",
+                "    └ 1 docs          1 pane",
+                "      └ $ zsh",
                 // imkr's question, android waiting; site only works.
                 "elsewhere  ?1  ∴1",
             ],
@@ -3414,7 +3472,8 @@ mod tests {
             [
                 "⇄ laptop",
                 "└ site                      1",
-                "  └ 1 ✢ claude             40s",
+                "  └ 1 site              1 pane",
+                "    └ ✢ claude             40s",
                 "elsewhere  ?1  ∴1"
             ],
             "{tree:#?}"
@@ -3590,26 +3649,32 @@ mod tests {
                 "⌂ codingmachine",
                 "├  ?1  ⚑ imkr           1 ∴1",
                 "│ │ Ctrl+B K answers",
-                "│ ├ 1 ✢ claude           40s",
-                "│ │   Orchestrating",
-                "│ │   opus 5.5 · 300k",
-                "│ ├ 2 $ zsh",
+                "│ ├ 1 imkr            1 pane",
+                "│ │ └ ✢ claude           40s",
+                "│ │     Orchestrating",
+                "│ │     opus 5.5 · 300k",
+                "│ ├ 2 imkr            1 pane",
+                "│ │ └ $ zsh",
                 "│ ├ 3 docs           2 panes",
                 "│ │ ├ ✓ claude           40s",
                 "│ │ └ $ zsh",
                 "│ │",
                 "│ └ android               1",
-                "│   └ 1 ◆ claude         40s",
+                "│   └ 1 android       1 pane",
+                "│     └ ◆ claude         40s",
                 "│",
                 "└ ⚑ starter               ∴1",
                 "  │ by laravel-rust/0",
-                "  ├ 1 ✢ claude           40s",
+                "  ├ 1 starter         1 pane",
+                "  │ └ ✢ claude           40s",
                 "  │",
                 "  └ docs",
-                "    └ 1 $ zsh",
+                "    └ 1 docs          1 pane",
+                "      └ $ zsh",
                 "⇄ laptop",
                 "└ site",
-                "  └ 1 ✢ claude           40s",
+                "  └ 1 site            1 pane",
+                "    └ ✢ claude           40s",
                 "⇄ gpu",
                 "└ not reachable",
             ],
@@ -3628,11 +3693,41 @@ mod tests {
         assert_eq!(target("Orchestrating"), Some(Target::Pane(0)));
         assert_eq!(target("◆ claude"), Some(Target::SessionPane(1, 4)));
         assert_eq!(target("by laravel-rust/0"), Some(Target::Session(2)));
-        assert_eq!(target("    └ 1 $ zsh"), Some(Target::SessionPane(3, 6)));
+        assert_eq!(target("      └ $ zsh"), Some(Target::SessionPane(3, 6)));
         assert_eq!(target("not reachable"), None);
-        // A pane under its window line, and the window's line itself.
+        // A pane under its window line, and the window's line itself: in
+        // this session it shows the window, in another it goes there, to
+        // its agent's pane or, without one, its first.
         assert_eq!(target("├ ✓ claude"), Some(Target::Pane(2)));
-        assert_eq!(target("2 panes"), None);
+        assert_eq!(target("1 imkr"), Some(Target::Workspace(1)));
+        assert_eq!(target("2 panes"), Some(Target::Workspace(3)));
+        assert_eq!(target("1 android"), Some(Target::SessionWindow(1, 4)));
+        assert_eq!(target("1 docs"), Some(Target::SessionWindow(3, 6)));
+        assert_eq!(target("1 site"), Some(Target::SessionWindow(4, 7)));
+        // The keyboard selects a window's line and its pane's one by one;
+        // an agent's notes go with its pane.
+        let order = targets(&data);
+        let at = |target| order.iter().rposition(|t| *t == target).unwrap();
+        assert_eq!(at(Target::Pane(0)), at(Target::Workspace(1)) + 1);
+        assert_eq!(at(Target::Workspace(2)), at(Target::Pane(0)) + 1);
+        assert_eq!(
+            at(Target::SessionPane(1, 4)),
+            at(Target::SessionWindow(1, 4)) + 1
+        );
+        // A click on a window's line goes to the window, on the line under
+        // it to the pane.
+        let area = Rect::new(0, 0, 30, 80);
+        let click = |text: &str| {
+            let row = rows
+                .iter()
+                .position(|(line, _)| line.to_string().contains(text));
+            let y = u16::try_from(row.unwrap()).unwrap() + 1;
+            target_at(&data, area, Position::new(8, y), 0)
+        };
+        assert_eq!(click("1 android"), Some(Target::SessionWindow(1, 4)));
+        assert_eq!(click("◆ claude"), Some(Target::SessionPane(1, 4)));
+        assert_eq!(click("2 imkr"), Some(Target::Workspace(2)));
+        assert_eq!(click("└ $ zsh"), Some(Target::Pane(1)));
         // A line has the colour of what it comes from, as in the app: a
         // machine's its cyan, a keeper's and a bee's the keeper's, a
         // window's the window's, a session of its own the text's; no
@@ -3672,19 +3767,73 @@ mod tests {
         assert_eq!(spans("└ site")[0], Some(t.cyan));
         // From the keeper to its windows, one at work, one idle; the
         // window's number keeps the window's colour.
-        assert_eq!(spans("│ ├ 1 ✢ claude")[1], Some(t.keeper));
+        assert_eq!(spans("│ ├ 1 imkr")[1], Some(t.keeper));
+        assert_eq!(spans("│ │ └ ✢ claude")[2], Some(t.workspace(1)));
         assert_eq!(spans("│ ├ 3 docs")[1], Some(t.keeper));
         assert_eq!(spans("│ ├ 3 docs")[2], Some(t.workspace(3)));
         // To a bee that waits in the keeper's colour, and from it to its
         // agent; the keeper's line past its window 1.
         assert_eq!(spans("│ └ android")[1], Some(t.keeper));
-        assert_eq!(spans("│   └ 1 ◆ claude")[2], Some(t.keeper));
-        assert_eq!(spans("│ │   Orchestrating")[1], Some(t.keeper));
+        assert_eq!(spans("│   └ 1 android")[2], Some(t.keeper));
+        assert_eq!(spans("│     └ ◆ claude")[3], Some(t.workspace(1)));
+        assert_eq!(spans("│ │     Orchestrating")[1], Some(t.keeper));
         // A keeper whose only bee is a shell: its colour to the bee.
         assert_eq!(spans("  └ docs")[1], Some(t.keeper));
-        // A session of its own: the text's colour to its agent.
-        assert_eq!(spans("  └ 1 ✢ claude")[1], None);
+        // A session of its own: the text's colour to its window.
+        assert_eq!(spans("  └ 1 site")[1], None);
+        assert_eq!(spans("    └ ✢ claude")[2], Some(t.workspace(1)));
         theme::set(theme::HONEY);
+    }
+
+    /// `[sidebar] compact = true` draws the tree as it was: a window of
+    /// one pane on one line, its number before its pane's agent, its name
+    /// when it is not the session's; a window of more with its panes under
+    /// it.
+    #[test]
+    fn the_compact_tree_puts_a_window_of_one_pane_on_one_line() {
+        let mut data = app_like_tree();
+        data.compact = true;
+        let rows = lines(&data, 28);
+        let tree = tree_text(&rows);
+        assert_eq!(
+            tree,
+            [
+                "⌂ codingmachine",
+                "├  ?1  ⚑ imkr           1 ∴1",
+                "│ │ Ctrl+B K answers",
+                "│ ├ 1 ✢ claude           40s",
+                "│ │   Orchestrating",
+                "│ │   opus 5.5 · 300k",
+                "│ ├ 2 $ zsh",
+                "│ ├ 3 docs           2 panes",
+                "│ │ ├ ✓ claude           40s",
+                "│ │ └ $ zsh",
+                "│ │",
+                "│ └ android               1",
+                "│   └ 1 ◆ claude         40s",
+                "│",
+                "└ ⚑ starter               ∴1",
+                "  │ by laravel-rust/0",
+                "  ├ 1 ✢ claude           40s",
+                "  │",
+                "  └ docs",
+                "    └ 1 $ zsh",
+                "⇄ laptop",
+                "└ site",
+                "  └ 1 ✢ claude           40s",
+                "⇄ gpu",
+                "└ not reachable",
+            ],
+            "{tree:#?}"
+        );
+        let target = |text: &str| {
+            rows.iter()
+                .find(|(line, _)| line.to_string().contains(text))
+                .and_then(|(_, target)| *target)
+        };
+        assert_eq!(target("1 ✢ claude"), Some(Target::Pane(0)));
+        assert_eq!(target("◆ claude"), Some(Target::SessionPane(1, 4)));
+        assert_eq!(target("2 panes"), Some(Target::Workspace(3)));
     }
 
     /// Each kind of row takes its colour from the theme's roles, as the
@@ -3736,8 +3885,8 @@ mod tests {
             let name = span(&rows, "3 docs", "docs");
             assert_eq!(name.fg, Some(t.workspace(3)));
             assert!(!name.add_modifier.contains(Modifier::BOLD));
-            // A window of one pane is its pane's line, its number in bold.
-            let number = span(&rows, "1 ✢ claude", "1");
+            // A window of one pane has a line too, its number in bold.
+            let number = span(&rows, "├ 1 imkr", "1");
             assert_eq!(number.fg, Some(t.workspace(1)));
             assert!(number.add_modifier.contains(Modifier::BOLD));
         }
@@ -3767,26 +3916,32 @@ mod tests {
                 "⌂ codingmachine",
                 "├  \u{F0817} 1  \u{F10F2} imkr          \u{F0CA0} \u{F0FA1}1",
                 "│ │ Ctrl+B K answers",
-                "│ ├ \u{F0614} 1 ✢ claude         40s",
-                "│ │   Orchestrating",
-                "│ │   opus 5.5 · 300k",
-                "│ ├ \u{F0614} 2 \u{F07B7} zsh",
+                "│ ├ \u{F0614} 1 imkr          1 pane",
+                "│ │ └ ✢ claude           40s",
+                "│ │     Orchestrating",
+                "│ │     opus 5.5 · 300k",
+                "│ ├ \u{F0614} 2 imkr          1 pane",
+                "│ │ └ \u{F07B7} zsh",
                 "│ ├ \u{F0614} 3 docs         2 panes",
                 "│ │ ├ ✓ claude           40s",
                 "│ │ └ \u{F07B7} zsh",
                 "│ │",
                 "│ └ \u{F0FA1} android             \u{F0CA0}",
-                "│   └ \u{F0614} 1 ◆ claude       40s",
+                "│   └ \u{F0614} 1 android     1 pane",
+                "│     └ ◆ claude         40s",
                 "│",
                 "└ \u{F10F2} starter               \u{F0FA1}1",
                 "  │ by laravel-rust/0",
-                "  ├ \u{F0614} 1 ✢ claude         40s",
+                "  ├ \u{F0614} 1 starter       1 pane",
+                "  │ └ ✢ claude           40s",
                 "  │",
                 "  └ \u{F0FA1} \u{F0150} docs",
-                "    └ \u{F0614} 1 \u{F07B7} zsh",
+                "    └ \u{F0614} 1 docs        1 pane",
+                "      └ \u{F07B7} zsh",
                 "⇄ laptop",
                 "└ \u{F018D} site",
-                "  └ \u{F0614} 1 ✢ claude         40s",
+                "  └ \u{F0614} 1 site          1 pane",
+                "    └ ✢ claude           40s",
                 "⇄ gpu",
                 "└ not reachable",
             ],
@@ -3816,7 +3971,7 @@ mod tests {
         assert_eq!(part("\u{F018D} site", "\u{F018D}"), None);
         // Without one, the marks are the plain ones.
         assert!(plain.contains(&"  └ ◷ docs".to_owned()), "{plain:#?}");
-        assert!(plain.contains(&"│ ├ 2 $ zsh".to_owned()), "{plain:#?}");
+        assert!(plain.contains(&"│ │ └ $ zsh".to_owned()), "{plain:#?}");
         assert!(plain.iter().all(|l| l.chars().all(|c| c < '\u{F0000}')));
     }
 

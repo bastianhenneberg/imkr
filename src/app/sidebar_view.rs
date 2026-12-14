@@ -230,6 +230,7 @@ impl App {
             tab: (self.config.sidebar.layout == crate::config::SidebarLayout::Tabs)
                 .then_some(self.sidebar_tab),
             nerd_font: self.config.nerd_font,
+            compact: self.config.sidebar.compact,
             width: self
                 .sidebar
                 .map_or_else(|| self.sidebar_width(), |area| area.width),
@@ -930,7 +931,8 @@ impl App {
                     sidebar::Target::Workspace(n) => self.switch_workspace(n),
                     sidebar::Target::Session(i) => self.go_to_row(i),
                     sidebar::Target::Popup(i) => self.toggle_popup_at(i),
-                    sidebar::Target::SessionPane(i, pane) => self.go_to_row_pane(i, pane),
+                    sidebar::Target::SessionPane(i, pane)
+                    | sidebar::Target::SessionWindow(i, pane) => self.go_to_row_pane(i, pane),
                     sidebar::Target::Pane(id) => self.reveal(id),
                     sidebar::Target::Change(i) => self.open_change(i, false),
                     sidebar::Target::Questions => self.open_questions(&protocol::session_name()),
@@ -981,6 +983,7 @@ impl App {
                 | sidebar::Target::Session(_)
                 | sidebar::Target::Popup(_)
                 | sidebar::Target::SessionPane(..)
+                | sidebar::Target::SessionWindow(..)
                 | sidebar::Target::Questions
                 | sidebar::Target::SessionQuestions(_)
                 | sidebar::Target::SessionsView
@@ -1227,6 +1230,55 @@ mod tests {
             .find(|(_, t)| *t == Some(sidebar::Target::NextWaiting))
             .map(|(line, _)| line.to_string());
         assert_eq!(elsewhere.as_deref(), Some("elsewhere ∴1"));
+    }
+
+    /// The tree draws a session's window on a line of its own with its
+    /// pane under it, each a row to select, unless `[sidebar] compact`
+    /// asks for the pane's line alone.
+    #[test]
+    fn the_session_tree_follows_sidebar_compact() {
+        use crate::sidebar::{self, Target};
+        let (mut app, _rx) = app(Places {
+            local: vec![SessionInfo {
+                name: "other".into(),
+                panes: 1,
+                windows: 1,
+                all_panes: vec![AgentInfo {
+                    pane: 4,
+                    program: "claude".into(),
+                    workspace: 2,
+                    dir: "other".into(),
+                    state: "idle".into(),
+                    background: false,
+                    since: 5,
+                    meta: String::new(),
+                    tail: String::new(),
+                    title: String::new(),
+                    rect: None,
+                    notes: 0,
+                }],
+                ..Default::default()
+            }]
+            .into(),
+            polled: true,
+            ..Default::default()
+        });
+        let tree = |app: &App| sidebar::targets(&app.sidebar_data());
+        let row = app
+            .session_rows()
+            .iter()
+            .position(|row| row.name == "other")
+            .unwrap();
+        let window = Target::SessionWindow(row, 4);
+        let pane = Target::SessionPane(row, 4);
+        assert!(!app.config.sidebar.compact);
+        let rows = tree(&app);
+        let at = rows.iter().position(|t| *t == window);
+        assert_eq!(at.map(|at| rows[at + 1]), Some(pane), "{rows:?}");
+        app.config.sidebar.compact = true;
+        let rows = tree(&app);
+        assert!(!rows.contains(&window), "{rows:?}");
+        assert!(rows.contains(&pane), "{rows:?}");
     }
 
     /// `m` in the sidebar shows this machine's sessions, then the next

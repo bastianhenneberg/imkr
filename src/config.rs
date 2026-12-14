@@ -743,6 +743,10 @@ pub struct Sidebar {
     /// heading changes it without touching this file, see
     /// `persist::SidebarSessions`.
     pub sessions: SessionsView,
+    /// The session tree in its short form: a window of one pane on one
+    /// line, `1 ✢ claude`. By default every window has a line of its own
+    /// with its panes under it, as the app draws it.
+    pub compact: bool,
 }
 
 /// `[sidebar]` as a table, or `sidebar = false` as imkr wrote it before the
@@ -776,6 +780,7 @@ impl Default for Sidebar {
             layout: SidebarLayout::Stacked,
             width: crate::sidebar::DEFAULT_WIDTH,
             sessions: SessionsView::All,
+            compact: false,
         }
     }
 }
@@ -1005,6 +1010,11 @@ pub const SETTINGS: &[Setting] = &[
         step: |c, forward| {
             c.sidebar.sessions = step_in(&SessionsView::ALL, &c.sidebar.sessions, forward);
         },
+    },
+    Setting {
+        name: "Sidebar compact",
+        value: |c| if c.sidebar.compact { "on" } else { "off" }.to_owned(),
+        step: |c, _| c.sidebar.compact = !c.sidebar.compact,
     },
     Setting {
         name: "Agents may use this screen",
@@ -1488,6 +1498,29 @@ mod tests {
             Config::parse(&saved).unwrap().sidebar.layout,
             SidebarLayout::Tabs
         );
+    }
+
+    /// The session tree draws every window on a line of its own, as the
+    /// app does, unless the config or the settings row asks for the
+    /// compact tree; both write the same value.
+    #[test]
+    fn the_session_tree_is_the_apps_until_compact_is_chosen() {
+        assert!(!Config::default().sidebar.compact);
+        let config = Config::parse("[sidebar]\ncompact = true\n").unwrap();
+        assert!(config.sidebar.compact);
+        assert!(config.sidebar.enabled, "the rest keeps its defaults");
+        let row = SETTINGS
+            .iter()
+            .find(|s| s.name == "Sidebar compact")
+            .unwrap();
+        let mut config = Config::default();
+        assert_eq!((row.value)(&config), "off");
+        (row.step)(&mut config, true);
+        assert!(config.sidebar.compact);
+        assert_eq!((row.value)(&config), "on");
+        let saved = toml::to_string_pretty(&config).unwrap();
+        assert!(saved.contains("compact = true"), "{saved}");
+        assert!(Config::parse(&saved).unwrap().sidebar.compact);
     }
 
     /// The session tree shows every session unless the config or the

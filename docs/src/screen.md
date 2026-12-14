@@ -8,11 +8,14 @@ branch of the focused pane with its changed files.
 
 The session tree reads like the phone app's: each machine (`⌂` the one you sit at, `⇄` the
 others), its sessions, their windows and panes, and the sessions started for each under it,
-joined by lines. A window with one pane is one line — its number in the window's colour, the
-agent's state (`✢` works, `◆` waits for you, `◔` waits for a job of its own in the background, `✓` quiet, `✦` done, `✗` failed) or `$` for a
-shell, the program and how long the agent has been so, with what it says it does underneath;
-a window with more panes has a line of its own with its panes under it. Its name shows only
-where it differs from the session's. An empty row sets each session off from the one above it;
+joined by lines. Every window has a line of its own — its number and name in the window's
+colour, and at the right how many panes it has (`1 pane`, `2 panes`) — and under it each pane
+on a line: the agent's state (`✢` works, `◆` waits for you, `◔` waits for a job of its own in the
+background, `✓` quiet, `✦` done, `✗` failed) or `$` for a shell, the program and how long the
+agent has been so, with what it says it does underneath. A window of one pane too, as in the
+app. A click on a window's line (or Enter on it, with the keyboard in the sidebar) shows that
+window; in another session it goes there, to its agent's pane. A click on a pane's line goes to
+the pane. An empty row sets each session off from the one above it;
 between a keeper's bees the keeper's line runs on through it, so its tree still reads as one. A session shows a button ` ?N ` in honey for its open
 questions (with *Ctrl+B K answers* under your own session), `⚑` for a
 keeper's, `◷` when marked for later, and at the right a circle per agent with its window's
@@ -54,17 +57,39 @@ the line along.
 Sessions             all ▾
 ⌂ codingmachine
 ├ ?1 ⚑ imkr               1
-│ ├ 1 ✢ claude           40s
-│ │   Orchestrating the bees
-│ ├ 2 $ zsh
+│ ├ 1 imkr           1 pane
+│ │ └ ✢ claude           40s
+│ │     Orchestrating the bees
+│ ├ 2 web           2 panes
+│ │ ├ ✓ claude           40s
+│ │ └ $ zsh
 │ └ android               1
-│   └ 1 ◆ claude          2m
+│   └ 1 android      1 pane
+│     └ ◆ claude          2m
 └ ⚑ laravel-rust-starter  1
   │ by laravel-rust/0
-  └ 1 ✢ claude           12s
+  └ 1 starter        1 pane
+    └ ✢ claude           12s
 ⇄ laptop
 └ site                    1
-  └ 1 ✢ claude           12s
+  └ 1 site           1 pane
+    └ ✢ claude           12s
+```
+
+`[sidebar] compact = true` (*Sidebar compact* in the settings) draws the tree shorter, as it was
+before: a window of one pane is one line, its number before its agent, its name only where it
+differs from the session's (`1 docs › ✢ claude`); a window of more panes keeps a line of its own
+with its panes under it.
+
+```text
+⌂ codingmachine
+├ ?1 ⚑ imkr               1
+│ ├ 1 ✢ claude           40s
+│ ├ 2 web           2 panes
+│ │ ├ ✓ claude           40s
+│ │ └ $ zsh
+│ └ android               1
+│   └ 1 ◆ claude          2m
 ```
 
 A click on a session goes there (on its ` ?N ` button opens its questions), on a pane goes to that pane,
@@ -97,7 +122,8 @@ Sessions            here ▾
 ⌂ codingmachine
 └ ⚑ laravel-rust-starter  1
   │ by laravel-rust/0
-  └ 1 ✢ claude           12s
+  └ 1 starter        1 pane
+    └ ✢ claude           12s
 elsewhere  ?1  ∴1
 ```
 

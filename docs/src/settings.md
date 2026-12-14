@@ -35,6 +35,7 @@ side = "right"      # "left" or "right"
 layout = "stacked"  # sections one under the other, or "tabs": one at a time
 width = 38          # columns, border included: 20 to 80, see below
 sessions = "all"    # the session tree: "all", "machine" (one machine's) or "here" (yours and its family)
+compact = false     # true: a window of one pane on one line in the session tree, as before
 
 [bars]
 control = "bottom"  # imkr badge, mode and hints: "top" or "bottom"

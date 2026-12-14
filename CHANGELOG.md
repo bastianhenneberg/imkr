@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- The sidebar draws the session tree as the app does: every window has a line of its own, its
+  number and name in its colour and at the right how many panes it has (`1 pane`, `2 panes`),
+  and each pane a line under it with its agent's state, program and time, or the shell — a
+  window of one pane too. A click on a window's line, or Enter on it, shows the window (in
+  another session goes there), a click on a pane's line goes to the pane. The lines keep the
+  colour of what they come from. `[sidebar] compact = true` (*Sidebar compact* in the settings)
+  keeps the shorter tree, a window of one pane on one line.
+
 ## 0.21.192 — 2026-12-14
 
 - A line in the session tree has the colour of what it comes from, in the sidebar and the app: the
