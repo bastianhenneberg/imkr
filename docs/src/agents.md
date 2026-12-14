@@ -76,6 +76,14 @@ not count. This screen detection was checked with Codex 0.163.0, including narro
 plain questions in an assistant's prose and other dialog layouts are not inferred from
 question marks. Codex uses the same blocked styling and inbox entry as other agents.
 
+Claude Code asks even with permissions skipped: a built-in safety check stops a command such as
+`rm -f $P/*` (*Dangerous rm operation on possibly-empty variable path*, *Do you want to proceed?*)
+and blocks it by itself after two minutes. Its permission hook says blocked, and the agent is
+`◆ blocked` while the dialog shows. Once it is answered, or blocked by itself, no hook fires
+until the agent's next tool starts, which can be minutes away while the command runs or it
+thinks; imkr goes by its screen then: while its spinner runs right above its input line, which
+the dialog replaces, it is `● working`. `imkr explain` says so. Checked with Claude Code 2.1.341.
+
 The hooks call `imkr status working|blocked|idle|clear`, which knows its pane from
 `$IMKR_PANE` and does nothing outside imkr. It reads the hook's JSON from stdin: a subagent
 finishing does not mark the agent done, and the session id is kept to resume the agent later. The

@@ -270,6 +270,22 @@ pub fn shows_working(screen: &crate::term::Parser) -> bool {
         .is_some_and(|rest| rest.starts_with('…') || rest.starts_with("..."))
 }
 
+/// `imkr explain`'s reason for an agent whose hooks reported `reported`
+/// and that is shown `state`: the hooks win unless its screen says
+/// otherwise (`agent::past_its_turn`).
+fn hooks_why(reported: AgentState, state: Option<AgentState>) -> String {
+    let said = format!("its hooks reported {} (`imkr status`)", reported.name());
+    match state {
+        Some(AgentState::Working) if reported != AgentState::Working => {
+            format!("{said}, but its spinner runs above its input line: working")
+        }
+        Some(AgentState::Background) => {
+            format!("{said}, but it names jobs of its own still running: background")
+        }
+        _ => format!("{said}, that wins"),
+    }
+}
+
 /// The paragraphs above the input box, the nearest first, each as its
 /// rows without frame; and the rows under the box (its footer).
 fn above_and_below(screen: &crate::term::Parser) -> (Vec<Vec<String>>, Vec<String>) {
@@ -1174,8 +1190,9 @@ impl Pane {
             asking && (name.as_deref() == Some("codex") || !self.answered.get()),
             failed,
         )?;
-        // Only an idle one is looked at again: reading its screen costs.
-        if state != AgentState::Idle {
+        // Only an idle or blocked one is looked at again: reading its
+        // screen costs.
+        if !matches!(state, AgentState::Idle | AgentState::Blocked) {
             return Some(state);
         }
         let screen = self.screen();
@@ -1245,10 +1262,7 @@ impl Pane {
         } else if found.as_ref().is_some_and(|(name, _)| name == "codex") && phrase.is_some() {
             "Codex shows live dialog controls: blocked, including while redrawing".to_owned()
         } else if let Some(reported) = self.reported {
-            format!(
-                "its hooks reported {} (`imkr status`), that wins",
-                reported.name()
-            )
+            hooks_why(reported, state)
         } else if found.is_none() {
             let name = argv[0].rsplit('/').next().unwrap_or(&argv[0]);
             format!(
@@ -2049,6 +2063,71 @@ mod tests {
             assert_eq!(background_jobs(&screen), None, "{said}");
             assert_eq!(state(&screen), AgentState::Idle, "{said}");
         }
+    }
+
+    /// `imkr explain` says why a blocked agent shows working: the hooks'
+    /// word is not what wins then (Bug #1820).
+    #[test]
+    fn explain_says_when_the_screen_beats_the_hooks() {
+        assert_eq!(
+            hooks_why(AgentState::Blocked, Some(AgentState::Working)),
+            "its hooks reported blocked (`imkr status`), but its spinner runs above its \
+             input line: working"
+        );
+        assert_eq!(
+            hooks_why(AgentState::Idle, Some(AgentState::Background)),
+            "its hooks reported idle (`imkr status`), but it names jobs of its own still \
+             running: background"
+        );
+        for (reported, state) in [
+            (AgentState::Blocked, AgentState::Blocked),
+            (AgentState::Working, AgentState::Working),
+        ] {
+            assert!(hooks_why(reported, Some(state)).ends_with(", that wins"));
+        }
+    }
+
+    /// Bug #1820, with Claude Code 2.1.341's own screens at 120 columns.
+    /// With permissions skipped it still asks before a `rm` on a variable
+    /// path, and its `PermissionRequest` hook says blocked; no hook fires
+    /// once that is answered (or blocked by itself after two minutes)
+    /// until its next tool starts. While the dialog shows it is blocked;
+    /// once it is gone and the spinner runs, it works, whatever the last
+    /// hook said. The keeper was told "blocked and asks: tab to amend ·
+    /// ctrl+x r to report unwanted prompt · esc to cancel" and found it at
+    /// work.
+    #[test]
+    fn a_safety_check_answered_waits_no_more() {
+        let real = |fixture: &str| {
+            let mut parser = crate::term::Parser::new(40, 120, 0);
+            parser.process(fixture.replace('\n', "\r\n").as_bytes());
+            parser
+        };
+        let state = |screen: &crate::term::Parser| {
+            agent::past_its_turn(
+                AgentState::Blocked,
+                Some("claude"),
+                || shows_working(screen),
+                || panic!("jobs are not looked at for a blocked agent"),
+            )
+        };
+        let dialog = real(include_str!("fixtures/claude-2.1.341/safety-check.txt"));
+        assert_eq!(agent::asks_for_rights(&dialog), Some("permission"));
+        assert_eq!(
+            last_said(&dialog).as_deref(),
+            Some("tab to amend · ctrl+x r to report unwanted prompt · esc to cancel")
+        );
+        assert_eq!(state(&dialog), AgentState::Blocked);
+        let answered = real(include_str!(
+            "fixtures/claude-2.1.341/safety-check-answered.txt"
+        ));
+        assert_eq!(agent::asks_for_rights(&answered), None);
+        assert_eq!(state(&answered), AgentState::Working);
+        // Codex draws no such spinner: its blocked stays blocked.
+        assert_eq!(
+            agent::past_its_turn(AgentState::Blocked, Some("codex"), || true, || true),
+            AgentState::Blocked
+        );
     }
 
     /// The first real report passed on Claude Code's own status

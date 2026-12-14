@@ -485,27 +485,44 @@ pub fn state(
     })
 }
 
-/// Agents that go on by themselves after their turn: when a job they
-/// started in the background ends, they take it up without a prompt and
-/// without a hook saying so. Codex has background terminals too, but polls
-/// them within its turn and does not wake up for them.
-const WAKES_FOR_JOBS: &[&str] = &["claude"];
+/// Agents whose screen is read past what their hooks said
+/// (`past_its_turn`): they go on by themselves after their turn — when a
+/// job they started in the background ends, they take it up without a
+/// prompt and without a hook saying so — and after a question is answered,
+/// and they draw a spinner while they work. Codex has background terminals
+/// too, but polls them within its turn and does not wake up for them.
+const READ_PAST_HOOKS: &[&str] = &["claude"];
 
-/// What an `Idle` agent named `agent` is doing after its turn, from its
-/// screen: working again while its spinner runs (`spinner`), a turn taken
-/// up by itself that no hook reports; waiting in the background while it
-/// names jobs of its own still running (`jobs`); else `state`.
+/// What an `Idle` or `Blocked` agent named `agent` is doing past what its
+/// hooks said, from its screen.
+///
+/// Idle: working again while its spinner runs (`spinner`), a turn taken up
+/// by itself that no hook reports; waiting in the background while it
+/// names jobs of its own still running (`jobs`).
+///
+/// Blocked: working while its spinner runs. Claude Code asks even with
+/// permissions skipped — a safety check (`Dangerous rm operation on
+/// possibly-empty variable path`) that blocks by itself after two
+/// minutes — and its `PermissionRequest` hook says blocked. Once that is
+/// answered, or blocked by itself, no hook fires until its next tool
+/// starts, which is minutes away while the command runs or it thinks
+/// (Bug #1820). The spinner sits right above its input line, which a
+/// dialog replaces: while it shows, nothing waits for an answer.
+///
+/// Else `state`.
 pub fn past_its_turn(
     state: AgentState,
     agent: Option<&str>,
     spinner: impl FnOnce() -> bool,
     jobs: impl FnOnce() -> bool,
 ) -> AgentState {
-    if state != AgentState::Idle || !agent.is_some_and(|a| WAKES_FOR_JOBS.contains(&a)) {
+    let looked_at = matches!(state, AgentState::Idle | AgentState::Blocked)
+        && agent.is_some_and(|a| READ_PAST_HOOKS.contains(&a));
+    if !looked_at {
         state
     } else if spinner() {
         AgentState::Working
-    } else if jobs() {
+    } else if state == AgentState::Idle && jobs() {
         AgentState::Background
     } else {
         state
@@ -522,8 +539,9 @@ mod tests {
 
     /// Only Claude Code wakes for its jobs: an idle one naming jobs waits
     /// in the background, one whose spinner runs works again (no hook says
-    /// so), Codex and the others stay idle; a reported state other than
-    /// idle is never looked at.
+    /// so), Codex and the others stay idle. A blocked one whose spinner
+    /// runs works (its question was answered, Bug #1820), its jobs never
+    /// looked at; other reported states are never looked at.
     #[test]
     fn an_idle_claude_is_looked_at_again() {
         let never = || -> bool { panic!("not looked at") };
@@ -542,12 +560,20 @@ mod tests {
         for agent in [Some("codex"), Some("pi"), None] {
             assert_eq!(past_its_turn(idle, agent, never, never), idle, "{agent:?}");
         }
-        for state in [
-            AgentState::Working,
-            AgentState::Blocked,
-            AgentState::Failed,
-            AgentState::Done,
-        ] {
+        let blocked = AgentState::Blocked;
+        assert_eq!(
+            past_its_turn(blocked, Some("claude"), yes, never),
+            AgentState::Working
+        );
+        assert_eq!(past_its_turn(blocked, Some("claude"), no, never), blocked);
+        for agent in [Some("codex"), Some("pi"), None] {
+            assert_eq!(
+                past_its_turn(blocked, agent, never, never),
+                blocked,
+                "{agent:?}"
+            );
+        }
+        for state in [AgentState::Working, AgentState::Failed, AgentState::Done] {
             assert_eq!(past_its_turn(state, Some("claude"), never, never), state);
         }
         assert_eq!(

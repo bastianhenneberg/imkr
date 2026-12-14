@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- A Claude Code agent is no longer shown blocked after its question was answered. With
+  permissions skipped, Claude Code still asks before a command such as `rm -f $P/*` (a safety
+  check that blocks by itself after two minutes), and its permission hook says blocked; once the
+  dialog was answered no hook came until the next tool started, so a bee running a long build
+  stayed `◆ blocked` for minutes with its spinner going, in `imkr agents`, the sidebar and the
+  phone, and its keeper, told "blocked and asks: tab to amend · ctrl+x r to report unwanted
+  prompt · esc to cancel", found it at work. While its spinner runs above its input line it now
+  counts as working; while the dialog shows it is still blocked. `imkr explain` says when the
+  screen beats the hooks.
+
 ## 0.21.189 — 2026-12-14
 
 - One mark for the bees under a session, the same in the sidebar and the Android app: after its

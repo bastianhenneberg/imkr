@@ -261,6 +261,13 @@ hook report still says working or idle. Old dialog text above the normal compose
 not count. This screen detection was checked with Codex 0.163.0, including narrow panes;
 plain questions in an assistant's prose and other dialog layouts are not inferred from
 question marks. Codex uses the same blocked styling and inbox entry as other agents.</p>
+<p>Claude Code asks even with permissions skipped: a built-in safety check stops a command such as
+<code>rm -f $P/*</code> (<em>Dangerous rm operation on possibly-empty variable path</em>, <em>Do you want to proceed?</em>)
+and blocks it by itself after two minutes. Its permission hook says blocked, and the agent is
+<code>◆ blocked</code> while the dialog shows. Once it is answered, or blocked by itself, no hook fires
+until the agent's next tool starts, which can be minutes away while the command runs or it
+thinks; imkr goes by its screen then: while its spinner runs right above its input line, which
+the dialog replaces, it is <code>● working</code>. <code>imkr explain</code> says so. Checked with Claude Code 2.1.341.</p>
 <p>The hooks call <code>imkr status working|blocked|idle|clear</code>, which knows its pane from
 <code>$IMKR_PANE</code> and does nothing outside imkr. It reads the hook's JSON from stdin: a subagent
 finishing does not mark the agent done, and the session id is kept to resume the agent later. The
