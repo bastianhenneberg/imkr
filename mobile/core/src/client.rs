@@ -822,6 +822,7 @@ pub(crate) fn pane_screen(answer: &str) -> Result<PaneScreen, ClientError> {
         wire.text,
         wire.styles.as_deref().unwrap_or_default(),
         wire.cursor,
+        wire.screen,
     ))
 }
 
@@ -1095,6 +1096,10 @@ mod wire {
         /// knows `as_shown`.
         #[serde(default)]
         pub cursor: Option<(usize, usize)>,
+        /// The line the pane's screen begins at, from an imkr that knows
+        /// it.
+        #[serde(default)]
+        pub screen: Option<usize>,
     }
 
     /// Where an imkr with TLS serves the apps (`GET /api/tls`).

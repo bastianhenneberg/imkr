@@ -635,6 +635,37 @@ try:
           lines[-2:] == ['P' * 48, 'P' * 22 + ' >'] and first.get('cursor') == [len(lines) - 1, 25], first)
     check('watch as shown: the cursor moving alone sends it, no line again',
           len(moved) == 2 and moved[1]['lines'] == [] and moved[1]['cursor'] == [len(lines) - 1, 22], moved)
+    # Ctrl-L (ESC[H ESC[2J) in a shell: the old screen goes into the history, the prompt is the
+    # screen's top row. As shown, the read says which line the screen begins at, so a phone shows
+    # the prompt at the top of an empty screen as the terminal does (#1828), the old lines above.
+    # A session of its own, the pane as wide as its window; read at its own size: a resize may
+    # bring lines back from the history, as in any terminal.
+    r = cli('-s', 'cleared', 'new', '--start', '--', 'sh', '-c',
+            "seq 1 30; printf '\\033[H\\033[2J$ '; sleep 600")
+    assert r.returncode == 0, r.stderr
+    cleared = max(p['pane'] for s in json.loads(cli('remote', 'state').stdout)['sessions']
+                  if s['name'] == 'cleared' for p in s['all_panes'])
+    time.sleep(0.5)
+    at_cleared = {'session': 'cleared', 'pane': cleared, 'lines': 200, 'styled': True, 'as_shown': True}
+    status, after = api('/api/read', at_cleared, token)
+    rows = after.get('text', '').split('\n')
+    top = after.get('screen')
+    check('after Ctrl-L: the screen begins at the prompt, the old lines above it',
+          status == 200 and isinstance(top, int) and rows[top:] == ['$'] and '30' in rows[:top]
+          and after.get('cursor') == [top, 2], after)
+    status, joined = api('/api/read', {**at_cleared, 'as_shown': False}, token)
+    check('without as_shown: no screen', status == 200 and 'screen' not in joined, joined)
+    r = cli('-s', 'cleared', 'read', '--pane', str(cleared), '--lines', '200', '--styled', '--as-shown')
+    printed = json.loads(r.stdout or '{}')
+    check('imkr read --as-shown prints where the screen begins',
+          r.returncode == 0 and isinstance(top, int) and printed.get('screen') == top, (r.stdout, r.stderr))
+    conn, stream = watching(f'session=cleared&pane={cleared}&lines=200&as_shown=1')
+    while stream.readline() not in (b'\r\n', b''):
+        pass
+    first = next((d for e, d in events_for(stream, 1.5) if e == 'screen'), {})
+    conn.close()
+    check('watch as shown: where the screen begins', first.get('screen') == top
+          and [l[0] for l in first.get('lines', [])][top:] == ['$'], first)
     conn, stream = watching('session=work', token=token)
     check('watch: wants a pane', stream.readline().startswith(b'HTTP/1.1 400'))
     conn.close()
@@ -762,6 +793,7 @@ finally:
         remote.terminate()
         remote.wait(timeout=5)
     cli('-s', 'work', 'kill-server')
+    cli('-s', 'cleared', 'kill-server')
     shutil.rmtree(folder, ignore_errors=True)
 
 print(f'{sum(results)}/{len(results)} ok')

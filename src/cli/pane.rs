@@ -161,7 +161,8 @@ pub fn notify(args: &[String]) -> Result<()> {
 /// lines with the history. With `--fit` the pane takes that size for `NAME`
 /// first, for a while (`Request::Fit`); `--styled` prints `{"text",
 /// "styles"}` as JSON, with how each line looks (`crate::styled`), and
-/// `--as-shown` the rows as the terminal shows them and `"cursor"` with it:
+/// `--as-shown` the rows as the terminal shows them, `"cursor"` and the
+/// line the screen begins at (`"screen"`) with it:
 /// how `imkr remote` reads a pane of another machine for a phone.
 pub fn read(args: &[String]) -> Result<()> {
     const USAGE: &str = "usage: imkr read [--pane N | ADDRESS] [--lines N] \
@@ -182,6 +183,10 @@ pub fn read(args: &[String]) -> Result<()> {
             let mut shown = serde_json::json!({ "text": value["text"], "styles": value["styles"] });
             if as_shown {
                 shown["cursor"] = value["cursor"].clone();
+                // Left out by an older session, as its read says nothing of it.
+                if let Some(screen) = value.get("screen") {
+                    shown["screen"] = screen.clone();
+                }
             }
             println!("{shown}");
         } else {

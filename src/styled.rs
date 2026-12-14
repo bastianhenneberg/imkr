@@ -25,12 +25,14 @@ pub type Cursor = (usize, usize);
 /// that are not plain. Read as shown (`read`'s `as_shown`) also where the
 /// cursor is: its line in `text` and the chars of that line before it,
 /// blanks past the line's end counted too; `None` while the program hides
-/// it, or above the lines read.
+/// it, or above the lines read. And `screen`: the line in `text` the
+/// terminal's screen begins at, the history above it (`read`).
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Styled {
     pub text: String,
     pub styles: Vec<Vec<Run>>,
     pub cursor: Option<Cursor>,
+    pub screen: Option<usize>,
 }
 
 /// A colour on the wire: 0–255 a palette index, `RGB` + `0x0100_0000` a
@@ -112,7 +114,13 @@ fn runs(cells: &[(usize, Style)]) -> Vec<Run> {
 /// is. What a phone draws a pane at its own size with: joined, a shell's
 /// prompt that wraps on the phone is one line wider than its screen, the
 /// cursor at its end out of sight (`Pane::hold`). The empty rows at the end
-/// are left out only below the cursor.
+/// are left out only below the cursor. `screen` is the line the screen
+/// begins at, the live one also while the pane is scrolled back, 0 where
+/// it begins above the lines read: a terminal shows
+/// that line at its top, also when nothing follows the prompt on it. After
+/// Ctrl-L the old screen went into the history and the prompt is the
+/// screen's top row; drawn from the last line up, the old text stood right
+/// above it as if nothing had been cleared.
 pub fn read(parser: &Parser, lines: Option<usize>, as_shown: bool) -> Styled {
     let (rows, _) = parser.size();
     let history = parser.history_len();
@@ -136,11 +144,14 @@ pub fn read(parser: &Parser, lines: Option<usize>, as_shown: bool) -> Styled {
     }
     let skip = lines.map_or(0, |n| all.len().saturating_sub(n));
     let cursor = cursor.and_then(|(line, chars)| Some((line.checked_sub(skip)?, chars)));
+    // The live screen, also while someone scrolls the pane back.
+    let screen = as_shown.then(|| history.saturating_sub(first).saturating_sub(skip));
     let (text, styles): (Vec<String>, Vec<Vec<Run>>) = all.into_iter().skip(skip).unzip();
     Styled {
         text: text.join("\n"),
         styles,
         cursor,
+        screen,
     }
 }
 
@@ -165,7 +176,8 @@ impl Styled {
 /// the history past what is read), keep the next `keep`, then `lines`,
 /// then the last `tail` of what was there. `cursor` is where the cursor is
 /// in the new lines, sent whole each time (`Styled::cursor`); `null`
-/// without one.
+/// without one. `screen` the same for the line the screen begins at
+/// (`Styled::screen`), left out where the lines are not read as shown.
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct Patch {
     pub drop: usize,
@@ -173,6 +185,8 @@ pub struct Patch {
     pub tail: usize,
     pub lines: Vec<Line>,
     pub cursor: Option<Cursor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub screen: Option<usize>,
 }
 
 /// The most places `patch` tries as the old top's new place: a screen of
@@ -181,7 +195,7 @@ const SHIFTS: usize = 64;
 
 /// The smallest `Patch` from `old` to `new` that `patch` finds: nothing
 /// dropped, or as many as make the new top line follow on. Its `cursor`
-/// is `None`: the caller knows where the cursor is.
+/// and `screen` are `None`: the caller knows where they are.
 pub fn patch(old: &[Line], new: &[Line]) -> Patch {
     let shifts = new.first().map_or_else(Vec::new, |top| {
         (1..old.len())
@@ -208,6 +222,7 @@ pub fn patch(old: &[Line], new: &[Line]) -> Patch {
                 tail,
                 lines: new[keep..new.len() - tail].to_vec(),
                 cursor: None,
+                screen: None,
             }
         })
         .min_by_key(|p| p.lines.len())
@@ -217,6 +232,7 @@ pub fn patch(old: &[Line], new: &[Line]) -> Patch {
             tail: 0,
             lines: new.to_vec(),
             cursor: None,
+            screen: None,
         })
 }
 
@@ -318,6 +334,59 @@ mod tests {
         assert_eq!(all.styles[0], vec![Run(0, 16, Some(1), None, 0)]);
         assert_eq!(all.styles[1], vec![Run(5, 6, None, None, Style::BOLD)]);
         assert_eq!(read(&p, None, false).text, p.contents());
+    }
+
+    /// As shown, the read says which line the screen begins at, as the
+    /// terminal shows it at its top: after Ctrl-L (`ESC[H ESC[2J`) the old
+    /// screen is history and the prompt the screen's first row, with
+    /// nothing below it; drawn from the last line up, the old text stood
+    /// right above the prompt (#1828). `clear` also throws the history
+    /// away (`ESC[3J`): the prompt is all there is.
+    #[test]
+    fn as_shown_says_where_the_screen_begins() {
+        let mut p = Parser::new(10, 20, 100);
+        for i in 0..30 {
+            p.process(format!("out {i}\r\n").as_bytes());
+        }
+        p.process(b"$ ");
+        let full = read(&p, Some(200), true);
+        let rows = full.text.lines().count();
+        assert_eq!(
+            full.screen,
+            Some(rows - 10),
+            "the last ten rows are the screen"
+        );
+        assert_eq!(read(&p, Some(200), false).screen, None, "only as shown");
+
+        p.process(b"\x1b[H\x1b[2J$ ");
+        let cleared = read(&p, Some(200), true);
+        let lines: Vec<&str> = cleared.text.split('\n').collect();
+        let screen = cleared.screen.expect("as shown");
+        assert_eq!(
+            &lines[screen..],
+            ["$"],
+            "the prompt is the screen's top row"
+        );
+        assert!(
+            lines[..screen].contains(&"out 29"),
+            "the old screen is history"
+        );
+        assert_eq!(cleared.cursor, Some((screen, 2)));
+        // Scrolled back at the computer, the screen stays where it is.
+        p.set_scrollback(5);
+        assert_eq!(read(&p, Some(200), true).screen, Some(screen));
+        p.set_scrollback(0);
+        // Read fewer lines than the history has: still counted in them.
+        let last = read(&p, Some(3), true);
+        assert_eq!(last.screen, Some(2));
+        assert_eq!(last.text.split('\n').nth(2), Some("$"));
+        // Fewer still than the screen has: it begins above them.
+        p.process(b"\r\n1\r\n2\r\n3");
+        assert_eq!(read(&p, Some(2), true).screen, Some(0));
+
+        p.process(b"\x1b[H\x1b[2J\x1b[3J$ ");
+        let gone = read(&p, Some(200), true);
+        assert_eq!((gone.text.as_str(), gone.screen), ("$", Some(0)));
     }
 
     /// As shown, a row that wraps stays a line of its own, in the history
@@ -454,6 +523,7 @@ mod tests {
             text: "a\nb".into(),
             styles: Vec::new(),
             cursor: None,
+            screen: None,
         };
         assert_eq!(styled.into_lines(), plain(&["a", "b"]));
     }

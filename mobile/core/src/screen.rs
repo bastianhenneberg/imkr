@@ -19,6 +19,12 @@ pub struct PaneScreen {
     /// imkr is too old to say.
     #[uniffi(default = None)]
     pub cursor: Option<PaneCursor>,
+    /// The line of `text` the pane's screen begins at, the history above
+    /// it: a terminal shows that line at its top, also with nothing below
+    /// the prompt (after Ctrl-L). At most the number of lines. `None` when
+    /// the machine's imkr is too old to say.
+    #[uniffi(default = None)]
+    pub screen_top: Option<u32>,
 }
 
 /// The cursor in [`PaneScreen::text`]: at UTF-16 offset `offset`, never
@@ -181,12 +187,14 @@ fn colors(fg: Option<u32>, bg: Option<u32>, attrs: u8) -> (Option<u32>, Option<u
 
 /// The screen of `text`, with `styles` one list of runs per line of it, as
 /// the machine sent them, and `cursor` as its line and the chars of that
-/// line before it. Runs that do not fit their line are cut to it or left
-/// out, a cursor below the text too: a wrong answer never ends the app.
+/// line before it, `top` the line its screen begins at. Runs that do not
+/// fit their line are cut to it or left out, a cursor below the text too,
+/// a top below it is its end: a wrong answer never ends the app.
 pub(crate) fn screen(
     text: String,
     styles: &[Vec<Run>],
     cursor: Option<(usize, usize)>,
+    top: Option<usize>,
 ) -> PaneScreen {
     let mut spans = Vec::new();
     let mut shown_cursor = None;
@@ -231,10 +239,12 @@ pub(crate) fn screen(
         }
         line_start += offsets[chars] + 1;
     }
+    let lines = text.split('\n').count();
     PaneScreen {
         text,
         spans,
         cursor: shown_cursor,
+        screen_top: top.map(|top| u32::try_from(top.min(lines)).unwrap_or(u32::MAX)),
     }
 }
 
@@ -287,6 +297,7 @@ mod tests {
                 vec![run(2, 4, Some(2), None, 0)],
                 vec![run(2, 4, Some(4), None, 0)],
             ],
+            None,
             None,
         );
         assert_eq!(got.spans[0].start, 3);
@@ -342,10 +353,11 @@ mod tests {
                 vec![run(0, 1, Some(1), None, 0)],
             ],
             Some((3, 0)),
+            None,
         );
         assert_eq!(got.spans, vec![span(1, 2, Some(0xFFE0_6C75))]);
         assert_eq!(got.cursor, None, "below the text");
-        assert_eq!(screen("ab".into(), &[], None).spans, []);
+        assert_eq!(screen("ab".into(), &[], None, None).spans, []);
     }
 
     /// The cursor's line and chars become a UTF-16 offset into the whole
@@ -354,7 +366,7 @@ mod tests {
     /// answer with fewer lists) still have it.
     #[test]
     fn the_cursor_is_an_offset_into_the_text() {
-        let cursor = |line, chars| screen("😀 a\n$ ".into(), &[], Some((line, chars))).cursor;
+        let cursor = |line, chars| screen("😀 a\n$ ".into(), &[], Some((line, chars)), None).cursor;
         assert_eq!(cursor(0, 1), Some(PaneCursor { offset: 2, past: 0 }));
         assert_eq!(cursor(1, 2), Some(PaneCursor { offset: 7, past: 0 }));
         assert_eq!(cursor(1, 5), Some(PaneCursor { offset: 7, past: 3 }));
@@ -364,5 +376,22 @@ mod tests {
         // An older imkr says none.
         let old = crate::client::pane_screen(r#"{"text":"$ ","styles":[[]]}"#).unwrap();
         assert_eq!(old.cursor, None);
+    }
+
+    /// The line the screen begins at comes along as the machine says it,
+    /// never past the text's end; an older imkr says none.
+    #[test]
+    fn the_screen_top_is_a_line_of_the_text() {
+        let wire = r#"{"text":"old\nolder\n$ ","styles":[[],[],[]],"cursor":[2,2],"screen":2}"#;
+        assert_eq!(
+            crate::client::pane_screen(wire).unwrap().screen_top,
+            Some(2)
+        );
+        assert_eq!(
+            screen("a\nb".into(), &[], None, Some(9)).screen_top,
+            Some(2)
+        );
+        let old = r#"{"text":"$ ","styles":[[]],"cursor":[0,2]}"#;
+        assert_eq!(crate::client::pane_screen(old).unwrap().screen_top, None);
     }
 }

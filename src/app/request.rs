@@ -518,6 +518,7 @@ impl App {
                     }
                     if as_shown {
                         reply["cursor"] = serde_json::json!(read.cursor);
+                        reply["screen"] = serde_json::json!(read.screen);
                     }
                 } else {
                     reply["text"] = p.read(lines).into();

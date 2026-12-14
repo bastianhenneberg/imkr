@@ -70,7 +70,7 @@ type Line = (String, Vec<Run>);
 
 /// A change on the wire (imkr's `styled::Patch`): drop `drop` lines from
 /// the top, keep `keep`, then `lines`, then the last `tail`. `cursor`
-/// comes whole each time, from an imkr that knows `as_shown`.
+/// and `screen` come whole each time, from an imkr that knows them.
 #[derive(Deserialize)]
 struct Patch {
     drop: usize,
@@ -79,6 +79,10 @@ struct Patch {
     lines: Vec<Line>,
     #[serde(default)]
     cursor: Option<(usize, usize)>,
+    /// The line the screen begins at, whole each time, from an imkr that
+    /// knows it.
+    #[serde(default)]
+    screen: Option<usize>,
 }
 
 impl std::fmt::Debug for PaneWatch {
@@ -263,7 +267,7 @@ fn read(open: &mut Open) -> Result<PaneUpdate, ClientError> {
             "screen" => {
                 let patch: Patch =
                     serde_json::from_str(&frame.data).map_err(|_| not_understood(200))?;
-                let cursor = patch.cursor;
+                let (cursor, top) = (patch.cursor, patch.screen);
                 open.lines = apply(&open.lines, patch).ok_or_else(|| not_understood(200))?;
                 let text = open
                     .lines
@@ -274,7 +278,7 @@ fn read(open: &mut Open) -> Result<PaneUpdate, ClientError> {
                 let styles: Vec<Vec<Run>> =
                     open.lines.iter().map(|(_, runs)| runs.clone()).collect();
                 return Ok(PaneUpdate::Screen {
-                    screen: screen(text, &styles, cursor),
+                    screen: screen(text, &styles, cursor, top),
                 });
             }
             "problem" => {
@@ -438,14 +442,15 @@ mod tests {
         assert!(asked.contains(&format!("Authorization: Bearer {TOKEN}\r\n")));
     }
 
-    /// Each frame says where the cursor is, also one that changes nothing
-    /// else (the cursor moved along a line); a frame of an older imkr says
-    /// none.
+    /// Each frame says where the cursor is and where the screen begins,
+    /// also one that changes nothing else (the cursor moved along a line,
+    /// Ctrl-L on a screen that was its prompt alone); a frame of an older
+    /// imkr says neither.
     #[test]
     fn each_frame_says_where_the_cursor_is() {
         let body = [
-            r#"{"drop":0,"keep":0,"tail":0,"lines":[["out",[]],["$ ",[]]],"cursor":[1,2]}"#,
-            r#"{"drop":0,"keep":2,"tail":0,"lines":[],"cursor":[1,5]}"#,
+            r#"{"drop":0,"keep":0,"tail":0,"lines":[["out",[]],["$ ",[]]],"cursor":[1,2],"screen":0}"#,
+            r#"{"drop":0,"keep":2,"tail":0,"lines":[],"cursor":[1,5],"screen":1}"#,
             r#"{"drop":0,"keep":2,"tail":0,"lines":[]}"#,
         ]
         .iter()
@@ -455,19 +460,19 @@ mod tests {
         });
         let (port, _served, go) = machine(STREAM, body);
         let watch = PaneWatch::new(paired(port), None, "work", 1, None);
-        let cursor = |update: Option<PaneUpdate>| match update {
-            Some(PaneUpdate::Screen { screen }) => screen.cursor,
+        let shown = |update: Option<PaneUpdate>| match update {
+            Some(PaneUpdate::Screen { screen }) => (screen.cursor, screen.screen_top),
             other => panic!("{other:?}"),
         };
         assert_eq!(
-            cursor(watch.next().unwrap()),
-            Some(PaneCursor { offset: 6, past: 0 })
+            shown(watch.next().unwrap()),
+            (Some(PaneCursor { offset: 6, past: 0 }), Some(0))
         );
         assert_eq!(
-            cursor(watch.next().unwrap()),
-            Some(PaneCursor { offset: 6, past: 3 })
+            shown(watch.next().unwrap()),
+            (Some(PaneCursor { offset: 6, past: 3 }), Some(1))
         );
-        assert_eq!(cursor(watch.next().unwrap()), None);
+        assert_eq!(shown(watch.next().unwrap()), (None, None));
         go.send(()).unwrap();
     }
 
@@ -606,6 +611,7 @@ mod tests {
             tail,
             lines: lines(new),
             cursor: None,
+            screen: None,
         };
         let old = lines(&["a", "b", "c"]);
         assert_eq!(
