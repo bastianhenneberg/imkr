@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.184 — 2026-12-14
 
 - A session that starts a bee with `imkr spawn` is a keeper's from then on (⚑ in the app, the
   sidebar, `imkr ls` and its bar), also when it was not begun with `imkr keeper`. A bee that
