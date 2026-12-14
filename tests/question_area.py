@@ -14,12 +14,17 @@ the questions to the user belong to the session, one board each, not to two pane
 (6) Panes asked for with `imkr question pane` (or kept from before) run and
     show the board again after a restart, as the message pane does (#1780);
     a session that is no keeper's gets its ?N as well.
+(7) A session that is no keeper's gets its ?N as well.
+(8) The ?N is a button (` ?2 `, with `nerd_font` the speech bubble): a
+    click on another session's opens its questions over this window, on
+    the own session's or on the line `Ctrl+B K answers` under it the own.
 
 OUT_DIR, when given, keeps the screens (with colours, `.ansi`, and plain).
 Guard as in tests/keeper_board.py: notifications off, notify-send shim,
 buses pointed at sockets that do not exist, own HOME/XDG/runtime.
 """
 import json
+import re
 import os
 import shutil
 import subprocess
@@ -228,8 +233,9 @@ try:
     time.sleep(.8)
     flash = capture('kp', 'kp-1-new-question')
     check('(2) the session says it: kp asks F1', 'kp asks F1' in flash, flash)
-    check('(2) ?1 at the keeper in the sidebar',
-          until(lambda: '⚑ ?1' in capture('kp') or '?1 questions to you' in capture('kp'), 8),
+    check('(2) ?1 at the keeper in the sidebar, and the key under it',
+          until(lambda: re.search(r' \?1  ⚑ kp ', capture('kp'))
+                and 'Ctrl+B K answers' in capture('kp'), 8),
           capture('kp'))
     capture('kp', 'kp-2-sidebar')
 
@@ -296,15 +302,18 @@ try:
     q('add', 'Panes question for the restart?', s='kp2')
     board_pane = (named('kp2', 'questions') or {}).get('pane')
     read = lambda: cli('read', f'{MACHINE}:kp2/{board_pane}').stdout  # noqa: E731
-    filled = lambda: 'F1' in read() and '1\nopen' in read()  # noqa: E731
+    filled = lambda: 'F1' in read() and re.search(r'1\s+open', read())  # noqa: E731
+    # Seen as a user sees it: attached, the board has room. Without a
+    # client the server is 80 columns wide and the board's column four.
+    attach('kp2')
     check('(6) the question pane shows it', until(filled, 8), read())
     restart('kp2')
+    attach('kp2')
     after = {p.get('name'): p for p in panes('kp2')}
     check('(6) after a restart questions, answers and mail run imkr again',
           all(after.get(n, {}).get('program') == 'imkr' for n in ('questions', 'answers', 'mail')),
           after)
     check('(6) and the question pane is filled', until(filled, 8), read())
-    attach('kp2')
     capture('kp2', 'kp2-panes-after-restart')
 
     # (7) Per session, not per keeper: a plain session asks, ?1 at it.
@@ -316,27 +325,60 @@ try:
           until(lambda: '?1' in capture('plain'), 8), capture('plain'))
     capture('plain', 'plain-session-asks')
 
-    # (8) From another session one click on that ?1 opens its questions here.
-    attach('kp')
-    def mark_at():
-        for y, line in enumerate(capture('kp').splitlines()):
-            if '?1 plain' in line:
-                return line.index('?1 plain'), y
+    # (8) The ?N is a button. A left click as the terminal sends it (SGR).
+    def at(session, pattern):
+        # Where `pattern` (group 1) stands on the screen of `session`.
+        for y, line in enumerate(capture(session).splitlines()):
+            found = re.search(pattern, line)
+            if found:
+                return found.start(1), y
         return None
-    check('(8) the other session stands with ?1 in the session list',
-          until(lambda: mark_at() is not None, 8), capture('kp'))
-    x, y = mark_at()
-    # A left click as the terminal sends it (SGR), on the ?.
-    keys('kp', f'\x1b[<0;{x + 1};{y + 1}M\x1b[<0;{x + 1};{y + 1}m', literal=True)
-    shown = capture('kp', 'kp-11-click-other-session')
-    check('(8) a click on it opens that session\'s questions over this window',
-          'questions of plain' in shown and 'A question from a session' in shown
-          and '⚑ kp' in shown, shown)
-    keys('kp', 'Escape')
+
+    def click(session, place, keep_as):
+        x, y = place
+        keys(session, f'\x1b[<0;{x + 1};{y + 1}M\x1b[<0;{x + 1};{y + 1}m', literal=True)
+        return capture(session, keep_as)
+
+    def opens(session, pattern, whose, text, keep_as, label):
+        where = None
+        check(label + ': it is there',
+              until(lambda: at(session, pattern) is not None, 8), capture(session))
+        where = at(session, pattern)
+        shown = click(session, where, keep_as) if where else ''
+        check(label + ': a click opens ' + whose + "'s questions over this window",
+              f'questions of {whose}' in shown and text in shown
+              and '[questions] yours' in shown, shown)
+        keys(session, 'Escape')
+        check(label + ': and Esc closes them', until(
+            lambda: '[questions] yours' not in capture(session), 8), capture(session))
+
+    attach('kp')
+    opens('kp', r'(\?1)  plain', 'plain', 'A question from a session', 'kp-11-click-other',
+          '(8) the button of another session')
+    opens('kp', r' (\?2)  ⚑ kp ', 'kp', 'Release today', 'kp-12-click-own',
+          '(8) the button of this session')
+    opens('kp', r'(Ctrl\+B K answers)', 'kp', 'Release today', 'kp-13-click-key',
+          '(8) the line Ctrl+B K answers')
+
+    # (9) The same with nerd_font: the speech bubble. The config is read when
+    # a server starts, so a new session shows it; plain and kp keep theirs.
+    config.write_text(BASE + 'nerd_font = true\n')
+    r = cli('-s', 'nf', 'new', '--start', '--', 'sh')
+    assert r.returncode == 0, r.stderr
+    q('add', 'A question with a Nerd Font?', s='nf')
+    attach('nf')
+    bubble = '\U000F0817'
+    # With a Nerd Font the session's own icon stands before its name.
+    opens('nf', '(' + bubble + r') 1  \S+ plain', 'plain', 'A question from a session',
+          'nf-1-click-other', '(9) nerd_font: the button of another session')
+    opens('nf', '(' + bubble + r') 1  \S+ nf ', 'nf', 'A question with a Nerd Font',
+          'nf-2-click-own', '(9) nerd_font: the button of this session')
+    opens('nf', r'(Ctrl\+B K answers)', 'nf', 'A question with a Nerd Font',
+          'nf-3-click-key', '(9) nerd_font: the line Ctrl+B K answers')
     check('notifications never reached the desktop', not notify_log.exists())
 finally:
     subprocess.run(tmux + ['kill-server'], capture_output=True)
-    for s in ('kp', 'kp2', 'plain'):
+    for s in ('kp', 'kp2', 'plain', 'nf'):
         cli('-s', s, 'kill-server')
     shutil.rmtree(folder, ignore_errors=True)
 print(f'{sum(results)} passed, {len(results) - sum(results)} failed')
