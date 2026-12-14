@@ -275,10 +275,8 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 </code></pre>
 <p>A tag <code>vX.Y.Z</code> matching the version in <code>Cargo.toml</code> builds the release binaries and attaches
-them to its GitHub release, which is where <code>install.sh</code> downloads from. When GitHub has no
-macOS runner free for fifteen minutes it cancels the job unstarted; the workflow
-<code>rerun unacquired</code> then reruns just those jobs, up to a third attempt. A job that failed for
-any other reason is left as it is.</p></article>
+them to its GitHub release, which is where <code>install.sh</code> downloads from.
+A job GitHub cancels for want of a runner is rerun by the workflow <code>rerun unacquired</code>, up to a third attempt.</p></article>
 <div class="pager"><a href="architecture.html"><span>← Back</span>How imkr works</a><a href="sessions.html" style="text-align:right"><span>Next →</span>Sessions, windows and panes</a></div><p class="edit">Source: <a href="https://github.com/bastianhenneberg/imkr/blob/main/docs/src/install.md">docs/src/install.md</a></p>
 </main>
 </div>

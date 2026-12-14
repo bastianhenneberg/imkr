@@ -13,8 +13,8 @@
 # on to a newer one meanwhile, someone reran it already and this does nothing.
 # --dry-run only says what it would do, also for an earlier attempt.
 #
-# Needs gh with a token that may read checks and write actions; GH_REPO names
-# the repository when the script does not run inside its checkout.
+# Needs gh with a token that may read checks and write actions. GH_REPO names
+# the repository; in the workflow it is always the workflow's own.
 set -euo pipefail
 
 usage='usage: rerun-unacquired.sh RUN_ID ATTEMPT [--dry-run]'
@@ -22,7 +22,7 @@ run=${1:?$usage}
 attempt=${2:?$usage}
 dry_run=${3:-}
 max_attempts=3
-unacquired='was not acquired by Runner'
+unacquired='The job was not acquired by Runner of type hosted even after multiple attempts'
 
 latest=$(gh api "repos/{owner}/{repo}/actions/runs/$run" --jq .run_attempt)
 if [ "$dry_run" != --dry-run ] && [ "$latest" != "$attempt" ]; then
@@ -46,8 +46,9 @@ while IFS=$'\t' read -r id name; do
   # A job's annotations hang on its check run, which has the job's id. Read
   # them whole before searching: grep -q in a pipe stops reading at the first
   # match, gh dies of SIGPIPE, and with pipefail a match would count as none.
-  messages=$(gh api "repos/{owner}/{repo}/check-runs/$id/annotations" --jq '.[].message')
-  if grep -qF "$unacquired" <<< "$messages"; then
+  messages=$(gh api "repos/{owner}/{repo}/check-runs/$id/annotations" \
+    --jq '.[] | select(.annotation_level == "failure") | .message')
+  if grep -qxF "$unacquired" <<< "$messages"; then
     echo "run $run: $name never got a runner"
   else
     echo "run $run: $name failed for another reason, no rerun"

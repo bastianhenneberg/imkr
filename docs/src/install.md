@@ -80,7 +80,5 @@ cargo test
 ```
 
 A tag `vX.Y.Z` matching the version in `Cargo.toml` builds the release binaries and attaches
-them to its GitHub release, which is where `install.sh` downloads from. When GitHub has no
-macOS runner free for fifteen minutes it cancels the job unstarted; the workflow
-`rerun unacquired` then reruns just those jobs, up to a third attempt. A job that failed for
-any other reason is left as it is.
+them to its GitHub release, which is where `install.sh` downloads from.
+A job GitHub cancels for want of a runner is rerun by the workflow `rerun unacquired`, up to a third attempt.
