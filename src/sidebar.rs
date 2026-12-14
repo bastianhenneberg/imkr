@@ -760,19 +760,15 @@ fn session_tree(data: &Data, width: usize, out: &mut Vec<(Line<'static>, Option<
         match machine {
             Some(name) => {
                 out.push((
-                    Line::styled(fit(name, width), Style::new().fg(t.cyan)),
+                    Line::styled(
+                        fit(name, width),
+                        Style::new().fg(t.cyan).add_modifier(Modifier::BOLD),
+                    ),
                     Some(Target::Machine(rows[0])),
                 ));
-                let count = roots.len();
                 for (n, tree) in roots.iter().enumerate() {
-                    draw_node(
-                        data,
-                        tree,
-                        &rails,
-                        Some((n + 1 == count, t.muted)),
-                        width,
-                        out,
-                    );
+                    let next = roots.get(n + 1).map(|next| tint(data, &next.node));
+                    draw_node(data, tree, &rails, Some(next), width, out);
                 }
             }
             // No machine to tell apart: the sessions are the roots.
@@ -1063,36 +1059,55 @@ fn windows(i: usize, session: &SessionRow) -> Vec<Tree<'_>> {
         .collect()
 }
 
-/// Draws `tree` behind `rails`; `joint` is whether it is the last of its
-/// parent's and the colour of the parent's line, `None` for a root
-/// without a parent.
+/// The colour of a line that leads to `node`, as the app gives it: that
+/// of the symbol of the node's row. A keeper and its bees in honey
+/// (`accent`), a window and its panes in the window's colour, the rest
+/// muted.
+fn tint(data: &Data, node: &Node) -> Color {
+    let t = theme::current();
+    match node {
+        Node::Session(i) => {
+            let session = &data.sessions[*i];
+            if session.keeper || session.depth > 0 {
+                t.accent
+            } else {
+                t.muted
+            }
+        }
+        Node::Window(panes) => t.workspace(panes[0].window),
+        Node::Pane(_, pane, _) => t.workspace(pane.window),
+        Node::Problem(_) => t.muted,
+    }
+}
+
+/// Draws `tree` behind `rails`; `joint` is `None` for a root without a
+/// parent, else the tint of its next sibling, `None` for the last. Each
+/// line has the colour of what it leads to (`tint`): the joint that of
+/// this node, the parent's line on past it that of the next sibling.
 fn draw_node(
     data: &Data,
     tree: &Tree,
     rails: &Rails,
-    joint: Option<(bool, Color)>,
+    joint: Option<Option<Color>>,
     width: usize,
     out: &mut Vec<(Line<'static>, Option<Target>)>,
 ) {
     let t = theme::current();
     let dim = Style::new().fg(t.muted);
-    // What the lines down from here lead to: a keeper's bees in its colour,
-    // a window's panes in the window's.
-    let down = match &tree.node {
-        Node::Session(i) if data.sessions[*i].keeper => t.accent,
-        Node::Window(panes) => t.workspace(panes[0].window),
-        _ => t.muted,
-    };
+    let own = tint(data, &tree.node);
     let mut lead = rails.clone();
     // Under this one's line: its parent's line goes on past it unless it
     // is the last, and its own line down starts if it has children.
     let mut under = rails.clone();
-    if let Some((last, color)) = joint {
-        lead.push((if last { "└ " } else { "├ " }, color));
-        under.push((if last { "  " } else { "│ " }, color));
+    if let Some(next) = joint {
+        lead.push((if next.is_none() { "└ " } else { "├ " }, own));
+        under.push(next.map_or(("  ", own), |next| ("│ ", next)));
     }
     let mut text = under.clone();
-    text.push((if tree.kids.is_empty() { "  " } else { "│ " }, down));
+    text.push(match tree.kids.first() {
+        Some(kid) => ("│ ", tint(data, &kid.node)),
+        None => ("  ", own),
+    });
     let used = 2 * lead.len();
     let room = width.saturating_sub(used);
     let (spans, right, target, notes) = match tree.node {
@@ -1106,18 +1121,26 @@ fn draw_node(
         Node::Window(panes) => {
             let pane = &panes[0];
             let right = format!("{} panes", panes.len());
-            let name = fit(
+            let room = room.saturating_sub(right.chars().count() + 1);
+            // Its number in bold, as in the app; the name gives way first.
+            let number = fit(
                 &format!(
-                    "{}{} {}",
+                    "{}{}",
                     Icons::spaced(Icons::new(data.nerd_font).window),
-                    pane.window,
-                    pane.window_name
+                    pane.window
                 ),
-                room.saturating_sub(right.chars().count() + 1),
+                room,
             );
-            let color = t.workspace(pane.window);
+            let name = fit(
+                &format!(" {}", pane.window_name),
+                room.saturating_sub(number.chars().count()),
+            );
+            let color = Style::new().fg(t.workspace(pane.window));
             (
-                vec![Span::styled(name, Style::new().fg(color))],
+                vec![
+                    Span::styled(number, color.add_modifier(Modifier::BOLD)),
+                    Span::styled(name, color),
+                ],
                 vec![Span::styled(right, dim)],
                 None,
                 Vec::new(),
@@ -1148,9 +1171,9 @@ fn draw_node(
         ));
         out.push((Line::from(spans), target));
     }
-    let count = tree.kids.len();
     for (n, kid) in tree.kids.iter().enumerate() {
-        draw_node(data, kid, &under, Some((n + 1 == count, down)), width, out);
+        let next = tree.kids.get(n + 1).map(|next| tint(data, &next.node));
+        draw_node(data, kid, &under, Some(next), width, out);
     }
 }
 
@@ -1267,7 +1290,8 @@ fn session_line(data: &Data, i: usize, room: usize) -> Drawn {
         Span::styled(asks, style.fg(t.accent)),
         Span::styled(kind, kind_style),
         Span::styled(flag, style.fg(t.accent)),
-        Span::styled(name, style),
+        // A keeper's name in its symbol's colour, as in the app.
+        Span::styled(name, if session.keeper { kind_style } else { style }),
         Span::styled(place, dim),
     ];
     let right = badge
@@ -1328,11 +1352,10 @@ fn pane_line(data: &Data, i: usize, pane: &PaneLeaf, numbered: bool, room: usize
         &pane.program,
         room.saturating_sub(used - pane.program.chars().count() + label.chars().count()),
     );
+    let color = Style::new().fg(t.workspace(pane.window));
     let spans = vec![
-        Span::styled(
-            format!("{window}{label}"),
-            Style::new().fg(t.workspace(pane.window)),
-        ),
+        Span::styled(window, color.add_modifier(Modifier::BOLD)),
+        Span::styled(label, color),
         Span::styled(symbol, style),
         Span::styled(program, program_style),
     ];
@@ -2729,8 +2752,8 @@ mod tests {
         assert_eq!(target("├ ✓ claude"), Some(Target::Pane(2)));
         assert_eq!(target("2 panes"), None);
         // The lines take the colour of what they lead to, as in the app:
-        // the machine's grey, a keeper's to its own in its colour, a
-        // window's to its panes in the window's.
+        // a joint that of its own row, a line on past it that of the next
+        // row it leads to.
         let t = theme::current();
         let spans = |text: &str| {
             rows[start..]
@@ -2739,13 +2762,80 @@ mod tests {
                 .map(|(line, _)| line.spans.iter().map(|s| s.style.fg).collect::<Vec<_>>())
                 .unwrap()
         };
-        let colours = spans("├ ✓ claude");
+        // On past imkr to the keeper starter, on past window 3 to the bee
+        // android, its joint to window 3.
         assert_eq!(
-            colours[..3],
-            [Some(t.muted), Some(t.accent), Some(t.workspace(3))]
+            spans("├ ✓ claude")[..3],
+            [Some(t.accent), Some(t.accent), Some(t.workspace(3))]
         );
-        assert_eq!(spans("└ docs")[..2], [Some(t.muted), Some(t.accent)]);
-        assert_eq!(spans("└ 1 ● claude")[..2], [Some(t.muted), Some(t.muted)]);
+        // A keeper's joint in honey, a session of its own's grey.
+        assert_eq!(spans("├ ?1 ⚑ imkr")[0], Some(t.accent));
+        assert_eq!(spans("└ site")[0], Some(t.muted));
+        // A keeper's windows in their colours, not in the keeper's.
+        assert_eq!(spans("│ ├ 1 ● claude")[1], Some(t.workspace(1)));
+        assert_eq!(spans("│ ├ 3 docs")[1], Some(t.workspace(3)));
+        // A bee in honey; the line to the next row in that row's colour:
+        // after window 1 the shell in window 2.
+        assert_eq!(spans("│ └ android")[1], Some(t.accent));
+        assert_eq!(spans("│ │   Orchestrating")[1], Some(t.workspace(2)));
+    }
+
+    /// Each kind of row takes its colour from the theme's roles, as the
+    /// app colours it: a keeper's name in its symbol's colour (`accent`),
+    /// a bee's and a session's in the text's, a machine in bold `cyan`, a
+    /// window's number in bold in the window's colour. Another theme gives
+    /// them its own colours.
+    #[test]
+    fn rows_take_the_apps_colours_from_the_theme() {
+        let data = app_like_tree();
+        let span = |rows: &[Row], line: &str, text: &str| {
+            rows.iter()
+                .find(|(l, _)| l.to_string().contains(line))
+                .and_then(|(l, _)| {
+                    let span = l.spans.iter().find(|s| s.content.contains(text))?;
+                    Some(l.style.patch(span.style))
+                })
+                .unwrap()
+        };
+        let lilac = Color::Rgb(136, 57, 239);
+        let teal = Color::Rgb(23, 146, 153);
+        let red = Color::Rgb(210, 15, 57);
+        for t in [
+            theme::HONEY,
+            theme::Theme {
+                accent: lilac,
+                cyan: teal,
+                blue: red,
+                ..theme::HONEY
+            },
+        ] {
+            theme::set(t);
+            let rows = lines(&data, 28);
+            let keeper = span(&rows, "⚑ imkr", "imkr");
+            assert_eq!(keeper.fg, Some(t.accent));
+            assert_eq!(keeper.fg, span(&rows, "⚑ imkr", "⚑").fg);
+            assert_eq!(span(&rows, "⚑ starter", "starter").fg, Some(t.accent));
+            assert_eq!(span(&rows, "└ android", "android").fg, None);
+            assert_eq!(span(&rows, "└ site", "site").fg, None);
+            let machine = span(&rows, "⌂ codingmachine", "codingmachine");
+            assert_eq!(machine.fg, Some(t.cyan));
+            assert!(machine.add_modifier.contains(Modifier::BOLD));
+            let number = span(&rows, "3 docs", "3");
+            assert_eq!(number.fg, Some(t.workspace(3)));
+            assert!(number.add_modifier.contains(Modifier::BOLD));
+            let name = span(&rows, "3 docs", "docs");
+            assert_eq!(name.fg, Some(t.workspace(3)));
+            assert!(!name.add_modifier.contains(Modifier::BOLD));
+            // A window of one pane is its pane's line, its number in bold.
+            let number = span(&rows, "1 ● claude", "1");
+            assert_eq!(number.fg, Some(t.workspace(1)));
+            assert!(number.add_modifier.contains(Modifier::BOLD));
+        }
+        // The second theme did change them.
+        assert_ne!(theme::HONEY.accent, lilac);
+        assert_ne!(theme::HONEY.cyan, teal);
+        assert_ne!(theme::HONEY.workspace(1), red);
+        theme::set(theme::HONEY);
     }
 
     /// With a Nerd Font the tree carries the app's icons: a terminal for a

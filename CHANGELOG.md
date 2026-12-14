@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Sidebar: the session tree takes the app's colours from the theme. A keeper's name is in the
+  colour of its hive (the theme's accent, honey in `imkr`), a machine and a window's number are
+  bold, and each tree line has the colour of what it leads to: a keeper's lines to its windows
+  are in the windows' colours, a bee's line to its own bees in honey instead of grey.
+
 ## 0.21.184 — 2026-12-14
 
 - A session that starts a bee with `imkr spawn` is a keeper's from then on (⚑ in the app, the

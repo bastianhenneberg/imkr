@@ -18,8 +18,14 @@ number, in its state's colour: red waits for you, yellow works, green is done, g
 `❶ ❷` is an agent at work in each of two windows. A session with sessions under it (a keeper
 and its bees) then counts what goes on there, down to the deepest, as the phone app does on a
 shut row: `» ?1 ◆1 ●4 ✦1` is one open question, one agent waiting, four working, one done
-(idle ones are left out; with `nerd_font` a bee instead of `»`). The lines from a keeper to its own are in its colour, those from a window to its
-panes in the window's. Only plain symbols are used: no Nerd Font needed.
+(idle ones are left out; with `nerd_font` a bee instead of `»`). Only plain symbols are used: no
+Nerd Font needed.
+
+The colours are the app's, taken from the theme (`theme` in the config), so every theme brings
+its own: a keeper's symbol and name and a bee's symbol in its accent (honey in the built-in
+`imkr`), a machine in bold cyan, a window's number in bold in the window's colour and its name in
+the same colour. Each line has the colour of what it leads to: to a keeper or a bee the accent,
+to a window or a pane the window's colour, to a session of its own grey.
 
 With `nerd_font = true` (*Nerd Font* in the settings) the tree carries the app's icons instead,
 the Material Design icons Nerd Fonts include: a terminal (`md-console`) before a session, a hive
