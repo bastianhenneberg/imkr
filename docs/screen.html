@@ -217,11 +217,12 @@ are in it: <code>∴1</code> in red is one bee waiting for you, <code>∴3</code
 or failed, a green one all done. What each does shows under it; their questions are their own
 buttons. <em>Ctrl+B ?</em> ends with a legend of these symbols, in the theme and font in use.</p>
 <p>The colours are the app's, taken from the theme (<code>theme</code> in the config), so every theme brings
-its own: a keeper's symbol and name and a bee's symbol in its accent (honey in the built-in
-<code>imkr</code>), a machine in bold cyan, a window's number in bold in the window's colour and its name in
+its own: a machine in bold cyan, a window's number in bold in the window's colour and its name in
 the same colour. Each line has the colour of the state of what it leads to: to an agent's pane its
 agent's, to a window its most urgent agent's, to a session the most urgent of its own agents and its
-bees' (the colour of its bee), grey where nothing runs — so a red line leads to what waits for you.</p>
+bees' (the colour of its bee), grey where nothing runs — so a red line leads to what waits for you.
+What a session is — a keeper's symbol, a bee's, and their names — stays in the text's colour, so
+that in a row a colour always tells a state.</p>
 <p>With <code>nerd_font = true</code> (<em>Nerd Font</em> in the settings) the tree carries the app's icons instead,
 the Material Design icons Nerd Fonts include: a terminal (<code>md-console</code>) before a session, a hive
 (<code>md-hexagon_multiple_outline</code>) for a keeper's instead of <code>⚑</code>, a bee (<code>md-bee</code>) for one started
@@ -261,8 +262,8 @@ which: <code>here ▾</code>, the machine's name (cut with <code>…</code> when
 <em>Sidebar sessions</em> in the settings, makes it the start. In the tab layout it is the <code>Sess</code> tab
 that changes.</p>
 <p>While the tree shows fewer than all, a line under it says what waits for you elsewhere — what
-needs your answer: <code>elsewhere ?2 ◆1</code> is two open questions and a session whose agent waits for a
-yes. Failed and done agents do not count, as in the app's <em>Needs me</em>; they still show in the
+needs your answer, as a shut row would: <code>elsewhere  ?2  ∴1</code> is two open questions (the questions
+button) and a red bee for one session whose agent waits for a yes. Failed and done agents do not count, as in the app's <em>Needs me</em>; they still show in the
 tree. A click on the line, or <code>w</code> in the sidebar, goes to the next session that waits: the next
 in the order <em>all</em> lists them after yours, round to the top; one on a machine that is off never
 does. Nothing waiting elsewhere, no line. The choice holds for every session on the machine,
@@ -272,7 +273,7 @@ kept beside the width (below), until <code>sessions</code> in the config changes
 └ ⚑ laravel-rust-starter  ❶
   │ by laravel-rust/0
   └ 1 ● claude           12s
-elsewhere ?1 ◆1
+elsewhere  ?1  ∴1
 </code></pre>
 <p>Its width is 38 columns unless <code>[sidebar] width</code> says otherwise. Drag its edge towards the
 panes to make it wider or narrower, or in the sidebar (<code>Ctrl+B e</code>) press Ctrl+←/→ (one column)
@@ -285,8 +286,9 @@ columns (plus <code>gap_x</code>) the sidebar hides.</p>
 <p><em>Sidebar layout</em> in the settings (<code>[sidebar] layout = "tabs"</code>) shows one section at a time
 behind tabs instead of all under each other: <code>Win</code> (windows), <code>Plug</code> (plugins and popups), <code>Sess</code> (the
 session tree and phones), <code>Git</code> and <code>Files</code>, each only while it has something to show. A tab that
-is not open still says what needs you in it — <code>Win◆</code> an agent of yours waits, <code>Sess?2●</code> two open
-questions and an agent at work somewhere, <code>Git3</code> three changed files — so nothing hides behind
+is not open still says what needs you in it — <code>Win◆</code> an agent of yours waits, <code>Sess ?2 ∴3</code> two
+open questions and, as a shut row, a bee for the sessions in their most urgent state (here three
+at work), <code>Git3</code> three changed files — so nothing hides behind
 it. A click on a tab opens it; with the keyboard in the sidebar (<code>Ctrl+B e</code>) <code>[</code> and <code>]</code> open
 the tab before and after. Each terminal attached to the session keeps its own tab; a new one
 starts on the tab chosen last. With <code>nerd_font</code> a tab is its icon — the window and the terminal

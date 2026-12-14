@@ -26,11 +26,12 @@ or failed, a green one all done. What each does shows under it; their questions 
 buttons. *Ctrl+B ?* ends with a legend of these symbols, in the theme and font in use.
 
 The colours are the app's, taken from the theme (`theme` in the config), so every theme brings
-its own: a keeper's symbol and name and a bee's symbol in its accent (honey in the built-in
-`imkr`), a machine in bold cyan, a window's number in bold in the window's colour and its name in
+its own: a machine in bold cyan, a window's number in bold in the window's colour and its name in
 the same colour. Each line has the colour of the state of what it leads to: to an agent's pane its
 agent's, to a window its most urgent agent's, to a session the most urgent of its own agents and its
 bees' (the colour of its bee), grey where nothing runs — so a red line leads to what waits for you.
+What a session is — a keeper's symbol, a bee's, and their names — stays in the text's colour, so
+that in a row a colour always tells a state.
 
 With `nerd_font = true` (*Nerd Font* in the settings) the tree carries the app's icons instead,
 the Material Design icons Nerd Fonts include: a terminal (`md-console`) before a session, a hive
@@ -76,8 +77,8 @@ which: `here ▾`, the machine's name (cut with `…` when it is long), `all ▾
 that changes.
 
 While the tree shows fewer than all, a line under it says what waits for you elsewhere — what
-needs your answer: `elsewhere ?2 ◆1` is two open questions and a session whose agent waits for a
-yes. Failed and done agents do not count, as in the app's *Needs me*; they still show in the
+needs your answer, as a shut row would: `elsewhere  ?2  ∴1` is two open questions (the questions
+button) and a red bee for one session whose agent waits for a yes. Failed and done agents do not count, as in the app's *Needs me*; they still show in the
 tree. A click on the line, or `w` in the sidebar, goes to the next session that waits: the next
 in the order *all* lists them after yours, round to the top; one on a machine that is off never
 does. Nothing waiting elsewhere, no line. The choice holds for every session on the machine,
@@ -89,7 +90,7 @@ Sessions            here ▾
 └ ⚑ laravel-rust-starter  ❶
   │ by laravel-rust/0
   └ 1 ● claude           12s
-elsewhere ?1 ◆1
+elsewhere  ?1  ∴1
 ```
 
 Its width is 38 columns unless `[sidebar] width` says otherwise. Drag its edge towards the
@@ -104,8 +105,9 @@ columns (plus `gap_x`) the sidebar hides.
 *Sidebar layout* in the settings (`[sidebar] layout = "tabs"`) shows one section at a time
 behind tabs instead of all under each other: `Win` (windows), `Plug` (plugins and popups), `Sess` (the
 session tree and phones), `Git` and `Files`, each only while it has something to show. A tab that
-is not open still says what needs you in it — `Win◆` an agent of yours waits, `Sess?2●` two open
-questions and an agent at work somewhere, `Git3` three changed files — so nothing hides behind
+is not open still says what needs you in it — `Win◆` an agent of yours waits, `Sess ?2 ∴3` two
+open questions and, as a shut row, a bee for the sessions in their most urgent state (here three
+at work), `Git3` three changed files — so nothing hides behind
 it. A click on a tab opens it; with the keyboard in the sidebar (`Ctrl+B e`) `[` and `]` open
 the tab before and after. Each terminal attached to the session keeps its own tab; a new one
 starts on the tab chosen last. With `nerd_font` a tab is its icon — the window and the terminal

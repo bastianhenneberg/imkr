@@ -275,8 +275,8 @@ Building it yourself: `android/build.sh` builds the core, runs the app's checks 
 The app shows the sessions as imkr's sidebar does: one heading per machine (⌂ this one, ⇄ the
 others), a machine that is off greyed and shut with *off* beside it, one without sessions saying
 so. Each level has its own mark, one symbol per session: a **session** is bold behind a terminal
-symbol, a **keeper** behind a hive, its name in honey too, and a **bee** (a session another one started) behind a bee,
-both in honey; the bee is the sidebar's (`md-bee`), from the same font. Keepers come first with their open questions (a button with a speech bubble and the number), their bees under them, and each session's agents as numbered dots in the colour
+symbol, a **keeper** behind a hive and a **bee** (a session another one started) behind a bee, symbol and name in the
+text's colour, so that in a row a colour always tells a state; the bee is the sidebar's (`md-bee`), from the same font. Keepers come first with their open questions (a button with a speech bubble and the number), their bees under them, and each session's agents as numbered dots in the colour
 of their state. Under a session hang its **windows**, as imkr numbers them: a window symbol, the
 number and name in the window's colour, and how many panes it has; a tap opens its agent's pane.
 Under each window, a line per **pane**: the state's glyph (a working agent's spins; a prompt for a

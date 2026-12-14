@@ -18,6 +18,10 @@
   agent's, a window its most urgent agent's, a session the most urgent of its own and its bees'
   (the colour of its bee), grey where nothing runs. A red line leads to what waits for you.
   Before, a line had a window's own colour or the accent, whatever ran there.
+- What a session is — a keeper's hive, a bee's bee — and its name are in the text's colour, in
+  the sidebar and the app, no longer in the accent: in a row a colour now always tells a state.
+  The sidebar's `Sess` tab and its `elsewhere` line show the questions button and the bee with a
+  number too, instead of `?1 ◆`.
 - A legend of these symbols: at the end of the main keys in `Ctrl+B ?`, drawn in the theme and
   font in use, and in the app under *Settings → Symbols*.
 
