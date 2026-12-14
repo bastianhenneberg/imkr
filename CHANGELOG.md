@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.189 — 2026-12-14
 
 - One mark for the bees under a session, the same in the sidebar and the Android app: after its
   own circles a keeper (or a bee with bees) shows a bee in the colour of the most urgent state
