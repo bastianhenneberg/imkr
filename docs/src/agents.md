@@ -528,8 +528,12 @@ Enter after it would send the lot. Your Enter, Esc or Ctrl+C releases them.
 **And imkr makes sure the Enter arrived.** A program that is still starting up can swallow the
 Enter after a paste; the text then stands in its input line and the agent sits idle with work it
 never began. If the agent has not said it took the line within two seconds and what was typed is
-still on the screen, Enter goes once more. Never into a pane you have touched since — there it
-would send what you are writing.
+still on the screen, Enter goes once more. Where imkr sees that line for sure — it stands in the
+framed input line the agent draws, not in its transcript, and the agent reports its turns
+through its hooks (Claude Code) — Enter goes on, at 2, 6, 14 and 30 seconds after the first,
+until the agent takes it: one that is still busy starting under load lost the Enter and the one
+retry with it (#1814). Never into a pane you have touched since — there it would send what you
+are writing.
 
 **And what a hook already fetched is not lost when its agent is ended.** Fetching takes the
 message out of the mailbox — that is what makes delivery exactly once — so for a moment the
@@ -757,7 +761,11 @@ extension; Codex says nothing before its first prompt, so for it it is the input
 update check, a version manager asking whether to trust a file — writes nothing for seconds, and
 a briefing typed in then stood unsent in Claude Code's input line once it ran (or answered the
 version manager's question). If it shows nothing within two minutes, nothing is typed in: spawn
-says where the bee waits and what to send, as for a question (below). `--account NAME` starts the bee in that account — a used-up default
+says where the bee waits and what to send, as for a question (below). Typed in is not begun
+either: spawn prints the bee's address only once its agent took the briefing — its prompt
+carried it, or it says it works (an agent without hooks: its input line emptied). A briefing
+that stays in the input line for 40 seconds, Enter sent again included, ends spawn with exit 1
+and `has not begun`, where to look and the Enter to send; the session runs on (#1814). `--account NAME` starts the bee in that account — a used-up default
 account does not stop the keeper from starting the next bee.
 
 Keeper and bee are pane 0 of window 1: the agent is typed into the session's first shell, which

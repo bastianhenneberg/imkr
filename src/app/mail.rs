@@ -375,12 +375,45 @@ const HOOK_WITHIN: u64 = 10;
 /// input line while the agent sits idle with work it never began.
 pub(super) const ENTER_AGAIN: Duration = Duration::from_secs(2);
 
-/// How often Enter is sent again before giving up and saying so. Once:
-/// after a successful one an agent may well still show what was typed (in
-/// its transcript now, not its input line), and telling those two apart
-/// from outside is guesswork. One Enter fixes what is stuck; more would
-/// only be empty lines nobody asked for.
+/// How often Enter is sent again before giving up and saying so, where
+/// imkr cannot tell an input line from a transcript. Once: after a
+/// successful one an agent may well still show what was typed (in its
+/// transcript now, not its input line), and telling those two apart from
+/// outside is guesswork. More would only be empty lines nobody asked for.
 const ENTER_TRIES: u8 = 1;
+
+/// How often Enter is sent again where that is no guesswork
+/// (`enter_tries`): Enter at 2, 6, 14 and 30 s after the first one
+/// (`enter_wait`).
+///
+/// One was not enough. Bug #1814: two bees, started right after an
+/// `imkr upgrade` with the machine under load, drew their input line and
+/// said idle 8 s after Claude Code started, took the briefing's text into
+/// it, and lost the Enter after it and the one retry 2 s later. The
+/// briefing stood unsent until the keeper pressed Enter 19 s after it was
+/// typed, and that one went off.
+const ENTER_TRIES_SEEN: u8 = 4;
+
+/// How often Enter may go into a pane again: `ENTER_TRIES_SEEN` where
+/// both the line and its sending are seen for sure — what was typed
+/// stands in the framed input line the agent draws (`boxed`, so not in
+/// its transcript), and the agent says itself when it takes a prompt
+/// (`speaks`: its hooks report its turns) — else `ENTER_TRIES`.
+pub(super) fn enter_tries(boxed: bool, speaks: bool) -> u8 {
+    if boxed && speaks {
+        ENTER_TRIES_SEEN
+    } else {
+        ENTER_TRIES
+    }
+}
+
+/// How long after the Enter before it the next one goes, `tries` Enters
+/// having gone again already: `ENTER_AGAIN`, doubled each time. An agent
+/// still busy starting gets longer and longer, and a stuck line is not
+/// hammered.
+pub(super) fn enter_wait(tries: u8) -> Duration {
+    ENTER_AGAIN * 2u32.pow(u32::from(tries))
+}
 
 fn typed_still_shown(pane: &Pane, text: &str) -> bool {
     if pane.program().as_deref() == Some("codex") {
@@ -476,7 +509,7 @@ impl App {
     pub(super) fn check_entered(&mut self) {
         // What is true of each pane first: the closure below cannot ask
         // while it holds `entered`. Panes that are gone are left out.
-        let now: Vec<(PaneId, bool, bool, bool, bool, bool)> = self
+        let now: Vec<(PaneId, bool, bool, bool, bool, bool, u8)> = self
             .entered
             .iter()
             .filter_map(|e| {
@@ -494,6 +527,14 @@ impl App {
                     typed_still_shown(pane, &e.text),
                     self.took_input(pane, e),
                     pane.takes_mail || pane.says_prompts(),
+                    enter_tries(
+                        crate::pane::input_box(pane.screen().screen()).is_some(),
+                        // It says of itself when it starts a turn: a fresh
+                        // agent has handed over no prompt yet, but one that
+                        // reported its start (`SessionStart`) reports its
+                        // first turn too (`began`).
+                        pane.takes_mail || pane.says_prompts() || pane.reported.is_some(),
+                    ),
                 ))
             })
             .collect();
@@ -502,7 +543,7 @@ impl App {
         let mut late = Vec::new();
         let mut reached = Vec::new();
         self.entered.retain_mut(|e| {
-            let Some(&(_, working, typed_since, shown, took, proves)) =
+            let Some(&(_, working, typed_since, shown, took, proves, tries)) =
                 now.iter().find(|(pane, ..)| *pane == e.pane)
             else {
                 return false;
@@ -545,13 +586,13 @@ impl App {
             if e.told && !shown {
                 return false;
             }
-            if e.at.elapsed() < ENTER_AGAIN {
+            if e.at.elapsed() < enter_wait(e.tries) {
                 return true;
             }
             // Kept even once the tries are used up: as long as it stands in
             // the input line, the next message must not be typed on top of
             // it (`unsent_typed`).
-            if e.tries >= ENTER_TRIES || !enter_again(took, typed_since, shown) {
+            if e.tries >= tries || !enter_again(took, typed_since, shown) {
                 return true;
             }
             e.tries += 1;
@@ -1328,9 +1369,9 @@ mod tests {
 
     use super::super::KeeperTold;
     use super::{
-        HOOK_WITHIN, MAIL_OVERDUE, WORK_COUNTS, board_ping, digest_line, drafting_seen,
-        enter_again, fetches_mail, keeper_note, mail_hold, no_turn, prompt_took, sender_place,
-        shell_hold, stop_word, tells_keeper, waits_for_hook,
+        ENTER_AGAIN, HOOK_WITHIN, MAIL_OVERDUE, WORK_COUNTS, board_ping, digest_line,
+        drafting_seen, enter_again, enter_tries, enter_wait, fetches_mail, keeper_note, mail_hold,
+        no_turn, prompt_took, sender_place, shell_hold, stop_word, tells_keeper, waits_for_hook,
     };
 
     /// A bee whose briefing stood unsent was reported "done": quiet after
@@ -1345,6 +1386,28 @@ mod tests {
         assert!(no_turn(true, false, true));
         // Something reached it, it took it, nothing stands: a turn.
         assert!(!no_turn(true, false, false));
+    }
+
+    /// Bug #1814: an agent still busy starting took the briefing's text
+    /// and lost the Enter after it and the one retry 2 s later. Where the
+    /// line is seen in its box and the agent says when it takes a prompt,
+    /// Enter keeps going, further and further apart.
+    #[test]
+    fn enter_goes_again_for_longer_where_the_line_is_seen_for_sure() {
+        let tries = enter_tries(true, true);
+        let at: Vec<u64> = (0..tries)
+            .scan(0, |at, t| {
+                *at += enter_wait(t).as_secs();
+                Some(*at)
+            })
+            .collect();
+        assert_eq!(at, [2, 6, 14, 30], "seconds after the first Enter");
+        assert_eq!(enter_wait(0), ENTER_AGAIN);
+        // Not in a box (it may be the transcript), or no word from the
+        // agent when it takes a prompt: once, as before.
+        assert_eq!(enter_tries(false, true), 1);
+        assert_eq!(enter_tries(true, false), 1);
+        assert_eq!(enter_tries(false, false), 1);
     }
 
     /// Enter goes again only where something is really stuck — never into a

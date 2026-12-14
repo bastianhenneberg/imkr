@@ -911,6 +911,11 @@ impl App {
                     // `null` before it said anything: an agent that said
                     // it is idle is ready for `imkr spawn` as well.
                     "reported": pane.reported.map(AgentState::name),
+                    // How many prompts it said it took (`UserPromptSubmit`):
+                    // `imkr spawn` takes a fresh bee's first as its briefing
+                    // gone off, also from an agent whose turn is over before
+                    // anybody looks.
+                    "prompts": pane.prompts,
                     "tail": matches!(
                         self.shown_state(id),
                         Some(AgentState::Blocked | AgentState::Done | AgentState::Failed)

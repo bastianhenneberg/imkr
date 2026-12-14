@@ -252,6 +252,34 @@ pub(crate) enum Ready {
     Asking,
 }
 
+/// How a bee's start ended, as `finish_spawn` tells it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Start {
+    /// It took its briefing.
+    Began,
+    /// It asks something first, or never showed it was ready: nothing
+    /// was typed in (`waits_for_answer`).
+    Asking,
+    /// Its briefing was typed in, and it has not taken it within
+    /// `BEGIN_WITHIN` (`not_begun`).
+    Unsent,
+}
+
+impl Start {
+    /// As passed on from another machine (`spawn --json`): `asking` and
+    /// `unsent`. An imkr there that is older says neither when the bee
+    /// did not ask, and it is taken at its word.
+    fn from_json(value: &serde_json::Value) -> Self {
+        if value["asking"].as_bool() == Some(true) {
+            Self::Asking
+        } else if value["unsent"].as_bool() == Some(true) {
+            Self::Unsent
+        } else {
+            Self::Began
+        }
+    }
+}
+
 /// The agent a keeper or bee starts and the placeholder that starts it
 /// (`Config::expand_agents`): the default agent, or with `account`
 /// (`NAME` or `TOOL:NAME`) that account's agent in it, which must be
@@ -690,6 +718,103 @@ fn waits_for_answer(address: &str, then: &str) -> anyhow::Error {
     )
 }
 
+/// How long a bee has to take its briefing once it went in, before
+/// `imkr spawn` says it has not begun. Longer than the server keeps
+/// sending Enter after it (`app::mail::enter_wait`, the last one 30 s
+/// after the first), so that the last one has had its chance.
+const BEGIN_WITHIN: Duration = Duration::from_secs(40);
+
+/// Waits until the bee in `pane` has taken its briefing, message `seq`
+/// (`began`), at most `BEGIN_WITHIN`. False if it has not.
+///
+/// The briefing typed in was taken as begun, and was not. Bug #1814:
+/// two bees, started right after an `imkr upgrade` with the machine under
+/// load, took its text into their input line and lost the Enter after
+/// it; spawn said they had started, `imkr agents` showed them idle, and
+/// nothing told the keeper until it looked.
+fn wait_began(socket: &Path, pane: PaneId, seq: u64) -> Result<bool> {
+    let start = Instant::now();
+    let mut emptied = 0;
+    loop {
+        let mail = client::request_at(
+            socket,
+            Request::Mail {
+                who: Some(pane.to_string()),
+            },
+        )?;
+        let panes = client::request_at(socket, Request::List)?;
+        let entry = panes
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|p| p["pane"].as_u64() == Some(pane as u64))
+            .context("the bee's agent ended before it took its briefing")?;
+        let notes = mail["notes"].as_array().map_or(&[][..], Vec::as_slice);
+        let typed = notes.iter().any(|n| about(n, seq, "typed"));
+        let reported = entry["reported"].as_str();
+        let prompts = entry["prompts"].as_u64().unwrap_or_default();
+        // Seen empty again since it was typed: counted over a second, so
+        // that a screen not yet showing what was just typed is no proof.
+        emptied = if typed && entry["input_empty"].as_bool() == Some(true) {
+            emptied + 1
+        } else {
+            0
+        };
+        if began(notes, seq, reported, prompts, emptied >= 4) {
+            return Ok(true);
+        }
+        if start.elapsed() > BEGIN_WITHIN {
+            return Ok(false);
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    }
+}
+
+/// Whether mail note `note` says `what` about message `seq`.
+fn about(note: &serde_json::Value, seq: u64, what: &str) -> bool {
+    note["about"].as_u64() == Some(seq) && note["what"].as_str() == Some(what)
+}
+
+/// Whether a bee has taken its briefing, message `seq`, by what its
+/// session's mail log says of it (`notes`), what its agent said of itself
+/// (`reported`, and `prompts`, how many prompts its hook said it took) and
+/// whether its input line was seen empty again after the briefing was
+/// typed (`emptied`).
+///
+/// The agent's own word decides: its prompt carried the briefing
+/// (`confirmed`), its hook fetched it (`taken`), it took a prompt, or it
+/// says it works or asks something — a fresh bee has had no other prompt.
+/// Only an agent that says nothing of itself at all (no hooks) is taken by
+/// its input line: emptied, the briefing went off. An agent that does
+/// report and sits idle with an empty line has not shown it took anything.
+fn began(
+    notes: &[serde_json::Value],
+    seq: u64,
+    reported: Option<&str>,
+    prompts: u64,
+    emptied: bool,
+) -> bool {
+    notes
+        .iter()
+        .any(|n| about(n, seq, "confirmed") || about(n, seq, "taken"))
+        || prompts > 0
+        || matches!(reported, Some("working" | "blocked"))
+        || (reported.is_none() && emptied)
+}
+
+/// A bee whose briefing was typed in and not taken within
+/// `BEGIN_WITHIN`: said with where to look and the Enter to send.
+fn not_begun(address: &str, send: &str) -> anyhow::Error {
+    anyhow::anyhow!(
+        "{address} has not begun: its briefing was typed into its input line and has not \
+         gone off within {} s, Enter sent again included. The session runs; nothing else \
+         was typed.\n\
+         see it:  imkr read {address}\n\
+         then:    {send}",
+        BEGIN_WITHIN.as_secs()
+    )
+}
+
 /// `imkr keeper [NAME] [--host H] [--dir DIR]`: a session whose agent
 /// starts with the keeper skill and its folder.
 pub fn keeper(args: &[String], host: Option<String>) -> Result<()> {
@@ -1030,16 +1155,16 @@ pub fn spawn(args: &[String], host: Option<String>) -> Result<()> {
     if let Some(review) = spawn.review.as_ref().filter(|r| r.print) {
         return print_review(&spawn, review, host.as_deref());
     }
-    let (bee, asking, chosen) = match &host {
+    let (bee, start, chosen) = match &host {
         Some(host) => spawn_there(&spawn, host)?,
         None => spawn_here(&spawn)?,
     };
-    finish_spawn(&spawn, bee, asking, chosen)
+    finish_spawn(&spawn, bee, start, chosen)
 }
 
 /// After a bee started: recorded for the keeper, unless passed on, and
 /// told — as JSON, or its address with the agent and account chosen.
-fn finish_spawn(spawn: &Spawn, bee: Bee, asking: bool, chosen: Option<String>) -> Result<()> {
+fn finish_spawn(spawn: &Spawn, bee: Bee, start: Start, chosen: Option<String>) -> Result<()> {
     let Spawn {
         mine,
         json,
@@ -1058,7 +1183,7 @@ fn finish_spawn(spawn: &Spawn, bee: Bee, asking: bool, chosen: Option<String>) -
         if spawn.keeper.is_some() || protocol::caller().is_some() {
             mark_spawner(&keeper);
         }
-        if !asking {
+        if start != Start::Asking {
             crate::cli::note_sent(&bee.address, &brief_message(&bee.brief, task));
         }
     }
@@ -1070,7 +1195,8 @@ fn finish_spawn(spawn: &Spawn, bee: Bee, asking: bool, chosen: Option<String>) -
             .next()
             .and_then(|p| p.parse::<u64>().ok())
             .into();
-        value["asking"] = asking.into();
+        value["asking"] = (start == Start::Asking).into();
+        value["unsent"] = (start == Start::Unsent).into();
         if mine {
             value["agent_from"] = (*agent_from).into();
         }
@@ -1083,7 +1209,19 @@ fn finish_spawn(spawn: &Spawn, bee: Bee, asking: bool, chosen: Option<String>) -
             return Ok(());
         }
     }
-    if asking {
+    if start == Start::Unsent {
+        let pane = bee.address.rsplit('/').next().unwrap_or("0");
+        let host = bee
+            .host
+            .as_deref()
+            .map_or_default(|h| format!("--host {} ", crate::client::sh_quote(h)));
+        let send = format!(
+            "imkr {host}-s {} send --pane {pane} --append -- ''",
+            bee.name
+        );
+        return Err(not_begun(&bee.address, &send));
+    }
+    if start == Start::Asking {
         let then = format!(
             "imkr msg {} {}",
             bee.address,
@@ -1150,7 +1288,7 @@ struct Spawn {
 
 /// A bee started, whether its agent asks something before it takes the
 /// briefing, and the account chosen for it, to say.
-type Spawned = (Bee, bool, Option<String>);
+type Spawned = (Bee, Start, Option<String>);
 
 /// Takes `--role`, `--commits`, `--level` and `--print` out of `rest`: a
 /// review bee's options, refused without `--role reviewer`.
@@ -1300,7 +1438,7 @@ fn spawn_there(spawn: &Spawn, host: &str) -> Result<Spawned> {
         at: crate::persist::now(),
     };
     let chosen = value["account"].as_str().map(|a| format!("{host}: {a}"));
-    Ok((bee, value["asking"].as_bool() == Some(true), chosen))
+    Ok((bee, Start::from_json(&value), chosen))
 }
 
 /// A bee on this machine: its session started with the agent, and the
@@ -1327,9 +1465,10 @@ fn spawn_here(spawn: &Spawn) -> Result<Spawned> {
     }
     let (socket, pane, dir, ready) = start(name, &cwd, spawn.worktree, spawn.by.clone(), &agent)?;
     let brief = brief.display().to_string();
-    let asking = ready == Ready::Asking;
-    if !asking {
-        client::request_at(
+    let start = if ready == Ready::Asking {
+        Start::Asking
+    } else {
+        let sent = client::request_at(
             &socket,
             Request::Message {
                 to: pane.to_string(),
@@ -1337,7 +1476,15 @@ fn spawn_here(spawn: &Spawn) -> Result<Spawned> {
                 from: spawn.from.clone(),
             },
         )?;
-    }
+        let seq = sent["seq"]
+            .as_u64()
+            .context("no message number for the briefing")?;
+        if wait_began(&socket, pane, seq)? {
+            Start::Began
+        } else {
+            Start::Unsent
+        }
+    };
     let bee = Bee {
         name: name.to_owned(),
         address: address(name, pane),
@@ -1348,7 +1495,7 @@ fn spawn_here(spawn: &Spawn) -> Result<Spawned> {
         brief,
         at: crate::persist::now(),
     };
-    Ok((bee, asking, chosen))
+    Ok((bee, start, chosen))
 }
 
 /// Where a bee here finds its briefing, and the directory it starts in:
@@ -1529,6 +1676,60 @@ mod tests {
         // Still writing: not yet.
         assert!(!ready_now(false, Some(true), true));
         assert!(!ready_now(false, None, true));
+    }
+
+    /// Bug #1814: a briefing typed in was taken for begun, and stood unsent
+    /// in the bee's input line. Begun is what the agent says.
+    #[test]
+    fn a_bee_has_begun_when_its_agent_says_so() {
+        let note = |what: &str, about: u64| serde_json::json!({ "what": what, "about": about });
+        let typed = [note("typed", 7)];
+        // Typed in, the agent idle as it started: not begun, line empty or not.
+        assert!(!began(&typed, 7, Some("idle"), 0, false));
+        assert!(!began(&typed, 7, Some("idle"), 0, true));
+        // Its prompt carried the briefing, or its hook fetched it.
+        assert!(began(
+            &[note("typed", 7), note("confirmed", 7)],
+            7,
+            Some("idle"),
+            0,
+            false
+        ));
+        assert!(began(&[note("taken", 7)], 7, Some("idle"), 0, false));
+        // About another message: proves nothing about this one.
+        assert!(!began(
+            &[note("typed", 7), note("confirmed", 6)],
+            7,
+            Some("idle"),
+            0,
+            false
+        ));
+        // It took a prompt (its turn may be over already), says it
+        // works, or asks something on the way.
+        assert!(began(&typed, 7, Some("idle"), 1, false));
+        assert!(began(&typed, 7, Some("working"), 0, false));
+        assert!(began(&typed, 7, Some("blocked"), 0, false));
+        // An agent that says nothing of itself: its line emptied is all
+        // there is, and only that.
+        assert!(began(&typed, 7, None, 0, true));
+        assert!(!began(&typed, 7, None, 0, false));
+    }
+
+    /// What another machine's `spawn --json` says of its bee; an older imkr
+    /// there says nothing of `unsent`.
+    #[test]
+    fn a_bee_elsewhere_is_told_as_it_started() {
+        let start = |v: serde_json::Value| Start::from_json(&v);
+        assert_eq!(start(serde_json::json!({ "asking": true })), Start::Asking);
+        assert_eq!(
+            start(serde_json::json!({ "asking": false, "unsent": true })),
+            Start::Unsent
+        );
+        assert_eq!(
+            start(serde_json::json!({ "asking": false, "unsent": false })),
+            Start::Began
+        );
+        assert_eq!(start(serde_json::json!({ "asking": false })), Start::Began);
     }
 
     #[test]

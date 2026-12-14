@@ -404,10 +404,13 @@ For scripts and agents:
                 without it the bee runs the agent that calls
                 spawn (a codex keeper's bees are codex), in its account
                 while that is below 90 %, else the freest. Prints
-                its address. An agent that asks something first (trust the
-                folder?) or does not show it is ready (its input line
-                drawn, or idle said by its hook) within 2 minutes is
-                left as it is, nothing typed: exit 1. A --dir that is not
+                its address once its agent took the briefing. An agent
+                that asks something first (trust the folder?) or does not
+                show it is ready (its input line drawn, or idle said by
+                its hook) within 2 minutes is left as it is, nothing
+                typed: exit 1. One whose briefing stays unsent in its
+                input line for 40 s (Enter sent again included) has not
+                begun: exit 1, and what to send. A --dir that is not
                 there (~ is the target machine's home) starts nothing
   spawn NAME --role reviewer --commits A..B [--level kurz|voll] [--print]
         [--dir REPO] [--brief FILE|-] [same options]

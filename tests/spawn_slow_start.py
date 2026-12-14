@@ -8,9 +8,15 @@ bee showed "done" all along. The fake here does what the real one did: it is
 silent while it starts, keeps what was typed meanwhile, loses the Enter, then
 draws its framed input box and reports SessionStart through its hook.
 
-Checks: the briefing goes off, N of N; a bee that never takes its briefing is
-never "done", neither in `list` nor to its keeper; one that took it and stopped
-is told as done.
+Bug #1814: bees that had drawn their input line and said idle under load took
+the briefing's text and lost the Enter after it and the one retry; spawn said
+they had started. The 'late' fake loses every Enter for LATE s after it is
+ready, keeping the text; its input line wraps like Claude Code's.
+
+Checks: the briefing goes off, N of N, after a slow start and after late
+Enters, and spawn only returns once it did; a bee that never takes its
+briefing makes spawn exit 1 with "has not begun" and is never "done", neither
+in `list` nor to its keeper; one that took it and stopped is told as done.
 
 No login, network endpoint, real config, or existing imkr server is used.
 Desktop isolation: notifications off, PATH notify-send shim, private DBus/runtime.
@@ -32,6 +38,8 @@ root = Path(os.environ['SPAWN_TEST_ROOT'])
 name = os.environ['SPAWN_TEST_NAME']
 mode = (root / 'mode').read_text().strip()
 slow = float((root / 'slow').read_text())
+# How long after it showed it is ready Enter still goes nowhere ('late').
+late = float((root / 'late').read_text())
 observed = root / f'{name}.json'
 accepted = []; enters_lost = 0; buf = ''
 def save():
@@ -54,15 +62,22 @@ while select.select([0], [], [], 0)[0]:
         elif ch >= ' ':
             buf += ch
 def draw(note=''):
+    # Like Claude Code: the input line wraps, and its box grows with it.
     h, w = os.get_terminal_size(0).lines, os.get_terminal_size(0).columns
     rule = '─' * (w - 1)
-    shown = buf[-(w - 4):]
-    out = (f'\x1b[2J\x1b[1;1H Fake Claude Code\x1b[{h-6};1H{note}'
-           f'\x1b[{h-4};1H{rule}\x1b[{h-3};1H❯ {shown}\x1b[{h-2};1H{rule}'
-           f'\x1b[{h-1};1H  ? for shortcuts\x1b[{h-3};{3 + len(shown)}H')
+    width = w - 4
+    rows = [buf[i:i + width] for i in range(0, len(buf), width)] or ['']
+    top = h - 3 - len(rows)
+    out = (f'\x1b[2J\x1b[1;1H Fake Claude Code\x1b[{top-2};1H{note}'
+           f'\x1b[{top};1H{rule}')
+    for i, row in enumerate(rows):
+        out += f'\x1b[{top + 1 + i};1H' + ('❯ ' if i == 0 else '  ') + row
+    out += (f'\x1b[{h-2};1H{rule}'
+            f'\x1b[{h-1};1H  ? for shortcuts\x1b[{h-3};{3 + len(rows[-1])}H')
     sys.stdout.write(out); sys.stdout.flush()
 draw()
 hook('idle', 'SessionStart')
+ready_at = time.monotonic()
 save()
 while True:
     if not select.select([0], [], [], 0.1)[0]:
@@ -71,7 +86,8 @@ while True:
     data = data.replace('\x1b[200~', '').replace('\x1b[201~', '')
     for ch in data:
         if ch == '\r':
-            if mode == 'deaf' or not buf:
+            deaf = mode == 'deaf' or (mode == 'late' and time.monotonic() < ready_at + late)
+            if deaf or not buf:
                 enters_lost += 1
                 continue
             prompt, buf = buf, ''
@@ -86,6 +102,11 @@ while True:
     draw()
     save()
 '''
+
+
+# Seconds after it showed it is ready that the 'late' fake still loses
+# every Enter: past imkr's one retry after 2 s.
+LATE = 8
 
 
 def run(binary, runs):
@@ -154,31 +175,53 @@ def run(binary, runs):
 
         started = []
 
-        def spawn(name, mode, slow):
+        def spawn(name, mode, slow, late=0, began=True):
             (root / 'mode').write_text(mode)
             (root / 'slow').write_text(str(slow))
+            (root / 'late').write_text(str(late))
             env['SPAWN_TEST_NAME'] = name
             started.append(name)
             result = cli('spawn', name, '--brief', str(brief), '--dir', str(work),
                          '--keeper', 'k', '--by', 'claude@nowhere-test:k/0', timeout=150)
-            assert result.returncode == 0, result.stderr
+            assert result.returncode == (0 if began else 1), (result.stderr, observed(name),
+                                                              cli('-s', name, 'read').stdout)
             return result
+
+        def went_off(name):
+            got = observed(name)
+            return len(got['accepted']) == 1 and 'Read your briefing' in got['accepted'][0]
 
         try:
             # A slow start: the briefing has to go off every time.
-            went_off = 0
+            went = 0
             for run in range(runs):
                 name = f'slow{run}'
                 spawn(name, 'normal', 6)
                 deadline = time.monotonic() + 20
                 while time.monotonic() < deadline and not observed(name)['accepted']:
                     time.sleep(0.2)
-                got = observed(name)
-                ok = len(got['accepted']) == 1 and 'Read your briefing' in got['accepted'][0]
-                went_off += ok
-                print(f'{name}: {"went off" if ok else "NOT sent"} {got}', flush=True)
-            print(f'briefing went off in {went_off} of {runs} slow starts', flush=True)
-            assert went_off == runs
+                ok = went_off(name)
+                went += ok
+                print(f'{name}: {"went off" if ok else "NOT sent"} {observed(name)}', flush=True)
+            print(f'briefing went off in {went} of {runs} slow starts', flush=True)
+            assert went == runs
+
+            # Ready, but Enter goes nowhere for a while after (bug #1814:
+            # the briefing stood unsent, spawn said the bee had started).
+            # Only said started once the agent took it, and it has to.
+            went = 0
+            for run in range(runs):
+                name = f'late{run}'
+                result = spawn(name, 'late', 0.5, late=LATE)
+                # The fake notes what it took once its turn is over.
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline and not went_off(name):
+                    time.sleep(0.2)
+                ok = went_off(name)
+                went += ok
+                print(f'{name}: {"went off" if ok else "NOT sent"} {observed(name)}', flush=True)
+                assert ok, (result.stdout, result.stderr)
+            print(f'briefing went off in {went} of {runs} late Enters', flush=True)
 
             # It took its briefing and stopped: that is done, and its keeper
             # is told (no regression of the stop notes).
@@ -189,7 +232,11 @@ def run(binary, runs):
             print('PASS: a bee that took its briefing and stopped is told as done', flush=True)
 
             # Never takes its briefing: never "done", in list or to the keeper.
-            spawn('deaf', 'deaf', 0.5)
+            result = spawn('deaf', 'deaf', 0.5, began=False)
+            assert 'has not begun' in result.stderr, result.stderr
+            assert 'send --pane 0 --append' in result.stderr, result.stderr
+            print('PASS: spawn says a bee whose briefing stands unsent has not begun '
+                  f'(exit 1): {result.stderr.splitlines()[0]}', flush=True)
             seen = set()
             deadline = time.monotonic() + 25
             while time.monotonic() < deadline:

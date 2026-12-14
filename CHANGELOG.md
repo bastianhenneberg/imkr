@@ -6,6 +6,17 @@
   makes a code of its own once it is ready; when `imkr remote pair` ran while it started, that
   code replaced the one `pair` had just printed, and the phone got "Wrong code". It now shows the
   code still in force, so both print the same one.
+- `imkr spawn` says a bee has started only once its agent took the briefing: its prompt carried
+  it, or it says it works. A briefing that went into the input line and stays there is no
+  longer a started bee: spawn exits 1 with `has not begun`, where to look and the Enter to
+  send. Before, two bees started right after an `imkr upgrade`, with the machine under load,
+  kept their briefing unsent in Claude Code's input line while spawn had printed their
+  addresses and `imkr agents` showed them idle (#1814).
+- Enter goes again more often where that is safe: what was typed stands in the agent's framed
+  input line, and the agent reports its turns through its hooks. Then at 2, 6, 14 and 30 s
+  after the first Enter, until the agent takes it, instead of once after 2 s. An agent still
+  busy starting lost the Enter after the briefing and the one retry with it. Never into a pane
+  somebody typed in since, as before.
 
 ## 0.21.186 — 2026-12-14
 
