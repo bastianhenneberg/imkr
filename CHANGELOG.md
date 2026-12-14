@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.186 — 2026-12-14
 
 - Sidebar: more room. An empty row now sets each session in the tree off from the one above it
   — between trees an empty row, between a keeper's bees the keeper's line runs on through it —
