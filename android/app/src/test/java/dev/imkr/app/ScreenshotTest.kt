@@ -346,10 +346,18 @@ class ScreenshotTest {
         sessions("sessions_gap", mapOf("machine:laptop" to false), KEEPER_THEN_SESSION)
 
     @Test
-    fun `every session shut, a gap between each`() =
+    fun `every session shut, close as before`() =
         sessions(
             "sessions_gap_shut",
             KEEPER_THEN_SESSION.machines.flatMap { it.sessions }.associate { Folds.session(it).first to false },
+            KEEPER_THEN_SESSION,
+        )
+
+    @Test
+    fun `the keeper shut and web close under it, site open and notes apart`() =
+        sessions(
+            "sessions_gap_mixed",
+            mapOf(Folds.session(KEEPER_THEN_SESSION.machines[0].sessions[0]).first to false),
             KEEPER_THEN_SESSION,
         )
 

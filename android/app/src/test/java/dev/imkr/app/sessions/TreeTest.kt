@@ -160,23 +160,35 @@ class TreeTest {
     }
 
     /**
-     * As the sidebar's empty row (src/sidebar.rs `draw_node`): a machine's session after its first stands a
-     * gap below what is above it, the machine's line passing through; its first and the bees have none.
+     * As the sidebar's empty row (src/sidebar.rs `draw_node`): a machine's session after an open one stands a
+     * gap below it, the machine's line passing through, so the open one's windows and bees end before it.
+     * After a shut one it stands close, as before; the first session and the bees have none.
      */
     @Test
-    fun `a machine's sessions after its first are set apart, its bees are not`() {
-        val gaps =
-            treeRows(listOf(machine), emptyMap())
+    fun `a machine's session after an open one is set apart, after a shut one and among bees not`() {
+        val three = machine.copy(sessions = machine.sessions + session("third", pane(6, "zsh", 1, "t")))
+        val keeper = Folds.session(three.sessions[0]).first
+        val other = Folds.session(three.sessions[4]).first
+
+        fun gaps(folds: Map<String, Boolean>) =
+            treeRows(listOf(three), folds)
                 .filterIsInstance<Row.SessionRow>()
-                .associate { it.session.name to it.gapLines }
+                .filter { it.session.depth.toInt() == 0 }
+                .map { it.gapLines }
         val machineLine = Lines(listOf(Tint.Machine(false)))
-        assertEquals(
-            mapOf("keeper" to null, "bee" to null, "bee2" to null, "bee3" to null, "other" to machineLine),
-            gaps,
-        )
-        // Shut, the keeper's tree is one row: the gap is there all the same.
-        val shut = treeRows(listOf(machine), mapOf(Folds.session(machine.sessions[0]).first to false))
-        assertEquals(listOf(null, machineLine), shut.filterIsInstance<Row.SessionRow>().map { it.gapLines })
+        // All open: a gap before other and third; the bees none.
+        assertEquals(listOf(null, machineLine, machineLine), gaps(emptyMap()))
+        val bees =
+            treeRows(listOf(three), emptyMap())
+                .filterIsInstance<Row.SessionRow>()
+                .filter { it.session.depth.toInt() > 0 }
+        assertEquals(listOf(null, null, null), bees.map { it.gapLines })
+        // The keeper shut, other open: other close under it, third apart.
+        assertEquals(listOf(null, null, machineLine), gaps(mapOf(keeper to false)))
+        // The keeper open, other shut: other apart, third close under it.
+        assertEquals(listOf(null, machineLine, null), gaps(mapOf(other to false)))
+        // All shut: close, as before the gap.
+        assertEquals(listOf(null, null, null), gaps(mapOf(keeper to false, other to false)))
     }
 
     /** In a window of two panes the lines to its panes have the window's colour, whatever its agents do. */

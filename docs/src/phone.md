@@ -293,10 +293,10 @@ session of its own the text's. A state colours no line; the dots and the bee sho
 bees under it shows after its dots, as the sidebar does, a bee in the colour of the most urgent
 state among them (waiting, failed, working, done, idle) and how many of them are in it: a red bee
 and 1 is one waiting for you. A session's row is 40 dp high, its windows and panes 32 dp, so a
-session reads as one block and more fits; a tap anywhere on a row is on that row. As in the
-sidebar's empty row, a machine's sessions after its first stand 16 dp apart from what is above
-them, the machine's line running through, so an open keeper with its bees ends clearly before the
-next session; bees follow each other without one. A tap in that gap does nothing. The arrow before
+session reads as one block and more fits; a tap anywhere on a row is on that row. After an open
+session of a machine the next one stands 16 dp apart, as the sidebar's empty row, the machine's
+line running through, so an open keeper with its bees ends clearly before the next session; after
+a shut one it stands close, and bees follow each other without one. A tap in that gap does nothing. The arrow before
 a session and the questions button still take a tap within 48 dp. The gear in the bar opens the
 settings: notifications, *Symbols* (a legend of every sign and colour of the list), *Unpair* set apart at the
 bottom (it asks first), and under it the app's version and the machine it is paired with. The

@@ -309,7 +309,7 @@ class SessionsScreenTest {
     }
 
     /**
-     * A machine's session after its first stands [GAP] below the keeper's last pane, its bees none below
+     * A machine's session after an open keeper stands [GAP] below the keeper's last pane, its bees none below
      * what is above them. A tap in the gap opens nothing: not the pane above, not the session below, though
      * both are nearer than 24 dp; a tap on the session's own top edge still opens it. Real text metrics:
      * without them Robolectric's text is no line high.
@@ -334,6 +334,16 @@ class SessionsScreenTest {
         web.performTouchInput { click(Offset(width * 0.75f, 1.dp.toPx())) }
         assertEquals(listOf(PaneAddress(null, "web", 6u)), opened.map { it.first })
         assertEquals(emptyList<Pair<String, Boolean>>(), folded)
+    }
+
+    /** Under a shut keeper the next session stands close, as before the gap. */
+    @Test
+    fun `after a shut session the next one has no gap`() {
+        val keeper = Folds.session(KEEPER_THEN_SESSION.machines[0].sessions[0]).first
+        show(SessionsUiState.Shown(KEEPER_THEN_SESSION, folds = mapOf(keeper to false)))
+        val imkr = compose.onNode(hasText("imkr") and hasClickAction()).getUnclippedBoundsInRoot()
+        val web = compose.onNode(hasText("web") and hasClickAction()).getUnclippedBoundsInRoot()
+        assertEquals(0.dp, web.top - imkr.bottom)
     }
 
     @Test

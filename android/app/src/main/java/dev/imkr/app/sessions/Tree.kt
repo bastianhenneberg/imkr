@@ -106,8 +106,8 @@ sealed interface Row {
      * A session; [byLines] for the line under it that says who started it.
      * Shut, [hidden] says what goes on in the sessions under it (its own
      * agents keep their dots). [gapLines] for the empty space above a
-     * machine's session that is not its first, as the sidebar sets its
-     * sessions apart: the lines that pass through it.
+     * machine's session whose machine's session above it is open, so its
+     * windows and bees end before this one: the lines that pass through it.
      */
     data class SessionRow(
         val session: Session,
@@ -184,8 +184,12 @@ fun treeRows(
             val home = machine.host == null
             val hidden = if (open) Summary.NONE else shutSummary(machine.sessions)
             add(Row.MachineRow(machine, home, open, Lines(emptyList(), down = own.takeIf { count > 0 }), hidden))
+            // A gap ends a session above that is open and shows what is under it; shut ones stay close.
+            var openAbove = false
             roots.forEachIndexed { j, node ->
-                addSession(node, emptyList(), joint(own, j, count), Shape(folds, windows), gap = j > 0)
+                val start = size
+                addSession(node, emptyList(), joint(own, j, count), Shape(folds, windows), gap = openAbove)
+                openAbove = size - start > 1
             }
             if (closed) addClosed(machine, own, folds)
         }

@@ -2,10 +2,11 @@
 
 ## Unreleased
 
-- App: a machine's sessions after its first stand 16 dp apart from what is above them, as the
-  sidebar's empty row sets them apart, so an open keeper with its bees ends clearly before the
-  next session. The machine's line runs through the gap; bees, windows and panes keep their
-  spacing. A tap in the gap opens nothing, neither the row above nor the session below.
+- App: after an open session of a machine the next one stands 16 dp apart, as the sidebar's
+  empty row sets sessions apart, so an open keeper with its bees ends clearly before the next
+  session. After a shut session the next stands close, as before. The machine's line runs
+  through the gap; bees, windows and panes keep their spacing. A tap in the gap opens nothing,
+  neither the row above nor the session below.
 
 ## 0.21.193 — 2026-12-14
 

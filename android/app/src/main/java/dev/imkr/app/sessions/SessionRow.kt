@@ -56,7 +56,7 @@ import uniffi.imkr_mobile.Session
 private val FOLD_WIDTH = 32.dp
 
 /**
- * The space above a machine's session that is not its first: about the
+ * The space above a machine's session after an open one: about the
  * sidebar's empty row, so an open keeper with its bees stands apart from
  * the next session.
  */
@@ -126,7 +126,7 @@ internal fun SessionRow(
 }
 
 /**
- * The empty space above a machine's session that is not its first, as the
+ * The empty space above a machine's session after an open one, as the
  * sidebar's empty row: [GAP] high, the lines above passing through it. A tap
  * in it does nothing, as a click on the sidebar's: it takes the tap itself,
  * else the row above or the session below would, as the nearest small
