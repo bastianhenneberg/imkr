@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.193 — 2026-12-14
 
 - The sidebar draws the session tree as the app does: every window has a line of its own, its
   number and name in its colour and at the right how many panes it has (`1 pane`, `2 panes`),
