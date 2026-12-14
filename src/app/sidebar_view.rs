@@ -1265,7 +1265,21 @@ mod tests {
         assert_eq!(app.sessions_view(), SessionsView::Machine);
         let home = shown(&app).unwrap();
         assert!(home.starts_with('⌂'), "{home}");
-        assert!(heading(&app).ends_with(&format!("{} ▾", crate::protocol::machine_name())));
+        // This machine's name, cut when it is long like a Mac's: what
+        // stands there depends on the machine the test runs on.
+        let name = crate::protocol::machine_name();
+        let head = heading(&app);
+        let word = head
+            .strip_prefix("Sessions")
+            .and_then(|rest| rest.trim_start().strip_suffix(" ▾"))
+            .unwrap_or_default();
+        assert!(
+            word == name
+                || word
+                    .strip_suffix('…')
+                    .is_some_and(|cut| name.starts_with(cut)),
+            "{head:?} for {name:?}"
+        );
         key(&mut app, 'm');
         assert_eq!(shown(&app).as_deref(), Some("⇄ m0"));
         assert!(heading(&app).ends_with(" m0 ▾"), "{}", heading(&app));

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The sidebar's Sessions heading names the machine it shows also when the name is long: it is
+  cut with `…`. A Mac's name like `Bastians-MacBook-Pro.local` did not fit the default width,
+  and in view "machine" the heading said nothing of the machine shown.
 - The test suite passes on Ubuntu 26.04. One test stood in for an agent with a link named
   `claude` to `/bin/cat`; there `cat` is uutils' multi-call binary, which refuses to run under
   another name, so the test failed every time on the GitHub runner. The stand-in is now a

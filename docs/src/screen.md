@@ -68,7 +68,7 @@ session of its own shows alone, and a keeper started by a keeper heads a tree of
 machine's line (`⌂ codingmachine`, `⇄ laptop`) shows that one's, and `m` with the keyboard in the
 sidebar (`Ctrl+B e`) the next machine's. A click on the word at the right of the tree's heading
 (or Enter on it), or `a` in the sidebar, goes round *here*, *machine*, *all*; the heading says
-which: `here ▾`, the machine's name, `all ▾`. `[sidebar] sessions = "here"` (or `"machine"`), or
+which: `here ▾`, the machine's name (cut with `…` when it is long), `all ▾`. `[sidebar] sessions = "here"` (or `"machine"`), or
 *Sidebar sessions* in the settings, makes it the start. In the tab layout it is the `Sess` tab
 that changes.
 

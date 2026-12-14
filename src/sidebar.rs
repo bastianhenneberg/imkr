@@ -21,6 +21,10 @@ use crate::filetree::Entry;
 use crate::layout::PaneId;
 use crate::theme;
 
+/// The fewest cells the heading's view word is cut to, `…` included,
+/// before it gives way: three letters of a machine's name still tell it.
+const VIEW_WORD_MIN: usize = 4;
+
 /// The sidebar's width, border included, unless the config's
 /// `[sidebar] width` or the user's dragging says otherwise.
 pub const DEFAULT_WIDTH: u16 = 38;
@@ -728,13 +732,18 @@ fn session_tree(data: &Data, width: usize, out: &mut Vec<(Line<'static>, Option<
     }
     let t = theme::current();
     out.push((Line::default(), None));
-    // The view at the right, a click on it switches; on a narrow sidebar
-    // the heading alone, which switches all the same.
-    let mut view = format!("{} ▾", view_word(data));
+    // The view at the right, a click on it switches. A machine's name too
+    // long for it is cut — a Mac's `…-MacBook-Pro.local` did not fit the
+    // default width, and the heading said nothing of what it showed; on a
+    // sidebar too narrow for even a cut name the heading alone, which
+    // switches all the same.
     let room = width.saturating_sub("Sessions ".len());
-    if view.chars().count() > room {
-        view.clear();
-    }
+    let word = room.saturating_sub(" ▾".chars().count());
+    let view = if word >= VIEW_WORD_MIN {
+        format!("{} ▾", fit(&view_word(data), word))
+    } else {
+        String::new()
+    };
     let pad = room.saturating_sub(view.chars().count()) + 1;
     out.push((
         Line::from(vec![
@@ -2802,6 +2811,37 @@ mod tests {
     /// View "machine" shows one machine's sessions: the user's, or the one
     /// chosen while it is listed; its heading names it, a machine's line
     /// chooses it, and what waits on the others is elsewhere.
+    /// A machine's name too long for the heading is cut, not dropped: at
+    /// the default width a Mac's `Bastians-MacBook-Pro.local` left the
+    /// heading saying nothing of the machine shown.
+    #[test]
+    fn a_long_machine_name_is_cut_in_the_heading() {
+        let mut data = app_like_tree();
+        for row in &mut data.sessions {
+            if row.machine.as_deref() == Some("⌂ codingmachine") {
+                row.machine = Some("⌂ Bastians-MacBook-Pro.local".into());
+            }
+        }
+        data.view = SessionsView::Machine;
+        let heading = |width| {
+            lines(&data, width)
+                .into_iter()
+                .find(|(_, t)| *t == Some(Target::SessionsView))
+                .map(|(line, _)| line.to_string())
+                .unwrap()
+        };
+        let default = DEFAULT_WIDTH - 2;
+        assert!(
+            heading(default).ends_with(" Bastians-MacBook-Pro.loc… ▾"),
+            "{:?}",
+            heading(default)
+        );
+        assert_eq!(heading(default).chars().count(), usize::from(default));
+        assert!(heading(60).ends_with(" Bastians-MacBook-Pro.local ▾"));
+        // Too narrow for even a cut name: the heading alone.
+        assert_eq!(heading(14).trim_end(), "Sessions");
+    }
+
     #[test]
     fn machine_shows_one_machine() {
         let mut data = app_like_tree();
