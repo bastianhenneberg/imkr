@@ -987,7 +987,7 @@ mod tests {
     #[test]
     fn settings_show_every_setting_with_its_value() {
         let config = Config::default();
-        let screen = render(80, 52, |f, a| {
+        let screen = render(80, 64, |f, a| {
             draw_settings(f, a, a, &config, 0, Some("saved"));
         });
         for setting in SETTINGS {
