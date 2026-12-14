@@ -10,8 +10,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHeightIsEqualTo
@@ -276,8 +278,14 @@ class SessionsScreenTest {
     fun `a keeper's question mark is a 48 dp target that opens its board`() {
         show(SessionsUiState.Shown(STATE))
         val mark = compose.onNodeWithContentDescription("1 open question of imkr")
-        mark.assertHasClickAction().assertTouchHeightIsEqualTo(48.dp)
-        mark.performClick()
+        mark
+            .assertHasClickAction()
+            .assertTouchHeightIsEqualTo(48.dp)
+            .assertTouchWidthIsEqualTo(48.dp)
+            .assertIsDisplayed()
+        // A button, said as one; a tap at its very edge opens the board too.
+        mark.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+        mark.performTouchInput { click(Offset(1.dp.toPx(), centerY)) }
         assertEquals(listOf<Pair<String?, String>>(null to "imkr"), boards)
         // Opening the board opens no pane, and sessions without questions have no mark.
         assertEquals(emptyList<Pair<PaneAddress, String>>(), opened)

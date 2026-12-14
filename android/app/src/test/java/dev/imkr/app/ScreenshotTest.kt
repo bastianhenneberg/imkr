@@ -335,6 +335,11 @@ class ScreenshotTest {
     fun `sessions all open`() = sessions("sessions_open", mapOf("closed:codingmachine" to true, "off:desktop" to true))
 
     @Test
+    @Config(qualifiers = NARROW)
+    fun `sessions all open on a narrow phone`() =
+        sessions("sessions_open_narrow", mapOf("closed:codingmachine" to true, "off:desktop" to true))
+
+    @Test
     fun `sessions all shut`() =
         sessions(
             "sessions_shut",
