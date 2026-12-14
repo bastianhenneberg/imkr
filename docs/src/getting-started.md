@@ -66,7 +66,7 @@ stateDiagram-v2
     idle --> working: next prompt
 ```
 
-`● working`, `◆ blocked`, `◔ background` (turn over, a job of its own still runs), `✦ done`,
+`✢ working`, `◆ blocked`, `◔ background` (turn over, a job of its own still runs), `✦ done`,
 `✓ idle`, `✗ failed` (limit reached, API error). Without help imkr guesses from the screen. For
 exact states let Claude Code tell it:
 

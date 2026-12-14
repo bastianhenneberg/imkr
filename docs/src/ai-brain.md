@@ -41,7 +41,7 @@ flowchart LR
     K["Ctrl+B p a"] --> C{"Claude · Codex ·<br/>go on · task"}
     C --> W["new window 'brain'<br/>ai-brain-harness chat --projekt …"]
     W --> B[("AI Brain<br/>knowledge · tools")]
-    W --> S["● ◆ ✦ in sidebar, inbox, phone"]
+    W --> S["✢ ◆ ✦ in sidebar, inbox, phone"]
 ```
 
 | From | How |
@@ -69,7 +69,7 @@ flowchart LR
     end
     subgraph imkr [imkr]
         W[new window<br/>claude running]
-        S[● working / ◆ blocked / ✦ done]
+        S[✢ working / ◆ blocked / ✦ done]
         M[imkr msg]
     end
     T --> C --> W

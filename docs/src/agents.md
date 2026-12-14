@@ -1,6 +1,6 @@
 # Agents
 
-Every pane running a coding agent shows what it is doing: `● working`, `◆ blocked` (it waits
+Every pane running a coding agent shows what it is doing: `✢ working`, `◆ blocked` (it waits
 for you), `◔ background` (its turn is over, but a job it started still runs), `✦ done`
 (finished while you were elsewhere), `✓ idle` or `✗ failed` (its turn ended in an error: a used
 up limit, a refused login, an API error; magenta, with the reason). A window
@@ -16,7 +16,7 @@ a shell with the tests, a monitor, a background agent — and takes it up by its
 ends. Such an agent is not done and needs nothing from you: imkr shows it as `◔ background`, in
 the working colour, dim, in the sidebar, the tabs, `imkr agents`, the phone and its API. It does
 not count as waiting for you (only `◆ blocked` and open questions do), rings nothing and sorts
-after the working ones. When the job ends and the agent works on, it is `● working` again —
+after the working ones. When the job ends and the agent works on, it is `✢ working` again —
 even though no hook says so, its spinner does; when the job ends without a turn after it, the
 agent is done (`✦` while you were elsewhere, with the notification). No hook tells about
 background jobs, so imkr reads them where Claude Code shows them: its status row under the last
@@ -250,7 +250,7 @@ meanwhile. Without a mark, `~/.claude` is the standard. A pane keeps the account
 it started in, also when the default changes later. `imkr settings sync` brings the list of accounts to the other
 machines, without logins: log in there once with `imkr account login NAME`.
 
-Every agent's frame says what it runs on, after its state: `claude ● working · alice · opus 5.5`
+Every agent's frame says what it runs on, after its state: `claude ✢ working · alice · opus 5.5`
 (the subscription by its address before the @, then the model), or `· Ollama · qwen3-coder` for a
 provider.
 

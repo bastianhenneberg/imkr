@@ -9,7 +9,7 @@ branch of the focused pane with its changed files.
 The session tree reads like the phone app's: each machine (`⌂` the one you sit at, `⇄` the
 others), its sessions, their windows and panes, and the sessions started for each under it,
 joined by lines. A window with one pane is one line — its number in the window's colour, the
-agent's state (`●` works, `◆` waits for you, `◔` waits for a job of its own in the background, `✓` quiet, `✦` done, `✗` failed) or `$` for a
+agent's state (`✢` works, `◆` waits for you, `◔` waits for a job of its own in the background, `✓` quiet, `✦` done, `✗` failed) or `$` for a
 shell, the program and how long the agent has been so, with what it says it does underneath;
 a window with more panes has a line of its own with its panes under it. Its name shows only
 where it differs from the session's. An empty row sets each session off from the one above it;
@@ -53,17 +53,17 @@ the line along.
 Sessions             all ▾
 ⌂ codingmachine
 ├ ?1 ⚑ imkr               1
-│ ├ 1 ● claude           40s
+│ ├ 1 ✢ claude           40s
 │ │   Orchestrating the bees
 │ ├ 2 $ zsh
 │ └ android               1
 │   └ 1 ◆ claude          2m
 └ ⚑ laravel-rust-starter  1
   │ by laravel-rust/0
-  └ 1 ● claude           12s
+  └ 1 ✢ claude           12s
 ⇄ laptop
 └ site                    1
-  └ 1 ● claude           12s
+  └ 1 ✢ claude           12s
 ```
 
 A click on a session goes there (on its ` ?N ` button opens its questions), on a pane goes to that pane,
@@ -96,7 +96,7 @@ Sessions            here ▾
 ⌂ codingmachine
 └ ⚑ laravel-rust-starter  1
   │ by laravel-rust/0
-  └ 1 ● claude           12s
+  └ 1 ✢ claude           12s
 elsewhere  ?1  ∴1
 ```
 

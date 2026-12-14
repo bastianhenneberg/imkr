@@ -15,6 +15,7 @@ import dev.imkr.app.pane.MicrophoneException
 import dev.imkr.app.pane.PhoneSizeStore
 import dev.imkr.app.sessions.FoldStore
 import dev.imkr.app.sessions.ListFilter
+import dev.imkr.app.sessions.STATE_ORDER
 import kotlinx.coroutines.delay
 import uniffi.imkr_mobile.AgentDot
 import uniffi.imkr_mobile.AgentState
@@ -240,7 +241,12 @@ fun session(
     elsewhere = null,
     by = null,
     later = null,
-    dots = panes.mapNotNull { p -> p.agent?.let { AgentDot(it, p.window) } },
+    // In the core's order (mobile/core `dots`), the TUI's too (`protocol::sort_dots`):
+    // most urgent first, then by window.
+    dots =
+        panes
+            .mapNotNull { p -> p.agent?.let { AgentDot(it, p.window) } }
+            .sortedWith(compareBy({ STATE_ORDER.indexOf(it.state) }, { it.window })),
     panes = panes.toList(),
 )
 

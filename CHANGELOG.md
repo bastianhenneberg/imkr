@@ -36,6 +36,9 @@
   (`md-hexagon_multiple_outline`), a session's terminal, a window, a shell's prompt, the questions
   button and the clock for later, instead of Material icons of its own. Every symbol of a row has
   one size, its text's.
+- A working agent's symbol is `✢`, the resting frame of Claude Code's spinner, in the TUI (sidebar,
+  status bar, menus) and the app, instead of `●`; the app still turns it where it did. A row's
+  circles come in the same order on both, most urgent first, then by window.
 - Tree lines: a line several branches share runs down in pieces, each in the colour of the branch
   at its lower end, in the sidebar and the app; tests now check every piece. Both legends say so.
 

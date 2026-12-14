@@ -194,7 +194,7 @@ main { min-width: 0; }
 <nav class="toc" aria-label="Chapters"><a class="brand" href="index.html">imkr 🐝</a><details open><summary>Chapters</summary><div class="groups"><div class="grp"><span class="eyebrow">Start</span><a class="item" href="index.html">Overview</a><a class="item" href="getting-started.html">Getting started</a><a class="item" href="architecture.html">How imkr works</a></div><div class="grp"><span class="eyebrow">Guides</span><a class="item" href="install.html">Install and update</a><a class="item" href="sessions.html">Sessions, windows and panes</a><a class="item" href="screen.html">Sidebar, popups, mouse and clipboard</a><a class="item" href="agents.html" aria-current="page">Agents</a><a class="item" href="computer-use.html">Seeing and driving the screen</a><a class="item" href="ai-brain.html">imkr and AI Brain</a><a class="item" href="machines.html">Other machines</a><a class="item" href="hives.html">Hives and templates</a><a class="item" href="phone.html">On the phone</a><a class="item" href="plugins.html">Plugins</a><a class="item" href="settings.html">Settings</a></div><div class="grp"><span class="eyebrow">Reference</span><a class="item" href="keys.html">Keys</a><a class="item" href="commands.html">Commands</a><a class="item" href="comparison.html">Compared with herdr and TUIOS</a></div></div></details></nav>
 <main class="">
 <article class="doc"><h1 id="agents">Agents</h1>
-<p>Every pane running a coding agent shows what it is doing: <code>● working</code>, <code>◆ blocked</code> (it waits
+<p>Every pane running a coding agent shows what it is doing: <code>✢ working</code>, <code>◆ blocked</code> (it waits
 for you), <code>◔ background</code> (its turn is over, but a job it started still runs), <code>✦ done</code>
 (finished while you were elsewhere), <code>✓ idle</code> or <code>✗ failed</code> (its turn ended in an error: a used
 up limit, a refused login, an API error; magenta, with the reason). A window
@@ -209,7 +209,7 @@ a shell with the tests, a monitor, a background agent — and takes it up by its
 ends. Such an agent is not done and needs nothing from you: imkr shows it as <code>◔ background</code>, in
 the working colour, dim, in the sidebar, the tabs, <code>imkr agents</code>, the phone and its API. It does
 not count as waiting for you (only <code>◆ blocked</code> and open questions do), rings nothing and sorts
-after the working ones. When the job ends and the agent works on, it is <code>● working</code> again —
+after the working ones. When the job ends and the agent works on, it is <code>✢ working</code> again —
 even though no hook says so, its spinner does; when the job ends without a turn after it, the
 agent is done (<code>✦</code> while you were elsewhere, with the notification). No hook tells about
 background jobs, so imkr reads them where Claude Code shows them: its status row under the last
@@ -402,7 +402,7 @@ not; it stays there while its login is gone, and the list says where new agents 
 meanwhile. Without a mark, <code>~/.claude</code> is the standard. A pane keeps the account
 it started in, also when the default changes later. <code>imkr settings sync</code> brings the list of accounts to the other
 machines, without logins: log in there once with <code>imkr account login NAME</code>.</p>
-<p>Every agent's frame says what it runs on, after its state: <code>claude ● working · alice · opus 5.5</code>
+<p>Every agent's frame says what it runs on, after its state: <code>claude ✢ working · alice · opus 5.5</code>
 (the subscription by its address before the @, then the model), or <code>· Ollama · qwen3-coder</code> for a
 provider.</p>
 <p><code>Ctrl+B k</code> starts an agent and asks which account it runs in: every account of Claude Code and

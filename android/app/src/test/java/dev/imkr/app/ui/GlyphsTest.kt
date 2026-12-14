@@ -12,9 +12,11 @@ import uniffi.imkr_mobile.AgentState
  * `danger` LightRed; `success` LightGreen; `magenta` 198,120,221).
  */
 class GlyphsTest {
+    /** The spinner's resting frame, the TUI's symbol too (src/agent.rs `AgentState::symbol`): the same on both. */
     @Test
-    fun `working is a plain dot in the warning colour`() {
-        assertEquals(Look("●", Color(250, 190, 0), bold = false), Glyphs.look(AgentState.WORKING))
+    fun `working is the spinner's first frame in the warning colour`() {
+        assertEquals(Look("✢", Color(250, 190, 0), bold = false), Glyphs.look(AgentState.WORKING))
+        assertEquals(Glyphs.SPINNER.first(), Glyphs.look(AgentState.WORKING).glyph)
     }
 
     /** Bug #1804: not done, nothing to do either; the working colour, dim, as the TUI draws it. */

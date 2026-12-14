@@ -1687,4 +1687,32 @@ mod tests {
         let wire = [1u8, 0xff, 0xff, 0xff, 0xff];
         assert!(ServerMsg::read_from(&mut wire.as_slice()).is_err());
     }
+
+    /// The dots in the order the app's core puts them, the same input and
+    /// order as its test `dots_put_who_needs_the_user_first`
+    /// (mobile/core/src/sessions.rs): most urgent first, then by window, so
+    /// the sidebar and the app show a row's circles alike.
+    #[test]
+    fn dots_come_in_the_apps_order() {
+        let mut dots = [
+            (AgentState::Idle, Some(3)),
+            (AgentState::Working, Some(1)),
+            (AgentState::Blocked, Some(2)),
+            (AgentState::Done, Some(1)),
+            (AgentState::Failed, Some(4)),
+            (AgentState::Background, Some(5)),
+        ];
+        sort_dots(&mut dots);
+        assert_eq!(
+            dots,
+            [
+                (AgentState::Blocked, Some(2)),
+                (AgentState::Failed, Some(4)),
+                (AgentState::Working, Some(1)),
+                (AgentState::Background, Some(5)),
+                (AgentState::Done, Some(1)),
+                (AgentState::Idle, Some(3)),
+            ]
+        );
+    }
 }

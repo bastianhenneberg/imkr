@@ -35,7 +35,8 @@ pub enum AgentState {
 impl AgentState {
     pub fn symbol(self) -> &'static str {
         match self {
-            AgentState::Working => "●",
+            // The resting frame of Claude Code's spinner, as the app draws it.
+            AgentState::Working => "✢",
             AgentState::Blocked => "◆",
             AgentState::Idle => "✓",
             AgentState::Done => "✦",
@@ -532,6 +533,14 @@ pub fn past_its_turn(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A working agent's symbol is the resting frame of Claude Code's
+    /// spinner, the same the app draws (and turns) for it
+    /// (android `Glyphs.look`, `Glyphs.SPINNER`).
+    #[test]
+    fn working_is_the_apps_spinner_at_rest() {
+        assert_eq!(AgentState::Working.symbol(), "✢");
+    }
 
     fn argv(args: &[&str]) -> Vec<String> {
         args.iter().map(std::string::ToString::to_string).collect()

@@ -2363,7 +2363,7 @@ mod tests {
             assert!(line.width() <= 28, "{:?} too wide", text(line));
         }
         let texts: Vec<String> = rows.iter().map(|(l, _)| text(l)).collect();
-        assert!(texts[1].starts_with("▸ 1 imkr") && texts[1].ends_with("● 1"));
+        assert!(texts[1].starts_with("▸ 1 imkr") && texts[1].ends_with("✢ 1"));
         assert!(texts[2].contains('…') && texts[2].ends_with("◆ 2"));
         assert_eq!(rows[2].1, Some(Target::Workspace(2)));
         let agent = texts
@@ -3258,7 +3258,7 @@ mod tests {
                 "⌂ codingmachine",
                 "└ ⚑ starter               ∴1",
                 "  │ by laravel-rust/0",
-                "  ├ 1 ● claude           40s",
+                "  ├ 1 ✢ claude           40s",
                 "  │",
                 "  └ docs",
                 "    └ 1 $ zsh",
@@ -3388,7 +3388,7 @@ mod tests {
             [
                 "⇄ laptop",
                 "└ site                      1",
-                "  └ 1 ● claude             40s",
+                "  └ 1 ✢ claude             40s",
                 "elsewhere  ?1  ∴1"
             ],
             "{tree:#?}"
@@ -3564,7 +3564,7 @@ mod tests {
                 "⌂ codingmachine",
                 "├  ?1  ⚑ imkr           1 ∴1",
                 "│ │ Ctrl+B K answers",
-                "│ ├ 1 ● claude           40s",
+                "│ ├ 1 ✢ claude           40s",
                 "│ │   Orchestrating",
                 "│ │   opus 5.5 · 300k",
                 "│ ├ 2 $ zsh",
@@ -3577,13 +3577,13 @@ mod tests {
                 "│",
                 "└ ⚑ starter               ∴1",
                 "  │ by laravel-rust/0",
-                "  ├ 1 ● claude           40s",
+                "  ├ 1 ✢ claude           40s",
                 "  │",
                 "  └ docs",
                 "    └ 1 $ zsh",
                 "⇄ laptop",
                 "└ site",
-                "  └ 1 ● claude           40s",
+                "  └ 1 ✢ claude           40s",
                 "⇄ gpu",
                 "└ not reachable",
             ],
@@ -3598,7 +3598,7 @@ mod tests {
                 .find(|(line, _)| line.to_string().contains(text))
                 .and_then(|(_, target)| *target)
         };
-        assert_eq!(target("● claude"), Some(Target::Pane(0)));
+        assert_eq!(target("✢ claude"), Some(Target::Pane(0)));
         assert_eq!(target("Orchestrating"), Some(Target::Pane(0)));
         assert_eq!(target("◆ claude"), Some(Target::SessionPane(1, 4)));
         assert_eq!(target("by laravel-rust/0"), Some(Target::Session(2)));
@@ -3650,7 +3650,7 @@ mod tests {
         assert_eq!(spans("└ site")[0], Some(t.warning));
         // Windows in their agents' colours: one at work, one idle with a
         // shell; the window's number keeps the window's colour.
-        assert_eq!(spans("│ ├ 1 ● claude")[1], Some(t.warning));
+        assert_eq!(spans("│ ├ 1 ✢ claude")[1], Some(t.warning));
         assert_eq!(spans("│ ├ 3 docs")[1], Some(t.muted));
         assert_eq!(spans("│ ├ 3 docs")[2], Some(t.workspace(3)));
         // A bee that waits in red; the line to the next row in that row's
@@ -3712,7 +3712,7 @@ mod tests {
             assert_eq!(name.fg, Some(t.workspace(3)));
             assert!(!name.add_modifier.contains(Modifier::BOLD));
             // A window of one pane is its pane's line, its number in bold.
-            let number = span(&rows, "1 ● claude", "1");
+            let number = span(&rows, "1 ✢ claude", "1");
             assert_eq!(number.fg, Some(t.workspace(1)));
             assert!(number.add_modifier.contains(Modifier::BOLD));
         }
@@ -3742,7 +3742,7 @@ mod tests {
                 "⌂ codingmachine",
                 "├  \u{F0817} 1  \u{F10F2} imkr          \u{F0CA0} \u{F0FA1}1",
                 "│ │ Ctrl+B K answers",
-                "│ ├ \u{F0614} 1 ● claude         40s",
+                "│ ├ \u{F0614} 1 ✢ claude         40s",
                 "│ │   Orchestrating",
                 "│ │   opus 5.5 · 300k",
                 "│ ├ \u{F0614} 2 \u{F07B7} zsh",
@@ -3755,13 +3755,13 @@ mod tests {
                 "│",
                 "└ \u{F10F2} starter               \u{F0FA1}1",
                 "  │ by laravel-rust/0",
-                "  ├ \u{F0614} 1 ● claude         40s",
+                "  ├ \u{F0614} 1 ✢ claude         40s",
                 "  │",
                 "  └ \u{F0FA1} \u{F0150} docs",
                 "    └ \u{F0614} 1 \u{F07B7} zsh",
                 "⇄ laptop",
                 "└ \u{F018D} site",
-                "  └ \u{F0614} 1 ● claude         40s",
+                "  └ \u{F0614} 1 ✢ claude         40s",
                 "⇄ gpu",
                 "└ not reachable",
             ],
