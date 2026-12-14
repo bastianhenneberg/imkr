@@ -1094,9 +1094,8 @@ mod wheel_tests {
         app
     }
 
-    fn received(log: &Path) -> String {
-        std::thread::sleep(Duration::from_millis(300));
-        std::fs::read_to_string(log).unwrap()
+    fn received(app: &mut App, log: &Path) -> String {
+        crate::app::tests::received(app.panes.get_mut(&7).unwrap(), log)
     }
 
     /// A full screen agent that takes the mouse (Claude Code with
@@ -1109,7 +1108,7 @@ mod wheel_tests {
         assert_eq!(app.wheel_program(7, 2), Ok(true));
         assert_eq!(app.wheel_program(7, -1), Ok(true));
         assert_eq!(
-            received(&log),
+            received(&mut app, &log),
             "\x1b[<64;31;7M\x1b[<64;31;7M\x1b[<65;31;7M",
             "two notches up and one down over row 7, column 31"
         );
@@ -1123,7 +1122,7 @@ mod wheel_tests {
         let mut app = app_with("\\033[?1049h", &log);
         assert_eq!(app.wheel_program(7, 3), Ok(false));
         assert_eq!(app.wheel_program(7, -3), Ok(false));
-        assert_eq!(received(&log), "");
+        assert_eq!(received(&mut app, &log), "");
         assert_eq!(app.wheel_program(8, 1), Err("no pane 8".to_owned()));
     }
 }

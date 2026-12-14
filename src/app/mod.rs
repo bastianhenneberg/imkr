@@ -1967,10 +1967,25 @@ mod tests {
         pane
     }
 
-    /// What the program in the pane got, after it had time to get it.
-    fn received(log: &std::path::Path) -> String {
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        std::fs::read_to_string(log).unwrap()
+    /// What the program in `pane` got so far. A NUL typed after it marks
+    /// the end: once that is in `log`, so is everything typed before it,
+    /// as a pty keeps the order. Waiting a while instead was too short
+    /// once in a hundred full runs on a loaded machine. The marks are
+    /// taken out; no test types a NUL of its own.
+    pub(super) fn received(pane: &mut crate::pane::Pane, log: &std::path::Path) -> String {
+        pane.write(b"\0").unwrap();
+        let start = std::time::Instant::now();
+        loop {
+            let got = std::fs::read_to_string(log).unwrap();
+            if got.ends_with('\0') {
+                return got.replace('\0', "");
+            }
+            assert!(
+                start.elapsed().as_secs() < 10,
+                "the program never got the end mark: {got:?}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
 
     fn log_in(name: &str) -> std::path::PathBuf {
@@ -1997,7 +2012,7 @@ mod tests {
                 "its input line holds «Variante B, bau es im Paket», unsent".into()
             )
         );
-        assert_eq!(received(&log), "", "the program got something");
+        assert_eq!(received(&mut pane, &log), "", "the program got something");
     }
 
     /// `--append` types after it, as `send` always did: text and Enter.
@@ -2007,7 +2022,7 @@ mod tests {
         let mut pane = stand_in("❯ halb geschrieben", &log);
         let done = send_into(&mut pane, "weiter", true, false, false).unwrap();
         assert_eq!(done, super::SendDone::Typed);
-        assert_eq!(received(&log), "weiter\r");
+        assert_eq!(received(&mut pane, &log), "weiter\r");
     }
 
     /// An empty input line: `send` is what it always was.
@@ -2017,7 +2032,7 @@ mod tests {
         let mut pane = stand_in("❯ ", &log);
         let done = send_into(&mut pane, "hallo", true, true, false).unwrap();
         assert_eq!(done, super::SendDone::Typed);
-        assert_eq!(received(&log), "hallo\r");
+        assert_eq!(received(&mut pane, &log), "hallo\r");
     }
 
     /// Measured in the test world: a paste typed in without Enter, and an
@@ -2032,7 +2047,11 @@ mod tests {
         assert_eq!(typed, super::SendDone::Typed);
         let done = send_into(&mut pane, "/help", true, true, false).unwrap();
         assert!(matches!(done, super::SendDone::Refused(_)), "{done:?}");
-        assert_eq!(received(&log), "zeile eins", "the Enter went in after it");
+        assert_eq!(
+            received(&mut pane, &log),
+            "zeile eins",
+            "the Enter went in after it"
+        );
     }
 
     /// A pane running a stand-in for an agent's input line that takes keys
@@ -2102,7 +2121,7 @@ while True:
         let done = send_into(&mut pane, "", true, false, true).unwrap();
         assert_eq!(done, super::SendDone::Cleared(Some("/help".into())));
         shows_line(&pane, "");
-        let got = received(&log);
+        let got = received(&mut pane, &log);
         let keys = got.strip_prefix("/help").expect("what imkr typed first");
         assert!(!keys.is_empty(), "nothing cleared");
         assert!(
@@ -2117,7 +2136,7 @@ while True:
         send_into(&mut pane, "/help", false, true, false).unwrap();
         shows_line(&pane, "/help");
         send_into(&mut pane, "neu", true, false, true).unwrap();
-        assert!(!received(&log).contains("neu"));
+        assert!(!received(&mut pane, &log).contains("neu"));
     }
 
     /// `--clear` must not empty any line it could see,
@@ -2136,7 +2155,7 @@ while True:
             matches!(&done, super::SendDone::Kept(why) if why.contains("«halber Satz von Hand»")),
             "{done:?}"
         );
-        assert_eq!(received(&log), "", "the program got something");
+        assert_eq!(received(&mut pane, &log), "", "the program got something");
 
         // imkr filled it, then a person added to it by hand.
         let log = log_in("clear-touched");
@@ -2152,7 +2171,11 @@ while True:
             matches!(&done, super::SendDone::Kept(why) if why.contains("by hand")),
             "{done:?}"
         );
-        assert_eq!(received(&log), "Apfel Birne", "deleting keys went in");
+        assert_eq!(
+            received(&mut pane, &log),
+            "Apfel Birne",
+            "deleting keys went in"
+        );
         assert_eq!(pane.input_line().as_deref(), Some("Apfel Birne"));
 
         // imkr typed after somebody's text with `--append`: the line holds
@@ -2167,7 +2190,11 @@ while True:
         shows_line(&pane, "Kirsche Pflaume");
         let done = send_into(&mut pane, "", true, false, true).unwrap();
         assert!(matches!(done, super::SendDone::Kept(_)), "{done:?}");
-        assert_eq!(received(&log), "Kirsche Pflaume", "deleting keys went in");
+        assert_eq!(
+            received(&mut pane, &log),
+            "Kirsche Pflaume",
+            "deleting keys went in"
+        );
     }
 
     /// Where imkr cannot see the input line — every shell measured, vim, a
@@ -2213,15 +2240,15 @@ while True:
             matches!(&done, super::SendDone::Refused(why) if why.contains("cannot see")),
             "{done:?}"
         );
-        assert_eq!(received(&log), "", "the program got something");
+        assert_eq!(received(&mut pane, &log), "", "the program got something");
         // `--clear` cannot help there either: it sees nothing to clear.
         let done = send_into(&mut pane, "", true, false, true).unwrap();
         assert_eq!(done, super::SendDone::Cleared(None));
-        assert_eq!(received(&log), "", "the program got something");
+        assert_eq!(received(&mut pane, &log), "", "the program got something");
         // `--append` is the deliberate way past it, typed as always.
         let done = send_into(&mut pane, "/help", true, false, false).unwrap();
         assert_eq!(done, super::SendDone::Typed);
-        assert_eq!(received(&log), "/help\r");
+        assert_eq!(received(&mut pane, &log), "/help\r");
     }
 
     /// A shell at its prompt says where its command line begins (OSC 133
@@ -2239,7 +2266,7 @@ while True:
         assert_eq!(pane.input_line().as_deref(), Some("rm -rf build"));
         let done = send_into(&mut pane, "ls", true, true, false).unwrap();
         assert!(matches!(done, super::SendDone::Refused(_)), "{done:?}");
-        assert_eq!(received(&log), "");
+        assert_eq!(received(&mut pane, &log), "");
     }
 
     /// Sessions started for another sit under it, in the order they came,
