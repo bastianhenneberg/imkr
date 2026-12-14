@@ -12,7 +12,8 @@ joined by lines. A window with one pane is one line — its number in the window
 agent's state (`●` works, `◆` waits for you, `◔` waits for a job of its own in the background, `✓` quiet, `✦` done, `✗` failed) or `$` for a
 shell, the program and how long the agent has been so, with what it says it does underneath;
 a window with more panes has a line of its own with its panes under it. Its name shows only
-where it differs from the session's. A session shows a button ` ?N ` in honey for its open
+where it differs from the session's. An empty row sets each session off from the one above it;
+between a keeper's bees the keeper's line runs on through it, so its tree still reads as one. A session shows a button ` ?N ` in honey for its open
 questions (with *Ctrl+B K answers* under your own session), `⚑` for a
 keeper's, `◷` when marked for later, and at the right a circle per agent with its window's
 number, in its state's colour: red waits for you, yellow works, green is done, grey is quiet —
@@ -106,10 +107,12 @@ it. A click on a tab opens it; with the keyboard in the sidebar (`Ctrl+B e`) `[`
 the tab before and after. Each terminal attached to the session keeps its own tab; a new one
 starts on the tab chosen last. With `nerd_font` a tab is its icon — the window and the terminal
 of the tree, a branch (`md-source_branch`) and a folder (`md-folder_outline`) — and the open
-one adds its name, which leaves room for what the others say.
+one adds its name, which leaves room for what the others say. An empty row keeps the bar off
+the open section's heading; it stays when the section scrolls.
 
 ```text
  Win◆  Sess  Git3  Files
+
 Sessions
 ⌂ codingmachine
 ├ ?1 ⚑ imkr               ❶

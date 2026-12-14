@@ -773,13 +773,13 @@ fn session_tree(data: &Data, width: usize, out: &mut Vec<(Line<'static>, Option<
                 ));
                 for (n, tree) in roots.iter().enumerate() {
                     let next = roots.get(n + 1).map(|next| tint(data, &next.node));
-                    draw_node(data, tree, &rails, Some(next), width, out);
+                    draw_node(data, tree, &rails, Some(next), n > 0, width, out);
                 }
             }
             // No machine to tell apart: the sessions are the roots.
             None => {
-                for tree in &roots {
-                    draw_node(data, tree, &rails, None, width, out);
+                for (n, tree) in roots.iter().enumerate() {
+                    draw_node(data, tree, &rails, None, n > 0, width, out);
                 }
             }
         }
@@ -1089,17 +1089,31 @@ fn tint(data: &Data, node: &Node) -> Color {
 /// parent, else the tint of its next sibling, `None` for the last. Each
 /// line has the colour of what it leads to (`tint`): the joint that of
 /// this node, the parent's line on past it that of the next sibling.
+/// `gap` sets a session off from the sibling above it by an empty row,
+/// the lines passing through it.
 fn draw_node(
     data: &Data,
     tree: &Tree,
     rails: &Rails,
     joint: Option<Option<Color>>,
+    gap: bool,
     width: usize,
     out: &mut Vec<(Line<'static>, Option<Target>)>,
 ) {
     let t = theme::current();
     let dim = Style::new().fg(t.muted);
     let own = tint(data, &tree.node);
+    if gap && matches!(tree.node, Node::Session(_)) {
+        let mut spacer = rails.clone();
+        if joint.is_some() {
+            spacer.push(("│ ", own));
+        }
+        let spans: Vec<Span<'static>> = spacer
+            .iter()
+            .map(|(rail, color)| Span::styled(*rail, Style::new().fg(*color)))
+            .collect();
+        out.push((Line::from(spans), None));
+    }
     let mut lead = rails.clone();
     // Under this one's line: its parent's line goes on past it unless it
     // is the last, and its own line down starts if it has children.
@@ -1175,7 +1189,7 @@ fn draw_node(
     }
     for (n, kid) in tree.kids.iter().enumerate() {
         let next = tree.kids.get(n + 1).map(|next| tint(data, &next.node));
-        draw_node(data, kid, &under, Some(next), width, out);
+        draw_node(data, kid, &under, Some(next), n > 0, width, out);
     }
 }
 
@@ -1485,9 +1499,18 @@ pub fn max_scroll(data: &Data, height: u16) -> usize {
         .saturating_sub(usize::from(content_height(data, height)))
 }
 
+/// The rows the tab bar takes at the top: its own and an empty one that
+/// keeps it off the open section's heading. They do not scroll.
+const TAB_BAR_ROWS: u16 = 2;
+
+/// The rows at the top that do not scroll: the tab bar's, with tabs.
+fn bar_rows(data: &Data) -> u16 {
+    if data.tab.is_some() { TAB_BAR_ROWS } else { 0 }
+}
+
 /// The rows of a sidebar `height` high that scroll: all but the tab bar.
 fn content_height(data: &Data, height: u16) -> u16 {
-    height.saturating_sub(u16::from(data.tab.is_some()))
+    height.saturating_sub(bar_rows(data))
 }
 
 /// `text` cut to `room` characters keeping its end, for paths.
@@ -1542,8 +1565,9 @@ pub fn draw(frame: &mut Frame, area: Rect, data: &Data, selected: Option<usize>,
     if let Some(bar) = tab_bar(data, inner.width) {
         let bar: Vec<Span> = bar.into_iter().map(|(_, span)| span).collect();
         frame.render_widget(Paragraph::new(Line::from(bar)), Rect { height: 1, ..inner });
-        inner.y += 1;
-        inner.height = inner.height.saturating_sub(1);
+        let rows = TAB_BAR_ROWS.min(inner.height);
+        inner.y += rows;
+        inner.height -= rows;
     }
     let all = lines(data, inner.width);
     let indices = selection_index(&all);
@@ -1594,7 +1618,11 @@ pub fn target_at(data: &Data, area: Rect, pos: Position, scroll: usize) -> Optio
             }
             return None;
         }
-        inner.y += 1;
+        // The empty row under the bar.
+        if pos.y < inner.y + TAB_BAR_ROWS {
+            return None;
+        }
+        inner.y += TAB_BAR_ROWS;
     }
     let row = usize::from(pos.y - inner.y) + scroll;
     let lines = lines(data, inner.width);
@@ -1842,6 +1870,62 @@ mod tests {
             dots.iter()
                 .all(|s| s.style == state_style(AgentState::Working))
         );
+    }
+
+    /// Each session but the first of its level stands an empty row below
+    /// the one above it: between trees an empty row, between a keeper's
+    /// bees the keeper's line passing through it, in the colour of what
+    /// it leads to. The rows do nothing on a click; the sessions below
+    /// them still get theirs.
+    #[test]
+    fn sessions_are_set_apart_by_an_empty_row() {
+        let data = keeper_and_bees();
+        let rows = lines(&data, 40);
+        let tree = tree_text(&rows);
+        let gaps: Vec<&String> = tree
+            .iter()
+            .filter(|line| line.chars().all(|c| c == ' ' || c == '│'))
+            .collect();
+        // Nine sessions, eight gaps: no row before the first.
+        assert_eq!(gaps.len(), 8, "{tree:#?}");
+        assert!(tree[0].contains("imkr"), "{tree:#?}");
+        let row_of = |name: &str| {
+            rows.iter()
+                .position(|(line, target)| {
+                    text(line).contains(name) && matches!(target, Some(Target::Session(_)))
+                })
+                .unwrap_or_else(|| panic!("{name}: {tree:#?}"))
+        };
+        // Between the keeper's tree and the next root: nothing at all.
+        let site = row_of("site");
+        assert_eq!(text(&rows[site - 1].0), "");
+        assert_eq!(rows[site - 1].1, None);
+        // Between two bees: the keeper's line, honey as the bee it leads to.
+        let zwei = row_of("zwei");
+        let (gap, target) = &rows[zwei - 1];
+        assert_eq!(text(gap).trim_end(), "│");
+        assert_eq!(gap.spans[0].style.fg, Some(theme::current().accent));
+        assert_eq!(*target, None);
+        // A bee's bee, after its window: the line of its keeper, the last
+        // bee's, has ended above.
+        let sieben = row_of("sieben");
+        assert_eq!(text(&rows[sieben - 1].0).trim_end(), "  │");
+        // A click on a gap does nothing, the session under it opens.
+        let area = Rect::new(0, 0, 42, 80);
+        let click = |row: usize| {
+            let y = u16::try_from(row).unwrap() + 1 + TAB_BAR_ROWS;
+            target_at(&data, area, Position::new(10, y), 0)
+        };
+        for row in [site - 1, zwei - 1, sieben - 1] {
+            assert_eq!(click(row), None, "{:?}", rows[row]);
+        }
+        assert_eq!(click(site), Some(Target::Session(8)));
+        assert_eq!(click(zwei), Some(Target::Session(2)));
+        assert_eq!(click(sieben), Some(Target::Session(7)));
+        // The keyboard passes them by.
+        let order = targets(&data);
+        let at = |target| order.iter().position(|t| *t == target).unwrap();
+        assert_eq!(at(Target::Session(8)), at(Target::Session(7)) + 2);
     }
 
     /// After its own circle, a keeper counts what goes on in the sessions
@@ -2294,9 +2378,10 @@ mod tests {
                 panic!("not on row {y}: {:#?}", rows[y]);
             };
             let click = |x: usize, y: usize| {
-                // One row down for the tab bar, one cell in for the border.
+                // Down past the border and the tab bar's rows, one cell in
+                // for the border.
                 let pos =
-                    Position::new(u16::try_from(x + 1).unwrap(), u16::try_from(y + 2).unwrap());
+                    Position::new(u16::try_from(x + 1).unwrap(), u16::try_from(y + 3).unwrap());
                 target_at(&data, area, pos, 0)
             };
             let button = Style::new()
@@ -2310,7 +2395,7 @@ mod tests {
             }
             // Another session's button opens its questions, its name goes
             // there.
-            let site = row_of(" site");
+            let site = row_of("site");
             let (x, chip) = span_at(site, &|s| s.content == questions_chip(1, nerd_font));
             assert_eq!(click(x, site), Some(Target::SessionQuestions(2)));
             assert_eq!(
@@ -2392,6 +2477,7 @@ mod tests {
     /// rows under the bar keep their targets.
     #[test]
     fn tabs_show_one_section_and_mark_the_others() {
+        use ratatui::{Terminal, backend::TestBackend};
         let mut data = data();
         data.files = Some(("imkr".into(), Vec::new()));
         data.sessions[0].questions = 2;
@@ -2428,7 +2514,8 @@ mod tests {
             .unwrap()
             .1;
         assert!(open.style.add_modifier.contains(Modifier::REVERSED));
-        // A click on a tab opens it; below the bar the rows are one lower.
+        // A click on a tab opens it; under the bar an empty row that does
+        // nothing, the rows below it.
         let area = Rect::new(0, 0, 30, 20);
         let click = |x, y| target_at(&data, area, Position::new(x, y), 0);
         assert_eq!(click(2, 1), Some(Target::Tab(Tab::Windows)));
@@ -2436,9 +2523,34 @@ mod tests {
         assert_eq!(click(15, 1), Some(Target::Tab(Tab::Git)));
         assert_eq!(click(22, 1), Some(Target::Tab(Tab::Files)));
         assert_eq!(click(28, 1), None, "past the last tab");
+        assert_eq!(click(2, 2), None, "the row under the bar");
+        assert_eq!(click(5, 3), Some(Target::SessionsView), "the heading");
         let agent = rows.iter().position(|r| r.contains("◆ claude")).unwrap();
-        let y = u16::try_from(agent).unwrap() + 2;
+        let y = u16::try_from(agent).unwrap() + 3;
         assert_eq!(click(5, y), Some(Target::Pane(7)));
+        // Drawn: the bar, an empty row, the open section's heading.
+        let drawn = |data: &Data| {
+            let mut terminal = Terminal::new(TestBackend::new(30, 8)).unwrap();
+            terminal
+                .draw(|frame| draw(frame, area.intersection(frame.area()), data, None, 0))
+                .unwrap();
+            let buffer = terminal.backend().buffer().clone();
+            (0..8)
+                .map(|y| {
+                    (1..29)
+                        .map(|x| buffer[(x, y)].symbol().to_owned())
+                        .collect::<String>()
+                        .trim_end()
+                        .to_owned()
+                })
+                .collect::<Vec<String>>()
+        };
+        let screen = drawn(&data);
+        assert_eq!(screen[1].trim(), "Win◆  Sess  Git1  Files", "{screen:#?}");
+        assert_eq!(screen[2], "", "{screen:#?}");
+        assert!(screen[3].starts_with("Sessions"), "{screen:#?}");
+        // Scrolled, the row stays and the bar keeps its distance.
+        assert_eq!(max_scroll(&data, 6), rows.len() - 4, "four rows scroll");
         // A tab with nothing to show is left out, and asked for, the first
         // shows instead.
         data.files = None;
@@ -2526,17 +2638,29 @@ mod tests {
         data
     }
 
-    /// The session tree's lines in `rows`, after its heading.
+    /// The session tree's lines in `rows`, after its heading, the empty
+    /// ones between sessions too, up to the next section.
     fn tree_text(rows: &[Row]) -> Vec<String> {
         let start = rows
             .iter()
             .position(|(line, _)| line.to_string().starts_with("Sessions"))
             .unwrap();
-        rows[start + 1..]
+        let text: Vec<String> = rows[start + 1..]
             .iter()
-            .take_while(|(line, _)| !line.to_string().is_empty())
             .map(|(line, _)| line.to_string().trim_end().to_owned())
-            .collect()
+            .collect();
+        // An empty line before a heading ends the tree.
+        let end = (0..text.len())
+            .find(|&i| {
+                text[i].is_empty()
+                    && text.get(i + 1).is_none_or(|next| {
+                        ["Phones", "Git", "Files"]
+                            .iter()
+                            .any(|h| next.starts_with(h))
+                    })
+            })
+            .unwrap_or(text.len());
+        text[..end].to_vec()
     }
 
     /// The family is the tree the user's session sits in: a keeper with
@@ -2616,6 +2740,7 @@ mod tests {
                 "└ ⚑ starter",
                 "  │ by laravel-rust/0",
                 "  ├ 1 ● claude           40s",
+                "  │",
                 "  └ docs",
                 "    └ 1 $ zsh",
                 // imkr's question, android waiting; site only works.
@@ -2893,11 +3018,14 @@ mod tests {
                 "│ ├ 3 docs           2 panes",
                 "│ │ ├ ✓ claude           40s",
                 "│ │ └ $ zsh",
+                "│ │",
                 "│ └ android               ❶",
                 "│   └ 1 ◆ claude         40s",
+                "│",
                 "└ ⚑ starter",
                 "  │ by laravel-rust/0",
                 "  ├ 1 ● claude           40s",
+                "  │",
                 "  └ docs",
                 "    └ 1 $ zsh",
                 "⇄ laptop",
@@ -3051,11 +3179,14 @@ mod tests {
                 "│ ├ \u{F0614} 3 docs         2 panes",
                 "│ │ ├ ✓ claude           40s",
                 "│ │ └ \u{F07B7} zsh",
+                "│ │",
                 "│ └ \u{F0FA1} android             \u{F0CA0}",
                 "│   └ \u{F0614} 1 ◆ claude       40s",
+                "│",
                 "└ \u{F10F2} starter",
                 "  │ by laravel-rust/0",
                 "  ├ \u{F0614} 1 ● claude         40s",
+                "  │",
                 "  └ \u{F0FA1} \u{F0150} docs",
                 "    └ \u{F0614} 1 \u{F07B7} zsh",
                 "⇄ laptop",

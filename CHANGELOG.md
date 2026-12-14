@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Sidebar: more room. An empty row now sets each session in the tree off from the one above it
+  — between trees an empty row, between a keeper's bees the keeper's line runs on through it —
+  and with tabs an empty row keeps the tab bar off the open section's heading, in every tab.
+  The row under the bar does not scroll, and a click on any of these rows does nothing.
+
 ## 0.21.185 — 2026-12-14
 
 - Sidebar: the session tree takes the app's colours from the theme. A keeper's name is in the
