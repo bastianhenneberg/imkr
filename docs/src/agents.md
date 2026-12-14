@@ -1051,9 +1051,8 @@ running program, the board is data. The sidebar shows a button **` ?2 `** before
 with two open questions — in practice mostly keepers — in honey behind it, so it reads as
 something to click (with `nerd_font` the app's speech bubble with a question mark, ` 󰠗 2 `).
 Under your own session a line names the key: *Ctrl+B K answers*. A session without open
-questions shows neither. The `?1` in a keeper's tally at the right (`» ?1 ◆1`) counts its bees'
-questions; it is text, not a button, and a click there goes to the keeper like the rest of its
-row. A click on the button, or **Ctrl+B K** for this session, opens the questions in a dialog
+questions shows neither. The bee at the right of a keeper's row is not a button: a click
+there goes to the keeper like the rest of its row; its bees' questions are their own buttons. A click on the button, or **Ctrl+B K** for this session, opens the questions in a dialog
 over the window — another session's on this
 machine too, without going there; the rest of its row still goes there. For a session on
 another machine the click goes there, and Ctrl+B K opens them. The dialog shows the open ones, each on one row —

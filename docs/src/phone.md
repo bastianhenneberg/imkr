@@ -276,21 +276,26 @@ The app shows the sessions as imkr's sidebar does: one heading per machine (⌂ 
 others), a machine that is off greyed and shut with *off* beside it, one without sessions saying
 so. Each level has its own mark, one symbol per session: a **session** is bold behind a terminal
 symbol, a **keeper** behind a hive, its name in honey too, and a **bee** (a session another one started) behind a bee,
-both in honey. Keepers come first with their open questions (a button with a speech bubble and the number), their bees under them, and each session's agents as numbered dots in the colour
+both in honey; the bee is the sidebar's (`md-bee`), from the same font. Keepers come first with their open questions (a button with a speech bubble and the number), their bees under them, and each session's agents as numbered dots in the colour
 of their state. Under a session hang its **windows**, as imkr numbers them: a window symbol, the
 number and name in the window's colour, and how many panes it has; a tap opens its agent's pane.
 Under each window, a line per **pane**: the state's glyph (a working agent's spins; a prompt for a
 shell), the program and how long it has been so, then its title. Lines as in a file tree join
 machine, session, window and pane, and each bee to its session, down to a bee's bee's bee; each
-line, a little dimmer, has the colour of what it leads to (a window's, honey to a keeper or a
-bee). Rows are 40 dp high so more fits; the arrow before a session and the questions button still
-take a tap within 48 dp. The gear in the bar opens the settings: notifications, *Unpair* set apart at the
+line, a little dimmer, has the colour of the state of what it leads to, as in the sidebar: to a
+pane its agent's, to a window its most urgent agent's, to a session the most urgent of its own and
+its bees', grey where nothing runs — a red line leads to what waits for you. A keeper or a bee with
+bees under it shows after its dots, as the sidebar does, a bee in the colour of the most urgent
+state among them (waiting, failed, working, done, idle) and how many of them are in it: a red bee
+and 1 is one waiting for you. Rows are 40 dp high so more fits; the arrow before a session and the
+questions button still take a tap within 48 dp. The gear in the bar opens the settings:
+notifications, *Symbols* (a legend of every sign and colour of the list), *Unpair* set apart at the
 bottom (it asks first), and under it the app's version and the machine it is paired with. The
 arrow before a session shuts it: its windows and its bees go, the session stays. A shut row
-still says what goes on under it, as the sidebar's shut tabs do: a shut keeper or bee keeps its
-own dots and adds a bee and its bees' tally, a shut machine the tally of all its sessions —
-`?1 ◆2 ✗1 ●4 ✦1` is one open question, two agents waiting, one failed, four working and one
-done (idle ones are left out); a screen reader says it in words. Closed and stopped sessions (◌) wait in a *Closed (n)* group
+still says what goes on under it: a shut keeper or bee keeps its own dots and its bee, a shut
+machine a bee for all its sessions, and the open questions under it as the same button, whose tap
+opens the row to show whose they are; a screen reader says it in words, every agent by state.
+Closed and stopped sessions (◌) wait in a *Closed (n)* group
 at the bottom of their machine, shut to begin with. What you open or shut stays so, also after
 the app restarts. Glyphs and colours are those of the TUI's built-in theme,
 on its dark background; Nerd Fonts' symbols are built in (Symbols Nerd Font Mono, MIT).
@@ -419,8 +424,8 @@ screen: leave it, or the app, and the connection closes. With a machine whose im
 `/api/watch` yet the app reads the pane every two seconds instead, and at once after you type.
 
 A keeper's open questions show as a button before its name: a speech bubble with a question mark
-and how many, outlined and lightly filled in honey. (The `?1` in a shut row's tally counts the
-questions of the sessions under it; it is text, and a tap there opens or shuts the row as before.)
+and how many, outlined and lightly filled in honey. (The same button on a shut row counts the
+questions of the sessions under it; a tap there opens the row, to show whose they are.)
 Tap the button (a target of its own, 48 dp, not the row) for the keeper's board: its open questions, your last answers and its last answers, one row
 each, cut to the screen. Tap a row to read it whole in a dialog: where it comes from, when it was
 asked, what it is about, the recommendation and, once given, your answer and where you gave it.

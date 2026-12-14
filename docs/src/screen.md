@@ -16,18 +16,21 @@ where it differs from the session's. An empty row sets each session off from the
 between a keeper's bees the keeper's line runs on through it, so its tree still reads as one. A session shows a button ` ?N ` in honey for its open
 questions (with *Ctrl+B K answers* under your own session), `⚑` for a
 keeper's, `◷` when marked for later, and at the right a circle per agent with its window's
-number, in its state's colour: red waits for you, yellow works, green is done, grey is quiet —
-`❶ ❷` is an agent at work in each of two windows. A session with sessions under it (a keeper
-and its bees) then counts what goes on there, down to the deepest, as the phone app does on a
-shut row: `» ?1 ◆1 ●4 ✦1` is one open question, one agent waiting, four working, one done
-(idle ones are left out; with `nerd_font` a bee instead of `»`). Only plain symbols are used: no
-Nerd Font needed.
+number, in its state's colour: red waits for you, yellow works (dim: its turn is over, a job of
+its own still runs), magenta failed, green is done, grey is quiet — `❶ ❷` is an agent at work in
+each of two windows. A session with sessions under it (a keeper and its bees) then shows how they
+are, down to the deepest, in one mark: a bee (`∴` without `nerd_font`) in the colour of the most
+urgent state among them — waiting for you, then failed, working, done, idle — and how many of them
+are in it: `∴1` in red is one bee waiting for you, `∴3` in yellow three at work and none waiting
+or failed, a green one all done. What each does shows under it; their questions are their own
+buttons. *Ctrl+B ?* ends with a legend of these symbols, in the theme and font in use.
 
 The colours are the app's, taken from the theme (`theme` in the config), so every theme brings
 its own: a keeper's symbol and name and a bee's symbol in its accent (honey in the built-in
 `imkr`), a machine in bold cyan, a window's number in bold in the window's colour and its name in
-the same colour. Each line has the colour of what it leads to: to a keeper or a bee the accent,
-to a window or a pane the window's colour, to a session of its own grey.
+the same colour. Each line has the colour of the state of what it leads to: to an agent's pane its
+agent's, to a window its most urgent agent's, to a session the most urgent of its own agents and its
+bees' (the colour of its bee), grey where nothing runs — so a red line leads to what waits for you.
 
 With `nerd_font = true` (*Nerd Font* in the settings) the tree carries the app's icons instead,
 the Material Design icons Nerd Fonts include: a terminal (`md-console`) before a session, a hive

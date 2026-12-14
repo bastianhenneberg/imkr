@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+- One mark for the bees under a session, the same in the sidebar and the Android app: after its
+  own circles a keeper (or a bee with bees) shows a bee in the colour of the most urgent state
+  among them, down to the deepest — waiting for you (red), failed, working (yellow; dim only when
+  every working one waits for a job in the background), done (green), idle (grey) — and how many
+  of them are in it: `∴1` in red is one bee waiting for you. It replaces the chain `» ?1 ◆1 ●4 ✦1`
+  and its accent-coloured `»`; what each bee does shows under it, and questions stay their
+  sessions' own buttons. Without `nerd_font` the sidebar's bee is `∴`, with it `md-bee`.
+- The app draws the sidebar's own symbols: the bee before a bee's name and in the mark is the Nerd
+  Font's `md-bee`, from the font it bundles, instead of a bee of its own. A shut row in the app
+  shows the same bee and number (a shut machine: for all of its sessions) and the open questions
+  under it as the questions button, whose tap opens the row; a screen reader still says every
+  agent by state.
+- Tree lines, in the sidebar and the app, take the state colour of what they lead to: a pane its
+  agent's, a window its most urgent agent's, a session the most urgent of its own and its bees'
+  (the colour of its bee), grey where nothing runs. A red line leads to what waits for you.
+  Before, a line had a window's own colour or the accent, whatever ran there.
+- A legend of these symbols: at the end of the main keys in `Ctrl+B ?`, drawn in the theme and
+  font in use, and in the app under *Settings → Symbols*.
+
 ## 0.21.188 — 2026-12-14
 
 - The sidebar's Sessions heading names the machine it shows also when the name is long: it is
