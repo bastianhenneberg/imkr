@@ -36,15 +36,18 @@ pub struct Theme {
     pub muted: Color,
     /// The background of the bars, a shade off the terminal's.
     pub surface: Color,
+    /// A keeper's hive and name, and the bee before a bee's name: the
+    /// theme's accent, neither the text's colour nor a window's.
+    pub keeper: Color,
 }
 
 pub const HONEY: Theme = Theme {
-    accent: Color::Rgb(250, 190, 0),
+    accent: HONEY_RGB,
     on_accent: Color::Black,
     subtle: Color::DarkGray,
     danger: Color::LightRed,
     success: Color::LightGreen,
-    warning: Color::Rgb(250, 190, 0),
+    warning: HONEY_RGB,
     blue: Color::Rgb(97, 175, 239),
     cyan: Color::Rgb(86, 182, 194),
     magenta: Color::Rgb(198, 120, 221),
@@ -52,12 +55,29 @@ pub const HONEY: Theme = Theme {
     muted: Color::Gray,
     // The terminal's own background: honey keeps its look.
     surface: Color::Reset,
+    keeper: HONEY_RGB,
 };
 
+/// imkr's honey, the app's accent.
+const HONEY_RGB: Color = Color::Rgb(250, 190, 0);
+
 impl Theme {
+    /// The hues windows take, the keeper's left out: a window never looks
+    /// like a keeper (honey's yellow is its keeper's honey, Tokyo Night's
+    /// blue its accent).
+    pub fn palette(&self) -> Vec<Color> {
+        let hues = self.hues();
+        let kept: Vec<Color> = hues
+            .iter()
+            .copied()
+            .filter(|&c| c != self.keeper && distance(c, self.keeper).is_none_or(|d| d >= SAME))
+            .collect();
+        if kept.is_empty() { hues.to_vec() } else { kept }
+    }
+
     /// Colours for things that should look different from each other, like
     /// workspaces.
-    pub fn palette(&self) -> [Color; 6] {
+    fn hues(&self) -> [Color; 6] {
         [
             self.blue,
             self.magenta,
@@ -163,7 +183,7 @@ pub fn parse(text: &str) -> Option<Theme> {
     let table: toml::Table = toml::from_str(text).ok()?;
     let color = |key: &str| table.get(key)?.as_str().and_then(hex);
     let accent = color("accent")?;
-    Some(Theme {
+    let mut theme = Theme {
         accent,
         on_accent: color("background").unwrap_or(HONEY.on_accent),
         subtle: color("selection")
@@ -188,7 +208,129 @@ pub fn parse(text: &str) -> Option<Theme> {
         surface: color("lighter_background")
             .or_else(|| color("dark_background"))
             .unwrap_or(HONEY.surface),
-    })
+        keeper: accent,
+    };
+    theme.keeper = color("keeper").unwrap_or_else(|| {
+        let others: Vec<Color> = OTHER_COLOURS.iter().filter_map(|k| color(k)).collect();
+        keeper_for(&theme, color("foreground"), color("background"), &others)
+    });
+    Some(theme)
+}
+
+/// The colours of a theme besides its accent a keeper may take when the
+/// accent does not stand out, in its `colors.toml`.
+const OTHER_COLOURS: [&str; 7] = [
+    "brown",
+    "bright_yellow",
+    "bright_magenta",
+    "bright_red",
+    "bright_blue",
+    "bright_cyan",
+    "bright_green",
+];
+
+/// How far apart (CIE76 ΔE) an accent is from the text to tell apart at a
+/// glance: Lumon's blue (22 from its text) is, Kanagawa's (its text's own
+/// colour) is not.
+const APART: f64 = 20.0;
+
+/// Below this (CIE76 ΔE) two colours look the same: a window hue this close
+/// to the keeper's gives way, as one equal to it does. Further apart they
+/// stay, or a grey theme would keep two window colours.
+const SAME: f64 = 10.0;
+
+/// The keeper's colour for a theme without a `keeper` of its own: the
+/// theme's accent, the colour it names its own, when it stands apart from
+/// the text and reads on the background. Otherwise, as in grey themes, the
+/// one of the theme's `others` furthest from the text, red and every
+/// window hue, readable ones first. Never a colour from outside the theme.
+fn keeper_for(
+    theme: &Theme,
+    text: Option<Color>,
+    background: Option<Color>,
+    others: &[Color],
+) -> Color {
+    let readable = |c: Color| background.is_none_or(|bg| contrast(c, bg).is_some_and(|r| r >= 3.0));
+    let from_text = |c: Color| text.and_then(|t| distance(c, t)).unwrap_or(f64::MAX);
+    if from_text(theme.accent) >= APART && readable(theme.accent) {
+        return theme.accent;
+    }
+    let mut avoid: Vec<Color> = theme.hues().to_vec();
+    avoid.push(theme.danger);
+    avoid.extend(text);
+    let apart = |c: Color| {
+        avoid
+            .iter()
+            .map(|&a| distance(c, a).unwrap_or(f64::MAX))
+            .fold(f64::MAX, f64::min)
+    };
+    others
+        .iter()
+        .map(|&c| (readable(c), apart(c), c))
+        .max_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)))
+        .map_or(theme.accent, |(_, _, c)| c)
+}
+
+/// A colour's linear sRGB channels; `None` for a terminal's own colours,
+/// which have no known value.
+fn linear(colour: Color) -> Option<[f64; 3]> {
+    let Color::Rgb(red, green, blue) = colour else {
+        return None;
+    };
+    Some([red, green, blue].map(|channel| {
+        let value = f64::from(channel) / 255.0;
+        if value <= 0.040_45 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    }))
+}
+
+/// Black or white, whichever reads better on `background`. The terminal's
+/// named colours have no known value: the light ones (`LightRed`, `Gray`, …)
+/// take black, the others white.
+pub fn readable_on(background: Color) -> Color {
+    let light = match background {
+        Color::Rgb(..) => luminance(background).is_some_and(|l| l > 0.18),
+        Color::Black | Color::Red | Color::Blue | Color::Magenta | Color::DarkGray => false,
+        _ => true,
+    };
+    if light { Color::Black } else { Color::White }
+}
+
+/// A colour's relative luminance (WCAG).
+fn luminance(colour: Color) -> Option<f64> {
+    let [red, green, blue] = linear(colour)?;
+    Some(0.2126 * red + 0.7152 * green + 0.0722 * blue)
+}
+
+/// The contrast ratio of two colours (WCAG), 1 to 21.
+fn contrast(a: Color, b: Color) -> Option<f64> {
+    let (a, b) = (luminance(a)?, luminance(b)?);
+    Some((a.max(b) + 0.05) / (a.min(b) + 0.05))
+}
+
+/// A colour in CIE L*a*b* (D65).
+fn lab(colour: Color) -> Option<[f64; 3]> {
+    let [red, green, blue] = linear(colour)?;
+    let f = |t: f64| {
+        if t > 0.008_856 {
+            t.cbrt()
+        } else {
+            7.787 * t + 16.0 / 116.0
+        }
+    };
+    let fx = f((0.4124 * red + 0.3576 * green + 0.1805 * blue) / 0.950_47);
+    let fy = f(0.2126 * red + 0.7152 * green + 0.0722 * blue);
+    let fz = f((0.0193 * red + 0.1192 * green + 0.9505 * blue) / 1.088_83);
+    Some([116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)])
+}
+
+/// How different two colours look, CIE76 ΔE.
+fn distance(a: Color, b: Color) -> Option<f64> {
+    let (a, b) = (lab(a)?, lab(b)?);
+    Some(((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt())
 }
 
 fn hex(text: &str) -> Option<Color> {
@@ -253,12 +395,13 @@ green = "#a6e3a1"
 
     #[test]
     fn reads_the_extra_hues_and_gives_workspaces_colors() {
-        let theme = parse("accent = \"#010203\"\nblue = \"#0000ff\"\nmagenta = \"#ff00ff\"\nlighter_background = \"#222222\"").unwrap();
+        let theme = parse("accent = \"#00ff00\"\nblue = \"#0000ff\"\nmagenta = \"#ff00ff\"\nlighter_background = \"#222222\"").unwrap();
         assert_eq!(theme.blue, Color::Rgb(0, 0, 255));
         assert_eq!(theme.surface, Color::Rgb(0x22, 0x22, 0x22));
         assert_eq!(theme.workspace(1), theme.blue);
         assert_eq!(theme.workspace(2), theme.magenta);
-        assert_eq!(theme.workspace(7), theme.blue);
+        // Its yellow falls back to its accent, the keeper's: five hues.
+        assert_eq!(theme.workspace(6), theme.blue);
         assert_eq!(theme.cyan, HONEY.cyan);
     }
 
@@ -269,6 +412,109 @@ green = "#a6e3a1"
         assert_eq!(theme.warning, Color::Rgb(0x11, 0x22, 0x33));
         assert_eq!(parse("red = \"#ff0000\""), None);
         assert_eq!(parse("not toml ["), None);
+    }
+
+    fn text_of(name: &str) -> String {
+        omarchy_themes()
+            .into_iter()
+            .find(|(n, _)| n == name)
+            .unwrap()
+            .1
+    }
+
+    /// Omarchy's shipped themes, by name, with their `colors.toml` text.
+    fn omarchy_themes() -> Vec<(String, String)> {
+        let all: toml::Table =
+            toml::from_str(include_str!("../tests/fixtures/omarchy_themes.toml")).unwrap();
+        all.into_iter()
+            .map(|(name, colors)| (name, toml::to_string(&colors).unwrap()))
+            .collect()
+    }
+
+    /// In every theme a keeper's colour is neither the text's nor any
+    /// window's, and one of the theme's own: honey's windows leave honey
+    /// out, an Omarchy theme's its accent.
+    #[test]
+    fn a_keepers_colour_is_neither_texts_nor_a_windows() {
+        let mut themes = vec![(BUILTIN.to_owned(), HONEY, None)];
+        for (name, text) in omarchy_themes() {
+            let table: toml::Table = toml::from_str(&text).unwrap();
+            let foreground = table["foreground"].as_str().and_then(hex);
+            themes.push((name, parse(&text).unwrap(), foreground));
+        }
+        assert!(themes.len() > 20, "{}", themes.len());
+        for (name, theme, foreground) in themes {
+            assert_ne!(Some(theme.keeper), foreground, "{name}");
+            assert_ne!(theme.keeper, Color::Reset, "{name}");
+            if name != BUILTIN {
+                let table: toml::Table = toml::from_str(&text_of(&name)).unwrap();
+                let own = table.values().filter_map(|v| v.as_str().and_then(hex));
+                assert!(own.into_iter().any(|c| c == theme.keeper), "{name}");
+            }
+            for n in 1..=9 {
+                assert_ne!(theme.keeper, theme.workspace(n), "{name}: window {n}");
+            }
+        }
+    }
+
+    /// imkr's own theme: a keeper in honey, as in the app; the window that
+    /// was honey takes the next hue.
+    #[test]
+    fn honeys_keeper_is_honey_and_no_window_is() {
+        assert_eq!(HONEY.keeper, Color::Rgb(250, 190, 0));
+        assert_eq!(HONEY.palette().len(), 5);
+        assert_eq!(HONEY.workspace(6), HONEY.blue);
+        assert_eq!(HONEY.workspace(5), HONEY.orange);
+    }
+
+    /// Tokyo Night's accent is its blue, window 1's colour: the keeper
+    /// takes the accent, and the windows leave that blue out.
+    #[test]
+    fn a_keeper_takes_the_accent_and_the_windows_give_it_up() {
+        let themes = omarchy_themes();
+        let (_, text) = themes.iter().find(|(n, _)| n == "tokyo-night").unwrap();
+        let theme = parse(text).unwrap();
+        assert_eq!(theme.accent, theme.blue);
+        assert_eq!(theme.keeper, theme.accent);
+        assert_eq!(theme.workspace(1), theme.magenta);
+        assert_eq!(theme.palette().len(), 5);
+    }
+
+    /// A theme's own `keeper` wins, and a window of that colour gives it up.
+    #[test]
+    fn a_themes_own_keeper_wins() {
+        let theme =
+            parse("accent = \"#7aa2f7\"\nmagenta = \"#ad8ee6\"\nkeeper = \"#ad8ee6\"").unwrap();
+        assert_eq!(theme.keeper, Color::Rgb(0xad, 0x8e, 0xe6));
+        assert_eq!(theme.workspace(2), theme.cyan);
+    }
+
+    /// An accent that is the text's colour (Kanagawa) gives way to another
+    /// of the theme's own colours, never the text and never honey.
+    #[test]
+    fn an_accent_like_the_text_gives_way_to_another_of_the_themes_colours() {
+        let text = "accent = \"#cccccc\"\nforeground = \"#cccccc\"\nbackground = \"#111111\"\nbrown = \"#888888\"\nbright_red = \"#ff55aa\"";
+        assert_eq!(parse(text).unwrap().keeper, Color::Rgb(0xff, 0x55, 0xaa));
+        let themes = omarchy_themes();
+        let (_, kanagawa) = themes.iter().find(|(n, _)| n == "kanagawa").unwrap();
+        let theme = parse(kanagawa).unwrap();
+        assert_ne!(theme.keeper, theme.accent);
+        assert_ne!(theme.keeper, HONEY.keeper);
+        // Lumon's accent is apart enough from its text, and not white.
+        let (_, lumon) = themes.iter().find(|(n, _)| n == "lumon").unwrap();
+        let theme = parse(lumon).unwrap();
+        assert_eq!(theme.keeper, theme.accent);
+    }
+
+    /// A window's number on a state's colour reads: black on honey, light
+    /// Latte green and the terminal's light named colours, white on dark.
+    #[test]
+    fn a_chips_text_reads_on_its_colour() {
+        assert_eq!(readable_on(HONEY.warning), Color::Black);
+        assert_eq!(readable_on(HONEY.danger), Color::Black);
+        assert_eq!(readable_on(Color::Rgb(0x40, 0xa0, 0x2b)), Color::Black);
+        assert_eq!(readable_on(Color::Rgb(0x28, 0x69, 0x83)), Color::White);
+        assert_eq!(readable_on(Color::Blue), Color::White);
     }
 
     #[test]

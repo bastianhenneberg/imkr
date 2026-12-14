@@ -345,7 +345,7 @@ pub struct MenuItem {
     pub group: Option<String>,
     /// Coloured marks before the hint, e.g. a dot per agent of a session in
     /// its state's colour.
-    pub marks: Vec<(ratatui::style::Color, String)>,
+    pub marks: Vec<(Style, String)>,
 }
 
 /// The quit menu in the middle of `area`, `selected` highlighted.
@@ -437,8 +437,8 @@ pub fn draw_choices(
             ),
             Span::raw(" ".repeat(title_pad)),
         ];
-        for (color, mark) in &item.marks {
-            spans.push(Span::styled(mark.clone(), Style::new().fg(*color)));
+        for (style, mark) in &item.marks {
+            spans.push(Span::styled(mark.clone(), *style));
         }
         if item.marks.last().is_some_and(|(_, m)| !m.ends_with(' ')) {
             spans.push(Span::raw(" "));
@@ -917,7 +917,7 @@ mod tests {
         assert!(screen.contains("rename this session"));
         // What the session tree's symbols mean.
         assert!(screen.contains("Symbols in the session tree"));
-        assert!(screen.contains("❶") && screen.contains("waits for you"));
+        assert!(screen.contains("waits for you"));
     }
 
     #[test]

@@ -534,10 +534,7 @@ impl App {
             self.session_info(&place)
                 .map_or_else(|| info.dots(), |found| found.dots())
         };
-        let marks: Vec<(ratatui::style::Color, String)> = sidebar::agent_dots(&dots)
-            .into_iter()
-            .filter_map(|(style, dot)| Some((style.fg?, dot)))
-            .collect();
+        let marks = sidebar::agent_dots(&dots);
         // How long its agents have been quiet: "2h ago".
         let mut counts = String::new();
         if let Some(quiet) = quiet.filter(|&q| q >= 60) {

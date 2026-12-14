@@ -343,33 +343,47 @@ pub fn agent_dots(dots: &[(AgentState, Option<u8>)]) -> Vec<(Style, String)> {
 /// expected ❶.
 fn dots_in(dots: &[(AgentState, Option<u8>)], nerd: bool) -> Vec<(Style, String)> {
     let dim = Style::new().fg(theme::current().muted);
-    dots.iter()
-        .map(|&(state, window)| {
-            let style = match state {
-                AgentState::Idle => dim,
-                state => state_style(state),
-            };
-            let dot = match window {
-                // Nerd Font `md-numeric_N_circle`, drawn round for one cell;
-                // each is followed by its outline, hence two apart.
-                Some(n @ 1..=9) if nerd => {
-                    char::from_u32(0xF0CA0 + 2 * (u32::from(n) - 1)).map(String::from)
-                }
-                // ❶ to ❿: dingbat negative circled digits.
-                Some(n @ 1..=10) if !nerd => {
-                    char::from_u32(0x2775 + u32::from(n)).map(String::from)
-                }
-                _ => None,
-            };
-            let dot = dot.unwrap_or_else(|| match window {
-                Some(n) => format!("●{n}"),
-                None => "●".to_owned(),
-            });
-            // A space after each, not before: Ghostty draws a Nerd Font
-            // symbol up to two cells wide when a space follows it.
-            (style, format!("{dot} "))
-        })
-        .collect()
+    let mut drawn = Vec::new();
+    for &(state, window) in dots {
+        let style = match state {
+            AgentState::Idle => dim,
+            state => state_style(state),
+        };
+        let dot = match window {
+            // Nerd Font `md-numeric_N_circle`, drawn round for one cell;
+            // each is followed by its outline, hence two apart.
+            Some(n @ 1..=9) if nerd => {
+                char::from_u32(0xF0CA0 + 2 * (u32::from(n) - 1)).map(String::from)
+            }
+            // Without one the number on its state's colour, a chip:
+            // dingbat circled digits (❶) are thin boxes in some fonts.
+            Some(n @ 1..=10) if !nerd => {
+                drawn.push((number_chip(style), n.to_string()));
+                drawn.push((Style::new(), " ".to_owned()));
+                continue;
+            }
+            _ => None,
+        };
+        let dot = dot.unwrap_or_else(|| match window {
+            Some(n) => format!("●{n}"),
+            None => "●".to_owned(),
+        });
+        // A space after each, not before: Ghostty draws a Nerd Font
+        // symbol up to two cells wide when a space follows it.
+        drawn.push((style, format!("{dot} ")));
+    }
+    drawn
+}
+
+/// A window's number on its state's colour (`style`'s), in a colour that
+/// reads on it.
+fn number_chip(style: Style) -> Style {
+    style.fg.map_or(style, |colour| {
+        style
+            .bg(colour)
+            .fg(theme::readable_on(colour))
+            .add_modifier(Modifier::BOLD)
+    })
 }
 
 /// What the session tree's symbols mean, a line each, drawn as the tree
@@ -412,19 +426,22 @@ fn legend_in(nerd: bool) -> Vec<Line<'static>> {
         let dots = dots_in(&[(state, Some(1))], nerd);
         let symbol = dots
             .into_iter()
+            .filter(|(_, dot)| !dot.trim().is_empty())
             .map(|(style, dot)| Span::styled(dot.trim_end().to_owned(), style))
             .collect();
         lines.push(row(symbol, meaning));
     }
-    // What a session is in the text's colour: a colour tells a state.
+    // A keeper and a bee's bee in the keeper's colour, a bee's name in the
+    // text's, as in the tree.
+    let keeper = Style::new().fg(t.keeper);
     lines.push(row(
-        vec![Span::raw(format!("{} name", icons.keeper))],
-        "a keeper: it starts bees and hands them work",
+        vec![Span::styled(format!("{} name", icons.keeper), keeper)],
+        "a keeper, in the keeper's colour: it starts bees",
     ));
     if nerd {
         lines.push(row(
-            vec![Span::raw(format!("{} name", icons.bee))],
-            "a bee: a session a keeper started",
+            vec![Span::styled(icons.bee, keeper), Span::raw(" name")],
+            "a bee, its bee in the keeper's colour: a keeper started it",
         ));
     }
     let bee = if nerd { icons.bee } else { HIVE_MARK };
@@ -452,7 +469,11 @@ fn legend_in(nerd: bool) -> Vec<Line<'static>> {
             ),
             Span::styled("└ ", hive_style(AgentState::Working)),
         ],
-        "a line has the colour of the state of what it leads to",
+        "a line has the colour of the state of what it leads to;",
+    ));
+    lines.push(row(
+        Vec::new(),
+        "a line shared by branches, piece by piece the branch's below",
     ));
     lines
 }
@@ -1467,15 +1488,17 @@ fn session_line(data: &Data, i: usize, room: usize) -> Drawn {
         (String::new(), "")
     };
     // What it is, as the app shows it: a keeper's, a bee, or a session of
-    // its own; in the text's colour, so that a colour in the row always
-    // tells a state.
+    // its own. A keeper's hive and name and a bee's bee in the keeper's
+    // colour, which is neither the text's nor a window's; a bee's name in
+    // the text's.
     let icons = Icons::new(data.nerd_font);
-    let kind = if session.keeper {
-        icons.keeper
+    let keeper = style.fg(t.keeper);
+    let (kind, kind_style) = if session.keeper {
+        (icons.keeper, keeper)
     } else if session.depth > 0 {
-        icons.bee
+        (icons.bee, keeper)
     } else {
-        icons.session
+        (icons.session, style)
     };
     let kind = Icons::spaced(kind);
     let flag = if session.later {
@@ -1506,9 +1529,9 @@ fn session_line(data: &Data, i: usize, room: usize) -> Drawn {
     let spans = vec![
         Span::styled(asks, chip_style()),
         Span::raw(gap),
-        Span::styled(kind, style),
+        Span::styled(kind, kind_style),
         Span::styled(flag, style.fg(t.accent)),
-        Span::styled(name, style),
+        Span::styled(name, if session.keeper { keeper } else { style }),
         Span::styled(place, dim),
     ];
     let right = badge
@@ -1998,13 +2021,13 @@ mod tests {
             .unwrap_or_else(|| panic!("no line for {name}"))
     }
 
-    /// A session's own agents are a circle each with its window's number,
-    /// in its state's colour: two windows at work are two circles.
+    /// A session's own agents are a chip each with its window's number,
+    /// on its state's colour: two windows at work are two chips.
     #[test]
     fn a_session_shows_a_circle_per_agent_with_its_window() {
         let data = keeper_and_bees();
         assert!(
-            session_text(&data, 40, "site").ends_with("❶ ❷"),
+            session_text(&data, 40, "site").ends_with("1 2"),
             "{}",
             session_text(&data, 40, "site")
         );
@@ -2016,13 +2039,15 @@ mod tests {
         let dots: Vec<_> = line
             .spans
             .iter()
-            .filter(|s| s.content.contains('❶') || s.content.contains('❷'))
+            .filter(|s| s.content == "1" || s.content == "2")
             .collect();
         assert_eq!(dots.len(), 2);
-        assert!(
-            dots.iter()
-                .all(|s| s.style == state_style(AgentState::Working))
-        );
+        let t = theme::current();
+        for dot in dots {
+            assert_eq!(dot.style, number_chip(state_style(AgentState::Working)));
+            assert_eq!(dot.style.bg, Some(t.warning));
+            assert_eq!(dot.style.fg, Some(Color::Black));
+        }
     }
 
     /// Each session but the first of its level stands an empty row below
@@ -2093,7 +2118,7 @@ mod tests {
         // zwei waits for the user: one bee in red, before the four at work.
         assert_eq!(
             session_text(&data, 40, "imkr"),
-            "⚑ imkr                              ❶ ∴1"
+            "⚑ imkr                              1 ∴1"
         );
         let mark = |data: &Data, name: &str| {
             let rows = lines(data, 40);
@@ -2105,16 +2130,16 @@ mod tests {
         };
         assert_eq!(mark(&data, "imkr").style, state_style(AgentState::Blocked));
         // sechs has one bee, idle: grey, its question left to its own button.
-        assert!(session_text(&data, 40, "sechs").ends_with("❶ ∴1"));
+        assert!(session_text(&data, 40, "sechs").ends_with("1 ∴1"));
         assert_eq!(
             mark(&data, "sechs").style,
             Style::new().fg(theme::current().muted)
         );
         let eins = session_text(&data, 40, "eins");
-        assert!(eins.ends_with("❶") && !eins.contains('∴'), "{eins}");
-        assert!(session_text(&data, 40, "site").ends_with("❶ ❷"));
+        assert!(eins.ends_with('1') && !eins.contains('∴'), "{eins}");
+        assert!(session_text(&data, 40, "site").ends_with("1 2"));
         // Narrow, the name gives way and the mark stays whole.
-        assert!(session_text(&data, 20, "imkr").ends_with("❶ ∴1"));
+        assert!(session_text(&data, 20, "imkr").ends_with("1 ∴1"));
         // With a Nerd Font it is the bee that marks a bee's session.
         let mut nerd = keeper_and_bees();
         nerd.nerd_font = true;
@@ -2179,7 +2204,7 @@ mod tests {
                     .cloned()
                     .unwrap_or_else(|| panic!("{content:?} in {legend:#?}"))
             };
-            let one = if nerd { "\u{F0CA0}" } else { "❶" };
+            let one = if nerd { "\u{F0CA0}" } else { "1" };
             let circles: Vec<Style> = legend
                 .iter()
                 .flat_map(|l| &l.spans)
@@ -2209,10 +2234,15 @@ mod tests {
             );
             assert_eq!(find(&questions_chip(2, nerd)).style.bg, Some(t.accent));
             let keeper = if nerd { "\u{F10F2} name" } else { "⚑ name" };
-            assert_eq!(find(keeper).style.fg, None);
-            // The bee before a name is the Nerd Font's alone.
-            let marked = legend.iter().any(|l| text(l).contains("a bee: a session"));
+            assert_eq!(find(keeper).style.fg, Some(t.keeper));
+            // The bee before a name is the Nerd Font's alone, in the
+            // keeper's colour; its name in the text's.
+            let marked = legend.iter().any(|l| text(l).contains("a bee, its bee"));
             assert_eq!(marked, nerd);
+            if nerd {
+                assert_eq!(find("\u{F0FA1}").style.fg, Some(t.keeper));
+                assert_eq!(find(" name").style.fg, None);
+            }
         }
         theme::set(theme::HONEY);
     }
@@ -2313,14 +2343,17 @@ mod tests {
             .unwrap();
         fuenf.dots = vec![(AgentState::Background, Some(1))];
         // Four at work, fuenf among them.
-        assert!(session_text(&data, 40, "imkr").ends_with("❶ ∴4"));
+        assert!(session_text(&data, 40, "imkr").ends_with("1 ∴4"));
         let rows = lines(&data, 40);
         let (line, _) = rows
             .iter()
             .find(|(l, _)| l.to_string().contains("fuenf"))
             .unwrap();
-        let circle = line.spans.iter().find(|s| s.content.contains('❶')).unwrap();
-        assert_eq!(circle.style, state_style(AgentState::Background));
+        let circle = line.spans.iter().find(|s| s.content == "1").unwrap();
+        assert_eq!(
+            circle.style,
+            number_chip(state_style(AgentState::Background))
+        );
     }
 
     #[test]
@@ -2465,7 +2498,7 @@ mod tests {
         // This session is not a target, the other machine's is.
         assert_eq!(find("default").unwrap().1, None);
         // Its agent's circle, with its window's number: 2.
-        assert!(find("default").unwrap().0.ends_with("❷ "), "{rows:#?}");
+        assert!(find("default").unwrap().0.ends_with("2 "), "{rows:#?}");
         let dots = [
             (AgentState::Working, Some(3)),
             (AgentState::Working, Some(3)),
@@ -2473,7 +2506,7 @@ mod tests {
             (AgentState::Idle, None),
         ];
         let dots: Vec<String> = agent_dots(&dots).into_iter().map(|(_, d)| d).collect();
-        assert_eq!(dots, ["❸ ", "❸ ", "●12 ", "● "]);
+        assert_eq!(dots, ["3", " ", "3", " ", "●12 ", "● "]);
         // With a Nerd Font, round circles: 1 is U+F0CA0, 3 two each later.
         let round: Vec<String> = dots_in(&[(AgentState::Working, Some(3))], true)
             .into_iter()
@@ -2562,7 +2595,7 @@ mod tests {
         let bee = at("├ brain-waechter · workstation").expect("in the line");
         assert_eq!(rows[bee].1, Some(Target::Session(1)));
         // Its state shows as for every other session.
-        assert!(rows[bee].0.contains('❶'), "{rows:#?}");
+        assert!(rows[bee].0.contains('1'), "{rows:#?}");
         // One heading for the group, and no group of its own.
         assert_eq!(rows.iter().filter(|(l, _)| l.contains("laptop")).count(), 1);
         assert!(!rows.iter().any(|(l, _)| l.trim() == "⇄ workstation"));
@@ -3000,6 +3033,130 @@ mod tests {
         data
     }
 
+    /// A keeper with three bees, one with a bee of its own, a window of two
+    /// panes, an agent in every state, and a session of its own after it.
+    fn big_tree() -> Data {
+        let here = |name: &str| SessionRow {
+            machine: Some("⌂ codingmachine".into()),
+            ..row(name)
+        };
+        let agent = |pane, window, name: &str, state| PaneLeaf {
+            since: Duration::from_secs(40),
+            ..leaf(pane, window, name, "claude", Some(state))
+        };
+        let bee = |name: &str, depth, pane, state| SessionRow {
+            depth,
+            dots: vec![(state, Some(1))],
+            panes: vec![agent(pane, 1, name, state)],
+            ..here(name)
+        };
+        let mut data = data();
+        data.tab = Some(Tab::Sessions);
+        data.sessions = vec![
+            SessionRow {
+                keeper: true,
+                dots: vec![
+                    (AgentState::Blocked, Some(2)),
+                    (AgentState::Working, Some(1)),
+                    (AgentState::Done, Some(3)),
+                ],
+                panes: vec![
+                    agent(0, 1, "imkr", AgentState::Working),
+                    agent(1, 2, "web", AgentState::Blocked),
+                    leaf(2, 2, "web", "zsh", None),
+                    agent(3, 3, "docs", AgentState::Done),
+                ],
+                ..here("imkr")
+            },
+            bee("api", 1, 4, AgentState::Working),
+            bee("api-tests", 2, 5, AgentState::Failed),
+            bee("review", 1, 6, AgentState::Idle),
+            bee("notes", 1, 7, AgentState::Done),
+            SessionRow {
+                panes: vec![leaf(8, 1, "site", "zsh", None)],
+                ..here("site")
+            },
+        ];
+        data
+    }
+
+    /// Bastian's rule (14.12.2026) for the tree's lines: a line a column
+    /// down is shared by the branches off it, and each piece of it takes the
+    /// colour of the branch at its lower end, down to that branch's joint.
+    /// So every run of `│` in a column has its joint's colour (`├`/`└`
+    /// right under it): no grey piece and no change of colour inside one.
+    #[test]
+    fn every_piece_of_a_line_has_the_colour_of_its_branch() {
+        for nerd_font in [false, true] {
+            let mut data = big_tree();
+            data.nerd_font = nerd_font;
+            let rows = lines(&data, 40);
+            // Each row's rail cells: column → (char, colour).
+            let rails: Vec<Vec<(char, Option<Color>)>> = rows
+                .iter()
+                .map(|(line, _)| {
+                    let cells: Vec<(char, Option<Color>)> = line
+                        .spans
+                        .iter()
+                        .flat_map(|s| s.content.chars().map(move |c| (c, s.style.fg)))
+                        .collect();
+                    cells
+                        .chunks(2)
+                        .take_while(|pair| {
+                            matches!(pair[0].0, '│' | '├' | '└' | ' ')
+                                && pair.get(1).is_some_and(|c| c.0 == ' ')
+                        })
+                        .map(|pair| pair[0])
+                        .collect()
+                })
+                .collect();
+            let columns = rails.iter().map(Vec::len).max().unwrap();
+            let mut joints = 0;
+            for x in 0..columns {
+                let mut run: Vec<(usize, Option<Color>)> = Vec::new();
+                for (y, row) in rails.iter().enumerate() {
+                    match row.get(x) {
+                        Some(('│', colour)) => run.push((y, *colour)),
+                        Some(('├' | '└', colour)) => {
+                            joints += 1;
+                            for (at, piece) in run.drain(..) {
+                                assert_eq!(
+                                    piece,
+                                    *colour,
+                                    "column {x}, row {at} to the joint in row {y}: {:#?}",
+                                    tree_text(&rows)
+                                );
+                            }
+                        }
+                        _ => assert!(
+                            run.is_empty(),
+                            "column {x}: a line ends in row {y} without a joint"
+                        ),
+                    }
+                }
+            }
+            assert!(joints > 15, "{joints}");
+            // The failed bee's line is the failed state's magenta all the way
+            // from its parent's line, and so is its parent's joint.
+            let t = theme::current();
+            let joint = |name: &str| {
+                let (line, _) = rows
+                    .iter()
+                    .find(|(l, _)| l.to_string().contains(name))
+                    .unwrap_or_else(|| panic!("{name}"));
+                line.spans
+                    .iter()
+                    .rev()
+                    .find(|s| s.content.contains('├') || s.content.contains('└'))
+                    .unwrap()
+                    .style
+                    .fg
+            };
+            assert_eq!(joint("api-tests"), Some(t.magenta));
+            assert_eq!(joint(" api "), Some(t.magenta));
+        }
+    }
+
     /// The session tree's lines in `rows`, after its heading, the empty
     /// ones between sessions too, up to the next section.
     fn tree_text(rows: &[Row]) -> Vec<String> {
@@ -3143,7 +3300,7 @@ mod tests {
         data.view = SessionsView::All;
         let tree = tree_text(&lines(&data, 28));
         assert!(
-            tree.contains(&"├  ?2  ⚑ imkr           ❶ ∴1".to_owned()),
+            tree.contains(&"├  ?2  ⚑ imkr           1 ∴1".to_owned()),
             "{tree:#?}"
         );
         assert!(
@@ -3230,7 +3387,7 @@ mod tests {
             tree,
             [
                 "⇄ laptop",
-                "└ site                      ❶",
+                "└ site                      1",
                 "  └ 1 ● claude             40s",
                 "elsewhere  ?1  ∴1"
             ],
@@ -3405,7 +3562,7 @@ mod tests {
             tree,
             [
                 "⌂ codingmachine",
-                "├  ?1  ⚑ imkr           ❶ ∴1",
+                "├  ?1  ⚑ imkr           1 ∴1",
                 "│ │ Ctrl+B K answers",
                 "│ ├ 1 ● claude           40s",
                 "│ │   Orchestrating",
@@ -3415,7 +3572,7 @@ mod tests {
                 "│ │ ├ ✓ claude           40s",
                 "│ │ └ $ zsh",
                 "│ │",
-                "│ └ android               ❶",
+                "│ └ android               1",
                 "│   └ 1 ◆ claude         40s",
                 "│",
                 "└ ⚑ starter               ∴1",
@@ -3506,8 +3663,8 @@ mod tests {
     }
 
     /// Each kind of row takes its colour from the theme's roles, as the
-    /// app colours it: a keeper's name in its symbol's colour (`accent`),
-    /// a bee's and a session's in the text's, a machine in bold `cyan`, a
+    /// app colours it: a keeper's hive and name in the keeper's colour
+    /// (`keeper`), a bee's and a session's name in the text's, a machine in bold `cyan`, a
     /// window's number in bold in the window's colour. Another theme gives
     /// them its own colours.
     #[test]
@@ -3531,17 +3688,18 @@ mod tests {
                 accent: lilac,
                 cyan: teal,
                 blue: red,
+                keeper: lilac,
                 ..theme::HONEY
             },
         ] {
             theme::set(t);
             let rows = lines(&data, 28);
-            // What a session is in the text's colour, a keeper too: in a
-            // row a colour tells a state.
+            // A keeper in the keeper's colour, not the text's and not the
+            // accent's; a bee's and a session's name in the text's.
             let keeper = span(&rows, "⚑ imkr", "imkr");
-            assert_eq!(keeper.fg, None);
+            assert_eq!(keeper.fg, Some(t.keeper));
             assert_eq!(keeper.fg, span(&rows, "⚑ imkr", "⚑").fg);
-            assert_eq!(span(&rows, "⚑ starter", "starter").fg, None);
+            assert_eq!(span(&rows, "⚑ starter", "starter").fg, Some(t.keeper));
             assert_eq!(span(&rows, "└ android", "android").fg, None);
             assert_eq!(span(&rows, "└ site", "site").fg, None);
             let machine = span(&rows, "⌂ codingmachine", "codingmachine");
@@ -3559,6 +3717,7 @@ mod tests {
             assert!(number.add_modifier.contains(Modifier::BOLD));
         }
         // The second theme did change them.
+        assert_ne!(theme::HONEY.keeper, lilac);
         assert_ne!(theme::HONEY.accent, lilac);
         assert_ne!(theme::HONEY.cyan, teal);
         assert_ne!(theme::HONEY.workspace(1), red);
@@ -3610,6 +3769,26 @@ mod tests {
         for (line, _) in &rows {
             assert!(line.width() <= 28, "{line} too wide");
         }
+        // The bee before a bee's name in the keeper's colour, its name in
+        // the text's; a keeper's hive and name in the keeper's.
+        let t = theme::current();
+        let part = |line: &str, content: &str| {
+            let (row, _) = rows
+                .iter()
+                .find(|(l, _)| l.to_string().contains(line))
+                .unwrap_or_else(|| panic!("{line}"));
+            row.spans
+                .iter()
+                .find(|s| s.content.contains(content))
+                .unwrap_or_else(|| panic!("{content} in {row}"))
+                .style
+                .fg
+        };
+        assert_eq!(part("\u{F0FA1} android", "\u{F0FA1} "), Some(t.keeper));
+        assert_eq!(part("\u{F0FA1} android", "android"), None);
+        assert_eq!(part("\u{F10F2} starter", "\u{F10F2}"), Some(t.keeper));
+        assert_eq!(part("\u{F10F2} starter", "starter"), Some(t.keeper));
+        assert_eq!(part("\u{F018D} site", "\u{F018D}"), None);
         // Without one, the marks are the plain ones.
         assert!(plain.contains(&"  └ ◷ docs".to_owned()), "{plain:#?}");
         assert!(plain.contains(&"│ ├ 2 $ zsh".to_owned()), "{plain:#?}");

@@ -22,6 +22,22 @@
   runs above its input line and nothing on its screen asks, it now counts as working; while a
   dialog shows it is blocked, spinner or not. `imkr explain` says when the screen beats the
   hooks.
+- A keeper has a colour of its own again, in the sidebar and the app: its hive and its name, and
+  the bee before a bee's name, are in the keeper's colour; a bee's name stays in the text's. The
+  keeper's colour is the theme's accent — honey in `imkr`, as in the app — and never a window's:
+  windows leave it out (in `imkr` there are now five window colours; window 6 is blue again, in
+  the app too). A theme whose accent is too close to its text (Kanagawa) takes the one of its own
+  other colours furthest from its text, red and windows; `keeper = "#rrggbb"` in a theme's
+  `colors.toml` sets it.
+- Without `nerd_font` the sidebar and `Ctrl+B S` draw an agent's window number as the digit on its
+  state's colour, in black or white as reads better, instead of `❶`, which some fonts draw as a
+  thin box.
+- The app draws the sidebar's symbols, the same Nerd Font code points: the hive
+  (`md-hexagon_multiple_outline`), a session's terminal, a window, a shell's prompt, the questions
+  button and the clock for later, instead of Material icons of its own. Every symbol of a row has
+  one size, its text's.
+- Tree lines: a line several branches share runs down in pieces, each in the colour of the branch
+  at its lower end, in the sidebar and the app; tests now check every piece. Both legends say so.
 
 ## 0.21.189 — 2026-12-14
 

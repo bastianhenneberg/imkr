@@ -11,7 +11,7 @@ sessions_on_start = false  # true: plain `imkr` opens the session list first
 session_banner = true     # the session's name on screen for a moment after a switch
 session_banner_at = "middle"  # or "top", "bottom": the middle of that third
 notes_at = "right"  # the notepad (Ctrl+B t): "right", "middle" or "bottom" of its pane
-nerd_font = false   # the terminal font is a Nerd Font: round agent dots (else ❶, an oval in many fonts), the app's icons in the sidebar
+nerd_font = false   # the terminal font is a Nerd Font: round agent dots (else the number on its state's colour), the app's icons in the sidebar
 brain_inbox = true  # agent events also in AI Brain's inbox, see docs/ai-brain.md (needs the harness)
 hosts = []          # other machines whose sessions to show, see docs/machines.md
 name = "laptop"     # this machine's name for the others, e.g. its ssh alias; default: hostname
@@ -59,7 +59,8 @@ window's edge when that padding is 0.
 Themes: `imkr` is honey on your terminal's colours. `omarchy` follows the current Omarchy theme
 and changes with it. Any installed Omarchy theme (`catppuccin`, `gruvbox`, `tokyo-night`, …) can be
 picked by name, its `colors.toml` provides the colours. In the settings, ←/→ step through them.
-Themes colour more than the accent: every window has its own colour in tabs and sidebar,
+Themes colour more than the accent: a keeper takes the accent (a `keeper` colour in
+`colors.toml` overrides it), every window has its own colour in tabs and sidebar, never the keeper's,
 every mode its own badge, floating panes their own border, and the bars a surface of their
 own. The settings show the chosen theme's colours.
 

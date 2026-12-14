@@ -182,8 +182,8 @@ The mark belongs to the session and lives in its saved layout: it survives a res
 ```text
 Sessions
 ├ imker
-│ ├ api                 ❶
-│ └ web                 ❶
+│ ├ api                 1
+│ └ web                 1
 └ nightly
     by laptop:imker/0 — gone
 ```
@@ -200,8 +200,8 @@ Enter or a click goes there as before.
 ```text
 ⌂ laptop
 └ ⚑ imker
-  └ brain-waechter · workstation  ❶
-    └ enkel · workstation         ❶
+  └ brain-waechter · workstation  1
+    └ enkel · workstation         1
 ⇄ workstation
 └ solo
 ```

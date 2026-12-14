@@ -17,8 +17,9 @@ between a keeper's bees the keeper's line runs on through it, so its tree still 
 questions (with *Ctrl+B K answers* under your own session), `⚑` for a
 keeper's, `◷` when marked for later, and at the right a circle per agent with its window's
 number, in its state's colour: red waits for you, yellow works (dim: its turn is over, a job of
-its own still runs), magenta failed, green is done, grey is quiet — `❶ ❷` is an agent at work in
-each of two windows. A session with sessions under it (a keeper and its bees) then shows how they
+its own still runs), magenta failed, green is done, grey is quiet — `1 2`, each number on its
+state's colour like a small button, is an agent at work in each of two windows (with `nerd_font`,
+round circles). A session with sessions under it (a keeper and its bees) then shows how they
 are, down to the deepest, in one mark: a bee (`∴` without `nerd_font`) in the colour of the most
 urgent state among them — waiting for you, then failed, working, done, idle — and how many of them
 are in it: `∴1` in red is one bee waiting for you, `∴3` in yellow three at work and none waiting
@@ -30,8 +31,14 @@ its own: a machine in bold cyan, a window's number in bold in the window's colou
 the same colour. Each line has the colour of the state of what it leads to: to an agent's pane its
 agent's, to a window its most urgent agent's, to a session the most urgent of its own agents and its
 bees' (the colour of its bee), grey where nothing runs — so a red line leads to what waits for you.
-What a session is — a keeper's symbol, a bee's, and their names — stays in the text's colour, so
-that in a row a colour always tells a state.
+A line several branches share runs down in pieces, each in the colour of the branch at the
+piece's lower end: down to the first branch in its colour, from there to the next in the next's.
+
+A keeper's symbol and name and the bee before a bee's name are in the keeper's colour, which is
+neither the text's nor any window's: the theme's accent (honey in `imkr`, as in the app). Windows
+leave that colour out. A theme whose accent is too close to its text (or unreadable on its
+background) takes the one of its own other colours that stands furthest apart; `keeper = "#rrggbb"`
+in a theme's `colors.toml` sets it. A bee's name stays in the text's colour.
 
 With `nerd_font = true` (*Nerd Font* in the settings) the tree carries the app's icons instead,
 the Material Design icons Nerd Fonts include: a terminal (`md-console`) before a session, a hive
@@ -45,17 +52,17 @@ the line along.
 ```text
 Sessions             all ▾
 ⌂ codingmachine
-├ ?1 ⚑ imkr               ❶
+├ ?1 ⚑ imkr               1
 │ ├ 1 ● claude           40s
 │ │   Orchestrating the bees
 │ ├ 2 $ zsh
-│ └ android               ❶
+│ └ android               1
 │   └ 1 ◆ claude          2m
-└ ⚑ laravel-rust-starter  ❶
+└ ⚑ laravel-rust-starter  1
   │ by laravel-rust/0
   └ 1 ● claude           12s
 ⇄ laptop
-└ site                    ❶
+└ site                    1
   └ 1 ● claude           12s
 ```
 
@@ -87,7 +94,7 @@ kept beside the width (below), until `sessions` in the config changes.
 ```text
 Sessions            here ▾
 ⌂ codingmachine
-└ ⚑ laravel-rust-starter  ❶
+└ ⚑ laravel-rust-starter  1
   │ by laravel-rust/0
   └ 1 ● claude           12s
 elsewhere  ?1  ∴1
@@ -120,11 +127,11 @@ the open section's heading; it stays when the section scrolls.
 
 Sessions
 ⌂ codingmachine
-├ ?1 ⚑ imkr               ❶
+├ ?1 ⚑ imkr               1
 ```
 
 In `Ctrl+B S` each session has a dot per agent, in its state's colour and with the number of
-its window inside: `❶ ❷` is window 1 waiting and window 2 working; two dots with one number are
+its window on it: `1 2` is window 1 waiting and window 2 working; two dots with one number are
 two agents in one window. Windows without an agent have no dot.
 
 Below that is the file tree of the focused pane's project (its repository, or else its

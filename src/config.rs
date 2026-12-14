@@ -376,8 +376,9 @@ pub struct Config {
     /// Where a pane's notepad shows: right, middle or bottom.
     pub notes_at: NotesAt,
     /// The terminal's font is a Nerd Font: agent dots use its round
-    /// numbered circles instead of ❶, which other fonts draw as an oval,
-    /// and the sidebar's session tree and tabs the app's icons.
+    /// numbered circles instead of the number on its state's colour (`❶`
+    /// was a thin box in some fonts), and the sidebar's session tree and
+    /// tabs the app's icons.
     pub nerd_font: bool,
     /// Keeps `imkr remote` running: the sessions on a phone, in the app or
     /// a browser.
