@@ -8,10 +8,8 @@ import dev.imkr.app.ui.Honey
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import uniffi.imkr_mobile.AgentState.BACKGROUND
 import uniffi.imkr_mobile.AgentState.BLOCKED
 import uniffi.imkr_mobile.AgentState.DONE
-import uniffi.imkr_mobile.AgentState.FAILED
 import uniffi.imkr_mobile.AgentState.IDLE
 import uniffi.imkr_mobile.AgentState.WORKING
 import uniffi.imkr_mobile.Machine
@@ -64,8 +62,8 @@ class TreeTest {
             } + if (lines.down != null) "┬ " else "  "
 
     /**
-     * The same rows' lines by colour, a letter for the state of what each
-     * leads to: `!` waits, Failed, Working, background (G), Done, Idle, and
+     * The same rows' lines by colour, a letter for what each comes from:
+     * Machine, Keeper (and bee), Session of its own, a window's number,
      * Closed; `.` for no line. Per row the rails, then the joint in to the
      * row and on to its next sibling, then the line down.
      */
@@ -79,12 +77,12 @@ class TreeTest {
     private fun letter(tint: Tint?): String =
         when (tint) {
             null -> "."
+            is Tint.Machine -> if (tint.off) "m" else "M"
+            Tint.Keeper -> "K"
+            Tint.Session -> "S"
+            is Tint.Window -> "${tint.number}"
             Tint.Closed -> "C"
-            is Tint.State -> stateLetters.getValue(tint.state)
         }
-
-    private val stateLetters =
-        mapOf(BLOCKED to "!", FAILED to "F", WORKING to "W", BACKGROUND to "G", DONE to "D", IDLE to "I")
 
     @Test
     fun `sessions, their windows, panes and bees down to depth 3 hang from their parents`() {
@@ -116,55 +114,61 @@ class TreeTest {
     }
 
     /**
-     * A line has the state colour of what it leads to (src/sidebar.rs `tint`):
-     * a pane its agent's, a window its most urgent agent's, a session the
-     * most urgent of its own and its bees' down to the deepest, so a line
-     * waiting for the person (`!`) leads down to bee2.
+     * Bastian's rule A (14.12.2026), as in the sidebar (src/sidebar.rs `origin`): a line has the colour of
+     * what it comes from — the machine's cyan, a keeper's and a bee's honey, a window's colour, a session of
+     * its own the text's. No state colours a line: bee2 waits, and no line is red for it.
      */
     @Test
-    fun `each line has the state colour of what it leads to`() {
+    fun `each line has the colour of what it comes from`() {
         assertEquals(
             listOf(
-                // box: down to the keeper, red for bee2 under it.
-                "  !",
-                // keeper: in from the box, on to the next root session (idle); down to window 1 at work.
-                " !I W",
-                // Window 1 on to window 2, a shell; its pane; window 2, on to the bee; its pane.
-                "I WI W",
-                "II W. .",
-                "I I! I",
-                "I! I. .",
-                // The bee, red for its bee2; down to its window, done, whose line goes on to bee2.
-                "I !. D",
-                "I. D! D",
-                "I.! D. .",
-                // bee2 waits, its window and pane; bee3, idle, its window and pane.
-                "I. !. !",
-                "I.. !I !",
-                "I..I !. .",
-                "I.. I. I",
-                "I... I. I",
-                "I.... I. .",
-                // The other session, a shell, the last before the closed group.
-                " IC I",
-                "C I. I",
-                "C. I. .",
-                " C. .",
+                // box: its line down to the keeper.
+                "  M",
+                // keeper: in from the box, the box's line on to the other session; down to its windows.
+                " MM K",
+                // Its windows, the keeper's line on past them to the bee; each window's line to its pane.
+                "M KK 1",
+                "MK 1. .",
+                "M KK 2",
+                "MK 2. .",
+                // The bee, the keeper's last; its window, its bee2 on its honey line.
+                "M K. K",
+                "M. KK 1",
+                "M.K 1. .",
+                // bee2 waits, its lines honey all the same; bee3, idle, the same.
+                "M. K. K",
+                "M.. KK 1",
+                "M..K 1. .",
+                "M.. K. K",
+                "M... K. 1",
+                "M.... 1. .",
+                // The other session, its line in the text's colour; the closed group, the box's last.
+                " MM S",
+                "M S. 1",
+                "M. 1. .",
+                " M. .",
             ),
             tinted(),
         )
+        // The closed group open: its line to its sessions in its grey.
+        val closed = tinted(mapOf(Folds.closed(machine).first to true))
+        assertEquals(listOf(" M. C", ". CC .", ". C. ."), closed.takeLast(3))
+        // A machine that does not answer, opened: its line in its heading's grey.
+        val off = machine.copy(problem = "offline")
+        val rows = treeRows(listOf(off), mapOf(Folds.machine(off).first to true))
+        assertEquals(Tint.Machine(off = true), rows.first().lines.down)
     }
 
-    /** In a window of two panes each pane's line has its own agent's colour, the window's its most urgent. */
+    /** In a window of two panes the lines to its panes have the window's colour, whatever its agents do. */
     @Test
-    fun `a window's panes each take their own state`() {
+    fun `a window's panes hang on lines in its colour`() {
         val split =
             session("split", pane(0, "claude", 1, "web").doing(BLOCKED, 5), pane(1, "zsh", 1, "web"))
         val rows = treeRows(listOf(machine.copy(sessions = listOf(split), closed = emptyList())), emptyMap())
         val lines = rows.map { row -> row.lines.joint?.let { letter(it.to) + letter(it.next) } }
         // box, the session, its window (down to its first pane), the waiting agent, the shell.
-        assertEquals(listOf(null, "!.", "!.", "!I", "I."), lines)
-        assertEquals("!", letter(rows[2].lines.down))
+        assertEquals(listOf(null, "M.", "S.", "11", "1."), lines)
+        assertEquals("1", letter(rows[2].lines.down))
     }
 
     @Test
@@ -311,31 +315,62 @@ class TreeTest {
     }
 
     /**
-     * Bastian's rule (14.12.2026), as in the sidebar: a line down a column is shared by the branches off it,
-     * and each piece takes the colour of the branch at its lower end, down to that branch's joint. So every
-     * piece in a column — a rail through a row, a line down under a row — has the colour of the next joint
-     * below it in that column: no change of colour inside one piece, no grey piece in a coloured one.
+     * Rule A piece by piece: every piece of every line — a rail through a row, a joint in and on, a line
+     * down — has the colour of the row it comes from, the nearest row above whose content starts in its
+     * column. That row's colour is told from what the row is, not from its lines.
      */
     @Test
-    fun `every piece of a line has the colour of its branch`() {
-        val rows = treeRows(listOf(machine), emptyMap())
-        val pieces = mutableMapOf<Int, MutableList<Pair<Int, Tint>>>()
-        var joints = 0
+    fun `every piece of a line has the colour of what it comes from`() {
+        val rows =
+            treeRows(listOf(machine), mapOf(Folds.closed(machine).first to true)) +
+                machine.copy(host = "laptop", name = "laptop", problem = "offline").let {
+                    treeRows(listOf(it), mapOf(Folds.machine(it).first to true))
+                }
+        val content: (Lines) -> Int = { if (it.joint != null) it.column + 1 else it.column }
+        var pieces = 0
+        val colours = mutableSetOf<Tint>()
         rows.forEachIndexed { y, row ->
             val lines = row.lines
+
+            fun check(
+                x: Int,
+                tint: Tint,
+                from: Int,
+            ) {
+                val origin = (from downTo 0).first { content(rows[it].lines) == x }
+                assertEquals("row $y, column $x, from row $origin", ownTint(rows[origin]), tint)
+                colours += tint
+                pieces++
+            }
+            lines.rails.forEachIndexed { x, rail -> rail?.let { check(x, it, y - 1) } }
             lines.joint?.let { joint ->
-                joints++
-                pieces.remove(lines.column).orEmpty().forEach { (at, tint) ->
-                    assertEquals("column ${lines.column}, row $at to the joint in row $y", joint.to, tint)
-                }
+                check(lines.column, joint.to, y - 1)
+                joint.next?.let { check(lines.column, it, y - 1) }
             }
-            lines.rails.forEachIndexed { x, rail -> rail?.let { pieces.getOrPut(x) { mutableListOf() } += y to it } }
-            lines.down?.let { down ->
-                val x = if (lines.joint != null) lines.column + 1 else lines.column
-                pieces.getOrPut(x) { mutableListOf() } += y to down
-            }
+            lines.down?.let { check(content(lines), it, y) }
         }
-        assertTrue("$joints", joints > 8)
-        assertTrue("lines that end without a joint: $pieces", pieces.values.all { it.isEmpty() })
+        assertTrue("$pieces", pieces > 40)
+        assertEquals(
+            setOf(
+                Tint.Machine(false),
+                Tint.Machine(true),
+                Tint.Keeper,
+                Tint.Session,
+                Tint.Window(1),
+                Tint.Window(2),
+                Tint.Closed,
+            ),
+            colours,
+        )
     }
+
+    /** The colour of the lines from [row], told from what the row is: `null` for one nothing hangs from. */
+    private fun ownTint(row: Row): Tint? =
+        when (row) {
+            is Row.MachineRow -> Tint.Machine(off = row.machine.problem != null)
+            is Row.SessionRow -> if (row.session.keeper || row.session.depth > 0u) Tint.Keeper else Tint.Session
+            is Row.WindowRow -> Tint.Window(row.window.number)
+            is Row.ClosedRow -> Tint.Closed
+            is Row.PaneRow, is Row.DormantRow -> null
+        }
 }

@@ -35,8 +35,8 @@ import uniffi.imkr_mobile.Session
 /**
  * The session list's symbols, case by case, compared with the PNGs in
  * src/test/screenshots as [ScreenshotTest] does: the bee after a keeper's
- * dots in each state of its bees, the tree's lines in the state colours of
- * what they lead to, shut rows, and the legend. A tall phone, so each case
+ * dots in each state of its bees, the tree's lines in the colours of what
+ * they come from, shut rows, and the legend. A tall phone, so each case
  * shows whole.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -139,10 +139,11 @@ class SymbolsScreenshotTest {
      * One keeper's tree open: its windows at work, waiting with a shell beside
      * it and idle; a bee at work with a bee of its own that is done (a row with
      * two bees: what it is before the name, how its bees are after the dots),
-     * and a bee that is done. Each line in the state colour of what it leads to.
+     * and a bee that is done. Each line in the colour of what it comes from: the
+     * machine's cyan, the keeper's and the bees' honey, a window's colour.
      */
     @Test
-    fun `tree lines take the state colour of what they lead to`() {
+    fun `tree lines take the colour of what they come from`() {
         val keeper =
             session(
                 "imkr",
@@ -163,8 +164,8 @@ class SymbolsScreenshotTest {
 
     /**
      * The sidebar's `big_tree` (src/sidebar.rs tests): a keeper with three bees, one with a bee of its own,
-     * a window of two panes, an agent in every state, and a session of its own. A line its branches share
-     * takes, piece by piece, the colour of the branch at the piece's lower end.
+     * a window of two panes, an agent in every state, and a session of its own. A line has the colour of
+     * what it comes from; no state colours one.
      */
     @Test
     fun `a bigger tree as the sidebar draws it`() {

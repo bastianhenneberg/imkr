@@ -66,8 +66,8 @@ fun SymbolsLegend(modifier: Modifier = Modifier) {
         Entry(stringResource(R.string.legend_lines)) {
             Text(
                 buildAnnotatedString {
-                    withStyle(SpanStyle(color = Tint.State(AgentState.BLOCKED).color())) { append("├ ") }
-                    withStyle(SpanStyle(color = Tint.State(AgentState.WORKING).color())) { append("└ ") }
+                    withStyle(SpanStyle(color = Tint.Keeper.color())) { append("├ ") }
+                    withStyle(SpanStyle(color = Tint.Window(1).color())) { append("└ ") }
                 },
                 style = Mono,
             )
