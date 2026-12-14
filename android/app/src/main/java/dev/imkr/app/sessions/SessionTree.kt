@@ -1,6 +1,7 @@
 package dev.imkr.app.sessions
 
 import androidx.annotation.StringRes
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -10,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
@@ -66,6 +66,16 @@ internal val ICON = 18.dp
  * target), so the fold arrow and `?N` keep 48 dp wide targets.
  */
 internal val ROW = 40.dp
+
+/**
+ * The height of a window's row and a one-line pane's row: lower than a
+ * session's [ROW], so a session's windows and panes read as one block under
+ * it and more of the tree fits. A row's tap takes all of its height, not only
+ * its text's, and the rows lie edge to edge, so a tap anywhere on one is on
+ * that row: within a target its own bounds win, only in a gap would Compose
+ * hand the tap to the nearest target around.
+ */
+internal val NESTED_ROW = 32.dp
 
 /** The vertical padding of a pane's row, above its first line. */
 private val PANE_TOP = 2.dp
@@ -176,15 +186,20 @@ private fun TreeRow(
         is Row.WindowRow -> {
             val first = row.window.panes.firstOrNull { it.agent != null } ?: row.window.panes.first()
             val label = stringResource(R.string.pane_label, first.program, row.session.name)
-            WindowRow(row, look) {
-                actions.open(PaneAddress(row.session.host, row.session.name, first.id), label)
+            // Lower than a session's row: see [NESTED_ROW].
+            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides NESTED_ROW) {
+                WindowRow(row, look) {
+                    actions.open(PaneAddress(row.session.host, row.session.name, first.id), label)
+                }
             }
         }
 
         is Row.PaneRow -> {
             val label = stringResource(R.string.pane_label, row.pane.program, row.session.name)
-            PaneRow(row, look, frame) {
-                actions.open(PaneAddress(row.session.host, row.session.name, row.pane.id), label)
+            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides NESTED_ROW) {
+                PaneRow(row, look, frame) {
+                    actions.open(PaneAddress(row.session.host, row.session.name, row.pane.id), label)
+                }
             }
         }
 
@@ -313,7 +328,7 @@ private fun WindowRow(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .heightIn(min = ROW)
+                .heightIn(min = NESTED_ROW)
                 .treeLines(row.lines, look)
                 .clearAndSetSemantics { contentDescription = said },
     ) {
@@ -321,7 +336,10 @@ private fun WindowRow(
             Modifier.padding(start = look.textStart(row.lines), end = EDGE),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Symbol(Glyphs.WINDOW, color, Modifier.padding(end = 6.dp).width(ICON))
+            // In a box of a line's height, as a pane's symbol: the symbols' font is taller than its size.
+            Box(Modifier.padding(end = 6.dp).size(ICON), contentAlignment = Alignment.Center) {
+                Symbol(Glyphs.WINDOW, color)
+            }
             Text(
                 buildAnnotatedString {
                     withStyle(SpanStyle(color = color, fontWeight = FontWeight.Bold)) { append("${window.number}") }
@@ -361,7 +379,7 @@ private fun PaneRow(
                 since(pane.since.toLong()),
             )
         } ?: stringResource(R.string.pane_label, pane.program, pane.dir)
-    // A row lower than the touch target is centred in it: its first line's middle moves down with it.
+    // A pane lower than its row is centred in it: its first line's middle moves down with it.
     val lines = if (pane.title.isEmpty()) 1 else 2
     val anchor: Density.(Float) -> Float = { height ->
         val line = Mono.lineHeight.toPx()
@@ -373,12 +391,14 @@ private fun PaneRow(
         modifier =
             Modifier
                 .fillMaxWidth()
+                .heightIn(min = NESTED_ROW)
                 .treeLines(row.lines, look, anchor = anchor)
                 .clearAndSetSemantics { contentDescription = said },
     ) {
         Column(
             Modifier
                 .padding(start = look.textStart(row.lines), end = EDGE, top = PANE_TOP, bottom = PANE_TOP),
+            verticalArrangement = Arrangement.Center,
         ) {
             PaneLine(pane, frame)
             if (pane.title.isNotEmpty()) {

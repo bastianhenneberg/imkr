@@ -292,9 +292,10 @@ cyan, under a keeper and a bee the keeper's honey, under a window the window's c
 session of its own the text's. A state colours no line; the dots and the bee show it. A keeper or a bee with
 bees under it shows after its dots, as the sidebar does, a bee in the colour of the most urgent
 state among them (waiting, failed, working, done, idle) and how many of them are in it: a red bee
-and 1 is one waiting for you. Rows are 40 dp high so more fits; the arrow before a session and the
-questions button still take a tap within 48 dp. The gear in the bar opens the settings:
-notifications, *Symbols* (a legend of every sign and colour of the list), *Unpair* set apart at the
+and 1 is one waiting for you. A session's row is 40 dp high, its windows and panes 32 dp, so a
+session reads as one block and more fits; a tap anywhere on a row is on that row. The arrow before
+a session and the questions button still take a tap within 48 dp. The gear in the bar opens the
+settings: notifications, *Symbols* (a legend of every sign and colour of the list), *Unpair* set apart at the
 bottom (it asks first), and under it the app's version and the machine it is paired with. The
 arrow before a session shuts it: its windows and its bees go, the session stays. A shut row
 still says what goes on under it: a shut keeper or bee keeps its own dots and its bee, a shut

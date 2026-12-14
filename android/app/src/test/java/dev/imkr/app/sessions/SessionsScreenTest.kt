@@ -59,6 +59,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.GraphicsMode
 import uniffi.imkr_mobile.Session
 
 @RunWith(RobolectricTestRunner::class)
@@ -245,7 +246,7 @@ class SessionsScreenTest {
     @Test
     fun `a window opens its agent's pane`() {
         show(SessionsUiState.Shown(STATE))
-        compose.onNodeWithContentDescription("Window 1 imkr, 1 pane").assertHeightIsEqualTo(40.dp).performClick()
+        compose.onNodeWithContentDescription("Window 1 imkr, 1 pane").performClick()
         compose.onNodeWithContentDescription("Window 2 imkr, 1 pane").performClick()
         assertEquals(
             listOf(PaneAddress(null, "imkr", 0u) to "claude in imkr", PaneAddress(null, "imkr", 1u) to "zsh in imkr"),
@@ -271,6 +272,39 @@ class SessionsScreenTest {
         arrow.performTouchInput { click(Offset(width + 24.dp.toPx(), centerY)) }
         assertEquals(listOf("session::android4-design" to false), folded)
         assertEquals(listOf(PaneAddress(null, "android4-design", 0u)), opened.map { it.first })
+    }
+
+    // Real text metrics: without them Robolectric's text is no line high.
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test
+    fun `a session's windows and panes are denser than its row, and a tap at a row's edge is on that row`() {
+        show(SessionsUiState.Shown(STATE))
+        // A session keeps its row; a window and a one-line pane are lower; a pane with its title is its two
+        // lines high (18 and 16 dp here) and 2 dp above and below, no longer lifted to a session's 40 dp.
+        compose.onNodeWithText("imkr").assertHeightIsEqualTo(40.dp)
+        compose.onNodeWithText("android4-design").assertHeightIsEqualTo(40.dp)
+        val window = compose.onNodeWithContentDescription("Window 2 imkr, 1 pane").assertHeightIsEqualTo(32.dp)
+        val shell = compose.onNodeWithContentDescription("zsh in imkr").assertHeightIsEqualTo(32.dp)
+        val agent =
+            compose.onNodeWithContentDescription("claude in imkr", substring = true).assertHeightIsEqualTo(38.dp)
+        // Each tap 1 dp inside an edge whose neighbour opens something else: the agent's pane over window 2,
+        // window 2 under it, the shell over the next session, that session under the shell.
+        agent.performTouchInput { click(Offset(centerX, height - 1.dp.toPx())) }
+        window.performTouchInput { click(Offset(centerX, 1.dp.toPx())) }
+        shell.performTouchInput { click(Offset(centerX, height - 1.dp.toPx())) }
+        compose
+            .onNode(hasText("android4-design") and hasClickAction())
+            .performTouchInput { click(Offset(width * 0.75f, 1.dp.toPx())) }
+        assertEquals(
+            listOf(
+                PaneAddress(null, "imkr", 0u),
+                PaneAddress(null, "imkr", 1u),
+                PaneAddress(null, "imkr", 1u),
+                PaneAddress(null, "android4-design", 0u),
+            ),
+            opened.map { it.first },
+        )
+        assertEquals(emptyList<Pair<String, Boolean>>(), folded)
     }
 
     @Test

@@ -24,6 +24,11 @@
   width, and at 80 columns the values (on, off, …) were gone, only the names showed. Now the box
   takes the whole screen when the pane is too narrow, and on a screen too narrow even for that, long
   names end in "…" while every value shows in full.
+- In the app's session list a session's windows and panes sit closer together: their rows are
+  32 dp high instead of 40, a pane with its title two lines high and no more. A session's row keeps
+  its 40 dp, so each session reads as one block under it and more of the tree fits on the screen;
+  the tree's lines run on without gaps. A tap anywhere on a window or pane opens that row, also at
+  its very edge: the whole row takes the tap, not only its text.
 
 ## 0.21.192 — 2026-12-14
 
