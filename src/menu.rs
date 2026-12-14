@@ -144,6 +144,8 @@ pub fn draw_help(frame: &mut Frame, area: Rect, scroll: u16) {
     let mut root = Menu::Root.groups().to_vec();
     root.push(Group::More);
     lines.extend(groups(&root, max_width, None));
+    lines.push(Line::default());
+    lines.extend(crate::sidebar::legend());
     let submenus: Vec<Group> = Menu::ALL
         .iter()
         .filter(|m| **m != Menu::Root)
@@ -909,10 +911,13 @@ mod tests {
 
     #[test]
     fn help_lists_the_keys_inside_the_lists() {
-        let screen = render(120, 80, |f, a| draw_help(f, a, 0));
+        let screen = render(120, 110, |f, a| draw_help(f, a, 0));
         assert!(screen.contains("Session list") && screen.contains("Hives"));
         assert!(screen.contains("save all as hive") && screen.contains("bring back"));
         assert!(screen.contains("rename this session"));
+        // What the session tree's symbols mean.
+        assert!(screen.contains("Symbols in the session tree"));
+        assert!(screen.contains("❶") && screen.contains("waits for you"));
     }
 
     #[test]
