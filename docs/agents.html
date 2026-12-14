@@ -267,7 +267,8 @@ and blocks it by itself after two minutes. Its permission hook says blocked, and
 <code>◆ blocked</code> while the dialog shows. Once it is answered, or blocked by itself, no hook fires
 until the agent's next tool starts, which can be minutes away while the command runs or it
 thinks; imkr goes by its screen then: while its spinner runs right above its input line, which
-the dialog replaces, it is <code>● working</code>. <code>imkr explain</code> says so. Checked with Claude Code 2.1.341.</p>
+the dialog replaces, and nothing on its screen asks, it is <code>● working</code>. A dialog that shows keeps
+it blocked, spinner or not. <code>imkr explain</code> says so. Checked with Claude Code 2.1.341.</p>
 <p>The hooks call <code>imkr status working|blocked|idle|clear</code>, which knows its pane from
 <code>$IMKR_PANE</code> and does nothing outside imkr. It reads the hook's JSON from stdin: a subagent
 finishing does not mark the agent done, and the session id is kept to resume the agent later. The

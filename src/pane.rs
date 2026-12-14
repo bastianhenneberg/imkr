@@ -270,6 +270,16 @@ pub fn shows_working(screen: &crate::term::Parser) -> bool {
         .is_some_and(|rest| rest.starts_with('…') || rest.starts_with("..."))
 }
 
+/// Whether a blocked agent on `screen` works again: its spinner runs
+/// (`shows_working`) and nothing on its screen asks — no question, no
+/// dialog for rights. A spinner never outweighs a dialog that shows
+/// (Bug #1820).
+pub fn works_unasked(screen: &crate::term::Parser) -> bool {
+    shows_working(screen)
+        && !agent::asks_question(screen)
+        && agent::asks_for_rights(screen).is_none()
+}
+
 /// `imkr explain`'s reason for an agent whose hooks reported `reported`
 /// and that is shown `state`: the hooks win unless its screen says
 /// otherwise (`agent::past_its_turn`).
@@ -1199,7 +1209,10 @@ impl Pane {
         Some(agent::past_its_turn(
             state,
             name.as_deref(),
-            || shows_working(&screen),
+            || match state {
+                AgentState::Blocked => works_unasked(&screen),
+                _ => shows_working(&screen),
+            },
             || background_jobs(&screen).is_some(),
         ))
     }
@@ -2107,7 +2120,7 @@ mod tests {
             agent::past_its_turn(
                 AgentState::Blocked,
                 Some("claude"),
-                || shows_working(screen),
+                || works_unasked(screen),
                 || panic!("jobs are not looked at for a blocked agent"),
             )
         };
@@ -2123,6 +2136,33 @@ mod tests {
         ));
         assert_eq!(agent::asks_for_rights(&answered), None);
         assert_eq!(state(&answered), AgentState::Working);
+        // A dialog open with a spinner still in sight stays blocked: the
+        // spinner over the dialog, and the dialog's text above a spinner
+        // that sits right over an input line.
+        let fixture = include_str!("fixtures/claude-2.1.341/safety-check.txt");
+        let rule = "─".repeat(120);
+        let over = fixture.replacen(
+            &format!("{rule}\n Bash command"),
+            &format!("✢ Shenaniganing… (6s · thinking)\n{rule}\n Bash command"),
+            1,
+        );
+        assert_ne!(over, fixture);
+        let under = format!(
+            "{}\n\n✢ Shenaniganing… (6s · thinking)\n{rule}\n❯\u{a0}\n{rule}\n  \
+             ⏵⏵ bypass permissions on (shift+tab to cycle)",
+            fixture.lines().skip(20).collect::<Vec<_>>().join("\n")
+        );
+        // The second needs the guard: its spinner alone says working.
+        assert!(shows_working(&real(&under)));
+        for (name, text) in [("over", over), ("under", under)] {
+            let screen = real(&text);
+            assert_eq!(
+                agent::asks_for_rights(&screen),
+                Some("permission"),
+                "{name}"
+            );
+            assert_eq!(state(&screen), AgentState::Blocked, "{name}");
+        }
         // Codex draws no such spinner: its blocked stays blocked.
         assert_eq!(
             agent::past_its_turn(AgentState::Blocked, Some("codex"), || true, || true),
