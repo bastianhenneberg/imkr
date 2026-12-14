@@ -237,7 +237,9 @@ knows C, A learns of C. Whoever reaches a machine is in its register too, at the
 connection came from, so a new laptop that reaches the desktop shows up on the desktop as well.</p>
 <p>A machine from the register shows as a host once ssh got in from here, without prompting, and
 imkr answered there; until then <code>imkr hosts</code> lists it as <em>in the register, not reached yet</em>, and
-it is tried again every ten minutes. imkr does not search your network: it never knocks at a
+it is tried again every ten minutes. For a quarter of an hour after this machine paired, or
+after the machine's entry last changed (a machine paired just now), it is tried every minute
+instead: the new machine learns this one's key only with the next exchanges. imkr does not search your network: it never knocks at a
 peer of your NetBird or Tailscale network that no machine of yours named, and it never lists the
 peers of a NetBird network at all. Such a network is often shared with other people's machines,
 and nobody who installs imkr is to see them all.</p>

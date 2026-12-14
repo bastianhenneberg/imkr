@@ -34,6 +34,11 @@
   `claude` to `/bin/cat`; there `cat` is uutils' multi-call binary, which refuses to run under
   another name, so the test failed every time on the GitHub runner. The stand-in is now a
   small script run by `/bin/sh`.
+- A machine paired just now shows on the other machines within a few minutes, not after ten.
+  A third machine that learned of it over the register tried it once, often before the new
+  machine had its key, and then waited ten minutes: only the machine that paired itself tried
+  again every minute. Now every machine does that for an entry younger than a quarter of an
+  hour. `tests/pairing.py` timed out in about one run in three at "beta reached gamma" (#1819).
 
 ## 0.21.187 — 2026-12-14
 

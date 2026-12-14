@@ -679,7 +679,10 @@ fn tried_file() -> Result<PathBuf> {
 const TRY_AGAIN: u64 = 10 * 60;
 /// After a pairing, how long the machines of the register are tried every
 /// `TRY_AGAIN_PAIRED` instead: the other side's key reaches them only with
-/// the next exchanges, so the first try often comes too early.
+/// the next exchanges, so the first try often comes too early. The same
+/// holds for a machine whose entry is that new, seen from a third one:
+/// the paired machine learns the third one's key only when the machine
+/// it paired with asks it next, which may be after the third one's try.
 const PAIRED_FRESH: u64 = 15 * 60;
 const TRY_AGAIN_PAIRED: u64 = 60;
 
@@ -687,14 +690,21 @@ fn paired_file() -> Result<PathBuf> {
     Ok(dir()?.join("paired-at"))
 }
 
-/// How long to wait before trying a machine of the register again.
-fn try_again() -> u64 {
-    let paired: u64 = paired_file()
+/// When this machine paired last, 0 if never.
+fn paired_at() -> u64 {
+    paired_file()
         .and_then(|p| Ok(std::fs::read_to_string(p)?))
         .ok()
         .and_then(|t| t.trim().parse().ok())
-        .unwrap_or(0);
-    if crate::persist::now().saturating_sub(paired) < PAIRED_FRESH {
+        .unwrap_or(0)
+}
+
+/// How long to wait before trying a machine of the register again whose
+/// entry was last true at `entry_at`, this one having paired at
+/// `paired_at`.
+fn try_again(paired_at: u64, entry_at: u64, now: u64) -> u64 {
+    let fresh = |at: u64| now.saturating_sub(at) < PAIRED_FRESH;
+    if fresh(paired_at) || fresh(entry_at) {
         TRY_AGAIN_PAIRED
     } else {
         TRY_AGAIN
@@ -718,7 +728,7 @@ pub fn settle() -> Vec<String> {
     let mut tried: BTreeMap<String, u64> = read_json(tried_file());
     let now = crate::persist::now();
     let mut to_try = Vec::new();
-    let wait = try_again();
+    let paired = paired_at();
     for entry in entries
         .iter()
         .filter(|e| e.id != own_id && e.name != here && !e.name.is_empty())
@@ -762,7 +772,7 @@ pub fn settle() -> Vec<String> {
         let reachable = !entry.address.is_empty() || ssh_knows(&entry.name);
         let due = tried
             .get(&entry.key())
-            .is_none_or(|at| now.saturating_sub(*at) >= wait);
+            .is_none_or(|at| now.saturating_sub(*at) >= try_again(paired, entry.at, now));
         if reachable && due {
             tried.insert(entry.key(), now);
             to_try.push(entry.clone());
@@ -1044,6 +1054,26 @@ mod tests {
             at,
             ..Entry::default()
         }
+    }
+
+    /// A machine that never paired tries a freshly paired one, learned of
+    /// through the register, every minute: its first try may come before
+    /// that one has its key (tests/pairing.py, beta and gamma). Machines
+    /// whose entries are old wait the long while, unless this one paired.
+    #[test]
+    fn a_fresh_entry_is_tried_again_soon_without_a_pairing_here() {
+        let now = 10_000_000;
+        let never = 0;
+        assert_eq!(try_again(never, now - 60, now), TRY_AGAIN_PAIRED);
+        assert_eq!(
+            try_again(never, now - PAIRED_FRESH + 1, now),
+            TRY_AGAIN_PAIRED
+        );
+        assert_eq!(try_again(never, now - PAIRED_FRESH, now), TRY_AGAIN);
+        assert_eq!(try_again(never, now - 86_400, now), TRY_AGAIN);
+        assert_eq!(try_again(now - 60, now - 86_400, now), TRY_AGAIN_PAIRED);
+        // An entry from a machine whose clock runs ahead.
+        assert_eq!(try_again(never, now + 30, now), TRY_AGAIN_PAIRED);
     }
 
     #[test]
