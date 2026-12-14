@@ -66,7 +66,9 @@ every mode its own badge, floating panes their own border, and the bars a surfac
 own. Under the list, the settings show the chosen theme's colours, each with what it stands for:
 an agent working, waiting, done, failed or idle, the keeper, each window colour, and the accent.
 Only the list scrolls, so the colours and the keys stay in sight in a short window, and they
-change as soon as ←/→ picks another theme.
+change as soon as ←/→ picks another theme. When the panes beside the sidebar are too narrow for the
+list, the settings take the whole screen; on a screen too narrow even for that, long names end in
+"…" and every value still shows in full.
 
 Your own commands go in the `Ctrl+B c` menu, run with `sh -c` in the focused pane's directory,
 in a floating pane unless `float = false`:

@@ -474,15 +474,19 @@ pub fn draw_choices(
 
 /// The settings menu in the middle of `area`. `note` is shown below the
 /// settings, e.g. where they were saved.
+/// The settings over `area`, the panes; over `screen`, the panes and the
+/// sidebar, when the panes are too narrow for the list. A value always
+/// shows in full: on a screen too narrow for the list, the names are cut
+/// short with "…" instead.
 pub fn draw_settings(
     frame: &mut Frame,
     area: Rect,
+    screen: Rect,
     config: &Config,
     selected: usize,
     note: Option<&str>,
 ) {
-    let area = inset(area);
-    let name_width = SETTINGS
+    let full_name_width = SETTINGS
         .iter()
         .map(|s| s.name.chars().count())
         .max()
@@ -493,14 +497,27 @@ pub fn draw_settings(
         .max()
         .unwrap_or(0)
         .max(6);
+    // A row: a blank, the name, the gap, "‹ value ›" and a blank, which may
+    // be cut; the box adds its borders and a padding of 2 on each side.
+    let around_name = 1 + GROUP_GAP + value_width + 4;
+    let needed = cells(full_name_width + around_name).saturating_add(6);
+    let area = if inset(area).width < needed {
+        inset(screen)
+    } else {
+        inset(area)
+    };
+    let name_width = full_name_width
+        .min(usize::from(area.width.saturating_sub(6)).saturating_sub(around_name))
+        .max(1);
 
     let mut list = Vec::new();
     for (i, setting) in SETTINGS.iter().enumerate() {
-        let pad = name_width - setting.name.chars().count() + GROUP_GAP;
+        let name = shorten(setting.name, name_width);
+        let pad = name_width - name.chars().count() + GROUP_GAP;
         let value = format!("‹ {:^value_width$} ›", (setting.value)(config));
         let mut line = Line::from(vec![
             Span::raw(" "),
-            Span::raw(setting.name),
+            Span::raw(name),
             Span::raw(" ".repeat(pad)),
             Span::styled(value, key_style()),
             Span::raw(" "),
@@ -583,6 +600,16 @@ pub fn draw_settings(
     );
     frame.render_widget(Paragraph::new(list).scroll((scroll, 0)), list_area);
     frame.render_widget(Paragraph::new(footer.split_off(skipped)), footer_area);
+}
+
+/// `text` in at most `width` characters, ending in "…" when cut.
+fn shorten(text: &str, width: usize) -> String {
+    if text.chars().count() <= width {
+        return text.to_owned();
+    }
+    let mut short: String = text.chars().take(width.saturating_sub(1)).collect();
+    short.push('…');
+    short
 }
 
 /// The colours of the current theme, each with what it stands for, in rows
@@ -961,7 +988,7 @@ mod tests {
     fn settings_show_every_setting_with_its_value() {
         let config = Config::default();
         let screen = render(80, 52, |f, a| {
-            draw_settings(f, a, &config, 0, Some("saved"));
+            draw_settings(f, a, a, &config, 0, Some("saved"));
         });
         for setting in SETTINGS {
             assert!(screen.contains(setting.name), "{} missing", setting.name);
@@ -979,7 +1006,7 @@ mod tests {
     fn settings_scroll_to_the_selected_one_on_a_short_screen() {
         let config = Config::default();
         let last = SETTINGS.len() - 1;
-        let screen = render(80, 12, |f, a| draw_settings(f, a, &config, last, None));
+        let screen = render(80, 12, |f, a| draw_settings(f, a, a, &config, last, None));
         assert!(screen.contains(SETTINGS[last].name));
     }
 
@@ -991,7 +1018,7 @@ mod tests {
         for selected in [0, SETTINGS.len() / 2, SETTINGS.len() - 1] {
             for height in [24, 14] {
                 let screen = render(80, height, |f, a| {
-                    draw_settings(f, a, &config, selected, Some("saved"));
+                    draw_settings(f, a, a, &config, selected, Some("saved"));
                 });
                 let name = SETTINGS[selected].name;
                 for shown in [
@@ -1014,7 +1041,7 @@ mod tests {
         // Nine rows inside the box: eight of the blank line, colours, note
         // and keys would leave one to the list; without the blank line, two.
         let screen = render(45, 13, |f, a| {
-            draw_settings(f, a, &config, 0, Some("saved"));
+            draw_settings(f, a, a, &config, 0, Some("saved"));
         });
         for setting in &SETTINGS[..2] {
             assert!(screen.contains(setting.name), "{screen}");
@@ -1023,6 +1050,48 @@ mod tests {
             screen.contains("accent") && screen.contains("Esc"),
             "{screen}"
         );
+    }
+
+    /// Every value, whole: "‹ on ›" padded as the list pads it.
+    fn whole_values(config: &Config) -> Vec<String> {
+        let width = SETTINGS
+            .iter()
+            .map(|s| (s.value)(config).chars().count())
+            .max()
+            .unwrap_or(0)
+            .max(6);
+        SETTINGS
+            .iter()
+            .map(|s| format!("‹ {:^width$} ›", (s.value)(config)))
+            .collect()
+    }
+
+    /// A pane too narrow for the list, beside the sidebar: the box takes
+    /// the screen, and names and values show whole.
+    #[test]
+    fn settings_take_the_screen_when_the_pane_is_too_narrow() {
+        let config = Config::default();
+        let screen = render(80, 60, |f, a| {
+            let pane = Rect { width: 45, ..a };
+            draw_settings(f, pane, a, &config, 0, None);
+        });
+        for (setting, value) in SETTINGS.iter().zip(whole_values(&config)) {
+            assert!(screen.contains(setting.name), "{}:\n{screen}", setting.name);
+            assert!(screen.contains(&value), "{value}:\n{screen}");
+        }
+    }
+
+    /// A screen too narrow for the list: the names are cut short with "…",
+    /// every value still shows whole.
+    #[test]
+    fn settings_cut_the_names_not_the_values_on_a_narrow_screen() {
+        let config = Config::default();
+        let screen = render(50, 60, |f, a| draw_settings(f, a, a, &config, 0, None));
+        for value in whole_values(&config) {
+            assert!(screen.contains(&value), "{value}:\n{screen}");
+        }
+        assert!(screen.contains('…'), "{screen}");
+        assert!(screen.contains(SETTINGS[0].name), "{screen}");
     }
 
     /// Each colour stands next to what it means, drawn in the colour the
@@ -1045,7 +1114,7 @@ mod tests {
         theme::set(t);
         let mut terminal = Terminal::new(TestBackend::new(100, 60)).unwrap();
         terminal
-            .draw(|f| draw_settings(f, f.area(), &Config::default(), 0, None))
+            .draw(|f| draw_settings(f, f.area(), f.area(), &Config::default(), 0, None))
             .unwrap();
         let buffer = terminal.backend().buffer();
         let row = |y: u16| {

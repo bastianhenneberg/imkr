@@ -163,7 +163,7 @@ impl App {
         if self.focus_mode {
             self.draw_focus_overlay(frame, frame.area());
         }
-        self.draw_mode(frame, body);
+        self.draw_mode(frame, body, screen.body);
         self.draw_banner(frame);
     }
 
@@ -379,7 +379,9 @@ impl App {
 
     /// What the mode shows over the panes: which-key, menus, dialogs and
     /// lists.
-    fn draw_mode(&self, frame: &mut Frame, body: Rect) {
+    ///
+    /// `screen`: the panes and the sidebar, for what may not fit the panes.
+    fn draw_mode(&self, frame: &mut Frame, body: Rect, screen: Rect) {
         match self.mode {
             Mode::Prefix(menu) if self.config.which_key.enabled => {
                 let commands = self.which_key_commands(menu);
@@ -402,6 +404,7 @@ impl App {
             Mode::Settings(selected) => menu::draw_settings(
                 frame,
                 body,
+                screen,
                 &self.config,
                 selected,
                 self.config_note.as_deref(),

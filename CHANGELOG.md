@@ -20,6 +20,10 @@
   of settings scrolls now; the colours, the note and the keys stay under it, in sight however short
   the window. Before, they stood below the last setting and a window lower than about 50 rows never
   showed them (#1837).
+- The settings no longer cut off their values. Beside the sidebar the box only had the pane's
+  width, and at 80 columns the values (on, off, …) were gone, only the names showed. Now the box
+  takes the whole screen when the pane is too narrow, and on a screen too narrow even for that, long
+  names end in "…" while every value shows in full.
 
 ## 0.21.192 — 2026-12-14
 
