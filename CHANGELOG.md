@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.191 — 2026-12-14
 
 - Clear (Ctrl-L) in a shell on the phone now leaves the prompt at the top of an empty screen, as a
   terminal does. Ctrl-L moves the old screen into the history and puts the prompt on the screen's
