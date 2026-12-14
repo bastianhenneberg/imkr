@@ -463,17 +463,10 @@ fn legend_in(nerd: bool) -> Vec<Line<'static>> {
     ));
     lines.push(row(
         vec![
-            Span::styled(
-                "├ ",
-                hive_style(AgentState::Blocked).remove_modifier(Modifier::BOLD),
-            ),
-            Span::styled("└ ", hive_style(AgentState::Working)),
+            Span::styled("├ ", keeper),
+            Span::styled("└ ", Style::new().fg(t.workspace(1))),
         ],
-        "a line has the colour of the state of what it leads to;",
-    ));
-    lines.push(row(
-        Vec::new(),
-        "a line shared by branches, piece by piece the branch's below",
+        "a line has the colour of what it comes from",
     ));
     lines
 }
@@ -831,7 +824,7 @@ struct Tree<'a> {
 }
 
 /// The rails in front of a line: each two cells wide, in the style of
-/// what it leads to (`tint`).
+/// what it comes from (`origin`).
 type Rails = Vec<(&'static str, Style)>;
 
 /// The sessions as a tree, as the app draws it: each machine, its
@@ -892,8 +885,9 @@ fn session_tree(data: &Data, width: usize, out: &mut Vec<(Line<'static>, Option<
                     Some(Target::Machine(rows[0])),
                 ));
                 for (n, tree) in roots.iter().enumerate() {
-                    let next = roots.get(n + 1).map(|next| tint(data, &next.node));
-                    draw_node(data, tree, &rails, Some(next), n > 0, width, out);
+                    let last = n + 1 == roots.len();
+                    let joint = Some((machine_origin(), last));
+                    draw_node(data, tree, &rails, joint, n > 0, width, out);
                 }
             }
             // No machine to tell apart: the sessions are the roots.
@@ -1185,34 +1179,34 @@ fn windows(i: usize, session: &SessionRow) -> Vec<Tree<'_>> {
         .collect()
 }
 
-/// The style of a line that leads to `node`: the state of what is there,
-/// in the colours of the bee for a keeper's bees (`hive_style`), so a red
-/// line leads to what waits for the user. A pane its agent's, a window its
-/// most urgent agent's, a session the most urgent of its own agents and
-/// of its bees' down to the deepest; grey where nothing runs.
-fn tint(data: &Data, node: &Node) -> Style {
-    let state = match node {
+/// The style of the lines that come from `node`, down to what is under
+/// it: the colour of its sign or title, as Bastian set it (14.12.2026) —
+/// a line has the colour of what it comes from. A keeper's and a bee's in
+/// the keeper's colour, a window's in the window's, a session's of its own
+/// in its title's; a state colours no line. Never bold or dim.
+fn origin(data: &Data, node: &Node) -> Style {
+    let t = theme::current();
+    let fg = match node {
         Node::Session(i) => {
-            let depth = data.sessions[*i].depth;
-            let tree = data.sessions[*i + 1..]
-                .iter()
-                .take_while(|s| s.depth > depth);
-            std::iter::once(&data.sessions[*i])
-                .chain(tree)
-                .map(session_state)
-                .min_by_key(rank)
-                .unwrap_or(AgentState::Idle)
+            let session = &data.sessions[*i];
+            if session.keeper || session.depth > 0 {
+                Some(t.keeper)
+            } else if session.offline || session.dormant {
+                Some(t.muted)
+            } else {
+                None
+            }
         }
-        Node::Window(panes) => panes
-            .iter()
-            .filter_map(|pane| pane.state)
-            .min_by_key(rank)
-            .unwrap_or(AgentState::Idle),
-        Node::Pane(_, pane, _) => pane.state.unwrap_or(AgentState::Idle),
-        Node::Problem(_) => AgentState::Idle,
+        Node::Window(panes) => Some(t.workspace(panes[0].window)),
+        // Nothing comes from them; their notes hang on blank rails.
+        Node::Pane(..) | Node::Problem(_) => None,
     };
-    // A line is not bold: only its colour, dim for the background.
-    hive_style(state).remove_modifier(Modifier::BOLD)
+    Style { fg, ..Style::new() }
+}
+
+/// The style of the lines that come from a machine's heading: its cyan.
+fn machine_origin() -> Style {
+    Style::new().fg(theme::current().cyan)
 }
 
 /// Where `state` stands in `SESSION_ORDER`: the smaller, the more urgent.
@@ -1221,27 +1215,28 @@ fn rank(state: &AgentState) -> Option<usize> {
 }
 
 /// Draws `tree` behind `rails`; `joint` is `None` for a root without a
-/// parent, else the tint of its next sibling, `None` for the last. Each
-/// line has the colour of what it leads to (`tint`): the joint that of
-/// this node, the parent's line on past it that of the next sibling.
-/// `gap` sets a session off from the sibling above it by an empty row,
-/// the lines passing through it.
+/// parent, else the style of the lines from its parent (`origin`) and
+/// whether it is the parent's last child. Every line has the colour of
+/// what it comes from: the joint and the parent's line on past it the
+/// parent's, its own line down to its children its own. `gap` sets a
+/// session off from the sibling above it by an empty row, the parent's
+/// line passing through it.
 fn draw_node(
     data: &Data,
     tree: &Tree,
     rails: &Rails,
-    joint: Option<Option<Style>>,
+    joint: Option<(Style, bool)>,
     gap: bool,
     width: usize,
     out: &mut Vec<(Line<'static>, Option<Target>)>,
 ) {
     let t = theme::current();
     let dim = Style::new().fg(t.muted);
-    let own = tint(data, &tree.node);
+    let own = origin(data, &tree.node);
     if gap && matches!(tree.node, Node::Session(_)) {
         let mut spacer = rails.clone();
-        if joint.is_some() {
-            spacer.push(("│ ", own));
+        if let Some((parent, _)) = joint {
+            spacer.push(("│ ", parent));
         }
         let spans: Vec<Span<'static>> = spacer
             .iter()
@@ -1253,15 +1248,12 @@ fn draw_node(
     // Under this one's line: its parent's line goes on past it unless it
     // is the last, and its own line down starts if it has children.
     let mut under = rails.clone();
-    if let Some(next) = joint {
-        lead.push((if next.is_none() { "└ " } else { "├ " }, own));
-        under.push(next.map_or(("  ", own), |next| ("│ ", next)));
+    if let Some((parent, last)) = joint {
+        lead.push((if last { "└ " } else { "├ " }, parent));
+        under.push((if last { "  " } else { "│ " }, parent));
     }
     let mut text = under.clone();
-    text.push(match tree.kids.first() {
-        Some(kid) => ("│ ", tint(data, &kid.node)),
-        None => ("  ", own),
-    });
+    text.push((if tree.kids.is_empty() { "  " } else { "│ " }, own));
     let used = 2 * lead.len();
     let room = width.saturating_sub(used);
     let (spans, right, target, notes) = match tree.node {
@@ -1323,8 +1315,8 @@ fn draw_node(
         out.push((Line::from(spans), target));
     }
     for (n, kid) in tree.kids.iter().enumerate() {
-        let next = tree.kids.get(n + 1).map(|next| tint(data, &next.node));
-        draw_node(data, kid, &under, Some(next), n > 0, width, out);
+        let last = n + 1 == tree.kids.len();
+        draw_node(data, kid, &under, Some((own, last)), n > 0, width, out);
     }
 }
 
@@ -2052,8 +2044,8 @@ mod tests {
 
     /// Each session but the first of its level stands an empty row below
     /// the one above it: between trees an empty row, between a keeper's
-    /// bees the keeper's line passing through it, in the colour of what
-    /// it leads to. The rows do nothing on a click; the sessions below
+    /// bees the keeper's line passing through it, in the keeper's colour.
+    /// The rows do nothing on a click; the sessions below
     /// them still get theirs.
     #[test]
     fn sessions_are_set_apart_by_an_empty_row() {
@@ -2078,12 +2070,12 @@ mod tests {
         let site = row_of("site");
         assert_eq!(text(&rows[site - 1].0), "");
         assert_eq!(rows[site - 1].1, None);
-        // Between two bees: the keeper's line, red as the bee it leads to,
-        // which waits.
+        // Between two bees: the keeper's line in the keeper's colour, not
+        // red for the bee under it that waits.
         let zwei = row_of("zwei");
         let (gap, target) = &rows[zwei - 1];
         assert_eq!(text(gap).trim_end(), "│");
-        assert_eq!(gap.spans[0].style.fg, Some(theme::current().danger));
+        assert_eq!(gap.spans[0].style.fg, Some(theme::current().keeper));
         assert_eq!(*target, None);
         // A bee's bee, after its window: the line of its keeper, the last
         // bee's, has ended above.
@@ -2237,6 +2229,15 @@ mod tests {
             assert_eq!(find(keeper).style.fg, Some(t.keeper));
             // The bee before a name is the Nerd Font's alone, in the
             // keeper's colour; its name in the text's.
+            // The lines: the colour of what they come from, a keeper's and
+            // a window's, no state's.
+            let lines = legend
+                .iter()
+                .find(|l| text(l).contains("a line has the colour of what it comes from"))
+                .unwrap_or_else(|| panic!("{legend:#?}"));
+            assert_eq!(lines.spans[0].style.fg, Some(t.keeper));
+            assert_eq!(lines.spans[1].style.fg, Some(t.workspace(1)));
+            assert!(!legend.iter().any(|l| text(l).contains("leads to")));
             let marked = legend.iter().any(|l| text(l).contains("a bee, its bee"));
             assert_eq!(marked, nerd);
             if nerd {
@@ -2249,14 +2250,11 @@ mod tests {
 
     /// A bee at work whose own bee is done: its keeper's bee is yellow for
     /// it (one at work), its own bee green (its bee is done), and the line
-    /// to it yellow, for the line counts the bee itself and the bee mark
-    /// only the bees under a row.
+    /// to it in the keeper's colour, for a line has the colour of what it
+    /// comes from, not of a state.
     #[test]
     fn a_bee_at_work_with_a_bee_that_is_done() {
-        let t = theme::Theme {
-            accent: Color::Rgb(136, 57, 239),
-            ..theme::HONEY
-        };
+        let t = apart();
         theme::set(t);
         let agent = |name: &str, state: AgentState, depth: usize, id: PaneId| SessionRow {
             depth,
@@ -2292,14 +2290,15 @@ mod tests {
             .iter()
             .find(|s| s.content.contains('├'))
             .unwrap();
-        assert_eq!(joint.style.fg, Some(t.warning));
+        assert_eq!(joint.style.fg, Some(t.keeper));
         theme::set(theme::HONEY);
     }
 
-    /// In a window of two panes each pane's line has its own agent's
-    /// colour, the window's line its most urgent agent's.
+    /// In a window of two panes the lines to its panes have the window's
+    /// colour, whatever its agents do; the line to the window that of its
+    /// session, a session of its own: the text's.
     #[test]
-    fn a_windows_panes_each_take_their_own_state() {
+    fn a_windows_panes_hang_on_lines_in_its_colour() {
         let t = theme::current();
         let mut data = data();
         data.tab = Some(Tab::Sessions);
@@ -2324,9 +2323,9 @@ mod tests {
                 .style
                 .fg
         };
-        assert_eq!(joint("2 panes"), Some(t.danger));
-        assert_eq!(joint("◆ claude"), Some(t.danger));
-        assert_eq!(joint("$ zsh"), Some(t.muted));
+        assert_eq!(joint("2 panes"), None);
+        assert_eq!(joint("◆ claude"), Some(t.workspace(1)));
+        assert_eq!(joint("$ zsh"), Some(t.workspace(1)));
     }
 
     /// Bug #1804: a bee waiting for a job in the background counts with
@@ -3080,19 +3079,39 @@ mod tests {
         data
     }
 
-    /// Bastian's rule (14.12.2026) for the tree's lines: a line a column
-    /// down is shared by the branches off it, and each piece of it takes the
-    /// colour of the branch at its lower end, down to that branch's joint.
-    /// So every run of `│` in a column has its joint's colour (`├`/`└`
-    /// right under it): no grey piece and no change of colour inside one.
+    /// A theme in which the keeper's colour is neither the working state's
+    /// nor the accent, so a line in the wrong one of them shows.
+    fn apart() -> theme::Theme {
+        theme::Theme {
+            accent: Color::Rgb(136, 57, 239),
+            keeper: Color::Rgb(223, 142, 29),
+            ..theme::HONEY
+        }
+    }
+
+    /// Bastian's rule A (14.12.2026) for the tree's lines: a line has the
+    /// colour of what it comes from, all along, through empty rows and in
+    /// its joints: a machine's its cyan, a keeper's and a bee's the
+    /// keeper's, a window's the window's, a session of its own the text's.
+    /// A state colours no line. Each `│`, `├` and `└` is checked against
+    /// the row it hangs from: the nearest above whose text starts in its
+    /// column.
     #[test]
-    fn every_piece_of_a_line_has_the_colour_of_its_branch() {
+    fn every_piece_of_a_line_has_the_colour_of_what_it_comes_from() {
+        let t = apart();
+        theme::set(t);
         for nerd_font in [false, true] {
             let mut data = big_tree();
             data.nerd_font = nerd_font;
             let rows = lines(&data, 40);
-            // Each row's rail cells: column → (char, colour).
-            let rails: Vec<Vec<(char, Option<Color>)>> = rows
+            let start = rows
+                .iter()
+                .position(|(line, _)| line.to_string().starts_with("Sessions"))
+                .unwrap()
+                + 1;
+            let tree = &rows[start..start + tree_text(&rows).len()];
+            // Each row's rail cells, two wide: (char, colour).
+            let rails: Vec<Vec<(char, Option<Color>)>> = tree
                 .iter()
                 .map(|(line, _)| {
                     let cells: Vec<(char, Option<Color>)> = line
@@ -3110,51 +3129,58 @@ mod tests {
                         .collect()
                 })
                 .collect();
-            let columns = rails.iter().map(Vec::len).max().unwrap();
-            let mut joints = 0;
-            for x in 0..columns {
-                let mut run: Vec<(usize, Option<Color>)> = Vec::new();
-                for (y, row) in rails.iter().enumerate() {
-                    match row.get(x) {
-                        Some(('│', colour)) => run.push((y, *colour)),
-                        Some(('├' | '└', colour)) => {
-                            joints += 1;
-                            for (at, piece) in run.drain(..) {
-                                assert_eq!(
-                                    piece,
-                                    *colour,
-                                    "column {x}, row {at} to the joint in row {y}: {:#?}",
-                                    tree_text(&rows)
-                                );
-                            }
-                        }
-                        _ => assert!(
-                            run.is_empty(),
-                            "column {x}: a line ends in row {y} without a joint"
-                        ),
+            // The colour lines from a row take, by what the row is.
+            let origin = |y: usize| -> Option<Color> {
+                let text = tree[y].0.to_string();
+                if text.contains("codingmachine") {
+                    Some(t.cyan)
+                } else if text.contains("panes") {
+                    Some(t.workspace(2))
+                } else if ["imkr", "api", "review", "notes"]
+                    .iter()
+                    .any(|name| text.contains(name))
+                {
+                    Some(t.keeper)
+                } else {
+                    assert!(text.contains("site"), "{text}");
+                    None
+                }
+            };
+            // A row a line can come from: its text starts in column `x`,
+            // after a joint or at the left edge.
+            let starts_at = |y: usize, x: usize| {
+                rails[y].len() == x
+                    && (x == 0 || matches!(rails[y][x - 1].0, '├' | '└'))
+                    && !tree[y].0.to_string().trim().is_empty()
+            };
+            let mut checked = 0;
+            let mut colours = Vec::new();
+            for (y, row) in rails.iter().enumerate() {
+                for (x, &(c, colour)) in row.iter().enumerate() {
+                    if c == ' ' {
+                        continue;
                     }
+                    let from = (0..y)
+                        .rev()
+                        .find(|&above| starts_at(above, x))
+                        .unwrap_or_else(|| panic!("row {y}, column {x}: from nowhere"));
+                    assert_eq!(
+                        colour,
+                        origin(from),
+                        "row {y}, column {x} ({c}) comes from row {from}: {:#?}",
+                        tree_text(&rows)
+                    );
+                    if !colours.contains(&colour) {
+                        colours.push(colour);
+                    }
+                    checked += 1;
                 }
             }
-            assert!(joints > 15, "{joints}");
-            // The failed bee's line is the failed state's magenta all the way
-            // from its parent's line, and so is its parent's joint.
-            let t = theme::current();
-            let joint = |name: &str| {
-                let (line, _) = rows
-                    .iter()
-                    .find(|(l, _)| l.to_string().contains(name))
-                    .unwrap_or_else(|| panic!("{name}"));
-                line.spans
-                    .iter()
-                    .rev()
-                    .find(|s| s.content.contains('├') || s.content.contains('└'))
-                    .unwrap()
-                    .style
-                    .fg
-            };
-            assert_eq!(joint("api-tests"), Some(t.magenta));
-            assert_eq!(joint(" api "), Some(t.magenta));
+            assert!(checked > 30, "{checked}");
+            // The machine's, the keeper's, the window's and the session's.
+            assert_eq!(colours.len(), 4, "{colours:?}");
         }
+        theme::set(theme::HONEY);
     }
 
     /// The session tree's lines in `rows`, after its heading, the empty
@@ -3607,16 +3633,12 @@ mod tests {
         // A pane under its window line, and the window's line itself.
         assert_eq!(target("├ ✓ claude"), Some(Target::Pane(2)));
         assert_eq!(target("2 panes"), None);
-        // The lines take the state colour of what they lead to, as in the
-        // app: a joint that of its own row, a line on past it that of the
-        // next row it leads to. A session's is the most urgent of its own
-        // agents and its bees', as its bee shows it; grey where nothing
-        // runs. In a theme whose working colour is not its accent, so a
-        // line in honey for a keeper's sake would show.
-        let t = theme::Theme {
-            accent: Color::Rgb(136, 57, 239),
-            ..theme::HONEY
-        };
+        // A line has the colour of what it comes from, as in the app: a
+        // machine's its cyan, a keeper's and a bee's the keeper's, a
+        // window's the window's, a session of its own the text's; no
+        // state's. In a theme whose keeper is neither its working colour
+        // nor its accent, so a line in either shows.
+        let t = apart();
         theme::set(t);
         let rows = lines(&data, 28);
         let spans = |text: &str| {
@@ -3626,17 +3648,17 @@ mod tests {
                 .map(|(line, _)| line.spans.iter().map(|s| s.style.fg).collect::<Vec<_>>())
                 .unwrap()
         };
-        // On past imkr to the keeper starter at work, on past window 3 to
-        // the bee android that waits, its joint to an idle agent.
+        // On past imkr from the machine, on past window 3 from the keeper
+        // imkr, the joint from window 3, whose agent is idle.
         assert_eq!(
             spans("├ ✓ claude")[..3],
-            [Some(t.warning), Some(t.danger), Some(t.muted)]
+            [Some(t.cyan), Some(t.keeper), Some(t.workspace(3))]
         );
-        // To the keeper imkr: red, for its bee android waits.
-        assert_eq!(spans("├  ?1  ⚑ imkr")[0], Some(t.danger));
+        // To the keeper imkr from the machine, not red for its bee.
+        assert_eq!(spans("├  ?1  ⚑ imkr")[0], Some(t.cyan));
         // The questions chip keeps its honey ground among the coloured
-        // lines, and the key under the keeper's line hangs on lines in the
-        // colours they lead to: on to starter, down to window 1.
+        // lines, and the key under the keeper's line hangs on the lines
+        // from the machine and from the keeper.
         let chip = rows[start..]
             .iter()
             .find_map(|(line, _)| line.spans.iter().find(|s| s.content.trim() == "?1"))
@@ -3646,19 +3668,22 @@ mod tests {
             (Some(t.on_accent), Some(t.accent))
         );
         let key = spans("Ctrl+B K answers");
-        assert_eq!(key[..2], [Some(t.warning), Some(t.warning)]);
-        assert_eq!(spans("└ site")[0], Some(t.warning));
-        // Windows in their agents' colours: one at work, one idle with a
-        // shell; the window's number keeps the window's colour.
-        assert_eq!(spans("│ ├ 1 ✢ claude")[1], Some(t.warning));
-        assert_eq!(spans("│ ├ 3 docs")[1], Some(t.muted));
+        assert_eq!(key[..2], [Some(t.cyan), Some(t.keeper)]);
+        assert_eq!(spans("└ site")[0], Some(t.cyan));
+        // From the keeper to its windows, one at work, one idle; the
+        // window's number keeps the window's colour.
+        assert_eq!(spans("│ ├ 1 ✢ claude")[1], Some(t.keeper));
+        assert_eq!(spans("│ ├ 3 docs")[1], Some(t.keeper));
         assert_eq!(spans("│ ├ 3 docs")[2], Some(t.workspace(3)));
-        // A bee that waits in red; the line to the next row in that row's
-        // colour: after window 1 the shell in window 2, grey.
-        assert_eq!(spans("│ └ android")[1], Some(t.danger));
-        assert_eq!(spans("│ │   Orchestrating")[1], Some(t.muted));
-        // A keeper whose only bee is a shell: grey to the bee and in its mark.
-        assert_eq!(spans("  └ docs")[1], Some(t.muted));
+        // To a bee that waits in the keeper's colour, and from it to its
+        // agent; the keeper's line past its window 1.
+        assert_eq!(spans("│ └ android")[1], Some(t.keeper));
+        assert_eq!(spans("│   └ 1 ◆ claude")[2], Some(t.keeper));
+        assert_eq!(spans("│ │   Orchestrating")[1], Some(t.keeper));
+        // A keeper whose only bee is a shell: its colour to the bee.
+        assert_eq!(spans("  └ docs")[1], Some(t.keeper));
+        // A session of its own: the text's colour to its agent.
+        assert_eq!(spans("  └ 1 ✢ claude")[1], None);
         theme::set(theme::HONEY);
     }
 
