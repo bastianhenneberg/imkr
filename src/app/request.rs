@@ -1406,18 +1406,23 @@ mod tests {
     /// refused ("a message is typed … not taken yet") and mail waited.
     /// The stand-in shell starts the agent on the first key it gets, so the
     /// agent is there within the 20 ms before the Enter.
+    /// The stand-in agent is a script named `claude` that runs `cat`, run
+    /// as `/bin/sh …/claude` like an agent started from a script; read by
+    /// sh, not executed, so no fork in another test can make it busy. Not
+    /// a link to `/bin/cat`: on Ubuntu 26.04 that is uutils' multi-call
+    /// binary, which refuses to run under a name that is not its own.
     #[test]
     fn a_command_line_that_starts_an_agent_is_no_message_for_it() {
         let dir = crate::testdir::root().join(format!("imkr-starts-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let agent = dir.join("claude");
-        std::os::unix::fs::symlink("/bin/cat", &agent).unwrap();
+        std::fs::write(&agent, "cat\n").unwrap();
         let log = dir.join("got");
         let rule = "─".repeat(40);
         let script = format!(
             "stty raw -echo; printf '%s\\r\\n❯ \\r\\n%s\\r\\n' '{rule}' '{rule}'; : > '{}'; \
-             head -c 1 > /dev/null; exec '{}'",
+             head -c 1 > /dev/null; exec /bin/sh '{}'",
             log.display(),
             agent.display()
         );

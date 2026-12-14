@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- The test suite passes on Ubuntu 26.04. One test stood in for an agent with a link named
+  `claude` to `/bin/cat`; there `cat` is uutils' multi-call binary, which refuses to run under
+  another name, so the test failed every time on the GitHub runner. The stand-in is now a
+  small script run by `/bin/sh`.
+
 ## 0.21.187 — 2026-12-14
 
 - Pairing right after starting `imkr remote` works. With no device paired yet, `imkr remote`
