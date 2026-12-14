@@ -32,6 +32,7 @@ machine's own certificate and can be let in from the Wi-Fi alone (`remote_tls_li
 
 ```bash
 imkr remote                 # serve; prints the address, and a code if no device is paired yet
+                            # (the one in force, if `imkr remote pair` just made one)
 imkr remote pair            # a QR code and code to pair another device, ten minutes, five tries
 imkr remote devices         # the paired devices
 imkr remote forget phone    # unpair one (or `all`)

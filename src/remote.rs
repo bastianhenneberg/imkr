@@ -583,7 +583,7 @@ fn serve(asked: Option<&str>, background: bool) -> Result<()> {
             }
         }
         if load_devices(&dir).is_empty() {
-            let code = new_code(&dir)?;
+            let code = code_at_start(&dir)?;
             let app = tls
                 .as_ref()
                 .map(|tls| (tls.offer.app_address, tls.fingerprint.as_str()));
@@ -1280,6 +1280,30 @@ pub(crate) fn random_bytes<const N: usize>() -> Result<[u8; N]> {
 /// letters that look alike.
 fn new_code(dir: &Path) -> Result<String> {
     let _lock = devices_locked(dir)?;
+    write_code(dir)
+}
+
+/// The pairing code `imkr remote` shows when it starts with no device
+/// paired: the one that is still good, else a new one. A new one would make
+/// the code `imkr remote pair` printed while it started a wrong one.
+fn code_at_start(dir: &Path) -> Result<String> {
+    let _lock = devices_locked(dir)?;
+    match good_pairing(dir) {
+        Some(pairing) => Ok(pairing.code),
+        None => write_code(dir),
+    }
+}
+
+/// The pairing code in force, unless it has expired.
+fn good_pairing(dir: &Path) -> Option<Pairing> {
+    std::fs::read_to_string(pairing_path(dir))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Pairing>(&text).ok())
+        .filter(|p| p.until > now())
+}
+
+/// `new_code` with the devices locked.
+fn write_code(dir: &Path) -> Result<String> {
     let code = random_code()?;
     let pairing = Pairing {
         code: code.clone(),
@@ -1346,10 +1370,7 @@ fn pair(dir: &Path, code: &str, name: &str) -> Result<(String, String), &'static
     // Also counts the wrong codes of requests at once one by one.
     let _lock = devices_locked(dir).map_err(|_| "could not save the device")?;
     let path = pairing_path(dir);
-    let pairing: Option<Pairing> = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok());
-    let Some(mut pairing) = pairing.filter(|p| p.until > now()) else {
+    let Some(mut pairing) = good_pairing(dir) else {
         return Err(CODE_EXPIRED);
     };
     if !same_code(&pairing.code, code) {
@@ -5122,6 +5143,30 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         let reply = ask(&here, "POST", "/api/pair", &[], &right);
         assert_eq!(body(&reply)["error"], CODE_EXPIRED);
+        let _ = std::fs::remove_dir_all(&here.dir);
+    }
+
+    /// `imkr remote pair` while `imkr remote` starts up: the code it
+    /// printed stays good, the remote shows that one instead of its own.
+    #[test]
+    fn a_code_made_while_the_remote_starts_stays_good() {
+        let here = here("code-at-start");
+        let code = new_code(&here.dir).unwrap();
+        assert_eq!(code_at_start(&here.dir).unwrap(), code);
+        let asked = serde_json::json!({ "code": code, "name": "Pixel" }).to_string();
+        let reply = ask(&here, "POST", "/api/pair", &[], &asked);
+        assert_eq!(
+            reply.status, "200 OK",
+            "the code pair printed was made wrong"
+        );
+        // Used, or expired, the remote makes a new one.
+        let fresh = code_at_start(&here.dir).unwrap();
+        assert_ne!(fresh, code);
+        let path = pairing_path(&here.dir);
+        let mut pairing: Pairing = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        pairing.until = now() - 1;
+        std::fs::write(&path, serde_json::to_vec(&pairing).unwrap()).unwrap();
+        assert_ne!(code_at_start(&here.dir).unwrap(), fresh);
         let _ = std::fs::remove_dir_all(&here.dir);
     }
 

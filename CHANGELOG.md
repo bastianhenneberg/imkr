@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Pairing right after starting `imkr remote` works. With no device paired yet, `imkr remote`
+  makes a code of its own once it is ready; when `imkr remote pair` ran while it started, that
+  code replaced the one `pair` had just printed, and the phone got "Wrong code". It now shows the
+  code still in force, so both print the same one.
+
 ## 0.21.186 — 2026-12-14
 
 - Sidebar: more room. An empty row now sets each session in the tree off from the one above it
