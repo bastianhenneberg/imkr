@@ -412,7 +412,7 @@ pub fn close_at(socket: &std::path::Path, what: Closing) -> Result<serde_json::V
 /// A server that hangs up on a request instead of answering it does not
 /// know it: it runs an imkr from before, which `imkr update` replaces.
 fn older_session(e: anyhow::Error) -> anyhow::Error {
-    if format!("{e:#}") == "the server closed the connection" {
+    if client::hung_up(&e) {
         anyhow::anyhow!(
             "the session runs an imkr from before this: `imkr update` moves it to this one"
         )

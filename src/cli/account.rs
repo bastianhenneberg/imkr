@@ -486,6 +486,20 @@ fn rename(store: &Store, account: &Account, new: &str) -> Result<()> {
     Ok(())
 }
 
+/// A server that hangs up on the switch does not know it: it runs an imkr
+/// from before durable handoffs. Any other error, a refusal above all
+/// ("a message is typed in pane 3 …"), is passed on as the server said it.
+fn older_server(e: anyhow::Error) -> anyhow::Error {
+    if client::hung_up(&e) {
+        e.context(
+            "account switch requires an updated server supporting durable handoffs; \
+             no legacy fallback",
+        )
+    } else {
+        e
+    }
+}
+
 /// `imkr account use NAME` (new shells of this session) or `switch NAME`
 /// (the agent of a pane, right away).
 fn use_or_switch(account: &Account, now: bool, switch: SwitchOptions) -> Result<()> {
@@ -509,7 +523,7 @@ fn use_or_switch(account: &Account, now: bool, switch: SwitchOptions) -> Result<
         }
     };
     let reply = if now {
-        client::request(request).context("account switch requires an updated server supporting durable handoffs; no legacy fallback")?
+        client::request(request).map_err(older_server)?
     } else {
         client::request(request)?
     };
@@ -686,4 +700,59 @@ fn account_in_use(tool: &str, name: &str) -> bool {
             .iter()
             .any(|p| p["program"].as_str() == Some(tool) && p["account"].as_str() == Some(name))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::protocol::{ClientMsg, Request, ServerMsg};
+
+    /// What a switch fails with against a server that `answer`s the
+    /// request: with its reply, or `None` to hang up as an older server
+    /// does on a request it cannot read.
+    fn switch_against(name: &str, answer: Option<&str>) -> String {
+        let dir = crate::testdir::root().join(format!("imkr-switch-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let socket = dir.join("s.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let answer = answer.map(str::to_owned);
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = ClientMsg::read_from(&mut stream).unwrap();
+            if let Some(answer) = answer {
+                ServerMsg::Reply(Err(answer)).write_to(&mut stream).unwrap();
+            }
+        });
+        let request = Request::SwitchAccount {
+            tool: "claude".into(),
+            name: "work".into(),
+            pane: 3,
+            brief: None,
+            dir: None,
+            source_session: None,
+        };
+        let e = crate::client::request_at(&socket, request).unwrap_err();
+        server.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        format!("{:#}", super::older_server(e))
+    }
+
+    /// The server's refusal comes through as it said it; only a server
+    /// that hangs up is told to be updated.
+    #[test]
+    fn a_refused_switch_says_why_and_only_an_older_server_is_told_to_update() {
+        let refusal = "a message is typed in pane 3 and not taken yet: a switch restarts \
+                       claude and would throw it away. Wait until the agent takes it, or \
+                       switch after.";
+        assert_eq!(switch_against("refused", Some(refusal)), refusal);
+        let older = switch_against("older", None);
+        assert!(
+            older.starts_with("account switch requires an updated server"),
+            "{older}"
+        );
+        assert!(
+            older.ends_with("the server closed the connection"),
+            "{older}"
+        );
+    }
 }

@@ -26,6 +26,10 @@
   after the keys were in; when the shell had started it by then, `imkr account switch` refused
   with "a message is typed … not taken yet" and mail for the agent waited while the command
   line stood on the screen. Seen under load right after an agent started.
+- `imkr account switch` passes the server's refusal on as the server said it ("a message is
+  typed in pane 3 and not taken yet …"). It used to put "requires an updated server supporting
+  durable handoffs" in front of every refusal; that now stands only where the server hangs up on
+  the switch because it runs an older imkr.
 
 ## 0.21.186 — 2026-12-14
 

@@ -1157,9 +1157,20 @@ fn request_within(
             Some(ServerMsg::Reply(Ok(value))) => return Ok(value),
             Some(ServerMsg::Reply(Err(message))) => bail!(message),
             Some(_) => {}
-            None => bail!("the server closed the connection"),
+            None => bail!(HUNG_UP),
         }
     }
+}
+
+/// What `request_at` fails with when the server hangs up instead of
+/// answering: an older server does that with a request it cannot read.
+const HUNG_UP: &str = "the server closed the connection";
+
+/// Whether `e` is the server hanging up on a request rather than answering
+/// it (`HUNG_UP`). A refusal it answers with is something else: the server
+/// knows the request, and its words say why.
+pub fn hung_up(e: &anyhow::Error) -> bool {
+    format!("{e:#}") == HUNG_UP
 }
 
 /// The session `name` on `host` (`None`: this machine), started if needed.
