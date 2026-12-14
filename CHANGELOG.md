@@ -26,8 +26,9 @@
   the bee before a bee's name, are in the keeper's colour; a bee's name stays in the text's. The
   keeper's colour is the theme's yellow — honey in `imkr`, as in the app — and never a window's:
   windows in the sidebar and tabs leave it out (in `imkr` there are now five window colours there;
-  the app keeps its window colours). A theme whose yellow is too close to its text takes its
-  `bright_yellow`, then its orange, then its accent; `keeper = "#rrggbb"` in a theme's
+  the app keeps its window colours). A theme whose yellow is too close to its text or not yellow
+  or orange at all (Matte Black's red, Lumon's blue) takes its `bright_yellow`, then its orange,
+  then its accent; `keeper = "#rrggbb"` in a theme's
   `colors.toml` sets it.
 - Without `nerd_font` the sidebar and `Ctrl+B S` draw an agent's window number as the digit on its
   state's colour, in black or white as reads better, instead of `❶`, which some fonts draw as a

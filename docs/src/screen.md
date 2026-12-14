@@ -37,7 +37,8 @@ piece's lower end: down to the first branch in its colour, from there to the nex
 A keeper's symbol and name and the bee before a bee's name are in the keeper's colour, which is
 neither the text's nor any window's: the theme's yellow (honey in `imkr`, as in the app), even
 where working agents show in it too. Windows leave that colour out. A theme whose yellow is too
-close to its text takes its other yellow (`bright_yellow`), then its orange, then its accent;
+close to its text, or no yellow or orange at all (a hue outside 25–70°, like Matte Black's red),
+takes its other yellow (`bright_yellow`), then its orange, by the same test, then its accent;
 failing all of them, the one of its own other colours that stands furthest apart.
 `keeper = "#rrggbb"` in a theme's `colors.toml` sets it. A bee's name stays in the text's colour.
 

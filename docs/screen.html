@@ -227,7 +227,8 @@ piece's lower end: down to the first branch in its colour, from there to the nex
 <p>A keeper's symbol and name and the bee before a bee's name are in the keeper's colour, which is
 neither the text's nor any window's: the theme's yellow (honey in <code>imkr</code>, as in the app), even
 where working agents show in it too. Windows leave that colour out. A theme whose yellow is too
-close to its text takes its other yellow (<code>bright_yellow</code>), then its orange, then its accent;
+close to its text, or no yellow or orange at all (a hue outside 25–70°, like Matte Black's red),
+takes its other yellow (<code>bright_yellow</code>), then its orange, by the same test, then its accent;
 failing all of them, the one of its own other colours that stands furthest apart.
 <code>keeper = "#rrggbb"</code> in a theme's <code>colors.toml</code> sets it. A bee's name stays in the text's colour.</p>
 <p>With <code>nerd_font = true</code> (<em>Nerd Font</em> in the settings) the tree carries the app's icons instead,

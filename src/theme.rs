@@ -251,8 +251,33 @@ const APART: f64 = 20.0;
 /// stay, or a grey theme would keep two window colours.
 const SAME: f64 = 10.0;
 
+/// The hues (degrees) of yellow and orange: a theme's `yellow` outside them
+/// (Matte Black's is red, Lumon's blue) is not taken for one.
+const YELLOW_HUES: std::ops::RangeInclusive<f64> = 25.0..=70.0;
+
+/// A colour's hue in degrees, `None` for a grey or a terminal's own colour.
+fn hue(colour: Color) -> Option<f64> {
+    let Color::Rgb(red, green, blue) = colour else {
+        return None;
+    };
+    let [red, green, blue] = [red, green, blue].map(f64::from);
+    let max = red.max(green).max(blue);
+    let chroma = max - red.min(green).min(blue);
+    if chroma < 1.0 {
+        return None;
+    }
+    let sector = if (max - red).abs() < f64::EPSILON {
+        ((green - blue) / chroma).rem_euclid(6.0)
+    } else if (max - green).abs() < f64::EPSILON {
+        (blue - red) / chroma + 2.0
+    } else {
+        (red - green) / chroma + 4.0
+    };
+    Some(sector * 60.0)
+}
+
 /// The keeper's colour for a theme without a `keeper` of its own: the first
-/// of its `yellows` apart from the text, even where it is the working
+/// of its `yellows` that is yellow or orange and apart from the text, even where it is the working
 /// state's colour, as honey is in the app. Without one, the theme's accent
 /// when it stands apart from the text and reads on the background.
 /// Otherwise, as in grey themes, the one of the theme's `others` furthest
@@ -267,7 +292,11 @@ fn keeper_for(
 ) -> Color {
     let readable = |c: Color| background.is_none_or(|bg| contrast(c, bg).is_some_and(|r| r >= 3.0));
     let from_text = |c: Color| text.and_then(|t| distance(c, t)).unwrap_or(f64::MAX);
-    if let Some(&yellow) = yellows.iter().find(|&&c| from_text(c) >= APART) {
+    let yellow_ish = |c: Color| hue(c).is_some_and(|h| YELLOW_HUES.contains(&h));
+    if let Some(&yellow) = yellows
+        .iter()
+        .find(|&&c| yellow_ish(c) && from_text(c) >= APART)
+    {
         return yellow;
     }
     if from_text(theme.accent) >= APART && readable(theme.accent) {
@@ -501,6 +530,29 @@ green = "#a6e3a1"
             assert!((1..=9).all(|n| theme.workspace(n) != yellow), "{name}");
             assert_eq!(theme.workspace(1), theme.blue, "{name}");
         }
+    }
+
+    /// A theme's `yellow` that is no yellow is passed over: Matte Black's
+    /// is red (#b91c1c) and takes its orange accent's place no more, Lumon's
+    /// is blue; their keepers are yellow or orange, or the old fallback.
+    #[test]
+    fn a_yellow_that_is_no_yellow_is_passed_over() {
+        let red = Color::Rgb(0xb9, 0x1c, 0x1c);
+        let theme = parse(&text_of("matte-black")).unwrap();
+        assert_ne!(theme.keeper, red);
+        assert_ne!(theme.keeper, theme.danger);
+        assert!(
+            hue(theme.keeper).is_some_and(|h| YELLOW_HUES.contains(&h)),
+            "{:?}",
+            theme.keeper
+        );
+        let theme = parse(&text_of("lumon")).unwrap();
+        assert_ne!(theme.keeper, Color::Rgb(0x6f, 0xa4, 0xc9));
+        assert_eq!(
+            hue(Color::Rgb(0xdf, 0x8e, 0x1d)).map(f64::round),
+            Some(35.0)
+        );
+        assert_eq!(hue(Color::Rgb(0xb9, 0xb9, 0xb9)), None);
     }
 
     /// A yellow too close to the text gives way to the other yellow, then to
