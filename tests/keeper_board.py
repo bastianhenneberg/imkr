@@ -41,8 +41,12 @@ def run(binary):
         fake.write_text(FAKE)
         fake.chmod(0o755)
         config = root / 'config.toml'
+        # No sidebar, as in the other question tests: without a client the
+        # server is 80 columns wide, and next to the 38 of the sidebar the
+        # board in the keeper's third column would get four.
         config.write_text(f'notifications = "off"\nname = "{MACHINE}"\n'
-                          f'keeper_digest_after = {DIGEST_AFTER}\n')
+                          f'keeper_digest_after = {DIGEST_AFTER}\n'
+                          '[sidebar]\nenabled = false\n')
         notify_log = root / 'intercepted-notifications.log'
         notify = root / 'bin' / 'notify-send'
         notify.write_text('#!/bin/sh\nprintf "%s\\n" intercepted >> "$KEEPER_TEST_NOTIFY_LOG"\n')

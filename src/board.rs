@@ -388,13 +388,16 @@ impl Follow {
     /// The screen of a pane `width` × `height`: the headings in bold, the
     /// entries that fit from where it is scrolled, the selected one
     /// inverted across the row, each number in bold. When more follow, the
-    /// last row says how many instead of cutting them off unseen.
+    /// last row says how many instead of cutting them off unseen. No row
+    /// is wider than the pane: the terminal would wrap it and push the
+    /// heading out at the top.
     pub fn screen(&self, rows: &Rows, width: usize, height: usize) -> String {
+        let cut = |text: &str| -> String { text.chars().take(width).collect() };
         let mut lines: Vec<String> = self
             .heads(rows)
             .into_iter()
             .take(height)
-            .map(|h| format!("\x1b[1m{h}\x1b[0m"))
+            .map(|h| format!("\x1b[1m{}\x1b[0m", cut(&h)))
             .collect();
         let room = height.saturating_sub(lines.len());
         let len = rows.entries.len();
@@ -405,6 +408,7 @@ impl Follow {
             room
         };
         for (i, (text, _)) in rows.entries.iter().enumerate().skip(self.top).take(shown) {
+            let text = &cut(text);
             if i == self.sel {
                 let pad = width.saturating_sub(text.chars().count());
                 lines.push(format!("\x1b[7m{text}{}\x1b[0m", " ".repeat(pad)));
@@ -420,7 +424,10 @@ impl Follow {
         }
         if below > 0 && room > 0 {
             let more = len - self.top - shown;
-            lines.push(format!("\x1b[2m↓ {more} more · j/k\x1b[0m"));
+            lines.push(format!(
+                "\x1b[2m{}\x1b[0m",
+                cut(&format!("↓ {more} more · j/k"))
+            ));
         }
         format!("\x1b[H\x1b[2J{}", lines.join("\r\n"))
     }
@@ -711,6 +718,48 @@ mod tests {
         let screen = pane.screen(&rows, 40, 6);
         assert!(screen.contains("\x1b[7mF20 Frage 20"), "{screen:?}");
         assert!(!screen.contains("more"), "{screen:?}");
+    }
+
+    /// The rows of a screen as the pane shows them: escapes and the
+    /// clearing in front taken out.
+    fn visible(screen: &str) -> Vec<String> {
+        let mut text = String::new();
+        let mut chars = screen.chars();
+        while let Some(c) = chars.next() {
+            if c == '\x1b' {
+                // CSI: up to and including the final byte.
+                chars.next();
+                for c in chars.by_ref() {
+                    if c.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            } else {
+                text.push(c);
+            }
+        }
+        text.split("\r\n").map(str::to_owned).collect()
+    }
+
+    /// A pane narrower than the rows: each row is cut at its edge, so the
+    /// terminal does not wrap it and push the heading out at the top.
+    /// `view_rows` lays the rows out for at least 20 columns; an 80-column
+    /// terminal with the 38-column sidebar leaves a third pane 6.
+    #[test]
+    fn a_narrow_pane_keeps_its_heading_in_sight() {
+        let rows = questions_rows(&board(), "keeper", 20, false);
+        let mut pane = Follow::new(View::Questions { all: false });
+        pane.settle(&rows, 14);
+        let shown = visible(&pane.screen(&rows, 6, 14));
+        assert!(
+            shown.iter().all(|r| r.chars().count() <= 6),
+            "a row wider than the pane: {shown:?}"
+        );
+        assert_eq!(shown, ["questi", "2 open", "F1 bee", "F3 Dri"]);
+        let mut pane = Follow::new(View::Questions { all: true });
+        pane.settle(&rows, 14);
+        let selected = pane.screen(&questions_rows(&board(), "k", 20, true), 6, 14);
+        assert!(selected.contains("\x1b[7mF1 bee\x1b[0m"), "{selected:?}");
     }
 
     #[test]
