@@ -1970,14 +1970,18 @@ mod tests {
     /// What the program in `pane` got so far. A NUL typed after it marks
     /// the end: once that is in `log`, so is everything typed before it,
     /// as a pty keeps the order. Waiting a while instead was too short
-    /// once in a hundred full runs on a loaded machine. The marks are
-    /// taken out; no test types a NUL of its own.
+    /// once in a hundred full runs on a loaded machine. Counted, not
+    /// looked for at the end: the log ends with the mark of the call
+    /// before until the new bytes are in. The marks are taken out; no
+    /// test types a NUL of its own.
     pub(super) fn received(pane: &mut crate::pane::Pane, log: &std::path::Path) -> String {
+        let marks = |text: &str| text.matches('\0').count();
+        let before = marks(&std::fs::read_to_string(log).unwrap());
         pane.write(b"\0").unwrap();
         let start = std::time::Instant::now();
         loop {
             let got = std::fs::read_to_string(log).unwrap();
-            if got.ends_with('\0') {
+            if marks(&got) > before {
                 return got.replace('\0', "");
             }
             assert!(
