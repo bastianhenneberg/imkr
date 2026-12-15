@@ -1,0 +1,8 @@
+# Build output of build.sh: the generated project, the core's XCFramework
+# and Swift bindings, XcodeGen, test results.
+/build/
+/Imkr.xcodeproj/
+/Core/ImkrMobileFFI.xcframework/
+/Core/Sources/ImkrCore/imkr_mobile.swift
+/Core/.build/
+/Core/.swiftpm/

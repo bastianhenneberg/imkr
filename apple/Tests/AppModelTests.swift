@@ -1,0 +1,42 @@
+import ImkrCore
+import Testing
+
+@testable import Imkr
+
+@MainActor
+struct AppModelTests {
+    let store = FakeStore()
+
+    @Test func withoutAPairingItAsksForOne() async {
+        let app = AppModel(core: FakeCore(), store: store)
+        await app.load()
+        #expect(app.phase == .unpaired)
+    }
+
+    @Test func aStoredPairingOpensTheSessions() async {
+        store.stored.set(paired)
+        let app = AppModel(core: FakeCore(), store: store)
+        await app.load()
+        #expect(app.phase == .paired(paired))
+    }
+
+    @Test func anUnreadableStoreSaysSo() async {
+        store.failure.set(KeychainError(status: -25293))
+        let app = AppModel(core: FakeCore(), store: store)
+        await app.load()
+        guard case .failed(let words) = app.phase else {
+            Issue.record("phase \(app.phase)")
+            return
+        }
+        #expect(words.contains("Keychain"))
+    }
+
+    @Test func forgettingEmptiesTheStoreAndAsksAgain() async {
+        store.stored.set(paired)
+        let app = AppModel(core: FakeCore(), store: store)
+        await app.load()
+        await app.forget()
+        #expect(store.stored.get == nil)
+        #expect(app.phase == .unpaired)
+    }
+}
