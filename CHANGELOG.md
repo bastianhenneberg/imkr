@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.199 — 2026-12-15
 
 - iPhone app, a beginning (`apple/`, SwiftUI, iOS 17 and later): on the same Rust core as the
   Android app, it pairs with `imkr remote` (the link pasted, or its QR code scanned in the app;
