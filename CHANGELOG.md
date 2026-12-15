@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Spawn: a bee starts when its shell asks something as it starts (oh-my-zsh's "Would you like to
+  update? [Y/n]"). The agent's command line was typed into the new shell at once; the question
+  took its first character, the shell said "command not found: d", and spawn waited two minutes
+  for an agent that never ran. The line now waits until the shell is at its prompt (its line
+  editor on, or its imkr integration's prompt mark). A shell still asking after 15 seconds is told
+  as asking, with where to look and what to send; answered, the agent starts by itself (#1857).
+
 - Tests: four tests of a machine that is gone no longer give up the port they "found free".
   A test running beside could bind it and answer, as in a CI run where the live connection's
   forgotten device got another test's notice and that test found its machine gone. The port is

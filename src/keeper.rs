@@ -25,6 +25,12 @@ pub const SKILL: &str = "keeper";
 /// How long an agent may take to start before `keeper` and `spawn` give up.
 const READY_WITHIN: Duration = Duration::from_secs(120);
 
+/// How long the session's shell may take to come to its prompt, the
+/// agent's command line waiting for it (`shell_waits`), before `spawn`
+/// says it asks something. Its rc file runs meanwhile: compinit, a
+/// version manager, a plugin manager; seconds, not this long.
+const SHELL_WITHIN: Duration = Duration::from_secs(15);
+
 /// A bee as its keeper remembers it, in `bees.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Bee {
@@ -648,7 +654,10 @@ fn existing_dir(dir: &Path) -> Result<()> {
 ///
 /// What never shows it is ready within `READY_WITHIN` counts as asking
 /// something: nothing is typed in blind, and the caller is told what to
-/// look at and what to send afterwards (`waits_for_answer`).
+/// look at and what to send afterwards (`waits_for_answer`). So does a
+/// shell that has not come to its prompt within `SHELL_WITHIN` (bug
+/// #1857: oh-my-zsh asking whether to update): the agent's command line
+/// still waits for it and goes in once it is answered.
 fn wait_ready(socket: &Path, pane: PaneId, name: &str) -> Result<Ready> {
     let start = Instant::now();
     let mut ready = 0;
@@ -667,6 +676,9 @@ fn wait_ready(socket: &Path, pane: PaneId, name: &str) -> Result<Ready> {
                 "the agent in {name} failed while starting, see `imkr -s {name} read --pane {pane}`"
             ),
             _ => {}
+        }
+        if entry["shell_waits"].as_bool() == Some(true) && start.elapsed() > SHELL_WITHIN {
+            return Ok(Ready::Asking);
         }
         let now = ready_now(
             matches!(state, "idle" | "done"),
@@ -711,7 +723,8 @@ fn address(session: &str, pane: PaneId) -> String {
 fn waits_for_answer(address: &str, then: &str) -> anyhow::Error {
     anyhow::anyhow!(
         "{address} has not shown it is ready for its briefing: it asks something first \
-         (e.g. whether to trust the folder, or a version manager's question) or is \
+         (e.g. whether to trust the folder, a version manager's question, or its shell \
+         asking before its prompt — the agent starts once that is answered) or is \
          still starting. Nothing was typed or answered for you.\n\
          see it:  imkr read {address}\n\
          then:    {then}"

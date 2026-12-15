@@ -264,6 +264,7 @@ impl App {
             reuse: None,
             watched_hosts: Arc::default(),
             first_shell: None,
+            first_line: None,
             agents: HashMap::new(),
             unseen: HashSet::new(),
             resume_later: BTreeMap::new(),

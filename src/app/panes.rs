@@ -136,9 +136,34 @@ impl App {
             let dir = crate::client::sh_quote(&cwd.to_string_lossy());
             line = format!("cd -- {dir} && {line}");
         }
-        self.type_into(shell, &line, true)?;
         self.first_shell = None;
+        self.first_line = Some((shell, line));
+        self.type_when_ready();
         Ok(serde_json::json!({ "pane": shell, "workspace": self.workspace }))
+    }
+
+    /// Types the first shell's command line (`type_first`) once that shell
+    /// is at its prompt (`Pane::at_prompt`); until then it waits, also
+    /// while the shell's rc file asks something: answered, the shell comes
+    /// to its prompt and the line goes in. `imkr spawn` sees it waiting
+    /// (`shell_waits` in the pane list) and says so.
+    pub(super) fn type_when_ready(&mut self) {
+        let Some((pane, _)) = &self.first_line else {
+            return;
+        };
+        let Some(shell) = self.panes.get(pane) else {
+            self.first_line = None;
+            return;
+        };
+        if !shell.at_prompt() {
+            return;
+        }
+        let Some((pane, line)) = self.first_line.take() else {
+            return;
+        };
+        if let Err(e) = self.type_into(pane, &line, true) {
+            eprintln!("could not start the first shell's command in pane {pane}: {e}");
+        }
     }
 
     /// Writes down under which account the agent session in `pane` runs,
@@ -367,6 +392,88 @@ mod tests {
             events,
         )
         .unwrap()
+    }
+
+    /// The agent's command line goes into a session's first shell only once
+    /// that shell is at its prompt, never into a question its rc file asks
+    /// first. Bug #1857: typed in at once, oh-my-zsh's "Would you like to
+    /// update? [Y/n]" took its first character as the answer and the shell
+    /// said "command not found: d"; the bee never started. The stand-in
+    /// asks for one key with the line editor off, then switches it on
+    /// (bracketed paste, as zsh does) and keeps what it gets.
+    #[test]
+    fn the_first_command_waits_for_the_shells_prompt() {
+        use std::time::{Duration, Instant};
+        let world = crate::testdir::root().join(format!("imkr-first-line-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&world);
+        std::fs::create_dir_all(&world).unwrap();
+        let (answer, log) = (world.join("answer"), world.join("log"));
+        let script = format!(
+            "stty -icanon min 1; printf 'Would you like to update? [Y/n] '; \
+             key=$(dd bs=1 count=1 2>/dev/null); printf %s \"$key\" > '{}'; \
+             printf '\\033[?2004hprobe%% '; exec cat > '{}'",
+            answer.display(),
+            log.display()
+        );
+        let (events, rx) = std::sync::mpsc::channel();
+        std::mem::forget(rx);
+        let command = ["sh".to_owned(), "-c".to_owned(), script];
+        let shell = crate::pane::Pane::spawn(
+            crate::pane::Spawn {
+                id: 0,
+                rows: 12,
+                cols: 60,
+                cwd: Some(&world),
+                command: &command,
+                socket: std::path::Path::new("/nonexistent/imkr-test.sock"),
+                accounts: &std::collections::BTreeMap::default(),
+            },
+            events,
+        )
+        .unwrap();
+        let (mut app, _rx) = super::App::for_test();
+        app.ws = Workspace::new(0);
+        app.panes.insert(0, shell);
+        app.next_id = 1;
+        app.first_shell = Some(0);
+        let start = Instant::now();
+        while !app.panes[&0].read(None).contains("[Y/n]") {
+            assert!(start.elapsed().as_secs() < 10, "the shell never asked");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let agent = ["echo".to_owned(), "started".to_owned()];
+        let reply = app
+            .new_pane(&agent, false, Some(0), None, true, (Axis::Row, None, false))
+            .unwrap();
+        assert_eq!(reply["pane"], 0, "typed into the first shell");
+        // Output of the shell comes in meanwhile; nothing may answer it.
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_millis(1500) {
+            app.type_when_ready();
+            assert!(
+                !answer.exists(),
+                "the command line answered the question: {:?}",
+                std::fs::read_to_string(&answer)
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let listed = app.list();
+        assert_eq!(listed[0]["shell_waits"], true, "{listed}");
+        // Answered by the user, the shell comes to its prompt: now it goes in.
+        app.panes.get_mut(&0).unwrap().write(b"n").unwrap();
+        let start = Instant::now();
+        loop {
+            app.type_when_ready();
+            let got = std::fs::read_to_string(&log).unwrap_or_default();
+            if got.contains("echo started") {
+                break;
+            }
+            assert!(start.elapsed().as_secs() < 10, "never typed in: {got:?}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(std::fs::read_to_string(&answer).unwrap(), "n");
+        assert_eq!(app.list()[0]["shell_waits"], false);
+        let _ = std::fs::remove_dir_all(&world);
     }
 
     /// The phone splits the pane it shows, not the one focused at the

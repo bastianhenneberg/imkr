@@ -35,11 +35,10 @@ fn receive_window(
 impl App {
     pub(super) fn handle(&mut self, event: AppEvent) {
         let result = match event {
-            #[expect(
-                clippy::match_same_arms,
-                reason = "the last ClientMsg arm is a catch-all and must stay last"
-            )]
-            AppEvent::PtyOutput => Ok(()),
+            AppEvent::PtyOutput => {
+                self.type_when_ready();
+                Ok(())
+            }
             AppEvent::PtyExited(id) => {
                 self.close(id);
                 Ok(())

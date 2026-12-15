@@ -1137,6 +1137,16 @@ you, and nothing is typed in. `imkr spawn` says where it waits and what to send 
 answered, and ends with an error. The same for an agent that has not shown it is ready after two
 minutes.
 
+The agent's command line goes into the session's first shell only once that shell is at its
+prompt — its line editor switched on (zsh, bash 5.1 and later, and fish turn on bracketed paste
+for it), or its imkr shell integration marked the prompt. Until then it waits: typed in at once,
+a question the shell's rc file asks first (oh-my-zsh's "Would you like to update? [Y/n]",
+compinit's insecure directories) took its first character as the answer, the shell said
+`command not found: d`, and the bee never started (#1857). A shell that has not come to its
+prompt after 15 seconds is told as asking something: `imkr spawn` ends with an error, says where
+to look and what to send; answer the question there and the agent starts by itself. A shell
+without a line editor (dash) never shows its prompt this way: its agent waits until you start it.
+
 ### Other people's imkrs
 
 Colleagues with their own imkr (their machine, their Claude account) can message your agents,

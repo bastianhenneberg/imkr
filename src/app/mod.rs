@@ -1120,6 +1120,10 @@ pub struct App {
     /// restore, while it is the only pane. A window moved into a session
     /// started for it takes its place.
     first_shell: Option<PaneId>,
+    /// The command line for the first shell (`type_first`) while that
+    /// shell has not shown its prompt yet: typed in once it does
+    /// (`type_when_ready`), never into what its rc file asks first.
+    first_line: Option<(PaneId, String)>,
     /// The last agent state seen per pane, and since when it holds.
     agents: HashMap<PaneId, (AgentState, Instant)>,
     /// Agents that finished while the user was not looking, shown as done

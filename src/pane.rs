@@ -1478,6 +1478,19 @@ impl Pane {
         input_box(&self.screen())
     }
 
+    /// Whether the shell in this pane waits for a command line now: its
+    /// line editor is on (zsh, bash 5.1+ and fish switch bracketed paste
+    /// on for it, and off again as a command starts), or its integration
+    /// marked where the command line begins.
+    ///
+    /// Not a question its rc file asks first: oh-my-zsh's "update? [Y/n]"
+    /// or compinit's "insecure directories" read a key with the line
+    /// editor off. A command line typed into one lost its first character
+    /// to it (bug #1857: "command not found: d").
+    pub fn at_prompt(&self) -> bool {
+        self.shell.lock_ok().prompt.is_some() || self.screen().screen().bracketed_paste()
+    }
+
     /// Whether the user began a line here and has not sent it yet, so that
     /// a message must wait. A line nobody has touched for `DRAFT_HOLDS`
     /// does not hold anything back any more: a single stray key must not
