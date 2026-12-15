@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- `imkr msg` to a machine out of reach could end without a word instead of keeping the message
+  in the outbox: when ssh gave up before reading the message, writing it to ssh killed imkr by
+  SIGPIPE (always for a message over 64 KiB, by chance for a short one; this made release
+  0.21.199 fail in CI). Commands that print still end quietly when their own output closes
+  (`imkr ls | head`), but a pipe to a program they started that closes early is now only a
+  failed write, for every such program (ssh, curl, ai-brain-harness).
+
 ## 0.21.199 — 2026-12-15
 
 - iPhone app, a beginning (`apple/`, SwiftUI, iOS 17 and later): on the same Rust core as the

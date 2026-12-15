@@ -592,8 +592,10 @@ fn main() -> Result<()> {
     let remote = host.map(|host| client::Remote { host, session });
     // Rust ignores SIGPIPE, so `imkr account | head` died with a panic when
     // head closed the pipe. Commands that print end quietly instead, like
-    // other tools; the ones that live on connections (client, proxy, server,
-    // remote, hosted windows) keep handling a closed one themselves.
+    // other tools, but only when their own output closes, not a pipe to ssh
+    // that exits before it read the message. The ones that live on
+    // connections (client, proxy, server, remote, hosted windows) keep
+    // handling a closed one themselves.
     // `imkr remote page|state|send` only print, for ai-brain-harness.
     let prints = matches!(
         args.get(1).map(String::as_str),
@@ -607,10 +609,7 @@ fn main() -> Result<()> {
         ),
     };
     if !lives_on_connections {
-        // SAFETY: no other thread runs yet; restoring the default action.
-        unsafe {
-            libc::signal(libc::SIGPIPE, libc::SIG_DFL);
-        }
+        platform::end_when_stdout_closes();
     }
     match args
         .iter()

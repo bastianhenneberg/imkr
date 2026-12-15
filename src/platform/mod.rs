@@ -83,6 +83,43 @@ pub fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Makes a command that prints end the way other tools do once whoever
+/// reads its output has gone (`imkr ls | head`): killed by SIGPIPE, without
+/// a word. Only then: a pipe to a program it started that closes early
+/// (ssh to a machine out of reach, before it read the message) is no more
+/// than a failed write, which the command answers itself. Rust ignores
+/// SIGPIPE; the default action would end the command on either pipe.
+pub fn end_when_stdout_closes() {
+    extern "C" fn on_sigpipe(_: libc::c_int) {
+        let mut out = libc::pollfd {
+            fd: libc::STDOUT_FILENO,
+            events: libc::POLLOUT,
+            revents: 0,
+        };
+        // SAFETY: poll, signal and raise are async-signal-safe; `out` lives
+        // on this handler's stack for the call. A pipe or socket nobody
+        // reads any more polls as an error or a hangup. Raised again with
+        // the default action, the signal (blocked while its handler runs)
+        // ends the process as soon as the handler returns.
+        unsafe {
+            if libc::poll(&raw mut out, 1, 0) == 1
+                && out.revents & (libc::POLLERR | libc::POLLHUP) != 0
+            {
+                libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+                libc::raise(libc::SIGPIPE);
+            }
+        }
+    }
+    // SAFETY: the handler only makes async-signal-safe calls; installing
+    // it changes no memory of this process.
+    unsafe {
+        libc::signal(
+            libc::SIGPIPE,
+            on_sigpipe as extern "C" fn(libc::c_int) as libc::sighandler_t,
+        );
+    }
+}
+
 /// How the terminal behind `fd` (a pty's master, as its program set the
 /// slave) reads input now: (line by line, echoing what is typed). `None`
 /// when it cannot be asked.

@@ -105,8 +105,16 @@ impl World {
             .unwrap()
     }
 
+    /// `output` of a call that succeeded; a failure is reported at the
+    /// caller's line, with how the call ended and all it said.
+    #[track_caller]
     fn ok(output: Output) -> Output {
-        assert!(output.status.success(), "{}", said(&output));
+        assert!(
+            output.status.success(),
+            "{} {}",
+            output.status,
+            said(&output)
+        );
         output
     }
 
