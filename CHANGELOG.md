@@ -29,6 +29,12 @@
   template of that briefing moved from `roles/reviewer.md` to `roles/reviewer.briefing.md`
   (beside the config, or `.imkr/roles/` in the project): a template of your own at the old place
   would now be the reviewer's role text — move it.
+- Tests: the feed test that drops the machine's lock and expects the feed to stop counting no
+  longer fails now and then in a full run. The lock belongs to the open file; a child another
+  test forks at that moment holds a copy until its exec closes it, measured in every failure
+  (34 of 34 with a child not yet exec'd, 32 caught holding the lock). The test now holds such a
+  child there itself, every run, and asks until its exec is through, as the platform lock tests
+  do; a feed that counts while no server holds the lock still fails it (#1861).
 
 ## 0.21.196 — 2026-12-15
 

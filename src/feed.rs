@@ -194,7 +194,9 @@ pub fn latest() -> Option<Found> {
 mod tests {
     use super::{Feed, Found};
     use crate::protocol::SessionInfo;
-    use std::time::Duration;
+    use std::io::Read;
+    use std::os::fd::AsRawFd;
+    use std::time::{Duration, Instant};
 
     fn world(name: &str) -> std::path::PathBuf {
         let dir = crate::testdir::root().join(name);
@@ -225,6 +227,13 @@ mod tests {
 
     /// Others read the feed only while a server keeps it: what the last
     /// one left is old.
+    ///
+    /// The lock belongs to the open file, and a child forked in this
+    /// process keeps a copy of it until its exec closes it (`O_CLOEXEC`):
+    /// another test that spawns while the lock is dropped holds it on for
+    /// that moment (#1861). So a child is held in that moment here on
+    /// purpose, every run, and "left over" is asked until its exec is
+    /// through.
     #[test]
     fn the_feed_counts_while_a_server_keeps_it() {
         let feed = Feed::at(&world("feed-current"));
@@ -235,8 +244,40 @@ mod tests {
         };
         feed.publish(&found, &mut String::new());
         assert!(feed.current() == Some(found));
+        let forked = fork_held(Duration::from_millis(50));
         drop(lock);
-        assert!(feed.current().is_none(), "left over counts");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while feed.current().is_some() {
+            assert!(Instant::now() < deadline, "left over counts");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        forked.join().unwrap();
+    }
+
+    /// A child that waits `held` between fork and exec, a copy of every
+    /// open file of this process meanwhile; returns once it is forked.
+    fn fork_held(held: Duration) -> std::thread::JoinHandle<()> {
+        use std::os::unix::process::CommandExt;
+        let (read, write) = std::io::pipe().unwrap();
+        let child = std::thread::spawn(move || {
+            let mut cmd = std::process::Command::new("true");
+            let micros = u32::try_from(held.as_micros()).unwrap_or(u32::MAX);
+            let fd = write.as_raw_fd();
+            // SAFETY: write and usleep are async-signal-safe; nothing
+            // else runs between fork and exec.
+            unsafe {
+                cmd.pre_exec(move || {
+                    libc::write(fd, b"f".as_ptr().cast(), 1);
+                    libc::usleep(micros);
+                    Ok(())
+                });
+            }
+            assert!(cmd.status().unwrap().success());
+            drop(write);
+        });
+        let mut byte = [0u8; 1];
+        (&read).read_exact(&mut byte).unwrap();
+        child
     }
 
     /// The feed is written when what was found changed, and read when the
