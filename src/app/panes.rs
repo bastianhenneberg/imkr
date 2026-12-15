@@ -35,6 +35,7 @@ impl App {
         command: &[String],
         cwd: Option<PathBuf>,
         started_for: bool,
+        base: Option<&str>,
     ) -> Reply {
         let from = cwd
             .or_else(|| self.focused_cwd())
@@ -43,8 +44,8 @@ impl App {
         let main = crate::worktree::main_root(&from).map_err(|e| format!("{e:#}"))?;
         let setup = crate::worktree::setup_for(&main, &self.config.worktree)
             .map_err(|e| format!("{e:#}"))?;
-        let (dir, fresh) =
-            crate::worktree::create(&from, name, &setup).map_err(|e| format!("{e:#}"))?;
+        let crate::worktree::Made { dir, fresh, base } =
+            crate::worktree::create(&from, name, &setup, base).map_err(|e| format!("{e:#}"))?;
         // A placeholder is filled in by `new_pane`, unless it is wrapped.
         let account = placeholder_account(command, &self.config.default_agent);
         let mut command = command.to_vec();
@@ -88,7 +89,15 @@ impl App {
         }
         self.switch_workspace(n);
         self.ws.name = Some(name.to_owned());
-        Ok(serde_json::json!({ "window": n, "dir": dir, "pane": reply["pane"] }))
+        let mut answer = serde_json::json!({ "window": n, "dir": dir, "pane": reply["pane"] });
+        if let Some(base) = base {
+            answer["base"] = base.from.into();
+            answer["commit"] = base.commit.into();
+            if let Some(warning) = base.warning {
+                answer["warning"] = warning.into();
+            }
+        }
+        Ok(answer)
     }
 
     /// `command` with a placeholder as its program (`<claude>`, see

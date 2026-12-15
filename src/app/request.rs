@@ -578,9 +578,10 @@ impl App {
                 cwd,
                 fresh,
                 by,
+                base,
             } => {
                 self.take_by(by);
-                self.worktree_window(&name, &command, cwd, fresh)
+                self.worktree_window(&name, &command, cwd, fresh, base.as_deref())
             }
             Request::Layout { name, save } => self
                 .layout(&name, save)

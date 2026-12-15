@@ -119,7 +119,7 @@ impl App {
                         }
                     }
                     PromptFor::Worktree => {
-                        if let Err(e) = self.worktree_window(text.trim(), &[], None, false) {
+                        if let Err(e) = self.worktree_window(text.trim(), &[], None, false, None) {
                             self.flash = Some(e);
                         }
                     }

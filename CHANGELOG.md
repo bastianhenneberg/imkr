@@ -6,6 +6,15 @@
   answers, with a fake gh: a release and a ci run whose only failure got no runner are rerun, the
   second attempt too; the third attempt, an attempt already rerun, a job that failed on its own
   (before or after the one without a runner) and a failed job without annotations are not (#1836).
+- Worktrees: a new worktree's branch starts from upstream (`origin/main`) fetched just before,
+  not from the main checkout's own commit. Bees spawned with `--worktree` started on 0.21.158
+  while `origin/main` was 0.21.196: the main checkout is never pulled, and the branch was made
+  from its `HEAD`. `imkr worktree`, `imkr spawn --worktree` and `imkr fleet` now fetch the
+  upstream of the main checkout's branch (10 seconds at most, no password prompt) and start
+  there; `Ctrl+B w t` uses it as last fetched. A main checkout with unpushed commits on top of
+  upstream still starts the branch at its own commit. A failed fetch, a main checkout that went
+  apart from upstream, or no upstream at all is told with a WARNING on stderr. An existing branch
+  is checked out as it is, and the main checkout is left alone (#1862).
 
 ## 0.21.196 — 2026-12-15
 

@@ -243,11 +243,20 @@ reporting to the session they came from, which passes it on while it runs; after
 state comes from what imkr sees on the screen.</p>
 <p><code>Ctrl+B w t</code> asks for a branch and opens a window of that name in a git worktree of the focused
 pane's repository: <code>.worktrees/&lt;repo&gt;/&lt;branch&gt;</code> in the folder the repository is in, a new branch
-from the current commit or the existing one, or the worktree made before. So agents work side by
-side without touching each other's files, and the folder with your projects shows only projects.
-From a shell, also with what to run in it:</p>
+or the existing one, or the worktree made before. So agents work side by side without touching
+each other's files, and the folder with your projects shows only projects. From a shell, also
+with what to run in it:</p>
 <pre><code class="language-bash">imkr worktree fix-login -- '&lt;claude&gt;'  # window &quot;fix-login&quot; in ../.worktrees/api/fix-login, running claude
 </code></pre>
+<p>A new branch starts where the main checkout's branch stands upstream (<code>origin/main</code>), not at
+the main checkout's own commit, which nobody may have pulled for days. <code>imkr worktree</code>,
+<code>imkr spawn --worktree</code> and <code>imkr fleet</code> fetch that upstream first, for at most 10 seconds and
+without asking for a password; <code>Ctrl+B w t</code> takes it as last fetched, so as not to hold up the
+screen. The main checkout itself is not touched, and the new branch tracks nothing, so a push
+from it never lands on <code>main</code>. Exceptions, each said with a <code>WARNING</code> on stderr where it is not
+plain: a main checkout holding all of upstream and commits not pushed yet starts the branch there
+(nothing is lost); one that went apart from upstream gives upstream, without its own commits; a
+failed fetch gives upstream as fetched before; a branch without upstream gives the local commit.</p>
 <p><code>.worktrees</code> is hidden but stays below the folder with your projects on purpose: Claude Code
 trusts a worktree through the folders above it or through its main checkout, so a repository
 trusted only through <code>~/Development</code> keeps that trust for its worktrees. Elsewhere, set the folder

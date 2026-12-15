@@ -828,6 +828,10 @@ pub enum Request {
         /// Who asked for the session, as for `New`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         by: Option<String>,
+        /// Where a new branch starts (a commit or ref); without it the
+        /// main checkout's branch as its upstream has it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base: Option<String>,
     },
     /// Gives the active window the layout `name` (a preset or a saved
     /// one), or saves its layout as `name` with `save`.

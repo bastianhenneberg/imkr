@@ -55,13 +55,23 @@ state comes from what imkr sees on the screen.
 
 `Ctrl+B w t` asks for a branch and opens a window of that name in a git worktree of the focused
 pane's repository: `.worktrees/<repo>/<branch>` in the folder the repository is in, a new branch
-from the current commit or the existing one, or the worktree made before. So agents work side by
-side without touching each other's files, and the folder with your projects shows only projects.
-From a shell, also with what to run in it:
+or the existing one, or the worktree made before. So agents work side by side without touching
+each other's files, and the folder with your projects shows only projects. From a shell, also
+with what to run in it:
 
 ```bash
 imkr worktree fix-login -- '<claude>'  # window "fix-login" in ../.worktrees/api/fix-login, running claude
 ```
+
+A new branch starts where the main checkout's branch stands upstream (`origin/main`), not at
+the main checkout's own commit, which nobody may have pulled for days. `imkr worktree`,
+`imkr spawn --worktree` and `imkr fleet` fetch that upstream first, for at most 10 seconds and
+without asking for a password; `Ctrl+B w t` takes it as last fetched, so as not to hold up the
+screen. The main checkout itself is not touched, and the new branch tracks nothing, so a push
+from it never lands on `main`. Exceptions, each said with a `WARNING` on stderr where it is not
+plain: a main checkout holding all of upstream and commits not pushed yet starts the branch there
+(nothing is lost); one that went apart from upstream gives upstream, without its own commits; a
+failed fetch gives upstream as fetched before; a branch without upstream gives the local commit.
 
 `.worktrees` is hidden but stays below the folder with your projects on purpose: Claude Code
 trusts a worktree through the folders above it or through its main checkout, so a repository

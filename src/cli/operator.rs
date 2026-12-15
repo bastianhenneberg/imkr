@@ -187,7 +187,16 @@ pub fn fleet(args: &[String]) -> Result<()> {
     if !(1..=8).contains(&count) {
         bail!("a fleet has 1 to 8 agents");
     }
-    git(&main, &["update-ref", &base, "HEAD"])?;
+    // One start for all, fresh from upstream, and recorded: `--diff`
+    // compares against it.
+    if let Some(warning) = crate::worktree::fetch_upstream(&main, crate::worktree::FETCH_WITHIN) {
+        crate::worktree::warn(&warning);
+    }
+    let start = crate::worktree::base(&main)?;
+    if let Some(warning) = &start.warning {
+        crate::worktree::warn(warning);
+    }
+    git(&main, &["update-ref", &base, &start.commit])?;
     let prompt = prompt.join(" ");
     for i in 1..=count {
         let member = format!("{name}-{i}");
@@ -209,6 +218,7 @@ pub fn fleet(args: &[String]) -> Result<()> {
             cwd: Some(here.clone()),
             fresh: false,
             by: None,
+            base: Some(start.commit.clone()),
         })?;
         println!(
             "{member}: window {} in {}",

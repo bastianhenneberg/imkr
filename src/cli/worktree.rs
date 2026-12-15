@@ -71,13 +71,16 @@ pub fn worktree(args: &[String]) -> Result<()> {
     let [name] = options.as_slice() else {
         bail!("usage: imkr worktree NAME [-- command args...]");
     };
+    crate::worktree::fetch_for(&here, name);
     let reply = client::request(Request::Worktree {
         name: name.clone(),
         command,
-        cwd: std::env::current_dir().ok(),
+        cwd: Some(here.clone()),
         fresh: false,
         by: None,
+        base: None,
     })?;
+    crate::worktree::warn_of(&reply);
     println!(
         "window {} in {}",
         reply["window"],

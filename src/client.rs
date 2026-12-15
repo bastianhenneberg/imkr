@@ -1903,7 +1903,7 @@ pub fn remote_output_within(
 /// Runs `command` with `input` on its stdin and what it prints collected,
 /// `None` if `within` passed first: then it is killed. Input and output
 /// move on threads of their own, so neither waits for the other.
-fn output_within(
+pub(crate) fn output_within(
     mut command: Command,
     input: &str,
     within: Option<std::time::Duration>,

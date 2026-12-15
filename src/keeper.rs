@@ -589,6 +589,10 @@ pub(crate) fn start(
     if std::os::unix::net::UnixStream::connect(&socket).is_ok() {
         bail!("session {name} runs already");
     }
+    if worktree {
+        // Before the session starts: a slow fetch holds up nothing.
+        crate::worktree::fetch_for(dir, name);
+    }
     client::start_server_in(&socket, Some(name), Some(dir))?;
     let agent = vec![agent.to_owned()];
     let reply = if worktree {
@@ -600,8 +604,10 @@ pub(crate) fn start(
                 cwd: Some(dir.to_owned()),
                 fresh: true,
                 by: by.clone(),
+                base: None,
             },
         )
+        .inspect(crate::worktree::warn_of)
     } else {
         client::request_at(
             &socket,

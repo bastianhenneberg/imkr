@@ -79,19 +79,183 @@ pub fn main_root(from: &Path) -> Result<PathBuf> {
         .unwrap_or(top))
 }
 
-/// The worktree `name` of the repository `from` is in, and whether it is
-/// new: made on branch `name` (new, from the current commit, or the one
-/// there is) where `setup` says, or the one made before, wherever it is.
-pub fn create(from: &Path, name: &str, setup: &Setup) -> Result<(PathBuf, bool)> {
+/// Where the branch of a new worktree starts: `commit`, which `from`
+/// names (`origin/main`, `HEAD`, or the base asked for), and what the user
+/// should know about that choice.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Base {
+    pub commit: String,
+    pub from: String,
+    pub warning: Option<String>,
+}
+
+/// The upstream of the branch the main checkout `main` is on, e.g.
+/// `origin/main`, if it has one.
+fn upstream(main: &Path) -> Option<String> {
+    git(
+        main,
+        &[
+            "rev-parse",
+            "--abbrev-ref",
+            "--symbolic-full-name",
+            "@{upstream}",
+        ],
+    )
+    .ok()
+    .filter(|u| !u.is_empty())
+}
+
+fn is_ancestor(main: &Path, older: &str, newer: &str) -> bool {
+    git(main, &["merge-base", "--is-ancestor", older, newer]).is_ok()
+}
+
+/// Where a new branch in the repository whose main checkout is `main`
+/// starts, without asking the network: the main checkout's branch, as its
+/// upstream last fetched has it. The main checkout is not pulled by anyone,
+/// so its own `HEAD` lags; it is taken only when it holds all of the
+/// upstream already (local commits not pushed yet are kept that way), or
+/// when there is no upstream, with a warning then.
+pub fn base(main: &Path) -> Result<Base> {
+    let head = git(main, &["rev-parse", "--verify", "HEAD^{commit}"])?;
+    let local = |warning: Option<String>| Base {
+        commit: head.clone(),
+        from: "HEAD".to_owned(),
+        warning,
+    };
+    let Some(upstream) = upstream(main) else {
+        return Ok(local(Some(format!(
+            "{} has no upstream branch: the worktree starts from its local HEAD, which may be behind",
+            main.display()
+        ))));
+    };
+    let Ok(up) = git(
+        main,
+        &["rev-parse", "--verify", &format!("{upstream}^{{commit}}")],
+    ) else {
+        return Ok(local(Some(format!(
+            "{upstream} is not there: the worktree starts from the local HEAD, which may be behind"
+        ))));
+    };
+    if is_ancestor(main, &up, &head) {
+        return Ok(local(None));
+    }
+    let warning = (!is_ancestor(main, &head, &up)).then(|| {
+        let own = git(main, &["rev-list", "--count", &format!("{up}..{head}")])
+            .unwrap_or_else(|_| "some".to_owned());
+        format!(
+            "the main checkout and {upstream} have gone apart: the worktree starts from {upstream}, without the {own} local commit(s)"
+        )
+    });
+    Ok(Base {
+        commit: up,
+        from: upstream,
+        warning,
+    })
+}
+
+/// How long fetching the upstream may take before a worktree is made
+/// from what was fetched before.
+pub const FETCH_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Fetches the upstream of the main checkout's branch of the repository
+/// `from` is in, so that [`base`] finds it fresh; at most `within`, and
+/// never asking for a password. `None` when fetched or when there is
+/// nothing to fetch; else a warning to show loudly: the worktree then
+/// starts from what was fetched before. Run by clients, not the server:
+/// a slow network must not freeze a session.
+pub fn fetch_upstream(from: &Path, within: std::time::Duration) -> Option<String> {
+    let main = main_root(from).ok()?;
+    let upstream = upstream(&main)?;
+    let full = git(&main, &["rev-parse", "--symbolic-full-name", "@{upstream}"]).ok()?;
+    let branch = git(&main, &["symbolic-ref", "--short", "HEAD"]).ok()?;
+    let remote = git(&main, &["config", &format!("branch.{branch}.remote")]).ok()?;
+    let merge = git(&main, &["config", &format!("branch.{branch}.merge")]).ok()?;
+    if remote == "." {
+        return None;
+    }
+    let mut command = Command::new("git");
+    command
+        .arg("-C")
+        .arg(&main)
+        .args(["fetch", "--quiet", "--no-tags", &remote])
+        .arg(format!("+{merge}:{full}"))
+        .env("GIT_TERMINAL_PROMPT", "0");
+    let failed = match crate::client::output_within(command, "", Some(within)) {
+        Ok(Some(output)) if output.status.success() => return None,
+        // Git's first line says why; the rest is advice.
+        Ok(Some(output)) => String::from_utf8_lossy(&output.stderr)
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+            .unwrap_or("git failed")
+            .to_owned(),
+        Ok(None) => format!("no answer within {} s", within.as_secs()),
+        Err(e) => e.to_string(),
+    };
+    Some(format!(
+        "could not fetch {upstream} ({failed}): the worktree starts from {upstream} as last fetched, which may be behind"
+    ))
+}
+
+/// [`fetch_upstream`] before a worktree `name` of the repository `from` is
+/// in is made, warned of on stderr; not when it is there or its branch is,
+/// as those start where they are.
+pub fn fetch_for(from: &Path, name: &str) {
+    let Ok(main) = main_root(from) else {
+        return;
+    };
+    let branch = format!("refs/heads/{name}");
+    if find(&main, name).is_ok()
+        || git(&main, &["rev-parse", "--verify", "--quiet", &branch]).is_ok()
+    {
+        return;
+    }
+    if let Some(warning) = fetch_upstream(&main, FETCH_WITHIN) {
+        warn(&warning);
+    }
+}
+
+/// A warning about where a worktree starts, on stderr: stdout is what
+/// scripts read.
+pub fn warn(warning: &str) {
+    eprintln!("imkr: WARNING: {warning}");
+}
+
+/// The warning in a reply to `Request::Worktree`, shown.
+pub fn warn_of(reply: &serde_json::Value) {
+    if let Some(warning) = reply["warning"].as_str() {
+        warn(warning);
+    }
+}
+
+/// A worktree [`create`] found or made.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Made {
+    pub dir: PathBuf,
+    /// Made now, not found.
+    pub fresh: bool,
+    /// Where its branch starts, when the branch is new.
+    pub base: Option<Base>,
+}
+
+/// The worktree `name` of the repository `from` is in: made on branch
+/// `name` where `setup` says, or the one made before, wherever it is. A
+/// branch `name` there is checked out as it is; a new one starts at
+/// `base` if given, else where [`base`] says.
+pub fn create(from: &Path, name: &str, setup: &Setup, base: Option<&str>) -> Result<Made> {
     if !valid_name(name) {
         bail!("{name:?} is no branch name: letters, digits, - _ . and /");
     }
     let main = main_root(from)?;
     if let Ok(made) = find(&main, name) {
-        return Ok((made.dir, false));
+        return Ok(Made {
+            dir: made.dir,
+            fresh: false,
+            base: None,
+        });
     }
-    let base = base_for(&main, setup).context("the repository has no folder above it")?;
-    let dir = dir_for(&main, name, &base).context("the repository has no name")?;
+    let folder = base_for(&main, setup).context("the repository has no folder above it")?;
+    let dir = dir_for(&main, name, &folder).context("the repository has no name")?;
     if dir.symlink_metadata().is_ok() {
         // Two repositories of one name share a `dir` of their own.
         bail!(
@@ -99,10 +263,6 @@ pub fn create(from: &Path, name: &str, setup: &Setup) -> Result<(PathBuf, bool)>
             dir.display(),
             main.display()
         );
-    }
-    if let Some(parent) = dir.parent() {
-        std::fs::create_dir_all(parent)
-            .with_context(|| format!("cannot make {}", parent.display()))?;
     }
     let path = dir.to_string_lossy().into_owned();
     let branch_exists = git(
@@ -115,12 +275,46 @@ pub fn create(from: &Path, name: &str, setup: &Setup) -> Result<(PathBuf, bool)>
         ],
     )
     .is_ok();
-    if branch_exists {
-        git(&main, &["worktree", "add", &path, name])?;
+    let start = if branch_exists {
+        None
+    } else if let Some(asked) = base {
+        let commit = git(
+            &main,
+            &["rev-parse", "--verify", &format!("{asked}^{{commit}}")],
+        )
+        .with_context(|| format!("{asked} is no commit"))?;
+        Some(Base {
+            commit,
+            from: asked.to_owned(),
+            warning: None,
+        })
     } else {
-        git(&main, &["worktree", "add", "-b", name, &path])?;
+        Some(self::base(&main)?)
+    };
+    if let Some(parent) = dir.parent() {
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("cannot make {}", parent.display()))?;
     }
-    Ok((dir, true))
+    match &start {
+        None => git(&main, &["worktree", "add", &path, name])?,
+        Some(start) => git(
+            &main,
+            &[
+                "worktree",
+                "add",
+                "--no-track",
+                "-b",
+                name,
+                &path,
+                &start.commit,
+            ],
+        )?,
+    };
+    Ok(Made {
+        dir,
+        fresh: true,
+        base: start,
+    })
 }
 
 /// What a new worktree gets besides its checkout, from `[worktree]`
@@ -557,21 +751,27 @@ mod tests {
             "start",
         ]);
         let setup = Setup::default();
-        let (dir, fresh) = create(&repo.join("."), "feature", &setup).unwrap();
+        let Made { dir, fresh, .. } = create(&repo.join("."), "feature", &setup, None).unwrap();
         assert!(fresh);
         let base = base.canonicalize().unwrap();
         assert_eq!(dir, base.join(".worktrees/api/feature"));
         assert!(dir.join(".git").exists());
         // Again, also from inside the worktree: the same one.
         assert_eq!(
-            create(&dir, "feature", &setup).unwrap(),
-            (dir.clone(), false)
+            create(&dir, "feature", &setup, None).unwrap(),
+            Made {
+                dir: dir.clone(),
+                fresh: false,
+                base: None
+            }
         );
-        assert!(create(&repo, "a b", &setup).is_err());
+        assert!(create(&repo, "a b", &setup, None).is_err());
 
         // One made next to the repository the old way is still the one.
         run(&["worktree", "add", "-q", "-b", "old", "../api--old"]);
-        let (old, fresh) = create(&repo, "old", &setup).unwrap();
+        let Made {
+            dir: old, fresh, ..
+        } = create(&repo, "old", &setup, None).unwrap();
         assert_eq!((old.clone(), fresh), (base.join("api--old"), false));
         let names: Vec<_> = list(&repo).unwrap().into_iter().map(|w| w.name).collect();
         assert_eq!(names.len(), 2);
@@ -583,7 +783,7 @@ mod tests {
             dir: Some(base.join("own").to_string_lossy().into_owned()),
             ..Setup::default()
         };
-        let (mine, _) = create(&repo, "mine", &own).unwrap();
+        let mine = create(&repo, "mine", &own, None).unwrap().dir;
         assert_eq!(mine, base.join("own/api/mine"));
         let other = base.join("elsewhere/api");
         std::fs::create_dir_all(&other).unwrap();
@@ -611,12 +811,131 @@ mod tests {
                     .success()
             );
         }
-        let clash = create(&other, "mine", &own).unwrap_err();
+        let clash = create(&other, "mine", &own, None).unwrap_err();
         assert!(
             format!("{clash:#}").contains("is there already"),
             "{clash:#}"
         );
         let _ = std::fs::remove_dir_all(base);
+    }
+
+    /// `git -C dir args…` as user t, its output; panics when it fails.
+    fn git_ok(dir: &Path, args: &[&str]) -> String {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    }
+
+    #[test]
+    fn a_new_worktree_starts_from_the_upstream_fetched_not_the_stale_main() {
+        let base = crate::testdir::root().join(format!("imkr-wt-base-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let base = base.canonicalize().unwrap();
+        let (origin, seed, repo) = (base.join("origin.git"), base.join("seed"), base.join("api"));
+        git_ok(&base, &["init", "-q", "--bare", "-b", "main", "origin.git"]);
+        git_ok(&base, &["clone", "-q", &origin.to_string_lossy(), "seed"]);
+        git_ok(&seed, &["commit", "-q", "--allow-empty", "-m", "one"]);
+        git_ok(&seed, &["push", "-q", "origin", "HEAD:main"]);
+        git_ok(&base, &["clone", "-q", &origin.to_string_lossy(), "api"]);
+        let one = git_ok(&repo, &["rev-parse", "HEAD"]);
+        // Upstream moves on; the main checkout is neither pulled nor fetched.
+        git_ok(&seed, &["commit", "-q", "--allow-empty", "-m", "two"]);
+        git_ok(&seed, &["push", "-q", "origin", "HEAD:main"]);
+        let two = git_ok(&seed, &["rev-parse", "HEAD"]);
+        assert_eq!(base_of(&repo).commit, one, "nothing fetched yet");
+
+        assert_eq!(fetch_upstream(&repo, FETCH_WITHIN), None);
+        let setup = Setup::default();
+        let made = create(&repo, "bee", &setup, None).unwrap();
+        let start = made.base.unwrap();
+        assert_eq!(
+            (start.commit.as_str(), start.from.as_str(), start.warning),
+            (two.as_str(), "origin/main", None)
+        );
+        assert_eq!(git_ok(&made.dir, &["rev-parse", "HEAD"]), two);
+        // The main checkout is not touched: its main stays where it was,
+        // and the bee's branch does not push to main.
+        assert_eq!(git_ok(&repo, &["rev-parse", "main"]), one);
+        assert!(git(&repo, &["config", "--get", "branch.bee.merge"]).is_err());
+
+        // Asked for a base: that one, without a word.
+        let asked = create(&repo, "asked", &setup, Some(one.as_str()))
+            .unwrap()
+            .base
+            .unwrap();
+        assert_eq!((asked.commit, asked.warning), (one.clone(), None));
+
+        // Local commits not pushed yet: the main checkout holds all of
+        // upstream and more, so it is the start.
+        git_ok(&repo, &["merge", "-q", "--ff-only", "origin/main"]);
+        git_ok(&repo, &["commit", "-q", "--allow-empty", "-m", "mine"]);
+        let mine = git_ok(&repo, &["rev-parse", "HEAD"]);
+        let ahead = base_of(&repo);
+        assert_eq!(
+            (ahead.commit, ahead.from, ahead.warning),
+            (mine, "HEAD".into(), None)
+        );
+
+        // Gone apart: upstream, said loudly.
+        git_ok(&seed, &["commit", "-q", "--allow-empty", "-m", "three"]);
+        git_ok(&seed, &["push", "-q", "origin", "HEAD:main"]);
+        assert_eq!(fetch_upstream(&repo, FETCH_WITHIN), None);
+        let apart = base_of(&repo);
+        assert_eq!(apart.commit, git_ok(&seed, &["rev-parse", "HEAD"]));
+        let said = apart.warning.unwrap();
+        assert!(said.contains("without the 1 local commit"), "{said}");
+
+        // The remote gone: a loud warning, the worktree from what was
+        // fetched before.
+        git_ok(
+            &repo,
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                &base.join("gone.git").to_string_lossy(),
+            ],
+        );
+        let failed = fetch_upstream(&repo, FETCH_WITHIN).unwrap();
+        assert!(failed.contains("could not fetch origin/main"), "{failed}");
+
+        // A remote that never answers: given up at the deadline.
+        git_ok(
+            &repo,
+            &["remote", "set-url", "origin", "ssh://nowhere.invalid/x.git"],
+        );
+        git_ok(&repo, &["config", "core.sshCommand", "sleep 5 #"]);
+        let asked_at = std::time::Instant::now();
+        let slow = fetch_upstream(&repo, std::time::Duration::from_millis(500)).unwrap();
+        assert!(slow.contains("no answer within"), "{slow}");
+        assert!(asked_at.elapsed() < std::time::Duration::from_secs(4));
+
+        // No remote at all: the local HEAD, with a warning.
+        let alone = base.join("alone");
+        git_ok(&base, &["init", "-q", "alone"]);
+        git_ok(&alone, &["commit", "-q", "--allow-empty", "-m", "s"]);
+        assert_eq!(fetch_upstream(&alone, FETCH_WITHIN), None);
+        let made = create(&alone, "bee", &setup, None).unwrap();
+        let local = made.base.unwrap();
+        assert_eq!(local.commit, git_ok(&alone, &["rev-parse", "HEAD"]));
+        assert_eq!(local.from, "HEAD");
+        assert!(local.warning.unwrap().contains("has no upstream"));
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    fn base_of(repo: &Path) -> Base {
+        base(&main_root(repo).unwrap()).unwrap()
     }
 
     #[test]
@@ -680,7 +999,7 @@ mod tests {
         let setup = setup_for(&repo, &global).unwrap();
         assert_eq!(setup.copy, ["config/none", ".env*"]);
         assert_eq!(setup.dir, None);
-        let (dir, _) = create(&repo, "feature", &setup).unwrap();
+        let dir = create(&repo, "feature", &setup, None).unwrap().dir;
         let done = prepare(&repo, &dir, &setup).unwrap();
         assert_eq!(done, ["copied .env", "copied .env.local", "linked cache"]);
         assert_eq!(
