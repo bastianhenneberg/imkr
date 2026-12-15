@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.201 — 2026-12-16
 
 - Android app: text in a pane can be marked and copied. A long press marks the word under the
   finger, a path or a link whole: a link Claude Code broke over full lines is marked whole too
