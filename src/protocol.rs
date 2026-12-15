@@ -1325,7 +1325,7 @@ pub struct Ping {
     pub from: String,
     /// The bee's session, which is what the keeper calls it.
     pub bee: String,
-    /// `done` or `waiting`.
+    /// `done`. A server before #1865 kept `waiting` here as well.
     pub word: String,
     /// Seconds since 1970.
     pub at: u64,

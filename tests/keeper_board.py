@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """End to end: a bee's done goes to its keeper's board and not into
 its conversation, the keeper hears of it in one line (with the user's next
-prompt, or after resting), blocked still comes in whole, and the question
+prompt, or after resting), a bee waiting for its own background jobs is not
+in that line (#1865), blocked still comes in whole, and the question
 board counts, shows and closes questions. Run after cargo build:
 
     python3 tests/keeper_board.py [path/to/imkr]
@@ -169,6 +170,25 @@ def run(binary):
             check('(3) to a resting keeper after a while, by itself', came, got('keeper'))
             time.sleep(DIGEST_AFTER + 5)
             check('(3) once', len(in_chat('bees that stopped')) == before + 1, in_chat('bees'))
+
+            # (3b) Waiting for a job of its own (#1865): on the board, but no
+            # bee that stopped, so a resting keeper gets no line about it.
+            # When the job is over and it stops, it is done and told.
+            assert keeper_resting()
+            before = len(in_chat('bees that stopped'))
+            cli('msg', bee, 'AUFTRAG-3 JOBS')
+            waits = until(lambda: any('waits for its background jobs' in n['text']
+                                      for n in notes(keeper, 'status')), 60)
+            check('(3b) a bee waiting for its jobs stands on the board', waits,
+                  notes(keeper, 'status')[-1:])
+            time.sleep(DIGEST_AFTER + 15)
+            check('(3b) and the keeper is not told it stopped',
+                  len(in_chat('bees that stopped')) == before, in_chat('bees that stopped'))
+            do('bee', 'jobs-end')
+            came = until(lambda: len(in_chat('bees that stopped')) > before, DIGEST_AFTER + 60)
+            line = in_chat('bees that stopped')[-1:]
+            check('(3b) once its jobs are over and it stops, it is told done',
+                  came and 'bee done' in line[0] and 'waiting' not in line[0], line)
 
             # (4) Blocked still comes in whole.
             assert keeper_resting()

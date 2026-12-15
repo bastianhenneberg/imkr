@@ -7,6 +7,12 @@
   than its 300 ms, connected and hung up without a byte (or never connected), and the fake went
   back to `accept()` with no end. It now serves until the test says the exchange is over, then
   ends with what came; a test that needs the request fails with what came instead (#1866).
+- Keeper: a bee waiting for a background job of its own (Claude Code's "1 shell still running")
+  is no longer named in the keeper's line "bees that stopped and have not written to you". It
+  had not stopped: one bee was named there as waiting four times in one task, and went on by
+  itself each time. The waiting still stands in the keeper's message pane (`imkr mail`), and the
+  bee is told as done once it really stops. Agents whose background work imkr cannot see are
+  told as before (#1865).
 
 ## 0.21.197 — 2026-12-15
 

@@ -1080,12 +1080,15 @@ is done: …`), and the keeper gets one line for all bees that stopped — names
 what they said:
 
 ```
-[imkr] bees that stopped and have not written to you: api-fix done, docs waiting (what they said: imkr mail)
+[imkr] bees that stopped and have not written to you: api-fix done, docs done (what they said: imkr mail)
 ```
 
 It rides along with your next prompt to the keeper, unseen in the conversation, or, when the
 keeper rests, comes by itself after ten minutes (`keeper_digest_after`, in seconds), once. A bee
-that wrote to its keeper in that turn is not in it: the keeper has its word. *Blocked* and
+that wrote to its keeper in that turn is not in it: the keeper has its word. Nor is a bee whose
+turn is over while a job of its own still runs in the background (*waiting*): it has not stopped,
+it takes the job up by itself when it ends, and is told as done when it really stops. Its
+waiting stands in the message pane all the same. *Blocked* and
 *failed* come in whole as before — the keeper has to act on them. This happens at the keeper's
 end, so bees with an older imkr and on other machines are covered too. The setting *Bee
 done/waiting into the keeper's chat* (`keeper_pings_in_chat`) brings back the old way.

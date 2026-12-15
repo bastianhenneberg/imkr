@@ -984,7 +984,7 @@ impl App {
     }
 
     /// Puts a bee's done or waiting on its keeper's board instead of into
-    /// its conversation: a note in the message pane and a ping
+    /// its conversation: a note in the message pane, and for a done a ping
     /// the keeper is told of in one line later. `None` for a message that
     /// goes in as before — blocked, failed, anything a bee writes itself,
     /// or every one with `keeper_pings_in_chat`.
@@ -996,8 +996,12 @@ impl App {
         let seq = self.note_what(pane, from, false, text, protocol::MailWhat::Status, None);
         self.pings
             .retain(|p| !crate::cli::same_address(&p.from, from));
-        // Done and wrote to the keeper itself: the keeper has its word.
-        if word != "wrote" {
+        // Only a bee that stopped goes into the one line. Done and wrote to
+        // the keeper itself: the keeper has its word. Waiting for a job of
+        // its own: it has not stopped, it goes on by itself when the job
+        // ends, and tells again then — named as stopped, it reached its
+        // keeper four times in one task (#1865). It stays on the board.
+        if word == "done" {
             self.pings.push(protocol::Ping {
                 pane,
                 from: from.to_owned(),
@@ -1680,14 +1684,51 @@ mod tests {
             word: word.to_owned(),
             at: 1,
         };
-        let (a, b) = (ping("crm-move", "done"), ping("fragen", "waiting"));
+        let (a, b) = (ping("crm-move", "done"), ping("fragen", "done"));
         let line = digest_line(&[&a, &b]);
         assert_eq!(
             line,
-            "[imkr] bees that stopped and have not written to you: crm-move done, fragen waiting \
+            "[imkr] bees that stopped and have not written to you: crm-move done, fragen done \
              (what they said: imkr mail)"
         );
         assert!(board_ping(&line).is_none(), "the digest itself is no ping");
+    }
+
+    /// A bee waiting for a job of its own stands on its keeper's board
+    /// but is no bee that stopped: it is not in the one line, and alone it
+    /// brings none (#1865: four times "feed-wackler waiting" for a bee
+    /// that went on by itself each time). Its waiting takes the place of
+    /// a done it had before; a done after it is told as before.
+    #[test]
+    fn a_bee_waiting_for_its_own_job_is_not_told_as_stopped() {
+        let (mut app, _rx) = crate::app::App::for_test();
+        let (waits, done) = ("claude@m:feed/0", "claude@m:docs/0");
+        let note = |bee, from, word, said| keeper_note(bee, from, word, Some(said), false);
+        let waiting = note("feed", waits, "waiting", "1 shell");
+        assert!(
+            app.board_message(0, waits, &waiting).is_some(),
+            "on the board"
+        );
+        assert_eq!(app.take_digest(0, Duration::ZERO), None);
+        app.board_message(0, done, &note("docs", done, "done", "FERTIG"));
+        app.board_message(0, waits, &waiting);
+        assert_eq!(
+            app.take_digest(0, Duration::ZERO).as_deref(),
+            Some(
+                "[imkr] bees that stopped and have not written to you: docs done \
+                 (what they said: imkr mail)"
+            )
+        );
+        // Done, then at work again and waiting: no longer done.
+        app.board_message(0, waits, &note("feed", waits, "done", "FERTIG"));
+        app.board_message(0, waits, &waiting);
+        assert_eq!(app.take_digest(0, Duration::ZERO), None);
+        // It really stops after its job: told.
+        app.board_message(0, waits, &note("feed", waits, "done", "FERTIG"));
+        assert!(
+            app.take_digest(0, Duration::ZERO)
+                .is_some_and(|line| line.contains(": feed done (")),
+        );
     }
 
     /// What the keeper reads: who, which stop, what it said last
