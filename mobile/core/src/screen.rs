@@ -6,6 +6,7 @@
 //! for Android and iPhone.
 
 use serde::Deserialize;
+use unicode_width::UnicodeWidthChar;
 
 /// A pane's text, lines joined by `\n`, and how parts of it look.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -25,6 +26,23 @@ pub struct PaneScreen {
     /// the machine's imkr is too old to say.
     #[uniffi(default = None)]
     pub screen_top: Option<u32>,
+    /// The terminal cells of `text` that are not one char one column wide,
+    /// in order: a char two columns wide (emoji, CJK), or a char that others
+    /// are drawn over (U+FE0F, accents, the joiner between emoji). A
+    /// phone's fonts draw them at widths of their own; an app draws each
+    /// into its columns, so the text after it stays in its column. Every
+    /// other char of `text` is one column.
+    #[uniffi(default = [])]
+    pub cells: Vec<PaneCells>,
+}
+
+/// A stretch of [`PaneScreen::text`] that is one terminal cell, `columns`
+/// wide: UTF-16 offsets, `start` included, `end` not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct PaneCells {
+    pub start: u32,
+    pub end: u32,
+    pub columns: u32,
 }
 
 /// The cursor in [`PaneScreen::text`]: at UTF-16 offset `offset`, never
@@ -197,6 +215,7 @@ pub(crate) fn screen(
     top: Option<usize>,
 ) -> PaneScreen {
     let mut spans = Vec::new();
+    let mut cells = Vec::new();
     let mut shown_cursor = None;
     let mut line_start = 0;
     let no_runs = Vec::new();
@@ -237,6 +256,7 @@ pub(crate) fn screen(
                 underline: attrs & UNDERLINE != 0,
             });
         }
+        odd_cells(line, line_start, &mut cells);
         line_start += offsets[chars] + 1;
     }
     let lines = text.split('\n').count();
@@ -245,7 +265,45 @@ pub(crate) fn screen(
         spans,
         cursor: shown_cursor,
         screen_top: top.map(|top| u32::try_from(top.min(lines)).unwrap_or(u32::MAX)),
+        cells,
     }
+}
+
+/// Adds the cells of `line`, which begins at UTF-16 offset `start` of the
+/// text, that are not one char one column to `cells`. The machine's
+/// terminal (alacritty, src/term.rs) counts as here, with the same
+/// `unicode-width`: a char takes its width in columns, one of width zero
+/// is drawn over the cell before it.
+fn odd_cells(line: &str, start: usize, cells: &mut Vec<PaneCells>) {
+    if line.is_ascii() {
+        return;
+    }
+    let offset = |at: usize| u32::try_from(start + at).unwrap_or(u32::MAX);
+    // The cell being read: where it begins, its columns, its chars.
+    let mut cell: Option<(usize, usize, usize)> = None;
+    let mut at = 0;
+    let mut close = |cell: Option<(usize, usize, usize)>, end: usize| {
+        if let Some((from, columns, chars)) = cell
+            && (columns != 1 || chars != 1)
+        {
+            cells.push(PaneCells {
+                start: offset(from),
+                end: offset(end),
+                columns: u32::try_from(columns).unwrap_or(u32::MAX),
+            });
+        }
+    };
+    for c in line.chars() {
+        match (c.width().unwrap_or(0), cell.as_mut()) {
+            (0, Some((_, _, chars))) => *chars += 1,
+            (columns, _) => {
+                close(cell, at);
+                cell = Some((at, columns, 1));
+            }
+        }
+        at += c.len_utf16();
+    }
+    close(cell, at);
 }
 
 #[cfg(test)]
@@ -393,5 +451,28 @@ mod tests {
         );
         let old = r#"{"text":"$ ","styles":[[]],"cursor":[0,2]}"#;
         assert_eq!(crate::client::pane_screen(old).unwrap().screen_top, None);
+    }
+
+    /// The cells a phone's fonts draw at widths of their own: an emoji two
+    /// columns, a cloud with U+FE0F one (as the terminal counts it), each
+    /// emoji of a family two with its joiner, an accent over its letter.
+    /// Nerd Font icons, box rules and ASCII are one char one column.
+    #[test]
+    fn cells_that_are_not_one_char_one_column() {
+        let cells = |text: &str| {
+            screen(text.into(), &[], None, None)
+                .cells
+                .into_iter()
+                .map(|c| (c.start, c.end, c.columns))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(cells("$ ls\n\u{e0b6}\u{f07b7} \u{2500}\u{276f}"), vec![]);
+        assert_eq!(cells("a\u{1f310}b"), vec![(1, 3, 2)]);
+        assert_eq!(cells("x\n\u{2601}\u{fe0f} 中"), vec![(2, 4, 1), (5, 6, 2)]);
+        assert_eq!(
+            cells("\u{1f468}\u{200d}\u{1f469}"),
+            vec![(0, 3, 2), (3, 5, 2)]
+        );
+        assert_eq!(cells("e\u{301}!"), vec![(0, 2, 1)]);
     }
 }
