@@ -145,4 +145,20 @@ class PaneColumnsTest {
                     PaneCells(LINE + range.first.toUInt(), LINE + range.second.toUInt(), columns)
                 }
     }
+
+    /**
+     * A finger among the blanks a wide char is laid out as takes the edge of
+     * the char nearer to it: marked text never holds half a char.
+     */
+    @Test
+    fun `an offset among a wide char's blanks is the char's nearer edge`() {
+        val screen = Screen(density = 1f, size = 100f)
+        val text = "a\u4E2Db\uD83C\uDF0Dc"
+        val cells = listOf(PaneCells(1u, 2u, 2u), PaneCells(3u, 5u, 2u))
+        val pane = screen.columns.layout(text, emptyList(), cells)
+        // Laid out: a, two blanks, b, two blanks, c.
+        assertEquals(listOf(0, 1, 2, 2, 3, 5, 5, 6), (0..7).map { pane.inText(it) })
+        // And back: every offset in the text where it is laid out.
+        assertEquals(listOf(0, 1, 3, 4, 4, 6, 7), (0..6).map { pane.laidOut(it) })
+    }
 }

@@ -219,6 +219,21 @@ class PaneLayout internal constructor(
     fun laidOut(offset: Int) = shift(places, offset)
 
     /**
+     * [offset] in [text] as an offset in the pane's text: one among a
+     * place's blanks is the edge of its glyph nearer to it, never inside it.
+     */
+    fun inText(offset: Int): Int {
+        val before = -places.binarySearch { if (it.laidOut <= offset) -1 else 1 } - 2
+        val place = places.getOrNull(before) ?: return offset
+        val into = offset - place.laidOut
+        return when {
+            into >= place.columns -> place.end + into - place.columns
+            into * 2 < place.columns -> place.start
+            else -> place.end
+        }
+    }
+
+    /**
      * Draws it, the glyphs only of the places on lines from [top] to [bottom]
      * (its pixels, what is seen of it): [color] instead of the text's own
      * colours, if specified.

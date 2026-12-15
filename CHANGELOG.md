@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Android app: text in a pane can be marked and copied. A long press marks the word under the
+  finger, a path or a link whole: a link Claude Code broke over full lines is marked whole too
+  and copied as one, brackets, quotes and a full stop around it left out. Honey handles move
+  its ends, over more lines and, after moving the text, past the screen; the phone's menu offers
+  Copy and Select all (the 200 lines the phone holds). Copied lines lose the blanks at their
+  end, wide characters and emoji come once each. While text is marked the pane holds still and
+  a swipe past it does not scroll the program; a tap or Back ends it.
+
 ## 0.21.200 — 2026-12-15
 
 - `imkr msg` to a machine out of reach could end without a word instead of keeping the message
