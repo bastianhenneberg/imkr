@@ -1,6 +1,7 @@
 # On the phone
 
-`imkr remote` shows this machine's sessions on a phone, in the Android app (see below) or in
+`imkr remote` shows this machine's sessions on a phone, in the Android app (see below; an
+iPhone app is beginning) or in
 a browser: the agents that wait for
 you or are done, with their last lines and buttons to answer (`1`, `2`, `y`, Enter, Esc, or a
 line of text), every session with its windows and panes, and any pane as a terminal (xterm.js)
@@ -591,6 +592,36 @@ tells the asking machine that it may ask. How far it got with each machine is ke
 `live-taken.json` (0600), under the spool's lock, so several sessions asking the same machine and
 a restart give each event once. A machine met for the first time gives nothing older than the
 meeting.
+
+### The Apple app (iPhone, a beginning)
+
+`apple/` holds a first iPhone app (SwiftUI, iOS 17 and later) on the same Rust core as the
+Android app (`mobile/core`, through UniFFI): it pairs, lists the sessions and shows a pane live.
+It is not released yet and runs in the iOS simulator only; there is no signed build for a phone.
+
+- **Pairing**: paste the link `imkr remote pair` prints, or scan its QR code with the app's own
+  camera button (iOS opens a scanned `http://` link in Safari, never in an app, so the camera
+  app cannot hand it over as it does on Android). The app shows the machine's address and the
+  certificate's SHA-256 as `imkr remote pair` prints them, and pairs after a tap on *Pair*. The
+  pairing is kept in the Keychain for this device only: not in a backup, not on another device.
+  *Forget this pairing* (in the session list's menu) deletes it; the machine keeps its entry
+  until `imkr remote forget NAME` there.
+- **Sessions**: grouped by machine, keepers flagged and first, each with its agents' states as
+  dots and its panes under it; live over the machine's state stream, with the connection's
+  problem above the last known list while it is away.
+- **A pane**: its screen live, with its colours, at the phone's size while it is shown (as
+  *Phone size* on Android) and given back when you leave; an input line with Send and a key
+  bar (Esc, Tab, arrows, Enter, Ctrl-C). A menu switches between the session's panes.
+- Leaving the app covers it, so the app switcher's picture shows no pane and no pairing code.
+
+Building and checking it needs a Mac with Xcode: `apple/build.sh` builds the core for the
+simulator and its Swift bindings, generates the Xcode project with XcodeGen (`apple/project.yml`;
+the project is not committed), and runs `swift-format lint`, the build (Swift 6, strict
+concurrency, warnings as errors), the unit tests and the UI tests in a simulator of its own
+(*imkr iPhone 18 Pro*, shut down at the end). The UI tests pair with a private imkr world on the
+Mac (`apple/testworld.py`: its own HOME and socket, `imkr remote` on loopback) and type into one
+of its panes. With `xcode-select` pointing at the Command Line Tools the script takes Xcode from
+`/Applications/Xcode.app`.
 
 ### The same page in AI Brain
 

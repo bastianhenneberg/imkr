@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- iPhone app, a beginning (`apple/`, SwiftUI, iOS 17 and later): on the same Rust core as the
+  Android app, it pairs with `imkr remote` (the link pasted, or its QR code scanned in the app;
+  the certificate pinned as on Android, the pairing in the Keychain for this device only), lists
+  the sessions live, and shows a pane live at the phone's size with an input line and a key bar.
+  It runs in the iOS simulator only for now and is not released. `apple/build.sh` (on a Mac with
+  Xcode) builds the core and its Swift bindings, generates the Xcode project with XcodeGen and
+  runs swift-format, the build with warnings as errors, the unit tests and UI tests that pair
+  with a private imkr world. The core's Swift bindings name its `State` record `MachineState`;
+  Kotlin is unchanged.
+
 ## 0.21.198 — 2026-12-15
 
 - Tests: the fake speech-to-text service of the dictation tests no longer waits forever for a

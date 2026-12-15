@@ -10,4 +10,6 @@ commands = [
     # The Android app: Rust core for Android, bindings, ktlint, detekt, Lint,
     # unit and UI tests, debug and minified release APKs.
     "android/build.sh",
+    # Not listed: apple/build.sh (the iPhone app) needs a Mac with Xcode,
+    # which review bees on Linux do not have.
 ]
