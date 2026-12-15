@@ -4,3 +4,12 @@
 android = true
 # `val` fields: records are stable for Compose and immutable in Kotlin.
 generate_immutable_records = true
+
+[bindings.swift]
+# `let` fields, as Kotlin's `val`: a record is a value the views only read.
+generate_immutable_records = true
+
+[bindings.swift.rename]
+# SwiftUI's property wrapper is `State`: a record of the same name makes
+# every `@State` in a view that imports the core ambiguous.
+State = "MachineState"
