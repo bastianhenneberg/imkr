@@ -409,51 +409,119 @@ pub(crate) mod tests {
 
     /// A speech-to-text service on a port of its own that takes one request
     /// and answers it with `status` and `body` after `delay`; what it got
-    /// comes out of the handle. The port was free a moment ago and may still
-    /// be known elsewhere: a connection that hangs up without a request is
-    /// someone else's waiting for their own server, and passed over.
+    /// comes out of [`Served`]. The port was free a moment ago and may still
+    /// be known elsewhere: a connection that ends without a whole request is
+    /// someone else's waiting for their own server, or a client that gave up
+    /// before its request was out, and passed over.
     pub(crate) fn fake_service(
         status: u16,
         body: &'static str,
         delay: Duration,
-    ) -> (String, std::thread::JoinHandle<Got>) {
+    ) -> (String, Served) {
+        use std::sync::atomic::Ordering;
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
         let addr = listener.local_addr().unwrap();
-        let served = std::thread::spawn(move || {
-            let (stream, mut reader, mut got) = loop {
-                let (stream, _) = listener.accept().unwrap();
-                stream
-                    .set_read_timeout(Some(Duration::from_secs(10)))
-                    .unwrap();
-                let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
-                let mut got = Got::default();
-                if reader.read_line(&mut got.line).unwrap() > 0 {
-                    break (stream, reader, got);
-                }
-            };
+        let over = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let ended = std::sync::Arc::clone(&over);
+        let handle = std::thread::spawn(move || {
+            let mut passed = Vec::new();
             loop {
-                let mut line = String::new();
-                reader.read_line(&mut line).unwrap();
-                if line.trim().is_empty() {
-                    break;
+                // Read before the accept: once the exchange is over, every
+                // connection the client made waits in the backlog already,
+                // and an empty backlog stays empty.
+                let over = ended.load(Ordering::SeqCst);
+                let stream = match listener.accept() {
+                    Ok((stream, _)) => stream,
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        if over {
+                            return Err(passed);
+                        }
+                        std::thread::sleep(Duration::from_millis(5));
+                        continue;
+                    }
+                    Err(e) => panic!("the fake service cannot accept: {e}"),
+                };
+                match request(&stream) {
+                    Ok(got) => {
+                        std::thread::sleep(delay);
+                        let mut stream = stream;
+                        let _ = write!(
+                            stream,
+                            "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\n\
+                             Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        );
+                        return Ok(got);
+                    }
+                    Err(e) => passed.push(e.to_string()),
                 }
-                let (k, v) = line.split_once(':').unwrap();
-                got.headers.push((k.trim().to_owned(), v.trim().to_owned()));
             }
-            let length: usize = got.header("content-length").unwrap().parse().unwrap();
-            got.body = vec![0; length];
-            reader.read_exact(&mut got.body).unwrap();
-            std::thread::sleep(delay);
-            let mut stream = stream;
-            let _ = write!(
-                stream,
-                "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
-                 Connection: close\r\n\r\n{body}",
-                body.len()
-            );
-            got
         });
-        (format!("http://{addr}"), served)
+        (format!("http://{addr}"), Served { handle, over })
+    }
+
+    /// The request on `stream`, read whole: line, headers, body.
+    fn request(stream: &std::net::TcpStream) -> std::io::Result<Got> {
+        use std::io::{Error, ErrorKind};
+        // An accepted socket keeps the listener's mode on some systems.
+        stream.set_nonblocking(false)?;
+        stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+        let mut reader = std::io::BufReader::new(stream);
+        let mut got = Got::default();
+        if reader.read_line(&mut got.line)? == 0 {
+            return Err(Error::new(
+                ErrorKind::UnexpectedEof,
+                "hung up before a request",
+            ));
+        }
+        loop {
+            let mut line = String::new();
+            if reader.read_line(&mut line)? == 0 {
+                return Err(Error::new(
+                    ErrorKind::UnexpectedEof,
+                    "hung up in the headers",
+                ));
+            }
+            if line.trim().is_empty() {
+                break;
+            }
+            let (k, v) = line
+                .split_once(':')
+                .ok_or_else(|| Error::new(ErrorKind::InvalidData, format!("header {line:?}")))?;
+            got.headers.push((k.trim().to_owned(), v.trim().to_owned()));
+        }
+        let length: usize = got
+            .header("content-length")
+            .and_then(|l| l.parse().ok())
+            .ok_or_else(|| Error::new(ErrorKind::InvalidData, "no Content-Length"))?;
+        got.body = vec![0; length];
+        reader.read_exact(&mut got.body)?;
+        Ok(got)
+    }
+
+    /// A fake service at work. It serves until the test says the exchange
+    /// is over, so it ends even when no request ever comes: a client that
+    /// gives up before it connects, or connects and hangs up, leaves it
+    /// nothing to wait for.
+    pub(crate) struct Served {
+        handle: std::thread::JoinHandle<Result<Got, Vec<String>>>,
+        over: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    impl Served {
+        /// The request, if a whole one came. Call it once the client has
+        /// ended: what it sent is all there then.
+        pub(crate) fn got(self) -> Result<Got, Vec<String>> {
+            self.over.store(true, std::sync::atomic::Ordering::SeqCst);
+            self.handle.join().unwrap()
+        }
+
+        /// The request, which must have come whole.
+        pub(crate) fn join(self) -> Got {
+            self.got()
+                .unwrap_or_else(|passed| panic!("no whole request came, only {passed:?}"))
+        }
     }
 
     fn setting(url: &str, api: Api) -> Transcribe {
@@ -478,7 +546,7 @@ pub(crate) mod tests {
         asked.model = Some("large-v3".into());
         asked.prompt = Some("Keeper, Pane, rebasen".into());
         assert_eq!(transcribe(&asked, WAV).unwrap(), "Der Keeper soll pushen.");
-        let got = served.join().unwrap();
+        let got = served.join();
         assert_eq!(got.line.trim(), "POST /v1/audio/transcriptions HTTP/1.1");
         assert!(
             got.header("content-type")
@@ -505,7 +573,7 @@ pub(crate) mod tests {
         // Its form has no field for it: not sent, the service would refuse.
         asked.prompt = Some("Keeper".into());
         assert_eq!(transcribe(&asked, WAV).unwrap(), "Pane rebasen");
-        let got = served.join().unwrap();
+        let got = served.join();
         assert_eq!(got.line.trim(), "POST /transcribe HTTP/1.1");
         assert_eq!(got.field("audio").unwrap(), WAV);
         assert_eq!(got.field("language").unwrap(), b"de");
@@ -522,7 +590,7 @@ pub(crate) mod tests {
             let mut asked = setting(&url, Api::Openai);
             asked.language = language;
             transcribe(&asked, WAV).unwrap();
-            let got = served.join().unwrap();
+            let got = served.join();
             assert_eq!(got.field("language"), None);
             assert_eq!(got.field("model").unwrap(), b"whisper-1");
             assert_eq!(got.line.trim(), "POST / HTTP/1.1");
@@ -544,7 +612,7 @@ pub(crate) mod tests {
         let mut asked = setting(&url, Api::Openai);
         asked.api_key_file = Some(file.display().to_string());
         let failure = transcribe(&asked, WAV).unwrap_err();
-        let got = served.join().unwrap();
+        let got = served.join();
         assert_eq!(got.header("authorization"), Some("Bearer sk-secret-123"));
         assert!(!failure.to_string().contains("sk-secret"), "{failure}");
         assert!(
@@ -563,7 +631,7 @@ pub(crate) mod tests {
     fn a_failing_service_is_said_with_its_words() {
         let (url, served) = fake_service(500, r#"{"detail":"CUDA out of memory"}"#, Duration::ZERO);
         let failure = transcribe(&setting(&url, Api::WhisperService), WAV).unwrap_err();
-        served.join().unwrap();
+        served.join();
         let Failure::Refused { status, detail, at } = &failure else {
             panic!("{failure:?}")
         };
@@ -583,18 +651,44 @@ pub(crate) mod tests {
         drop(std::net::TcpStream::connect(addr).unwrap());
         let said = transcribe(&setting(&url, Api::Openai), WAV).unwrap();
         assert_eq!(said, "hello");
-        assert_eq!(served.join().unwrap().field("file").unwrap(), WAV);
+        assert_eq!(served.join().field("file").unwrap(), WAV);
     }
 
     #[test]
     fn an_answer_without_text_is_no_text() {
         let (url, served) = fake_service(200, r#"{"language":"de"}"#, Duration::ZERO);
         let failure = transcribe(&setting(&url, Api::Openai), WAV).unwrap_err();
-        served.join().unwrap();
+        served.join();
         assert!(
             matches!(failure, Failure::NotUnderstood { .. }),
             "{failure:?}"
         );
+    }
+
+    /// A client held up on a loaded machine may give up before its request
+    /// is out, before or after it connected. The fake then ends with what
+    /// came, as soon as it is told the exchange is over: a test that waits
+    /// on it never hangs.
+    #[test]
+    fn a_fake_service_without_a_request_ends() {
+        for connects in [false, true] {
+            let (url, served) = fake_service(200, r#"{"text":"x"}"#, Duration::ZERO);
+            if connects {
+                drop(std::net::TcpStream::connect(url.strip_prefix("http://").unwrap()).unwrap());
+            }
+            let (ended, end) = std::sync::mpsc::channel();
+            std::thread::spawn(move || ended.send(served.got().err()));
+            let passed = end
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap_or_else(|_| panic!("still waiting for a request (connects: {connects})"));
+            let passed = passed.expect("no request was sent");
+            let expected: &[&str] = if connects {
+                &["hung up before a request"]
+            } else {
+                &[]
+            };
+            assert_eq!(passed, expected, "connects: {connects}");
+        }
     }
 
     #[test]
@@ -605,7 +699,11 @@ pub(crate) mod tests {
                 .unwrap_err();
         assert!(matches!(failure, Failure::TimedOut { .. }), "{failure:?}");
         assert_eq!(failure.status(), "504 Gateway Timeout");
-        served.join().unwrap();
+        // Held up on a loaded machine, curl may give up before its request
+        // is out: then none came. What did come is the request.
+        if let Ok(got) = served.got() {
+            assert_eq!(got.field("file").unwrap(), WAV);
+        }
     }
 
     #[test]

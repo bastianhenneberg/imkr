@@ -6312,7 +6312,7 @@ b"}"#,
             // The log says how much, never what.
             let note = answer.note.unwrap();
             assert!(note.starts_with("dictated 0 kB in "), "{note}");
-            let got = served.join().unwrap();
+            let got = served.join();
             assert_eq!(got.line.trim(), format!("POST {path} HTTP/1.1"));
             assert_eq!(got.field(field).unwrap(), recording());
         }
@@ -6332,7 +6332,7 @@ b"}"#,
             let (url, served) = fake_service(status, said, Duration::ZERO);
             here.dictation.url = Some(url);
             let answer = dictating(&here, PHONE, "audio/wav", recording());
-            served.join().unwrap();
+            served.join();
             assert_eq!(answer.status, "502 Bad Gateway", "{status}");
             let text = body_text(&answer);
             assert!(text.contains(&format!("failed ({status})")), "{text}");

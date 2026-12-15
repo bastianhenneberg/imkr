@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Tests: the fake speech-to-text service of the dictation tests no longer waits forever for a
+  request. Under load `a_slow_service_times_out` hung for 58 minutes: curl, held up for longer
+  than its 300 ms, connected and hung up without a byte (or never connected), and the fake went
+  back to `accept()` with no end. It now serves until the test says the exchange is over, then
+  ends with what came; a test that needs the request fails with what came instead (#1866).
+
 ## 0.21.197 — 2026-12-15
 
 - Tests: the script that reruns a run whose jobs got no runner is now proven against GitHub's own
