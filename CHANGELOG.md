@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.198 — 2026-12-15
 
 - Tests: the fake speech-to-text service of the dictation tests no longer waits forever for a
   request. Under load `a_slow_service_times_out` hung for 58 minutes: curl, held up for longer
