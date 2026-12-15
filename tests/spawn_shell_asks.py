@@ -42,6 +42,17 @@ fi
 PS1='probe%# '
 '''
 
+# The same for bash: `read -n 1` reads one key, as zsh's `read -k`.
+BASHRC = r'''
+sleep "$(cat "$SPAWN_TEST_ROOT/rc-sleep")"
+if [ -e "$SPAWN_TEST_ROOT/ask" ]; then
+  read -r -n 1 -p "Would you like to update? [Y/n] " option
+  printf '%s\n' "$option" > "$SPAWN_TEST_ROOT/answer-$SPAWN_TEST_NAME"
+  echo
+fi
+PS1='probe$ '
+'''
+
 
 def run(binary):
     zsh = shutil.which('zsh')
@@ -61,6 +72,16 @@ def run(binary):
         zdot = root / 'zdot'
         zdot.mkdir()
         (zdot / '.zshrc').write_text(ZSHRC)
+        (root / '.bashrc').write_text(BASHRC)
+        # The first shell is a login shell: bash reads this, as usual setups.
+        (root / '.bash_profile').write_text('. ~/.bashrc\n')
+        bash = shutil.which('bash')
+        # bash without its line editor: a shell that never shows its
+        # prompt (no bracketed paste, a terminal that reads lines), as dash.
+        noediting = bin_dir / 'bash-noediting'
+        noediting.write_text(f'#!/bin/sh\nexec {bash} --noediting -i "$@"\n')
+        noediting.chmod(0o755)
+        shells = {'zsh': zsh, 'bash': bash, 'noediting': str(noediting), 'sh': '/bin/sh'}
         work = root / 'work'
         work.mkdir()
         config = root / 'config.toml'
@@ -119,7 +140,8 @@ def run(binary):
 
         started = []
 
-        def spawn(name, asks, rc_sleep):
+        def spawn(name, asks, rc_sleep, shell='zsh'):
+            env['SHELL'] = shells[shell]
             (root / 'rc-sleep').write_text(str(rc_sleep))
             (root / 'ask').unlink(missing_ok=True)
             if asks:
@@ -131,29 +153,32 @@ def run(binary):
                          '--keeper', 'k', '--by', 'claude@nowhere-test:k/0', timeout=150)
             return result, time.monotonic() - began
 
-        try:
+        def screen_of(name):
+            return cli('-s', name, 'read', '--pane', '0').stdout
+
+        def asks(name, shell):
             # The shell asks and nobody answers yet.
-            result, took = spawn('asks', True, 0.5)
-            screen = cli('-s', 'asks', 'read', '--pane', '0').stdout
-            print(f'asks: exit {result.returncode} after {took:.1f}s\n{result.stderr}'
+            result, took = spawn(name, True, 0.5, shell)
+            screen = screen_of(name)
+            print(f'{name}: exit {result.returncode} after {took:.1f}s\n{result.stderr}'
                   f'--- its pane ---\n{screen}', flush=True)
             assert result.returncode == 1, (result.stdout, result.stderr)
             assert 'asks something first' in result.stderr, result.stderr
             assert took < 60, f'waited {took:.0f}s instead of saying the shell asks'
-            assert answer('asks') is None, f'imkr answered the question: {answer("asks")!r}'
+            assert answer(name) is None, f'imkr answered the question: {answer(name)!r}'
             assert 'command not found' not in screen, screen
-            assert not observed('asks')['accepted'], observed('asks')
+            assert not observed(name)['accepted'], observed(name)
             print('PASS: nothing typed answered the question, spawn said the shell asks '
                   f'after {took:.1f}s', flush=True)
 
             # Answered by hand: the agent starts by itself, and the briefing
             # sent as spawn said goes off.
-            sent = cli('-s', 'asks', 'send', '--pane', '0', '--no-enter', '--append', 'n')
+            sent = cli('-s', name, 'send', '--pane', '0', '--no-enter', '--append', 'n')
             assert sent.returncode == 0, sent.stderr
-            assert wait(lambda: answer('asks') == 'n', 10), answer('asks')
-            assert wait(lambda: (root / 'asks.json').exists()
-                        and 'Fake Claude Code' in cli('-s', 'asks', 'read', '--pane', '0').stdout, 20), \
-                cli('-s', 'asks', 'read', '--pane', '0').stdout
+            assert wait(lambda: answer(name) == 'n', 10), answer(name)
+            assert wait(lambda: (root / f'{name}.json').exists()
+                        and 'Fake Claude Code' in screen_of(name), 20), \
+                screen_of(name)
             then = next(line.split('then:', 1)[1].strip()
                         for line in result.stderr.splitlines() if 'then:' in line)
             words = shlex.split(then)
@@ -162,20 +187,35 @@ def run(binary):
             msg = cli(*words[1:])
             assert msg.returncode == 0, msg.stderr
             assert wait(lambda: any('Read your briefing' in a
-                                    for a in observed('asks')['accepted']), 30), observed('asks')
+                                    for a in observed(name)['accepted']), 30), observed(name)
             print(f'PASS: answered "n", the agent started and took its briefing '
-                  f'{observed("asks")["accepted"]}', flush=True)
-            print('--- its pane after ---\n' + cli('-s', 'asks', 'read', '--pane', '0').stdout, flush=True)
+                  f'{observed(name)["accepted"]}', flush=True)
+            print('--- its pane after ---\n' + screen_of(name), flush=True)
+
+        try:
+            for shell in ('zsh', 'bash', 'noediting'):
+                asks(f'asks-{shell}', shell)
 
             # A slow rc file that asks nothing: started and briefed as ever.
             result, took = spawn('slowrc', False, 4)
-            assert result.returncode == 0, (result.stderr, cli('-s', 'slowrc', 'read', '--pane', '0').stdout)
+            assert result.returncode == 0, (result.stderr, screen_of('slowrc'))
             # The fake notes what it took once its turn is over.
             assert wait(lambda: any('Read your briefing' in a
                                     for a in observed('slowrc')['accepted']), 10), \
                 observed('slowrc')
             print(f'PASS: a slow rc file without a question: started and briefed '
                   f'in {took:.1f}s', flush=True)
+
+            # Every shell that asks nothing starts its bee: at once where its
+            # line editor shows the prompt, within the fallback where none does.
+            for shell in ('bash', 'sh', 'noediting'):
+                name = f'plain-{shell}'
+                result, took = spawn(name, False, 0.5, shell)
+                assert result.returncode == 0, (shell, result.stderr, screen_of(name))
+                assert wait(lambda: any('Read your briefing' in a
+                                        for a in observed(name)['accepted']), 10), observed(name)
+                print(f'PASS: {shell} without a question: started and briefed in {took:.1f}s',
+                      flush=True)
         finally:
             for name in started:
                 cli('-s', name, 'kill-server')

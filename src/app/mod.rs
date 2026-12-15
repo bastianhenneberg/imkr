@@ -1123,7 +1123,7 @@ pub struct App {
     /// The command line for the first shell (`type_first`) while that
     /// shell has not shown its prompt yet: typed in once it does
     /// (`type_when_ready`), never into what its rc file asks first.
-    first_line: Option<(PaneId, String)>,
+    first_line: Option<(PaneId, String, Instant)>,
     /// The last agent state seen per pane, and since when it holds.
     agents: HashMap<PaneId, (AgentState, Instant)>,
     /// Agents that finished while the user was not looking, shown as done

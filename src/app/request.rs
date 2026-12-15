@@ -920,7 +920,7 @@ impl App {
                     // Its command line waits for its shell's prompt
                     // (`type_when_ready`): `imkr spawn` says the shell
                     // asks something instead of waiting for the agent.
-                    "shell_waits": self.first_line.as_ref().is_some_and(|(p, _)| *p == id),
+                    "shell_waits": self.first_line.as_ref().is_some_and(|(p, ..)| *p == id),
                     "tail": matches!(
                         self.shown_state(id),
                         Some(AgentState::Blocked | AgentState::Done | AgentState::Failed)

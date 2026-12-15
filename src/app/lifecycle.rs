@@ -1027,6 +1027,7 @@ impl App {
             if upkeep_due(last_upkeep, busy) {
                 last_upkeep = Some(Instant::now());
                 busy = false;
+                self.type_when_ready();
                 self.update_agents();
                 self.check_hooks();
                 self.refresh_shown();

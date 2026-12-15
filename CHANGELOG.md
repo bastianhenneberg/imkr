@@ -7,7 +7,9 @@
   took its first character, the shell said "command not found: d", and spawn waited two minutes
   for an agent that never ran. The line now waits until the shell is at its prompt (its line
   editor on, or its imkr integration's prompt mark). A shell still asking after 15 seconds is told
-  as asking, with where to look and what to send; answered, the agent starts by itself (#1857).
+  as asking, with where to look and what to send; answered, the agent starts by itself. A shell
+  without a line editor (dash) gets the line after 10 quiet seconds; a question for one key or a
+  password never does (#1857).
 
 - Tests: four tests of a machine that is gone no longer give up the port they "found free".
   A test running beside could bind it and answer, as in a CI run where the live connection's

@@ -17,6 +17,14 @@ fn placeholder_account(command: &[String], default_agent: &str) -> Option<(Strin
     Some((tool.to_owned(), name.to_owned()))
 }
 
+/// How long the first shell's command line waits for a shell that never
+/// shows its prompt (`Prompt::Unknown`: dash, sh) before it goes in anyway,
+/// and how long that shell has to have been quiet: its rc file has run.
+/// Not for one that asks for a key (`Prompt::Asks`): that waits for its
+/// answer.
+const FIRST_LINE_FALLBACK: std::time::Duration = std::time::Duration::from_secs(10);
+const FIRST_LINE_QUIET: std::time::Duration = std::time::Duration::from_secs(2);
+
 impl App {
     /// Opens window `name` in git worktree `name` of the repository `cwd`
     /// (else the focused pane's directory) is in, running `command`, and
@@ -137,7 +145,7 @@ impl App {
             line = format!("cd -- {dir} && {line}");
         }
         self.first_shell = None;
-        self.first_line = Some((shell, line));
+        self.first_line = Some((shell, line, std::time::Instant::now()));
         self.type_when_ready();
         Ok(serde_json::json!({ "pane": shell, "workspace": self.workspace }))
     }
@@ -145,20 +153,32 @@ impl App {
     /// Types the first shell's command line (`type_first`) once that shell
     /// is at its prompt (`Pane::at_prompt`); until then it waits, also
     /// while the shell's rc file asks something: answered, the shell comes
-    /// to its prompt and the line goes in. `imkr spawn` sees it waiting
+    /// to its prompt and the line goes in. A shell that cannot show its
+    /// prompt gets it after `FIRST_LINE_FALLBACK`. Called on its output and
+    /// on every upkeep, since such a shell is silent at its prompt. `imkr spawn` sees it waiting
     /// (`shell_waits` in the pane list) and says so.
     pub(super) fn type_when_ready(&mut self) {
-        let Some((pane, _)) = &self.first_line else {
+        let Some((pane, _, since)) = &self.first_line else {
             return;
         };
         let Some(shell) = self.panes.get(pane) else {
             self.first_line = None;
             return;
         };
-        if !shell.at_prompt() {
+        let ready = match shell.at_prompt() {
+            crate::pane::Prompt::Shown => true,
+            crate::pane::Prompt::Asks => false,
+            // A shell without a line editor never shows its prompt: once
+            // it waited long and has been quiet a while, it gets the line.
+            crate::pane::Prompt::Unknown => {
+                since.elapsed() >= FIRST_LINE_FALLBACK
+                    && shell.last_output().elapsed() >= FIRST_LINE_QUIET
+            }
+        };
+        if !ready {
             return;
         }
-        let Some((pane, line)) = self.first_line.take() else {
+        let Some((pane, line, _)) = self.first_line.take() else {
             return;
         };
         if let Err(e) = self.type_into(pane, &line, true) {
@@ -369,7 +389,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::placeholder_account;
+    use super::{FIRST_LINE_QUIET, placeholder_account};
     use crate::layout::{Axis, PaneId};
     use crate::protocol::{Request, SplitHow};
     use crate::workspace::Workspace;
@@ -415,40 +435,19 @@ mod tests {
             answer.display(),
             log.display()
         );
-        let (events, rx) = std::sync::mpsc::channel();
-        std::mem::forget(rx);
-        let command = ["sh".to_owned(), "-c".to_owned(), script];
-        let shell = crate::pane::Pane::spawn(
-            crate::pane::Spawn {
-                id: 0,
-                rows: 12,
-                cols: 60,
-                cwd: Some(&world),
-                command: &command,
-                socket: std::path::Path::new("/nonexistent/imkr-test.sock"),
-                accounts: &std::collections::BTreeMap::default(),
-            },
-            events,
-        )
-        .unwrap();
-        let (mut app, _rx) = super::App::for_test();
-        app.ws = Workspace::new(0);
-        app.panes.insert(0, shell);
-        app.next_id = 1;
-        app.first_shell = Some(0);
-        let start = Instant::now();
-        while !app.panes[&0].read(None).contains("[Y/n]") {
-            assert!(start.elapsed().as_secs() < 10, "the shell never asked");
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        let mut app = first_shell(&world, script, "[Y/n]");
         let agent = ["echo".to_owned(), "started".to_owned()];
         let reply = app
             .new_pane(&agent, false, Some(0), None, true, (Axis::Row, None, false))
             .unwrap();
         assert_eq!(reply["pane"], 0, "typed into the first shell");
-        // Output of the shell comes in meanwhile; nothing may answer it.
+        // Waited past the fallback for a shell without a line editor: a
+        // question for a key is no such shell, it still gets nothing.
+        backdate(&mut app);
+        // Output of the shell comes in meanwhile; nothing may answer it,
+        // also once it has been quiet past `FIRST_LINE_QUIET`.
         let start = Instant::now();
-        while start.elapsed() < Duration::from_millis(1500) {
+        while start.elapsed() < FIRST_LINE_QUIET + Duration::from_secs(1) {
             app.type_when_ready();
             assert!(
                 !answer.exists(),
@@ -473,6 +472,92 @@ mod tests {
         }
         assert_eq!(std::fs::read_to_string(&answer).unwrap(), "n");
         assert_eq!(app.list()[0]["shell_waits"], false);
+        let _ = std::fs::remove_dir_all(&world);
+    }
+
+    /// The first shell's line as if it had waited a minute already.
+    fn backdate(app: &mut super::App) {
+        let waiting = app.first_line.as_mut().expect("the line waits");
+        waiting.2 = std::time::Instant::now()
+            .checked_sub(std::time::Duration::from_secs(60))
+            .unwrap();
+    }
+
+    /// A pane 0 running `script` in `world`, as a session's first shell,
+    /// and the app it is in once the script printed `shown`.
+    fn first_shell(world: &std::path::Path, script: String, shown: &str) -> super::App {
+        let (events, rx) = std::sync::mpsc::channel();
+        std::mem::forget(rx);
+        let command = ["sh".to_owned(), "-c".to_owned(), script];
+        let shell = crate::pane::Pane::spawn(
+            crate::pane::Spawn {
+                id: 0,
+                rows: 12,
+                cols: 60,
+                cwd: Some(world),
+                command: &command,
+                socket: std::path::Path::new("/nonexistent/imkr-test.sock"),
+                accounts: &std::collections::BTreeMap::default(),
+            },
+            events,
+        )
+        .unwrap();
+        let (mut app, rx) = super::App::for_test();
+        std::mem::forget(rx);
+        app.ws = Workspace::new(0);
+        app.panes.insert(0, shell);
+        app.next_id = 1;
+        app.first_shell = Some(0);
+        let start = std::time::Instant::now();
+        while !app.panes[&0].read(None).contains(shown) {
+            assert!(
+                start.elapsed().as_secs() < 10,
+                "the shell never showed {shown}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        app
+    }
+
+    /// A shell without a line editor (dash) never shows its prompt: its
+    /// terminal reads lines, as while a shell starts. The line waits for
+    /// it no longer than `FIRST_LINE_FALLBACK`, then goes in.
+    #[test]
+    fn a_shell_without_a_line_editor_gets_the_line_after_a_while() {
+        use std::time::{Duration, Instant};
+        let world = crate::testdir::root().join(format!("imkr-first-plain-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&world);
+        std::fs::create_dir_all(&world).unwrap();
+        let log = world.join("log");
+        let script = format!("printf 'plain$ '; exec cat > '{}'", log.display());
+        let mut app = first_shell(&world, script, "plain$");
+        let agent = ["echo".to_owned(), "started".to_owned()];
+        app.new_pane(&agent, false, Some(0), None, true, (Axis::Row, None, false))
+            .unwrap();
+        assert_eq!(
+            app.panes[&0].at_prompt(),
+            crate::pane::Prompt::Unknown,
+            "a terminal that reads lines"
+        );
+        // Not at once: this is also how a shell looks while its rc runs.
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_millis(500) {
+            app.type_when_ready();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(app.first_line.is_some(), "typed in before the fallback");
+        backdate(&mut app);
+        let start = Instant::now();
+        loop {
+            app.type_when_ready();
+            let got = std::fs::read_to_string(&log).unwrap_or_default();
+            if got.contains("echo started") {
+                break;
+            }
+            assert!(start.elapsed().as_secs() < 10, "never typed in: {got:?}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(app.first_line.is_none());
         let _ = std::fs::remove_dir_all(&world);
     }
 

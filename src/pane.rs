@@ -578,6 +578,18 @@ impl Shell {
     }
 }
 
+/// Whether a pane's shell waits for a command line (`Pane::at_prompt`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Prompt {
+    /// It does: its line editor or integration shows it.
+    Shown,
+    /// It asks for a key or a password: nothing typed may go there.
+    Asks,
+    /// Its terminal reads lines: a shell still starting, or one without a
+    /// line editor at its prompt.
+    Unknown,
+}
+
 /// The thread reading a pane's pty, and the way to stop it.
 struct Reader {
     /// Written to, or closed, to stop the thread.
@@ -1487,8 +1499,23 @@ impl Pane {
     /// or compinit's "insecure directories" read a key with the line
     /// editor off. A command line typed into one lost its first character
     /// to it (bug #1857: "command not found: d").
-    pub fn at_prompt(&self) -> bool {
-        self.shell.lock_ok().prompt.is_some() || self.screen().screen().bracketed_paste()
+    pub fn at_prompt(&self) -> Prompt {
+        if self.shell.lock_ok().prompt.is_some() || self.screen().screen().bracketed_paste() {
+            return Prompt::Shown;
+        }
+        match self.master.as_raw_fd().and_then(crate::platform::tty_mode) {
+            // Keys one by one, not echoed: a line editor that echoes for
+            // itself, without bracketed paste (bash with it off, an old zsh).
+            Some((false, false)) => Prompt::Shown,
+            // Keys one by one, echoed by the terminal: a question for one
+            // key (zsh's `read -k`/`read -q`), never a line editor. Or
+            // lines, unechoed: a password.
+            Some((false, true) | (true, false)) => Prompt::Asks,
+            // Line by line, echoed: as a shell starts, while its rc file
+            // runs, and the prompt of a shell without a line editor (dash):
+            // they cannot be told apart.
+            Some((true, true)) | None => Prompt::Unknown,
+        }
     }
 
     /// Whether the user began a line here and has not sent it yet, so that

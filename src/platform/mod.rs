@@ -83,6 +83,24 @@ pub fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// How the terminal behind `fd` (a pty's master, as its program set the
+/// slave) reads input now: (line by line, echoing what is typed). `None`
+/// when it cannot be asked.
+pub fn tty_mode(fd: std::os::fd::RawFd) -> Option<(bool, bool)> {
+    // SAFETY: termios is plain data, zeroed is a valid value for it, and
+    // tcgetattr only writes into it.
+    let mut termios: libc::termios = unsafe { std::mem::zeroed() };
+    // SAFETY: `fd` is a descriptor the caller holds open; `termios` lives
+    // for the call.
+    if unsafe { libc::tcgetattr(fd, &raw mut termios) } != 0 {
+        return None;
+    }
+    Some((
+        termios.c_lflag & libc::ICANON != 0,
+        termios.c_lflag & libc::ECHO != 0,
+    ))
+}
+
 /// The NUL-separated parts of a `cmdline` or `environ` as `cmdline` and
 /// `environ` return them, without empty ones.
 pub fn parts(raw: &[u8]) -> impl Iterator<Item = &[u8]> {

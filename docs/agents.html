@@ -1435,7 +1435,11 @@ compinit's insecure directories) took its first character as the answer, the she
 <code>command not found: d</code>, and the bee never started (#1857). A shell that has not come to its
 prompt after 15 seconds is told as asking something: <code>imkr spawn</code> ends with an error, says where
 to look and what to send; answer the question there and the agent starts by itself. A shell
-without a line editor (dash) never shows its prompt this way: its agent waits until you start it.</p>
+whose line editor does not use bracketed paste is seen by its terminal mode (keys one by one,
+not echoed). A shell without a line editor (dash, <code>bash --noediting</code>) never shows its prompt: its
+terminal reads lines, as while any shell starts, so the line goes in once it has waited 10
+seconds and the shell has been quiet for 2. Never into a question for one key or a password: that
+waits for its answer.</p>
 <h3 id="other-peoples-imkrs">Other people's imkrs</h3>
 <p>Colleagues with their own imkr (their machine, their Claude account) can message your agents,
 and you theirs, without ssh to each other's machines. Pair once, both sides turn on <code>imkr remote</code>
