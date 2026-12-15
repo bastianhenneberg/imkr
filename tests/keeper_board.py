@@ -2,7 +2,7 @@
 """End to end: a bee's done goes to its keeper's board and not into
 its conversation, the keeper hears of it in one line (with the user's next
 prompt, or after resting), a bee waiting for its own background jobs is not
-in that line (#1865), blocked still comes in whole, and the question
+in that line (#1865) unless it waits too long, blocked still comes in whole, and the question
 board counts, shows and closes questions. Run after cargo build:
 
     python3 tests/keeper_board.py [path/to/imkr]
@@ -26,6 +26,7 @@ from keeper_report import FAKE  # noqa: E402
 
 MACHINE = 'testhost'
 DIGEST_AFTER = 20
+WAITING_AFTER = 25
 results = []
 
 
@@ -47,6 +48,7 @@ def run(binary):
         # board in the keeper's third column would get four.
         config.write_text(f'notifications = "off"\nname = "{MACHINE}"\n'
                           f'keeper_digest_after = {DIGEST_AFTER}\n'
+                          f'keeper_waiting_after = {WAITING_AFTER}\n'
                           '[sidebar]\nenabled = false\n')
         notify_log = root / 'intercepted-notifications.log'
         notify = root / 'bin' / 'notify-send'
@@ -184,6 +186,15 @@ def run(binary):
             time.sleep(DIGEST_AFTER + 15)
             check('(3b) and the keeper is not told it stopped',
                   len(in_chat('bees that stopped')) == before, in_chat('bees that stopped'))
+            # Waiting on with nothing changing on its screen: its job may
+            # hang, and after keeper_waiting_after the keeper is told, once.
+            long = 'is waiting on its own run for'
+            came = until(lambda: bool(in_chat(long)), WAITING_AFTER + 30)
+            check('(3b) waiting too long, the keeper is told after all',
+                  came and in_chat(long)[0].endswith('nothing changed on its screen: 1 shell, 1 monitor, 1 background agent'),
+                  in_chat(long) or got('keeper')[-2:])
+            time.sleep(WAITING_AFTER + 5)
+            check('(3b) once', len(in_chat(long)) == 1, in_chat(long))
             do('bee', 'jobs-end')
             came = until(lambda: len(in_chat('bees that stopped')) > before, DIGEST_AFTER + 60)
             line = in_chat('bees that stopped')[-1:]

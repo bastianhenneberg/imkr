@@ -11,7 +11,9 @@ use crate::layout::PaneId;
 use crate::pane::Pane;
 use crate::protocol::{self, Reply, Request};
 
-use super::{App, Entered, KeeperTold, codex_composer, input_standing, type_keys, unix_now};
+use super::{
+    App, Entered, KeeperTold, Waiting, codex_composer, input_standing, type_keys, unix_now,
+};
 
 /// How many messages the orchestration view remembers.
 const MAIL_LOG: usize = 400;
@@ -71,6 +73,51 @@ fn keeper_note(session: &str, from: &str, word: &str, said: Option<&str>, wrote:
         (word, Some(said)) => format!("{who} is {word}: {said}"),
         (word, None) => format!("{who} is {word}"),
     }
+}
+
+impl Waiting {
+    /// Looks at the waiting bee's screen (`print`) at `now`: whether its
+    /// keeper is to be told now that it waits, its screen unchanged for
+    /// `after` seconds. Once per stretch; a screen that changes starts a
+    /// new one. `after` 0: never.
+    fn looks(&mut self, print: u64, now: Instant, after: u64) -> bool {
+        if print != self.print {
+            *self = Waiting {
+                print,
+                since: now,
+                told: false,
+            };
+        }
+        let due = after > 0 && now.duration_since(self.since) >= Duration::from_secs(after);
+        let tell = due && !self.told;
+        self.told |= tell;
+        tell
+    }
+}
+
+/// What a screen shows, hashed: to see whether it changed.
+fn screen_print(screen: &crate::term::Parser) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::hash::DefaultHasher::new();
+    screen.contents().hash(&mut hasher);
+    hasher.finish()
+}
+
+/// The message a keeper gets when its bee has waited `waited` for a
+/// background job of its own with nothing changing on its screen: the job
+/// may hang. Not for the board — the keeper may have to act.
+fn long_wait_note(session: &str, from: &str, waited: Duration, jobs: Option<&str>) -> String {
+    let secs = waited.as_secs();
+    let waited = if secs < 120 {
+        format!("{secs} s")
+    } else {
+        format!("{} min", secs / 60)
+    };
+    let jobs = jobs.map_or_else(String::new, |j| format!(": {j}"));
+    format!(
+        "[imkr] bee {session} ({from}) is waiting on its own run for {waited}, \
+         nothing changed on its screen{jobs}"
+    )
 }
 
 /// The sender of the one line about the bees on a keeper's board.
@@ -1300,6 +1347,7 @@ impl App {
                 working_from: None,
                 turn_from: unix_now(),
                 seen_prompts: prompts,
+                waiting: None,
             });
             // A prompt taken: its turn begins now.
             if prompts > told.seen_prompts {
@@ -1312,6 +1360,28 @@ impl App {
                     told.worked = told.worked.max(now.duration_since(from));
                 }
                 _ => told.working_from = None,
+            }
+            if state == AgentState::Background {
+                let print = screen_print(&pane.screen());
+                if told
+                    .waiting
+                    .as_mut()
+                    .is_some_and(|w| w.looks(print, now, self.config.keeper_waiting_after))
+                {
+                    let jobs = crate::pane::background_jobs(&pane.screen());
+                    let text =
+                        long_wait_note(&session, &from, now.duration_since(since), jobs.as_deref());
+                    self.note_mail(id, &by, true, &text);
+                    send_to_keeper(&by, &from, &text);
+                    continue;
+                }
+                told.waiting.get_or_insert(Waiting {
+                    print,
+                    since: now,
+                    told: false,
+                });
+            } else {
+                told.waiting = None;
             }
             let Some(word) = stop_word(state) else {
                 continue;
@@ -1348,6 +1418,7 @@ impl App {
                 working_from: None,
                 turn_from: unix_now(),
                 seen_prompts: prompts,
+                waiting: told.waiting.take(),
             };
             let wrote = self.mail_log.iter().any(|note| {
                 note.pane == id
@@ -1377,11 +1448,12 @@ mod tests {
     use crate::agent::AgentState;
     use crate::protocol;
 
-    use super::super::KeeperTold;
+    use super::super::{KeeperTold, Waiting};
     use super::{
         ENTER_AGAIN, HOOK_WITHIN, MAIL_OVERDUE, WORK_COUNTS, board_ping, digest_line,
-        drafting_seen, enter_again, enter_tries, enter_wait, fetches_mail, keeper_note, mail_hold,
-        no_turn, prompt_took, sender_place, shell_hold, stop_word, tells_keeper, waits_for_hook,
+        drafting_seen, enter_again, enter_tries, enter_wait, fetches_mail, keeper_note,
+        long_wait_note, mail_hold, no_turn, prompt_took, sender_place, shell_hold, stop_word,
+        tells_keeper, waits_for_hook,
     };
 
     /// A bee whose briefing stood unsent was reported "done": quiet after
@@ -1613,6 +1685,7 @@ mod tests {
             working_from: None,
             turn_from: 0,
             seen_prompts: prompts,
+            waiting: None,
         };
         let tells = tells_keeper;
         let short = Duration::from_secs(4);
@@ -1728,6 +1801,57 @@ mod tests {
         assert!(
             app.take_digest(0, Duration::ZERO)
                 .is_some_and(|line| line.contains(": feed done (")),
+        );
+    }
+
+    /// A bee may wait for a job that hangs (a test hung 58 minutes): with
+    /// nothing changing on its screen for `keeper_waiting_after`, its
+    /// keeper is told after all, once. A screen that changes starts the
+    /// time anew; 0 is never.
+    #[test]
+    fn a_bee_waiting_too_long_on_an_unchanged_screen_is_told() {
+        let start = std::time::Instant::now();
+        let at = |secs| start + Duration::from_secs(secs);
+        let mut waiting = Waiting {
+            print: 1,
+            since: start,
+            told: false,
+        };
+        assert!(!waiting.looks(1, at(1799), 1800));
+        assert!(waiting.looks(1, at(1800), 1800));
+        assert!(!waiting.looks(1, at(3600), 1800), "once per stretch");
+        // Its screen changed: the time begins anew, and it is told again.
+        assert!(!waiting.looks(2, at(3601), 1800));
+        assert!(!waiting.looks(2, at(5400), 1800));
+        assert!(waiting.looks(2, at(5401), 1800));
+        let mut never = Waiting {
+            print: 1,
+            since: start,
+            told: false,
+        };
+        assert!(!never.looks(1, at(86_400), 0));
+    }
+
+    /// What the keeper reads about a bee that waits too long: not a ping
+    /// for its board, it goes into the conversation.
+    #[test]
+    fn a_long_wait_reaches_the_keepers_conversation() {
+        let from = "claude@m:feed/0";
+        let note = long_wait_note(
+            "feed",
+            from,
+            Duration::from_secs(31 * 60 + 5),
+            Some("1 shell"),
+        );
+        assert_eq!(
+            note,
+            "[imkr] bee feed (claude@m:feed/0) is waiting on its own run for 31 min, \
+             nothing changed on its screen: 1 shell"
+        );
+        assert_eq!(board_ping(&note), None);
+        assert!(
+            long_wait_note("feed", from, Duration::from_secs(25), None)
+                .ends_with("for 25 s, nothing changed on its screen")
         );
     }
 

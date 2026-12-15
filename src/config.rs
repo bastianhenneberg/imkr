@@ -365,6 +365,10 @@ pub struct Config {
     /// How long, in seconds, a bee may stand done on its resting keeper's
     /// board before the keeper gets the one line about it.
     pub keeper_digest_after: u64,
+    /// How long, in seconds, a bee may wait for a background job of its
+    /// own with nothing changing on its screen before its keeper is told
+    /// after all: the job itself may hang. 0: never.
+    pub keeper_waiting_after: u64,
     /// `imkr` opens the session list when it starts, to pick where to go.
     /// Without it, it goes straight to the session used last.
     pub sessions_on_start: bool,
@@ -826,6 +830,7 @@ impl Default for Config {
             keeper_pings_in_chat: false,
             keeper_reports_in_chat: false,
             keeper_digest_after: 600,
+            keeper_waiting_after: 1800,
             sessions_on_start: false,
             session_banner: true,
             session_banner_at: BannerAt::Middle,

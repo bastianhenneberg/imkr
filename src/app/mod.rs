@@ -705,6 +705,20 @@ struct KeeperTold {
     turn_from: u64,
     /// The prompt count `turn_from` was last moved for.
     seen_prompts: u64,
+    /// While it waits for a background job of its own: since when its
+    /// screen stands as it is.
+    waiting: Option<Waiting>,
+}
+
+/// A bee waiting for a background job of its own, watched for a job that
+/// hangs (`App::tell_keeper`).
+struct Waiting {
+    /// What its screen showed, hashed.
+    print: u64,
+    /// Since when it shows that.
+    since: Instant,
+    /// Its keeper has been told of this stretch.
+    told: bool,
 }
 
 /// A pane Enter was typed into, until the program has taken it.

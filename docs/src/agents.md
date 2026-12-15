@@ -1088,7 +1088,10 @@ keeper rests, comes by itself after ten minutes (`keeper_digest_after`, in secon
 that wrote to its keeper in that turn is not in it: the keeper has its word. Nor is a bee whose
 turn is over while a job of its own still runs in the background (*waiting*): it has not stopped,
 it takes the job up by itself when it ends, and is told as done when it really stops. Its
-waiting stands in the message pane all the same. *Blocked* and
+waiting stands in the message pane all the same. A job can hang, though: when a bee has waited
+half an hour (`keeper_waiting_after`, in seconds; 0 for never) with nothing changing on its
+screen, its keeper is told in its conversation, once — `[imkr] bee docs (…) is waiting on its own
+run for 31 min, nothing changed on its screen: 1 shell`. *Blocked* and
 *failed* come in whole as before — the keeper has to act on them. This happens at the keeper's
 end, so bees with an older imkr and on other machines are covered too. The setting *Bee
 done/waiting into the keeper's chat* (`keeper_pings_in_chat`) brings back the old way.

@@ -12,7 +12,10 @@
   had not stopped: one bee was named there as waiting four times in one task, and went on by
   itself each time. The waiting still stands in the keeper's message pane (`imkr mail`), and the
   bee is told as done once it really stops. Agents whose background work imkr cannot see are
-  told as before (#1865).
+  told as before. A background job can hang, though: when a bee has waited 30 minutes
+  (`keeper_waiting_after`, in seconds; 0 for never) with nothing changing on its screen, its
+  keeper is told in its conversation, once: "is waiting on its own run for 31 min, nothing
+  changed on its screen: 1 shell" (#1865).
 
 ## 0.21.197 — 2026-12-15
 
