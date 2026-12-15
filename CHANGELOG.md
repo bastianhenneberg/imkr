@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.197 — 2026-12-15
 
 - Tests: the script that reruns a run whose jobs got no runner is now proven against GitHub's own
   answers, with a fake gh: a release and a ci run whose only failure got no runner are rerun, the
