@@ -396,6 +396,12 @@ const COMMANDS: &[Command] = &[
         Nothing,
     ),
     cmd(
+        "roles",
+        "the roles a bee can be given, and where each comes from",
+        &["show", "--dir", "--json"],
+        Nothing,
+    ),
+    cmd(
         "fleet",
         "several agents on one prompt",
         &["-n", "--agent", "--diff"],

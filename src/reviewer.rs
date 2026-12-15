@@ -15,9 +15,6 @@ use std::process::Command;
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
-/// The built-in briefing; `roles/reviewer.md` next to the config replaces it.
-const TEMPLATE: &str = include_str!("roles/reviewer.md");
-
 /// Placeholders a briefing cannot do without: a template of one's own that
 /// lacks one gets that part added at its end.
 const NEEDED: [(&str, &str); 4] = [
@@ -31,21 +28,6 @@ const NEEDED: [(&str, &str); 4] = [
 /// bee reads the whole diff itself.
 const LOG_LINES: usize = 40;
 const STAT_LINES: usize = 60;
-
-/// The roles a bee can be given.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Role {
-    Reviewer,
-}
-
-impl Role {
-    pub fn parse(word: &str) -> Result<Self> {
-        match word {
-            "reviewer" | "pruefer" | "prüfer" => Ok(Self::Reviewer),
-            _ => bail!("no role {word:?}: there is reviewer (pruefer)"),
-        }
-    }
-}
 
 /// How much a review covers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2002,7 +1984,7 @@ pub fn build(input: &Input) -> Result<(String, Vec<String>)> {
         ("kurz", input.level == Level::Short),
         ("web", web),
     ];
-    let (template, own) = template();
+    let (template, own) = template(input.repo)?;
     let (text, lacking) = fill(&template, &vars, &flags);
     if let Some(own) = own {
         for (key, _) in &lacking {
@@ -2015,16 +1997,11 @@ pub fn build(input: &Input) -> Result<(String, Vec<String>)> {
     Ok((text, warnings))
 }
 
-/// The template: `roles/reviewer.md` next to the config if there is one
-/// (and which), else the built-in one.
-fn template() -> (String, Option<PathBuf>) {
-    let own = crate::config::path()
-        .ok()
-        .and_then(|p| Some(p.parent()?.join("roles/reviewer.md")));
-    match own.as_ref().and_then(|p| std::fs::read_to_string(p).ok()) {
-        Some(text) if !text.trim().is_empty() => (text, own),
-        _ => (TEMPLATE.to_owned(), None),
-    }
+/// The template: `reviewer.briefing.md` from the latest layer of roles
+/// that has one (beside the config, `.imkr/roles/` in the project) and
+/// which file, else the built-in one.
+fn template(repo: &Path) -> Result<(String, Option<PathBuf>)> {
+    crate::roles::briefing(&crate::roles::Places::here(repo))
 }
 
 /// `template` with `{{key}}` filled in, `{{#flag}}…{{/flag}}` kept or left
@@ -2906,8 +2883,9 @@ mod tests {
         assert_eq!(lacking.len(), 3);
         assert!(text.contains("## Prüfbefehle\n\nC"), "{text}");
         // The built-in one lacks nothing and leaves no tag behind.
+        let (built_in, _) = crate::roles::briefing(&crate::roles::Places::default()).unwrap();
         let (text, lacking) = fill(
-            TEMPLATE,
+            &built_in,
             &vars,
             &[("voll", true), ("kurz", false), ("web", true)],
         );

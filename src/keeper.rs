@@ -1085,34 +1085,52 @@ fn show(host: Option<&str>, name: &str) -> Result<()> {
 
 /// A review bee's own options: `--role reviewer --commits A..B
 /// [--level kurz|voll] [--print]`.
+#[derive(Debug)]
 struct Review {
     commits: String,
     level: crate::reviewer::Level,
     print: bool,
 }
 
-/// `imkr spawn NAME --brief FILE [--host H] [--dir REPO] [--worktree]
-/// [--task N] [--keeper K] [--json]`: a bee, its own session with the
-/// default agent, that gets its briefing as the first message. With
-/// `--role reviewer` imkr writes the briefing (`--brief` adds to it).
+/// `imkr spawn NAME --brief FILE [--role ROLE[+ROLE…]] [--host H]
+/// [--dir REPO] [--worktree] [--task N] [--keeper K] [--json]`: a bee, its
+/// own session with the default agent, that gets its briefing as the first
+/// message, the roles' text in front of it. With `--role reviewer` imkr
+/// writes the briefing (`--brief` adds to it).
 pub fn spawn(args: &[String], host: Option<String>) -> Result<()> {
     use crate::cli::{take_flag, take_value};
-    const USAGE: &str = "usage: imkr spawn NAME --brief FILE|- [--host H] [--dir REPO] \
-                         [--worktree] [--task N] [--keeper K] [--account A] [--json]\n       \
-                         imkr spawn NAME --role reviewer --commits A..B [--level kurz|voll] \
-                         [--dir REPO] [--brief FILE|-] [--print] [same options]";
+    const USAGE: &str = "usage: imkr spawn NAME --brief FILE|- [--role ROLE[+ROLE…]] [--host H] \
+                         [--dir REPO] [--worktree] [--task N] [--keeper K] [--account A] \
+                         [--json]\n       \
+                         imkr spawn NAME --role reviewer[+ROLE…] --commits A..B \
+                         [--level kurz|voll] [--dir REPO] [--brief FILE|-] [--print] \
+                         [same options]";
     if crate::cli::wants_help(args) {
         println!("{USAGE}");
         return Ok(());
     }
     let mut rest = args.to_vec();
-    let review = take_review(&mut rest)?;
-    let brief = match take_value(&mut rest, "--brief")? {
+    let dir = take_value(&mut rest, "--dir")?;
+    let roles = match take_value(&mut rest, "--role")? {
+        Some(spec) => {
+            let places = crate::roles::Places::here(&roles_dir(dir.as_deref(), host.is_some())?);
+            Some(crate::roles::choose(&places, &spec)?)
+        }
+        None => None,
+    };
+    let review = take_review(
+        &mut rest,
+        roles.as_ref().is_some_and(crate::roles::Chosen::review),
+    )?;
+    let mut brief = match take_value(&mut rest, "--brief")? {
         Some(brief) => Some(brief),
         None if review.is_some() => None,
+        None if roles.as_ref().is_some_and(crate::roles::Chosen::review) => bail!(
+            "a reviewer needs --commits A..B (or one commit), for imkr to write its briefing, \
+             or --brief FILE"
+        ),
         None => bail!(USAGE),
     };
-    let dir = take_value(&mut rest, "--dir")?;
     let worktree = take_flag(&mut rest, "--worktree");
     let task = take_value(&mut rest, "--task")?
         .map(|n| n.trim_start_matches('#').parse::<u64>())
@@ -1123,20 +1141,22 @@ pub fn spawn(args: &[String], host: Option<String>) -> Result<()> {
     let json = take_flag(&mut rest, "--json");
     // Passed on from the keeper's machine: it keeps the record.
     let given = take_value(&mut rest, "--from")?;
-    // Without --account a bee runs the agent of whoever starts it: a codex
-    // keeper's bees are codex, a claude keeper's claude. Passed on,
-    // the keeper's machine has decided this already.
-    let inherited = (account.is_none() && given.is_none())
-        .then(calling_agent)
+    // Without --account a bee runs the agent its role suggests, else that
+    // of whoever starts it: a codex keeper's bees are codex, a claude
+    // keeper's claude. Passed on, the keeper's machine has decided this
+    // already.
+    let suggested = roles.as_ref().and_then(|r| r.agent.clone());
+    let (account, agent_from) = agent_source(account, suggested.clone(), || {
+        given.is_none().then(calling_agent).flatten()
+    });
+    let inherited = (agent_from == "inherited")
+        .then(|| account.clone())
         .flatten();
-    let agent_from = match (&account, &inherited) {
-        (Some(_), _) => "given",
-        (None, Some(_)) => "inherited",
-        (None, None) => "default",
-    };
     // And its account, while that has room.
-    let inherited = inherited.map(|agent| callers_account(&agent).unwrap_or(agent));
-    let account = account.or_else(|| inherited.clone());
+    let account = match agent_from {
+        "inherited" => account.map(|agent| callers_account(&agent).unwrap_or(agent)),
+        _ => account,
+    };
     // The keeper's pane, so lists show the bee under it.
     let by = take_value(&mut rest, "--by")?.or_else(protocol::caller);
     let [name] = rest.as_slice() else {
@@ -1145,9 +1165,19 @@ pub fn spawn(args: &[String], host: Option<String>) -> Result<()> {
     if !protocol::valid_session_name(name) {
         bail!("{name:?} is no session name: letters, digits, - and _");
     }
-    let text = read_brief(brief.as_deref())?;
+    let mut text = read_brief(brief.as_deref())?;
     if text.trim().is_empty() && review.is_none() {
         bail!("the briefing is empty");
+    }
+    // Passed on, the keeper's machine put them in front already.
+    let roles = match &roles {
+        Some(roles) if given.is_none() => roles.text(),
+        _ => String::new(),
+    };
+    if !roles.is_empty() && review.is_none() {
+        text = with_roles(&roles, &text);
+        // Kept as a file of its own, the roles in front.
+        brief = Some("-".to_owned());
     }
     if review.is_some() && worktree {
         bail!("a reviewer gets a review tree of its own: no --worktree with --role");
@@ -1157,6 +1187,7 @@ pub fn spawn(args: &[String], host: Option<String>) -> Result<()> {
         name: name.clone(),
         from: given.unwrap_or_else(crate::cli::own_address),
         text,
+        roles,
         brief,
         review,
         dir,
@@ -1169,6 +1200,7 @@ pub fn spawn(args: &[String], host: Option<String>) -> Result<()> {
         mine,
         agent_from,
         inherited,
+        suggested,
     };
     // Only the briefing: nothing started, nothing recorded.
     if let Some(review) = spawn.review.as_ref().filter(|r| r.print) {
@@ -1255,6 +1287,9 @@ fn finish_spawn(spawn: &Spawn, bee: Bee, start: Start, chosen: Option<String>) -
                 "{tool}, as the agent that starts it (--account TOOL[:NAME] chooses another)"
             );
         }
+        if let (Some(agent), "role") = (&spawn.suggested, *agent_from) {
+            eprintln!("{agent}, as its role suggests (--account TOOL[:NAME] chooses another)");
+        }
         if let Some(chosen) = &chosen {
             eprintln!("{chosen}");
         }
@@ -1284,8 +1319,11 @@ struct Spawn {
     name: String,
     /// Who the briefing comes from: this pane, or the keeper's when passed on.
     from: String,
-    /// The briefing as given (empty for a reviewer without `--brief`).
+    /// The briefing as given (empty for a reviewer without `--brief`),
+    /// with the roles' text in front unless imkr writes it (a reviewer's).
     text: String,
+    /// The roles' text, for the briefing of a review bee.
+    roles: String,
     /// `--brief` as given: a file, `-` for stdin, or none.
     brief: Option<String>,
     review: Option<Review>,
@@ -1303,35 +1341,78 @@ struct Spawn {
     agent_from: &'static str,
     /// The caller's agent the bee inherited, to say so.
     inherited: Option<String>,
+    /// The agent its roles suggest, to say so when it is taken.
+    suggested: Option<String>,
 }
 
 /// A bee started, whether its agent asks something before it takes the
 /// briefing, and the account chosen for it, to say.
 type Spawned = (Bee, Start, Option<String>);
 
-/// Takes `--role`, `--commits`, `--level` and `--print` out of `rest`: a
-/// review bee's options, refused without `--role reviewer`.
-fn take_review(rest: &mut Vec<String>) -> Result<Option<Review>> {
+/// Takes `--commits`, `--level` and `--print` out of `rest`: a review
+/// bee's options, refused unless the roles include `reviewer`. A reviewer
+/// without `--commits` is a role like the others, its briefing given.
+fn take_review(rest: &mut Vec<String>, reviewer: bool) -> Result<Option<Review>> {
     use crate::cli::{take_flag, take_value};
-    let role = take_value(rest, "--role")?
-        .map(|r| crate::reviewer::Role::parse(&r))
-        .transpose()?;
     let commits = take_value(rest, "--commits")?;
     let level = take_value(rest, "--level")?
         .map(|l| crate::reviewer::Level::parse(&l))
         .transpose()?;
     let print = take_flag(rest, "--print");
-    Ok(match role {
-        Some(crate::reviewer::Role::Reviewer) => Some(Review {
-            commits: commits.context("a reviewer needs --commits A..B (or one commit)")?,
+    match commits {
+        Some(commits) if reviewer => Ok(Some(Review {
+            commits,
             level: level.unwrap_or(crate::reviewer::Level::Full),
             print,
-        }),
-        None if commits.is_some() || level.is_some() || print => {
+        })),
+        None if reviewer && (level.is_some() || print) => {
+            bail!("--level and --print are for a reviewer's --commits A..B (or one commit)")
+        }
+        _ if !reviewer && (commits.is_some() || level.is_some() || print) => {
             bail!("--commits, --level and --print are for --role reviewer")
         }
-        None => None,
-    })
+        _ => Ok(None),
+    }
+}
+
+/// Where a spawn looks for the project's roles: the repository of `--dir`,
+/// or of the folder it is called in — also for a bee on another machine
+/// (`--host`), whose `--dir` is a path over there.
+fn roles_dir(dir: Option<&str>, elsewhere: bool) -> Result<PathBuf> {
+    match dir {
+        Some(dir) if !elsewhere => Ok(crate::template::home_dir(Path::new(dir))),
+        _ => Ok(std::env::current_dir()?),
+    }
+}
+
+/// The agent (or account) a bee starts with and where that comes from:
+/// `--account` first — said for this bee, by name; then what its roles
+/// suggest — about this kind of work; then the caller's own agent — only a
+/// habit of whoever starts it; else the default.
+fn agent_source(
+    account: Option<String>,
+    suggested: Option<String>,
+    caller: impl FnOnce() -> Option<String>,
+) -> (Option<String>, &'static str) {
+    if account.is_some() {
+        return (account, "given");
+    }
+    if suggested.is_some() {
+        return (suggested, "role");
+    }
+    match caller() {
+        Some(agent) => (Some(agent), "inherited"),
+        None => (None, "default"),
+    }
+}
+
+/// The briefing with the roles' text in front of it.
+fn with_roles(roles: &str, brief: &str) -> String {
+    match (roles.trim().is_empty(), brief.trim().is_empty()) {
+        (true, _) => brief.to_owned(),
+        (false, true) => format!("{}\n", roles.trim_end()),
+        (false, false) => format!("{}\n\n{brief}", roles.trim_end()),
+    }
 }
 
 /// The text of `--brief`: from stdin for `-`, else from the file.
@@ -1363,7 +1444,8 @@ fn print_review(spawn: &Spawn, review: &Review, host: Option<&str>) -> Result<()
             spawn.account.as_deref(),
             task_text.as_deref(),
         );
-        let out = client::remote_output(host, &there, &spawn.text).map_err(|e| too_old(host, e))?;
+        let out = client::remote_output(host, &there, &with_roles(&spawn.roles, &spawn.text))
+            .map_err(|e| too_old(host, e))?;
         print!("{out}");
         return Ok(());
     }
@@ -1385,6 +1467,7 @@ fn print_review(spawn: &Spawn, review: &Review, host: Option<&str>) -> Result<()
         spawn.dir.as_deref(),
         &tool,
         &agent,
+        &spawn.roles,
         &spawn.text,
         false,
     )?;
@@ -1434,7 +1517,10 @@ fn spawn_there(spawn: &Spawn, host: &str) -> Result<Spawned> {
             there.extend(["--account", account]);
         }
     }
-    let out = client::remote_output(host, &there, &spawn.text).map_err(|e| {
+    // A review briefing is made over there: the roles go along with the
+    // keeper's additions. Any other briefing has them in front already.
+    let text = with_roles(&spawn.roles, &spawn.text);
+    let out = client::remote_output(host, &there, &text).map_err(|e| {
         if spawn.review.is_some() {
             too_old(host, e)
         } else {
@@ -1530,6 +1616,7 @@ fn brief_and_dir(spawn: &Spawn, tool: &str, agent: &str) -> Result<(PathBuf, Pat
             spawn.dir.as_deref(),
             tool,
             agent,
+            &spawn.roles,
             &spawn.text,
             true,
         )?;
@@ -1605,6 +1692,7 @@ fn review_brief(
     dir: Option<&str>,
     tool: &str,
     agent: &str,
+    roles: &str,
     extra: &str,
     make: bool,
 ) -> Result<Made> {
@@ -1655,7 +1743,7 @@ fn review_brief(
         extra: Some(extra),
     })?;
     Ok(Made {
-        text,
+        text: with_roles(roles, &text),
         warnings,
         tree,
         target,
@@ -1665,6 +1753,58 @@ fn review_brief(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `--account` is said for this bee; a role's agent is about the kind
+    /// of work; the caller's agent only a habit of whoever starts it.
+    #[test]
+    fn a_bees_agent_is_given_then_its_roles_then_its_callers() {
+        let caller = || Some("claude".to_owned());
+        let given = Some("claude:work".to_owned());
+        let role = Some("codex".to_owned());
+        assert_eq!(
+            agent_source(given.clone(), role.clone(), caller),
+            (given, "given")
+        );
+        assert_eq!(agent_source(None, role.clone(), caller), (role, "role"));
+        assert_eq!(
+            agent_source(None, None, caller),
+            (Some("claude".to_owned()), "inherited")
+        );
+        assert_eq!(agent_source(None, None, || None), (None, "default"));
+    }
+
+    #[test]
+    fn the_roles_go_in_front_of_the_briefing() {
+        assert_eq!(
+            with_roles("# Role: builder\n", "# Task\n"),
+            "# Role: builder\n\n# Task\n"
+        );
+        assert_eq!(with_roles("", "# Task\n"), "# Task\n");
+        assert_eq!(with_roles("# Role\n\n", ""), "# Role\n");
+    }
+
+    #[test]
+    fn review_options_want_the_reviewer_role() {
+        let mut rest: Vec<String> = ["--commits", "a..b", "--level", "kurz"]
+            .map(String::from)
+            .to_vec();
+        let error = take_review(&mut rest.clone(), false)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("are for --role reviewer"), "{error}");
+        let review = take_review(&mut rest, true).unwrap().unwrap();
+        assert_eq!(
+            (review.commits.as_str(), review.level.word()),
+            ("a..b", "kurz")
+        );
+        // Without --commits a reviewer is a role like the others.
+        assert!(take_review(&mut Vec::new(), true).unwrap().is_none());
+        let error = take_review(&mut vec!["--print".into()], true)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("are for a reviewer's --commits"), "{error}");
+        assert!(take_review(&mut Vec::new(), false).unwrap().is_none());
+    }
 
     fn temp(name: &str) -> PathBuf {
         let dir = crate::testdir::root().join(format!("imkr-keeper-{name}-{}", std::process::id()));
