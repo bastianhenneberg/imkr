@@ -586,10 +586,7 @@ mod tests {
     /// before, when nobody stopped watching.
     #[test]
     fn a_machine_that_is_gone_is_still_unreachable() {
-        let port = {
-            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-            listener.local_addr().unwrap().port()
-        };
+        let (port, _held) = crate::refused_port();
         let watch = PaneWatch::new(paired(port), None, "work", 1, None);
         assert!(
             matches!(watch.next(), Err(ClientError::Unreachable { .. })),

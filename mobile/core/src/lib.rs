@@ -113,6 +113,22 @@ fn split_host_port(authority: &str) -> Option<(String, u16)> {
     Some((host.to_owned(), port.parse().ok()?))
 }
 
+/// A loopback port nothing listens on, for a machine that is gone: a
+/// connection to it is refused while the returned streams live. Held, not
+/// given up: a port given up is free again, and the next
+/// `bind("127.0.0.1:0")` of a test running beside may get it and answer.
+/// The listener goes, the connection it took keeps its port: no other bind
+/// gets it, and no connection picks it as its source port, which a
+/// connection to it could otherwise get: to itself.
+#[cfg(test)]
+pub(crate) fn refused_port() -> (u16, impl Sized) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let near = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    let (far, _) = listener.accept().unwrap();
+    (port, (near, far))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

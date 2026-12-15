@@ -1975,12 +1975,7 @@ mod tests {
 
     #[test]
     fn nothing_listening_is_unreachable() {
-        // A port just given up: nothing listens there now.
-        let port = TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
+        let (port, _held) = crate::refused_port();
         let reply = plain("127.0.0.1", port, TOKEN).state();
         let Err(ClientError::Unreachable {
             host,

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Tests: four tests of a machine that is gone no longer give up the port they "found free".
+  A test running beside could bind it and answer, as in a CI run where the live connection's
+  forgotten device got another test's notice and that test found its machine gone. The port is
+  now held by a connection its listener took before it went: refused, and never handed to
+  another test (#1856).
+
 ## 0.21.195 — 2026-12-15
 
 - App: a Powerline separator keeps the colour the prompt gave it, so a dark end cap stays in the

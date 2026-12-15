@@ -610,8 +610,13 @@ pub(crate) mod tests {
 
     #[test]
     fn nothing_listening_is_unreachable() {
+        // Held, not given up: a port given up may be taken by the next test
+        // beside that binds one, and answer. The listener goes, the
+        // connection it took keeps its port from every other bind.
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
+        let _near = std::net::TcpStream::connect(addr).unwrap();
+        let _far = listener.accept().unwrap();
         drop(listener);
         let failure =
             transcribe(&setting(&format!("http://{addr}/x"), Api::Openai), WAV).unwrap_err();

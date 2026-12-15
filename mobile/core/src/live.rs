@@ -546,9 +546,7 @@ mod tests {
         assert_eq!(listener.next(), Err(LiveError::NotPaired));
 
         // Nothing listens: lost, and the wait before the next try ends with stop.
-        let free = TcpListener::bind("127.0.0.1:0").unwrap();
-        let nothing = free.local_addr().unwrap().port();
-        drop(free);
+        let (nothing, _held) = crate::refused_port();
         let listener = Arc::new(Listener::new(paired(nothing), vec![], None));
         assert!(matches!(listener.next(), Ok(LiveEvent::Lost { .. })));
         assert!(matches!(listener.next(), Ok(LiveEvent::Lost { .. })));
