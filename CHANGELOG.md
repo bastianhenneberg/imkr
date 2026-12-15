@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.200 — 2026-12-15
 
 - `imkr msg` to a machine out of reach could end without a word instead of keeping the message
   in the outbox: when ssh gave up before reading the message, writing it to ssh killed imkr by
