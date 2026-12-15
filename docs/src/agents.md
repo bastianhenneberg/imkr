@@ -691,7 +691,8 @@ default agent. It runs in **its caller's account** too, as long as no window of 
 measured at 90 % or more; then it starts in the freest one. An account without numbers is
 inherited: nothing says it is full. `--account codex` chooses the agent alone (its freest account), `--account
 codex:NAME` the account too. spawn says where it comes from (*codex, as the agent that starts it*,
-`agent_from` in `--json`: `inherited`, `given` or `default`). It never falls back to another agent:
+`agent_from` in `--json`: `inherited`, `given`, `role` or `default`). The agent a bee's role
+suggests comes before the caller's (see *Roles*). It never falls back to another agent:
 one that is not logged in comes up at its own login.
 
 Bees of other agents work the same way (#9293): `--account pi` or `--account opencode` starts that
@@ -788,6 +789,66 @@ hint in a script. On another machine the briefing travels along on stdin and is 
 readable only by you. It prints the bee's address (`--json` for scripts) and notes the bee in
 the keeper's `bees.json`: `Ctrl+B O` shows each bee's task, and its briefing above its screen.
 
+### Roles
+
+A briefing says **what** a bee does this time; a role says **who** it is: its limits, the form
+of its evidence, the skills it loads. `--role` puts the role's text in front of the briefing:
+
+```bash
+imkr spawn api-fix --role builder --brief briefings/api-fix.md --dir ~/src/api --worktree
+imkr spawn app-audit --role pentester+android --brief briefings/app-audit.md --dir ~/src/app
+imkr roles                    # every role, and where it comes from
+imkr roles show builder+android   # the text a bee gets in front of its briefing
+```
+
+`reviewer` is the checking role: with `--brief` alone it is that text in front of your briefing
+(check a branch, a release); with `--commits A..B` imkr writes the rest of the briefing itself
+(see *Review bees*).
+
+A role is a Markdown file, `NAME.md`, and nothing else — no agent's own format, so it works with
+every agent: it reaches the bee as text in its briefing, its first message. Skills stay skills
+(`SKILL.md`), a project's rules stay in its `AGENTS.md`; a role only names the skills to load.
+Roles come from three layers, the later winning:
+
+| Layer | Where |
+|---|---|
+| built-in | `builder`, `reviewer`, `pentester`, `writer`, brought by imkr |
+| user | `roles/` beside the config (`~/.config/imkr/roles/`) |
+| project | `.imkr/roles/` in the repository of `--dir` (or of the folder spawn is called in) |
+
+A file of the same name in a later layer replaces the earlier one; `imkr roles` (`--json` for
+scripts, `--dir` for another project) lists each role with its layer, its file and the layers it
+hides. A new role is a new file. `a+b` combines roles: their texts in that order, each once. A file
+may begin with a small head between `---` lines; without one it is only text:
+
+```markdown
+---
+description: the Android app
+inherits: builder
+skills: android-app-setup, android-security, rust-mobile-core
+agent: codex
+---
+Run android/build.sh before you report; a warning fails it.
+```
+
+- `inherits` puts those roles in front (`pentester+android` with an android role that inherits
+  `builder` gives builder, android, pentester). A role that inherits its own name extends the same
+  role a layer further down rather than replacing it: a project's `builder.md` with
+  `inherits: builder` adds the project's lines to the built-in builder. A circle is refused.
+- `skills` become one line after the roles' texts, each named once: *Skills to load: …*. An agent
+  without skills of its own reads each one's `SKILL.md` as text.
+- `agent` is a suggestion: a bee without `--account` starts in it (the last role that suggests
+  one wins), and spawn says so (*codex, as its role suggests*, `agent_from: role`). `--account`
+  always wins — it is said for this bee; the role's suggestion comes before the agent of whoever
+  calls spawn, which is a habit of the caller, not a fact about the work.
+- `description` is what `imkr roles` shows.
+
+Any other key is refused with the file named, as is an unknown role (spawn lists the roles there
+are and starts nothing) or a name that is no file name (letters, digits, `-` and `_`). The
+briefing with the roles in front is kept as the bee's briefing file
+(`~/.local/state/imkr/bees/NAME.md`, readable only by you). With `--host` the roles are read on
+this machine, from the project the command is called in, and the finished text goes along.
+
 ### Review bees
 
 A bee that checks what another built gets its briefing from imkr itself:
@@ -867,9 +928,12 @@ without taking room (`cp --reflink`), else it starts cold; two builds at once wa
 on cargo's lock. The folder grows with every review and is never cleared by imkr — keeping it
 warm is its point: remove it (`rm -rf .worktrees/<repo>/.review-target`) while no review runs,
 and the next build is cold. `--brief` adds the keeper's own notes, `--print` only
-shows the briefing. Its text is `roles/reviewer.md` next to the config if you put one there
-(`{{range}}`, `{{rules}}`, `{{skills}}`, `{{commands}}` and the others; one it lacks is added at
-its end). Afterwards `imkr worktree merge review/NAME` takes the bee's tests over and removes the
+shows the briefing. In front of it stands the text of the role `reviewer` (and of any role
+combined with it, `--role reviewer+android`); the rest is filled in from the template
+`reviewer.briefing.md`, taken from the latest layer of roles that has one (`roles/` beside the
+config, `.imkr/roles/` in the project), else the built-in one (`{{range}}`, `{{rules}}`,
+`{{skills}}`, `{{commands}}` and the others; one it lacks is added at its end). On another
+machine the review briefing is made there; the roles go along with `--brief`'s notes. Afterwards `imkr worktree merge review/NAME` takes the bee's tests over and removes the
 tree with them; without tests `imkr worktree rm review-NAME --force` removes it.
 
 #### The fixed check forms

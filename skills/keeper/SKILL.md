@@ -29,6 +29,9 @@ fresh agent session with its own briefing), watch, check and report.
 
    It starts in your agent and account unless that account is nearly used up
    (`imkr account usage` shows the numbers). `--host H` starts it on another machine.
+   `--role builder` (or `reviewer`, `pentester`, `writer`, combined as `pentester+android`)
+   puts the role's text — who the bee is, its limits, its skills — in front of the briefing,
+   so the briefing only says what to do this time. `imkr roles` lists the roles there are.
 3. **Watch** — `imkr agents --all` lists every bee with its state; `imkr read
    HOST:SESSION/PANE --lines 60` shows what one sees. A bee that "works" is a claim until
    you have seen its screen.

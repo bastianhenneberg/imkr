@@ -15,6 +15,20 @@
   upstream still starts the branch at its own commit. A failed fetch, a main checkout that went
   apart from upstream, or no upstream at all is told with a WARNING on stderr. An existing branch
   is checked out as it is, and the main checkout is left alone (#1862).
+- Roles for bees: `imkr spawn NAME --role builder --brief task.md` puts the role's text — who the
+  bee is, its limits, the form of its evidence, the skills it loads — in front of the briefing.
+  A role is a plain Markdown file, so it works with any agent. imkr brings `builder`, `reviewer`,
+  `pentester` and `writer`; your own go in `roles/` beside the config, a project's in
+  `.imkr/roles/`, the later layer winning. `--role pentester+android` combines roles; an
+  optional head names roles it `inherits` (its own name extends the role a layer further down),
+  `skills` to load and an `agent` to suggest, which `--account` overrides. `imkr roles` lists
+  every role with the layer and file it comes from, `imkr roles show ROLE` prints its text. An
+  unknown role starts nothing and lists the roles there are (#11429).
+- `reviewer` is a role like the others now: without `--commits` it is the text of an
+  independent check; with `--commits` imkr writes the review briefing behind it as before. The
+  template of that briefing moved from `roles/reviewer.md` to `roles/reviewer.briefing.md`
+  (beside the config, or `.imkr/roles/` in the project): a template of your own at the old place
+  would now be the reviewer's role text — move it.
 
 ## 0.21.196 — 2026-12-15
 

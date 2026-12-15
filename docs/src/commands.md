@@ -201,16 +201,17 @@ For scripts and agents:
   keeper --mark [SESSION] | --unmark [SESSION]
                 mark a session (this one without a name) as a keeper's
                 afterwards, or take the mark off
-  spawn NAME --brief FILE|- [--host H] [--dir REPO] [--worktree] [--task N]
-        [--keeper K] [--account A] [--json]
+  spawn NAME --brief FILE|- [--role ROLE[+ROLE…]] [--host H] [--dir REPO]
+        [--worktree] [--task N] [--keeper K] [--account A] [--json]
                 a bee: session NAME with the default agent (in a new git
                 worktree NAME with --worktree), which gets the briefing as
-                its first message from this pane once it is ready; noted
+                its first message from this pane once it is ready, the
+                text of its roles in front (see roles); noted
                 in the keeper's bees.json (this session's, or K's) and
                 shown in Ctrl+B O. --account as for keeper, or just the
                 agent (--account codex, pi, or one of [agent_commands]);
-                without it the bee runs the agent that calls
-                spawn (a codex keeper's bees are codex), in its account
+                without it the agent its roles suggest, else the agent that
+                calls spawn (a codex keeper's bees are codex), in its account
                 while that is below 90 %, else the freest. Prints
                 its address once its agent took the briefing. An agent
                 that asks something first (trust the folder?) or does not
@@ -220,8 +221,8 @@ For scripts and agents:
                 input line for 40 s (Enter sent again included) has not
                 begun: exit 1, and what to send. A --dir that is not
                 there (~ is the target machine's home) starts nothing
-  spawn NAME --role reviewer --commits A..B [--level kurz|voll] [--print]
-        [--dir REPO] [--brief FILE|-] [same options]
+  spawn NAME --role reviewer[+ROLE…] --commits A..B [--level kurz|voll]
+        [--print] [--dir REPO] [--brief FILE|-] [same options]
                 a review bee (alias pruefer): imkr fixes the range to its
                 commit ids, makes a detached review tree
                 .worktrees/<repo>/review-NAME on its last commit and writes
@@ -231,7 +232,18 @@ For scripts and agents:
                 else the manifests), the steps of the level (voll by
                 default) and the limits. Rust builds in a review target
                 shared beside the worktrees. --brief adds to it, --print
-                only shows it. Template: roles/reviewer.md beside the config
+                only shows it. Template: reviewer.briefing.md in a layer of
+                roles
+  roles [--dir DIR] [--json] | roles show ROLE[+ROLE…] [--dir DIR]
+                the roles for spawn --role and the layer each comes from:
+                built in (builder, pentester, reviewer, writer), roles/
+                beside the config, .imkr/roles/ in the project (of DIR or
+                here); the later wins. A role is NAME.md, plain text with
+                an optional head between --- lines: description, inherits
+                (roles first put in front; its own name is the same role a
+                layer further down), skills (to load) and agent (a
+                suggestion; --account wins). show prints the text a bee
+                gets in front of its briefing
   fleet NAME [-n N] [--agent A] PROMPT
                 N agents (3, claude) on the same prompt, each in a worktree
                 window NAME-1 …; `fleet NAME --diff` compares what they did
