@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.195 — 2026-12-15
 
 - App: a Powerline separator keeps the colour the prompt gave it, so a dark end cap stays in the
   colour of its bar as in a terminal. The app lightens text that would not read on its dark
