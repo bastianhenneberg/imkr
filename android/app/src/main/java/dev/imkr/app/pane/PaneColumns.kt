@@ -3,9 +3,11 @@ package dev.imkr.app.pane
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
@@ -31,6 +33,7 @@ class PaneColumns(
     private val measurer: TextMeasurer,
     private val style: TextStyle,
     private val cell: Size,
+    private val separators: PaneSeparators,
 ) {
     /** Whether a code point outside ASCII is one cell wide as the pane draws it: measured once each. */
     private val oneCell = HashMap<Int, Boolean>()
@@ -65,6 +68,12 @@ class PaneColumns(
         if (glyphs.size > MAX_GLYPHS) glyphs.clear()
         for (place in places) {
             val drawn = text.substring(place.start, place.end)
+            val codePoint = drawn.codePointAt(0)
+            if (drawn.length == 1 && PaneSeparators.separates(codePoint)) {
+                place.outline = separators.outline(codePoint)
+                place.color = looksAt(spans, place.start)?.color?.let { Color(it.toInt()) } ?: style.color
+                continue
+            }
             // The blanks under it carry its background: the glyph's own would be the height of its line.
             val span = looksAt(spans, place.start)?.copy(start = 0u, end = drawn.length.toUInt(), background = null)
             val looks = paneText(drawn, listOfNotNull(span))
@@ -120,7 +129,7 @@ class PaneColumns(
                 else -> {
                     val codePoint = text.codePointAt(at)
                     end = at + Character.charCount(codePoint)
-                    if (oneCell.getOrPut(codePoint) { measuresOneCell(codePoint) }) column++ else columns = 1
+                    if (fitsOneCell(codePoint)) column++ else columns = 1
                 }
             }
             if (columns != NONE) {
@@ -132,6 +141,10 @@ class PaneColumns(
         }
         return places
     }
+
+    /** Whether [codePoint] is drawn as text, one cell wide: not a separator, measured once. */
+    private fun fitsOneCell(codePoint: Int) =
+        !PaneSeparators.separates(codePoint) && oneCell.getOrPut(codePoint) { measuresOneCell(codePoint) }
 
     private fun measuresOneCell(codePoint: Int): Boolean {
         val char = String(Character.toChars(codePoint))
@@ -168,6 +181,10 @@ class Place internal constructor(
     val column: Int,
 ) {
     internal var glyph: TextLayoutResult? = null
+
+    /** A Powerline separator's outline in the square 0..1, filled to the cell in [color]. */
+    internal var outline: Path? = null
+    internal var color: Color = Color.Unspecified
 }
 
 /** [offset] in the text as an offset in its laid out text, [places] in order: one inside a place is the place's. */
@@ -219,6 +236,14 @@ class PaneLayout internal constructor(
         val from = -places.binarySearch { if (it.line < first) -1 else 1 } - 1
         val seen = places.subList(from, places.size).asSequence().takeWhile { it.line <= last }
         for (place in seen) {
+            place.outline?.let { outline ->
+                val lineTop = text.getLineTop(place.line)
+                scope.translate(place.column * cellWidth, lineTop) {
+                    scale(place.columns * cellWidth, text.getLineBottom(place.line) - lineTop, Offset.Zero) {
+                        drawPath(outline, if (color.isSpecified) color else place.color)
+                    }
+                }
+            }
             val glyph = place.glyph ?: continue
             val room = place.columns * cellWidth
             val width = glyph.getLineRight(0)

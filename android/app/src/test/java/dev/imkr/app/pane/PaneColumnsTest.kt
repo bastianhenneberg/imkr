@@ -1,5 +1,6 @@
 package dev.imkr.app.pane
 
+import android.graphics.Typeface
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextMeasurer
@@ -7,6 +8,7 @@ import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.sp
+import dev.imkr.app.ui.SymbolsFont
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -30,15 +32,22 @@ class PaneColumnsTest {
         density: Float,
         size: Float,
     ) {
+        val fonts = createFontFamilyResolver(RuntimeEnvironment.getApplication())
         val measurer =
             TextMeasurer(
-                createFontFamilyResolver(RuntimeEnvironment.getApplication()),
+                fonts,
                 Density(density),
                 LayoutDirection.Ltr,
             )
         val style = STYLE.copy(fontSize = size.sp)
         val cell = measurer.measure("M".repeat(COUNT), style, softWrap = false).getLineRight(0) / COUNT
-        val columns = PaneColumns(measurer, style, Size(cell, cell))
+        val columns =
+            PaneColumns(
+                measurer,
+                style,
+                Size(cell, cell),
+                PaneSeparators(fonts.resolve(SymbolsFont).value as Typeface),
+            )
     }
 
     private fun `every char stands at its column times the cell width`(screen: Screen) {
@@ -56,9 +65,9 @@ class PaneColumnsTest {
     fun `every char stands at its column, cells of whole pixels`() {
         val screen = Screen(density = 1f, size = 100f)
         `every char stands at its column times the cell width`(screen)
-        // The glyphs drawn over the blanks: the clouds, the globe, the CJK char, the helm wheel.
+        // Drawn over the blanks: the Powerline cap, the clouds, the globe, the CJK char, the helm wheel.
         assertEquals(
-            listOf(3 to 1, 5 to 2, 8 to 2, 11 to 1, 15 to 1, 17 to 1),
+            listOf(1 to 1, 3 to 1, 5 to 2, 8 to 2, 11 to 1, 15 to 1, 17 to 1),
             screen.columns
                 .layout(TEXT, emptyList(), CELLS)
                 .places
@@ -83,9 +92,9 @@ class PaneColumnsTest {
         // The cloud is one blank, then the "2": its background behind both.
         assertEquals(" 2", laidOut.text.substring(looks.start, looks.end))
         assertEquals(Color(blue.toInt()), looks.item.background)
+        // After the Powerline cap, a place of its own.
         val cloud =
-            pane.places
-                .first()
+            pane.places[1]
                 .glyph!!
                 .layoutInput.text
         assertEquals("\u2601\uFE0F", cloud.text)
@@ -97,7 +106,8 @@ class PaneColumnsTest {
 
     @Test
     fun `a text of letters and icons alone is laid out as it is`() {
-        val text = "\uE0B6 ok \u276F \uDB81\uDFB7 \u2500"
+        // Powerline's branch is an icon, not a separator.
+        val text = "\uE0A0 ok \u276F \uDB81\uDFB7 \u2500"
         val pane = Screen(density = 1f, size = 100f).columns.layout(text, emptyList(), emptyList())
         assertEquals(emptyList<Place>(), pane.places)
         assertEquals(text, pane.text.layoutInput.text.text)

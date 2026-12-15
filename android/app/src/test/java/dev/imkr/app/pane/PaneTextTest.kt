@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.doubleClick
@@ -24,6 +25,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.GraphicsMode
 import uniffi.imkr_mobile.PaneCells
 import uniffi.imkr_mobile.PaneCursor
+import uniffi.imkr_mobile.PaneSpan
 
 /**
  * A pane at the computer's width, wider than the phone: "Phone size" off.
@@ -112,6 +114,42 @@ class PaneTextTest {
         assertEquals(afterLetters, blockLeft())
     }
 
+    /**
+     * A Powerline arrow between two segments of a prompt fills its cell as a
+     * terminal draws it: as tall as the segments' bars, from the left edge of
+     * its cell, so it joins them without a step. Drawn as text at a cell's
+     * width it stood short and low.
+     */
+    @Test
+    fun `a powerline arrow is as tall as the bars it joins`() {
+        val text = "ab \uE0B0 cd"
+        val spans =
+            listOf(
+                PaneSpan(0u, 3u, null, GREEN, bold = false, italic = false, underline = false),
+                PaneSpan(3u, 4u, RED, BLUE, bold = false, italic = false, underline = false),
+                PaneSpan(4u, 7u, null, BLUE, bold = false, italic = false, underline = false),
+            )
+        compose.setContent { PaneText(PaneShown(text, spans = spans), view, {}, {}, Modifier.size(300.dp, 400.dp)) }
+        compose.waitForIdle()
+        val (greenLeft, barTop, greenRight, barBottom) = box(GREEN)
+        val (arrowLeft, arrowTop, _, arrowBottom) = box(RED)
+        assertEquals("the bar starts the line", 0, greenLeft)
+        assertEquals("arrow's top, bar's $barTop", barTop.toFloat(), arrowTop.toFloat(), 1f)
+        assertEquals("arrow's bottom, bar's $barBottom", barBottom.toFloat(), arrowBottom.toFloat(), 1f)
+        assertEquals("arrow's left, bar's right $greenRight", greenRight + 1f, arrowLeft.toFloat(), 1f)
+    }
+
+    /** Left, top, right and bottom of the pixels drawn exactly in [color]. */
+    private fun box(color: UInt): List<Int> {
+        val image = compose.onRoot().captureToImage().toPixelMap()
+        val wanted = Color(color.toInt())
+        val at =
+            (0 until image.width)
+                .flatMap { x -> (0 until image.height).map { y -> x to y } }
+                .filter { (x, y) -> image[x, y] == wanted }
+        return listOf(at.minOf { it.first }, at.minOf { it.second }, at.maxOf { it.first }, at.maxOf { it.second })
+    }
+
     /** The left edge of the cursor's honey block, in pixels. */
     private fun blockLeft(): Int {
         val image = compose.onRoot().captureToImage().toPixelMap()
@@ -182,3 +220,8 @@ private const val WIDE = 220
 
 /** CJK chars in a row, two columns each. */
 private const val WIDE_CHARS = 10
+
+/** The prompt's colours: a segment, the arrow, the next segment. */
+private const val GREEN = 0xFF98C379u
+private const val RED = 0xFFE06C75u
+private const val BLUE = 0xFF61AFEFu

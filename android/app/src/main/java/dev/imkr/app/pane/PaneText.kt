@@ -1,5 +1,6 @@
 package dev.imkr.app.pane
 
+import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -21,6 +22,7 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
@@ -32,6 +34,7 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.toSize
 import dev.imkr.app.ui.Honey
+import dev.imkr.app.ui.SymbolsFont
 import uniffi.imkr_mobile.PaneCursor
 import uniffi.imkr_mobile.PaneFit
 
@@ -65,7 +68,7 @@ fun PaneText(
     val (text, cursor) = shown
     val measurer = rememberTextMeasurer(cacheSize = 0)
     val cell = remember(measurer) { measurer.cell() }
-    val columns = remember(measurer, cell) { PaneColumns(measurer, STYLE, cell) }
+    val columns = rememberPaneColumns(measurer, cell)
     // The rows the phone shows at the readable size: the pane's screen from its top line on fills them.
     var rows by remember { mutableIntStateOf(0) }
     val onScreen = remember(shown, rows) { shown.onScreen(rows) }
@@ -202,3 +205,15 @@ internal val STYLE =
         lineHeight = LINE_HEIGHT.em,
         color = Honey.text,
     )
+
+/** The pane's [PaneColumns] in [STYLE], cells of [cell], kept while they stay. */
+@Composable
+private fun rememberPaneColumns(
+    measurer: TextMeasurer,
+    cell: Size,
+): PaneColumns {
+    val fonts = LocalFontFamilyResolver.current
+    return remember(measurer, cell, fonts) {
+        PaneColumns(measurer, STYLE, cell, PaneSeparators(fonts.resolve(SymbolsFont).value as Typeface))
+    }
+}

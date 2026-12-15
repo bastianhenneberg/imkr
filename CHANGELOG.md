@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- App: Powerline's separators (U+E0B0 to U+E0D7: arrows, half circles, slants, flames) fill their
+  cell as in a terminal, as tall as the line and as wide as the column, so a starship or
+  powerlevel prompt's segments join without a step. Before, they were drawn as text in the symbol
+  font at a column's width: 0.6 of the font size high and below the coloured bars. Powerline's
+  branch, line number and padlock stay icons (#1832).
+
 - App: a prompt with emoji and symbols (starship's ☁️ aws, ☸ kubernetes, 🦀 rust) stands in its
   columns, as on the computer. Before, the text after them slid right: the phone drew an emoji
   with U+FE0F two columns wide where the terminal counts one, a char none of the app's fonts has
