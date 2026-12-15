@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.196 — 2026-12-15
 
 - Spawn: a bee starts when its shell asks something as it starts (oh-my-zsh's "Would you like to
   update? [Y/n]"). The agent's command line was typed into the new shell at once; the question
