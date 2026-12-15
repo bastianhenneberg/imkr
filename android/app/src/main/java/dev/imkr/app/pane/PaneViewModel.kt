@@ -25,6 +25,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import uniffi.imkr_mobile.PaneCells
 import uniffi.imkr_mobile.PaneCursor
 import uniffi.imkr_mobile.PaneFit
 import uniffi.imkr_mobile.PaneKey
@@ -44,6 +45,8 @@ data class PaneUiState(
     val cursor: PaneCursor? = null,
     /** The line of [text] the pane's screen begins at, the history above; `null` when the machine is too old to say. */
     val screenTop: Int? = null,
+    /** The cells of [text] that are not one char one column ([PaneCells]): drawn into their columns. */
+    val cells: List<PaneCells> = emptyList(),
     /** The latest read failed: [text] may be old, or there is none. */
     val readProblem: Problem? = null,
     /** Something is being typed into the pane. */
@@ -189,6 +192,7 @@ class PaneViewModel(
                 spans = read.spans,
                 cursor = read.cursor,
                 screenTop = read.screenTop,
+                cells = read.cells,
                 readProblem = read.problem,
                 sending = typed.sending,
                 sendProblem = typed.problem,
@@ -384,6 +388,7 @@ class PaneViewModel(
         val spans: List<PaneSpan> = emptyList(),
         val cursor: PaneCursor? = null,
         val screenTop: Int? = null,
+        val cells: List<PaneCells> = emptyList(),
         val problem: Problem? = null,
         val unpaired: Boolean = false,
     )
@@ -395,7 +400,7 @@ class PaneViewModel(
     )
 
     private companion object {
-        fun PaneScreen.reading() = Reading(withoutBlankEnd(text, cursor), spans, cursor, screenTop?.toInt())
+        fun PaneScreen.reading() = Reading(withoutBlankEnd(text, cursor), spans, cursor, screenTop?.toInt(), cells)
 
         fun failed(problem: Problem) =
             when (problem) {

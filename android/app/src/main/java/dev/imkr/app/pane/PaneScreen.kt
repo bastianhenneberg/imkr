@@ -97,7 +97,7 @@ fun PaneScreen(
                     CircularProgressIndicator()
                 }
             } else {
-                val shown = remember(text, state.spans, state.cursor, state.screenTop) { state.shown(text) }
+                val shown = state.rememberShown(text)
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     PaneText(shown, view, actions::fit, actions::wheel, Modifier.fillMaxSize())
                     // Read above the end, here or in the program: one tap back.

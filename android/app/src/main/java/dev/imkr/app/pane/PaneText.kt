@@ -27,7 +27,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -51,9 +50,9 @@ import uniffi.imkr_mobile.PaneFit
  * up), one notch per line: a full screen agent scrolls its own transcript,
  * which the text does not hold. New text does not move the lines being
  * read; at the bottom line the view follows it.
- * Laid out once per text, at one size, and drawn on one canvas: measured as
- * drawn, wide glyphs (box rules, icons) included. Zooming and moving only
- * redraw.
+ * Laid out once per text, at one size, and drawn on one canvas, every char
+ * in the column the terminal gives it ([PaneColumns]): emoji and glyphs from
+ * a phone's own fonts too. Zooming and moving only redraw.
  */
 @Composable
 fun PaneText(
@@ -66,17 +65,19 @@ fun PaneText(
     val (text, cursor) = shown
     val measurer = rememberTextMeasurer(cacheSize = 0)
     val cell = remember(measurer) { measurer.cell() }
+    val columns = remember(measurer, cell) { PaneColumns(measurer, STYLE, cell) }
     // The rows the phone shows at the readable size: the pane's screen from its top line on fills them.
     var rows by remember { mutableIntStateOf(0) }
     val onScreen = remember(shown, rows) { shown.onScreen(rows) }
-    val layout = remember(onScreen) { measurer.measure(onScreen, STYLE, softWrap = false) }
+    val pane = remember(onScreen, shown.spans, shown.cells) { columns.layout(onScreen, shown.spans, shown.cells) }
+    val layout = pane.text
     val current by rememberUpdatedState(layout)
     val reportFit by rememberUpdatedState(onFit)
     val wheel by rememberUpdatedState(onWheel)
     val notches = remember(view) { Notches { cell.height * view.zoom } }
-    val lines = remember(onScreen) { onScreen.text.lines() }
+    val lines = remember(onScreen) { onScreen.lines() }
     val seen = remember { Seen(lines) }
-    val block = remember(layout, cursor, cell) { cursor?.let { layout.block(it, cell) } }
+    val block = remember(pane, cursor, cell) { cursor?.let { pane.block(it, cell) } }
     val shownBlock by rememberUpdatedState(block)
     // Before this text is drawn: the lines being read stay where they are.
     SideEffect {
@@ -99,7 +100,7 @@ fun PaneText(
                 rows = fit.rows.toInt()
                 reportFit(fit)
                 seen.reveal(shownBlock, view, current.size.toSize())
-            }.semantics { this.text = AnnotatedString(text.text) }
+            }.semantics { this.text = AnnotatedString(text) }
             .pointerInput(view) {
                 detectTransformGestures { centroid, pan, zoomBy, _ ->
                     val past = view.transform(centroid, pan, zoomBy, current.size.toSize(), size.toSize())
@@ -113,8 +114,8 @@ fun PaneText(
         val top = if (height <= size.height) 0f else size.height - height + view.up
         translate(-view.x, top) {
             scale(view.zoom, Offset.Zero) {
-                drawText(layout)
-                block?.let { drawBlock(it, layout) }
+                pane.draw(this, -top / view.zoom, (size.height - top) / view.zoom)
+                block?.let { drawBlock(it, pane) }
             }
         }
     }
@@ -148,24 +149,32 @@ private class Seen(
 /** The cursor's [block]: honey, the character under it in the background's colour. */
 private fun DrawScope.drawBlock(
     block: Rect,
-    layout: TextLayoutResult,
+    pane: PaneLayout,
 ) {
     drawRect(Honey.accent, block.topLeft, block.size)
-    clipRect(block.left, block.top, block.right, block.bottom) { drawText(layout, color = Honey.background) }
+    clipRect(block.left, block.top, block.right, block.bottom) {
+        pane.draw(this, block.top, block.bottom, Honey.background)
+    }
 }
 
 /**
  * The [cursor]'s block in this layout, one [cell] wide on its line: past the
  * line's text by its blanks. `null` if it lies outside the text.
  */
-private fun TextLayoutResult.block(
+private fun PaneLayout.block(
     cursor: PaneCursor,
     cell: Size,
+): Rect? = text.block(laidOut(cursor.offset.toInt()), cursor.past.toInt(), cell)
+
+/** The block at [offset] and [past] blanks further, as [PaneLayout.block]. */
+private fun TextLayoutResult.block(
+    offset: Int,
+    past: Int,
+    cell: Size,
 ): Rect? {
-    val offset = cursor.offset.toInt()
     if (offset > layoutInput.text.length) return null
     val line = getLineForOffset(offset)
-    val left = getHorizontalPosition(offset, usePrimaryDirection = true) + cursor.past.toInt() * cell.width
+    val left = getHorizontalPosition(offset, usePrimaryDirection = true) + past * cell.width
     return Rect(left, getLineTop(line), left + cell.width, getLineBottom(line))
 }
 
@@ -186,7 +195,7 @@ private const val LAID_OUT_AT = 12f
 /** The lines' height, in font sizes: close, as in a terminal. */
 private const val LINE_HEIGHT = 1.2f
 
-private val STYLE =
+internal val STYLE =
     TextStyle(
         fontFamily = TerminalFont,
         fontSize = LAID_OUT_AT.sp,

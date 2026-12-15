@@ -428,7 +428,11 @@ A pane is drawn in Adwaita Mono (OFL-1.1), built into the app and cut to the scr
 a terminal shows: Claude Code's spinner (✢ ✶ ✻ ✽), ⏵⏵ before *bypass permissions on*, ⎿ and ❯, box
 rules and corners, arrows and block elements all take one column each, so boxes close where the
 terminal drew them. A phone's own monospace font has none of these, and the fonts it falls back to
-are wider. Nerd Font icons are drawn one column wide, as a terminal fits them.
+are wider. Nerd Font icons are drawn one column wide, as a terminal fits them. Everything else
+stands in the columns the machine's terminal gives it, too: an emoji or a CJK char in its two, an
+emoji with U+FE0F (☁️, ❄️, which starship's prompts use) in the one the terminal counts, a char no
+built-in font has in one, drawn smaller where it is wider. The text after them stays in its
+column, as on the computer.
 
 An open pane is live: the app watches it through `/api/watch`, so a spinner turns and text
 appears as it is typed, at up to ten screens a second. It does so only while the pane is on the

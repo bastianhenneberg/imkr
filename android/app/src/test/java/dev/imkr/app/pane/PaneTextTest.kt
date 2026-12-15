@@ -13,8 +13,8 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
+import dev.imkr.app.ui.Honey
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -22,6 +22,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.GraphicsMode
+import uniffi.imkr_mobile.PaneCells
 import uniffi.imkr_mobile.PaneCursor
 
 /**
@@ -37,7 +38,7 @@ class PaneTextTest {
 
     private fun show() =
         compose.setContent {
-            val text = AnnotatedString(List(30) { "$it ".padEnd(WIDE, '-') }.joinToString("\n"))
+            val text = List(30) { "$it ".padEnd(WIDE, '-') }.joinToString("\n")
             PaneText(PaneShown(text), view, {}, {}, Modifier.size(300.dp, 400.dp))
         }
 
@@ -75,7 +76,7 @@ class PaneTextTest {
         val shell = (List(40) { "output line $it" } + (prompt + "echo " + "x".repeat(60))).joinToString("\n")
         var cursor by mutableStateOf<PaneCursor?>(PaneCursor(shell.length.toUInt(), 0u))
         compose.setContent {
-            PaneText(PaneShown(AnnotatedString(shell), cursor), view, {}, {}, Modifier.size(300.dp, 400.dp))
+            PaneText(PaneShown(shell, cursor), view, {}, {}, Modifier.size(300.dp, 400.dp))
         }
         compose.waitForIdle()
         // Some 125 columns at 12 sp, 300 dp shows about 40: moved right to the cursor.
@@ -92,6 +93,29 @@ class PaneTextTest {
         cursor = PaneCursor(shell.length.toUInt(), 0u)
         compose.waitForIdle()
         assertEquals(atPrompt, view.x)
+    }
+
+    /**
+     * The cursor after ten CJK chars, two columns each, stands in column 20,
+     * where it stands after twenty letters: its offset in the text is not
+     * its offset among the blanks the wide chars are laid out as.
+     */
+    @Test
+    fun `the cursor after wide chars stands in its column`() {
+        var shown by mutableStateOf(PaneShown("ab".repeat(WIDE_CHARS), PaneCursor(2u * WIDE_CHARS.toUInt(), 0u)))
+        compose.setContent { PaneText(shown, view, {}, {}, Modifier.size(300.dp, 400.dp)) }
+        compose.waitForIdle()
+        val afterLetters = blockLeft()
+        val cells = List(WIDE_CHARS) { PaneCells(it.toUInt(), it.toUInt() + 1u, 2u) }
+        shown = PaneShown("\u4E2D".repeat(WIDE_CHARS), PaneCursor(WIDE_CHARS.toUInt(), 0u), cells = cells)
+        compose.waitForIdle()
+        assertEquals(afterLetters, blockLeft())
+    }
+
+    /** The left edge of the cursor's honey block, in pixels. */
+    private fun blockLeft(): Int {
+        val image = compose.onRoot().captureToImage().toPixelMap()
+        return (0 until image.width).first { x -> (0 until image.height).any { y -> image[x, y] == Honey.accent } }
     }
 
     /** The rows of pixels with something drawn on them, as a share of the pane's height from its top. */
@@ -113,7 +137,7 @@ class PaneTextTest {
         val old = List(60) { "old output line $it" }
         val text = (old + "$ ").joinToString("\n")
         val cursor = PaneCursor(text.length.toUInt(), 0u)
-        val shown = PaneShown(AnnotatedString(text), cursor, screenTop = 60)
+        val shown = PaneShown(text, cursor, screenTop = 60)
         compose.setContent { PaneText(shown, view, {}, {}, Modifier.size(300.dp, 400.dp)) }
         compose.waitForIdle()
         val drawn = drawnRows()
@@ -127,7 +151,7 @@ class PaneTextTest {
     }
 
     /** Lines [from] to [from] + 199 of a pane's history, as the phone holds them. */
-    private fun held(from: Int) = AnnotatedString((from until from + 200).joinToString("\n") { "line $it" })
+    private fun held(from: Int) = (from until from + 200).joinToString("\n") { "line $it" }
 
     @Test
     fun `new lines keep the lines being read in place, at the bottom line the view follows`() {
@@ -155,3 +179,6 @@ class PaneTextTest {
 }
 
 private const val WIDE = 220
+
+/** CJK chars in a row, two columns each. */
+private const val WIDE_CHARS = 10

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- App: a prompt with emoji and symbols (starship's ☁️ aws, ☸ kubernetes, 🦀 rust) stands in its
+  columns, as on the computer. Before, the text after them slid right: the phone drew an emoji
+  with U+FE0F two columns wide where the terminal counts one, a char none of the app's fonts has
+  (☸) about 1.7, and the line moved 1–2 columns. Nerd Font and Powerline glyphs were never the
+  cause; they already took one column. Now the machine's core says which cells are not one char
+  one column, the app measures each other char once, and what the phone would draw at a width of
+  its own is drawn into its columns, smaller where it is wider. A screen full of emoji lays out
+  and draws no slower than before (#1832).
+
 - Releases no longer stop at the Mac binary when GitHub is short of macOS runners. A job that
   gets no runner for fifteen minutes is cancelled before it starts ("The job was not acquired by
   Runner"); that happened to the Mac binary of seven releases from 0.21.155 to 0.21.194, and
