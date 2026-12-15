@@ -188,6 +188,19 @@ Sessions
     by laptop:imker/0 — gone
 ```
 
+**When the orchestrator's session is renamed** (`imkr rename-session`), its workers follow: the
+sessions running on its machine, and the layouts kept there of those that do not run (stopped,
+closed, archived, in a hive), now name the new name. Its panes still have the old name in their
+environment — a running shell's cannot change — and imkr reads it as the new one while the
+renamed session runs, so a worker started from there afterwards, and a message sent from there,
+name the new one too; a keeper takes its folder of bees along. Workers on other machines keep
+the old name. To put a running session under another one, or none:
+
+```bash
+imkr -s api set-parent laptop:imker/0
+imkr -s api set-parent --none
+```
+
 A keeper's session (`⚑`) always heads its own tree, also when another keeper started it: its
 bees sit under it, and the line under its name still says who started it — for messages and the
 report when it is done, not for its place.

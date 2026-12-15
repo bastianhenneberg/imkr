@@ -214,6 +214,12 @@ const COMMANDS: &[Command] = &[
     ),
     cmd("rename-session", "rename the session", &[], Sessions),
     cmd(
+        "set-parent",
+        "the pane the session was started for",
+        &["--none"],
+        Nothing,
+    ),
+    cmd(
         "start",
         "a session in a folder, with the default agent or a shell",
         &["--dir", "--shell", "--message", "--json"],

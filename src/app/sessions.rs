@@ -66,6 +66,57 @@ fn listed_entry(infos: &[protocol::SessionInfo], place: Place, hint: String) -> 
 /// others' as last fetched, so a machine that is off shows too.
 /// The active hive first, then the other hives, then sessions ended
 /// outside a hive; this machine first in each.
+/// A keeper's folder (its bees, their reports) goes by the session's
+/// name: renamed, the keeper takes it along, unless the new name has one
+/// of its own already.
+fn move_keeper_folder(from: &str, to: &str) {
+    let (Ok(old), Ok(new)) = (crate::keeper::dir(from), crate::keeper::dir(to)) else {
+        return;
+    };
+    if !old.is_dir() {
+        return;
+    }
+    if new.exists() {
+        eprintln!(
+            "imkr: renamed to {to}: {} stays where it is, {} exists already",
+            old.display(),
+            new.display()
+        );
+        return;
+    }
+    if let Err(e) = std::fs::rename(&old, &new) {
+        eprintln!(
+            "imkr: cannot move {} to {}: {e}",
+            old.display(),
+            new.display()
+        );
+    }
+}
+
+/// Tells every other session of this machine that session `from` is now
+/// called `to`, so that those started for one of its panes follow
+/// (`Request::SessionRenamed`), and has the layouts kept of those not
+/// running follow too (`persist::follow_rename`). In the background: a
+/// session that hangs must not hold up this one's loop.
+fn tell_renamed(from: &str, to: &str) {
+    let (from, to) = (from.to_owned(), to.to_owned());
+    thread::spawn(move || {
+        persist::follow_rename(&from, &to, &protocol::sessions());
+        for name in protocol::sessions().into_iter().filter(|name| *name != to) {
+            let Ok(socket) = protocol::session_socket(&name) else {
+                continue;
+            };
+            let request = Request::SessionRenamed {
+                from: from.clone(),
+                to: to.clone(),
+            };
+            // An older server does not know the request; its sessions keep
+            // the old name, as before.
+            let _ = crate::client::request_at(&socket, request);
+        }
+    });
+}
+
 fn archived_sessions() -> Vec<(Option<String>, persist::Archived)> {
     let replicas = persist::replicas();
     let mut archived: Vec<(Option<String>, persist::Archived)> = persist::archived()
@@ -1108,6 +1159,7 @@ impl App {
         if UnixStream::connect(&socket).is_ok() {
             return Err(format!("there is a session called {name} already"));
         }
+        let old_name = protocol::session_name();
         let old = self.socket.clone();
         std::fs::rename(&old, &socket).map_err(|e| format!("cannot rename the socket: {e}"))?;
         let _ = std::fs::rename(old.with_extension("log"), socket.with_extension("log"));
@@ -1123,7 +1175,17 @@ impl App {
         }
         self.state_path = state;
         self.last_saved.clear();
+        move_keeper_folder(&old_name, name);
+        tell_renamed(&old_name, name);
         Ok(())
+    }
+
+    /// Session `from` of this machine is now called `to`: when this session
+    /// was started for one of its panes, it says so under the new name.
+    pub(super) fn follow_rename(&mut self, from: &str, to: &str) {
+        if let Some(by) = &self.by {
+            self.by = Some(protocol::address_renamed(by, from, to));
+        }
     }
 
     /// Asks the server of session `old` to be called `name`.
@@ -1522,6 +1584,28 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::is_old_session;
+    use crate::app::App;
+    use crate::protocol;
+
+    /// A session started for a pane of rusty-claw follows it when it is
+    /// renamed, twice; one started for another session or machine stays.
+    #[test]
+    fn a_session_started_for_a_pane_follows_its_renames() {
+        let here = protocol::machine_name();
+        let (mut app, _rx) = App::for_test();
+        app.by = Some(format!("{here}:rusty-claw/0"));
+        app.follow_rename("rusty-claw", "rusty-nanoclaw");
+        app.follow_rename("rusty-nanoclaw", "nanobee");
+        assert_eq!(app.by, Some(format!("{here}:nanobee/0")));
+        app.follow_rename("imkr", "other");
+        assert_eq!(app.by, Some(format!("{here}:nanobee/0")));
+        app.by = Some("elsewhere-not-here:nanobee/0".into());
+        app.follow_rename("nanobee", "renamed");
+        assert_eq!(app.by.as_deref(), Some("elsewhere-not-here:nanobee/0"));
+        app.by = None;
+        app.follow_rename("nanobee", "renamed");
+        assert_eq!(app.by, None);
+    }
 
     #[test]
     fn only_sessions_not_running_are_old() {

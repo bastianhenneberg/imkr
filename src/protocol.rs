@@ -717,6 +717,15 @@ pub enum Request {
     },
     /// Rename the session.
     RenameSession { name: String },
+    /// Session `from` of this machine is now called `to`: a session started
+    /// for one of its panes follows (`App::follow_rename`). An older server
+    /// does not know it and closes the connection.
+    SessionRenamed { from: String, to: String },
+    /// This session was started for the pane at `by` (`machine:session/pane`),
+    /// as if `imkr new --by` had said so; empty: for nobody. For a session
+    /// that hangs under the wrong one. An older server does not know it and
+    /// closes the connection.
+    SetParent { by: String },
     /// Show `text` as a notification, the way the settings say, titled
     /// `title` or else after `pane`.
     Notify {
@@ -1111,6 +1120,95 @@ pub fn set_session_name(name: &str) {
     *RENAMED.lock_ok() = Some(name.to_owned());
 }
 
+/// What session `name` of this machine is called now. Renamed, a session
+/// leaves its old socket behind as a link to the new one
+/// (`App::rename_session`), renamed again a chain of them; they live as
+/// long as its server. A pane keeps the `IMKR_SESSION` it started with, so
+/// a name from there may be an old one. `name` itself if it is no old name.
+pub fn current_session_name(name: &str) -> String {
+    match runtime_dir() {
+        Ok(dir) => current_name_in(&dir, name),
+        Err(_) => name.to_owned(),
+    }
+}
+
+/// `current_session_name` with the sockets in `dir`.
+fn current_name_in(dir: &std::path::Path, name: &str) -> String {
+    let mut current = name.to_owned();
+    // A circle of links ends here rather than never.
+    for _ in 0..32 {
+        let Ok(target) = fs::read_link(dir.join(format!("{current}.sock"))) else {
+            break;
+        };
+        // Only a link to another session's socket beside it is an old name;
+        // one to a socket that is gone is left over from a crash.
+        let next = target
+            .parent()
+            .filter(|parent| parent.as_os_str().is_empty() || *parent == dir)
+            .and(target.file_name())
+            .and_then(|file| file.to_str())
+            .and_then(|file| file.strip_suffix(".sock"))
+            .filter(|next| valid_session_name(next))
+            .filter(|next| fs::symlink_metadata(dir.join(format!("{next}.sock"))).is_ok());
+        match next {
+            Some(next) => next.clone_into(&mut current),
+            None => break,
+        }
+    }
+    current
+}
+
+/// The address `machine:session/pane` with the session's current name
+/// (`current_session_name`) when it is one of this machine. Others, and
+/// anything that is no such address, stay as they are.
+pub fn current_address(address: &str) -> String {
+    let current = |session: &str| current_session_name(session);
+    address_with(address, &machine_name(), current)
+}
+
+/// The address `machine:session/pane` with session `from` of this machine
+/// called `to`. Others, and anything that is no such address, stay as
+/// they are.
+pub fn address_renamed(address: &str, from: &str, to: &str) -> String {
+    let renamed = |session: &str| if session == from { to } else { session }.to_owned();
+    address_with(address, &machine_name(), renamed)
+}
+
+fn address_with(address: &str, here: &str, current: impl Fn(&str) -> String) -> String {
+    let Some((machine, rest)) = address.split_once(':') else {
+        return address.to_owned();
+    };
+    let Some((session, pane)) = rest.split_once('/') else {
+        return address.to_owned();
+    };
+    if machine != here || !valid_session_name(session) {
+        return address.to_owned();
+    }
+    format!("{machine}:{}/{pane}", current(session))
+}
+
+/// Takes the session this process belongs to under its current name when
+/// `IMKR_SESSION` holds an old one, see `current_session_name`: whatever
+/// this process names after its session (`caller`, its address in
+/// messages) then names the session as it is called.
+///
+/// # Safety
+///
+/// Changes the environment: no other thread may run yet.
+pub unsafe fn follow_renamed_session() {
+    let Some(name) = std::env::var("IMKR_SESSION")
+        .ok()
+        .filter(|name| valid_session_name(name))
+    else {
+        return;
+    };
+    let current = current_session_name(&name);
+    if current != name {
+        // SAFETY: the caller promises that no other thread runs.
+        unsafe { std::env::set_var("IMKR_SESSION", current) };
+    }
+}
+
 /// Session names become file names: letters, digits, `-` and `_`.
 pub fn valid_session_name(name: &str) -> bool {
     !name.is_empty()
@@ -1364,6 +1462,88 @@ pub struct MailNote {
 
 #[cfg(test)]
 mod tests {
+    /// A directory of its own for sockets and links, gone after the test.
+    struct Sockets(PathBuf);
+
+    impl Sockets {
+        fn new(name: &str) -> Sockets {
+            let dir =
+                std::env::temp_dir().join(format!("imkr-names-{}-{name}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            Sockets(dir)
+        }
+
+        fn socket(&self, name: &str) -> PathBuf {
+            self.0.join(format!("{name}.sock"))
+        }
+
+        /// Renames session `from` to `to` as `App::rename_session` does.
+        fn rename(&self, from: &str, to: &str) {
+            fs::rename(self.socket(from), self.socket(to)).unwrap();
+            std::os::unix::fs::symlink(self.socket(to), self.socket(from)).unwrap();
+        }
+    }
+
+    impl Drop for Sockets {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Renamed twice, rusty-claw → rusty-nanoclaw → nanobee: the first
+    /// name and the second lead to the session as it is called now.
+    #[test]
+    fn an_old_session_name_leads_to_the_current_one_through_every_rename() {
+        let sockets = Sockets::new("chain");
+        fs::write(sockets.socket("rusty-claw"), "").unwrap();
+        sockets.rename("rusty-claw", "rusty-nanoclaw");
+        sockets.rename("rusty-nanoclaw", "nanobee");
+        assert_eq!(current_name_in(&sockets.0, "rusty-claw"), "nanobee");
+        assert_eq!(current_name_in(&sockets.0, "rusty-nanoclaw"), "nanobee");
+        assert_eq!(current_name_in(&sockets.0, "nanobee"), "nanobee");
+        assert_eq!(current_name_in(&sockets.0, "other"), "other");
+    }
+
+    /// Only a link to a socket beside it that is there is an old name; a
+    /// circle of links ends.
+    #[test]
+    fn a_link_elsewhere_to_nothing_or_in_a_circle_is_no_old_name() {
+        let sockets = Sockets::new("odd");
+        std::os::unix::fs::symlink("/elsewhere/nanobee.sock", sockets.socket("away")).unwrap();
+        std::os::unix::fs::symlink(sockets.0.join("notes.txt"), sockets.socket("notes")).unwrap();
+        std::os::unix::fs::symlink(sockets.socket("b"), sockets.socket("a")).unwrap();
+        std::os::unix::fs::symlink(sockets.socket("a"), sockets.socket("b")).unwrap();
+        assert_eq!(current_name_in(&sockets.0, "away"), "away");
+        assert_eq!(current_name_in(&sockets.0, "notes"), "notes");
+        std::os::unix::fs::symlink(sockets.socket("gone"), sockets.socket("crashed")).unwrap();
+        assert_eq!(current_name_in(&sockets.0, "crashed"), "crashed");
+        let circled = current_name_in(&sockets.0, "a");
+        assert!(circled == "a" || circled == "b", "{circled}");
+    }
+
+    /// An address follows a rename of a session of this machine only.
+    #[test]
+    fn an_address_follows_a_rename_of_this_machine_only() {
+        let renamed = |session: &str| {
+            if session == "rusty-claw" {
+                "nanobee"
+            } else {
+                session
+            }
+            .to_owned()
+        };
+        let with = |address: &str| address_with(address, "codingmachine", renamed);
+        assert_eq!(
+            with("codingmachine:rusty-claw/0"),
+            "codingmachine:nanobee/0"
+        );
+        assert_eq!(with("laptop:rusty-claw/0"), "laptop:rusty-claw/0");
+        assert_eq!(with("codingmachine:imkr/3"), "codingmachine:imkr/3");
+        assert_eq!(with("rusty-claw/0"), "rusty-claw/0");
+        assert_eq!(with("pixel"), "pixel");
+    }
+
     /// A machine that does not answer is listed, with why, and read
     /// back as the error the lists keep; one with no sessions is no problem.
     #[test]

@@ -258,10 +258,12 @@ impl App {
         }
     }
 
-    /// Marks this session as started for `by`, when given.
+    /// Marks this session as started for `by`, when given, under the
+    /// current name of its session: an older client in a renamed session
+    /// still names the old one.
     pub(super) fn take_by(&mut self, by: Option<String>) {
         if let Some(by) = by.map(|by| by.trim().to_owned()) {
-            self.by = Some(by).filter(|by| !by.is_empty());
+            self.by = Some(protocol::current_address(&by)).filter(|by| !by.is_empty());
         }
     }
 

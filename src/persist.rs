@@ -338,6 +338,21 @@ pub struct Dormant {
     pub closed: bool,
 }
 
+/// The session a file in the state directory may hold the layout of, by
+/// its name (`path_for`): `None` for one that is no session's.
+fn session_of(path: &Path) -> Option<String> {
+    if path.extension().is_none_or(|e| e != "json") {
+        return None;
+    }
+    let stem = path.file_stem()?.to_str()?;
+    let name = if stem == "session" {
+        crate::protocol::DEFAULT_SESSION
+    } else {
+        stem
+    };
+    crate::protocol::valid_session_name(name).then(|| name.to_owned())
+}
+
 /// The sessions on this machine that do not run, of those not in
 /// `running`: stopped ones first, then closed ones, newest first in each.
 pub fn dormant_sessions(running: &[String]) -> Vec<Dormant> {
@@ -347,18 +362,10 @@ pub fn dormant_sessions(running: &[String]) -> Vec<Dormant> {
     {
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.extension().is_none_or(|e| e != "json") {
-                continue;
-            }
-            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            let Some(name) = session_of(&path) else {
                 continue;
             };
-            let name = if stem == "session" {
-                crate::protocol::DEFAULT_SESSION.to_owned()
-            } else {
-                stem.to_owned()
-            };
-            if running.contains(&name) || !crate::protocol::valid_session_name(&name) {
+            if running.contains(&name) {
                 continue;
             }
             // Other files live here too, e.g. the marks: only layouts count.
@@ -396,6 +403,100 @@ pub fn dormant_sessions(running: &[String]) -> Vec<Dormant> {
     closed.sort_by_key(|d| std::cmp::Reverse(d.since));
     stopped.extend(closed);
     stopped
+}
+
+/// Session `from` of this machine is now called `to`: every layout kept
+/// here of a session started for one of its panes says so under the new
+/// name, so that brought back it hangs under the renamed session rather
+/// than under a name nothing answers to. Stopped sessions' state files,
+/// the hives and the archive; the state files of the `running` sessions
+/// are their servers' to write (`Request::SessionRenamed`). Says how many
+/// layouts changed.
+pub fn follow_rename(from: &str, to: &str, running: &[String]) -> usize {
+    let (Ok(state), Ok(saves)) = (state_dir(), saves_dir()) else {
+        return 0;
+    };
+    let rename = |by: &str| crate::protocol::address_renamed(by, from, to);
+    follow_rename_in(&state, &saves, rename, running)
+}
+
+/// `follow_rename` with the state in `state`, the hives and the archive in
+/// `saves`, and `rename` saying what becomes of an address.
+fn follow_rename_in(
+    state: &Path,
+    saves: &Path,
+    rename: impl Fn(&str) -> String,
+    running: &[String],
+) -> usize {
+    let follow = |layout: &mut Saved| match &layout.by {
+        Some(by) if rename(by) != *by => {
+            layout.by = Some(rename(by));
+            true
+        }
+        _ => false,
+    };
+    let mut changed = 0;
+    for entry in fs::read_dir(state).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let Some(name) = session_of(&path) else {
+            continue;
+        };
+        if running.contains(&name) {
+            continue;
+        }
+        let Ok(Some(mut layout)) = load(&path) else {
+            continue;
+        };
+        // When it stopped is told by when its file changed: that stays.
+        let stopped = entry.metadata().and_then(|m| m.modified());
+        if follow(&mut layout)
+            && to_json(&layout)
+                .and_then(|json| write(&path, &json))
+                .is_ok()
+        {
+            if let Ok(stopped) = stopped {
+                let _ = fs::File::options()
+                    .write(true)
+                    .open(&path)
+                    .and_then(|file| file.set_modified(stopped));
+            }
+            changed += 1;
+        }
+    }
+    for entry in fs::read_dir(saves).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let Ok(text) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let json = if path.file_name().is_some_and(|f| f == ".archive.json") {
+            let Ok(mut list) = serde_json::from_str::<Vec<Archived>>(&text) else {
+                continue;
+            };
+            let n: usize = list
+                .iter_mut()
+                .map(|a| usize::from(follow(&mut a.layout)))
+                .sum();
+            changed += n;
+            (n > 0).then(|| serde_json::to_string_pretty(&list))
+        } else if path.extension().is_some_and(|e| e == "json") {
+            let Ok(mut hive) = serde_json::from_str::<Hive>(&text) else {
+                continue;
+            };
+            let n: usize = hive
+                .sessions
+                .values_mut()
+                .map(|s| usize::from(follow(&mut s.layout)))
+                .sum();
+            changed += n;
+            (n > 0).then(|| serde_json::to_string_pretty(&hive))
+        } else {
+            None
+        };
+        if let Some(Ok(json)) = json {
+            let _ = write(&path, &json);
+        }
+    }
+    changed
 }
 
 /// Gets session `name` ready to come back when it was closed on purpose:
@@ -1189,6 +1290,92 @@ pub fn prune_scrollback(state: &Path, keep: &[PaneId]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Renamed rusty-claw → nanobee: kept layouts started for one of its
+    /// panes follow, a stopped session's file keeps when it stopped, and a
+    /// running session's file and others' parents stay.
+    #[test]
+    fn kept_layouts_follow_a_rename() {
+        let dir = std::env::temp_dir().join(format!("imkr-follow-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let (state, saves) = (dir.join("state"), dir.join("saves"));
+        fs::create_dir_all(&state).unwrap();
+        fs::create_dir_all(&saves).unwrap();
+        let put = |path: &Path, saved: &Saved| write(path, &to_json(saved).unwrap()).unwrap();
+        put(&state.join("stopped.json"), &tests_by("here:rusty-claw/0"));
+        put(&state.join("running.json"), &tests_by("here:rusty-claw/0"));
+        put(&state.join("other.json"), &tests_by("laptop:rusty-claw/0"));
+        put(&state.join("session.json"), &tests_by(""));
+        let stopped_at =
+            std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+        fs::File::options()
+            .write(true)
+            .open(state.join("stopped.json"))
+            .unwrap()
+            .set_modified(stopped_at)
+            .unwrap();
+        let session = |by: &str| HiveSession {
+            saved_at: 1,
+            layout: tests_by(by),
+        };
+        let mut hive = Hive::default();
+        hive.sessions
+            .insert("closed".into(), session("here:rusty-claw/2"));
+        hive.sessions.insert("mine".into(), session("here:imkr/0"));
+        fs::write(
+            saves.join("last.json"),
+            serde_json::to_string(&hive).unwrap(),
+        )
+        .unwrap();
+        let archived = vec![Archived {
+            name: "old".into(),
+            hive: None,
+            saved_at: 1,
+            layout: tests_by("here:rusty-claw/1"),
+        }];
+        fs::write(
+            saves.join(".archive.json"),
+            serde_json::to_string(&archived).unwrap(),
+        )
+        .unwrap();
+
+        let rename = |by: &str| by.replace("here:rusty-claw/", "here:nanobee/");
+        let changed = follow_rename_in(&state, &saves, rename, &["running".to_owned()]);
+
+        let by_of = |file: &str| load(&state.join(file)).unwrap().unwrap().by;
+        assert_eq!(by_of("stopped.json").as_deref(), Some("here:nanobee/0"));
+        assert_eq!(by_of("running.json").as_deref(), Some("here:rusty-claw/0"));
+        assert_eq!(by_of("other.json").as_deref(), Some("laptop:rusty-claw/0"));
+        assert_eq!(by_of("session.json"), None);
+        let modified = fs::metadata(state.join("stopped.json"))
+            .unwrap()
+            .modified()
+            .unwrap();
+        assert_eq!(modified, stopped_at);
+        let hive: Hive =
+            serde_json::from_str(&fs::read_to_string(saves.join("last.json")).unwrap()).unwrap();
+        assert_eq!(
+            hive.sessions["closed"].layout.by.as_deref(),
+            Some("here:nanobee/2")
+        );
+        assert_eq!(
+            hive.sessions["mine"].layout.by.as_deref(),
+            Some("here:imkr/0")
+        );
+        let archived: Vec<Archived> =
+            serde_json::from_str(&fs::read_to_string(saves.join(".archive.json")).unwrap())
+                .unwrap();
+        assert_eq!(archived[0].layout.by.as_deref(), Some("here:nanobee/1"));
+        assert_eq!(changed, 3);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A layout started for `by`, for nobody when empty.
+    fn tests_by(by: &str) -> Saved {
+        let mut saved = Saved::new(1, BTreeMap::new(), BTreeMap::new());
+        saved.by = Some(by.to_owned()).filter(|by| !by.is_empty());
+        saved
+    }
     use crate::layout::Axis;
     use ratatui::layout::Rect;
 

@@ -218,6 +218,9 @@ Commands:
                 stdin): for ai-brain-harness, which shows it in AI Brain
   rename-session NAME
                 rename the session (`-s OLD rename-session NEW` for another)
+  set-parent MACHINE:SESSION/PANE | --none
+                the pane the session was started for, the one it hangs
+                under in every list (`-s NAME set-parent …` for another)
   kill-server   shut down the session's server and every pane in it
   update        move every running session (or the one of -s) to this
                 binary, e.g. after `cargo install`; panes, programs and
@@ -571,6 +574,9 @@ fn main() -> Result<()> {
     // shows up there, and `imkr new` marks the session it starts as that
     // pane's.
     let here = protocol::socket_path().ok();
+    // SAFETY: nothing else runs yet, no thread can read the environment
+    // while it changes.
+    unsafe { protocol::follow_renamed_session() };
     protocol::remember_caller();
     if let Some(name) = &session {
         // SAFETY: nothing else runs yet, no thread can read the
@@ -712,6 +718,7 @@ fn main() -> Result<()> {
         ["save", ..] => cli::save(&args[1..]),
         ["restore", ..] => cli::restore(&args[1..]),
         ["rename-session", ..] => cli::rename_session(&args[1..]),
+        ["set-parent", ..] => cli::set_parent(&args[1..]),
         ["version" | "-V" | "--version"] => {
             println!("imkr {}", env!("CARGO_PKG_VERSION"));
             Ok(())

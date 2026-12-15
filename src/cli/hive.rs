@@ -19,6 +19,30 @@ pub fn rename_session(args: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// `imkr set-parent ADDRESS|--none`: the session this command is for (`-s`
+/// picks another) was started for the pane at ADDRESS, or for nobody. Its
+/// server holds who that is: rewriting its state file does not reach it.
+pub fn set_parent(args: &[String]) -> Result<()> {
+    let by = match args {
+        [none] if none == "--none" => String::new(),
+        [address] if !address.starts_with('-') => {
+            match super::address_parts(address)? {
+                (Some(machine), Some(session), _)
+                    if !machine.is_empty() && protocol::valid_session_name(&session) => {}
+                _ => bail!("{address}: say machine:session/pane, e.g. laptop:imker/0"),
+            }
+            address.clone()
+        }
+        _ => bail!("usage: imkr set-parent MACHINE:SESSION/PANE | --none"),
+    };
+    let reply = client::request(Request::SetParent { by })?;
+    match reply["by"].as_str() {
+        Some(by) => println!("started for {by}"),
+        None => println!("started for nobody"),
+    }
+    Ok(())
+}
+
 /// `imkr save [NAME]`: every running session's layout in one save
 /// file, `last` without a name.
 pub fn save(args: &[String]) -> Result<()> {

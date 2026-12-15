@@ -25,7 +25,9 @@ mod worktree;
 pub use account::account;
 pub use agents::{agents, subscribe};
 pub use connect::connect;
-pub use hive::{archive, forget, hive, rename_session, restore, revive, save, template};
+pub use hive::{
+    archive, forget, hive, rename_session, restore, revive, save, set_parent, template,
+};
 pub use hooks::hooks;
 pub use hosts::{hosts, settings};
 pub use mail::mail;
@@ -81,14 +83,17 @@ pub(crate) fn own_address() -> String {
 }
 
 /// `machine:session/who`, `session/who` or `who`, the machine left out
-/// when it is this one.
+/// when it is this one. A session of this machine under an old name (an
+/// address a pane of it wrote before it was renamed) comes under its
+/// current one.
 pub(crate) fn parse_address(to: &str) -> Result<(Option<String>, Option<String>, String)> {
     let (machine, session, who) = address_parts(to)?;
-    Ok((
-        machine.filter(|m| *m != protocol::machine_name()),
-        session,
-        who,
-    ))
+    let machine = machine.filter(|m| *m != protocol::machine_name());
+    let session = match machine {
+        Some(_) => session,
+        None => session.map(|name| protocol::current_session_name(&name)),
+    };
+    Ok((machine, session, who))
 }
 
 /// The same, with the machine **as written** — this machine's name is not

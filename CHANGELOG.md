@@ -11,6 +11,19 @@
   runs swift-format, the build with warnings as errors, the unit tests and UI tests that pair
   with a private imkr world. The core's Swift bindings name its `State` record `MachineState`;
   Kotlin is unchanged.
+- Sessions: a worker started after its orchestrator's session was renamed now hangs under the
+  new name. The panes of a renamed session keep the old name in `IMKR_SESSION`, and a keeper
+  renamed rusty-claw → rusty-nanoclaw → nanobee started a bee that said "by
+  codingmachine:rusty-claw/0", a session that no longer existed. imkr now reads an old name
+  as the current one through the links the rename leaves (several renames included), in the
+  client and, for older clients, in the server; messages from such a pane are signed with the
+  new name, and addresses with an old name (`imkr msg`, `read`, `send`, `cp`) reach the
+  session. A rename also moves the sessions already started for it, running or kept (state
+  files, hives, the archive), and a keeper's folder of bees. Workers on other machines keep the
+  old name (#1872).
+- `imkr set-parent MACHINE:SESSION/PANE` (`--none`): puts a running session under another one
+  in every list, or under none, without a restart; rewriting its state file did not reach the
+  server, which holds the value (#1872).
 
 ## 0.21.198 — 2026-12-15
 

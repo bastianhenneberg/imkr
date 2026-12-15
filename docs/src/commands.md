@@ -106,6 +106,9 @@ Commands:
                 stdin): for ai-brain-harness, which shows it in AI Brain
   rename-session NAME
                 rename the session (`-s OLD rename-session NEW` for another)
+  set-parent MACHINE:SESSION/PANE | --none
+                the pane the session was started for, the one it hangs
+                under in every list (`-s NAME set-parent …` for another)
   kill-server   shut down the session's server and every pane in it
   update        move every running session (or the one of -s) to this
                 binary, e.g. after `cargo install`; panes, programs and

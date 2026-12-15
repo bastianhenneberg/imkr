@@ -604,6 +604,14 @@ impl App {
                 self.rename_session(&name)?;
                 Ok(serde_json::json!({ "session": name }))
             }
+            Request::SetParent { by } => {
+                self.take_by(Some(by));
+                Ok(serde_json::json!({ "by": self.by }))
+            }
+            Request::SessionRenamed { from, to } => {
+                self.follow_rename(&from, &to);
+                Ok(serde_json::json!({ "by": self.by }))
+            }
             Request::Upgrade { exe } => {
                 if !exe.is_file() {
                     return Err(format!("{} does not exist", exe.display()));
