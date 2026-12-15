@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- App: a Powerline separator keeps the colour the prompt gave it, so a dark end cap stays in the
+  colour of its bar as in a terminal. The app lightens text that would not read on its dark
+  background; a separator is a shape, not text, and is no longer lightened (#1832).
+
 - App: Powerline's separators (U+E0B0 to U+E0D7: arrows, half circles, slants, flames) fill their
   cell as in a terminal, as tall as the line and as wide as the column, so a starship or
   powerlevel prompt's segments join without a step. Before, they were drawn as text in the symbol

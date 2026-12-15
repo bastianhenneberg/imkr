@@ -179,9 +179,16 @@ fn readable(color: u32) -> u32 {
     out
 }
 
+/// Powerline's separators (arrows, half circles, slants, flames): shapes
+/// that join the coloured bars of a prompt, drawn to fill their cell (the
+/// Android app's `PaneSeparators`), not text to read.
+const SEPARATORS: std::ops::RangeInclusive<char> = '\u{E0B0}'..='\u{E0D7}';
+
 /// What a run's colours and attributes become: ARGB for the text and the
-/// background, `None` where the app's own colour is right.
-fn colors(fg: Option<u32>, bg: Option<u32>, attrs: u8) -> (Option<u32>, Option<u32>) {
+/// background, `None` where the app's own colour is right. A `shape` (a
+/// [`SEPARATORS`] char) keeps its colour: an end cap in the colour of its
+/// bar, as in a terminal.
+fn colors(fg: Option<u32>, bg: Option<u32>, attrs: u8, shape: bool) -> (Option<u32>, Option<u32>) {
     let (mut fg, mut bg) = (fg.map(argb), bg.map(argb));
     if attrs & INVERSE != 0 {
         (fg, bg) = (
@@ -190,7 +197,7 @@ fn colors(fg: Option<u32>, bg: Option<u32>, attrs: u8) -> (Option<u32>, Option<u
         );
     }
     // Only on the apps' background: a program that chose both chose them.
-    if bg.is_none() {
+    if bg.is_none() && !shape {
         fg = fg.map(readable);
     }
     if attrs & DIM != 0 {
@@ -239,22 +246,36 @@ pub(crate) fn screen(
                 past: u32::try_from(before.saturating_sub(chars)).unwrap_or(u32::MAX),
             });
         }
+        let letters: Vec<char> = line.chars().collect();
         for &Run(start, end, fg, bg, attrs) in runs {
             let end = end.min(chars);
             if start >= end {
                 continue;
             }
-            let (color, background) = colors(fg, bg, attrs);
-            let span = |at: usize| u32::try_from(line_start + offsets[at]).unwrap_or(u32::MAX);
-            spans.push(PaneSpan {
-                start: span(start),
-                end: span(end),
+            let looks = |shape| colors(fg, bg, attrs, shape);
+            let span = |from: usize, to: usize, (color, background)| PaneSpan {
+                start: u32::try_from(line_start + offsets[from]).unwrap_or(u32::MAX),
+                end: u32::try_from(line_start + offsets[to]).unwrap_or(u32::MAX),
                 color,
                 background,
                 bold: attrs & BOLD != 0,
                 italic: attrs & ITALIC != 0,
                 underline: attrs & UNDERLINE != 0,
-            });
+            };
+            if looks(true) == looks(false) {
+                spans.push(span(start, end, looks(false)));
+                continue;
+            }
+            // Separators and text in other colours: cut where one turns into the other.
+            let shape = |at: usize| SEPARATORS.contains(&letters[at]);
+            let mut from = start;
+            while from < end {
+                let to = (from..end)
+                    .find(|&at| shape(at) != shape(from))
+                    .unwrap_or(end);
+                spans.push(span(from, to, looks(shape(from))));
+                from = to;
+            }
         }
         odd_cells(line, line_start, &mut cells);
         line_start += offsets[chars] + 1;
@@ -377,21 +398,55 @@ mod tests {
     /// on a background of the program's own it stays as chosen.
     #[test]
     fn text_on_the_apps_background_stays_readable() {
-        let (fg, _) = colors(Some(0), None, 0);
+        let (fg, _) = colors(Some(0), None, 0, false);
         assert!(contrast(fg.unwrap(), BACKGROUND) >= MIN_CONTRAST, "{fg:x?}");
-        let (fg, bg) = colors(Some(0), Some(15), 0);
+        let (fg, bg) = colors(Some(0), Some(15), 0, false);
         assert_eq!((fg, bg), (Some(0xFF3E_4451), Some(0xFFDC_DFE4)));
         // Readable colours are left alone.
-        assert_eq!(colors(Some(2), None, 0).0, Some(0xFF98_C379));
+        assert_eq!(colors(Some(2), None, 0, false).0, Some(0xFF98_C379));
+    }
+
+    /// A Powerline end cap on the apps' background keeps the colour of its
+    /// bar, the text after it in the same run is lifted: a shape is not
+    /// text to read.
+    #[test]
+    fn a_separator_keeps_the_colour_of_its_bar() {
+        let bar = 0x0100_0000 | 0x3C_3836;
+        let got = screen(
+            "a\u{E0B4} b\u{E0B0}".into(),
+            &[vec![
+                run(0, 1, Some(bar), Some(1), 0),
+                run(1, 5, Some(bar), None, 0),
+            ]],
+            None,
+            None,
+        );
+        let lifted = readable(0xFF3C_3836);
+        assert_ne!(
+            lifted, 0xFF3C_3836,
+            "the bar's colour is too dark to read on its own"
+        );
+        assert_eq!(
+            got.spans
+                .iter()
+                .map(|s| (s.start, s.end, s.color))
+                .collect::<Vec<_>>(),
+            vec![
+                (0, 1, Some(0xFF3C_3836)),
+                (1, 2, Some(0xFF3C_3836)),
+                (2, 4, Some(lifted)),
+                (4, 5, Some(0xFF3C_3836)),
+            ]
+        );
     }
 
     #[test]
     fn inverse_swaps_dim_fades_towards_the_background() {
         assert_eq!(
-            colors(None, None, INVERSE),
+            colors(None, None, INVERSE, false),
             (Some(BACKGROUND), Some(FOREGROUND))
         );
-        let (dim, _) = colors(None, None, DIM);
+        let (dim, _) = colors(None, None, DIM, false);
         let dim = dim.unwrap();
         assert!(
             contrast(dim, BACKGROUND) < contrast(FOREGROUND, BACKGROUND),
