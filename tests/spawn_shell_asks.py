@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""`imkr spawn` where the session's shell asks something before its prompt.
+"""`imkr spawn`, and a session brought back, where the shell asks something
+before its prompt.
 Run after cargo build; stdlib only; needs zsh.
 
 Bug #1857: oh-my-zsh asked "Would you like to update? [Y/n]" as the new
@@ -9,11 +10,17 @@ question took its first character as the answer, the shell said
 never arrived. The shell here asks the same way (`read -r -k 1` in its
 .zshrc, as oh-my-zsh does) and notes the key it got.
 
+A session brought back after its server died typed its agents' resume
+commands into the new shells at once the same way; the restore case kills a
+bee's server, lets its shell ask, and starts the session again.
+
 Checks: nothing imkr types answers the question; spawn says within
 seconds that the shell asks (exit 1, with what to send afterwards)
 instead of waiting; once the question is answered the agent starts by
 itself and takes the briefing sent as told. A shell whose rc file is
-slow but asks nothing still gets its bee started and briefed (exit 0).
+slow but asks nothing still gets its bee started and briefed (exit 0), in
+zsh, bash, sh and bash without its line editor (as dash). Restored, the
+resume command waits for the answer and then brings the agent back.
 
 No login, network endpoint, real config, or existing imkr server is used.
 Desktop isolation: notifications off, PATH notify-send shim, private DBus/runtime.
@@ -86,7 +93,8 @@ def run(binary):
         work.mkdir()
         config = root / 'config.toml'
         config.write_text('notifications = "off"\n'
-                          f'[agent_commands]\nclaude = "{fake}"\n')
+                          f'[agent_commands]\nclaude = "{fake}"\n'
+                          f'[resume_commands]\nclaude = "{fake} --resume {{session}}"\n')
         notify_log = root / 'intercepted-notifications.log'
         notify = bin_dir / 'notify-send'
         notify.write_text('#!/bin/sh\nprintf "%s\\n" intercepted >> "$SPAWN_TEST_NOTIFY_LOG"\n')
@@ -192,7 +200,63 @@ def run(binary):
                   f'{observed(name)["accepted"]}', flush=True)
             print('--- its pane after ---\n' + screen_of(name), flush=True)
 
+        def server_of(name):
+            """The PID of this world's server of session `name`, by its
+            environment: never a server outside the world."""
+            for proc in Path('/proc').iterdir():
+                if not proc.name.isdigit():
+                    continue
+                try:
+                    argv = (proc / 'cmdline').read_bytes().split(b'\0')
+                    environ = (proc / 'environ').read_bytes().split(b'\0')
+                except OSError:
+                    continue
+                if (argv[1:2] == [b'server']
+                        and f'SPAWN_TEST_ROOT={folder}'.encode() in environ
+                        and f'IMKR_SESSION={name}'.encode() in environ):
+                    return int(proc.name)
+            return None
+
+        def restored(shell):
+            # A bee that runs, with its conversation's id saved.
+            name = f'restore-{shell}'
+            result, _ = spawn(name, False, 0.5, shell)
+            assert result.returncode == 0, (result.stderr, screen_of(name))
+            assert wait(lambda: any('Read your briefing' in a
+                                    for a in observed(name)['accepted']), 10), observed(name)
+            state = root / 'state' / 'imkr' / f'{name}.json'
+            assert wait(lambda: state.exists() and 'fake-' + name in state.read_text(), 15), \
+                (state, state.exists() and state.read_text()[:400])
+            # Its server dies; as it comes back, its shell asks first.
+            pid = server_of(name)
+            assert pid, f'no server of {name} in this world'
+            os.kill(pid, 9)
+            assert wait(lambda: server_of(name) is None, 10)
+            (root / 'ask').write_text('')
+            (root / f'{name}.json').unlink()
+            back = cli('-s', name, 'new', '--start', '--resume', '--window', '9', '--',
+                       'sleep', '600')
+            assert back.returncode == 0, back.stderr
+            assert wait(lambda: '[Y/n]' in screen_of(name), 15), screen_of(name)
+            time.sleep(5)
+            screen = screen_of(name)
+            print(f'{name}: restored, its pane ---\n{screen}', flush=True)
+            assert answer(name) is None, f'the resume command answered: {answer(name)!r}'
+            assert 'command not found' not in screen and 'no such file' not in screen, screen
+            assert not (root / f'{name}.json').exists(), 'the agent ran before the answer'
+            # Answered: the agent comes back by itself, in its conversation.
+            sent = cli('-s', name, 'send', '--pane', '0', '--no-enter', '--append', 'n')
+            assert sent.returncode == 0, sent.stderr
+            assert wait(lambda: answer(name) == 'n', 10), answer(name)
+            assert wait(lambda: (root / f'{name}.json').exists()
+                        and 'Fake Claude Code' in screen_of(name), 30), screen_of(name)
+            print(f'PASS: {shell} restored behind a question: the resume command waited for '
+                  'the answer, then the agent came back', flush=True)
+
         try:
+            for shell in ('zsh', 'bash'):
+                restored(shell)
+
             for shell in ('zsh', 'bash', 'noediting'):
                 asks(f'asks-{shell}', shell)
 

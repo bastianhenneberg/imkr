@@ -973,6 +973,38 @@ impl Write for FrameSink {
     }
 }
 
+/// A command line waiting for its shell's prompt (`App::at_prompt`).
+pub(super) struct ShellLine {
+    /// What goes in, with its Enter (`\r`) where it has one.
+    text: String,
+    /// Typed as imkr types (`type_into`: with Enter, noted as imkr's line),
+    /// or written as it is: a restored pane's resume command, which waits
+    /// for the user's Enter where `resume` is `ask`.
+    typed: bool,
+    /// Since when it waits.
+    since: Instant,
+}
+
+impl ShellLine {
+    /// `line` to be typed with its Enter, as imkr types.
+    fn typed(line: String) -> Self {
+        Self {
+            text: line,
+            typed: true,
+            since: Instant::now(),
+        }
+    }
+
+    /// `text` to be written as it is.
+    fn written(text: String) -> Self {
+        Self {
+            text,
+            typed: false,
+            since: Instant::now(),
+        }
+    }
+}
+
 pub struct App {
     desktop: crate::desktop::Queue,
     panes: HashMap<PaneId, Pane>,
@@ -1120,10 +1152,12 @@ pub struct App {
     /// restore, while it is the only pane. A window moved into a session
     /// started for it takes its place.
     first_shell: Option<PaneId>,
-    /// The command line for the first shell (`type_first`) while that
-    /// shell has not shown its prompt yet: typed in once it does
-    /// (`type_when_ready`), never into what its rc file asks first.
-    first_line: Option<(PaneId, String, Instant)>,
+    /// Command lines for shells that have not shown their prompt yet: the
+    /// agent for a session's first shell (`type_first`), the resume
+    /// commands of a restored session (`restore`). Typed in once the shell
+    /// is at its prompt (`type_when_ready`), never into what its rc file
+    /// asks first.
+    at_prompt: HashMap<PaneId, ShellLine>,
     /// The last agent state seen per pane, and since when it holds.
     agents: HashMap<PaneId, (AgentState, Instant)>,
     /// Agents that finished while the user was not looking, shown as done

@@ -264,7 +264,7 @@ impl App {
             reuse: None,
             watched_hosts: Arc::default(),
             first_shell: None,
-            first_line: None,
+            at_prompt: HashMap::new(),
             agents: HashMap::new(),
             unseen: HashSet::new(),
             resume_later: BTreeMap::new(),
@@ -592,7 +592,9 @@ impl App {
                             } else {
                                 command
                             };
-                            let _ = pane.write(line.as_bytes());
+                            // Not into the new shell's rc file asking
+                            // something first: at its prompt.
+                            self.at_prompt.insert(id, super::ShellLine::written(line));
                         }
                         pane.session.clone_from(&spec.session);
                         pane.name.clone_from(&spec.name);
@@ -651,7 +653,7 @@ impl App {
         let waiting = std::mem::take(&mut self.resume_later);
         let mut started = 0;
         for (id, (_, line)) in waiting {
-            let Some(pane) = self.panes.get_mut(&id) else {
+            let Some(pane) = self.panes.get(&id) else {
                 continue;
             };
             if !pane.shell_in_front() {
@@ -662,9 +664,9 @@ impl App {
             } else {
                 line
             };
-            if pane.write(line.as_bytes()).is_ok() {
-                started += 1;
-            }
+            // A question its rc file asked at boot may still stand there.
+            self.at_prompt.insert(id, super::ShellLine::written(line));
+            started += 1;
         }
         let note = self.resume_note.take();
         let started = (started > 0).then(|| {

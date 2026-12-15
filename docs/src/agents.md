@@ -1149,7 +1149,8 @@ whose line editor does not use bracketed paste is seen by its terminal mode (key
 not echoed). A shell without a line editor (dash, `bash --noediting`) never shows its prompt: its
 terminal reads lines, as while any shell starts, so the line goes in once it has waited 10
 seconds and the shell has been quiet for 2. Never into a question for one key or a password: that
-waits for its answer.
+waits for its answer. A session brought back after its server stopped types its agents' resume
+commands the same way, each once its new shell is at its prompt.
 
 ### Other people's imkrs
 

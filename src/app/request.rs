@@ -917,10 +917,10 @@ impl App {
                     // gone off, also from an agent whose turn is over before
                     // anybody looks.
                     "prompts": pane.prompts,
-                    // Its command line waits for its shell's prompt
+                    // A command line waits for its shell's prompt
                     // (`type_when_ready`): `imkr spawn` says the shell
                     // asks something instead of waiting for the agent.
-                    "shell_waits": self.first_line.as_ref().is_some_and(|(p, ..)| *p == id),
+                    "shell_waits": self.at_prompt.contains_key(&id),
                     "tail": matches!(
                         self.shown_state(id),
                         Some(AgentState::Blocked | AgentState::Done | AgentState::Failed)

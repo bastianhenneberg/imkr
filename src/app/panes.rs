@@ -145,44 +145,59 @@ impl App {
             line = format!("cd -- {dir} && {line}");
         }
         self.first_shell = None;
-        self.first_line = Some((shell, line, std::time::Instant::now()));
+        self.at_prompt.insert(shell, super::ShellLine::typed(line));
         self.type_when_ready();
         Ok(serde_json::json!({ "pane": shell, "workspace": self.workspace }))
     }
 
-    /// Types the first shell's command line (`type_first`) once that shell
-    /// is at its prompt (`Pane::at_prompt`); until then it waits, also
-    /// while the shell's rc file asks something: answered, the shell comes
-    /// to its prompt and the line goes in. A shell that cannot show its
-    /// prompt gets it after `FIRST_LINE_FALLBACK`. Called on its output and
-    /// on every upkeep, since such a shell is silent at its prompt. `imkr spawn` sees it waiting
-    /// (`shell_waits` in the pane list) and says so.
+    /// Types the command lines waiting for their shells (`at_prompt`) into
+    /// those that are at their prompt (`Pane::at_prompt`). Until then a
+    /// line waits, also while the shell's rc file asks something:
+    /// answered, the shell comes to its prompt and the line goes in. A
+    /// shell that cannot show its prompt gets it after
+    /// `FIRST_LINE_FALLBACK`. Called on output and on every upkeep, since
+    /// such a shell is silent at its prompt. `imkr spawn` sees a line
+    /// waiting (`shell_waits` in the pane list) and says so.
     pub(super) fn type_when_ready(&mut self) {
-        let Some((pane, _, since)) = &self.first_line else {
-            return;
-        };
-        let Some(shell) = self.panes.get(pane) else {
-            self.first_line = None;
-            return;
-        };
-        let ready = match shell.at_prompt() {
-            crate::pane::Prompt::Shown => true,
-            crate::pane::Prompt::Asks => false,
-            // A shell without a line editor never shows its prompt: once
-            // it waited long and has been quiet a while, it gets the line.
-            crate::pane::Prompt::Unknown => {
-                since.elapsed() >= FIRST_LINE_FALLBACK
-                    && shell.last_output().elapsed() >= FIRST_LINE_QUIET
-            }
-        };
-        if !ready {
+        if self.at_prompt.is_empty() {
             return;
         }
-        let Some((pane, line, _)) = self.first_line.take() else {
-            return;
-        };
-        if let Err(e) = self.type_into(pane, &line, true) {
-            eprintln!("could not start the first shell's command in pane {pane}: {e}");
+        self.at_prompt
+            .retain(|pane, _| self.panes.contains_key(pane));
+        let ready: Vec<PaneId> = self
+            .at_prompt
+            .iter()
+            .filter(|(pane, line)| {
+                let shell = &self.panes[*pane];
+                match shell.at_prompt() {
+                    crate::pane::Prompt::Shown => true,
+                    crate::pane::Prompt::Asks => false,
+                    // A shell without a line editor never shows its
+                    // prompt: once it waited long and has been quiet a
+                    // while, it gets the line.
+                    crate::pane::Prompt::Unknown => {
+                        line.since.elapsed() >= FIRST_LINE_FALLBACK
+                            && shell.last_output().elapsed() >= FIRST_LINE_QUIET
+                    }
+                }
+            })
+            .map(|(pane, _)| *pane)
+            .collect();
+        for pane in ready {
+            let Some(line) = self.at_prompt.remove(&pane) else {
+                continue;
+            };
+            let done = if line.typed {
+                self.type_into(pane, &line.text, true)
+            } else {
+                self.panes
+                    .get_mut(&pane)
+                    .ok_or(format!("no pane {pane}"))
+                    .and_then(|p| p.write(line.text.as_bytes()).map_err(|e| format!("{e:#}")))
+            };
+            if let Err(e) = done {
+                eprintln!("could not type the waiting command into pane {pane}: {e}");
+            }
         }
     }
 
@@ -477,8 +492,8 @@ mod tests {
 
     /// The first shell's line as if it had waited a minute already.
     fn backdate(app: &mut super::App) {
-        let waiting = app.first_line.as_mut().expect("the line waits");
-        waiting.2 = std::time::Instant::now()
+        let waiting = app.at_prompt.get_mut(&0).expect("the line waits");
+        waiting.since = std::time::Instant::now()
             .checked_sub(std::time::Duration::from_secs(60))
             .unwrap();
     }
@@ -545,7 +560,10 @@ mod tests {
             app.type_when_ready();
             std::thread::sleep(Duration::from_millis(20));
         }
-        assert!(app.first_line.is_some(), "typed in before the fallback");
+        assert!(
+            app.at_prompt.contains_key(&0),
+            "typed in before the fallback"
+        );
         backdate(&mut app);
         let start = Instant::now();
         loop {
@@ -557,7 +575,7 @@ mod tests {
             assert!(start.elapsed().as_secs() < 10, "never typed in: {got:?}");
             std::thread::sleep(Duration::from_millis(20));
         }
-        assert!(app.first_line.is_none());
+        assert!(app.at_prompt.is_empty());
         let _ = std::fs::remove_dir_all(&world);
     }
 
