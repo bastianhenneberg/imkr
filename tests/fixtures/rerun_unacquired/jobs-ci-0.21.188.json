@@ -1,0 +1,25 @@
+{
+  "total_count": 2,
+  "jobs": [
+    {
+      "id": 151579527499,
+      "run_id": 49268258895,
+      "run_attempt": 1,
+      "workflow_name": "ci",
+      "name": "check",
+      "status": "completed",
+      "conclusion": "success",
+      "runner_name": "GitHub Actions 1000017737"
+    },
+    {
+      "id": 151579527933,
+      "run_id": 49268258895,
+      "run_attempt": 1,
+      "workflow_name": "ci",
+      "name": "macos",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "runner_name": ""
+    }
+  ]
+}

@@ -1,0 +1,65 @@
+{
+  "total_count": 6,
+  "jobs": [
+    {
+      "id": 152080906095,
+      "run_id": 49409588350,
+      "run_attempt": 1,
+      "workflow_name": "release",
+      "name": "check",
+      "status": "completed",
+      "conclusion": "success",
+      "runner_name": "GitHub Actions 1000018007"
+    },
+    {
+      "id": 152082201199,
+      "run_id": 49409588350,
+      "run_attempt": 1,
+      "workflow_name": "release",
+      "name": "release",
+      "status": "completed",
+      "conclusion": "success",
+      "runner_name": "GitHub Actions 1000018008"
+    },
+    {
+      "id": 152082354237,
+      "run_id": 49409588350,
+      "run_attempt": 1,
+      "workflow_name": "release",
+      "name": "binaries (aarch64-unknown-linux-musl, ubuntu-latest)",
+      "status": "completed",
+      "conclusion": "success",
+      "runner_name": "GitHub Actions 1000018009"
+    },
+    {
+      "id": 152082354369,
+      "run_id": 49409588350,
+      "run_attempt": 1,
+      "workflow_name": "release",
+      "name": "android",
+      "status": "completed",
+      "conclusion": "success",
+      "runner_name": "GitHub Actions 1000018010"
+    },
+    {
+      "id": 152082354496,
+      "run_id": 49409588350,
+      "run_attempt": 1,
+      "workflow_name": "release",
+      "name": "binaries (x86_64-unknown-linux-musl, ubuntu-latest)",
+      "status": "completed",
+      "conclusion": "success",
+      "runner_name": "GitHub Actions 1000018011"
+    },
+    {
+      "id": 152082354506,
+      "run_id": 49409588350,
+      "run_attempt": 1,
+      "workflow_name": "release",
+      "name": "binaries (aarch64-apple-darwin, macos-latest)",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "runner_name": ""
+    }
+  ]
+}

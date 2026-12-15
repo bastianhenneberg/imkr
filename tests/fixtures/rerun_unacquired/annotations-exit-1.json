@@ -1,0 +1,14 @@
+[
+  {
+    "path": ".github",
+    "blob_href": "https://github.com/bastianhenneberg/imkr/blob/dd4213a9c02c325a1e2ae8ddd175152c2c2f30f7/.github",
+    "start_line": 214,
+    "start_column": null,
+    "end_line": 214,
+    "end_column": null,
+    "annotation_level": "failure",
+    "title": "",
+    "message": "Process completed with exit code 1.",
+    "raw_details": ""
+  }
+]

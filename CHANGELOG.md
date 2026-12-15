@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Tests: the script that reruns a run whose jobs got no runner is now proven against GitHub's own
+  answers, with a fake gh: a release and a ci run whose only failure got no runner are rerun, the
+  second attempt too; the third attempt, an attempt already rerun, a job that failed on its own
+  (before or after the one without a runner) and a failed job without annotations are not (#1836).
+
 ## 0.21.196 — 2026-12-15
 
 - Spawn: a bee starts when its shell asks something as it starts (oh-my-zsh's "Would you like to

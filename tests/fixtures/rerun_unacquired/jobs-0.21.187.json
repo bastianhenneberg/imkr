@@ -1,0 +1,45 @@
+{
+  "total_count": 4,
+  "jobs": [
+    {
+      "id": 151533566237,
+      "run_id": 49254779811,
+      "run_attempt": 1,
+      "workflow_name": "release",
+      "name": "check",
+      "status": "completed",
+      "conclusion": "failure",
+      "runner_name": "GitHub Actions 1000017717"
+    },
+    {
+      "id": 151534824190,
+      "run_id": 49254779811,
+      "run_attempt": 1,
+      "workflow_name": "release",
+      "name": "release",
+      "status": "completed",
+      "conclusion": "skipped",
+      "runner_name": null
+    },
+    {
+      "id": 151534824550,
+      "run_id": 49254779811,
+      "run_attempt": 1,
+      "workflow_name": "release",
+      "name": "binaries",
+      "status": "completed",
+      "conclusion": "skipped",
+      "runner_name": null
+    },
+    {
+      "id": 151534825421,
+      "run_id": 49254779811,
+      "run_attempt": 1,
+      "workflow_name": "release",
+      "name": "android",
+      "status": "completed",
+      "conclusion": "skipped",
+      "runner_name": null
+    }
+  ]
+}
