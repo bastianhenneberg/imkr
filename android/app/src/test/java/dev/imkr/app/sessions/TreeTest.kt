@@ -1,5 +1,6 @@
 package dev.imkr.app.sessions
 
+import dev.imkr.app.LookFixture
 import dev.imkr.app.STATE
 import dev.imkr.app.doing
 import dev.imkr.app.pane
@@ -9,33 +10,22 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.imkr_mobile.AgentState.BLOCKED
-import uniffi.imkr_mobile.AgentState.DONE
-import uniffi.imkr_mobile.AgentState.IDLE
-import uniffi.imkr_mobile.AgentState.WORKING
 import uniffi.imkr_mobile.Machine
 
 class TreeTest {
     /**
-     * A keeper with two panes, its bee, that bee's bee and its bee (depth 0 to 3),
+     * mobile/look/look.txt's machine: a keeper with two panes, its bee, that bee's bee and its bee (depth 0 to 3),
      * another session, two closed ones. The keeper's agent works, its bee is
      * done, the bee's bee waits for the person, the deepest is idle.
      */
-    private val machine =
-        Machine(
-            host = null,
-            name = "box",
-            problem = null,
-            sessions =
-                listOf(
-                    session("keeper", pane(0, "claude", 1, "k").doing(WORKING, 5), pane(1, "zsh", 2, "k"))
-                        .copy(keeper = true),
-                    session("bee", pane(2, "claude", 1, "b").doing(DONE, 5)).copy(depth = 1u),
-                    session("bee2", pane(3, "codex", 1, "c").doing(BLOCKED, 5)).copy(depth = 2u, by = "by laptop:x/0"),
-                    session("bee3", pane(4, "claude", 1, "d").doing(IDLE, 5)).copy(depth = 3u),
-                    session("other", pane(5, "zsh", 1, "o")),
-                ),
-            closed = listOf(session("old").copy(dormant = "closed"), session("older").copy(dormant = "stopped")),
-        )
+    private val machine = LookFixture.tree
+
+    /** The drawing mobile/look/look.txt has for [folds], which the iPhone app's tests check as well. */
+    private fun expected(folds: Map<String, Boolean>): String =
+        LookFixture.drawn
+            .single { it.folds == folds }
+            .lines
+            .joinToString("\n")
 
     /** The rows as a file tree in text: what the lines draw, and a `┬` where a line starts down. */
     private fun drawn(folds: Map<String, Boolean> = emptyMap()): String =
@@ -86,31 +76,7 @@ class TreeTest {
 
     @Test
     fun `sessions, their windows, panes and bees down to depth 3 hang from their parents`() {
-        assertEquals(
-            """
-            ┬ box
-            ├─┬ keeper
-            │ ├─┬ window 1 k
-            │ │ └─  claude
-            │ ├─┬ window 2 k
-            │ │ └─  zsh
-            │ └─┬ bee
-            │   ├─┬ window 1 b
-            │   │ └─  claude
-            │   └─┬ bee2
-            │     │   by
-            │     ├─┬ window 1 c
-            │     │ └─  codex
-            │     └─┬ bee3
-            │       └─┬ window 1 d
-            │         └─  claude
-            ├─┬ other
-            │ └─┬ window 1 o
-            │   └─  zsh
-            └─  closed
-            """.trimIndent(),
-            drawn(),
-        )
+        assertEquals(expected(emptyMap()), drawn())
     }
 
     /**
@@ -120,36 +86,7 @@ class TreeTest {
      */
     @Test
     fun `each line has the colour of what it comes from`() {
-        assertEquals(
-            listOf(
-                // box: its line down to the keeper.
-                "  M",
-                // keeper: in from the box, the box's line on to the other session; down to its windows.
-                " MM K",
-                // Its windows, the keeper's line on past them to the bee; each window's line to its pane.
-                "M KK 1",
-                "MK 1. .",
-                "M KK 2",
-                "MK 2. .",
-                // The bee, the keeper's last; its window, its bee2 on its honey line.
-                "M K. K",
-                "M. KK 1",
-                "M.K 1. .",
-                // bee2 waits, its lines honey all the same; bee3, idle, the same.
-                "M. K. K",
-                "M.. KK 1",
-                "M..K 1. .",
-                "M.. K. K",
-                "M... K. 1",
-                "M.... 1. .",
-                // The other session, its line in the text's colour; the closed group, the box's last.
-                " MM S",
-                "M S. 1",
-                "M. 1. .",
-                " M. .",
-            ),
-            tinted(),
-        )
+        assertEquals(LookFixture.tinted.single { it.folds.isEmpty() }.lines, tinted())
         // The closed group open: its line to its sessions in its grey.
         val closed = tinted(mapOf(Folds.closed(machine).first to true))
         assertEquals(listOf(" M. C", ". CC .", ". C. ."), closed.takeLast(3))
@@ -213,40 +150,16 @@ class TreeTest {
 
     @Test
     fun `a shut session hides its panes and its bees, the next one closes the branch`() {
-        assertEquals(
-            """
-            ┬ box
-            ├─┬ keeper
-            │ ├─┬ window 1 k
-            │ │ └─  claude
-            │ ├─┬ window 2 k
-            │ │ └─  zsh
-            │ └─  bee
-            ├─┬ other
-            │ └─┬ window 1 o
-            │   └─  zsh
-            └─┬ closed
-              ├─  old
-              └─  older
-            """.trimIndent(),
-            drawn(mapOf(Folds.session(machine.sessions[1]).first to false, Folds.closed(machine).first to true)),
-        )
+        val folds = mapOf(Folds.session(machine.sessions[1]).first to false, Folds.closed(machine).first to true)
+        assertEquals(expected(folds), drawn(folds))
     }
 
     @Test
     fun `a shut machine shows only itself, a shut keeper only the other sessions`() {
-        assertEquals("  box", drawn(mapOf(Folds.machine(machine).first to false)))
-        assertEquals(
-            """
-            ┬ box
-            ├─  keeper
-            ├─┬ other
-            │ └─┬ window 1 o
-            │   └─  zsh
-            └─  closed
-            """.trimIndent(),
-            drawn(mapOf(Folds.session(machine.sessions[0]).first to false)),
-        )
+        val shut = mapOf(Folds.machine(machine).first to false)
+        assertEquals(expected(shut), drawn(shut))
+        val keeper = mapOf(Folds.session(machine.sessions[0]).first to false)
+        assertEquals(expected(keeper), drawn(keeper))
     }
 
     /**

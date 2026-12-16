@@ -1,5 +1,6 @@
 package dev.imkr.app.sessions
 
+import dev.imkr.app.LookFixture
 import dev.imkr.app.doing
 import dev.imkr.app.pane
 import dev.imkr.app.session
@@ -11,8 +12,6 @@ import org.junit.Test
 import uniffi.imkr_mobile.AgentState
 import uniffi.imkr_mobile.AgentState.BACKGROUND
 import uniffi.imkr_mobile.AgentState.BLOCKED
-import uniffi.imkr_mobile.AgentState.DONE
-import uniffi.imkr_mobile.AgentState.FAILED
 import uniffi.imkr_mobile.AgentState.IDLE
 import uniffi.imkr_mobile.AgentState.WORKING
 import uniffi.imkr_mobile.Machine
@@ -37,24 +36,21 @@ class SummaryTest {
      */
     @Test
     fun `the bee takes the most urgent state of the sessions under it`() {
-        val cases =
-            listOf(
-                listOf(listOf(DONE), listOf(DONE), listOf(IDLE)) to Hive(DONE, 2),
-                listOf(listOf(DONE), listOf(WORKING), listOf(IDLE)) to Hive(WORKING, 1),
-                // A session's most urgent agent is its state: two agents, one session.
-                listOf(listOf(WORKING, BLOCKED), listOf(WORKING)) to Hive(BLOCKED, 1),
-                listOf(listOf(FAILED), listOf(WORKING), listOf(DONE)) to Hive(FAILED, 1),
-                listOf(listOf(FAILED), listOf(BLOCKED)) to Hive(BLOCKED, 1),
-                listOf(listOf(IDLE), emptyList()) to Hive(IDLE, 2),
-                // In the background counts as working; dim only when all of them are.
-                listOf(listOf(BACKGROUND), listOf(BACKGROUND), listOf(DONE)) to Hive(BACKGROUND, 2),
-                listOf(listOf(BACKGROUND), listOf(WORKING), listOf(DONE)) to Hive(WORKING, 2),
-            )
+        // The cases are in mobile/look/look.txt, which the iPhone app's tests read as well.
+        val cases = LookFixture.hives
+        assertEquals(8, cases.size)
         for ((states, want) in cases) {
             val sessions = states.mapIndexed { i, s -> agent("s$i", *s.toTypedArray()) }
             assertEquals("$states", want, hiveOf(sessions))
         }
         assertNull(hiveOf(emptyList()))
+    }
+
+    /** As the sidebar shows how long (src/sidebar.rs `age`), the values the iPhone app checks too. */
+    @Test
+    fun `an age is its largest whole unit`() {
+        assertEquals(4, LookFixture.ages.size)
+        for ((seconds, text) in LookFixture.ages) assertEquals(text, age(seconds))
     }
 
     @Test

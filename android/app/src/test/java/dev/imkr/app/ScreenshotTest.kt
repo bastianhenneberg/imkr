@@ -708,6 +708,24 @@ class ScreenshotTest {
         compose.onRoot().captureRoboImage("src/test/screenshots/pane_colours.png")
     }
 
+    /**
+     * mobile/look/look.txt's wide chars, which the iPhone app draws too: CJK and
+     * emoji in two columns, symbols no bundled font has in one, each line's | in
+     * column 19.
+     */
+    @Test
+    fun `wide chars stand in their columns`() {
+        val state =
+            PaneUiState(
+                text = LookFixture.screens.getValue("wide-chars"),
+                cells = LookFixture.cells("wide-chars"),
+            )
+        compose.setContent {
+            ImkrTheme { PaneScreen(PaneHeading("claude in work"), state, TextFieldState(), paneActions) }
+        }
+        compose.onRoot().captureRoboImage("src/test/screenshots/pane_wide_chars.png")
+    }
+
     /** A shell pane with the microphone in its input, dictation as [dictation] says, [draft] in the field. */
     private fun dictating(
         name: String,
