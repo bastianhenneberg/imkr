@@ -167,6 +167,95 @@ struct SnapshotTests {
         }
     }
 
+    // MARK: - The notepad and dictation (Android: ScreenshotTest's notepad_*, dictate_*)
+
+    /// The pane of Android's notepad pictures, its notepad open over it with `notes`.
+    private func notepad(_ notes: [PaneNote]) -> some View {
+        let open = notes.count { !$0.sent }
+        return pane(
+            "claude in android4-design", paneScreen(widePane),
+            heading: PaneHeading(label: "claude in android4-design", notes: open)
+        )
+        .sheet(isPresented: .constant(true)) {
+            NotepadView(state: NotesState(notes: notes), draft: .constant(""))
+                .preferredColorScheme(.dark)
+        }
+    }
+
+    private let notes = [
+        PaneNote(text: "Run the screenshot tests again once the icons are in", sent: false),
+        PaneNote(text: "Check the landscape layout of the notepad", sent: false),
+        PaneNote(text: "Look at the old idea about folds", sent: true),
+    ]
+
+    @Test func theNotepadEmpty() async throws {
+        try await shoot("notepad_empty", wait: 1.5) { notepad([]) }
+    }
+
+    @Test func theNotepadWithNotesOneHandedOverBefore() async throws {
+        try await shoot("notepad_notes", wait: 1.5) { notepad(notes) }
+    }
+
+    @Test func aNoteHandedToTheAgentFromTheNotepad() async throws {
+        var handed = notes
+        handed[0] = PaneNote(text: handed[0].text, sent: true)
+        try await shoot("notepad_handed", wait: 1.5) { notepad(handed) }
+    }
+
+    /// A shell in `work`, the microphone as `dictation` says, `draft` in the field.
+    private func dictating(_ dictation: DictationState, draft: String = "") -> some View {
+        pane(
+            "zsh in work", paneScreen("$ git status\nOn branch diktieren\nnothing to commit\n$ "),
+            state: PaneState(phoneSize: true, dictation: dictation), draft: draft)
+    }
+
+    private let offered = DictationState(offered: true, limitSeconds: 120)
+
+    @Test func theMicrophoneSitsBeforeTheSendArrowWhenTheMachineDictates() async throws {
+        try await shoot("dictate_offered") { dictating(offered) }
+    }
+
+    @Test func heldTheMicrophoneRecordsAndTheLineSaysSo() async throws {
+        var recording = offered
+        recording.phase = .recording
+        try await shoot("dictate_recording") { dictating(recording) }
+    }
+
+    @Test func lockedAShutLockShowsTheMicrophoneIsAStopButtonWithACancelBesideIt() async throws {
+        var locked = offered
+        locked.phase = .recording
+        locked.locked = true
+        locked.seconds = 12
+        try await shoot("dictate_locked") { dictating(locked) }
+        try await shoot("dictate_locked_two_lines") { dictating(locked, draft: "Der Keeper soll die Pane rebasen.") }
+    }
+
+    @Test func letGoTheTextWaitsInTheField() async throws {
+        try await shoot("dictate_text") {
+            dictating(offered, draft: "Der Keeper soll die Pane rebasen und den Commit pushen.")
+        }
+    }
+
+    @Test func aFailingServiceIsSaidOverTheInput() async throws {
+        var failed = offered
+        failed.problem =
+            ClientError.Server(
+                status: 502,
+                detail: "the speech-to-text service at 127.0.0.1:8092 failed (502): CUDA out of memory"
+            ).shown
+        try await shoot("dictate_failed") { dictating(failed) }
+    }
+
+    @Test func withoutAServiceThereIsNoMicrophone() async throws {
+        try await shoot("dictate_none") { dictating(DictationState()) }
+    }
+
+    @Test func refusedTheMicrophoneTheLineSaysWhereToAllowIt() async throws {
+        var refused = offered
+        refused.note = .refused
+        try await shoot("dictate_refused") { dictating(refused) }
+    }
+
     // MARK: - The list's functions (Android: ScreenshotTest's needs_me_*, settings, start_form, questions_*)
 
     @Test func needsMeOffTheChipCountsWhatWaits() async throws {
@@ -286,13 +375,13 @@ struct SnapshotTests {
 
     private func pane(
         _ title: String, _ screen: PaneScreen, zoom: PaneZoom = PaneZoom(), heading: PaneHeading? = nil,
-        state: PaneState = PaneState(phoneSize: false)
+        state: PaneState = PaneState(phoneSize: false), draft: String = ""
     ) -> some View {
         var state = state
         state.shown = PaneShown(screen)
         return NavigationStack {
             PaneScreenView(
-                heading: heading ?? PaneHeading(label: title), state: state, draft: .constant(""),
+                heading: heading ?? PaneHeading(label: title), state: state, draft: .constant(draft),
                 zoom: .constant(zoom)
             )
             .navigationTitle(title)

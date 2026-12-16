@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- iPhone app: the notepad and dictation, as on Android. The pane's bar has the notepad with the
+  number of notes waiting; its sheet adds, hands over (typed in once the agent is idle), copies
+  and removes the notes `Ctrl+B t` keeps at the computer. The microphone before the send arrow
+  records while held (slide up or tap to lock, slide left to cancel) and sends the recording to
+  the machine's own speech-to-text service through `imkr remote`, as the Android app does; the
+  text waits in the field at the cursor (iOS 18 and later; at its end in iOS 17). Only the
+  microphone is asked for; refused, the line says where in Settings to allow it. The input's
+  hint and the direct-typing hint are drawn in the plain font, as on Android. The Apple test
+  world stops every session's server when it ends, not only one.
+
 ## 0.21.206 — 2026-12-16
 
 - iPhone app: the pane view does what Android's does. The session's windows as tabs and the

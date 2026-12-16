@@ -682,6 +682,17 @@ Android uses Material's.
     arrows, Enter, Ctrl-C, Clear); the keyboard symbol beside it types straight into the pane,
     key by key. A machine too old to watch a pane is read every few seconds and at once after
     typing.
+  - The notepad in the bar, with the number of notes waiting on it: the notes `Ctrl+B t` keeps
+    at the computer, in a sheet; *Add*, *Hand to the agent* (typed in once the agent is idle),
+    *Copy* and *Remove*, as on Android.
+  - **Dictation** as on Android, on the same path: the app records the microphone itself
+    (16 kHz mono, in memory) and sends it over the pairing to `imkr remote`, which hands it to
+    the machine's own speech-to-text service. Neither Apple's speech recognition nor Apple's
+    servers are involved, so the app asks only for the microphone, at the first press. Hold,
+    slide up to lock, tap to lock, slide left to cancel, stop and ✕ when locked, the same words
+    above the field. iOS asks once: refused, the line points to the Settings app, where the
+    microphone is allowed for imkr under Apps. Leaving the app drops a recording. In iOS 17 the
+    text goes at the end of the field, from iOS 18 at the cursor.
 - Leaving the app covers it, so the app switcher's picture shows no pane and no pairing code.
 
 Building and checking it needs a Mac with Xcode: `apple/build.sh` builds the core for the
@@ -690,7 +701,9 @@ the project is not committed), and runs `swift-format lint`, the build (Swift 6,
 concurrency, warnings as errors), the unit tests and the UI tests in a simulator of its own
 (*imkr iPhone 18 Pro*, shut down at the end). The UI tests pair with a private imkr world on the
 Mac (`apple/testworld.py`: its own HOME and socket, `imkr remote` on loopback), type into one
-of its panes, switch windows and panes, switch *Phone size*, and mark, copy and tap links. The snapshot tests (`apple/Tests/SnapshotTests.swift`) draw each screen from the
+of its panes, switch windows and panes, switch *Phone size*, mark, copy and tap links, hand a
+note to a pane whose agent is idle, and dictate through a fake microphone (`IMKR_FAKE_MICROPHONE`,
+debug builds only) to the world's fake speech-to-text service. The snapshot tests (`apple/Tests/SnapshotTests.swift`) draw each screen from the
 Android app's fake data into `apple/build/snapshots`, under the names of Android's screenshots,
 to lay beside them. The glyphs, colours, spinner, bee counts and some tree drawings both apps
 must agree on are in one file, `mobile/look/look.txt`, which both apps' tests read. With

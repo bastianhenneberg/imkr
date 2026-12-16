@@ -21,6 +21,9 @@ protocol Core: Sendable {
     /// A pane watched live, at this device's size `fit` if given; it connects
     /// at its first `next()`.
     func watchPane(_ paired: Paired, at address: PaneAddress, fit: PaneFit?) -> any PaneWatchProtocol
+
+    /// The longest recording dictation sends, in seconds.
+    func dictationLimitSeconds() -> Int
 }
 
 /// The real core, through the UniFFI bindings.
@@ -43,5 +46,9 @@ struct RustCore: Core {
 
     func watchPane(_ paired: Paired, at address: PaneAddress, fit: PaneFit?) -> any PaneWatchProtocol {
         PaneWatch(paired: paired, host: address.host, session: address.session, pane: address.pane, fit: fit)
+    }
+
+    func dictationLimitSeconds() -> Int {
+        Int(ImkrCore.dictationLimitSeconds())
     }
 }

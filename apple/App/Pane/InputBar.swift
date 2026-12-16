@@ -7,17 +7,31 @@ import SwiftUI
 /// more keys lie beyond, and a rounded field with its send button.
 struct InputBar: View {
     @Binding var draft: String
+    @Binding var cursor: Range<Int>?
     let sending: Bool
+    var dictation = DictationState()
     let onKey: (PaneKey) -> Void
     let onSend: (Bool) -> Void
     let onDirect: ([Typed]) -> Void
+    var microphone = MicrophoneActions()
 
     var body: some View {
         VStack(spacing: 8) {
             KeyBar(enabled: !sending, onKey: onKey)
-            InputLine(draft: $draft, sending: sending, onSend: onSend, onDirect: onDirect)
+            InputLine(
+                draft: $draft, cursor: $cursor, sending: sending, dictation: dictation, onSend: onSend,
+                onDirect: onDirect, microphone: microphone)
         }
     }
+}
+
+/// What the microphone in the input asks for.
+struct MicrophoneActions {
+    /// The microphone may be used.
+    var allowed: () -> Bool = { false }
+    /// Asks for the microphone; a no is said as `.refused`.
+    var ask: () -> Void = {}
+    var step: (DictateStep) -> Void = { _ in }
 }
 
 /// The key bar: each key 34 points high, 40 wide at least, a 0.5 point outline.
@@ -76,12 +90,16 @@ struct KeyBar: View {
 /// right next to the last line: a tap types the text and presses Enter, a long
 /// press offers to type it without Enter. The keyboard symbol at its start
 /// switches to typing straight into the pane (`DirectField`) and back; each
-/// visit starts with the field (Android: pane/Input.kt).
+/// visit starts with the field. When the machine turns speech into text, a
+/// microphone sits before the arrow (`DictateButton`) (Android: pane/Input.kt).
 struct InputLine: View {
     @Binding var draft: String
+    @Binding var cursor: Range<Int>?
     let sending: Bool
+    var dictation = DictationState()
     let onSend: (Bool) -> Void
     let onDirect: ([Typed]) -> Void
+    var microphone = MicrophoneActions()
     @State private var direct = false
 
     /// The most lines the field shows before it scrolls inside.
@@ -106,7 +124,7 @@ struct InputLine: View {
             if direct {
                 ZStack(alignment: .leading) {
                     Text("Keys go straight to the pane")
-                        .font(.body.monospaced())
+                        .font(.body)
                         .foregroundStyle(Honey.muted.color)
                     DirectField(onTyped: onDirect)
                 }
@@ -114,10 +132,13 @@ struct InputLine: View {
                 .frame(height: 36)
                 .padding(.trailing, 12)
             } else {
-                TextField(
-                    "", text: $draft, prompt: Text("Text for the pane").foregroundStyle(Honey.muted.color),
-                    axis: .vertical
-                )
+                Group {
+                    if #available(iOS 18.0, *) {
+                        CursorField(draft: $draft, cursor: $cursor)
+                    } else {
+                        TextField("", text: $draft, prompt: Self.prompt, axis: .vertical)
+                    }
+                }
                 .lineLimit(1...Self.lines)
                 .font(.body.monospaced())
                 .textInputAutocapitalization(.never)
@@ -125,12 +146,54 @@ struct InputLine: View {
                 .foregroundStyle(Honey.text.color)
                 .frame(minHeight: 36)
                 .accessibilityIdentifier("pane.input")
+                if dictation.offered {
+                    DictateButton(
+                        dictation: dictation, allowed: microphone.allowed, onAsk: microphone.ask,
+                        onStep: microphone.step)
+                }
                 SendButton(enabled: !draft.isEmpty && !sending, sending: sending, onSend: onSend)
             }
         }
         .padding(4)
         .background(RoundedRectangle(cornerRadius: 22).fill(Honey.surface.color))
         .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(Honey.muted.color, lineWidth: 1))
+    }
+}
+
+extension InputLine {
+    /// The field's hint, in the plain font as Android's: only what is typed is monospaced.
+    static var prompt: Text {
+        Text("Text for the pane").font(.body).foregroundStyle(Honey.muted.color)
+    }
+}
+
+/// The input's field where iOS tells where its cursor is: dictated text goes
+/// there, as on Android, not at the end.
+@available(iOS 18.0, *)
+private struct CursorField: View {
+    @Binding var draft: String
+    @Binding var cursor: Range<Int>?
+    @State private var selection: TextSelection?
+
+    var body: some View {
+        TextField("", text: $draft, selection: $selection, prompt: InputLine.prompt, axis: .vertical)
+            .onChange(of: selection) { _, now in
+                cursor = offsets(now)
+            }
+            .onChange(of: cursor) { _, now in
+                // Moved by the model (dictated text put in): the field's cursor follows.
+                guard let now, now != offsets(selection), now.upperBound <= draft.count else { return }
+                let start = draft.index(draft.startIndex, offsetBy: now.lowerBound)
+                let end = draft.index(draft.startIndex, offsetBy: now.upperBound)
+                selection = TextSelection(range: start..<end)
+            }
+    }
+
+    /// `selection` as offsets of characters into the draft; nil when there is none or it is not one range.
+    private func offsets(_ selection: TextSelection?) -> Range<Int>? {
+        guard case .selection(let range) = selection?.indices, range.upperBound <= draft.endIndex else { return nil }
+        let start = draft.distance(from: draft.startIndex, to: range.lowerBound)
+        return start..<(start + draft.distance(from: range.lowerBound, to: range.upperBound))
     }
 }
 

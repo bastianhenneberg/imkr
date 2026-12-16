@@ -30,6 +30,11 @@ final class PaneModel {
     private(set) var sending = false
     /// The wheel over the pane, for a program that scrolls its own text.
     let wheel: Wheel
+    /// The microphone in the input: shown when the machine turns speech into
+    /// text, its text put into the draft at the cursor.
+    let dictation: Dictation
+    /// Where the cursor is in the draft, as offsets of characters; nil: at its end.
+    var cursor: Range<Int>?
 
     @ObservationIgnored private let core: any Core
     @ObservationIgnored private let paired: Paired
@@ -43,7 +48,10 @@ final class PaneModel {
     @ObservationIgnored private var reread = false
     @ObservationIgnored private var typist: Typist?
 
-    init(core: any Core, paired: Paired, address: PaneAddress, sizes: any PhoneSizeStore = DefaultsPhoneSizeStore()) {
+    init(
+        core: any Core, paired: Paired, address: PaneAddress, sizes: any PhoneSizeStore = DefaultsPhoneSizeStore(),
+        microphone: any Microphone = Microphones.microphone
+    ) {
         self.core = core
         self.paired = paired
         self.address = address
@@ -51,6 +59,9 @@ final class PaneModel {
         let client = core.client(paired)
         self.client = client
         phoneSize = sizes.load()
+        dictation = Dictation(
+            client: client, microphone: microphone,
+            limitBytes: core.dictationLimitSeconds() * Recording.bytesPerSecond)
         wheel = Wheel { lines in
             do {
                 return .success(
@@ -65,6 +76,21 @@ final class PaneModel {
         typist = Typist(typed: { [weak self] in self?.reread = true }) { [weak self] run in
             await self?.typeStraight(run) ?? false
         }
+        dictation.insert = { [weak self] text in self?.dictated(text) }
+    }
+
+    /// Puts dictated `text` where the cursor is, a space apart from words before and after it.
+    private func dictated(_ text: String) {
+        let count = draft.count
+        let at = cursor.map { range in
+            let start = draft.index(draft.startIndex, offsetBy: min(max(range.lowerBound, 0), count))
+            let end = draft.index(draft.startIndex, offsetBy: min(max(range.upperBound, range.lowerBound, 0), count))
+            return start..<end
+        }
+        let put = inserting(text, into: draft, at: at)
+        draft = put.draft
+        let after = put.draft.distance(from: put.draft.startIndex, to: put.cursor)
+        cursor = after..<after
     }
 
     /// The pane's text as it is shown: its blank end cut, what lies past it left out.

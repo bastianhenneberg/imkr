@@ -5,11 +5,14 @@ a session `keep` whose board holds an open question (it waits for the person: "N
 a session `spare` to close, a session `wins` of two windows, the first split in two panes
 (`ONE`, `TWO`, `THREE`), a session `links` whose pane shows a plain address, an OSC 8 link and
 a long link broken over full lines as Claude Code breaks one, redrawn at each size, and a
-session `sizes` whose pane says its size (`SIZE rows cols`) twice a second; serves them with
+session `sizes` whose pane says its size (`SIZE rows cols`) twice a second, and a session `notes`
+whose pane runs `cat` as an idle agent, so a note handed over is typed in; serves them with
 `imkr remote` on loopback (the simulator shares the Mac's network), opens a pairing code and
 prints the link as `LINK <url>`. A new code replaces the last one, so a test that pairs again
 gets a fresh link from `LINKS <url>`: each GET there opens a new code and answers with its link.
-It runs until it is sent SIGTERM or SIGINT, then stops its servers through its own socket and
+The machine turns speech into text with a fake speech-to-text service in the form of a FastAPI
+Whisper service (as tests/mobile_api.py's): it hears "Der Keeper soll die Pane rebasen." in every
+recording. It runs until it is sent SIGTERM or SIGINT, then stops its servers through its own socket and
 deletes the world.
 
 Run: python3 apple/testworld.py   (apple/build.sh does; IMKR_BIN names another imkr)
@@ -44,6 +47,26 @@ def free_port():
 
 PORT = free_port()
 TLS_PORT = free_port()
+
+
+class FakeSpeech(http.server.BaseHTTPRequestHandler):
+    """A speech-to-text service: the same text for every recording."""
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers['Content-Length']))
+        answer = b'{"text": "Der Keeper soll die Pane rebasen.", "language": "de", "duration": 1.0}'
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(answer)))
+        self.end_headers()
+        self.wfile.write(answer)
+
+    def log_message(self, *_):
+        pass
+
+
+speech = http.server.ThreadingHTTPServer(('127.0.0.1', 0), FakeSpeech)
+threading.Thread(target=speech.serve_forever, daemon=True).start()
 folder = tempfile.mkdtemp(prefix='imkr-apple-')
 root = Path(folder)
 (root / 'bin').mkdir()
@@ -51,7 +74,10 @@ config = root / 'config.toml'
 config.write_text(f'notifications = "off"\nname = "{MACHINE}"\nremote = false\n'
                   f'remote_listen = "127.0.0.1:{PORT}"\nbrain_inbox = false\n'
                   f'remote_tls_listen = "127.0.0.1:{TLS_PORT}"\n'
-                  'revive_sessions = false\nrevive_at_boot = false\nhosts = []\n')
+                  'revive_sessions = false\nrevive_at_boot = false\nhosts = []\n'
+                  '[transcribe]\n'
+                  f'url = "http://127.0.0.1:{speech.server_port}/transcribe"\n'
+                  'api = "whisper-service"\nlanguage = "de"\n')
 for shim in ('notify-send', 'osascript', 'ssh'):
     path = root / 'bin' / shim
     path.write_text(f'#!/bin/sh\necho "{shim} $*" >> "{root}/shims.log"\nexit 1\n')
@@ -76,16 +102,19 @@ assert (root / 'shims.log').read_text() == 'osascript -e self-check\n'
 
 def cli(*args):
     # In the world's folder: the panes it starts begin there, not where this runs.
-    return subprocess.run([IMKR, *args], env=env, cwd=folder, text=True, capture_output=True, timeout=30)
+    return subprocess.run([IMKR, *args], env=env, cwd=folder, text=True, capture_output=True, timeout=30,
+                          stdin=subprocess.DEVNULL)
 
 
 def start(session, *command):
-    """Starts `session` with `command` in window 1, in place of the shell a session starts with."""
+    """Starts `session` with `command` in window 1, in place of the shell a session starts with: its pane."""
     r = cli('-s', session, 'new', '--start', '--', *command)
     assert r.returncode == 0, r.stderr
-    if r.stdout.strip() != '0':
+    pane = r.stdout.strip()
+    if pane != '0':
         r = cli('-s', session, 'close', '--pane', '0')
         assert r.returncode == 0, r.stderr
+    return pane
 
 
 def pair_link():
@@ -161,6 +190,9 @@ try:
         assert r.returncode == 0, r.stderr
     (root / 'links.py').write_text(LINKS)
     start('links', 'python3', str(root / 'links.py'))
+    noted = start('notes', 'sh', '-c', 'echo NOTES; exec cat')
+    r = cli('-s', 'notes', 'status', 'idle', '--pane', noted, '--agent', 'claude')
+    assert r.returncode == 0, r.stderr
     start('sizes', 'sh', '-c', 'while :; do printf "\\033[2J\\033[HSIZE %s" "$(stty size)"; sleep 0.5; done')
     remote = subprocess.Popen([IMKR, 'remote'], env=env, cwd=folder, stdin=subprocess.DEVNULL,
                               stdout=open(root / 'remote.out', 'w'),
@@ -187,6 +219,7 @@ finally:
     if remote:
         remote.terminate()
         remote.wait(timeout=5)
-    # The world's own socket: its XDG_RUNTIME_DIR is private.
-    cli('-s', 'work', 'kill-server')
+    # Through the world's own sockets (its XDG_RUNTIME_DIR is private): each session has its server.
+    for name in ('work', 'keep', 'spare', 'wins', 'links', 'sizes', 'notes'):
+        cli('-s', name, 'kill-server')
     shutil.rmtree(folder, ignore_errors=True)

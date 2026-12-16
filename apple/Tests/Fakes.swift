@@ -69,6 +69,8 @@ final class FakeCore: Core, @unchecked Sendable {
         fits.update { $0.append(fit) }
         return paneWatch
     }
+
+    func dictationLimitSeconds() -> Int { 120 }
 }
 
 final class FakeStore: PairingStore, @unchecked Sendable {
@@ -207,14 +209,48 @@ final class FakeClient: ImkrClientProtocol, @unchecked Sendable {
         answered.update { $0.append((id, text)) }
         try answering.get.get()
     }
-    func dictate(pcm: Data, sampleRate: UInt32) throws -> String { throw ClientError.TooOld }
-    func dictation() throws -> Bool { throw ClientError.TooOld }
+    /// Whether the machine dictates, what dictating gives, and the recordings sent: their bytes and rate.
+    let dictationOffered = Locked<Result<Bool, ClientError>>(.failure(.TooOld))
+    let dictating = Locked<Result<String, ClientError>>(.failure(.TooOld))
+    let dictated = Locked<[(Int, UInt32)]>([])
+    func dictate(pcm: Data, sampleRate: UInt32) throws -> String {
+        dictated.update { $0.append((pcm.count, sampleRate)) }
+        return try dictating.get.get()
+    }
+    func dictation() throws -> Bool { try dictationOffered.get.get() }
     func folders(host: String?, dir: String) throws -> [String] {
         foldersAsked.update { $0.append("\(host ?? "-"):\(dir)") }
         return try folderList.get.get()
     }
+    /// The notepad as the machine keeps it, the edits asked for, and what the next call throws instead.
+    let notes = Locked<[PaneNote]>([])
+    let notepadEdits = Locked<[NotepadEdit?]>([])
+    let notepadFailure = Locked<ClientError?>(nil)
     func notepad(host: String?, session: String, pane: UInt64, edit: NotepadEdit?) throws -> [PaneNote] {
-        throw ClientError.TooOld
+        notepadEdits.update { $0.append(edit) }
+        if let failure = notepadFailure.get {
+            notepadFailure.set(nil)
+            throw failure
+        }
+        // As the machine does: a note is named by its place and its text.
+        func named(_ index: UInt32, _ text: String) throws -> Int {
+            let i = Int(index)
+            guard notes.get.indices.contains(i), notes.get[i].text == text else {
+                throw ClientError.Server(status: 409, detail: "the notepad changed: note \(i) is not \(text)")
+            }
+            return i
+        }
+        switch edit {
+        case nil: break
+        case .add(let text): notes.update { $0.append(PaneNote(text: text, sent: false)) }
+        case .send(let index, let text):
+            let i = try named(index, text)
+            notes.update { $0[i] = PaneNote(text: text, sent: true) }
+        case .remove(let index, let text):
+            let i = try named(index, text)
+            notes.update { _ = $0.remove(at: i) }
+        }
+        return notes.get
     }
     func questions(host: String?, session: String) throws -> SessionBoard { try boardRead.get.get() }
     /// The sizes the pane was read at, and what reading gives.
@@ -323,4 +359,27 @@ final class FakeFoldStore: FoldStore, @unchecked Sendable {
     func save(_ key: String, open: Bool) { stored.update { $0[key] = open } }
     func loadFilter() -> ListFilter { filter.get }
     func saveFilter(_ filter: ListFilter) { self.filter.set(filter) }
+}
+
+/// A microphone that records while held, and gives what it is told to have heard.
+final class TestMicrophone: Microphone, @unchecked Sendable {
+    /// What it heard, given when the recording ends (cut at the limit), and what it throws instead.
+    let heard = Locked(Data(count: Recording.bytesPerSecond))
+    let failure = Locked<MicrophoneError?>(nil)
+    /// It records now.
+    let recording = Locked(false)
+    /// The limits it was asked to record within.
+    let limits = Locked<[Int]>([])
+
+    func record(limitBytes: Int, keepGoing: @escaping @Sendable () -> Bool) async throws -> Data {
+        limits.update { $0.append(limitBytes) }
+        if let failure = failure.get { throw failure }
+        recording.set(true)
+        defer { recording.set(false) }
+        // Full at the limit, as the phone's stops there.
+        while keepGoing() && heard.get.count < limitBytes && !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(2))
+        }
+        return heard.get.prefix(limitBytes)
+    }
 }

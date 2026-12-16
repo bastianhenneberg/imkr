@@ -8,17 +8,23 @@ struct PaneView: View {
     let moves: PaneMoves
     let onUnpaired: () -> Void
     @State private var model: PaneModel
+    @State private var notes: NotesModel
+    @State private var noting = false
     @State private var fit: PaneFit?
     @State private var zoom = PaneZoom()
+    @Environment(\.scenePhase) private var scenePhase
+    private let access: any MicrophoneAccess
 
     init(
         core: any Core, paired: Paired, address: PaneAddress, heading: PaneHeading, moves: PaneMoves,
-        onUnpaired: @escaping () -> Void
+        onUnpaired: @escaping () -> Void, access: any MicrophoneAccess = Microphones.access
     ) {
         self.heading = heading
         self.moves = moves
         self.onUnpaired = onUnpaired
+        self.access = access
         _model = State(initialValue: PaneModel(core: core, paired: paired, address: address))
+        _notes = State(initialValue: NotesModel(client: core.client(paired), address: address))
     }
 
     /// What the watch depends on: a new size, or "Phone size" switched, watch again.
@@ -29,13 +35,18 @@ struct PaneView: View {
 
     var body: some View {
         let model = model
-        PaneScreenView(
-            heading: heading,
+        let notes = notes
+        let counted = notesWaiting(read: nil, session: heading.session, pane: heading.pane)
+        var shown = heading
+        shown.notes = notesWaiting(read: notes.open, session: heading.session, pane: heading.pane)
+        let access = access
+        return PaneScreenView(
+            heading: shown,
             state: PaneState(
                 shown: model.shown, readProblem: model.readProblem, sendProblem: model.sendProblem,
                 scrollProblem: model.wheel.problem, sending: model.sending, phoneSize: model.phoneSize,
-                scrolledBack: model.wheel.back),
-            draft: $model.draft, zoom: $zoom,
+                scrolledBack: model.wheel.back, dictation: model.dictation.state),
+            draft: $model.draft, zoom: $zoom, cursor: $model.cursor,
             actions: PaneActions(
                 fit: { fit = $0 },
                 key: { key in Task { await model.type(key) } },
@@ -44,8 +55,46 @@ struct PaneView: View {
                 phoneSize: { on in Task { await model.setPhoneSize(on) } },
                 wheel: { model.wheel.turn($0) },
                 toEnd: { model.wheel.toEnd() },
+                notes: {
+                    noting = true
+                    Task { await notes.refresh() }
+                },
+                microphone: MicrophoneActions(
+                    allowed: { access.allowed },
+                    ask: {
+                        Task {
+                            if !(await access.ask()) { model.dictation.take(.refused) }
+                        }
+                    },
+                    step: { model.dictation.take($0) }),
                 moves: moves)
         )
+        .sheet(isPresented: $noting) {
+            NotepadView(
+                state: NotesState(
+                    notes: notes.notes, busy: notes.busy, problem: notes.said, tooOld: notes.problem == .TooOld),
+                draft: $notes.draft,
+                actions: NotesActions(
+                    add: { Task { await notes.add() } },
+                    send: { index in Task { await notes.send(index) } },
+                    remove: { index in Task { await notes.remove(index) } }))
+        }
+        .task {
+            await notes.refresh()
+        }
+        .task {
+            await model.dictation.ask()
+        }
+        .onChange(of: counted) { _, waiting in
+            Task { await notes.counted(waiting) }
+        }
+        .onChange(of: notes.unpaired) { _, gone in
+            if gone { onUnpaired() }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            // No recording in the background: leaving the app drops what is being recorded.
+            if phase != .active { model.dictation.cancel() }
+        }
         .task(id: Watching(fit: fit, phoneSize: model.phoneSize)) {
             guard let fit else { return }
             // A keyboard opens and folds away in steps: watched again once the size rests.
@@ -59,6 +108,7 @@ struct PaneView: View {
             if gone { onUnpaired() }
         }
         .onDisappear {
+            model.dictation.cancel()
             Task { await model.release() }
         }
     }
@@ -78,6 +128,8 @@ struct PaneHeading {
     var waiting: [Session] = []
     var changing = false
     var changeProblem: String?
+    /// The notes on its notepad not handed to the agent yet.
+    var notes = 0
 }
 
 /// What the pane shows, from its model.
@@ -90,6 +142,8 @@ struct PaneState {
     var phoneSize = true
     /// Wheel notches the pane's program scrolled back from its end for this phone.
     var scrolledBack = 0
+    /// The microphone in the input: shown or not, recording, and what to say.
+    var dictation = DictationState()
 }
 
 /// Where the pane screen goes from here, and what it changes in its session.
@@ -118,6 +172,9 @@ struct PaneActions {
     var wheel: (Int) -> Void = { _ in }
     /// Back to the end of what the pane's program scrolled back.
     var toEnd: () -> Void = {}
+    /// Opens the pane's notepad.
+    var notes: () -> Void = {}
+    var microphone = MicrophoneActions()
     var moves = PaneMoves()
 }
 
@@ -134,6 +191,7 @@ struct PaneScreenView: View {
     let state: PaneState
     @Binding var draft: String
     @Binding var zoom: PaneZoom
+    var cursor: Binding<Range<Int>?> = .constant(nil)
     var actions = PaneActions()
     @ScaledMetric(relativeTo: .body) private var fontSize = PaneFont.readable
     @State private var asked: CloseTarget?
@@ -173,9 +231,11 @@ struct PaneScreenView: View {
             .clipped()
             VStack(alignment: .leading, spacing: 8) {
                 problems
+                DictationLine(dictation: state.dictation)
                 InputBar(
-                    draft: $draft, sending: state.sending, onKey: actions.key, onSend: actions.send,
-                    onDirect: actions.direct)
+                    draft: $draft, cursor: cursor, sending: state.sending, dictation: state.dictation,
+                    onKey: actions.key, onSend: actions.send, onDirect: actions.direct,
+                    microphone: actions.microphone)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -242,6 +302,7 @@ struct PaneScreenView: View {
                 .toggleStyle(.button)
                 .accessibilityIdentifier("pane.layout")
             }
+            NotesButton(count: heading.notes, onTap: actions.notes)
             Toggle(
                 isOn: Binding(
                     get: { state.phoneSize },
@@ -287,6 +348,32 @@ private struct PaneMenu: View {
             .disabled(heading.changing)
             .accessibilityIdentifier("pane.more")
         }
+    }
+}
+
+/// The notepad's button: its notes waiting for the agent as a small number on it.
+private struct NotesButton: View {
+    let count: Int
+    let onTap: () -> Void
+
+    var body: some View {
+        Button(action: onTap) {
+            Image(systemName: "note.text")
+                .overlay(alignment: .topTrailing) {
+                    if count > 0 {
+                        Text(String(count))
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Honey.onAccent.color)
+                            .frame(minWidth: 16, minHeight: 16)
+                            .background(Capsule().fill(Honey.danger.color))
+                            .offset(x: 8, y: -8)
+                    }
+                }
+        }
+        .accessibilityLabel(
+            count == 1 ? Text("Notepad, 1 note waiting") : Text("Notepad, \(String(count)) notes waiting")
+        )
+        .accessibilityIdentifier("pane.notes")
     }
 }
 

@@ -121,10 +121,12 @@ func unpair(_ app: XCUIApplication) {
 }
 
 /// The app on the session list, freshly paired with the test world: a
-/// pairing kept from an earlier run may be one an older world gave.
+/// pairing kept from an earlier run may be one an older world gave. The app
+/// gets `environment` (the fake microphone, for one).
 @MainActor
-func pairedApp() throws -> XCUIApplication {
+func pairedApp(environment: [String: String] = [:]) throws -> XCUIApplication {
     let app = XCUIApplication()
+    app.launchEnvironment.merge(environment) { $1 }
     // "Phone size" is kept across launches, an earlier run may have left it off: each test begins with it on.
     app.launchArguments += ["-pane.phoneSize", "YES"]
     app.launch()
