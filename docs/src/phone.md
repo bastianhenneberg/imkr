@@ -660,12 +660,28 @@ Android uses Material's.
 - **Settings** (the gear): the symbols legend, *Unpair*, and the app's version with the device
   name the machine knows. When the machine runs a newer imkr than the app, the list says so and
   links to that release.
-- **A pane**: its screen live, with its colours, at the phone's size while it is shown (as
-  *Phone size* on Android) and given back when you leave. The text stands in the terminal's
-  columns, wide chars and emoji included; a pane wider than the screen is read at its size and
-  moved sideways, a pinch zooms (down to the whole width), a double tap switches between the
-  whole width and the readable size. An input line with Send and the key bar (Esc, Tab, arrows,
-  Enter, Ctrl-C, Clear). A menu switches between the session's panes.
+- **A pane** does what the Android app's does:
+  - its screen live, with its colours, in the terminal's columns (wide chars and emoji
+    included). *Phone size* in the bar gives the pane the phone's columns and rows while it is
+    shown (on by default, kept across launches); off, it is read at its own size, moved
+    sideways, pinched down to the whole width, and a double tap switches between the whole
+    width and the readable size.
+  - Above it the session's windows as tabs and, with *Panes of the window* on, the window's
+    layout: a tap on a pane goes there, arrows and a swipe go to the window's next pane.
+    *Windows and panes* splits the pane (beside, below, a new window) and closes the pane, its
+    window or, with its last window, the session, after asking.
+  - The bar counts the other sessions that wait for you; a tap goes to the next one.
+  - A swipe up and down scrolls the program as a mouse wheel does (Claude Code's history, a
+    pager); *To the end* comes back.
+  - A long press marks a word, a path or a link, a link Claude Code broke over lines whole;
+    handles move the ends, iOS's menu copies the marked text or marks all; while text is
+    marked the pane holds still.
+  - A tap on a link (an OSC 8 link or a plain address; only `http`, `https` and `mailto`)
+    shows where it leads, with *Open* and *Copy*.
+  - The input line with Send (held: *Type only, without Enter*) and the key bar (Esc, Tab,
+    arrows, Enter, Ctrl-C, Clear); the keyboard symbol beside it types straight into the pane,
+    key by key. A machine too old to watch a pane is read every few seconds and at once after
+    typing.
 - Leaving the app covers it, so the app switcher's picture shows no pane and no pairing code.
 
 Building and checking it needs a Mac with Xcode: `apple/build.sh` builds the core for the
@@ -673,8 +689,8 @@ simulator and its Swift bindings, generates the Xcode project with XcodeGen (`ap
 the project is not committed), and runs `swift-format lint`, the build (Swift 6, strict
 concurrency, warnings as errors), the unit tests and the UI tests in a simulator of its own
 (*imkr iPhone 18 Pro*, shut down at the end). The UI tests pair with a private imkr world on the
-Mac (`apple/testworld.py`: its own HOME and socket, `imkr remote` on loopback) and type into one
-of its panes. The snapshot tests (`apple/Tests/SnapshotTests.swift`) draw each screen from the
+Mac (`apple/testworld.py`: its own HOME and socket, `imkr remote` on loopback), type into one
+of its panes, switch windows and panes, switch *Phone size*, and mark, copy and tap links. The snapshot tests (`apple/Tests/SnapshotTests.swift`) draw each screen from the
 Android app's fake data into `apple/build/snapshots`, under the names of Android's screenshots,
 to lay beside them. The glyphs, colours, spinner, bee counts and some tree drawings both apps
 must agree on are in one file, `mobile/look/look.txt`, which both apps' tests read. With

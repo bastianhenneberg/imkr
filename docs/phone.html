@@ -776,12 +776,28 @@ Android uses Material's.</p>
 <li><strong>Settings</strong> (the gear): the symbols legend, <em>Unpair</em>, and the app's version with the device
   name the machine knows. When the machine runs a newer imkr than the app, the list says so and
   links to that release.</li>
-<li><strong>A pane</strong>: its screen live, with its colours, at the phone's size while it is shown (as
-  <em>Phone size</em> on Android) and given back when you leave. The text stands in the terminal's
-  columns, wide chars and emoji included; a pane wider than the screen is read at its size and
-  moved sideways, a pinch zooms (down to the whole width), a double tap switches between the
-  whole width and the readable size. An input line with Send and the key bar (Esc, Tab, arrows,
-  Enter, Ctrl-C, Clear). A menu switches between the session's panes.</li>
+<li><strong>A pane</strong> does what the Android app's does:</li>
+<li>its screen live, with its colours, in the terminal's columns (wide chars and emoji
+    included). <em>Phone size</em> in the bar gives the pane the phone's columns and rows while it is
+    shown (on by default, kept across launches); off, it is read at its own size, moved
+    sideways, pinched down to the whole width, and a double tap switches between the whole
+    width and the readable size.</li>
+<li>Above it the session's windows as tabs and, with <em>Panes of the window</em> on, the window's
+    layout: a tap on a pane goes there, arrows and a swipe go to the window's next pane.
+    <em>Windows and panes</em> splits the pane (beside, below, a new window) and closes the pane, its
+    window or, with its last window, the session, after asking.</li>
+<li>The bar counts the other sessions that wait for you; a tap goes to the next one.</li>
+<li>A swipe up and down scrolls the program as a mouse wheel does (Claude Code's history, a
+    pager); <em>To the end</em> comes back.</li>
+<li>A long press marks a word, a path or a link, a link Claude Code broke over lines whole;
+    handles move the ends, iOS's menu copies the marked text or marks all; while text is
+    marked the pane holds still.</li>
+<li>A tap on a link (an OSC 8 link or a plain address; only <code>http</code>, <code>https</code> and <code>mailto</code>)
+    shows where it leads, with <em>Open</em> and <em>Copy</em>.</li>
+<li>The input line with Send (held: <em>Type only, without Enter</em>) and the key bar (Esc, Tab,
+    arrows, Enter, Ctrl-C, Clear); the keyboard symbol beside it types straight into the pane,
+    key by key. A machine too old to watch a pane is read every few seconds and at once after
+    typing.</li>
 <li>Leaving the app covers it, so the app switcher's picture shows no pane and no pairing code.</li>
 </ul>
 <p>Building and checking it needs a Mac with Xcode: <code>apple/build.sh</code> builds the core for the
@@ -789,8 +805,8 @@ simulator and its Swift bindings, generates the Xcode project with XcodeGen (<co
 the project is not committed), and runs <code>swift-format lint</code>, the build (Swift 6, strict
 concurrency, warnings as errors), the unit tests and the UI tests in a simulator of its own
 (<em>imkr iPhone 18 Pro</em>, shut down at the end). The UI tests pair with a private imkr world on the
-Mac (<code>apple/testworld.py</code>: its own HOME and socket, <code>imkr remote</code> on loopback) and type into one
-of its panes. The snapshot tests (<code>apple/Tests/SnapshotTests.swift</code>) draw each screen from the
+Mac (<code>apple/testworld.py</code>: its own HOME and socket, <code>imkr remote</code> on loopback), type into one
+of its panes, switch windows and panes, switch <em>Phone size</em>, and mark, copy and tap links. The snapshot tests (<code>apple/Tests/SnapshotTests.swift</code>) draw each screen from the
 Android app's fake data into <code>apple/build/snapshots</code>, under the names of Android's screenshots,
 to lay beside them. The glyphs, colours, spinner, bee counts and some tree drawings both apps
 must agree on are in one file, <code>mobile/look/look.txt</code>, which both apps' tests read. With

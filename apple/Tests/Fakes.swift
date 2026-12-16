@@ -161,14 +161,21 @@ final class FakeClient: ImkrClientProtocol, @unchecked Sendable {
     /// What `send` and `keys` throw, if anything.
     let failure = Locked<ClientError?>(nil)
 
+    /// Holds each send until opened.
+    let sendGate = Locked<Bool>(true)
     func send(host: String?, session: String, pane: UInt64, text: String, enter: Bool) throws {
+        while !sendGate.get { usleep(1000) }
         if let failure = failure.get { throw failure }
         sent.update { $0.append(Sent(session: session, pane: pane, text: text, enter: enter)) }
+        calls.update { $0.append(enter ? text + "⏎" : text) }
     }
 
+    /// What each call typed, in its order: text as it is, keys by their names.
+    let calls = Locked<[String]>([])
     func keys(host: String?, session: String, pane: UInt64, keys: [PaneKey]) throws {
         if let failure = failure.get { throw failure }
         keysTyped.update { $0.append(contentsOf: keys) }
+        calls.update { $0.append(keys.map { "\($0)" }.joined(separator: "+")) }
     }
 
     func release(host: String?, session: String, pane: UInt64) throws {
@@ -210,21 +217,41 @@ final class FakeClient: ImkrClientProtocol, @unchecked Sendable {
         throw ClientError.TooOld
     }
     func questions(host: String?, session: String) throws -> SessionBoard { try boardRead.get.get() }
+    /// The sizes the pane was read at, and what reading gives.
+    let readsAt = Locked<[PaneFit?]>([])
+    let reading = Locked<Result<PaneScreen, ClientError>>(.failure(.TooOld))
     func read(host: String?, session: String, pane: UInt64, fit: PaneFit?) throws -> PaneScreen {
-        throw ClientError.TooOld
+        readsAt.update { $0.append(fit) }
+        return try reading.get.get()
     }
-    func scroll(host: String?, session: String, pane: UInt64, lines: Int32) throws -> Bool { throw ClientError.TooOld }
+    /// The wheel's turns asked for, and whether the program takes them.
+    let scrolled = Locked<[Int32]>([])
+    let scrolling = Locked<Result<Bool, ClientError>>(.failure(.TooOld))
+    /// Holds each turn until opened: turns asked for meanwhile wait.
+    let scrollGate = Locked<Bool>(true)
+    func scroll(host: String?, session: String, pane: UInt64, lines: Int32) throws -> Bool {
+        while !scrollGate.get { usleep(1000) }
+        scrolled.update { $0.append(lines) }
+        return try scrolling.get.get()
+    }
     func setLater(host: String?, session: String, on: Bool) throws {
         laters.update { $0.append((session, on)) }
         try laterResult.get.get()
     }
     func setPush(target: PushTarget?, kinds: [NoticeKind]) throws -> [NoticeKind] { throw ClientError.TooOld }
+    /// What was asked to close, of which session.
+    let shutTargets = Locked<[CloseTarget]>([])
     func shut(host: String?, session: String, what: CloseTarget) throws {
         shuts.update { $0.append(session) }
+        shutTargets.update { $0.append(what) }
         try shutResult.get.get()
     }
+    /// The splits asked for, by pane and how, and what splitting gives.
+    let splits = Locked<[(UInt64, PaneSplit)]>([])
+    let splitting = Locked<Result<NewPane, ClientError>>(.failure(.TooOld))
     func split(host: String?, session: String, pane: UInt64, how: PaneSplit) throws -> NewPane {
-        throw ClientError.TooOld
+        splits.update { $0.append((pane, how)) }
+        return try splitting.get.get()
     }
     func startSession(asked: NewSession) throws -> StartedSession {
         startsAsked.update { $0.append(asked) }
@@ -269,6 +296,21 @@ func machineState(sessions: [String]) -> MachineState {
 
 func paneScreen(_ text: String, spans: [PaneSpan] = []) -> PaneScreen {
     PaneScreen(text: text, spans: spans, cursor: nil, screenTop: nil, cells: [])
+}
+
+/// "Phone size" kept in memory, as the defaults keep it across launches.
+final class FakePhoneSizeStore: PhoneSizeStore, @unchecked Sendable {
+    let stored = Locked(true)
+
+    func load() -> Bool { stored.get }
+    func save(_ on: Bool) { stored.set(on) }
+}
+
+/// A machine state with `sessions` on the paired machine.
+func machineState(_ sessions: [Session]) -> MachineState {
+    MachineState(
+        machine: "proofbox", version: "0.21.205", device: "iPhone",
+        machines: [Machine(host: nil, name: "proofbox", problem: nil, sessions: sessions, closed: [])])
 }
 
 /// Folds kept in memory, as the defaults keep them across launches.

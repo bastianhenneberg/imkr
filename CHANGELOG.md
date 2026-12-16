@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- iPhone app: the pane view does what Android's does. The session's windows as tabs and the
+  window's layout over the pane, arrows and a swipe to its next pane; *Phone size* to switch
+  between the phone's size and the pane's own; the count of other sessions that wait, a tap
+  going to the next; *Windows and panes* to split and close (asking first, the last window
+  closing the session); scrolling the program as a mouse wheel does and *To the end*; typing
+  straight into the pane and Send without Enter; a long press marks a word, path or link (a
+  link Claude Code broke over lines whole) with handles and iOS's Copy and Select All, the pane
+  holding still meanwhile; a tap on a link shows where it leads with Open and Copy. A machine
+  too old to watch a pane is read every few seconds.
+
 ## 0.21.205 — 2026-12-16
 
 - iPhone app: the session list does what Android's does. *Needs me* with its count and a chip

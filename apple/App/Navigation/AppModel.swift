@@ -25,6 +25,8 @@ final class AppModel {
     private(set) var pairAgain: PairAgain?
     /// Forgetting the pairing failed: the store's words.
     private(set) var problem: String?
+    /// The window's layout of panes shown over a pane: kept from pane to pane, folded away to begin with.
+    var paneLayout = false
     let core: any Core
     let store: any PairingStore
 

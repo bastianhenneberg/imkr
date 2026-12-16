@@ -51,7 +51,7 @@ final class PairAndWatchUITests: XCTestCase {
         let screen = app.staticTexts["pane.text"]
         XCTAssertTrue(screen.waitForExistence(timeout: 20), "the pane's screen")
         if let text = env["IMKR_TYPE"] {
-            let input = app.textFields["pane.input"]
+            let input = app.descendants(matching: .any)["pane.input"].firstMatch
             input.focusAndType(text)
             app.buttons["pane.send"].tap()
             // The pane has this device's width: a long line comes wrapped.
@@ -125,6 +125,8 @@ func unpair(_ app: XCUIApplication) {
 @MainActor
 func pairedApp() throws -> XCUIApplication {
     let app = XCUIApplication()
+    // "Phone size" is kept across launches, an earlier run may have left it off: each test begins with it on.
+    app.launchArguments += ["-pane.phoneSize", "YES"]
     app.launch()
     unpair(app)
     let field = app.textFields["pair.link"]

@@ -118,9 +118,4 @@ final class ListUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 5), "the answer field")
         shoot(self, "questions-2-open")
     }
-
-    private func waitUntilGone(_ element: XCUIElement, timeout: TimeInterval = 10) -> Bool {
-        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element)
-        return XCTWaiter.wait(for: [gone], timeout: timeout) == .completed
-    }
 }

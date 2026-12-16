@@ -25,3 +25,10 @@ extension XCUIElement {
         NSPredicate(format: "hasKeyboardFocus == true")
     }
 }
+
+/// Waits until `element` is gone, at most `timeout` seconds.
+@MainActor
+func waitUntilGone(_ element: XCUIElement, timeout: TimeInterval = 10) -> Bool {
+    let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element)
+    return XCTWaiter.wait(for: [gone], timeout: timeout) == .completed
+}

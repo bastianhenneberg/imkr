@@ -33,24 +33,37 @@ struct PaneLayout: Equatable, Sendable {
         let text: String?
     }
 
+    /// Where a char begins in the text (UTF-16) and the column it is drawn at.
+    struct Stop: Equatable, Sendable {
+        let offset: Int
+        let column: Int
+    }
+
     let lines: [[Piece]]
     /// The widest line, in columns.
     let columns: Int
     let block: Block?
+    /// Each line's chars where they begin, and its end: offsets to columns and back.
+    let stops: [[Stop]]
 
     init(_ screen: PaneScreen) {
+        self.init(text: screen.text, spans: screen.spans, cursor: screen.cursor, cells: screen.cells)
+    }
+
+    init(text: String, spans allSpans: [PaneSpan], cursor: PaneCursor?, cells: [PaneCells]) {
         var lines: [[Piece]] = []
+        var stops: [[Stop]] = []
         var widest = 0
         var block: Block?
         var offset = 0
         var spanIndex = 0
         var cellIndex = 0
-        let spans = screen.spans.filter { $0.end > $0.start }
-        let cells = screen.cells
-        let cursorAt = screen.cursor.map { Int($0.offset) }
-        let past = Int(screen.cursor?.past ?? 0)
-        for (number, line) in screen.text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+        let spans = allSpans.filter { $0.end > $0.start }
+        let cursorAt = cursor.map { Int($0.offset) }
+        let past = Int(cursor?.past ?? 0)
+        for (number, line) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
             var pieces: [Piece] = []
+            var lineStops: [Stop] = []
             var column = 0
             var ascii = ""
             var asciiStart = 0
@@ -66,6 +79,7 @@ struct PaneLayout: Equatable, Sendable {
             func nextChar() -> Character? { pending.isEmpty ? chars.next() : pending.removeFirst() }
             while let char = nextChar() {
                 let length = char.utf16.count
+                lineStops.append(Stop(offset: offset, column: column))
                 while spanIndex < spans.count, Int(spans[spanIndex].end) <= offset { spanIndex += 1 }
                 while cellIndex < cells.count, Int(cells[cellIndex].end) <= offset { cellIndex += 1 }
                 let look = Self.look(at: offset, spans: spans, from: spanIndex)
@@ -109,12 +123,55 @@ struct PaneLayout: Equatable, Sendable {
             }
             widest = max(widest, column)
             lines.append(pieces)
+            lineStops.append(Stop(offset: offset, column: column))
+            stops.append(lineStops)
             // The line's "\n".
             offset += 1
         }
         self.lines = lines
         self.columns = widest
         self.block = block
+        self.stops = stops
+    }
+
+    /// The line `offset` is on; past the text, the last.
+    func line(of offset: Int) -> Int {
+        var low = 0
+        var high = stops.count - 1
+        while low < high {
+            let middle = (low + high + 1) / 2
+            if (stops[middle].first?.offset ?? 0) <= offset { low = middle } else { high = middle - 1 }
+        }
+        return max(low, 0)
+    }
+
+    /// The column `offset` is drawn at, on its line: within a char of more units, the char's.
+    func column(of offset: Int) -> Int {
+        guard !stops.isEmpty else { return 0 }
+        let line = stops[line(of: offset)]
+        return line.last { $0.offset <= offset }?.column ?? 0
+    }
+
+    /// The columns from one offset to another: on one line, how far apart they are drawn.
+    func columns(from: Int, to: Int) -> Int {
+        column(of: to) - column(of: from)
+    }
+
+    /// How wide `line` is drawn, in columns; 0 below the text.
+    func width(of line: Int) -> Int {
+        stops.indices.contains(line) ? stops[line].last?.column ?? 0 : 0
+    }
+
+    /// The place between two chars nearest to `column` (a fraction of a cell) on `line`:
+    /// left of the text its start, right of it its end, above and below the text its first and last line.
+    func offset(line: Int, column: Double) -> Int {
+        guard !stops.isEmpty else { return 0 }
+        let line = stops[min(max(line, 0), stops.count - 1)]
+        var best = line[0]
+        for stop in line where abs(Double(stop.column) - column) < abs(Double(best.column) - column) {
+            best = stop
+        }
+        return best.offset
     }
 
     private static func look(at offset: Int, spans: [PaneSpan], from index: Int) -> PieceLook {

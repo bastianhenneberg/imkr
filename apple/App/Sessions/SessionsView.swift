@@ -61,7 +61,7 @@ struct SessionsView: View {
     private func destination(_ route: ListRoute) -> some View {
         switch route {
         case .window(let window):
-            WindowView(app: app, route: window)
+            WindowView(app: app, route: window, seen: model.state)
         case .questions(let host, let session):
             QuestionsView(app: app, paired: paired, host: host, session: session)
         case .newSession:

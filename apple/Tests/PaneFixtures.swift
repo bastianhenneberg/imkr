@@ -178,3 +178,22 @@ let colouredPane: PaneScreen = {
     ]
     return PaneScreen(text: text, spans: spans, cursor: nil, screenTop: nil, cells: [])
 }()
+
+/// A session of two windows, the first split in three panes where the machine lays them out (Android `SPLIT`).
+let split = session(
+    "android-fenster",
+    [
+        pane(0, "claude", 1, "fenster").doing(.working, 40).at(0, 0, 100, 50),
+        pane(1, "zsh", 1, "fenster").at(101, 0, 99, 24),
+        pane(2, "cargo", 1, "fenster").at(101, 25, 99, 25),
+        pane(3, "codex", 2, "docs").doing(.blocked, 12).at(0, 0, 200, 50),
+    ])
+
+extension Pane {
+    /// This pane where the machine lays it out, in cells.
+    func at(_ x: UInt16, _ y: UInt16, _ w: UInt16, _ h: UInt16) -> Pane {
+        Pane(
+            id: id, program: program, window: window, dir: dir, agent: agent, since: since, title: title,
+            rect: PaneRect(x: x, y: y, w: w, h: h), notes: notes)
+    }
+}

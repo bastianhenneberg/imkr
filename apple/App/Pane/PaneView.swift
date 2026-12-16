@@ -1,27 +1,62 @@
 import ImkrCore
 import SwiftUI
 
-/// A pane's screen, live, at this device's size, with the key bar and the
-/// input line under it.
+/// A pane's screen, live, with the key bar and the input line under it and
+/// its session's windows over it.
 struct PaneView: View {
+    let heading: PaneHeading
+    let moves: PaneMoves
+    let onUnpaired: () -> Void
     @State private var model: PaneModel
     @State private var fit: PaneFit?
     @State private var zoom = PaneZoom()
 
-    init(core: any Core, paired: Paired, address: PaneAddress) {
+    init(
+        core: any Core, paired: Paired, address: PaneAddress, heading: PaneHeading, moves: PaneMoves,
+        onUnpaired: @escaping () -> Void
+    ) {
+        self.heading = heading
+        self.moves = moves
+        self.onUnpaired = onUnpaired
         _model = State(initialValue: PaneModel(core: core, paired: paired, address: address))
     }
 
+    /// What the watch depends on: a new size, or "Phone size" switched, watch again.
+    private struct Watching: Equatable {
+        let fit: PaneFit?
+        let phoneSize: Bool
+    }
+
     var body: some View {
+        let model = model
         PaneScreenView(
-            screen: model.screen, problem: model.problem, draft: $model.draft, sending: model.sending, zoom: $zoom,
-            onFit: { fit = $0 },
-            onKey: { key in Task { await model.type(key) } },
-            onSend: { Task { await model.send() } }
+            heading: heading,
+            state: PaneState(
+                shown: model.shown, readProblem: model.readProblem, sendProblem: model.sendProblem,
+                scrollProblem: model.wheel.problem, sending: model.sending, phoneSize: model.phoneSize,
+                scrolledBack: model.wheel.back),
+            draft: $model.draft, zoom: $zoom,
+            actions: PaneActions(
+                fit: { fit = $0 },
+                key: { key in Task { await model.type(key) } },
+                send: { enter in Task { await model.send(enter: enter) } },
+                direct: { model.direct($0) },
+                phoneSize: { on in Task { await model.setPhoneSize(on) } },
+                wheel: { model.wheel.turn($0) },
+                toEnd: { model.wheel.toEnd() },
+                moves: moves)
         )
-        .task(id: fit) {
+        .task(id: Watching(fit: fit, phoneSize: model.phoneSize)) {
             guard let fit else { return }
+            // A keyboard opens and folds away in steps: watched again once the size rests.
+            if model.screen != nil {
+                try? await Task.sleep(for: .milliseconds(250))
+                if Task.isCancelled { return }
+            }
             await model.watch(fit: fit)
+        }
+        .onChange(of: model.unpaired) { _, gone in
+            if gone { onUnpaired() }
         }
         .onDisappear {
             Task { await model.release() }
@@ -29,30 +64,107 @@ struct PaneView: View {
     }
 }
 
-/// What the pane screen shows, from plain values: the text (a spinner until
-/// it comes), the machine's or the connection's words, the key bar and the
-/// input line, in imkr's colours (Android: pane/PaneScreen.kt).
+/// What a pane screen is about: its title `label`, and once known its
+/// `session`, whose windows and layout show over the pane numbered `pane`; the
+/// layout only while `layout` (folded away to begin with). `waiting`: the other
+/// sessions that wait for the person, the next one to go to first. `changing`:
+/// a split or close from here on its way; `changeProblem`: why the last one
+/// failed (Android: pane/PaneHeading.kt).
+struct PaneHeading {
+    var label: String
+    var session: Session?
+    var pane: UInt64 = 0
+    var layout = false
+    var waiting: [Session] = []
+    var changing = false
+    var changeProblem: String?
+}
+
+/// What the pane shows, from its model.
+struct PaneState {
+    var shown: PaneShown?
+    var readProblem: String?
+    var sendProblem: String?
+    var scrollProblem: String?
+    var sending = false
+    var phoneSize = true
+    /// Wheel notches the pane's program scrolled back from its end for this phone.
+    var scrolledBack = 0
+}
+
+/// Where the pane screen goes from here, and what it changes in its session.
+struct PaneMoves {
+    /// Another pane of the session, from the window tabs or the layout.
+    var switchTo: (Pane) -> Void = { _ in }
+    /// Opens the next session that waits for the person (`PaneHeading.waiting`).
+    var nextWaiting: () -> Void = {}
+    /// The window's layout of panes shown or folded away.
+    var showLayout: (Bool) -> Void = { _ in }
+    /// A shell beside or below the pane, or in a new window.
+    var split: (PaneSplit) -> Void = { _ in }
+    /// Closes the pane, its window or its session; the person was asked first.
+    var shut: (CloseTarget) -> Void = { _ in }
+}
+
+/// What the pane screen asks for (Android: pane/PaneActions.kt).
+struct PaneActions {
+    var fit: (PaneFit) -> Void = { _ in }
+    var key: (PaneKey) -> Void = { _ in }
+    /// Types the draft, followed by Enter if asked.
+    var send: (Bool) -> Void = { _ in }
+    var direct: ([Typed]) -> Void = { _ in }
+    var phoneSize: (Bool) -> Void = { _ in }
+    /// A drag past the text: the wheel turned some notches over the pane, positive up.
+    var wheel: (Int) -> Void = { _ in }
+    /// Back to the end of what the pane's program scrolled back.
+    var toEnd: () -> Void = {}
+    var moves = PaneMoves()
+}
+
+/// What the pane screen shows, from plain values: over the pane, once its
+/// session is known, the session's windows and the layout of its window
+/// (`Switcher`); the text (a spinner until it comes), the machine's or the
+/// connection's words, the key bar and the input line, in imkr's colours. In
+/// the bar: the title and how many other sessions wait for the person, the
+/// switch that shows the window's layout (when the window has more than one
+/// pane), the phone size switch and the menu that splits and closes
+/// (Android: pane/PaneScreen.kt).
 struct PaneScreenView: View {
-    let screen: PaneScreen?
-    let problem: String?
+    let heading: PaneHeading
+    let state: PaneState
     @Binding var draft: String
-    let sending: Bool
     @Binding var zoom: PaneZoom
-    let onFit: (PaneFit) -> Void
-    let onKey: (PaneKey) -> Void
-    let onSend: () -> Void
+    var actions = PaneActions()
     @ScaledMetric(relativeTo: .body) private var fontSize = PaneFont.readable
+    @State private var asked: CloseTarget?
 
     var body: some View {
         VStack(spacing: 0) {
+            if let session = heading.session {
+                Switcher(session: session, current: heading.pane, layout: heading.layout) { pane in
+                    actions.moves.switchTo(pane)
+                }
+            }
             Group {
-                if let screen {
-                    PaneCanvas(screen: screen, zoom: $zoom, fontSize: fontSize, onFit: onFit)
+                if let shown = state.shown {
+                    ZStack(alignment: .bottomTrailing) {
+                        PaneCanvas(
+                            shown: shown, zoom: $zoom, fontSize: fontSize, onFit: actions.fit,
+                            onWheel: actions.wheel)
+                        // Read above the end, here or in the program: one tap back.
+                        if zoom.up > 0 || state.scrolledBack > 0 {
+                            ToEnd {
+                                zoom.toEnd()
+                                actions.toEnd()
+                            }
+                            .padding(12)
+                        }
+                    }
                 } else {
                     // Measured all the same: the pane is watched at this size.
                     Color.clear
                         .onGeometryChange(for: CGSize.self, of: \.size) { size in
-                            onFit(PaneSize.fit(area: size, cell: PaneFont.cell(fontSize)))
+                            actions.fit(PaneSize.fit(area: size, cell: PaneFont.cell(fontSize)))
                         }
                         .overlay { ProgressView().tint(Honey.accent.color) }
                 }
@@ -60,17 +172,169 @@ struct PaneScreenView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
             VStack(alignment: .leading, spacing: 8) {
-                if let problem {
-                    Text(problem)
-                        .font(.footnote)
-                        .foregroundStyle(Honey.danger.color)
-                        .accessibilityIdentifier("pane.problem")
-                }
-                InputBar(draft: $draft, sending: sending, onKey: onKey, onSend: onSend)
+                problems
+                InputBar(
+                    draft: $draft, sending: state.sending, onKey: actions.key, onSend: actions.send,
+                    onDirect: actions.direct)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
         }
         .background(Honey.background.color)
+        .toolbar { bar }
+        .alert(
+            closeWords?.title ?? "", isPresented: Binding(get: { asked != nil }, set: { if !$0 { asked = nil } }),
+            presenting: asked
+        ) { target in
+            Button(closeWords?.confirm ?? "", role: .destructive) {
+                asked = nil
+                actions.moves.shut(target)
+            }
+            Button("Cancel", role: .cancel) { asked = nil }
+        } message: { _ in
+            Text(closeWords?.message ?? "")
+        }
+    }
+
+    /// What closing what was asked closes, in words: the session itself for its last pane or window.
+    private var closeWords: CloseWords? {
+        guard let asked, let session = heading.session else { return nil }
+        return CloseWords(session, closing(session, asked))
+    }
+
+    @ViewBuilder
+    private var problems: some View {
+        let said = [
+            state.readProblem.map { String(localized: "Not up to date: \($0)") },
+            state.sendProblem,
+            state.scrollProblem.map { String(localized: "Not scrolled: \($0)") },
+            heading.changeProblem.map { String(localized: "Not done: \($0)") },
+        ].compactMap(\.self)
+        ForEach(said, id: \.self) { problem in
+            Text(problem)
+                .font(.footnote)
+                .foregroundStyle(Honey.danger.color)
+                .accessibilityIdentifier("pane.problem")
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var bar: some ToolbarContent {
+        ToolbarItem(placement: .principal) {
+            HStack(spacing: 6) {
+                Text(heading.label)
+                    .font(.headline)
+                    .foregroundStyle(Honey.text.color)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                if let next = heading.waiting.first {
+                    WaitingCount(count: heading.waiting.count, next: next.name, onTap: actions.moves.nextWaiting)
+                }
+            }
+        }
+        ToolbarItemGroup(placement: .primaryAction) {
+            if let session = heading.session, splitAt(session, heading.pane) {
+                Toggle(
+                    isOn: Binding(get: { heading.layout }, set: { actions.moves.showLayout($0) })
+                ) {
+                    Label("Panes of the window", systemImage: "rectangle.split.2x1")
+                }
+                .toggleStyle(.button)
+                .accessibilityIdentifier("pane.layout")
+            }
+            Toggle(
+                isOn: Binding(
+                    get: { state.phoneSize },
+                    set: { on in
+                        // The place in the text means something else at the other size: start over.
+                        zoom.reset()
+                        actions.phoneSize(on)
+                    })
+            ) {
+                Label("Phone size", systemImage: "iphone")
+            }
+            .toggleStyle(.button)
+            .accessibilityIdentifier("pane.phoneSize")
+            PaneMenu(heading: heading, onSplit: actions.moves.split) { asked = $0 }
+        }
+    }
+}
+
+/// The pane's menu: a shell beside or below it or in a new window, and closing
+/// the pane or its window, which `onAsk` asks about first. Only once its
+/// session is known, and not while a change is on its way.
+private struct PaneMenu: View {
+    let heading: PaneHeading
+    let onSplit: (PaneSplit) -> Void
+    let onAsk: (CloseTarget) -> Void
+
+    var body: some View {
+        if let window = heading.session?.panes.first(where: { $0.id == heading.pane })?.window {
+            Menu {
+                Button("New pane beside", systemImage: "rectangle.split.2x1") { onSplit(.beside) }
+                Button("New pane below", systemImage: "rectangle.split.1x2") { onSplit(.below) }
+                Button("New window", systemImage: "macwindow.badge.plus") { onSplit(.window) }
+                Divider()
+                Button("Close pane…", systemImage: "xmark", role: .destructive) {
+                    onAsk(.pane(pane: heading.pane))
+                }
+                Button("Close window…", systemImage: "xmark", role: .destructive) {
+                    onAsk(.window(window: window))
+                }
+            } label: {
+                Label("Windows and panes", systemImage: "ellipsis.circle")
+            }
+            .disabled(heading.changing)
+            .accessibilityIdentifier("pane.more")
+        }
+    }
+}
+
+/// Back to the end of the pane's text, under the thumb.
+private struct ToEnd: View {
+    let onTap: () -> Void
+
+    var body: some View {
+        Button(action: onTap) {
+            Image(systemName: "arrow.down")
+                .font(.system(size: 17, weight: .semibold))
+                .frame(width: 40, height: 40)
+                .background(RoundedRectangle(cornerRadius: 12).fill(Honey.subtle.color))
+                .foregroundStyle(Honey.accent.color)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("To the end")
+        .accessibilityIdentifier("pane.toEnd")
+    }
+}
+
+/// How many other sessions wait for the person, red as a blocked agent, in the
+/// bar's title: a tap goes to the next one, `next`.
+private struct WaitingCount: View {
+    let count: Int
+    let next: String
+    let onTap: () -> Void
+
+    var body: some View {
+        Button(action: onTap) {
+            HStack(spacing: 0) {
+                Text(String(count)).font(.subheadline.bold())
+                Image(systemName: "chevron.right").font(.system(size: 12, weight: .bold))
+            }
+            .padding(.leading, 8)
+            .padding(.trailing, 4)
+            .padding(.vertical, 1)
+            .background(Capsule().fill(Honey.danger.color))
+            .foregroundStyle(Honey.onAccent.color)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(
+            count == 1
+                ? Text("\(String(count)) other session waits for you: go to \(next)")
+                : Text("\(String(count)) other sessions wait for you: go to \(next)")
+        )
+        .accessibilityIdentifier("pane.waiting")
     }
 }

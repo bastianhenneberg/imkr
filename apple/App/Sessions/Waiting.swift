@@ -24,6 +24,16 @@ func waitingIn(_ state: MachineState) -> [Session] {
     state.machines.flatMap { $0.sessions.filter(\.waits) }
 }
 
+/// The sessions of `state` that wait for the person, in the list's order from
+/// the one after the session `name` on `host`, round past the end to the top;
+/// from the top when it is not in the list. The first is the next one to go to.
+func waitingAfter(_ state: MachineState, host: String?, name: String) -> [Session] {
+    let all = state.machines.flatMap(\.sessions)
+    let here = all.firstIndex { $0.host == host && $0.name == name } ?? -1
+    let round = all[(here + 1)...] + all[..<max(here, 0)]
+    return round.filter(\.waits)
+}
+
 /// The pane to show of a waiting `session`: its first blocked agent's, else
 /// its first agent's, else its first pane; nil for a session without panes.
 func waitingPane(_ session: Session) -> Pane? {

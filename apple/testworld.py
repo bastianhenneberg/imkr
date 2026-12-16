@@ -1,12 +1,16 @@
 """A private imkr world for the Apple app's UI tests, on the Mac that runs the simulator.
 
 It starts a session `work` whose pane runs `cat` (it shows `READY`, then echoes what is typed),
-a session `keep` whose board holds an open question (it waits for the person: "Needs me"), and
-a session `spare` to close; serves them with `imkr remote` on loopback (the simulator shares the
-Mac's network), opens a pairing code and prints the link as `LINK <url>`. A new code replaces
-the last one, so a test that pairs again gets a fresh link from `LINKS <url>`: each GET there
-opens a new code and answers with its link. It runs until it is sent SIGTERM or SIGINT, then
-stops its servers through its own socket and deletes the world.
+a session `keep` whose board holds an open question (it waits for the person: "Needs me"),
+a session `spare` to close, a session `wins` of two windows, the first split in two panes
+(`ONE`, `TWO`, `THREE`), a session `links` whose pane shows a plain address, an OSC 8 link and
+a long link broken over full lines as Claude Code breaks one, redrawn at each size, and a
+session `sizes` whose pane says its size (`SIZE rows cols`) twice a second; serves them with
+`imkr remote` on loopback (the simulator shares the Mac's network), opens a pairing code and
+prints the link as `LINK <url>`. A new code replaces the last one, so a test that pairs again
+gets a fresh link from `LINKS <url>`: each GET there opens a new code and answers with its link.
+It runs until it is sent SIGTERM or SIGINT, then stops its servers through its own socket and
+deletes the world.
 
 Run: python3 apple/testworld.py   (apple/build.sh does; IMKR_BIN names another imkr)
 
@@ -75,6 +79,15 @@ def cli(*args):
     return subprocess.run([IMKR, *args], env=env, cwd=folder, text=True, capture_output=True, timeout=30)
 
 
+def start(session, *command):
+    """Starts `session` with `command` in window 1, in place of the shell a session starts with."""
+    r = cli('-s', session, 'new', '--start', '--', *command)
+    assert r.returncode == 0, r.stderr
+    if r.stdout.strip() != '0':
+        r = cli('-s', session, 'close', '--pane', '0')
+        assert r.returncode == 0, r.stderr
+
+
 def pair_link():
     """A new pairing code's link: the last one is void from here on."""
     r = cli('remote', 'pair')
@@ -100,6 +113,33 @@ class Links(http.server.BaseHTTPRequestHandler):
         pass
 
 
+# The pane of `links`: what a tap opens and a long press marks. The long link is broken where
+# the pane's width ends, the lines after it indented by two, as Claude Code breaks one.
+LINKS = r'''
+import os, signal, sys
+URL = ('https://github.com/peppermint-digital/imkr/blob/main/apple/App/Pane/PaneCanvas.swift'
+       '?probe=wrapped-link-0123456789abcdefghij-end')
+def draw(*_):
+    cols = os.get_terminal_size().columns
+    lines = ['plain https://imkr.dev/phone here',
+             'osc8 \x1b]8;;https://imkr.dev/osc8\x1b\\shown text\x1b]8;;\x1b\\ end']
+    first = '* See '
+    rest = URL
+    lines.append(first + rest[:cols - len(first)])
+    rest = rest[cols - len(first):]
+    while rest:
+        lines.append('  ' + rest[:cols - 2])
+        rest = rest[cols - 2:]
+    lines.append('-' * cols)
+    sys.stdout.write('\x1b[3J\x1b[2J\x1b[H' + '\r\n'.join(lines))
+    sys.stdout.flush()
+signal.signal(signal.SIGWINCH, draw)
+draw()
+while True:
+    signal.pause()
+'''
+
+
 def stop(*_):
     raise KeyboardInterrupt
 
@@ -114,6 +154,14 @@ try:
         assert r.returncode == 0, r.stderr
     r = cli('-s', 'keep', 'question', 'add', '--recommend', 'Yes, ship it.', 'Ship the release today?')
     assert r.returncode == 0, r.stderr
+    start('wins', 'sh', '-c', 'echo ONE; exec cat')
+    for args in (('new', '--window', '1', '--', 'sh', '-c', 'echo TWO; exec cat'),
+                 ('new', '--window', '0', '--name', 'docs', '--', 'sh', '-c', 'echo THREE; exec cat')):
+        r = cli('-s', 'wins', *args)
+        assert r.returncode == 0, r.stderr
+    (root / 'links.py').write_text(LINKS)
+    start('links', 'python3', str(root / 'links.py'))
+    start('sizes', 'sh', '-c', 'while :; do printf "\\033[2J\\033[HSIZE %s" "$(stty size)"; sleep 0.5; done')
     remote = subprocess.Popen([IMKR, 'remote'], env=env, cwd=folder, stdin=subprocess.DEVNULL,
                               stdout=open(root / 'remote.out', 'w'),
                               stderr=open(root / 'remote.log', 'w'))

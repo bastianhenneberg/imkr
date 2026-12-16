@@ -9,12 +9,13 @@ struct InputBar: View {
     @Binding var draft: String
     let sending: Bool
     let onKey: (PaneKey) -> Void
-    let onSend: () -> Void
+    let onSend: (Bool) -> Void
+    let onDirect: ([Typed]) -> Void
 
     var body: some View {
         VStack(spacing: 8) {
             KeyBar(enabled: !sending, onKey: onKey)
-            InputLine(draft: $draft, sending: sending, onSend: onSend)
+            InputLine(draft: $draft, sending: sending, onSend: onSend, onDirect: onDirect)
         }
     }
 }
@@ -69,38 +70,98 @@ struct KeyBar: View {
     }
 }
 
-/// The line typed into the pane: a rounded field on the surface's colour, the send button at its end.
+/// What to type, as chat apps take it: one rounded field over the whole width
+/// that grows with its text up to four lines and scrolls inside after that, so
+/// the pane above keeps its room. The send arrow sits in it, at its bottom
+/// right next to the last line: a tap types the text and presses Enter, a long
+/// press offers to type it without Enter. The keyboard symbol at its start
+/// switches to typing straight into the pane (`DirectField`) and back; each
+/// visit starts with the field (Android: pane/Input.kt).
 struct InputLine: View {
     @Binding var draft: String
     let sending: Bool
-    let onSend: () -> Void
+    let onSend: (Bool) -> Void
+    let onDirect: ([Typed]) -> Void
+    @State private var direct = false
+
+    /// The most lines the field shows before it scrolls inside.
+    static let lines = 4
 
     var body: some View {
-        HStack(spacing: 8) {
-            // One line: XCUITest and the existing UI test find it as a text field.
-            TextField("", text: $draft, prompt: Text("Text for the pane").foregroundStyle(Honey.muted.color))
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .submitLabel(.send)
-                .onSubmit(onSend)
-                .foregroundStyle(Honey.text.color)
-                .padding(.leading, 18)
-                .padding(.vertical, 12)
-                .accessibilityIdentifier("pane.input")
-            Button(action: onSend) {
-                Image(systemName: "paperplane.fill")
+        HStack(alignment: .bottom, spacing: 4) {
+            Button {
+                direct.toggle()
+            } label: {
+                Image(systemName: "keyboard")
                     .font(.system(size: 17))
-                    .frame(width: 44, height: 44)
-                    .background(Circle().fill(Honey.subtle.color))
+                    .frame(width: 36, height: 36)
+                    .background(Circle().fill(direct ? Honey.accent.opacity(0.25).color : .clear))
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .foregroundStyle(draft.isEmpty || sending ? Honey.muted.color : Honey.accent.color)
-            .disabled(draft.isEmpty || sending)
-            .accessibilityLabel("Send")
-            .accessibilityIdentifier("pane.send")
-            .padding(.trailing, 4)
+            .foregroundStyle(direct ? Honey.accent.color : Honey.muted.color)
+            .accessibilityLabel(direct ? Text("Back to the text field") : Text("Type straight into the pane"))
+            .accessibilityAddTraits(direct ? .isSelected : [])
+            .accessibilityIdentifier("pane.directSwitch")
+            if direct {
+                ZStack(alignment: .leading) {
+                    Text("Keys go straight to the pane")
+                        .font(.body.monospaced())
+                        .foregroundStyle(Honey.muted.color)
+                    DirectField(onTyped: onDirect)
+                }
+                // One line, as the text field: the keys view has no height of its own and would take all there is.
+                .frame(height: 36)
+                .padding(.trailing, 12)
+            } else {
+                TextField(
+                    "", text: $draft, prompt: Text("Text for the pane").foregroundStyle(Honey.muted.color),
+                    axis: .vertical
+                )
+                .lineLimit(1...Self.lines)
+                .font(.body.monospaced())
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .foregroundStyle(Honey.text.color)
+                .frame(minHeight: 36)
+                .accessibilityIdentifier("pane.input")
+                SendButton(enabled: !draft.isEmpty && !sending, sending: sending, onSend: onSend)
+            }
         }
-        .background(RoundedRectangle(cornerRadius: 26).fill(Honey.surface.color))
-        .overlay(RoundedRectangle(cornerRadius: 26).strokeBorder(Honey.muted.color, lineWidth: 1))
+        .padding(4)
+        .background(RoundedRectangle(cornerRadius: 22).fill(Honey.surface.color))
+        .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(Honey.muted.color, lineWidth: 1))
+    }
+}
+
+/// The round send arrow: a tap types the draft with Enter; a long press opens
+/// a menu to type it as it is, without Enter. It spins while typing and keeps
+/// its name for VoiceOver meanwhile.
+private struct SendButton: View {
+    let enabled: Bool
+    let sending: Bool
+    let onSend: (Bool) -> Void
+
+    var body: some View {
+        Menu {
+            Button("Type only, without Enter") { onSend(false) }
+        } label: {
+            Group {
+                if sending {
+                    ProgressView().tint(Honey.muted.color)
+                } else {
+                    Image(systemName: "paperplane.fill").font(.system(size: 16))
+                }
+            }
+            .frame(width: 36, height: 36)
+            .background(Circle().fill(enabled ? Honey.accent.color : Honey.subtle.color))
+            .foregroundStyle(enabled ? Honey.onAccent.color : Honey.muted.color)
+        } primaryAction: {
+            onSend(true)
+        }
+        .disabled(!enabled)
+        .accessibilityLabel("Send")
+        .accessibilityHint("Touch and hold to type without Enter")
+        .accessibilityIdentifier("pane.send")
     }
 }

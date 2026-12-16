@@ -117,6 +117,56 @@ struct SnapshotTests {
         }
     }
 
+    // MARK: - The pane's functions (Android: ScreenshotTest's pane_windows*, pane_waiting, pane_two_lines)
+
+    /// The zsh pane of `split`'s window 1, with its session's windows and, if `layout`, its window's layout.
+    private func windows(layout: Bool) -> some View {
+        pane(
+            "zsh in android-fenster", paneScreen("$ cargo test\ntest result: ok. 753 passed\n$ "),
+            heading: PaneHeading(label: "zsh in android-fenster", session: split, pane: 1, layout: layout),
+            state: PaneState(phoneSize: true))
+    }
+
+    @Test func aPaneWithItsWindowsAsTabsAndItsWindowsLayout() async throws {
+        try await shoot("pane_windows") { windows(layout: true) }
+    }
+
+    @Test func theWindowsLayoutFoldedAwayItsSwitchInTheBar() async throws {
+        try await shoot("pane_windows_folded") { windows(layout: false) }
+    }
+
+    @Test func inLandscapeTheTabsAndTheLayoutShareARow() async throws {
+        try await shoot("pane_windows_landscape", landscape: true) { windows(layout: true) }
+    }
+
+    @Test func aPaneCountsTheSessionsThatWaitElsewhere() async throws {
+        let review = try #require(waitingState.machines[0].sessions.first { $0.name == "android4-review" })
+        try await shoot("pane_waiting") {
+            pane(
+                "codex in android4-review", paneScreen(widePane),
+                heading: PaneHeading(
+                    label: "codex in android4-review", session: review,
+                    waiting: waitingAfter(waitingState, host: nil, name: "android4-review")))
+        }
+    }
+
+    @Test func readBackInTheProgramAButtonGoesToTheEnd() async throws {
+        try await shoot("pane_to_end") {
+            pane("claude in work", colouredPane, state: PaneState(phoneSize: true, scrolledBack: 3))
+        }
+    }
+
+    @Test func problemsAreSaidTheTextStays() async throws {
+        try await shoot("pane_problems") {
+            pane(
+                "claude in work", colouredPane,
+                heading: PaneHeading(label: "claude in work", changeProblem: ClientError.TooOld.shown),
+                state: PaneState(
+                    readProblem: ClientError.Unreachable(host: "laptop", port: 4658, reason: "timed out").shown,
+                    scrollProblem: ClientError.TooOld.shown, phoneSize: true))
+        }
+    }
+
     // MARK: - The list's functions (Android: ScreenshotTest's needs_me_*, settings, start_form, questions_*)
 
     @Test func needsMeOffTheChipCountsWhatWaits() async throws {
@@ -234,11 +284,16 @@ struct SnapshotTests {
         }
     }
 
-    private func pane(_ title: String, _ screen: PaneScreen, zoom: PaneZoom = PaneZoom()) -> some View {
-        NavigationStack {
+    private func pane(
+        _ title: String, _ screen: PaneScreen, zoom: PaneZoom = PaneZoom(), heading: PaneHeading? = nil,
+        state: PaneState = PaneState(phoneSize: false)
+    ) -> some View {
+        var state = state
+        state.shown = PaneShown(screen)
+        return NavigationStack {
             PaneScreenView(
-                screen: screen, problem: nil, draft: .constant(""), sending: false, zoom: .constant(zoom),
-                onFit: { _ in }, onKey: { _ in }, onSend: {}
+                heading: heading ?? PaneHeading(label: title), state: state, draft: .constant(""),
+                zoom: .constant(zoom)
             )
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
@@ -301,12 +356,12 @@ private struct Fitted: View {
     var body: some View {
         NavigationStack {
             PaneScreenView(
-                screen: screen, problem: nil, draft: .constant(""), sending: false, zoom: $zoom,
-                onFit: { fit in
+                heading: PaneHeading(label: title), state: PaneState(shown: screen.map(PaneShown.init)),
+                draft: .constant(""), zoom: $zoom,
+                actions: PaneActions(fit: { fit in
                     fitted.set(fit)
                     screen = screenAt(fit)
-                },
-                onKey: { _ in }, onSend: {}
+                })
             )
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
