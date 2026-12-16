@@ -532,6 +532,18 @@ the pane: its last 200 lines with their history (not a full screen agent's own t
 is not in the pane). While text is marked the pane holds
 still — new output shows once you are done — and a swipe past the text does not scroll the
 program; a tap on the text or Back ends the marking.</p>
+<p>A tap on a link in a pane opens a small menu at it: first the address it leads to — a program can
+show other text than where its link goes, so you see the address before anything opens — then
+<strong>Open</strong>, which hands it to the app your phone opens web pages (or mail) with, and <strong>Copy</strong>, which
+puts the address on the clipboard. Links come from the machine: those a program marks as links
+(OSC 8; Claude Code marks the links in its answers, also one it breaks over lines, and each of
+its lines leads to the whole address), and web addresses written as plain text where they are
+sure: <code>http</code> or <code>https</code>, with more of the line after them. An address at the very end of its line
+may go on in the next line — Claude Code's input box breaks long text short of the pane's edge,
+a sign-in page at it — so it is no link; press and hold to copy it. Only web and mail links open,
+never one that would start something else on the phone (<code>intent:</code>, <code>javascript:</code>, <code>file:</code> …).
+A tap beside a link does what it always did, a swipe over one scrolls, and a long press marks text
+as before. An imkr on the machine from before this sends no links, and taps open nothing.</p>
 <p>The line to type is one rounded field over the whole width, as in chat apps; it grows with its
 text up to four lines, and longer text scrolls inside it, so the pane above keeps its room with the
 keyboard open too. The round send arrow in its bottom right corner types the text and presses

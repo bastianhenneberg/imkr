@@ -942,9 +942,12 @@ impl Pane {
                                                     parser.process(&text);
                                                 }
                                                 crate::links::Piece::Start(url) => {
+                                                    // The cells keep it too: the apps read it there.
+                                                    parser.set_link(Some(&url));
                                                     open = Some((url, cursor(&mut parser)));
                                                 }
                                                 crate::links::Piece::End => {
+                                                    parser.set_link(None);
                                                     let Some((url, from)) = open.take() else {
                                                         continue;
                                                     };
@@ -1915,6 +1918,48 @@ mod tests {
         pane.hold("phone", Some((40, 48)), now + lease).unwrap();
         pane.hold("phone", None, now).unwrap();
         assert_eq!(pane.size(), (12, 60));
+    }
+
+    /// A hyperlink the program marks (OSC 8) is where Ctrl+click on the
+    /// desktop finds it, as before the cells kept it, and in the cells the
+    /// phones read: the URL, not the text shown, on its text alone.
+    #[test]
+    fn a_marked_link_is_found_by_a_click_and_in_the_cells() {
+        let (events, rx) = std::sync::mpsc::channel();
+        std::mem::forget(rx);
+        let url = "https://example.com/x?q=1";
+        let command = [
+            "sh".to_owned(),
+            "-c".to_owned(),
+            format!(r"printf 'see \033]8;;{url}\033\\the docs\033]8;;\033\\ end'; sleep 10"),
+        ];
+        let pane = Pane::spawn(
+            Spawn {
+                id: 3,
+                rows: 12,
+                cols: 60,
+                cwd: None,
+                command: &command,
+                socket: Path::new("/nonexistent/imkr-test.sock"),
+                accounts: &std::collections::BTreeMap::default(),
+            },
+            events,
+        )
+        .unwrap();
+        let until = Instant::now() + Duration::from_secs(10);
+        while pane.read(None).trim_end() != "see the docs end" && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(pane.read(None).trim_end(), "see the docs end");
+        assert_eq!(pane.link_at((0, 4)).as_deref(), Some(url), "its first cell");
+        assert_eq!(pane.link_at((0, 11)).as_deref(), Some(url), "its last cell");
+        assert_eq!(pane.link_at((0, 3)), None, "before it");
+        assert_eq!(pane.link_at((0, 12)), None, "after it");
+        let read = crate::styled::read(&pane.screen(), Some(5), true);
+        assert_eq!(
+            read.links[0],
+            [crate::styled::LineLink(4, 12, url.to_owned())]
+        );
     }
 
     /// The layout changes while a phone holds the pane: the pane keeps the

@@ -29,6 +29,7 @@ import uniffi.imkr_mobile.PaneCells
 import uniffi.imkr_mobile.PaneCursor
 import uniffi.imkr_mobile.PaneFit
 import uniffi.imkr_mobile.PaneKey
+import uniffi.imkr_mobile.PaneLink
 import uniffi.imkr_mobile.PaneScreen
 import uniffi.imkr_mobile.PaneSpan
 import uniffi.imkr_mobile.PaneUpdate
@@ -47,6 +48,8 @@ data class PaneUiState(
     val screenTop: Int? = null,
     /** The cells of [text] that are not one char one column ([PaneCells]): drawn into their columns. */
     val cells: List<PaneCells> = emptyList(),
+    /** The links in [text] ([PaneLink]): a tap on one offers to open or copy it. */
+    val links: List<PaneLink> = emptyList(),
     /** The latest read failed: [text] may be old, or there is none. */
     val readProblem: Problem? = null,
     /** Something is being typed into the pane. */
@@ -193,6 +196,7 @@ class PaneViewModel(
                 cursor = read.cursor,
                 screenTop = read.screenTop,
                 cells = read.cells,
+                links = read.links,
                 readProblem = read.problem,
                 sending = typed.sending,
                 sendProblem = typed.problem,
@@ -389,6 +393,7 @@ class PaneViewModel(
         val cursor: PaneCursor? = null,
         val screenTop: Int? = null,
         val cells: List<PaneCells> = emptyList(),
+        val links: List<PaneLink> = emptyList(),
         val problem: Problem? = null,
         val unpaired: Boolean = false,
     )
@@ -400,7 +405,10 @@ class PaneViewModel(
     )
 
     private companion object {
-        fun PaneScreen.reading() = Reading(withoutBlankEnd(text, cursor), spans, cursor, screenTop?.toInt(), cells)
+        fun PaneScreen.reading(): Reading {
+            val said = withoutBlankEnd(text, cursor)
+            return Reading(said, spans, cursor, screenTop?.toInt(), cells, links)
+        }
 
         fun failed(problem: Problem) =
             when (problem) {

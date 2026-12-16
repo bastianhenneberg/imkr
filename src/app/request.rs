@@ -515,6 +515,10 @@ impl App {
                     reply["text"] = read.text.into();
                     if styled {
                         reply["styles"] = serde_json::json!(read.styles);
+                        // Only where there are any: most screens have none.
+                        if read.links.iter().any(|links| !links.is_empty()) {
+                            reply["links"] = serde_json::json!(read.links);
+                        }
                     }
                     if as_shown {
                         reply["cursor"] = serde_json::json!(read.cursor);

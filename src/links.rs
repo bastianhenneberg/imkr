@@ -182,10 +182,20 @@ pub fn url_in(line: &str, col: usize) -> Option<String> {
         return None;
     }
     let mut url = word[from..].to_owned();
-    // Punctuation after a URL in a sentence, and a closing bracket without
-    // an opening one inside.
-    loop {
-        let last = url.chars().last()?;
+    cut_sentence_end(&mut url);
+    if url.is_empty() {
+        return None;
+    }
+    if url.starts_with("www.") {
+        url.insert_str(0, "https://");
+    }
+    openable(&url).then_some(url)
+}
+
+/// Takes off what ends `url`'s sentence rather than `url`: punctuation, and
+/// a closing bracket without an opening one inside.
+fn cut_sentence_end(url: &mut String) {
+    while let Some(last) = url.chars().last() {
         let unbalanced = matches!(last, ')' | ']' | '}')
             && url.matches(['(', '[', '{']).count() < url.matches([')', ']', '}']).count();
         if matches!(last, '.' | ',' | ';' | ':' | '!' | '?') || unbalanced {
@@ -194,10 +204,49 @@ pub fn url_in(line: &str, col: usize) -> Option<String> {
             break;
         }
     }
-    if url.starts_with("www.") {
-        url.insert_str(0, "https://");
+}
+
+/// The web addresses written as text in `line` (`http://`, `https://`),
+/// as chars `start..end` of it and the address, where they are sure: cut
+/// as `url_in` cuts them, with a host, none a program shortened with `…`,
+/// and with more of the line after it, not a table's border. An address
+/// that ends its line may go on in the next, where the program broke it at
+/// a width of its own (Claude Code's input box breaks two columns short of
+/// the pane, its sign-in page at the pane's edge), and one in a table's
+/// cell where the cell does: half an address leads elsewhere. What the
+/// phone may open from a pane without a hyperlink.
+pub fn web_urls(line: &str) -> Vec<(usize, usize, String)> {
+    let chars: Vec<char> = line.chars().collect();
+    let mut out = Vec::new();
+    let mut start = 0;
+    while start < chars.len() {
+        let end = (start..chars.len())
+            .find(|&i| ends_url(chars[i]))
+            .unwrap_or(chars.len());
+        let word: String = chars[start..end].iter().collect();
+        let from = ["https://", "http://"]
+            .iter()
+            .filter_map(|scheme| Some((word.find(scheme)?, scheme.len())))
+            .min();
+        if let Some((from, scheme)) = from {
+            let mut url = word[from..].to_owned();
+            cut_sentence_end(&mut url);
+            let at = start + word[..from].chars().count();
+            let after = at + url.chars().count();
+            let host = url.get(scheme..).and_then(|rest| rest.chars().next());
+            // After the word: punctuation cut off it does not end the line.
+            let next = chars[end..].iter().find(|c| !c.is_whitespace());
+            if host.is_some_and(char::is_alphanumeric)
+                && next.is_some_and(|c| !matches!(c, '│' | '|' | '┃' | '║'))
+                && !url.contains('…')
+                && !url.chars().any(char::is_control)
+            {
+                out.push((at, after, url));
+            }
+        }
+        start = end + 1;
     }
-    openable(&url).then_some(url)
+    out
 }
 
 /// Whether `url` may be opened: web and mail links and files, not every
@@ -310,5 +359,44 @@ mod tests {
         );
         assert_eq!(url_in("javascript:alert(1)", 3), None);
         assert!(!openable("ssh://host"));
+    }
+
+    /// What the phone may open from text: web addresses with a host, cut as
+    /// `url_in` cuts them, at chars of the line; nothing shortened, no
+    /// other scheme, none at the end of its line or its table cell.
+    #[test]
+    fn finds_the_web_addresses_of_a_line() {
+        let line = "Docs at https://example.com/a_(b). Ünd (http://x.org/y), ok";
+        assert_eq!(
+            web_urls(line),
+            vec![
+                (8, 33, "https://example.com/a_(b)".to_owned()),
+                (40, 54, "http://x.org/y".to_owned()),
+            ]
+        );
+        for no in [
+            "https://example.com/abc… x",
+            "https:// x",
+            "https:///etc/passwd x",
+            "javascript:alert(1)//https x",
+            "file:///etc/passwd www.example.com mailto:a@b.c x",
+            // May go on in the next line, or in the cell's next row.
+            "go https://example.com/x",
+            "go https://example.com/x   ",
+            "│ https://example.com/x │",
+            "| https://example.com/x | b |",
+        ] {
+            assert_eq!(web_urls(no), [], "{no}");
+        }
+        assert_eq!(web_urls("go https://example.com/x."), []);
+        assert_eq!(
+            web_urls("go https://example.com/x. More"),
+            [(3, 24, "https://example.com/x".to_owned())]
+        );
+        assert_eq!(
+            web_urls("open 'https://x.org/a'").len(),
+            1,
+            "closed by its quote"
+        );
     }
 }

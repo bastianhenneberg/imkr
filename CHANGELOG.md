@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- Android app: a tap on a link in a pane opens a small menu at it with the address it leads to,
+  **Open** (in the phone's browser or mail app) and **Copy**. Links a program marks (OSC 8, as
+  Claude Code does, also for a link it breaks over lines: each line leads to the whole address)
+  and web addresses written as text where they are sure (`http`/`https` with more of the line
+  after them; one at a line's end may go on in the next and is left out). Only web and mail
+  links open. A tap beside a link, a swipe and a long press do what they did.
+- The machine keeps the links programs mark (OSC 8) in the pane's cells too, so they move with
+  their text when the pane takes a phone's width or scrolls, and text written over them takes
+  them away. `/api/read` and `imkr read --styled` say each line's links (`"links"`), and
+  `/api/watch` with `links=1` sends them as a line's third field; an app that does not ask gets
+  lines as before. Ctrl+click on the desktop works as it did.
+
 ## 0.21.202 — 2026-12-16
 
 - For contributors: the repository brings a project role `android` (`.imkr/roles/android.md`),

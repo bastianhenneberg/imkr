@@ -818,12 +818,13 @@ fn wav(pcm: Vec<u8>, sample_rate: u32) -> Result<Vec<u8>, ClientError> {
 /// `/api/read`'s answer as the screen the apps draw.
 pub(crate) fn pane_screen(answer: &str) -> Result<PaneScreen, ClientError> {
     let wire: wire::Read = serde_json::from_str(answer).map_err(|e| not_understood(&e))?;
-    Ok(crate::screen::screen(
+    let screen = crate::screen::screen(
         wire.text,
         wire.styles.as_deref().unwrap_or_default(),
         wire.cursor,
         wire.screen,
-    ))
+    );
+    Ok(crate::screen::with_links(screen, &wire.links))
 }
 
 /// Pairs this device with the machine of `link`, as `device_name`.
@@ -1100,6 +1101,10 @@ mod wire {
         /// it.
         #[serde(default)]
         pub screen: Option<usize>,
+        /// One list of links per line, from an imkr that knows them and
+        /// where a line has any.
+        #[serde(default)]
+        pub links: Vec<Vec<crate::screen::Link>>,
     }
 
     /// Where an imkr with TLS serves the apps (`GET /api/tls`).

@@ -601,6 +601,45 @@ try:
     check('watch: not for a stranger', stream.readline().startswith(b'HTTP/1.1 401'))
     conn.close()
 
+    # Links: a hyperlink the program marked (OSC 8) and an address written as text reach the
+    # phone with the exact URL, on every row they wrap onto at the phone's width; printed before
+    # the pane took that width, they moved with their text. An app that does not ask for links
+    # in a watch gets lines as before.
+    cli('-s', 'work', 'new', '--', 'sh', '-c',
+        r"printf 'see \033]8;;https://example.com/docs?q=1\033\\the documentation pages\033]8;;\033\\ "
+        r"end\nhttps://example.org/plain/page x\n'; sleep 600")
+    linked = max(p['pane'] for s in json.loads(cli('remote', 'state').stdout)['sessions']
+                 if s['name'] == 'work' for p in s['all_panes'])
+    time.sleep(0.5)
+    at20 = {'session': 'work', 'pane': linked, 'lines': 20, 'styled': True, 'as_shown': True,
+            'fit': {'cols': 20, 'rows': 20}}
+    status, read_links = api('/api/read', at20, token)
+    rows = read_links.get('text', '').split('\n')
+    by_row = dict(zip(rows, read_links.get('links', [])))
+    docs, page = 'https://example.com/docs?q=1', 'https://example.org/plain/page'
+    check('links: a marked link on each of its rows, the exact URL, also after the pane took the width',
+          status == 200 and by_row.get('see the documentatio') == [[4, 20, docs]]
+          and by_row.get('n pages end') == [[0, 7, docs]], read_links)
+    check('links: an address written as text, on both rows it wraps onto',
+          by_row.get('https://example.org/') == [[0, 20, page]]
+          and by_row.get('plain/page x') == [[0, 10, page]], read_links)
+    conn, stream = watching(f'session=work&pane={linked}&lines=20&as_shown=1&links=1&cols=20&rows=20')
+    while stream.readline() not in (b'\r\n', b''):
+        pass
+    linked_lines = next((d['lines'] for e, d in events_for(stream, 1.0) if e == 'screen'), [])
+    conn.close()
+    check('links: watched with links, a line has them third',
+          ['see the documentatio', [], [[4, 20, docs]]] in linked_lines
+          and ['n pages end', [], [[0, 7, docs]]] in linked_lines, linked_lines)
+    conn, stream = watching(f'session=work&pane={linked}&lines=20&as_shown=1&cols=20&rows=20')
+    while stream.readline() not in (b'\r\n', b''):
+        pass
+    old_lines = next((d['lines'] for e, d in events_for(stream, 1.0) if e == 'screen'), [])
+    conn.close()
+    check('links: watched without, every line is [text, runs] as an older app reads it',
+          old_lines and all(len(l) == 2 for l in old_lines)
+          and any(l[0] == 'see the documentatio' for l in old_lines), old_lines)
+
     # As shown: a phone at its own size gets the rows as the terminal shows them, a line that
     # wraps not joined, and where the cursor is; the cursor moving alone is an event too.
     cli('-s', 'work', 'new', '--', 'sh', '-c',

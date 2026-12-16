@@ -17,7 +17,7 @@ use serde::Deserialize;
 use crate::client::{ClientError, Paired, PaneFit, endpoint, reason};
 use crate::http::{self, Failure};
 use crate::live::next_frame;
-use crate::screen::{PaneScreen, Run, screen};
+use crate::screen::{Link, PaneScreen, Run, screen, with_links};
 
 const CONNECT: Duration = Duration::from_secs(10);
 /// The machine sends a comment at least every 15 s (`WATCH_HEARTBEAT` in
@@ -65,8 +65,10 @@ struct Open {
     lines: Vec<Line>,
 }
 
-/// A line on the wire: `[text, [run, …]]`.
-type Line = (String, Vec<Run>);
+/// A line on the wire: `[text, [run, …]]`, with links `[text, [run, …],
+/// [link, …]]` (asked for with `links=1`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+struct Line(String, Vec<Run>, #[serde(default)] Vec<Link>);
 
 /// A change on the wire (imkr's `styled::Patch`): drop `drop` lines from
 /// the top, keep `keep`, then `lines`, then the last `tail`. `cursor`
@@ -107,9 +109,10 @@ impl PaneWatch {
         pane: u64,
         fit: Option<PaneFit>,
     ) -> Self {
-        // As shown: the rows as the pane shows them, and its cursor.
+        // As shown: the rows as the pane shows them, and its cursor; each
+        // line with its links (an older imkr does not know them).
         let mut query = format!(
-            "session={}&pane={pane}&lines={LINES}&as_shown=1",
+            "session={}&pane={pane}&lines={LINES}&as_shown=1&links=1",
             encode(session)
         );
         if let Some(host) = host {
@@ -272,13 +275,21 @@ fn read(open: &mut Open) -> Result<PaneUpdate, ClientError> {
                 let text = open
                     .lines
                     .iter()
-                    .map(|(line, _)| line.as_str())
+                    .map(|Line(line, ..)| line.as_str())
                     .collect::<Vec<_>>()
                     .join("\n");
-                let styles: Vec<Vec<Run>> =
-                    open.lines.iter().map(|(_, runs)| runs.clone()).collect();
+                let styles: Vec<Vec<Run>> = open
+                    .lines
+                    .iter()
+                    .map(|Line(_, runs, _)| runs.clone())
+                    .collect();
+                let links: Vec<Vec<Link>> = open
+                    .lines
+                    .iter()
+                    .map(|Line(.., links)| links.clone())
+                    .collect();
                 return Ok(PaneUpdate::Screen {
-                    screen: screen(text, &styles, cursor, top),
+                    screen: with_links(screen(text, &styles, cursor, top), &links),
                 });
             }
             "problem" => {
@@ -434,12 +445,51 @@ mod tests {
         let asked = served.join().unwrap();
         assert!(
             asked.starts_with(
-                "GET /api/watch?session=work%2F2&pane=3&lines=200&as_shown=1&host=lap%20top&cols=48&rows=20 \
+                "GET /api/watch?session=work%2F2&pane=3&lines=200&as_shown=1&links=1&host=lap%20top&cols=48&rows=20 \
                  HTTP/1.1\r\n"
             ),
             "{asked}"
         );
         assert!(asked.contains(&format!("Authorization: Bearer {TOKEN}\r\n")));
+    }
+
+    /// A line with links has them third; the screen has them at UTF-16
+    /// offsets of its text, and keeps them while the line stays. A link
+    /// that wraps is on each of its lines, each with the whole URL.
+    #[test]
+    fn lines_bring_their_links() {
+        let url = "https://example.com/a?q=1";
+        let body = [
+            format!(
+                r#"{{"drop":0,"keep":0,"tail":0,"lines":[["😀 see th",[],[[5,8,"{url}"]]],["e docs",[],[[0,6,"{url}"]]],["> ",[]]]}}"#
+            ),
+            r#"{"drop":0,"keep":2,"tail":0,"lines":[["> x",[]]]}"#.to_owned(),
+        ]
+        .iter()
+        .fold(String::new(), |mut body, data| {
+            let _ = write!(body, "event: screen\ndata: {data}\n\n");
+            body
+        });
+        let (port, _served, go) = machine(STREAM, body);
+        let watch = PaneWatch::new(paired(port), None, "work", 1, None);
+        let link = |start, end| crate::screen::PaneLink {
+            start,
+            end,
+            url: url.to_owned(),
+        };
+        for _ in 0..2 {
+            let update = watch.next().unwrap();
+            let Some(PaneUpdate::Screen { screen }) = &update else {
+                panic!("{update:?}")
+            };
+            assert_eq!(
+                screen.links,
+                [link(6, 9), link(10, 16)],
+                "{:?}",
+                screen.text
+            );
+        }
+        go.send(()).unwrap();
     }
 
     /// Each frame says where the cursor is and where the screen begins,
@@ -599,7 +649,7 @@ mod tests {
         let lines = |names: &[&str]| -> Vec<Line> {
             names
                 .iter()
-                .map(|n| ((*n).to_owned(), Vec::new()))
+                .map(|n| Line((*n).to_owned(), Vec::new(), Vec::new()))
                 .collect()
         };
         let patch = |drop, keep, tail, new: &[&str]| Patch {

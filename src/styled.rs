@@ -1,9 +1,10 @@
 //! A pane's text with its looks, for the apps (`/api/read` with
 //! `styled`): the same text `Pane::read` gives, and per line the stretches
-//! that do not look plain, as runs rather than per cell.
+//! that do not look plain, as runs rather than per cell, and the links on
+//! it.
 
-use crate::term::{Color, Parser, Style};
-use serde::{Deserialize, Serialize};
+use crate::term::{Color, Link, Parser, Style};
+use serde::{Deserialize, Serialize, ser::SerializeTuple};
 
 /// One stretch of a line that looks the same: chars `start..end` of the
 /// line, its colours (`None` the terminal's own, see `wire_color`) and
@@ -17,6 +18,12 @@ pub struct Run(
     pub u8,
 );
 
+/// A link on a line: chars `start..end` of the line lead to the URL. On
+/// the wire an array, `[start, end, url]`. What the program marked with
+/// OSC 8, or a web address written as text (`links::web_urls`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LineLink(pub usize, pub usize, pub String);
+
 /// Where the cursor is in a pane's text: its line, and the chars of that
 /// line before it, blanks past the line's end counted.
 pub type Cursor = (usize, usize);
@@ -26,11 +33,13 @@ pub type Cursor = (usize, usize);
 /// cursor is: its line in `text` and the chars of that line before it,
 /// blanks past the line's end counted too; `None` while the program hides
 /// it, or above the lines read. And `screen`: the line in `text` the
-/// terminal's screen begins at, the history above it (`read`).
+/// terminal's screen begins at, the history above it (`read`). `links`
+/// one list per line, as `styles`.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Styled {
     pub text: String,
     pub styles: Vec<Vec<Run>>,
+    pub links: Vec<Vec<LineLink>>,
     pub cursor: Option<Cursor>,
     pub screen: Option<usize>,
 }
@@ -50,46 +59,123 @@ pub fn wire_color(color: Color) -> Option<u32> {
 /// Marks a colour of its own in `wire_color`.
 const TRUE_COLOR: u32 = 0x0100_0000;
 
+/// A cell as `Parser::abs_row_styled` tells it: the chars it added, its
+/// look, its hyperlink.
+type Cell = (usize, Style, Option<Link>);
+
+/// A line with its runs and links, as `lines` gives them.
+type Read = (String, Vec<Run>, Vec<LineLink>);
+
 /// The lines from absolute row `first` to `last` inclusive, as
 /// `Pane::text` joins them: a row that wraps goes on in the next, other
 /// lines lose their trailing blanks. Rows past the end are left out.
 /// `as_shown`: each row a line of its own, as the terminal shows them.
-fn lines(parser: &Parser, first: usize, last: usize, as_shown: bool) -> Vec<(String, Vec<Run>)> {
+fn lines(parser: &Parser, first: usize, last: usize, as_shown: bool) -> Vec<Read> {
     let mut out = Vec::new();
-    let mut text = String::new();
-    let mut cells = Vec::new();
+    // The rows of one line of text: those that wrap, and the one they end in.
+    let mut rows: Vec<(String, Vec<Cell>)> = Vec::new();
     for abs in first..=last {
+        let mut text = String::new();
+        let mut cells = Vec::new();
         let Some(wrapped) = parser.abs_row_styled(abs, &mut text, &mut cells) else {
             continue;
         };
-        if abs != last && wrapped && !as_shown {
+        rows.push((text, cells));
+        if abs != last && wrapped {
             continue;
         }
-        let kept = text.trim_end().len();
-        text.truncate(kept);
-        out.push((std::mem::take(&mut text), runs(&cells)));
-        cells.clear();
+        out.extend(line_of(std::mem::take(&mut rows), as_shown));
     }
-    // The cells' counts were taken before the blanks were cut: cut them too.
-    out.into_iter()
-        .map(|(line, runs)| {
-            let chars = line.chars().count();
+    if !rows.is_empty() {
+        out.extend(line_of(rows, as_shown));
+    }
+    out
+}
+
+/// The rows of one line of text, each the text of all its cells: the line,
+/// or as shown each row a line of its own, trailing blanks cut, with their
+/// runs and links. A link is found in the whole line, also where it wraps
+/// onto the next row.
+fn line_of(rows: Vec<(String, Vec<Cell>)>, as_shown: bool) -> Vec<Read> {
+    let whole: String = rows.iter().map(|(text, _)| text.as_str()).collect();
+    let cells: Vec<Cell> = rows.iter().flat_map(|(_, cells)| cells.clone()).collect();
+    let links = links_of(&whole, &cells);
+    let mut parts = Vec::new();
+    if as_shown {
+        let mut at = 0;
+        for (text, cells) in rows {
+            let chars = text.chars().count();
+            parts.push((text, runs(&cells), at));
+            at += chars;
+        }
+    } else {
+        parts.push((whole, runs(&cells), 0));
+    }
+    parts
+        .into_iter()
+        .map(|(mut text, runs, from)| {
+            let kept = text.trim_end().len();
+            text.truncate(kept);
+            // The cells' counts were taken before the blanks were cut: cut them too.
+            let chars = text.chars().count();
             let runs = runs
                 .into_iter()
                 .filter(|run| run.0 < chars)
                 .map(|Run(start, end, fg, bg, attrs)| Run(start, end.min(chars), fg, bg, attrs))
                 .collect();
-            (line, runs)
+            let letters: Vec<char> = text.chars().collect();
+            let links = links
+                .iter()
+                .filter_map(|LineLink(start, end, url)| {
+                    // The part on this line, without blanks at its ends.
+                    let mut start = start.saturating_sub(from).min(chars);
+                    let mut end = end.saturating_sub(from).min(chars);
+                    while start < end && letters[start].is_whitespace() {
+                        start += 1;
+                    }
+                    while start < end && letters[end - 1].is_whitespace() {
+                        end -= 1;
+                    }
+                    (start < end).then(|| LineLink(start, end, url.clone()))
+                })
+                .collect();
+            (text, runs, links)
         })
         .collect()
 }
 
+/// The links in `line`, chars of all its `cells`: the hyperlinks the
+/// program marked, and the web addresses written as text where it marked
+/// none and they are sure (`links::web_urls`).
+fn links_of(line: &str, cells: &[Cell]) -> Vec<LineLink> {
+    let mut marked: Vec<LineLink> = Vec::new();
+    let mut at = 0;
+    for (count, _, link) in cells {
+        let end = at + count;
+        if let Some(link) = link {
+            match marked.last_mut() {
+                Some(last) if last.1 == at && last.2 == link.uri() => last.1 = end,
+                _ => marked.push(LineLink(at, end, link.uri().to_owned())),
+            }
+        }
+        at = end;
+    }
+    let written = crate::links::web_urls(line)
+        .into_iter()
+        .filter(|&(start, end, _)| !marked.iter().any(|m| start < m.1 && m.0 < end))
+        .map(|(start, end, url)| LineLink(start, end, url))
+        .collect::<Vec<_>>();
+    let mut all: Vec<LineLink> = marked.into_iter().chain(written).collect();
+    all.sort_by_key(|link| link.0);
+    all
+}
+
 /// The runs of a line whose cells added `cells` (chars, style), from its
 /// start: neighbours that look the same are one run, plain ones none.
-fn runs(cells: &[(usize, Style)]) -> Vec<Run> {
+fn runs(cells: &[Cell]) -> Vec<Run> {
     let mut out: Vec<Run> = Vec::new();
     let mut at = 0;
-    for &(count, style) in cells {
+    for &(count, style, _) in cells {
         let end = at + count;
         if style != Style::PLAIN {
             let (fg, bg) = (wire_color(style.fg), wire_color(style.bg));
@@ -139,34 +225,67 @@ pub fn read(parser: &Parser, lines: Option<usize>, as_shown: bool) -> Styled {
         .filter(|&(line, _)| line < all.len());
     // The empty lines under the last one that says something do not count.
     let keep = cursor.map_or(0, |(line, _)| line + 1);
-    while all.len() > keep && all.last().is_some_and(|(line, _)| line.is_empty()) {
+    while all.len() > keep && all.last().is_some_and(|(line, ..)| line.is_empty()) {
         all.pop();
     }
     let skip = lines.map_or(0, |n| all.len().saturating_sub(n));
     let cursor = cursor.and_then(|(line, chars)| Some((line.checked_sub(skip)?, chars)));
     // The live screen, also while someone scrolls the pane back.
     let screen = as_shown.then(|| history.saturating_sub(first).saturating_sub(skip));
-    let (text, styles): (Vec<String>, Vec<Vec<Run>>) = all.into_iter().skip(skip).unzip();
+    let mut text = Vec::new();
+    let mut styles = Vec::new();
+    let mut links = Vec::new();
+    for (line, runs, on_it) in all.into_iter().skip(skip) {
+        text.push(line);
+        styles.push(runs);
+        links.push(on_it);
+    }
     Styled {
         text: text.join("\n"),
         styles,
+        links,
         cursor,
         screen,
     }
 }
 
-/// A line as the apps get it: its text and its runs. On the wire
-/// `[text, [run, …]]`.
-pub type Line = (String, Vec<Run>);
+/// A line as the apps get it: its text, its runs and its links. On the
+/// wire `[text, [run, …]]`, with links `[text, [run, …], [link, …]]`: an
+/// app asks for them (`/api/watch` with `links`), one that does not would
+/// not understand the third.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Line {
+    pub text: String,
+    pub runs: Vec<Run>,
+    pub links: Vec<LineLink>,
+}
+
+impl Serialize for Line {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let with_links = !self.links.is_empty();
+        let mut tuple = serializer.serialize_tuple(if with_links { 3 } else { 2 })?;
+        tuple.serialize_element(&self.text)?;
+        tuple.serialize_element(&self.runs)?;
+        if with_links {
+            tuple.serialize_element(&self.links)?;
+        }
+        tuple.end()
+    }
+}
 
 impl Styled {
-    /// The lines one by one, each with its runs; a line the machine said
-    /// nothing about (an older imkr) has none.
+    /// The lines one by one, each with its runs and links; a line the
+    /// machine said nothing about (an older imkr) has none.
     pub fn into_lines(self) -> Vec<Line> {
         let mut styles = self.styles.into_iter();
+        let mut links = self.links.into_iter();
         self.text
             .split('\n')
-            .map(|line| (line.to_owned(), styles.next().unwrap_or_default()))
+            .map(|line| Line {
+                text: line.to_owned(),
+                runs: styles.next().unwrap_or_default(),
+                links: links.next().unwrap_or_default(),
+            })
             .collect()
     }
 }
@@ -457,10 +576,126 @@ mod tests {
         let p = parser(b"$ x\x1b[?25l");
         assert_eq!(read(&p, Some(10), true).cursor, None, "hidden");
     }
+    /// A hyperlink a program marked (OSC 8, `Parser::set_link`) over three
+    /// rows: as shown each row has its part of it, all leading to the
+    /// exact URL, which is not the text shown; joined it is one link. The
+    /// blanks and text around it are not part of it.
+    #[test]
+    fn a_marked_link_is_on_every_row_it_wraps_onto() {
+        let url = "https://example.com/a?q=1&r=%20#x";
+        let mut p = Parser::new(5, 10, 100);
+        p.process(b"see ");
+        p.set_link(Some(url));
+        p.process(b"the documentation pages");
+        p.set_link(None);
+        p.process(b" end");
+        let link = |start, end| LineLink(start, end, url.to_owned());
+        let shown = read(&p, Some(10), true);
+        assert_eq!(shown.text, "see the do\ncumentatio\nn pages en\nd");
+        assert_eq!(
+            shown.links,
+            vec![
+                vec![link(4, 10)],
+                vec![link(0, 10)],
+                vec![link(0, 7)],
+                vec![]
+            ]
+        );
+        let joined = read(&p, Some(10), false);
+        assert_eq!(joined.links, vec![vec![link(4, 27)]]);
+        // Kept open over a line break, the indent on the next is not part of it.
+        let mut p = Parser::new(5, 10, 100);
+        p.set_link(Some(url));
+        p.process(b"ab\r\n  cd");
+        p.set_link(None);
+        p.process(b"  e");
+        let shown = read(&p, Some(10), true);
+        assert_eq!(shown.links, vec![vec![link(0, 2)], vec![link(2, 4)]]);
+    }
+
+    /// The link is in the cells: it moves with them when the rows wrap anew
+    /// at another width (a phone's), and text written over it takes it away.
+    #[test]
+    fn a_marked_link_stays_with_its_text() {
+        let url = "https://example.com/";
+        let mut p = Parser::new(5, 20, 100);
+        p.set_link(Some(url));
+        p.process(b"docs");
+        p.set_link(None);
+        p.process(b" and more text\r\nnext");
+        p.set_size(5, 8);
+        let shown = read(&p, Some(10), true);
+        assert_eq!(shown.text.lines().next(), Some("docs and"));
+        assert_eq!(shown.links[0], vec![LineLink(0, 4, url.to_owned())]);
+        p.process(b"\x1b[H\x1b[2Jnew");
+        let over = read(&p, None, true);
+        assert!(over.links.iter().all(Vec::is_empty), "{over:?}");
+    }
+
+    /// Web addresses written as text are links where they are sure: one
+    /// that wraps onto the next row is whole on both, punctuation after it
+    /// is not part of it. One that ends its line may go on in the next a
+    /// program broke it into, at the pane's edge or short of it (Claude
+    /// Code's input box, measured), one shortened with `…` leads
+    /// elsewhere: neither is a link. Nor is another scheme, or text a
+    /// program marked as a link already.
+    #[test]
+    fn written_addresses_are_links_where_they_are_sure() {
+        let wrapped = "https://example.com/abcdefghijkl";
+        let mut p = Parser::new(9, 20, 100);
+        p.process(format!("go: {wrapped}. ok\r\n").as_bytes());
+        p.process(b"cut https://example.\r\ncom/x\r\n");
+        p.process(b"  https://ex.com/a\r\n  bc and more\r\n");
+        p.process("https://ex.com/ab… x\r\n".as_bytes());
+        p.process(b"javascript:alert(1)\r\n");
+        p.set_link(Some("https://marked.example/"));
+        p.process(b"https://shown.example");
+        p.set_link(None);
+        p.process(b" x");
+        let shown = read(&p, Some(20), true);
+        let link = |start, end, url: &str| LineLink(start, end, url.to_owned());
+        assert_eq!(
+            shown.links,
+            vec![
+                vec![link(4, 20, wrapped)],
+                vec![link(0, 16, wrapped)],
+                vec![],
+                vec![],
+                vec![],
+                vec![],
+                vec![],
+                vec![],
+                vec![link(0, 20, "https://marked.example/")],
+                vec![link(0, 1, "https://marked.example/")],
+            ],
+            "{:?}",
+            shown.text
+        );
+    }
+
+    /// A line goes on the wire as `[text, runs]` without links, as an
+    /// older app reads it, and as `[text, runs, links]` with.
+    #[test]
+    fn a_line_has_its_links_third() {
+        let mut line = Line {
+            text: "a".into(),
+            ..Line::default()
+        };
+        assert_eq!(serde_json::to_string(&line).unwrap(), r#"["a",[]]"#);
+        line.links = vec![LineLink(0, 1, "https://x/".into())];
+        assert_eq!(
+            serde_json::to_string(&line).unwrap(),
+            r#"["a",[],[[0,1,"https://x/"]]]"#
+        );
+    }
+
     fn plain(lines: &[&str]) -> Vec<Line> {
         lines
             .iter()
-            .map(|l| ((*l).to_owned(), Vec::new()))
+            .map(|l| Line {
+                text: (*l).to_owned(),
+                ..Line::default()
+            })
             .collect()
     }
 
@@ -501,7 +736,8 @@ mod tests {
     fn looks_count_as_change_and_anything_goes_back_together() {
         let red = vec![Run(0, 1, Some(1), None, 0)];
         let old = plain(&["x", "y"]);
-        let new = vec![("x".to_owned(), red), ("y".to_owned(), Vec::new())];
+        let mut new = plain(&["x", "y"]);
+        new[0].runs = red;
         assert_eq!(patch(&old, &new).lines.len(), 1);
         let cases: [(&[&str], &[&str]); 6] = [
             (&[], &["a", "b"]),
@@ -521,9 +757,7 @@ mod tests {
     fn lines_of_an_older_imkr_have_no_runs() {
         let styled = Styled {
             text: "a\nb".into(),
-            styles: Vec::new(),
-            cursor: None,
-            screen: None,
+            ..Styled::default()
         };
         assert_eq!(styled.into_lines(), plain(&["a", "b"]));
     }

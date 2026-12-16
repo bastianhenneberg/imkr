@@ -151,6 +151,9 @@
     <string name="pane_back">Back</string>
     <string name="pane_phone_size">Phone size</string>
     <string name="pane_more">Windows and panes</string>
+    <string name="link_open">Open</string>
+    <string name="link_copy">Copy</string>
+    <string name="link_no_app">No app on this phone opens this link</string>
     <string name="pane_split_beside">New pane beside</string>
     <string name="pane_split_below">New pane below</string>
     <string name="pane_new_window">New window</string>

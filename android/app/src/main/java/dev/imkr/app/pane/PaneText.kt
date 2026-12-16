@@ -62,6 +62,7 @@ import uniffi.imkr_mobile.PaneFit
  * Laid out once per text, at one size, and drawn on one canvas, every char
  * in the column the terminal gives it ([PaneColumns]): emoji and glyphs from
  * a phone's own fonts too. Zooming and moving only redraw.
+ * A tap on a link ([PaneShown.links]) offers to open or copy it ([PaneLinks]); a long press marks text.
  */
 @Composable
 fun PaneText(
@@ -94,6 +95,7 @@ fun PaneText(
     val block = remember(pane, cursor, cell) { cursor?.let { pane.block(it, cell) } }
     val shownBlock by rememberUpdatedState(block)
     val marks = remember(pane, marker.marking) { marker.marking?.let { pane.marks(it.marked) } }
+    val links = remember { PaneLinks() }
     // Before this text is drawn: the lines being read stay where they are.
     SideEffect { seen.drawing(lines, block, view, cell.height, layout.size.toSize()) }
     marker.Menu(pane, seen)
@@ -119,19 +121,42 @@ fun PaneText(
                     // Marked, the text stands still: the program's own scrolling would not show.
                     onWheel = { past -> notches.take(past).takeIf { it != 0 && marker.marking == null }?.let(wheel) },
                     onLongPress = { at, viewport -> marker.markWord(at, current, screenText, latest, viewport) },
-                    onTap = marker::end,
+                    // Marked, a tap ends it; else one on a link offers it (the text drawn is the latest).
+                    onTap = { at, viewport ->
+                        if (marker.marking != null) {
+                            marker.end()
+                        } else {
+                            links.tap(at, current, view, viewport, latest.links)
+                        }
+                    },
                 ),
-        ) {
-            val top = textTop(layout.size.height.toFloat(), view, size.height)
-            translate(-view.x, top) {
-                scale(view.zoom, Offset.Zero) {
-                    marks?.let { drawPath(it, MARKED) }
-                    pane.draw(this, -top / view.zoom, (size.height - top) / view.zoom)
-                    block?.let { drawBlock(it, pane) }
-                }
+        ) { drawPane(pane, view, marks, block) }
+        marker.Handles(pane, seen, cell.height)
+        links.Menu()
+    }
+}
+
+/**
+ * [pane] as [view] shows it, its [marks] behind it, the cursor's [block] over it: honey, the character under
+ * it in the background's colour.
+ */
+private fun DrawScope.drawPane(
+    pane: PaneLayout,
+    view: PaneView,
+    marks: Path?,
+    block: Rect?,
+) {
+    val layout = pane.text
+    val top = textTop(layout.size.height.toFloat(), view, size.height)
+    translate(-view.x, top) {
+        scale(view.zoom, Offset.Zero) {
+            marks?.let { drawPath(it, MARKED) }
+            pane.draw(this, -top / view.zoom, (size.height - top) / view.zoom)
+            block?.let {
+                drawRect(Honey.accent, it.topLeft, it.size)
+                clipRect(it.left, it.top, it.right, it.bottom) { pane.draw(this, it.top, it.bottom, Honey.background) }
             }
         }
-        marker.Handles(pane, seen, cell.height)
     }
 }
 
@@ -140,14 +165,14 @@ fun PaneText(
  * size: a drag moves it, a pinch zooms, a double tap goes to the overview
  * and back; a drag past its top or bottom goes to [onWheel] (pixels on
  * screen), a long press to [onLongPress] (where, on a screen of what size),
- * a tap to [onTap].
+ * a tap to [onTap] (where, on a screen of what size).
  */
 private fun Modifier.gestures(
     view: PaneView,
     content: () -> Size,
     onWheel: (Float) -> Unit,
     onLongPress: (Offset, Size) -> Unit,
-    onTap: () -> Unit,
+    onTap: (Offset, Size) -> Unit,
 ): Modifier =
     pointerInput(view) {
         detectTransformGestures { centroid, pan, zoomBy, _ ->
@@ -157,7 +182,7 @@ private fun Modifier.gestures(
         detectTapGestures(
             onDoubleTap = { view.toggle(content(), size.toSize()) },
             onLongPress = { onLongPress(it, size.toSize()) },
-            onTap = { onTap() },
+            onTap = { onTap(it, size.toSize()) },
         )
     }
 
@@ -262,17 +287,6 @@ internal class Seen(
         if (block == revealed || viewport.width <= 0f) return
         revealed = block
         block?.let { view.reveal(it.left, it.right, content, viewport) }
-    }
-}
-
-/** The cursor's [block]: honey, the character under it in the background's colour. */
-private fun DrawScope.drawBlock(
-    block: Rect,
-    pane: PaneLayout,
-) {
-    drawRect(Honey.accent, block.topLeft, block.size)
-    clipRect(block.left, block.top, block.right, block.bottom) {
-        pane.draw(this, block.top, block.bottom, Honey.background)
     }
 }
 

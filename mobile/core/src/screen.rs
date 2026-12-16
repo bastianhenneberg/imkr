@@ -34,6 +34,51 @@ pub struct PaneScreen {
     /// other char of `text` is one column.
     #[uniffi(default = [])]
     pub cells: Vec<PaneCells>,
+    /// The links in `text`, in order: what a program marked as a link
+    /// (OSC 8), which may show other text than where it leads, and web
+    /// addresses written as text. Only those an app may open: `http`,
+    /// `https` and `mailto` ([`openable`]). A link that wraps onto more
+    /// lines is one per line, each leading to the whole URL. Empty when
+    /// the machine's imkr is too old to say.
+    #[uniffi(default = [])]
+    pub links: Vec<PaneLink>,
+}
+
+/// A link in [`PaneScreen::text`]: UTF-16 offsets `start` included, `end`
+/// not, and the URL it leads to.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PaneLink {
+    pub start: u32,
+    pub end: u32,
+    pub url: String,
+}
+
+/// A link on a line on the wire: `[start, end, url]`, chars of the line
+/// (src/styled.rs `LineLink`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub(crate) struct Link(usize, usize, String);
+
+/// The longest URL an app is given: a link is no place for a document.
+const MAX_URL: usize = 4096;
+
+/// Whether an app may open `url`: a web page or a mail address, nothing
+/// that starts something else on the phone (`intent:`, `javascript:`,
+/// `file:`, `content:` …), no blanks or control characters, at most
+/// [`MAX_URL`] long.
+fn openable(url: &str) -> bool {
+    let Some((scheme, rest)) = url.split_once(':') else {
+        return false;
+    };
+    let scheme = scheme.to_ascii_lowercase();
+    let web = matches!(scheme.as_str(), "http" | "https")
+        && rest
+            .strip_prefix("//")
+            .and_then(|host| host.chars().next())
+            .is_some_and(|c| c != '/');
+    let mail = scheme == "mailto" && !rest.is_empty();
+    (web || mail)
+        && url.len() <= MAX_URL
+        && !url.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
 /// A stretch of [`PaneScreen::text`] that is one terminal cell, `columns`
@@ -287,7 +332,41 @@ pub(crate) fn screen(
         cursor: shown_cursor,
         screen_top: top.map(|top| u32::try_from(top.min(lines)).unwrap_or(u32::MAX)),
         cells,
+        links: Vec::new(),
     }
+}
+
+/// `screen` with `links`, one list per line of its text as the machine
+/// sent them: those an app may open ([`openable`]), at UTF-16 offsets,
+/// cut to their line; the others are left out.
+pub(crate) fn with_links(mut screen: PaneScreen, links: &[Vec<Link>]) -> PaneScreen {
+    let mut line_start = 0;
+    for (line, on_it) in screen.text.split('\n').zip(links) {
+        let offsets: Vec<usize> = line
+            .chars()
+            .scan(0, |at, c| {
+                let here = *at;
+                *at += c.len_utf16();
+                Some(here)
+            })
+            .chain(std::iter::once(line.encode_utf16().count()))
+            .collect();
+        let chars = offsets.len() - 1;
+        for Link(start, end, url) in on_it {
+            let end = (*end).min(chars);
+            if *start >= end || !openable(url) {
+                continue;
+            }
+            let offset = |at: usize| u32::try_from(line_start + offsets[at]).unwrap_or(u32::MAX);
+            screen.links.push(PaneLink {
+                start: offset(*start),
+                end: offset(end),
+                url: url.clone(),
+            });
+        }
+        line_start += offsets[chars] + 1;
+    }
+    screen
 }
 
 /// Adds the cells of `line`, which begins at UTF-16 offset `start` of the
@@ -329,6 +408,53 @@ fn odd_cells(line: &str, start: usize, cells: &mut Vec<PaneCells>) {
 
 #[cfg(test)]
 mod tests {
+
+    /// The links of each line at UTF-16 offsets of the whole text, a
+    /// char past the plane (an emoji) two of them: a link the program
+    /// wrapped over three lines is on each, all leading to the same URL,
+    /// which is not the text shown. Only web and mail links cross;
+    /// `javascript:`, `intent:`, `file:`, `content:`, a URL with a blank or
+    /// longer than `MAX_URL` is no link.
+    #[test]
+    fn links_cross_where_an_app_may_open_them() {
+        let url = "https://example.com/a?q=1&r=%20#x";
+        let long = format!("https://example.com/{}", "a".repeat(MAX_URL));
+        let wire = serde_json::json!({
+            "text": "😀 see the do\ncumentatio\nn pages end\nbad",
+            "styles": [[], [], [], []],
+            "links": [
+                [[6, 12, url]],
+                [[0, 10, url]],
+                [[0, 7, url], [8, 11, "mailto:me@example.com"]],
+                [[0, 1, "javascript:alert(1)"], [0, 1, "intent://x#Intent;end"],
+                 [0, 1, "file:///etc/passwd"], [0, 1, "content://x/y"],
+                 [0, 1, "https://ex ample.com"], [0, 1, "https:///x"], [0, 1, long],
+                 [1, 99, "HTTPS://example.com/"]],
+            ],
+        });
+        let got = crate::client::pane_screen(&wire.to_string()).unwrap();
+        let link = |start, end, url: &str| PaneLink {
+            start,
+            end,
+            url: url.to_owned(),
+        };
+        assert_eq!(
+            got.links,
+            [
+                link(7, 13, url),
+                link(14, 24, url),
+                link(25, 32, url),
+                link(33, 36, "mailto:me@example.com"),
+                link(38, 40, "HTTPS://example.com/"),
+            ]
+        );
+        let units: Vec<u16> = got.text.encode_utf16().collect();
+        let shown = String::from_utf16(&units[7..13]).unwrap();
+        assert_eq!(shown, "the do", "a link shows other text than its URL");
+        let older = crate::client::pane_screen(r#"{"text":"a","styles":[[]]}"#).unwrap();
+        assert_eq!(older.links, []);
+    }
+
     use super::*;
 
     fn run(start: usize, end: usize, fg: Option<u32>, bg: Option<u32>, attrs: u8) -> Run {

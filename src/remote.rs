@@ -2983,6 +2983,10 @@ struct ReadPane {
     /// (`cursor`), see `crate::styled::read`.
     #[serde(default)]
     as_shown: bool,
+    /// `/api/watch`: each line with its links (`crate::styled::Line`), for
+    /// an app that understands them.
+    #[serde(skip)]
+    links: bool,
 }
 
 #[derive(Deserialize)]
@@ -3056,7 +3060,11 @@ fn read_pane(read: &ReadPane, device: &str, fitting: bool) -> Result<serde_json:
         )
     })?;
     let mut answer = if read.styled && !value["styles"].is_null() {
-        serde_json::json!({ "text": value["text"], "styles": value["styles"] })
+        let mut styled = serde_json::json!({ "text": value["text"], "styles": value["styles"] });
+        if let Some(links) = value.get("links") {
+            styled["links"] = links.clone();
+        }
+        styled
     } else {
         serde_json::json!({ "text": value["text"] })
     };
@@ -3086,7 +3094,7 @@ const FIT_EVERY: Duration = Duration::from_secs(3);
 /// connection, and the device sees it is alive.
 const WATCH_HEARTBEAT: Duration = Duration::from_secs(15);
 
-/// `GET /api/watch?session=S&pane=N[&host=H][&lines=N][&cols=C&rows=R][&as_shown=1]`:
+/// `GET /api/watch?session=S&pane=N[&host=H][&lines=N][&cols=C&rows=R][&as_shown=1][&links=1]`:
 /// a pane live, as Server-Sent Events, while the device keeps it open
 /// (`open`) and stays paired. The first `screen` event has every line as
 /// `/api/read` with `styled` would give them, each later one only what
@@ -3095,7 +3103,9 @@ const WATCH_HEARTBEAT: Duration = Duration::from_secs(15);
 /// `cols` and `rows` the pane keeps the device's size while it is watched.
 /// With `as_shown` the lines are the rows as the terminal shows them, and
 /// each event says where the cursor is (`Patch::cursor`) and where the
-/// screen begins (`Patch::screen`), also when only that changed.
+/// screen begins (`Patch::screen`), also when only that changed. With
+/// `links` a line with links has them as its third field
+/// (`crate::styled::Line`).
 fn watch(
     here: &Here,
     request: &HttpRequest,
@@ -3122,6 +3132,7 @@ fn watch(
             .map(|(cols, rows)| FitSize { cols, rows }),
         styled: true,
         as_shown: query.get("as_shown").is_some_and(|v| v == "1"),
+        links: query.get("links").is_some_and(|v| v == "1"),
     };
     let every = if read.host.is_some() {
         WATCH_THERE_EVERY
@@ -3169,9 +3180,15 @@ fn watch(
                 problem = None;
                 let cursor = serde_json::from_value(value["cursor"].clone()).unwrap_or_default();
                 let screen = serde_json::from_value(value["screen"].clone()).unwrap_or_default();
+                let links = if read.links {
+                    serde_json::from_value(value["links"].clone()).unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
                 let lines = crate::styled::Styled {
                     text: value["text"].as_str().unwrap_or_default().to_owned(),
                     styles: serde_json::from_value(value["styles"].clone()).unwrap_or_default(),
+                    links,
                     cursor,
                     screen,
                 }

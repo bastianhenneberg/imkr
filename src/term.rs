@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use alacritty_terminal::event::{Event, EventListener, WindowSize};
 use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::{Column, Line};
-use alacritty_terminal::term::cell::Flags;
+use alacritty_terminal::term::cell::{Flags, Hyperlink};
 use alacritty_terminal::term::{Config, Osc52, TermMode};
 use alacritty_terminal::vte::ansi::{self, NamedColor, Processor};
 
@@ -149,6 +149,19 @@ impl Dimensions for Size {
     }
 }
 
+/// The hyperlink a cell is part of: what a program marked with OSC 8
+/// (`ESC ] 8 ; ; URI`). Kept in the cells, it moves with their text when
+/// the screen scrolls or its rows wrap anew, and text written over it
+/// takes it away.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Link(Hyperlink);
+
+impl Link {
+    pub fn uri(&self) -> &str {
+        self.0.uri()
+    }
+}
+
 /// A terminal: what a program wrote, as cells, with its history.
 pub struct Parser {
     term: alacritty_terminal::Term<Listener>,
@@ -192,6 +205,17 @@ impl Parser {
 
     pub fn process(&mut self, bytes: &[u8]) {
         self.processor.advance(&mut self.term, bytes);
+    }
+
+    /// From here on what is written is part of a hyperlink to `uri`, or
+    /// with `None` of none: the program's OSC 8, which `links::LinkScanner`
+    /// takes out of the output.
+    pub fn set_link(&mut self, uri: Option<&str>) {
+        let link = uri.map(|uri| ansi::Hyperlink {
+            id: None,
+            uri: uri.to_owned(),
+        });
+        ansi::Handler::set_hyperlink(&mut self.term, link);
     }
 
     /// What the terminal answered the program since the last call, to
@@ -455,13 +479,14 @@ impl Parser {
     }
 
     /// Like `abs_row`, with each cell's look: the text is appended to
-    /// `text`, and for each cell how many chars it added and its style to
-    /// `cells`. Whether the row goes on in the next, `None` past the end.
+    /// `text`, and for each cell how many chars it added, its style and the
+    /// hyperlink it is part of to `cells`. Whether the row goes on in the
+    /// next, `None` past the end.
     pub fn abs_row_styled(
         &self,
         abs: usize,
         text: &mut String,
-        cells: &mut Vec<(usize, Style)>,
+        cells: &mut Vec<(usize, Style, Option<Link>)>,
     ) -> Option<bool> {
         let (rows, cols) = self.size();
         if abs >= self.history_len() + usize::from(rows) {
@@ -483,7 +508,7 @@ impl Parser {
                 count += extra.len();
                 text.extend(extra);
             }
-            cells.push((count, Style::of(cell)));
+            cells.push((count, Style::of(cell), cell.hyperlink().map(Link)));
         }
         Some(self.line_wrapped(line))
     }
