@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.203 — 2026-12-16
 
 - Android app: a tap on a link in a pane opens a small menu at it with the address it leads to,
   **Open** (in the phone's browser or mail app) and **Copy**. Links a program marks (OSC 8, as
