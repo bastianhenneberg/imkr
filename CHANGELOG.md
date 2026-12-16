@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.202 — 2026-12-16
 
 - For contributors: the repository brings a project role `android` (`.imkr/roles/android.md`),
   so `imkr spawn NAME --role builder+android` works in it: the Android skills to load and the
