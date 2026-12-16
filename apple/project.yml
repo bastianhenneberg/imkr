@@ -15,7 +15,8 @@ settings:
     SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
     GCC_TREAT_WARNINGS_AS_ERRORS: YES
     ENABLE_USER_SCRIPT_SANDBOXING: YES
-    MARKETING_VERSION: "0.1.0"
+    # imkr's version, from Cargo.toml (apple/build.sh exports it), as Android's versionName.
+    MARKETING_VERSION: "${IMKR_VERSION}"
     CURRENT_PROJECT_VERSION: "1"
     # Simulator only for now: signed to run locally, no team.
     CODE_SIGN_STYLE: Automatic
@@ -34,6 +35,8 @@ targets:
       path: build/Info.plist
       properties:
         CFBundleDisplayName: imkr
+        # XcodeGen writes 1.0 here unless told: the version imkr's own (MARKETING_VERSION, from Cargo.toml).
+        CFBundleShortVersionString: $(MARKETING_VERSION)
         UILaunchScreen: {}
         # Dark like the terminal, as the Android app (ui/Theme.kt).
         UIUserInterfaceStyle: Dark

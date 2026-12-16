@@ -135,3 +135,49 @@ let symbolsCases: (state: MachineState, folds: [String: Bool]) = {
         uniqueKeysWithValues: sessions.filter { $0.depth > 0 }.map { (Folds.session($0).key, false) })
     return (state, folds)
 }()
+
+/// `fixtureState` with three sessions that wait: the keeper imkr asks,
+/// android4-design is blocked, and on laptop "review" is blocked in its
+/// second window (Android `WAITING_STATE`).
+let waitingState: MachineState = {
+    let review = session(
+        "review", pane(6, "zsh", 1, "review"), pane(7, "claude", 2, "review").doing(.blocked, 40, "Allow the push?")
+    ).with(host: "laptop")
+    return fixtureState.with(
+        machines: fixtureState.machines.map { machine in
+            machine.name == "laptop" ? machine.with(sessions: machine.sessions + [review]) : machine
+        })
+}()
+
+/// `fixtureState` with nothing that waits: the keeper's question answered, the
+/// blocked agent idle (Android `NOTHING_WAITS`).
+let nothingWaits = fixtureState.with(
+    machines: fixtureState.machines.map { machine in
+        machine.with(
+            sessions: machine.sessions.map { session in
+                session.with(
+                    questions: 0,
+                    panes: session.panes.map { $0.agent == .blocked ? $0.doing(.idle, Int($0.since), $0.title) : $0 },
+                    dots: session.dots.map { $0.state == .blocked ? AgentDot(state: .idle, window: $0.window) : $0 })
+            })
+    })
+
+/// A question long enough that one row never holds it (Android questions/Board.kt).
+let longQuestion =
+    "Should the bee delete the old branch kunden-x before the release, or keep it until Volker "
+    + "has checked the invoices?\nIf it stays, the release notes have to say why."
+
+/// An open question with a recommendation, as the machine lists it.
+let openQuestion = BoardQuestion(
+    id: 3, text: longQuestion, from: "bee api-fix", recommend: "Keep it until Friday.", refs: [1], open: true,
+    answer: nil, answeredBy: nil, askedAt: 1_765_432_100, answeredAt: nil)
+
+/// A question answered on a phone.
+let answeredQuestion = BoardQuestion(
+    id: 1, text: "May the bee push?", from: "bee api-fix", recommend: nil, refs: [], open: false,
+    answer: "Yes, push.", answeredBy: "Pixel", askedAt: 1_765_432_100, answeredAt: 1_765_432_200)
+
+let keeperReply = KeeperAnswer(
+    id: 2, question: "Is the release out?", text: "Not yet: the tests run.", at: 1_765_432_300)
+
+let board = SessionBoard(open: [openQuestion], answered: [answeredQuestion], answers: [keeperReply])

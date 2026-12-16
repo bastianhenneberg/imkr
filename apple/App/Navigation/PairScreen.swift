@@ -14,7 +14,7 @@ struct PairScreen: View {
     }
 
     var body: some View {
-        PairView(model: model)
+        PairView(model: model, reason: app.pairAgain)
             .onChange(of: model.paired) { _, paired in
                 if let paired {
                     app.didPair(paired)

@@ -175,26 +175,65 @@ final class FakeClient: ImkrClientProtocol, @unchecked Sendable {
         released.update { $0.append(pane) }
     }
 
-    func answerQuestion(host: String?, session: String, id: UInt32, text: String) throws { throw ClientError.TooOld }
+    /// The answers the board was given: question and text.
+    let answered = Locked<[(UInt32, String)]>([])
+    /// What `questions` and `answerQuestion` give.
+    let boardRead = Locked<Result<SessionBoard, ClientError>>(.failure(.TooOld))
+    let answering = Locked<Result<Void, ClientError>>(.success(()))
+    /// The folders asked for, by machine and folder, and what each listing gives.
+    let foldersAsked = Locked<[String]>([])
+    let folderList = Locked<Result<[String], ClientError>>(.failure(.TooOld))
+    /// The sessions asked to start, and what starting gives.
+    let startsAsked = Locked<[NewSession]>([])
+    let starting = Locked<Result<StartedSession, ClientError>>(.failure(.TooOld))
+    /// The marks asked for: session and on.
+    let laters = Locked<[(String, Bool)]>([])
+    let laterResult = Locked<Result<Void, ClientError>>(.failure(.TooOld))
+    /// The sessions asked to close.
+    let shuts = Locked<[String]>([])
+    let shutResult = Locked<Result<Void, ClientError>>(.failure(.TooOld))
+    /// How often the state was asked for, and what it gives.
+    let stateAsked = Locked(0)
+    let stateRead = Locked<Result<MachineState, ClientError>>(.failure(.TooOld))
+
+    func answerQuestion(host: String?, session: String, id: UInt32, text: String) throws {
+        answered.update { $0.append((id, text)) }
+        try answering.get.get()
+    }
     func dictate(pcm: Data, sampleRate: UInt32) throws -> String { throw ClientError.TooOld }
     func dictation() throws -> Bool { throw ClientError.TooOld }
-    func folders(host: String?, dir: String) throws -> [String] { throw ClientError.TooOld }
+    func folders(host: String?, dir: String) throws -> [String] {
+        foldersAsked.update { $0.append("\(host ?? "-"):\(dir)") }
+        return try folderList.get.get()
+    }
     func notepad(host: String?, session: String, pane: UInt64, edit: NotepadEdit?) throws -> [PaneNote] {
         throw ClientError.TooOld
     }
-    func questions(host: String?, session: String) throws -> SessionBoard { throw ClientError.TooOld }
+    func questions(host: String?, session: String) throws -> SessionBoard { try boardRead.get.get() }
     func read(host: String?, session: String, pane: UInt64, fit: PaneFit?) throws -> PaneScreen {
         throw ClientError.TooOld
     }
     func scroll(host: String?, session: String, pane: UInt64, lines: Int32) throws -> Bool { throw ClientError.TooOld }
-    func setLater(host: String?, session: String, on: Bool) throws { throw ClientError.TooOld }
+    func setLater(host: String?, session: String, on: Bool) throws {
+        laters.update { $0.append((session, on)) }
+        try laterResult.get.get()
+    }
     func setPush(target: PushTarget?, kinds: [NoticeKind]) throws -> [NoticeKind] { throw ClientError.TooOld }
-    func shut(host: String?, session: String, what: CloseTarget) throws { throw ClientError.TooOld }
+    func shut(host: String?, session: String, what: CloseTarget) throws {
+        shuts.update { $0.append(session) }
+        try shutResult.get.get()
+    }
     func split(host: String?, session: String, pane: UInt64, how: PaneSplit) throws -> NewPane {
         throw ClientError.TooOld
     }
-    func startSession(asked: NewSession) throws -> StartedSession { throw ClientError.TooOld }
-    func state() throws -> MachineState { throw ClientError.TooOld }
+    func startSession(asked: NewSession) throws -> StartedSession {
+        startsAsked.update { $0.append(asked) }
+        return try starting.get.get()
+    }
+    func state() throws -> MachineState {
+        stateAsked.update { $0 += 1 }
+        return try stateRead.get.get()
+    }
 }
 
 /// Waits until `done` holds, at most `seconds`: the models update on the
@@ -236,6 +275,10 @@ func paneScreen(_ text: String, spans: [PaneSpan] = []) -> PaneScreen {
 final class FakeFoldStore: FoldStore, @unchecked Sendable {
     let stored = Locked<[String: Bool]>([:])
 
+    let filter = Locked(ListFilter())
+
     func load() -> [String: Bool] { stored.get }
     func save(_ key: String, open: Bool) { stored.update { $0[key] = open } }
+    func loadFilter() -> ListFilter { filter.get }
+    func saveFilter(_ filter: ListFilter) { self.filter.set(filter) }
 }

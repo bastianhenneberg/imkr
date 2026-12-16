@@ -6,6 +6,8 @@ import SwiftUI
 /// the machine, its certificate and this device.
 struct PairView: View {
     @Bindable var model: PairModel
+    /// Why the device pairs again, if it does.
+    var reason: AppModel.PairAgain?
     @State private var scanning = false
 
     var body: some View {
@@ -14,6 +16,11 @@ struct PairView: View {
                 Text("Pair with a machine")
                     .font(.largeTitle)
                     .foregroundStyle(Honey.text.color)
+                if reason == .revoked {
+                    Text("The machine does not know this device any more: pair it again.")
+                        .foregroundStyle(Honey.danger.color)
+                        .accessibilityIdentifier("pair.reason")
+                }
                 if let link = model.link {
                     confirmation(of: link)
                 } else {

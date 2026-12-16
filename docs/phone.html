@@ -739,7 +739,8 @@ a restart give each event once. A machine met for the first time gives nothing o
 meeting.</p>
 <h3 id="the-apple-app-iphone-a-beginning">The Apple app (iPhone, a beginning)</h3>
 <p><code>apple/</code> holds a first iPhone app (SwiftUI, iOS 17 and later) on the same Rust core as the
-Android app (<code>mobile/core</code>, through UniFFI): it pairs, lists the sessions and shows a pane live.
+Android app (<code>mobile/core</code>, through UniFFI): it pairs, lists the sessions with everything the
+Android list does, and shows a pane live.
 It is not released yet and runs in the iOS simulator only; there is no signed build for a phone.
 It looks like the Android app: the same dark theme in imkr's colours, the same glyphs (the
 Android app's bundled fonts, Adwaita Mono and the Nerd Font symbols, with their licences in
@@ -751,15 +752,30 @@ Android uses Material's.</p>
   app cannot hand it over as it does on Android). The app shows the machine's address and the
   certificate's SHA-256 as <code>imkr remote pair</code> prints them, and pairs after a tap on <em>Pair</em>. The
   pairing is kept in the Keychain for this device only: not in a backup, not on another device.
-  <em>Forget this pairing</em> (in the session list's menu) deletes it; the machine keeps its entry
-  until <code>imkr remote forget NAME</code> there.</li>
+  <em>Unpair from MACHINE</em> in the settings deletes it after asking; the machine keeps its entry
+  until <code>imkr remote forget NAME</code> there, and the question names that command. When the machine
+  no longer knows the device, the app goes back to the pairing screen and says so.</li>
 <li><strong>Sessions</strong>: the tree the Android app draws: each machine (⌂ the paired one, ⇄ one it
   reaches, <em>off</em> when it does not answer, <em>no sessions</em>), its keepers with their bees indented
   under them on lines in the colour of what they come from, windows and panes under each
   session, every agent's state as the TUI's glyph and colour (a spinner while it works), and a
   <em>Closed (n)</em> group, shut until opened. A shut group shows what it hides: its agents by state
   and its questions. What is open or shut is kept across launches. Live over the machine's state
-  stream, with the connection's problem above the last known list while it is away.</li>
+  stream, with the connection's problem above the last known list while it is away; a pull
+  asks again at once.</li>
+<li><strong>Filters</strong>: <em>Needs me</em> shows only the sessions that wait for you (a blocked agent or a
+  keeper's open questions) with their number in red, and the sessions above them; with nothing
+  waiting it says so and offers all sessions again. With more than one machine, <em>All</em> and a
+  chip per machine. Both are kept across launches.</li>
+<li><strong>Per session</strong>: a long press opens a menu with <em>Later at the computer</em> (or <em>Not later any
+  more</em>) and <em>Close session…</em>, which asks first and names the agents that end with it. The
+  <code>?N</code> chip opens the session's questions: open ones, your answers and the keeper's, each
+  answered in a sheet (<em>Take the recommendation</em> fills it in).</li>
+<li><strong>New session</strong> (the + in the bar): machine, agent or shell, a name, the agent's first
+  message, and the folder, browsed on the machine; the started session's pane opens.</li>
+<li><strong>Settings</strong> (the gear): the symbols legend, <em>Unpair</em>, and the app's version with the device
+  name the machine knows. When the machine runs a newer imkr than the app, the list says so and
+  links to that release.</li>
 <li><strong>A pane</strong>: its screen live, with its colours, at the phone's size while it is shown (as
   <em>Phone size</em> on Android) and given back when you leave. The text stands in the terminal's
   columns, wide chars and emoji included; a pane wider than the screen is read at its size and

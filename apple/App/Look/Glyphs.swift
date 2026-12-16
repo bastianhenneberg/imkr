@@ -18,6 +18,8 @@ enum Glyphs {
     static let shut = "▸"
     /// Nerd Fonts' `md-bee` (src/sidebar.rs `Icons::bee`), drawn in the symbols font.
     static let bee = scalar(0xF0FA1)
+    /// Unpairing, as the Android app's settings show it (`md-link_off`).
+    static let unpair = scalar(0xF0338)
     /// A keeper's session (`md-hexagon_multiple_outline`).
     static let keeper = scalar(0xF10F2)
     /// A session of its own (`md-console`).

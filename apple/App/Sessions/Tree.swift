@@ -174,8 +174,12 @@ enum Folds {
 
 /// The session list as a tree, as far as `folds` open it: a machine, its
 /// sessions, under each its windows with their panes and then its bees, and
-/// the machine's closed group last.
-func treeRows(_ machines: [Machine], folds: [String: Bool]) -> [Row] {
+/// the machine's closed group last. `windows` gives the windows a session
+/// shows: all of them, or with "Needs me" only those where something waits.
+func treeRows(
+    _ machines: [Machine], folds: [String: Bool], windows: @escaping (Session) -> [Window] = windowsOf
+) -> [Row] {
+    let shape = TreeShape(folds: folds, windows: windows)
     var rows: [Row] = []
     for machine in machines {
         let (key, starts) = Folds.machine(machine)
@@ -193,7 +197,7 @@ func treeRows(_ machines: [Machine], folds: [String: Bool]) -> [Row] {
         var openAbove = false
         for (j, node) in roots.enumerated() {
             let start = rows.count
-            addSession(node, rails: [], joint: joint(own, j, count), folds: folds, gap: openAbove, to: &rows)
+            addSession(node, rails: [], joint: joint(own, j, count), shape: shape, gap: openAbove, to: &rows)
             openAbove = rows.count - start > 1
         }
         if closed {
@@ -242,14 +246,19 @@ private func joint(_ from: Tint, _ i: Int, _ count: Int) -> Joint {
     Joint(to: from, next: i < count - 1 ? from : nil)
 }
 
+/// What the tree shows of a session: as far as `folds` open it, its `windows`.
+private struct TreeShape {
+    let folds: [String: Bool]
+    let windows: (Session) -> [Window]
+}
+
 private func addSession(
-    _ node: Node, rails: [Tint?], joint parentJoint: Joint, folds: [String: Bool], gap: Bool = false,
-    to rows: inout [Row]
+    _ node: Node, rails: [Tint?], joint parentJoint: Joint, shape: TreeShape, gap: Bool = false, to rows: inout [Row]
 ) {
     let session = node.session
     let (key, starts) = Folds.session(session)
-    let open = folds[key] ?? starts
-    let windows = open ? windowsOf(session) : []
+    let open = shape.folds[key] ?? starts
+    let windows = open ? shape.windows(session) : []
     let kids = open ? node.kids : []
     let own = node.tint
     let count = windows.count + kids.count
@@ -271,7 +280,7 @@ private func addSession(
         }
     }
     for (i, kid) in kids.enumerated() {
-        addSession(kid, rails: under, joint: joint(own, windows.count + i, count), folds: folds, to: &rows)
+        addSession(kid, rails: under, joint: joint(own, windows.count + i, count), shape: shape, to: &rows)
     }
 }
 

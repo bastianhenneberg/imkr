@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- iPhone app: the session list does what Android's does. *Needs me* with its count and a chip
+  per machine, kept across launches; a long press on a session marks it for later or closes it
+  after asking; the `?N` chip opens the session's questions, answered in a sheet; + starts a new
+  session (agent or shell, name, first message, folder browsed on the machine) and opens its
+  pane; the gear opens the settings with the symbols legend, *Unpair* with its question, and the
+  app's version, now imkr's own (from `Cargo.toml`, was 1.0). Pull to refresh, the hint when the
+  machine runs a newer imkr, and the pairing screen saying why when the machine forgot the
+  device. The test world gives each UI test a fresh pairing link.
+
 ## 0.21.204 — 2026-12-16
 
 - iPhone app: it looks like the Android app. The dark theme in imkr's colours, the session tree

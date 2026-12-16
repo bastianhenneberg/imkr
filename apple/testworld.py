@@ -1,9 +1,12 @@
 """A private imkr world for the Apple app's UI tests, on the Mac that runs the simulator.
 
 It starts a session `work` whose pane runs `cat` (it shows `READY`, then echoes what is typed),
-serves it with `imkr remote` on loopback (the simulator shares the Mac's network), opens a
-pairing code and prints the link as `LINK <url>`. It runs until it is sent SIGTERM or SIGINT,
-then stops its servers through its own socket and deletes the world.
+a session `keep` whose board holds an open question (it waits for the person: "Needs me"), and
+a session `spare` to close; serves them with `imkr remote` on loopback (the simulator shares the
+Mac's network), opens a pairing code and prints the link as `LINK <url>`. A new code replaces
+the last one, so a test that pairs again gets a fresh link from `LINKS <url>`: each GET there
+opens a new code and answers with its link. It runs until it is sent SIGTERM or SIGINT, then
+stops its servers through its own socket and deletes the world.
 
 Run: python3 apple/testworld.py   (apple/build.sh does; IMKR_BIN names another imkr)
 
@@ -14,10 +17,12 @@ no IMKR_* of the session this runs in.
 import os
 import shutil
 import signal
+import http.server
 import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -70,6 +75,31 @@ def cli(*args):
     return subprocess.run([IMKR, *args], env=env, cwd=folder, text=True, capture_output=True, timeout=30)
 
 
+def pair_link():
+    """A new pairing code's link: the last one is void from here on."""
+    r = cli('remote', 'pair')
+    return next(line.split('device: ', 1)[1] for line in r.stdout.splitlines()
+                if 'Open on the device' in line)
+
+
+class Links(http.server.BaseHTTPRequestHandler):
+    """GET /link: a fresh pairing link, for a UI test that pairs again."""
+
+    def do_GET(self):
+        if self.path != '/link':
+            self.send_error(404)
+            return
+        body = pair_link().encode()
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/plain')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_):
+        pass
+
+
 def stop(*_):
     raise KeyboardInterrupt
 
@@ -78,6 +108,11 @@ signal.signal(signal.SIGTERM, stop)
 remote = None
 try:
     r = cli('-s', 'work', 'new', '--start', '--', 'sh', '-c', 'echo READY; exec cat')
+    assert r.returncode == 0, r.stderr
+    for name in ('keep', 'spare'):
+        r = cli('-s', name, 'new', '--start', '--', 'sh', '-c', 'exec cat')
+        assert r.returncode == 0, r.stderr
+    r = cli('-s', 'keep', 'question', 'add', '--recommend', 'Yes, ship it.', 'Ship the release today?')
     assert r.returncode == 0, r.stderr
     remote = subprocess.Popen([IMKR, 'remote'], env=env, cwd=folder, stdin=subprocess.DEVNULL,
                               stdout=open(root / 'remote.out', 'w'),
@@ -91,11 +126,11 @@ try:
             time.sleep(0.1)
     else:
         sys.exit('testworld: imkr remote did not open its ports')
-    r = cli('remote', 'pair')
-    link = next(line.split('device: ', 1)[1] for line in r.stdout.splitlines()
-                if 'Open on the device' in line)
+    links = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Links)
+    threading.Thread(target=links.serve_forever, daemon=True).start()
     print(f'{cli("--version").stdout.strip()}, world {folder}', flush=True)
-    print(f'LINK {link}', flush=True)
+    print(f'LINKS http://127.0.0.1:{links.server_address[1]}/link', flush=True)
+    print(f'LINK {pair_link()}', flush=True)
     while True:
         time.sleep(1)
 except KeyboardInterrupt:

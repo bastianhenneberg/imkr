@@ -117,6 +117,91 @@ struct SnapshotTests {
         }
     }
 
+    // MARK: - The list's functions (Android: ScreenshotTest's needs_me_*, settings, start_form, questions_*)
+
+    @Test func needsMeOffTheChipCountsWhatWaits() async throws {
+        try await shoot("needs_me_off") { sessions(waitingState, folds: [:]) }
+    }
+
+    @Test func needsMeOnOnlyWhatWaitsWithItsMachineAndWindows() async throws {
+        try await shoot("needs_me_on") { sessions(waitingState, folds: [:], filter: ListFilter(needsMe: true)) }
+    }
+
+    @Test func needsMeOnAndNothingWaits() async throws {
+        try await shoot("needs_me_empty") { sessions(nothingWaits, folds: [:], filter: ListFilter(needsMe: true)) }
+    }
+
+    @Test func needsMeOnLaptopOnly() async throws {
+        try await shoot("needs_me_laptop") {
+            sessions(waitingState, folds: [:], filter: ListFilter(needsMe: true, machine: "laptop"))
+        }
+    }
+
+    @Test func laptopOnlyNeedsMeOff() async throws {
+        try await shoot("machine_laptop") {
+            sessions(waitingState, folds: [:], filter: ListFilter(machine: "laptop"))
+        }
+    }
+
+    @Test func aNewerImkrOffersItsRelease() async throws {
+        try await shoot("sessions_update") {
+            sessions(fixtureState, folds: [:], update: Release(major: 0, minor: 21, patch: 156))
+        }
+    }
+
+    @Test func theSettingsUnpairingSetApart() async throws {
+        try await shoot("settings") {
+            NavigationStack {
+                SettingsView(
+                    facts: SettingsFacts(machine: "codingmachine", device: "Pixel 9", version: "0.21.165"),
+                    onUnpair: {})
+            }
+        }
+    }
+
+    @Test func theLegendDrawsEverySymbolAsTheListDoes() async throws {
+        try await shoot("symbols_legend") {
+            ScrollView { SymbolsLegend().padding(16) }.background(Honey.surface.color)
+        }
+    }
+
+    @Test func aNewSessionItsMachineAgentAndFolderChosen() async throws {
+        let core = FakeCore()
+        core.client.folderList.set(.success(["api", "imkr", "site"]))
+        let model = NewSessionModel(core: core, paired: paired)
+        await model.load(seen: fixtureState)
+        await model.choose("laptop")
+        await model.into("Development")
+        model.message = "Look at the failing test"
+        try await shoot("start_form") { NavigationStack { NewSessionView(model: model) } }
+    }
+
+    @Test func aKeepersBoardOneRowEach() async throws {
+        let model = await questions()
+        try await shoot("questions_list") { NavigationStack { QuestionsContent(model: model) } }
+    }
+
+    @Test func anOpenQuestionWholeAnAnswerTyped() async throws {
+        let model = await questions()
+        model.open(.question(3))
+        model.draft = "Keep it until Friday,\nthen delete it."
+        try await shoot("questions_dialog", wait: 1.2) { NavigationStack { QuestionsContent(model: model) } }
+    }
+
+    @Test func anAnsweredQuestionFromThePhone() async throws {
+        let model = await questions()
+        model.open(.question(1))
+        try await shoot("questions_answered", wait: 1.2) { NavigationStack { QuestionsContent(model: model) } }
+    }
+
+    private func questions() async -> QuestionsModel {
+        let core = FakeCore()
+        core.client.boardRead.set(.success(board))
+        let model = QuestionsModel(core: core, paired: paired, host: nil, session: "keeper")
+        await model.refresh()
+        return model
+    }
+
     @Test func pairingTheLink() async throws {
         let model = PairModel(core: FakeCore(), store: FakeStore(), deviceName: "iPhone")
         try await shoot("pair_link") { PairView(model: model) }
@@ -141,11 +226,11 @@ struct SnapshotTests {
 
     // MARK: - Screens
 
-    private func sessions(_ state: MachineState, folds: [String: Bool]) -> some View {
+    private func sessions(
+        _ state: MachineState, folds: [String: Bool], filter: ListFilter = ListFilter(), update: Release? = nil
+    ) -> some View {
         NavigationStack {
-            SessionsContent(
-                state: state, problem: nil, notPaired: false, folds: folds, onFold: { _, _ in }, onOpen: { _ in },
-                onForget: {})
+            SessionsContent(state: state, problem: nil, folds: folds, filter: filter, update: update)
         }
     }
 
@@ -173,7 +258,8 @@ struct SnapshotTests {
 
     /// Draws `content` in a window of the phone's size (`landscape`: turned; `height`: taller) and writes it.
     private func shoot(
-        _ name: String, landscape: Bool = false, height: CGFloat? = nil, @ViewBuilder _ content: () -> some View
+        _ name: String, landscape: Bool = false, height: CGFloat? = nil, wait: Double = 0.6,
+        @ViewBuilder _ content: () -> some View
     ) async throws {
         let scene = try #require(scene, "the test host's scene")
         var size = screen
@@ -183,11 +269,13 @@ struct SnapshotTests {
         window.frame = CGRect(origin: .zero, size: size)
         window.windowLevel = .alert + 1
         window.overrideUserInterfaceStyle = .dark
-        window.rootViewController = UIHostingController(rootView: content().preferredColorScheme(.dark))
+        // The app's tint, as RootView sets it: links and buttons in imkr's yellow, not iOS's blue.
+        window.rootViewController = UIHostingController(
+            rootView: content().tint(Honey.accent.color).preferredColorScheme(.dark))
         window.isHidden = false
         defer { window.isHidden = true }
         // Laid out, fonts loaded, a frame or two drawn.
-        try await Task.sleep(for: .milliseconds(600))
+        try await Task.sleep(for: .seconds(wait))
         let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
             _ = window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
         }

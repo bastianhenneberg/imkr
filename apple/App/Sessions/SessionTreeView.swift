@@ -7,18 +7,18 @@ import UIKit
 /// sessions with their windows and panes, bees under their keeper, the lines
 /// of the tree in the colour of what they come from, and the closed group.
 struct SessionTreeView: View {
-    let state: MachineState
-    let folds: [String: Bool]
-    let onFold: (String, Bool) -> Void
-    let onOpen: (WindowRoute) -> Void
+    /// The rows to draw (`treeRows`), as the filter and the folds leave them.
+    let rows: [Row]
+    let actions: SessionsActions
+    /// A long press asked to close a session: the list asks first.
+    let onAskClose: (Session) -> Void
     @ScaledMetric(relativeTo: .body) private var textSize = TreeLook.textSize
 
     var body: some View {
         let look = TreeLook(textSize: textSize)
-        let rows = treeRows(state.machines, folds: folds)
         LazyVStack(spacing: 0) {
             ForEach(rows, id: \.id) { row in
-                TreeRow(row: row, look: look, onFold: onFold, onOpen: onOpen)
+                TreeRow(row: row, look: look, actions: actions, onAskClose: onAskClose)
             }
         }
         .padding(.vertical, 8)
@@ -113,8 +113,11 @@ struct TreeLines: View {
 private struct TreeRow: View {
     let row: Row
     let look: TreeLook
-    let onFold: (String, Bool) -> Void
-    let onOpen: (WindowRoute) -> Void
+    let actions: SessionsActions
+    let onAskClose: (Session) -> Void
+
+    private var onFold: (String, Bool) -> Void { actions.fold }
+    private var onOpen: (WindowRoute) -> Void { actions.open }
 
     var body: some View {
         switch row {
@@ -126,7 +129,10 @@ private struct TreeRow: View {
             SessionRowView(
                 session: session, open: open, lines: lines, byLines: byLines, hidden: hidden, gapLines: gapLines,
                 look: look, onFold: { onFold(Folds.session(session).key, $0) },
-                onOpen: { onOpen(WindowRoute(session: session, selected: firstPane(of: session.panes)?.id ?? 0)) })
+                onOpen: { onOpen(WindowRoute(session: session, selected: firstPane(of: session.panes)?.id ?? 0)) },
+                onQuestions: { actions.questions(session) },
+                onLater: { actions.later(session, session.later == nil) },
+                onClose: { onAskClose(session) })
         case .window(let session, let window, let lines):
             WindowRowView(window: window, lines: lines, look: look) {
                 onOpen(WindowRoute(session: session, selected: firstPane(of: window.panes)?.id ?? 0))
@@ -306,6 +312,9 @@ private struct SessionRowView: View {
     let look: TreeLook
     let onFold: (Bool) -> Void
     let onOpen: () -> Void
+    let onQuestions: () -> Void
+    let onLater: () -> Void
+    let onClose: () -> Void
 
     /// How wide the fold button is drawn, and how far from its arrow's middle its line stops and starts.
     private let foldWidth: CGFloat = 32
@@ -330,7 +339,16 @@ private struct SessionRowView: View {
                 .accessibilityLabel(Text("Session \(session.name)"))
                 .accessibilityValue(open ? Text("open") : Text("shut"))
                 if session.questions > 0 {
-                    QuestionsChip(count: Int(session.questions), look: look)
+                    Button(action: onQuestions) {
+                        QuestionsChip(count: Int(session.questions), look: look)
+                            .frame(minHeight: look.row)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Text(questionsSaid))
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityIdentifier("questions.\(session.name)")
                 }
                 Button(action: onOpen) {
                     HStack(spacing: 0) {
@@ -341,10 +359,26 @@ private struct SessionRowView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("session.open.\(session.name)")
             }
             .padding(.leading, max(0, look.centre(lines.column + 1) - foldWidth / 2))
             .padding(.trailing, TreeLook.edge)
             .background(TreeLines(lines: lines, look: look, reach: arrowReach, drop: arrowReach))
+            // A long press offers to mark it "later at the computer", or to take that mark off, and to
+            // close it, asked first (Android: the row's long-press menu).
+            .contentShape(Rectangle())
+            .contextMenu {
+                Button(action: onLater) {
+                    Label {
+                        Text(laterSaid(session))
+                    } icon: {
+                        Image(systemName: session.later == nil ? "clock" : "clock.badge.xmark")
+                    }
+                }
+                .accessibilityIdentifier("session.later")
+                Button("Close session…", systemImage: "xmark", role: .destructive, action: onClose)
+                    .accessibilityIdentifier("session.close")
+            }
             if let by = session.by, let byLines {
                 Text(by)
                     .font(look.font)
@@ -356,7 +390,12 @@ private struct SessionRowView: View {
                     .background(TreeLines(lines: byLines, look: look))
             }
         }
-        .accessibilityIdentifier("session.\(session.name)")
+    }
+
+    private var questionsSaid: String {
+        session.questions == 1
+            ? String(localized: "1 open question of \(session.name)")
+            : String(localized: "\(String(session.questions)) open questions of \(session.name)")
     }
 }
 

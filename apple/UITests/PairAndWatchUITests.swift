@@ -6,6 +6,7 @@ import XCTest
 /// The machine comes from the environment (`TEST_RUNNER_` variables of
 /// xcodebuild): apple/build.sh passes its private test world.
 ///   IMKR_PAIR_LINK     the link `imkr remote pair` printed
+///   IMKR_PAIR_LINKS    where a fresh link is fetched, to pair again
 ///   IMKR_OPEN_SESSION  the session whose pane is opened
 ///   IMKR_OPEN_PROGRAM  the program of that pane (default: its first pane)
 ///   IMKR_TYPE          typed into that pane, then awaited on its screen
@@ -21,15 +22,14 @@ final class PairAndWatchUITests: XCTestCase {
     }
 
     func testPairsSeesTheSessionsAndTypesIntoAPane() throws {
-        let link = try XCTUnwrap(env["IMKR_PAIR_LINK"], "no IMKR_PAIR_LINK: run through apple/build.sh")
         let session = try XCTUnwrap(env["IMKR_OPEN_SESSION"])
         let app = XCUIApplication()
         app.launch()
-        forgetAnEarlierPairing(app)
+        unpair(app)
 
         let field = app.textFields["pair.link"]
         XCTAssertTrue(field.waitForExistence(timeout: 10), "the pairing screen")
-        field.focusAndType(link)
+        field.focusAndType(try freshLink())
         app.buttons["pair.read"].tap()
         let confirm = app.buttons["pair.confirm"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 5), "the confirmation")
@@ -37,7 +37,7 @@ final class PairAndWatchUITests: XCTestCase {
             let nameField = app.textFields["pair.name"]
             nameField.clearAndType(name)
         }
-        shoot("1-pair")
+        shoot(self, "1-pair")
         confirm.tap()
 
         let prefix = ["pane", session, env["IMKR_OPEN_PROGRAM"]].compactMap(\.self).joined(separator: ".") + "."
@@ -45,7 +45,7 @@ final class PairAndWatchUITests: XCTestCase {
             .matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix))
             .firstMatch
         XCTAssertTrue(pane.waitForExistence(timeout: 20), "\(prefix) in the list")
-        shoot("2-sessions")
+        shoot(self, "2-sessions")
         pane.tap()
 
         let screen = app.staticTexts["pane.text"]
@@ -63,13 +63,13 @@ final class PairAndWatchUITests: XCTestCase {
         } else {
             sleep(2)
         }
-        shoot("3-window")
+        shoot(self, "3-window")
     }
 
     func testAWrongLinkIsRefusedOnTheSpot() {
         let app = XCUIApplication()
         app.launch()
-        forgetAnEarlierPairing(app)
+        unpair(app)
         let field = app.textFields["pair.link"]
         XCTAssertTrue(field.waitForExistence(timeout: 10), "the pairing screen")
         field.focusAndType("https://example.com/")
@@ -79,29 +79,73 @@ final class PairAndWatchUITests: XCTestCase {
         XCTAssertEqual(problem.label, "This is not an imkr pairing link.")
         XCTAssertFalse(app.buttons["pair.confirm"].exists)
     }
+}
 
-    /// A pairing from an earlier run is forgotten through the app's own menu.
-    private func forgetAnEarlierPairing(_ app: XCUIApplication) {
-        let list = app.descendants(matching: .any)["sessions.list"]
-        let field = app.textFields["pair.link"]
-        guard !field.waitForExistence(timeout: 3), list.exists else { return }
-        var forget = app.buttons["sessions.forget"]
-        if !forget.exists {
-            // In the overflow menu, which keeps the label but not the identifier.
-            app.navigationBars.buttons["More"].tap()
-            forget = app.buttons["Forget this pairing"]
-        }
-        XCTAssertTrue(forget.waitForExistence(timeout: 5), "the menu's Forget this pairing")
-        forget.tap()
+/// The link of the world's code in force: the one build.sh printed for the
+/// first pairing, a fresh one (`IMKR_PAIR_LINKS`) after that, since a new
+/// code replaces the last.
+@MainActor
+private var usedFirstLink = false
+
+@MainActor
+func freshLink() throws -> String {
+    let env = ProcessInfo.processInfo.environment
+    if !usedFirstLink, let link = env["IMKR_PAIR_LINK"] {
+        usedFirstLink = true
+        return link
     }
+    let links = try XCTUnwrap(
+        env["IMKR_PAIR_LINKS"].flatMap(URL.init(string:)), "no IMKR_PAIR_LINKS: run apple/build.sh")
+    let link = try String(contentsOf: links, encoding: .utf8)
+    XCTAssertTrue(link.contains("/pair?code="), link)
+    return link
+}
 
-    private func shoot(_ name: String) {
-        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        shot.name = name
-        shot.lifetime = .keepAlways
-        add(shot)
-        if let hold = env["IMKR_HOLD_SECONDS"].flatMap(UInt32.init) {
-            sleep(hold)
-        }
+/// A pairing from an earlier test is forgotten through the settings, as a person does.
+@MainActor
+func unpair(_ app: XCUIApplication) {
+    let field = app.textFields["pair.link"]
+    let settings = app.buttons["sessions.settings"]
+    let end = Date.now.addingTimeInterval(10)
+    while !field.exists && !settings.exists && Date.now < end {
+        usleep(200_000)
+    }
+    guard settings.exists else { return }
+    settings.tap()
+    let unpair = app.buttons["settings.unpair"]
+    XCTAssertTrue(unpair.waitForExistence(timeout: 5), "the settings' Unpair")
+    unpair.tap()
+    let confirm = app.alerts.buttons["Unpair"].firstMatch
+    XCTAssertTrue(confirm.waitForExistence(timeout: 5), "the question before unpairing")
+    confirm.tap()
+}
+
+/// The app on the session list, freshly paired with the test world: a
+/// pairing kept from an earlier run may be one an older world gave.
+@MainActor
+func pairedApp() throws -> XCUIApplication {
+    let app = XCUIApplication()
+    app.launch()
+    unpair(app)
+    let field = app.textFields["pair.link"]
+    XCTAssertTrue(field.waitForExistence(timeout: 10), "the pairing screen")
+    field.focusAndType(try freshLink())
+    app.buttons["pair.read"].tap()
+    let confirm = app.buttons["pair.confirm"]
+    XCTAssertTrue(confirm.waitForExistence(timeout: 5), "the confirmation")
+    confirm.tap()
+    XCTAssertTrue(app.buttons["sessions.settings"].waitForExistence(timeout: 20), "the session list")
+    return app
+}
+
+/// A screenshot kept with the test's results, as `name`.
+@MainActor
+func shoot(_ test: XCTestCase, _ name: String) {
+    let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    shot.name = name
+    shot.lifetime = .keepAlways
+    test.add(shot)
+    if let hold = ProcessInfo.processInfo.environment["IMKR_HOLD_SECONDS"].flatMap(UInt32.init) {
+        sleep(hold)
     }
 }

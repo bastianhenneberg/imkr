@@ -39,4 +39,18 @@ struct AppModelTests {
         #expect(store.stored.get == nil)
         #expect(app.phase == .unpaired)
     }
+
+    /// A machine that forgot the device sends it to the pairing screen, which says why; pairing ends it.
+    @Test func aRevokedDevicePairsAgainToldWhy() async {
+        store.stored.set(paired)
+        let app = AppModel(core: FakeCore(), store: store)
+        await app.load()
+        await app.forget(reason: .revoked)
+        #expect(app.phase == .unpaired)
+        #expect(app.pairAgain == .revoked)
+        app.didPair(paired)
+        #expect(app.pairAgain == nil)
+        await app.forget()
+        #expect(app.pairAgain == nil, "unpaired by hand: nothing to explain")
+    }
 }

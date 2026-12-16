@@ -52,6 +52,11 @@ xcodebuild -quiet -create-xcframework \
     -headers "$gen/headers" -output "$core/ImkrMobileFFI.xcframework"
 
 echo "== Xcode project (XcodeGen)"
+# The app carries imkr's version, as the Android app's versionName: the list
+# offers a newer machine's release by it (project.yml reads it).
+IMKR_VERSION=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$root/Cargo.toml" | head -n 1)
+[ -n "$IMKR_VERSION" ] || { echo "no version in Cargo.toml" >&2; exit 1; }
+export IMKR_VERSION
 xcodegen_version=2.49.1
 xcodegen="$build/tools/XcodeGen-$xcodegen_version/.build/release/xcodegen"
 if [ ! -x "$xcodegen" ]; then
@@ -91,6 +96,7 @@ trap cleanup EXIT INT TERM
 link=""
 for _ in $(seq 100); do
     link=$(sed -n 's/^LINK //p' "$world_out")
+    links=$(sed -n 's/^LINKS //p' "$world_out")
     [ -n "$link" ] && break
     kill -0 "$world" 2>/dev/null || break
     sleep 0.2
@@ -113,7 +119,8 @@ results="$build/tests.xcresult"
 rm -rf "${results:?}"
 # TEST_RUNNER_ variables reach the UI tests without the prefix.
 status=0
-TEST_RUNNER_IMKR_PAIR_LINK="$link" TEST_RUNNER_IMKR_OPEN_SESSION=work TEST_RUNNER_IMKR_OPEN_PROGRAM=cat \
+TEST_RUNNER_IMKR_PAIR_LINK="$link" TEST_RUNNER_IMKR_PAIR_LINKS="$links" TEST_RUNNER_IMKR_VERSION="$IMKR_VERSION" \
+    TEST_RUNNER_IMKR_OPEN_SESSION=work TEST_RUNNER_IMKR_OPEN_PROGRAM=cat \
     TEST_RUNNER_IMKR_TYPE="hello from the iPhone" \
     xcodebuild -quiet -project "$here/Imkr.xcodeproj" -scheme Imkr \
     -destination "id=$udid" -resultBundlePath "$results" "$@" || status=$?

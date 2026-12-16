@@ -13,6 +13,17 @@ struct WindowRoute: Hashable, Sendable {
         }
         self.selected = selected
     }
+
+    /// A session just started: its first pane, under what it runs (Android
+    /// names it "Agent" or "Shell" until the list shows the program).
+    init(started: StartedSession, program: String) {
+        panes = [
+            PaneAddress(
+                host: started.host, session: started.session, pane: started.pane,
+                label: paneLabel(program: program, session: started.session))
+        ]
+        selected = started.pane
+    }
 }
 
 /// What a pane's bar says, as the Android app's does: "claude in work".

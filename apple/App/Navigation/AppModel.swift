@@ -14,7 +14,15 @@ final class AppModel {
         case failed(String)
     }
 
+    /// Why the pairing screen is shown again, if it is (Android: PairAgain).
+    enum PairAgain: Equatable, Sendable {
+        /// The machine does not know this device any more.
+        case revoked
+    }
+
     private(set) var phase: Phase = .loading
+    /// Why the device has to pair again, said on the pairing screen.
+    private(set) var pairAgain: PairAgain?
     /// Forgetting the pairing failed: the store's words.
     private(set) var problem: String?
     let core: any Core
@@ -36,15 +44,18 @@ final class AppModel {
 
     /// Paired and stored by the pairing screen.
     func didPair(_ paired: Paired) {
+        pairAgain = nil
         phase = .paired(paired)
     }
 
-    /// Forgets the pairing on this device: pair again to come back. The
-    /// machine keeps its entry until `imkr remote forget` there.
-    func forget() async {
+    /// Forgets the pairing on this device: pair again to come back, told
+    /// why if `reason` says. The machine keeps its entry until `imkr remote
+    /// forget` there.
+    func forget(reason: PairAgain? = nil) async {
         do {
             try await Blocking.run { [store] in try store.forget() }
             problem = nil
+            pairAgain = reason
             phase = .unpaired
         } catch {
             problem = String(describing: error)
