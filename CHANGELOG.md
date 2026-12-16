@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.207 — 2026-12-16
 
 - iPhone app: the notepad and dictation, as on Android. The pane's bar has the notepad with the
   number of notes waiting; its sheet adds, hands over (typed in once the agent is idle), copies
