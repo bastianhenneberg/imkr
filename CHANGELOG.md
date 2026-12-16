@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.205 — 2026-12-16
 
 - iPhone app: the session list does what Android's does. *Needs me* with its count and a chip
   per machine, kept across launches; a long press on a session marks it for later or closes it
