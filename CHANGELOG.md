@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.206 — 2026-12-16
 
 - iPhone app: the pane view does what Android's does. The session's windows as tabs and the
   window's layout over the pane, arrows and a swipe to its next pane; *Phone size* to switch
