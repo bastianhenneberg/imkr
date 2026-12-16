@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.204 — 2026-12-16
 
 - iPhone app: it looks like the Android app. The dark theme in imkr's colours, the session tree
   with machines, keepers and their bees on coloured lines, the TUI's glyphs per agent state, a
