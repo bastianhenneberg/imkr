@@ -35,6 +35,14 @@ targets:
       properties:
         CFBundleDisplayName: imkr
         UILaunchScreen: {}
+        # Dark like the terminal, as the Android app (ui/Theme.kt).
+        UIUserInterfaceStyle: Dark
+        # The fonts the Android app bundles, the same files (apple/App/Fonts, licences beside them):
+        # Adwaita Mono (SIL OFL 1.1) for the pane, Symbols Nerd Font Mono (MIT) for imkr's symbols.
+        UIAppFonts:
+          - adwaita_mono_regular.ttf
+          - adwaita_mono_bold.ttf
+          - symbols_nerd_font_mono.ttf
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: true
         UISupportedInterfaceOrientations:
@@ -56,7 +64,11 @@ targets:
   ImkrTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [Tests]
+    sources:
+      - Tests
+      # What both apps' tests check (android/app/src/test/.../LookFixture.kt reads it too).
+      - path: ../mobile/look/look.txt
+        buildPhase: resources
     dependencies:
       - target: Imkr
     settings:

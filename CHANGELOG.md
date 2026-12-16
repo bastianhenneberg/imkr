@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- iPhone app: it looks like the Android app. The dark theme in imkr's colours, the session tree
+  with machines, keepers and their bees on coloured lines, the TUI's glyphs per agent state, a
+  spinner, the *Closed (n)* group shut until opened, folds kept across launches; the pane in the
+  terminal's columns (wide chars and emoji included) with pinch zoom, sideways moving and a
+  double tap for the whole width; the key bar and input line, and the pairing screen, as on
+  Android. It bundles Android's fonts (Adwaita Mono, SIL OFL 1.1; Nerd Font symbols, MIT).
+- Tests: the glyphs, colours and tree drawings both phone apps must agree on are in one file,
+  `mobile/look/look.txt`, read by the Android and the iPhone tests alike. Android has new
+  screenshots of the pairing screen and of a pane with wide chars, to compare the iPhone's with.
+
 - Tests: `tests/review_bee.py` no longer ends in an `IndexError` under load. It saw the review
   bee take its briefing and then read the fake agent's record a second time; the fake rewrites
   that file on every key (the server sends Enter again for a while), truncating it first, so the

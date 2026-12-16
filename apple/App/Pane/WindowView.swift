@@ -22,9 +22,7 @@ struct WindowView: View {
                 .id(address)
                 .navigationTitle(address.label)
                 .navigationBarTitleDisplayMode(.inline)
-                // A bar of its own over the black screen: the title stays readable.
-                .toolbarBackground(.visible, for: .navigationBar)
-                .toolbarColorScheme(.dark, for: .navigationBar)
+                .imkrBar()
                 .toolbar {
                     if route.panes.count > 1 {
                         ToolbarItem(placement: .primaryAction) {

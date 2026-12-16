@@ -1,0 +1,197 @@
+# How the phone apps draw imkr's sessions: the values the Android app's tests
+# (android/app/src/test/.../ui/GlyphsTest.kt, sessions/SummaryTest.kt,
+# sessions/TreeTest.kt) and the iPhone app's (apple/Tests/LookFixtureTests.swift)
+# both check, so the two apps cannot drift apart unnoticed. The values come
+# from imkr's TUI: glyphs from src/agent.rs (AgentState::symbol), styles from
+# src/sidebar.rs (state_style, dots_in), colours from src/theme.rs (HONEY).
+#
+# One record a line, fields split by blanks; # starts a comment line.
+# A glyph is the character itself or U+XXXX; a colour a palette name or RRGGBB,
+# with /ALPHA for a dim one.
+
+# colour NAME RRGGBB[/ALPHA]
+colour accent FABE00
+colour accentDim FABE00/0.55
+colour onAccent 000000
+colour danger E06C75
+colour success 98C379
+colour blue 61AFEF
+colour cyan 56B6C2
+colour magenta C678DD
+colour orange E8914A
+colour muted 8B929E
+colour subtle 3E4451
+colour background 1E2127
+colour surface 282C34
+colour text DCDFE4
+
+# window NUMBER COLOUR: a window's colour, round again after six
+window 1 blue
+window 2 magenta
+window 3 cyan
+window 4 success
+window 5 orange
+window 6 accent
+window 7 blue
+
+# state STATE GLYPH COLOUR plain|bold: an agent's mark in the list
+state working ✢ accent plain
+state background ◔ accentDim plain
+state blocked ◆ danger bold
+state idle ✓ success plain
+state done ✦ success bold
+state failed ✗ magenta bold
+
+# tone STATE COLOUR: a count of agents in a state, idle ones grey
+tone working accent
+tone blocked danger
+tone idle muted
+
+# dot STATE WINDOW GLYPH COLOUR plain|bold: a session's agent, numbered by window
+dot blocked 1 U+F0CA0 danger bold
+dot working 3 U+F0CA4 accent plain
+dot idle 9 U+F0CB0 muted plain
+dot done 12 ●12 success bold
+
+# symbol NAME GLYPH
+symbol dormant ◌
+symbol open ▾
+symbol shut ▸
+symbol home ⌂
+symbol away ⇄
+symbol bee U+F0FA1
+symbol keeper U+F10F2
+symbol session U+F018D
+symbol window U+F0614
+symbol shell U+F07B7
+symbol questions U+F0817
+symbol later U+F0150
+
+# spinner MILLISECONDS FRAME...: a working agent's spinner, a frame each
+spinner 120 ✢ ✶ ✻ ✽ ✻ ✶ ✢ ·
+
+# hive SESSION... = STATE COUNT: the bee after a keeper, the most urgent state
+# among its bees and how many sessions are in it; a session is its agents'
+# states joined by commas, - for none
+hive done done idle = done 2
+hive done working idle = working 1
+# a session's most urgent agent is its state: two agents, one session
+hive working,blocked working = blocked 1
+hive failed working done = failed 1
+hive failed blocked = blocked 1
+hive idle - = idle 2
+# in the background counts as working; dim only when all of them are
+hive background background done = background 2
+hive background working done = working 2
+
+# age SECONDS TEXT: how long an agent is in its state, its largest whole unit
+age 5 5s
+age 75 1m
+age 3700 1h
+age 90000 1d
+
+# The session tree. `tree NAME` starts a machine; its sessions follow, in order:
+#   session NAME DEPTH keeper|- BY|- PANE...   PANE is program:window:dir[:state],
+#                                              ids counted from 0, agents 5 s in
+#                                              their state; BY gets "by " before it
+#   closed NAME DORMANT
+# then cases, each up to a line `end`, its lines taken as they are:
+#   drawn FOLD...    the rows as a file tree: ├─ └─ │ the lines, ┬ a line down,
+#                    a session's "by" line under it
+#   tinted FOLD...   each row's lines by what they come from: its rails, then the
+#                    joint in and on, then the line down; M machine (m: off),
+#                    K keeper or bee, S a session of its own, a window's number,
+#                    C closed, . none
+# A FOLD is KEY=open or KEY=shut (the apps' fold keys), - for none.
+tree box
+session keeper 0 keeper - claude:1:k:working zsh:2:k
+session bee 1 - - claude:1:b:done
+session bee2 2 - laptop:x/0 codex:1:c:blocked
+session bee3 3 - - claude:1:d:idle
+session other 0 - - zsh:1:o
+closed old closed
+closed older stopped
+drawn -
+┬ box
+├─┬ keeper
+│ ├─┬ window 1 k
+│ │ └─  claude
+│ ├─┬ window 2 k
+│ │ └─  zsh
+│ └─┬ bee
+│   ├─┬ window 1 b
+│   │ └─  claude
+│   └─┬ bee2
+│     │   by
+│     ├─┬ window 1 c
+│     │ └─  codex
+│     └─┬ bee3
+│       └─┬ window 1 d
+│         └─  claude
+├─┬ other
+│ └─┬ window 1 o
+│   └─  zsh
+└─  closed
+end
+drawn session::bee=shut closed:box=open
+┬ box
+├─┬ keeper
+│ ├─┬ window 1 k
+│ │ └─  claude
+│ ├─┬ window 2 k
+│ │ └─  zsh
+│ └─  bee
+├─┬ other
+│ └─┬ window 1 o
+│   └─  zsh
+└─┬ closed
+  ├─  old
+  └─  older
+end
+drawn machine:box=shut
+  box
+end
+drawn session::keeper=shut
+┬ box
+├─  keeper
+├─┬ other
+│ └─┬ window 1 o
+│   └─  zsh
+└─  closed
+end
+tinted -
+  M
+ MM K
+M KK 1
+MK 1. .
+M KK 2
+MK 2. .
+M K. K
+M. KK 1
+M.K 1. .
+M. K. K
+M.. KK 1
+M..K 1. .
+M.. K. K
+M... K. 1
+M.... 1. .
+ MM S
+M S. 1
+M. 1. .
+ M. .
+end
+
+# A pane's screen, up to `end`: `screen NAME`, its lines taken as they are.
+# `wide NAME TEXT...`: what in it the machine counts as two columns (a CJK char,
+# an emoji); every other char is one. Each line ends in a | in column 19: in a
+# pane laid out in columns they stand one under another.
+screen wide-chars
+0123456789012345678|
+ascii:   abcdefghij|
+cjk:     漢字テスト|
+emoji:   👍🏽👍🏽ok🚀🚀|
+symbols: ☸ ✻ ⏵⏵ ✔ ⚠|
+accents: café naïve|
+boxes:   ╭──────╮ ✳|
+end
+wide wide-chars 漢 字 テ ス ト 👍🏽 🚀

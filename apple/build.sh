@@ -2,7 +2,8 @@
 # Builds the Rust core for the iOS simulator, generates its Swift bindings,
 # runs the app's gates and its tests in a simulator of its own:
 #   swift-format lint, the app built with warnings as errors, the unit tests
-#   and the UI tests, which pair with a private imkr world (testworld.py).
+#   (the snapshot tests among them write the screens to build/snapshots) and
+#   the UI tests, which pair with a private imkr world (testworld.py).
 # Arguments: xcodebuild actions instead of `test` (e.g. `build`).
 #
 # Needs: macOS with Xcode (xcode-select may point at the Command Line Tools:
@@ -102,6 +103,11 @@ fi
 head -n 1 "$world_out"
 
 [ $# -eq 0 ] && set -- test
+# The snapshot tests (Tests/SnapshotTests.swift) write the screens there, as PNGs.
+snapshots="${TEST_RUNNER_IMKR_SNAPSHOTS:-$build/snapshots}"
+rm -rf "${snapshots:?}"
+mkdir -p "$snapshots"
+export TEST_RUNNER_IMKR_SNAPSHOTS="$snapshots"
 echo "== xcodebuild $*"
 results="$build/tests.xcresult"
 rm -rf "${results:?}"

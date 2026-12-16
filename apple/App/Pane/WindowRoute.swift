@@ -9,8 +9,13 @@ struct WindowRoute: Hashable, Sendable {
         panes = session.panes.map { pane in
             PaneAddress(
                 host: session.host, session: session.name, pane: pane.id,
-                label: "\(session.name) · \(pane.window) · \(pane.program)")
+                label: paneLabel(program: pane.program, session: session.name))
         }
         self.selected = selected
     }
+}
+
+/// What a pane's bar says, as the Android app's does: "claude in work".
+func paneLabel(program: String, session: String) -> String {
+    String(localized: "\(program) in \(session)")
 }

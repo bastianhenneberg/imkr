@@ -625,6 +625,10 @@ meeting.
 `apple/` holds a first iPhone app (SwiftUI, iOS 17 and later) on the same Rust core as the
 Android app (`mobile/core`, through UniFFI): it pairs, lists the sessions and shows a pane live.
 It is not released yet and runs in the iOS simulator only; there is no signed build for a phone.
+It looks like the Android app: the same dark theme in imkr's colours, the same glyphs (the
+Android app's bundled fonts, Adwaita Mono and the Nerd Font symbols, with their licences in
+`apple/App/Fonts`), the same tree and spacing, with iOS's own bars, buttons and menus where
+Android uses Material's.
 
 - **Pairing**: paste the link `imkr remote pair` prints, or scan its QR code with the app's own
   camera button (iOS opens a scanned `http://` link in Safari, never in an app, so the camera
@@ -633,12 +637,19 @@ It is not released yet and runs in the iOS simulator only; there is no signed bu
   pairing is kept in the Keychain for this device only: not in a backup, not on another device.
   *Forget this pairing* (in the session list's menu) deletes it; the machine keeps its entry
   until `imkr remote forget NAME` there.
-- **Sessions**: grouped by machine, keepers flagged and first, each with its agents' states as
-  dots and its panes under it; live over the machine's state stream, with the connection's
-  problem above the last known list while it is away.
+- **Sessions**: the tree the Android app draws: each machine (⌂ the paired one, ⇄ one it
+  reaches, *off* when it does not answer, *no sessions*), its keepers with their bees indented
+  under them on lines in the colour of what they come from, windows and panes under each
+  session, every agent's state as the TUI's glyph and colour (a spinner while it works), and a
+  *Closed (n)* group, shut until opened. A shut group shows what it hides: its agents by state
+  and its questions. What is open or shut is kept across launches. Live over the machine's state
+  stream, with the connection's problem above the last known list while it is away.
 - **A pane**: its screen live, with its colours, at the phone's size while it is shown (as
-  *Phone size* on Android) and given back when you leave; an input line with Send and a key
-  bar (Esc, Tab, arrows, Enter, Ctrl-C). A menu switches between the session's panes.
+  *Phone size* on Android) and given back when you leave. The text stands in the terminal's
+  columns, wide chars and emoji included; a pane wider than the screen is read at its size and
+  moved sideways, a pinch zooms (down to the whole width), a double tap switches between the
+  whole width and the readable size. An input line with Send and the key bar (Esc, Tab, arrows,
+  Enter, Ctrl-C, Clear). A menu switches between the session's panes.
 - Leaving the app covers it, so the app switcher's picture shows no pane and no pairing code.
 
 Building and checking it needs a Mac with Xcode: `apple/build.sh` builds the core for the
@@ -647,7 +658,11 @@ the project is not committed), and runs `swift-format lint`, the build (Swift 6,
 concurrency, warnings as errors), the unit tests and the UI tests in a simulator of its own
 (*imkr iPhone 18 Pro*, shut down at the end). The UI tests pair with a private imkr world on the
 Mac (`apple/testworld.py`: its own HOME and socket, `imkr remote` on loopback) and type into one
-of its panes. With `xcode-select` pointing at the Command Line Tools the script takes Xcode from
+of its panes. The snapshot tests (`apple/Tests/SnapshotTests.swift`) draw each screen from the
+Android app's fake data into `apple/build/snapshots`, under the names of Android's screenshots,
+to lay beside them. The glyphs, colours, spinner, bee counts and some tree drawings both apps
+must agree on are in one file, `mobile/look/look.txt`, which both apps' tests read. With
+`xcode-select` pointing at the Command Line Tools the script takes Xcode from
 `/Applications/Xcode.app`.
 
 ### The same page in AI Brain

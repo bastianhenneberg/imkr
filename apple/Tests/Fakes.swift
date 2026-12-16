@@ -231,3 +231,11 @@ func machineState(sessions: [String]) -> MachineState {
 func paneScreen(_ text: String, spans: [PaneSpan] = []) -> PaneScreen {
     PaneScreen(text: text, spans: spans, cursor: nil, screenTop: nil, cells: [])
 }
+
+/// Folds kept in memory, as the defaults keep them across launches.
+final class FakeFoldStore: FoldStore, @unchecked Sendable {
+    let stored = Locked<[String: Bool]>([:])
+
+    func load() -> [String: Bool] { stored.get }
+    func save(_ key: String, open: Bool) { stored.update { $0[key] = open } }
+}

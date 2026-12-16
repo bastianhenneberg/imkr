@@ -1,44 +1,24 @@
 import ImkrCore
 import SwiftUI
-import UIKit
 
-/// A pane's screen, live, at this device's size, with the input line and
-/// key bar under it.
+/// A pane's screen, live, at this device's size, with the key bar and the
+/// input line under it.
 struct PaneView: View {
     @State private var model: PaneModel
     @State private var fit: PaneFit?
-    @ScaledMetric(relativeTo: .body) private var fontSize = 13.0
+    @State private var zoom = PaneZoom()
 
     init(core: any Core, paired: Paired, address: PaneAddress) {
         _model = State(initialValue: PaneModel(core: core, paired: paired, address: address))
     }
 
     var body: some View {
-        GeometryReader { geometry in
-            ScrollView([.vertical, .horizontal]) {
-                screen
-            }
-            .defaultScrollAnchor(.bottomLeading)
-            .onChange(of: geometry.size, initial: true) { _, size in
-                fit = PaneSize.fit(area: size, cell: cell)
-            }
-        }
-        .background(.black)
-        .overlay(alignment: .top) {
-            if let problem = model.problem {
-                Text(problem)
-                    .font(.footnote)
-                    .padding(8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(.red.opacity(0.85), in: .rect(cornerRadius: 8))
-                    .foregroundStyle(.white)
-                    .padding(8)
-                    .accessibilityIdentifier("pane.problem")
-            }
-        }
-        .safeAreaInset(edge: .bottom) {
-            InputBar(model: model)
-        }
+        PaneScreenView(
+            screen: model.screen, problem: model.problem, draft: $model.draft, sending: model.sending, zoom: $zoom,
+            onFit: { fit = $0 },
+            onKey: { key in Task { await model.type(key) } },
+            onSend: { Task { await model.send() } }
+        )
         .task(id: fit) {
             guard let fit else { return }
             await model.watch(fit: fit)
@@ -47,28 +27,50 @@ struct PaneView: View {
             Task { await model.release() }
         }
     }
+}
 
-    @ViewBuilder
-    private var screen: some View {
-        if let screen = model.screen {
-            Text(PaneText.attributed(screen, fontSize: fontSize))
-                .font(.system(size: fontSize, design: .monospaced))
-                .foregroundStyle(.white)
-                .fixedSize()
-                .padding(4)
-                .textSelection(.enabled)
-                .accessibilityIdentifier("pane.text")
-        } else {
-            ProgressView()
-                .tint(.white)
-                .padding()
+/// What the pane screen shows, from plain values: the text (a spinner until
+/// it comes), the machine's or the connection's words, the key bar and the
+/// input line, in imkr's colours (Android: pane/PaneScreen.kt).
+struct PaneScreenView: View {
+    let screen: PaneScreen?
+    let problem: String?
+    @Binding var draft: String
+    let sending: Bool
+    @Binding var zoom: PaneZoom
+    let onFit: (PaneFit) -> Void
+    let onKey: (PaneKey) -> Void
+    let onSend: () -> Void
+    @ScaledMetric(relativeTo: .body) private var fontSize = PaneFont.readable
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Group {
+                if let screen {
+                    PaneCanvas(screen: screen, zoom: $zoom, fontSize: fontSize, onFit: onFit)
+                } else {
+                    // Measured all the same: the pane is watched at this size.
+                    Color.clear
+                        .onGeometryChange(for: CGSize.self, of: \.size) { size in
+                            onFit(PaneSize.fit(area: size, cell: PaneFont.cell(fontSize)))
+                        }
+                        .overlay { ProgressView().tint(Honey.accent.color) }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
+            VStack(alignment: .leading, spacing: 8) {
+                if let problem {
+                    Text(problem)
+                        .font(.footnote)
+                        .foregroundStyle(Honey.danger.color)
+                        .accessibilityIdentifier("pane.problem")
+                }
+                InputBar(draft: $draft, sending: sending, onKey: onKey, onSend: onSend)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
         }
-    }
-
-    /// The size of one character of the terminal font, as the text draws it.
-    private var cell: CGSize {
-        let font = UIFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
-        let width = ("M" as NSString).size(withAttributes: [.font: font]).width
-        return CGSize(width: width, height: font.lineHeight)
+        .background(Honey.background.color)
     }
 }

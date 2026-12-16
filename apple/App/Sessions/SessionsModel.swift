@@ -12,13 +12,24 @@ final class SessionsModel {
     private(set) var problem: String?
     /// The machine does not know this device any more: pair again.
     private(set) var notPaired = false
+    /// Which groups are open or shut where the person chose; the rest as `Folds` starts them.
+    private(set) var folds: [String: Bool]
 
     private let core: any Core
     private let paired: Paired
+    private let foldStore: any FoldStore
 
-    init(core: any Core, paired: Paired) {
+    init(core: any Core, paired: Paired, folds: any FoldStore = DefaultsFoldStore()) {
         self.core = core
         self.paired = paired
+        foldStore = folds
+        self.folds = folds.load()
+    }
+
+    /// Opens or shuts a group, and keeps it so.
+    func fold(_ key: String, open: Bool) {
+        folds[key] = open
+        foldStore.save(key, open: open)
     }
 
     /// Watches the sessions until the calling task is cancelled.

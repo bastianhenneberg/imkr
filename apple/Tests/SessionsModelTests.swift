@@ -41,4 +41,16 @@ struct SessionsModelTests {
         watching.cancel()
         await watching.value
     }
+
+    /// A group opened or shut stays so: kept in the store, and read from it by the next list.
+    @Test func aFoldIsKeptAcrossLaunches() {
+        let store = FakeFoldStore()
+        let model = SessionsModel(core: core, paired: paired, folds: store)
+        #expect(model.folds.isEmpty, "every group as it starts")
+        model.fold("closed:proofbox", open: true)
+        model.fold("session::work", open: false)
+        #expect(model.folds == ["closed:proofbox": true, "session::work": false])
+        let next = SessionsModel(core: core, paired: paired, folds: store)
+        #expect(next.folds == ["closed:proofbox": true, "session::work": false])
+    }
 }

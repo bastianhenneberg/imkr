@@ -1,106 +1,133 @@
 import ImkrCore
 import SwiftUI
 
-/// Pairing: the link `imkr remote pair` shows, scanned or pasted, then a
-/// confirmation that names the machine and its certificate.
+/// Pairing, as the Android app lays it out (pairing/PairScreen.kt): the link
+/// `imkr remote pair` shows, pasted or scanned, then a confirmation that names
+/// the machine, its certificate and this device.
 struct PairView: View {
     @Bindable var model: PairModel
     @State private var scanning = false
 
     var body: some View {
-        NavigationStack {
-            Form {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Pair with a machine")
+                    .font(.largeTitle)
+                    .foregroundStyle(Honey.text.color)
                 if let link = model.link {
                     confirmation(of: link)
                 } else {
-                    linkSection
+                    linkEntry
                 }
                 if let problem = model.problem {
-                    Section {
-                        Text(problem)
-                            .foregroundStyle(.red)
-                            .accessibilityIdentifier("pair.problem")
-                    }
+                    Text(problem)
+                        .foregroundStyle(Honey.danger.color)
+                        .accessibilityIdentifier("pair.problem")
                 }
             }
-            .navigationTitle("Pair with a machine")
-            .sheet(isPresented: $scanning) {
-                QRScannerView(
-                    found: { text in
-                        scanning = false
-                        model.scanned(text)
-                    },
-                    failed: {
-                        scanning = false
-                        model.scanFailed()
-                    }
-                )
-                .ignoresSafeArea()
-            }
+            .padding(24)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .background(Honey.background.color)
+        .sheet(isPresented: $scanning) {
+            QRScannerView(
+                found: { text in
+                    scanning = false
+                    model.scanned(text)
+                },
+                failed: {
+                    scanning = false
+                    model.scanFailed()
+                }
+            )
+            .ignoresSafeArea()
         }
     }
 
-    private var linkSection: some View {
-        Section {
-            TextField("http://…/pair?code=…", text: $model.linkText, axis: .vertical)
+    @ViewBuilder
+    private var linkEntry: some View {
+        Text("On the machine, run “imkr remote pair” and scan its QR code, or paste the link it shows here.")
+            .foregroundStyle(Honey.text.color)
+        OutlinedField(label: "Pairing link", problem: model.linkProblem.map { words(for: $0) }) {
+            // The code is a secret: nothing the keyboard learns.
+            TextField("", text: $model.linkText, prompt: Text("http://…/pair?code=…"))
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .keyboardType(.URL)
+                .submitLabel(.next)
+                .onSubmit(model.readLink)
                 .accessibilityIdentifier("pair.link")
-            Button("Read link", action: model.readLink)
-                .disabled(model.linkText.isEmpty)
-                .accessibilityIdentifier("pair.read")
-            if QRScannerView.canScan {
-                Button("Scan QR code", systemImage: "qrcode.viewfinder") {
-                    scanning = true
-                }
+        }
+        if let linkProblem = model.linkProblem {
+            Text(words(for: linkProblem))
+                .font(.footnote)
+                .foregroundStyle(Honey.danger.color)
+                .accessibilityIdentifier("pair.linkProblem")
+        }
+        Button(action: model.readLink) {
+            Text("Continue").frame(maxWidth: .infinity)
+        }
+        .buttonStyle(FilledButton())
+        .disabled(model.linkText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        .accessibilityIdentifier("pair.read")
+        if QRScannerView.canScan {
+            Button {
+                scanning = true
+            } label: {
+                Label("Scan QR code", systemImage: "qrcode.viewfinder").frame(maxWidth: .infinity)
             }
-            if let linkProblem = model.linkProblem {
-                Text(words(for: linkProblem))
-                    .foregroundStyle(.red)
-                    .accessibilityIdentifier("pair.linkProblem")
-            }
-        } header: {
-            Text("Pairing link")
-        } footer: {
-            Text("On your machine, run imkr remote pair: scan its QR code, or paste the link it prints.")
+            .buttonStyle(OutlinedButton())
         }
     }
 
+    @ViewBuilder
     private func confirmation(of link: PairLink) -> some View {
-        Section {
-            LabeledContent("Machine", value: "\(link.host):\(link.port)")
-            if let fingerprint = link.fingerprint {
-                LabeledContent("Certificate (SHA-256)") {
-                    Text(shown(fingerprint))
-                        .font(.caption.monospaced())
-                        .multilineTextAlignment(.trailing)
-                }
-            } else {
-                Text("No certificate: plain HTTP, only to this device or inside a VPN.")
-                    .foregroundStyle(.secondary)
+        // As text: a number would be grouped by the locale ("4,658").
+        Text("Pair with the machine at \(link.host), port \(String(link.port))?")
+            .foregroundStyle(Honey.text.color)
+        if let fingerprint = link.fingerprint {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Certificate (SHA-256), as imkr remote pair printed it:")
+                    .font(.footnote)
+                    .foregroundStyle(Honey.muted.color)
+                Text(shown(fingerprint))
+                    .font(.caption.monospaced())
+                    .foregroundStyle(Honey.text.color)
+                    .textSelection(.enabled)
             }
-            TextField("This device's name", text: $model.deviceName)
+        } else {
+            Text("No certificate: plain HTTP, only to this device or inside a VPN.")
+                .font(.footnote)
+                .foregroundStyle(Honey.muted.color)
+        }
+        OutlinedField(label: "Name for this phone", problem: nil) {
+            TextField("", text: $model.deviceName)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
+                .textContentType(nil)
+                .disabled(model.pairing)
                 .accessibilityIdentifier("pair.name")
+        }
+        Text("The machine lists this phone under this name: the phone's, not the machine's.")
+            .font(.footnote)
+            .foregroundStyle(Honey.muted.color)
+        HStack(spacing: 12) {
+            Button("Other link", action: model.editLink)
+                .buttonStyle(OutlinedButton())
+                .disabled(model.pairing)
             Button {
                 Task { await model.confirm() }
             } label: {
                 if model.pairing {
-                    ProgressView()
+                    ProgressView().tint(Honey.onAccent.color)
                 } else {
                     Text("Pair")
                 }
             }
-            .disabled(model.pairing)
+            .buttonStyle(FilledButton())
+            .disabled(model.pairing || model.deviceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             .accessibilityIdentifier("pair.confirm")
-            Button("Other link", role: .cancel, action: model.editLink)
-                .disabled(model.pairing)
-        } header: {
-            Text("Pair with this machine?")
-        } footer: {
-            Text("The certificate must match what imkr remote pair printed.")
         }
     }
 
@@ -122,5 +149,58 @@ struct PairView: View {
             rest = rest.dropFirst(2)
         }
         return pairs.joined(separator: ":")
+    }
+}
+
+/// A field with its label above and an outline, red while `problem` says what is wrong.
+private struct OutlinedField<Field: View>: View {
+    let label: LocalizedStringKey
+    let problem: String?
+    @ViewBuilder let field: Field
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label)
+                .font(.footnote)
+                .foregroundStyle((problem == nil ? Honey.muted : Honey.danger).color)
+            field
+                .foregroundStyle(Honey.text.color)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 14)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6)
+                        .strokeBorder((problem == nil ? Honey.muted : Honey.danger).color, lineWidth: 1))
+        }
+    }
+}
+
+/// Android's filled button: honey, its text black, rounded ends.
+struct FilledButton: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.body.weight(.medium))
+            .padding(.horizontal, 24)
+            .frame(minHeight: 44)
+            .foregroundStyle((enabled ? Honey.onAccent : Honey.muted).color)
+            .background(Capsule().fill(enabled ? Honey.accent.color : Honey.subtle.color))
+            .opacity(configuration.isPressed ? 0.8 : 1)
+    }
+}
+
+/// Android's outlined button: an outline, its text in honey.
+struct OutlinedButton: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.body.weight(.medium))
+            .padding(.horizontal, 24)
+            .frame(minHeight: 44)
+            .foregroundStyle((enabled ? Honey.accent : Honey.muted).color)
+            .overlay(Capsule().strokeBorder(Honey.muted.color, lineWidth: 1))
+            .contentShape(Capsule())
+            .opacity(configuration.isPressed ? 0.6 : 1)
     }
 }
