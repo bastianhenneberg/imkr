@@ -31,6 +31,10 @@ sidebar, a server/client split over a Unix socket, and an optional phone view (`
 - Every `unsafe` block carries a `// SAFETY:` comment; clippy denies undocumented ones.
 - Nothing secret on a command line: argv is readable by every account on the machine.
   Pass message text and webhook addresses on stdin.
+- imkr is meant to run on Windows later; today Linux and macOS. Put new platform-dependent
+  code (processes, signals, paths, PTYs, sockets, shell calls) behind one named place instead
+  of scattering it, and between equal dependencies pick the one that supports Windows. No
+  Windows code yet — just nothing that rules it out.
 
 ## Tests that start the app or a PTY
 
@@ -42,23 +46,36 @@ Tests must never reach the real desktop:
   `WAYLAND_DISPLAY`, `XAUTHORITY`.
 - Use a private `XDG_RUNTIME_DIR` and an own HOME/config/state/socket world.
 - Check that the fake resolves before any app process starts.
+- A test world started by hand (to try a change in the real app) gets its own socket and an
+  environment without the caller's imkr variables: `env -u IMKR -u IMKR_SOCKET -u IMKR_SESSION
+  -u IMKR_PANE …`. Stop its server through that socket or by a checked PID, never with a bare
+  `imkr kill-server`, which reaches the server you run in.
+- Delete through a variable only with a guard: `rm -rf "${D:?}"/x`, never `rm -rf $D/x`.
 
 ## Commands
 
 ```bash
 cargo run                       # start; Ctrl+B q quit menu, Ctrl+B d detach
 cargo run -- kill-server        # stop the server
-cargo fmt --check
-cargo clippy --all-targets --locked -- -D warnings
-cargo test --locked
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
 cargo deny check
 cargo shear
+python3 tests/mobile_api.py     # after cargo build: the API the phone apps use
 ```
+
+The workspace builds big test binaries; on a shared machine cap the jobs
+(`CARGO_BUILD_JOBS=4`).
 
 ## Conventions
 
 - Code, comments and docs in English.
-- A change comes with a test that fails without it.
+- A change comes with a test that fails without it: take the fix back once and watch the
+  test fail, for every new check or guard.
+- Commits follow Conventional Commits (`feat(android): …`, `fix(cli): …`).
+- `CHANGELOG.md`: add your lines under an `## Unreleased` heading at the top (create it if
+  it is missing); the version is set when a release is cut.
 - Docs: `README.md` is the landing page (short: pitch, install, first steps, links).
   Sources live in `docs/src/` (Markdown); `python3 docs/build.py` builds the site
   `docs/*.html`. Describe new features in `docs/src/`, build, and commit both.

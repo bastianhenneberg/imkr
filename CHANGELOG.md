@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- For contributors: the repository brings a project role `android` (`.imkr/roles/android.md`),
+  so `imkr spawn NAME --role builder+android` works in it: the Android skills to load and the
+  app's rules (its gate, no Google services, `FLAG_SECURE`, one build and a small emulator at a
+  time). The conventions for every change — Conventional Commits, changelog lines under
+  "Unreleased", a counter-proof for each new check, platform code behind one place, test worlds
+  with their own socket — are now in `AGENTS.md`, where every agent and contributor reads them.
+
 ## 0.21.201 — 2026-12-16
 
 - Android app: text in a pane can be marked and copied. A long press marks the word under the

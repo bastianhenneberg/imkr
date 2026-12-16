@@ -759,4 +759,56 @@ mod tests {
             );
         }
     }
+
+    /// The roles this repository brings for its own bees: `builder+android`
+    /// resolves with the project's android role, its rules and skills in
+    /// the text, and no role names a place or a person of one machine.
+    #[test]
+    fn the_repositorys_own_roles_read() {
+        let places = Places {
+            user: None,
+            project: Some(Path::new(env!("CARGO_MANIFEST_DIR")).join(".imkr/roles")),
+        };
+        let chosen = choose(&places, "builder+android").unwrap();
+        let layers: Vec<(&str, Layer)> = chosen
+            .roles
+            .iter()
+            .map(|r| (r.name.as_str(), r.layer))
+            .collect();
+        assert_eq!(
+            layers,
+            [("builder", Layer::BuiltIn), ("android", Layer::Project)]
+        );
+        assert_eq!(
+            chosen.skills,
+            ["android-app-setup", "rust-mobile-core", "android-security"]
+        );
+        let text = chosen.text();
+        for rule in [
+            "android/build.sh",
+            "Firebase",
+            "FLAG_SECURE",
+            "pgrep -x",
+            "-memory 2048",
+        ] {
+            assert!(text.contains(rule), "{rule}: {text}");
+        }
+        for listed in list_all(&places).unwrap() {
+            let Some(path) = listed.role.path else {
+                continue;
+            };
+            let raw = std::fs::read_to_string(&path).unwrap();
+            for private in [
+                "codingmachine",
+                "macmachine",
+                "laptop",
+                "desktop",
+                "Bastian",
+                "AI Brain",
+                "/home/",
+            ] {
+                assert!(!raw.contains(private), "{}: {private}", path.display());
+            }
+        }
+    }
 }
