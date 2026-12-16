@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Tests: `tests/review_bee.py` no longer ends in an `IndexError` under load. It saw the review
+  bee take its briefing and then read the fake agent's record a second time; the fake rewrites
+  that file on every key (the server sends Enter again for a while), truncating it first, so the
+  second read could find no prompt. The fake now writes beside and renames, the test checks the
+  one read that showed the prompt, and a missing prompt, briefing path or commands section is a
+  FAIL that says what it waited for (#1877).
+
 ## 0.21.203 — 2026-12-16
 
 - Android app: a tap on a link in a pane opens a small menu at it with the address it leads to,

@@ -36,9 +36,12 @@ imkr = os.environ['REVIEW_TEST_IMKR']
 tty.setraw(0)
 buf = ''; accepted = []
 def save():
-    (root/'observed.json').write_text(json.dumps({
+    # Written beside and renamed over: the test reads it while this runs.
+    tmp = root/'observed.json.tmp'
+    tmp.write_text(json.dumps({
         'accepted': accepted, 'cwd': os.getcwd(),
         'target': os.environ.get('CARGO_TARGET_DIR')}))
+    os.replace(tmp, root/'observed.json')
 def hook(state, event, **more):
     payload = dict(hook_event_name=event, session_id='session-'+name, **more)
     subprocess.run([imkr, 'status', state], input=json.dumps(payload),
@@ -97,6 +100,12 @@ results = []
 def check(label, ok, detail=''):
     results.append((label, ok))
     print(('PASS ' if ok else 'FAIL ') + label + ('' if ok else f'\n     {detail}'), flush=True)
+
+
+def section(text, start, end):
+    """The part of `text` between headings `start` and `end`; '' without `start`."""
+    _, found, rest = text.partition(start)
+    return rest.partition(end)[0] if found else ''
 
 
 def git(repo, *args):
@@ -167,10 +176,12 @@ def run(binary):
                 return {'accepted': []}
 
         def until(predicate, seconds):
+            """Polls `predicate` up to `seconds`; returns its first true value, else its last."""
             deadline = time.monotonic() + seconds
             while time.monotonic() < deadline:
-                if predicate():
-                    return True
+                value = predicate()
+                if value:
+                    return value
                 time.sleep(.3)
             return predicate()
 
@@ -246,27 +257,39 @@ def run(binary):
                   and git(tree, 'branch', '--show-current') == '')
             check("(3) another bee's open change is not in it",
                   (tree / 'lib.rs').read_text() == 'three\n')
-            got = until(lambda: observed('rev')['accepted'], 30)
-            seen = observed('rev')
-            check('(3) the bee got the briefing as its first message', got
-                  and 'Read your briefing and work through it (task #10628):' in seen['accepted'][0],
-                  seen)
+            # The snapshot that showed a prompt is the one checked: a second
+            # read could meet the fake writing again (the server sends Enter
+            # again for a while).
+            def took_a_prompt():
+                now = observed('rev')
+                return now if now['accepted'] else None
+
+            waited = 30
+            seen = until(took_a_prompt, waited) or observed('rev')
+            first = seen['accepted'][0] if seen['accepted'] else ''
+            check('(3) the bee got the briefing as its first message',
+                  'Read your briefing and work through it (task #10628):' in first,
+                  seen if first else f'waited {waited} s for the fake agent to take a prompt '
+                  f"(accepted in {root / 'agents' / 'rev' / 'observed.json'}), none came: {seen}")
             check('(3) the bee runs in the review tree',
                   Path(seen.get('cwd', '')).resolve() == tree.resolve(), seen.get('cwd'))
             target = root / 'dev' / '.worktrees' / 'app' / '.review-target'
             check('(3) Rust builds beside, not in the main target',
                   seen.get('target') == str(target) and target.is_dir(), seen.get('target'))
-            brief_path = Path(seen['accepted'][0].rsplit(': ', 1)[1]) if got else Path('/none')
-            brief = brief_path.read_text() if brief_path.exists() else ''
+            brief_path = Path(first.rsplit(': ', 1)[1]) if ': ' in first else None
+            brief = brief_path.read_text() if brief_path and brief_path.exists() else ''
             check('(3) the briefing is kept for its owner only',
-                  brief_path.exists() and (brief_path.stat().st_mode & 0o777) == 0o600,
-                  seen['accepted'])
+                  brief_path is not None and brief_path.exists()
+                  and (brief_path.stat().st_mode & 0o777) == 0o600,
+                  f'no briefing path after ": " in the first prompt: {first!r}' if brief_path is None
+                  else f'{brief_path} missing or not 0600: {seen["accepted"]}')
+            commands = section(brief, '## Prüfbefehle', '## Ablauf')
             check('(3) range fixed to ids, rules and commands named',
                   f'{base}..{last}' in brief and 'AGENTS.md' in brief
                   and '`CI=1 cargo test` — aus AGENTS.md:5' in brief
-                  and '`CI=1 cargo fmt --check`' in brief and 'npm run dev' not in brief.split('## Prüfbefehle')[1].split('## Ablauf')[0],
-                  brief[:3000])
-            commands = brief.split('## Prüfbefehle')[1].split('## Ablauf')[0] if brief else ''
+                  and '`CI=1 cargo fmt --check`' in brief
+                  and commands != '' and 'npm run dev' not in commands,
+                  brief[:3000] if brief else f'no briefing read (path {brief_path})')
             check("(3) read from the reviewed commit, not the shared tree's open change",
                   'secret-check' not in brief
                   and f'`{tree / "AGENTS.md"}`' in brief, commands)
