@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.208 — 2026-12-17
 
 - iPhone app: the Android app's icon (drawn from its launcher vectors by `apple/appicon.py`), on the
   home screen and in every notification, instead of iOS's blank one.
