@@ -14,7 +14,7 @@ Run: cargo build && python3 tests/sessions_hosts.py
 Guard (AGENTS.md): notifications off, notify-send and ssh shims first on PATH, buses pointed
 at sockets that do not exist, no DISPLAY/WAYLAND, own HOME/XDG/runtime, no IMKR_*.
 """
-import http.client, json, os, shutil, socket, subprocess, sys, tempfile, time, tomllib
+import http.client, json, os, re, shutil, socket, subprocess, sys, tempfile, time, tomllib
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -245,13 +245,22 @@ try:
           and not any(d.startswith('.') for d in said.get('dirs', [])), (status, said))
 
     # Refused before anything starts or goes to ssh.
-    before = ssh_log.read_text()
-    for body in ({'dir': str(a / 'projects') + '/alpha; touch /tmp/x'},
-                 {'host': 'boxb', 'dir': '~/proj$(touch pwned)'},
-                 {'host': 'boxb', 'dir': '~/`id`'}):
+    # A's server asks its hosts through ssh on its own (sessions every 5 s,
+    # hive and archive export every minute), so the window may hold its
+    # calls: count only what these requests would send, a `start` or `dirs`
+    # or one of the folders.
+    refused = ({'dir': str(a / 'projects') + '/alpha; touch /tmp/x'},
+               {'host': 'boxb', 'dir': '~/proj$(touch pwned)'},
+               {'host': 'boxb', 'dir': '~/`id`'})
+    def from_refused(line):
+        return (re.search(r'exec imkr (start|dirs)\b', line) is not None
+                or any(body['dir'].split('/')[-1] in line for body in refused))
+    before = len(ssh_log.read_text())
+    for body in refused:
         status, said = api('/api/start', body, token)
         check(f'a folder with shell characters is refused: {body["dir"]}', status == 400, (status, said))
-    check('nothing of it went to ssh', ssh_log.read_text() == before, ssh_log.read_text()[len(before):])
+    window = ssh_log.read_text()[before:].splitlines()
+    check('nothing of it went to ssh', not any(map(from_refused, window)), '\n'.join(window))
     check('nothing of it started', running(env_a) == ['awork'] and running(env_b) == ['bwork'],
           (running(env_a), running(env_b)))
 

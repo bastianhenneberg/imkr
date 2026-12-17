@@ -23,6 +23,14 @@ import time
 import tomllib
 
 
+class Failure(AssertionError):
+    """A wait that timed out, with what the panes showed then."""
+
+    def __init__(self, message, shown):
+        super().__init__(message)
+        self.shown = shown
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary', default='target/debug/imkr')
@@ -150,22 +158,42 @@ trust_level = "trusted"
     def notes(session):
         return json.loads(run('mail', '--json', session=session))['notes']
 
+    sessions = ['hooked', 'untrusted']
+    started_sessions = []
+
     def until(test, label, seconds=20):
         deadline = time.monotonic() + seconds
         while time.monotonic() < deadline:
             if test():
                 return
             time.sleep(.2)
-        raise AssertionError(f'Timed out: {label}; received={received}')
+        shown = {}
+        for session in started_sessions:
+            try:
+                shown[session] = screen(session)
+            except (AssertionError, subprocess.TimeoutExpired) as e:
+                shown[session] = f'(could not read it: {e})'
+        raise Failure(f'Timed out: {label}; received={dict(received)}', shown)
 
-    def key(session, raw):
-        # Raw keys, not `send`: that frames text as a paste for Codex.
+    def key(session, raw, done, label):
+        # Raw keys, not `send`: that frames text as a paste for Codex, and
+        # `send --key` waits while a pane asks for rights. `tap` streams
+        # until it is stopped, so it stays open until the key shows its
+        # effect: a fixed while (2 s) lost keys when tap was slow to start.
+        tap = subprocess.Popen([binary, 'tap', session + '/0'], env=env, text=True,
+                               stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL)
         try:
-            subprocess.run([binary, 'tap', session + '/0'], env=env, timeout=2, text=True,
-                           capture_output=True,
-                           input=json.dumps({'input': base64.b64encode(raw).decode()}) + '\n')
-        except subprocess.TimeoutExpired:
-            pass
+            tap.stdin.write(json.dumps({'input': base64.b64encode(raw).decode()}) + '\n')
+            tap.stdin.flush()
+            until(done, label, seconds=60)
+        finally:
+            tap.kill()
+            tap.wait()
+
+    def selected(session):
+        found = re.search(r'› (\d)\. ', screen(session))
+        return int(found.group(1)) if found else None
 
     def start(session, trust, codex_home):
         # Codex keeps the trust in its config.toml: one CODEX_HOME each.
@@ -173,19 +201,22 @@ trust_level = "trusted"
             '--no-daemon', '-C', str(root / 'work'),
             '--dangerously-bypass-approvals-and-sandbox', session=session,
             codex_home=codex_home)
-        until(lambda: 'Hooks need review' in screen(session), session + ' hook review')
+        started_sessions.append(session)
+        until(lambda: 'Hooks need review' in screen(session), session + ' hook review',
+              seconds=60)
         (root / (session + '-review.txt')).write_text(screen(session))
-        # 2. Trust all and continue / 3. Continue without trusting.
-        for raw in [b'\x1b[B'] * (1 if trust else 2) + [b'\r']:
-            key(session, raw)
-            time.sleep(1)
-        until(lambda: 'Ask Codex to do anything' in screen(session), session + ' composer')
+        # 2. Trust all and continue / 3. Continue without trusting. Each
+        # key once, and the next only after the selection moved.
+        for choice in range(2, 4 if not trust else 3):
+            key(session, b'\x1b[B', lambda: selected(session) == choice,
+                f'{session} option {choice} selected')
+        key(session, b'\r', lambda: 'Ask Codex to do anything' in screen(session),
+            session + ' composer')
 
     def answered(session, marker):
         until(lambda: 'ACK' in screen(session) and marker in screen(session), marker)
         until(lambda: state(session) in ('idle', 'done'), session + ' idle')
 
-    sessions = ['hooked', 'untrusted']
     try:
         out = subprocess.run([binary, 'hooks', '--install'], env=env, text=True,
                              capture_output=True, timeout=30)
@@ -286,4 +317,10 @@ trust_level = "trusted"
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except Failure as failure:
+        print(f'FAIL: {failure}', flush=True)
+        for session, text in failure.shown.items():
+            print(f'--- {session} showed:\n{text}', flush=True)
+        raise SystemExit(1)
