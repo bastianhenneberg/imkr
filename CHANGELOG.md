@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.209 — 2026-12-17
 
 - Docs: `imkr new --start -- COMMAND` without `--window` gives the command a pane beside the
   empty shell a new session starts with; only `--window 0` puts it in that shell's place, as pane
