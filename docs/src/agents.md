@@ -157,7 +157,9 @@ OSC 9 to the terminal, or none) and shows up in the control bar as well.
 `--start` starts the session first if it does not run yet, which is how an agent gives another
 one a session of its own. Together with `--window 0` the command then takes the place of the
 empty shell a new session starts with: one window, one pane, the agent in it, reachable as
-`session/1`. In a session that already runs, `--window 0` opens a window of its own as before.
+`session/0` (it is typed into that shell, which waits under it). Without `--window` the command gets a pane of its own beside
+the empty shell (`session/1`), as `new` does in any session. In a session that already runs,
+`--window 0` opens a window of its own as before.
 
 ### Sessions started for an agent
 

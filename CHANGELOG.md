@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Docs: `imkr new --start -- COMMAND` without `--window` gives the command a pane beside the
+  empty shell a new session starts with; only `--window 0` puts it in that shell's place, as pane
+  0 (the docs named it `session/1`) (#1887).
+
 ## 0.21.208 — 2026-12-17
 
 - iPhone app: the Android app's icon (drawn from its launcher vectors by `apple/appicon.py`), on the

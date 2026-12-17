@@ -433,7 +433,9 @@ For scripts and agents:
                                         starts the session first if it does not
                                         run, and with window 0 the command then
                                         takes the place of the empty shell it
-                                        starts with, in window 1. --by ADDRESS
+                                        starts with, in window 1 (typed into
+                                        it); without --window it gets a pane
+                                        beside that shell. --by ADDRESS
                                         marks the session as started for that
                                         pane (`machine:session/pane`): the
                                         lists show it under its orchestrator.

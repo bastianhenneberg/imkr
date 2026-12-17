@@ -329,7 +329,9 @@ OSC 9 to the terminal, or none) and shows up in the control bar as well.</p>
 <p><code>--start</code> starts the session first if it does not run yet, which is how an agent gives another
 one a session of its own. Together with <code>--window 0</code> the command then takes the place of the
 empty shell a new session starts with: one window, one pane, the agent in it, reachable as
-<code>session/1</code>. In a session that already runs, <code>--window 0</code> opens a window of its own as before.</p>
+<code>session/0</code> (it is typed into that shell, which waits under it). Without <code>--window</code> the command gets a pane of its own beside
+the empty shell (<code>session/1</code>), as <code>new</code> does in any session. In a session that already runs,
+<code>--window 0</code> opens a window of its own as before.</p>
 <h3 id="sessions-started-for-an-agent">Sessions started for an agent</h3>
 <p>An agent that opens a session for each of its workers leaves a mark on them, so that a list of
 twelve sessions still says which belongs to whom:</p>
