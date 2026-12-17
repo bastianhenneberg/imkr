@@ -47,6 +47,9 @@ final class FakeCore: Core, @unchecked Sendable {
     let paneWatch = FakePaneWatch()
     /// The sizes panes were watched at.
     let fits = Locked<[PaneFit?]>([])
+    let listener = FakeListener()
+    /// The kinds and the event to come back after that each live connection was opened with.
+    let listened = Locked<[([NoticeKind], UInt64?)]>([])
 
     func parsePairLink(_ text: String) throws -> PairLink {
         try parsed.get.get()
@@ -70,7 +73,49 @@ final class FakeCore: Core, @unchecked Sendable {
         return paneWatch
     }
 
+    func listen(_ paired: Paired, kinds: [NoticeKind], after: UInt64?) -> any ListenerProtocol {
+        listened.update { $0.append((kinds, after)) }
+        return listener
+    }
+
     func dictationLimitSeconds() -> Int { 120 }
+}
+
+/// The live connection: what the test queues, one per `next`; stopped, `Stopped`.
+final class FakeListener: ListenerProtocol, @unchecked Sendable {
+    let feed = Feed<LiveEvent>()
+
+    func give(_ event: LiveEvent) { feed.give(.success(event)) }
+
+    func next() throws -> LiveEvent {
+        guard let event = try feed.take() else { throw LiveError.Stopped }
+        return event
+    }
+
+    func retryNow() {}
+    func stop() { feed.stop() }
+}
+
+/// The phone's notifications: what was posted, and what the person answers.
+final class FakeNotifications: Notifications, @unchecked Sendable {
+    let now = Locked<NoticePermission>(.allowed)
+    /// What the person answers the system's question with.
+    let answer = Locked(true)
+    let asked = Locked(0)
+    let posted = Locked<[ShownNotice]>([])
+
+    func permission() async -> NoticePermission { now.get }
+
+    func ask() async -> Bool {
+        asked.update { $0 += 1 }
+        let yes = answer.get
+        now.set(yes ? .allowed : .refused)
+        return yes
+    }
+
+    func post(_ shown: ShownNotice) async {
+        posted.update { $0.append(shown) }
+    }
 }
 
 final class FakeStore: PairingStore, @unchecked Sendable {
@@ -188,6 +233,8 @@ final class FakeClient: ImkrClientProtocol, @unchecked Sendable {
     let answered = Locked<[(UInt32, String)]>([])
     /// What `questions` and `answerQuestion` give.
     let boardRead = Locked<Result<SessionBoard, ClientError>>(.failure(.TooOld))
+    /// How often the board was read.
+    let boardReads = Locked(0)
     let answering = Locked<Result<Void, ClientError>>(.success(()))
     /// The folders asked for, by machine and folder, and what each listing gives.
     let foldersAsked = Locked<[String]>([])
@@ -252,7 +299,10 @@ final class FakeClient: ImkrClientProtocol, @unchecked Sendable {
         }
         return notes.get
     }
-    func questions(host: String?, session: String) throws -> SessionBoard { try boardRead.get.get() }
+    func questions(host: String?, session: String) throws -> SessionBoard {
+        boardReads.update { $0 += 1 }
+        return try boardRead.get.get()
+    }
     /// The sizes the pane was read at, and what reading gives.
     let readsAt = Locked<[PaneFit?]>([])
     let reading = Locked<Result<PaneScreen, ClientError>>(.failure(.TooOld))

@@ -12,8 +12,13 @@ prints the link as `LINK <url>`. A new code replaces the last one, so a test tha
 gets a fresh link from `LINKS <url>`: each GET there opens a new code and answers with its link.
 The machine turns speech into text with a fake speech-to-text service in the form of a FastAPI
 Whisper service (as tests/mobile_api.py's): it hears "Der Keeper soll die Pane rebasen." in every
-recording. It runs until it is sent SIGTERM or SIGINT, then stops its servers through its own socket and
-deletes the world.
+recording. For the notifications' tests it makes events happen on request: each GET of `/notice?kind=K`
+(`blocked`, `failed`, `done`, `account`) starts a session `alarmN` whose agent is a fake Claude Code and
+makes that happen to it, as Claude Code's hooks report it (an account event: the fake shows Claude Code's
+dialog about another account), and answers with the session's name; each GET of `/ask?text=T` adds the
+question T to `keep`'s board and answers with its number (`F3`); `/close?session=alarmN` ends such a
+session again. It runs until it is sent SIGTERM or SIGINT, then stops its servers through its own socket
+and deletes the world.
 
 Run: python3 apple/testworld.py   (apple/build.sh does; IMKR_BIN names another imkr)
 
@@ -31,6 +36,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 from pathlib import Path
 
 IMKR = shutil.which(os.environ.get('IMKR_BIN', 'imkr'))
@@ -124,14 +130,75 @@ def pair_link():
                 if 'Open on the device' in line)
 
 
+# A fake Claude Code: named `claude`, so imkr takes it for one (its argv); echoes what is typed.
+# With --owner it shows the dialog Claude Code shows when the session belongs to another account.
+FAKE_CLAUDE = r'''
+import sys
+print('This session belongs to another account.' if '--owner' in sys.argv else 'CLAUDE', flush=True)
+for line in sys.stdin:
+    print(line, end='', flush=True)
+'''
+alarms = []
+alarms_lock = threading.Lock()
+
+
+def alarm(kind):
+    """Starts a session whose fake Claude Code `kind`s (blocked, failed, done, account): its name."""
+    with alarms_lock:
+        name = f'alarm{len(alarms) + 1}'
+        alarms.append(name)
+    fake = ['python3', str(root / 'claude')] + (['--owner'] if kind == 'account' else [])
+    pane = start(name, *fake)
+
+    def status(state):
+        r = cli('-s', name, 'status', state, '--pane', pane, '--agent', 'claude')
+        assert r.returncode == 0, r.stderr
+
+    if kind in ('blocked', 'failed'):
+        status(kind)
+    elif kind == 'done':
+        # Done is the end of a turn: something typed reached it, it worked, it went quiet.
+        status('idle')
+        r = cli('-s', name, 'send', '--pane', pane, '--append', 'go')
+        assert r.returncode == 0, r.stderr
+        status('working')
+        time.sleep(1)
+        status('idle')
+    return name
+
+
+def ask(text):
+    """Adds `text` to `keep`'s board: its number, e.g. F3."""
+    r = cli('-s', 'keep', 'question', 'add', text)
+    assert r.returncode == 0, r.stderr
+    return r.stdout.strip()
+
+
 class Links(http.server.BaseHTTPRequestHandler):
-    """GET /link: a fresh pairing link, for a UI test that pairs again."""
+    """GET /link: a fresh pairing link, for a UI test that pairs again; /notice and /ask: an event."""
 
     def do_GET(self):
-        if self.path != '/link':
-            self.send_error(404)
+        path, _, query = self.path.partition('?')
+        asked = dict(urllib.parse.parse_qsl(query))
+        try:
+            if path == '/link':
+                body = pair_link()
+            elif path == '/notice' and asked.get('kind') in ('blocked', 'failed', 'done', 'account'):
+                body = alarm(asked['kind'])
+            elif path == '/ask' and asked.get('text'):
+                body = ask(asked['text'])
+            elif path == '/close' and asked.get('session') in alarms:
+                r = cli('-s', asked['session'], 'kill-server')
+                assert r.returncode == 0, r.stderr
+                body = 'closed'
+
+            else:
+                self.send_error(404)
+                return
+        except AssertionError as e:
+            self.send_error(500, str(e).replace('\n', ' '))
             return
-        body = pair_link().encode()
+        body = body.encode()
         self.send_response(200)
         self.send_header('Content-Type', 'text/plain')
         self.send_header('Content-Length', str(len(body)))
@@ -189,6 +256,7 @@ try:
         r = cli('-s', 'wins', *args)
         assert r.returncode == 0, r.stderr
     (root / 'links.py').write_text(LINKS)
+    (root / 'claude').write_text(FAKE_CLAUDE)
     start('links', 'python3', str(root / 'links.py'))
     noted = start('notes', 'sh', '-c', 'echo NOTES; exec cat')
     r = cli('-s', 'notes', 'status', 'idle', '--pane', noted, '--agent', 'claude')
@@ -220,6 +288,6 @@ finally:
         remote.terminate()
         remote.wait(timeout=5)
     # Through the world's own sockets (its XDG_RUNTIME_DIR is private): each session has its server.
-    for name in ('work', 'keep', 'spare', 'wins', 'links', 'sizes', 'notes'):
+    for name in ('work', 'keep', 'spare', 'wins', 'links', 'sizes', 'notes', *alarms):
         cli('-s', name, 'kill-server')
     shutil.rmtree(folder, ignore_errors=True)

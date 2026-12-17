@@ -14,6 +14,13 @@ struct WindowRoute: Hashable, Sendable {
         self.selected = selected
     }
 
+    /// The pane a tapped notification names, alone: the window's tabs come
+    /// with the sessions, once watched.
+    init(_ address: PaneAddress) {
+        panes = [address]
+        selected = address.pane
+    }
+
     /// A session just started: its first pane, under what it runs (Android
     /// names it "Agent" or "Shell" until the list shows the program).
     init(started: StartedSession, program: String) {

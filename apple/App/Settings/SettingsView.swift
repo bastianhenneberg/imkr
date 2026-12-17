@@ -9,19 +9,33 @@ struct SettingsFacts: Hashable, Sendable {
     let version: String
 }
 
-/// The app's settings, one row each: the symbols' legend; unpairing set apart
-/// below it, as what cannot be undone here; under it the app's version and
-/// the pairing. Android's notification row comes with the iPhone's
-/// notifications.
+/// The app's settings, one row each: notifications, the symbols' legend;
+/// unpairing set apart below them, as what cannot be undone here; under it
+/// the app's version and the pairing.
 struct SettingsView: View {
     let facts: SettingsFacts
+    let notices: NoticesModel
     let onUnpair: () -> Void
     @State private var asking = false
     @State private var legend = false
+    @State private var notifying = false
 
     var body: some View {
         List {
             Section {
+                Button {
+                    notifying = true
+                } label: {
+                    SettingsRow(
+                        title: String(localized: "Notifications"),
+                        detail: notices.choice.on ? String(localized: "On") : String(localized: "Off")
+                    ) {
+                        SymbolText(
+                            glyph: notices.choice.on ? Glyphs.notices : Glyphs.noticesOff, color: Honey.text,
+                            size: 20)
+                    }
+                }
+                .accessibilityIdentifier("settings.notices")
                 Button {
                     legend = true
                 } label: {
@@ -73,6 +87,10 @@ struct SettingsView: View {
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.inline)
         .imkrBar()
+        .sheet(isPresented: $notifying) {
+            // Whole: what the iPhone allows stands under the switches.
+            NoticesView(model: notices)
+        }
         .sheet(isPresented: $legend) {
             NavigationStack {
                 ScrollView {

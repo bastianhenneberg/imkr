@@ -22,6 +22,10 @@ protocol Core: Sendable {
     /// at its first `next()`.
     func watchPane(_ paired: Paired, at address: PaneAddress, fit: PaneFit?) -> any PaneWatchProtocol
 
+    /// The live connection for notifications: `kinds` (a test always comes),
+    /// from after the event `after` on, or from now; it connects at its first `next()`.
+    func listen(_ paired: Paired, kinds: [NoticeKind], after: UInt64?) -> any ListenerProtocol
+
     /// The longest recording dictation sends, in seconds.
     func dictationLimitSeconds() -> Int
 }
@@ -46,6 +50,10 @@ struct RustCore: Core {
 
     func watchPane(_ paired: Paired, at address: PaneAddress, fit: PaneFit?) -> any PaneWatchProtocol {
         PaneWatch(paired: paired, host: address.host, session: address.session, pane: address.pane, fit: fit)
+    }
+
+    func listen(_ paired: Paired, kinds: [NoticeKind], after: UInt64?) -> any ListenerProtocol {
+        Listener(paired: paired, kinds: kinds, after: after)
     }
 
     func dictationLimitSeconds() -> Int {

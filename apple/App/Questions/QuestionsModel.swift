@@ -11,7 +11,8 @@ enum BoardEntry: Hashable, Sendable, Identifiable {
 
 /// The question board of a keeper's session (on `host` behind the paired
 /// machine): its open questions, the latest answers both ways, and one of
-/// them whole — an open question answered with the draft, word for word
+/// them whole — an open question answered with the draft, word for word;
+/// `open` first, once the board shows it, from a tapped notification
 /// (Android: questions/QuestionsViewModel.kt).
 @MainActor
 @Observable
@@ -36,11 +37,14 @@ final class QuestionsModel {
     let host: String?
     let session: String
     private let client: any ImkrClientProtocol
+    /// The question a tapped notification named, opened once the board is read.
+    private var opening: UInt32?
 
-    init(core: any Core, paired: Paired, host: String?, session: String) {
+    init(core: any Core, paired: Paired, host: String?, session: String, open: UInt32? = nil) {
         self.host = host
         self.session = session
         client = core.client(paired)
+        opening = open
     }
 
     /// The question shown whole: open or answered.
@@ -64,6 +68,10 @@ final class QuestionsModel {
                 try client.questions(host: host, session: session)
             }
             readProblem = nil
+            if let id = opening, let board {
+                opening = nil
+                if (board.open + board.answered).contains(where: { $0.id == id }) { open(.question(id)) }
+            }
         } catch {
             readProblem = error
             notPaired = notPaired || (error as? ClientError) == .NotPaired

@@ -8,8 +8,9 @@ struct QuestionsView: View {
     @State private var model: QuestionsModel
     let onNotPaired: () -> Void
 
-    init(app: AppModel, paired: Paired, host: String?, session: String) {
-        _model = State(initialValue: QuestionsModel(core: app.core, paired: paired, host: host, session: session))
+    init(app: AppModel, paired: Paired, host: String?, session: String, open: UInt32? = nil) {
+        _model = State(
+            initialValue: QuestionsModel(core: app.core, paired: paired, host: host, session: session, open: open))
         onNotPaired = { Task { await app.forget(reason: .revoked) } }
     }
 

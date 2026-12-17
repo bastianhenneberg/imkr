@@ -5,7 +5,8 @@ import SwiftUI
 /// for a new session, the settings (Android: navigation/ImkrNavDisplay.kt).
 enum ListRoute: Hashable, Sendable {
     case window(WindowRoute)
-    case questions(host: String?, session: String)
+    /// A keeper's board, its question `open` open to answer (from a notification).
+    case questions(host: String?, session: String, open: UInt32? = nil)
     case newSession
     /// The machine lists this phone as `device`.
     case settings(device: String)
@@ -40,6 +41,17 @@ struct SessionsView: View {
         .onChange(of: model.notPaired) { _, gone in
             if gone { Task { await app.forget(reason: .revoked) } }
         }
+        // A tapped notification: its pane or question in place of whatever was open, back leads to the list.
+        .onChange(of: app.tapped, initial: true) { _, open in
+            guard let open else { return }
+            app.didOpen()
+            switch open {
+            case .pane(let at):
+                path = [.window(WindowRoute(at))]
+            case .questions(let host, let session, let question):
+                path = [.questions(host: host, session: session, open: question)]
+            }
+        }
     }
 
     private var actions: SessionsActions {
@@ -62,8 +74,8 @@ struct SessionsView: View {
         switch route {
         case .window(let window):
             WindowView(app: app, route: window, seen: model.state)
-        case .questions(let host, let session):
-            QuestionsView(app: app, paired: paired, host: host, session: session)
+        case .questions(let host, let session, let open):
+            QuestionsView(app: app, paired: paired, host: host, session: session, open: open)
         case .newSession:
             NewSessionScreen(app: app, paired: paired, seen: model.state) { started in
                 // The started session's pane takes the form's place: back leads to the list.
@@ -72,7 +84,8 @@ struct SessionsView: View {
             }
         case .settings(let device):
             SettingsView(
-                facts: SettingsFacts(machine: paired.machine, device: device, version: Bundle.main.appVersion)
+                facts: SettingsFacts(machine: paired.machine, device: device, version: Bundle.main.appVersion),
+                notices: app.notices
             ) {
                 Task { await app.forget() }
             }

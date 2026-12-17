@@ -7,6 +7,7 @@ import SwiftUI
 struct RootView: View {
     let model: AppModel
     @Environment(\.scenePhase) private var scenePhase
+    @State private var grace = BackgroundGrace()
 
     var body: some View {
         content
@@ -20,6 +21,28 @@ struct RootView: View {
                     PrivacyCover()
                 }
             }
+            // Notifications listen while the app runs: in front, and in the seconds after it left.
+            .task(id: listening) {
+                if let paired = listening?.paired {
+                    await model.notices.listen(paired)
+                }
+            }
+            // Asked for as the app goes inactive, on its way out: in the background it is late.
+            .onChange(of: scenePhase, initial: true) { _, phase in
+                if phase == .active {
+                    grace.end()
+                } else if model.notices.choice.on {
+                    grace.begin()
+                }
+            }
+    }
+
+    /// What the live connection for notifications listens with, nil while it does not.
+    private var listening: Listening? {
+        guard case .paired(let paired) = model.phase, model.notices.choice.on,
+            scenePhase != .background || grace.running
+        else { return nil }
+        return Listening(paired: paired, choice: model.notices.choice)
     }
 
     @ViewBuilder
@@ -44,4 +67,10 @@ struct RootView: View {
             }
         }
     }
+}
+
+/// The live connection's reasons to start again: another pairing, or other kinds.
+private struct Listening: Hashable {
+    let paired: Paired
+    let choice: NoticeChoice
 }

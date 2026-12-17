@@ -20,6 +20,10 @@ enum Glyphs {
     static let bee = scalar(0xF0FA1)
     /// Unpairing, as the Android app's settings show it (`md-link_off`).
     static let unpair = scalar(0xF0338)
+    /// Notifications on and off, as the Android app's settings show them
+    /// (`md-bell_outline`, `md-bell_off_outline`).
+    static let notices = scalar(0xF009C)
+    static let noticesOff = scalar(0xF0A91)
     /// A keeper's session (`md-hexagon_multiple_outline`).
     static let keeper = scalar(0xF10F2)
     /// A session of its own (`md-console`).

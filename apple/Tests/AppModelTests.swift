@@ -53,4 +53,14 @@ struct AppModelTests {
         await app.forget()
         #expect(app.pairAgain == nil, "unpaired by hand: nothing to explain")
     }
+
+    @Test func aTappedNotificationIsHeldUntilTheListOpensIt() {
+        let app = AppModel(core: FakeCore(), store: store)
+        #expect(app.tapped == nil)
+        let open = NoticeOpen.questions(host: nil, session: "keep", question: 1)
+        app.open(open)
+        #expect(app.tapped == open)
+        app.didOpen()
+        #expect(app.tapped == nil)
+    }
 }

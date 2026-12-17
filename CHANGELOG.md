@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- iPhone app: the Android app's icon (drawn from its launcher vectors by `apple/appicon.py`), on the
+  home screen and in every notification, instead of iOS's blank one.
+- iPhone app: notifications while the app is open, as on Android. An agent that waits, fails,
+  runs out of its account or (switched on) is done, and a keeper's question, from every machine
+  the paired one reaches, with the machine's name, as a banner also while the app is in front;
+  a tap opens the pane, a keeper's question opens ready to answer. Settings → *Notifications*
+  (On/Off) has *Notify me* and a switch per kind; turning it on asks for the permission. The app
+  listens on the same live connection as Android's (`GET /api/events`) while it runs and in the
+  seconds iOS gives after leaving it, and comes back with what it missed, each event once. iOS
+  lets nothing listen while the app is closed; the phone guide's new *Notifications on the
+  iPhone* says so and shows the ntfy way, with what goes through ntfy.sh. The Apple test world
+  makes agents wait, fail, finish, meet an account dialog and keepers ask, on request.
+
 ## 0.21.207 — 2026-12-16
 
 - iPhone app: the notepad and dictation, as on Android. The pane's bar has the notepad with the

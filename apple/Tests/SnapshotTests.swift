@@ -289,13 +289,26 @@ struct SnapshotTests {
     }
 
     @Test func theSettingsUnpairingSetApart() async throws {
+        let notices = notices(NoticeChoice(on: true))
         try await shoot("settings") {
             NavigationStack {
                 SettingsView(
                     facts: SettingsFacts(machine: "codingmachine", device: "Pixel 9", version: "0.21.165"),
-                    onUnpair: {})
+                    notices: notices, onUnpair: {})
             }
         }
+    }
+
+    @Test func theNotificationsOnASwitchPerKindAndWhatTheIPhoneAllows() async throws {
+        let notices = notices(NoticeChoice(on: true))
+        try await shoot("notices") { NoticesView(model: notices) }
+    }
+
+    /// The notification settings as chosen, kept in a suite of their own.
+    private func notices(_ choice: NoticeChoice) -> NoticesModel {
+        let store = DefaultsNoticeStore(suite: "imkr.tests.snapshots.notices")
+        store.save(choice)
+        return NoticesModel(core: FakeCore(), store: store, notifications: FakeNotifications())
     }
 
     @Test func theLegendDrawsEverySymbolAsTheListDoes() async throws {

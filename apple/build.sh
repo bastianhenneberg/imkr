@@ -83,6 +83,12 @@ if [ -z "$udid" ]; then
     udid=$(xcrun simctl create "$device_name" com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro)
 fi
 echo "$device_name: $udid"
+# Each run starts as a fresh install: what an earlier run chose (notifications, their kinds) must not
+# decide what a test sees.
+xcrun simctl bootstatus "$udid" -b > /dev/null
+if xcrun simctl get_app_container "$udid" dev.imkr.app > /dev/null 2>&1; then
+    xcrun simctl uninstall "$udid" dev.imkr.app
+fi
 
 world_out="$build/testworld.out"
 python3 "$here/testworld.py" > "$world_out" 2>&1 &

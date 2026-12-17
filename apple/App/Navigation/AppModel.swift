@@ -27,12 +27,29 @@ final class AppModel {
     private(set) var problem: String?
     /// The window's layout of panes shown over a pane: kept from pane to pane, folded away to begin with.
     var paneLayout = false
+    /// The pane or question a tapped notification asks to open, until the list opened it.
+    private(set) var tapped: NoticeOpen?
     let core: any Core
     let store: any PairingStore
+    let notices: NoticesModel
 
-    init(core: any Core, store: any PairingStore) {
+    init(
+        core: any Core, store: any PairingStore, noticeStore: any NoticeStore = DefaultsNoticeStore(),
+        notifications: any Notifications = LocalNotifications()
+    ) {
         self.core = core
         self.store = store
+        notices = NoticesModel(core: core, store: noticeStore, notifications: notifications)
+    }
+
+    /// A notification was tapped: the list opens its pane or question.
+    func open(_ open: NoticeOpen) {
+        tapped = open
+    }
+
+    /// The list opened what was tapped.
+    func didOpen() {
+        tapped = nil
     }
 
     func load() async {

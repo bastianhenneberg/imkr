@@ -657,8 +657,9 @@ Android uses Material's.
   answered in a sheet (*Take the recommendation* fills it in).
 - **New session** (the + in the bar): machine, agent or shell, a name, the agent's first
   message, and the folder, browsed on the machine; the started session's pane opens.
-- **Settings** (the gear): the symbols legend, *Unpair*, and the app's version with the device
-  name the machine knows. When the machine runs a newer imkr than the app, the list says so and
+- **Settings** (the gear): *Notifications* (see
+  [Notifications on the iPhone](#notifications-on-the-iphone)), the symbols legend, *Unpair*, and
+  the app's version with the device name the machine knows. When the machine runs a newer imkr than the app, the list says so and
   links to that release.
 - **A pane** does what the Android app's does:
   - its screen live, with its colours, in the terminal's columns (wide chars and emoji
@@ -694,6 +695,7 @@ Android uses Material's.
     microphone is allowed for imkr under Apps. Leaving the app drops a recording. In iOS 17 the
     text goes at the end of the field, from iOS 18 at the cursor.
 - Leaving the app covers it, so the app switcher's picture shows no pane and no pairing code.
+- **Notifications** as on Android while the app is open: see the next section.
 
 Building and checking it needs a Mac with Xcode: `apple/build.sh` builds the core for the
 simulator and its Swift bindings, generates the Xcode project with XcodeGen (`apple/project.yml`;
@@ -709,6 +711,51 @@ to lay beside them. The glyphs, colours, spinner, bee counts and some tree drawi
 must agree on are in one file, `mobile/look/look.txt`, which both apps' tests read. With
 `xcode-select` pointing at the Command Line Tools the script takes Xcode from
 `/Applications/Xcode.app`.
+
+### Notifications on the iPhone
+
+**While the app is open** the iPhone app notifies you as the Android app does: an agent waits for
+you, fails, runs out of its account or (if you like) is done, or a keeper asks you something —
+from every machine the paired one reaches, with the machine's name, as a banner even while you
+are in the app. A tap opens the agent's pane; a keeper's question opens ready to answer. In the
+settings, **Notifications** (it says *On* or *Off*) has **Notify me** and a switch per kind,
+*done* off to begin with; turning it on asks whether imkr may notify. It uses the same live
+connection to the paired machine as Android, and comes back with what it missed, each event
+once.
+
+**Not while it is closed.** iOS stops an app a few seconds after you leave it, and lets nothing
+keep a connection open in the background. Android's app runs on in the background; on the iPhone
+only a push through Apple's service (APNs) could wake the app, and that needs a paid Apple
+developer account, which imkr's iPhone app does not have yet. So the app notifies you only while
+it is open and for the few seconds after you leave it.
+
+**While it is closed: ntfy.** imkr's machines can already push to the [ntfy](https://ntfy.sh)
+app for iPhone (from the App Store), without the imkr app:
+
+1. In the ntfy app, subscribe to a topic only you know (a long random name: whoever knows it
+   reads along).
+2. In every machine's `config.toml` (`imkr hosts sync` takes it along):
+
+   ```toml
+   [push]
+   ntfy = "https://ntfy.sh/a-topic-only-you-know"
+   ```
+
+3. `imkr push test` on the machine sends a test.
+
+What it shows: a notification in the **ntfy app**, not in imkr's. It names machine, session and
+agent (`workstation · php: claude needs you`), what the agent works on and, for a question or an
+error, the bottom of its screen; the kinds are the ones `[push] on` names (see
+[Push to the phone](#push-to-the-phone)). A tap opens the address in `link` (or `imkr remote`'s
+page) in the browser, not the pane in the imkr app.
+
+**Where it goes:** with `https://ntfy.sh/…` the whole text — names, what the agent works on, the
+bottom of its screen — goes through ntfy.sh, readable to its operator. With an ntfy server of
+your own (`ntfy = "https://ntfy.example.org/topic"`, its `upstream-base-url` set to
+`https://ntfy.sh` so that iPhones are woken at once) the text stays on your server: ntfy.sh then
+gets only a message number, and the ntfy app fetches the text from your server
+([ntfy's docs](https://docs.ntfy.sh/config/#ios-instant-notifications)). Your server has to be
+reachable from the phone, inside your VPN is enough.
 
 ### The same page in AI Brain
 

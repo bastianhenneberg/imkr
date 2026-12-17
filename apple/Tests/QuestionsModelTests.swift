@@ -96,6 +96,24 @@ struct QuestionsModelTests {
         #expect((model.readProblem as? ClientError) == .NotPaired)
     }
 
+    @Test func aTappedQuestionOpensOnceTheBoardShowsItReadyToAnswer() async {
+        let model = QuestionsModel(core: core, paired: paired, host: "laptop", session: "keeper", open: 3)
+        #expect(model.opened == nil, "not before the board is read")
+        await model.refresh()
+        #expect(model.opened == .question(3))
+        #expect(model.question == openQuestion)
+        // Once: closed, a later read leaves it closed.
+        model.close()
+        await model.refresh()
+        #expect(model.opened == nil)
+    }
+
+    @Test func aTappedQuestionGoneFromTheBoardOpensNothing() async {
+        let model = QuestionsModel(core: core, paired: paired, host: "laptop", session: "keeper", open: 9)
+        await model.refresh()
+        #expect(model.opened == nil)
+    }
+
     @Test func aMachineWithoutTheBoardIsTooOld() {
         #expect(
             boardProblemText(ClientError.Server(status: 404, detail: "not found"))
