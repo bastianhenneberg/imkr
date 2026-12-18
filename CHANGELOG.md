@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.210 — 2026-12-18
 
 - The server tells the Wabe (the machine's record of agent sessions, time and tokens) when an
   agent starts and ends in a pane: with the pane's address, who started the session (its keeper),
