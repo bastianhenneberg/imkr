@@ -47,14 +47,20 @@ Wabe's socket `$XDG_RUNTIME_DIR/wabe/wabe.sock` (`sitzung.melden`):
 
 imkr never waits for the Wabe. Reports go through a queue to a thread of their own, each with
 200 ms for connecting, handshake, sending and the answer together; without a Wabe they go nowhere,
-without a word. The Wabe takes the pane and the keeper only from an imkr it trusts, which a person
+without a word. A start the Wabe did not take (not running, imkr not trusted yet, or the server
+still below the agent that called `imkr spawn`) is sent again after 1 s, then 2, 4, … at most every
+60 s, until it is taken or the agent has ended or changed its session. An end is sent once: the
+Wabe dates it by its arrival, so a late one would stretch a session that is over.
+
+The Wabe takes the pane and the keeper only from an imkr it trusts, which a person
 enters once, in a terminal:
 
 ```bash
 wabe melder eintragen imkr --exe "$(command -v imkr)"
 ```
 
-Until then the server log says once that the Wabe does not trust this imkr yet.
+Until then the server log says once that the Wabe does not trust this imkr yet; the agents that
+already run appear there within a minute of the entry.
 
 Prepared, not sent yet: where the attached terminals are (`imkr_clients`, the machine a client
 switched over from, else its ssh address, else `lokal`), with `aktiv` on attach and detach. imkr

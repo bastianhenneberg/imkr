@@ -8,13 +8,18 @@
 //! Never in the way: the server hands each report to a thread of its own
 //! through a bounded queue and never waits. The thread gives each report
 //! `LIMIT` for connecting, the handshake, sending and the answer together,
-//! and drops it after that. Without a Wabe (no socket, no service) reports
+//! and gives up after that. Without a Wabe (no socket, no service) reports
 //! go nowhere, silently.
+//!
+//! A start the Wabe did not take is kept and sent again, see `Waiting`: it
+//! refuses imkr while the server still runs below the agent that called
+//! `imkr spawn`, and until a person has entered imkr there.
 
+use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
-use std::sync::mpsc::{Receiver, SyncSender, TrySendError};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -28,6 +33,11 @@ const QUEUE: usize = 256;
 /// A connection idle this long is made anew before the next report: the
 /// Wabe closes one after 60 s without a request.
 const IDLE: Duration = Duration::from_secs(30);
+
+/// How long a start the Wabe did not take waits before it is sent again.
+/// Each round in which it takes none doubles the pause, up to `LONGEST`.
+const FIRST: Duration = Duration::from_secs(1);
+const LONGEST: Duration = Duration::from_secs(60);
 
 /// The Wabe's socket: `$XDG_RUNTIME_DIR/wabe/wabe.sock`, `None` without a
 /// runtime folder.
@@ -200,59 +210,184 @@ struct Connection {
 }
 
 fn run(socket: Option<PathBuf>, items: &Receiver<Item>) {
-    let mut connection: Option<Connection> = None;
-    let mut id = 0;
-    while let Ok(item) = items.recv() {
-        let report = match item {
-            Item::Report(report) => report,
-            Item::Flush(done) => {
+    let mut wabe = socket.map(Wabe::at);
+    let mut waiting = Waiting::default();
+    loop {
+        let item = match waiting.due {
+            None => items.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            Some(due) => items.recv_timeout(due.saturating_duration_since(Instant::now())),
+        };
+        match (item, &mut wabe) {
+            (Ok(Item::Report(report)), Some(wabe)) => waiting.report(wabe, report),
+            (Err(RecvTimeoutError::Timeout), Some(wabe)) => waiting.send_again(wabe),
+            (Ok(Item::Flush(done)), _) => {
                 let _ = done.send(());
-                continue;
             }
-        };
-        let Some(path) = &socket else {
-            continue;
-        };
-        let deadline = Instant::now() + LIMIT;
-        if connection.as_ref().is_some_and(|c| c.used.elapsed() > IDLE) {
-            connection = None;
+            (Err(RecvTimeoutError::Disconnected), _) => return,
+            (_, None) => {}
         }
-        let mut conn = match connection.take() {
-            Some(conn) => conn,
-            None => match open(path, deadline) {
-                Ok(conn) => conn,
-                Err(_) => continue,
-            },
+    }
+}
+
+/// What became of a report.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Outcome {
+    Taken,
+    Refused,
+    /// No Wabe, or no answer in time: it may have the report all the same.
+    Unanswered,
+}
+
+/// The Wabe at `path`, with the connection to it while there is one.
+struct Wabe {
+    path: PathBuf,
+    connection: Option<Connection>,
+    id: u64,
+}
+
+impl Wabe {
+    fn at(path: PathBuf) -> Self {
+        Self {
+            path,
+            connection: None,
+            id: 0,
+        }
+    }
+
+    /// Sends `report` once, within `LIMIT`.
+    fn send(&mut self, report: &Report) -> Outcome {
+        let deadline = Instant::now() + LIMIT;
+        let usable = self.connection.take().filter(|c| c.used.elapsed() <= IDLE);
+        let Some(mut conn) = usable.or_else(|| open(&self.path, deadline).ok()) else {
+            return Outcome::Unanswered;
         };
         // A field the Wabe does not know would cost the whole report.
         if report.imkr_clients.is_some() && !conn.clients {
-            connection = Some(conn);
-            continue;
+            self.connection = Some(conn);
+            return Outcome::Refused;
         }
-        id += 1;
-        match exchange(&mut conn, &report.line(id), deadline) {
-            Ok(answer) => {
-                if answer.contains("\"fehler\"") && answer.contains("\"feld\"") {
-                    warn_once(
-                        &REFUSED,
-                        format!(
-                            "imkr: the Wabe does not trust this imkr yet, in a terminal: \
-                             wabe melder eintragen imkr --exe {}",
-                            std::env::current_exe().map_or_else(
-                                |_| "<path of imkr>".into(),
-                                |p| p.display().to_string()
-                            )
-                        ),
-                    );
+        self.id += 1;
+        let Ok(answer) = exchange(&mut conn, &report.line(self.id), deadline) else {
+            return Outcome::Unanswered;
+        };
+        conn.used = Instant::now();
+        self.connection = Some(conn);
+        let answer: serde_json::Value = serde_json::from_str(&answer).unwrap_or_default();
+        if answer.get("ok").is_some() {
+            return Outcome::Taken;
+        }
+        if answer["fehler"].to_string().contains("\"feld\"") {
+            warn_untrusted();
+        }
+        Outcome::Refused
+    }
+}
+
+fn warn_untrusted() {
+    let exe = std::env::current_exe()
+        .map_or_else(|_| "<path of imkr>".into(), |p| p.display().to_string());
+    warn_once(
+        &REFUSED,
+        format!(
+            "imkr: the Wabe does not trust this imkr yet, its agents are reported again until \
+             it does. Unless imkr is entered there already, in a terminal: \
+             wabe melder eintragen imkr --exe {exe}"
+        ),
+    );
+}
+
+/// A start the Wabe did not take, and where the terminals are, told after it.
+struct Untold {
+    start: Report,
+    clients: Option<Report>,
+}
+
+/// The starts the Wabe did not take, the latest of each pane by its address,
+/// sent again until it takes them.
+///
+/// Only starts: the Wabe dates a report by its arrival. A late start leaves
+/// the times of a process it knows alone; a Codex session it closed as idle
+/// it opens again, and rightly, as its process runs. A late end would stretch
+/// a session that is over. So an end is sent once, and takes back the start
+/// of its pane that still waits.
+#[derive(Default)]
+struct Waiting {
+    starts: BTreeMap<String, Untold>,
+    pause: Duration,
+    /// When to send them again; `None` while none waits.
+    due: Option<Instant>,
+}
+
+impl Waiting {
+    /// Sends a new `report`, and keeps it if it is a start not taken.
+    fn report(&mut self, wabe: &mut Wabe, report: Report) {
+        let pane = report.imkr_adresse.clone();
+        if report.ereignis == Event::Aktiv {
+            match self.starts.get_mut(&pane) {
+                Some(untold) => untold.clients = Some(report),
+                None => {
+                    wabe.send(&report);
                 }
-                conn.used = Instant::now();
-                connection = Some(conn);
             }
-            // Sent or not, the report is not sent again: the Wabe may have
-            // it already, and a second one would count twice.
-            Err(_) => connection = None,
+            return;
+        }
+        self.starts.remove(&pane);
+        let outcome = wabe.send(&report);
+        if outcome != Outcome::Taken && report.ereignis == Event::Start && still_runs(&report) {
+            let untold = Untold {
+                start: report,
+                clients: None,
+            };
+            self.starts.insert(pane, untold);
+            self.wait(FIRST);
+        } else if outcome == Outcome::Taken {
+            // It takes reports now: the others need not wait for their turn.
+            self.wait(Duration::ZERO);
+        } else if self.starts.is_empty() {
+            self.due = None;
         }
     }
+
+    /// Sends every start that still waits once more, if its agent still
+    /// runs: without its process, a start would open the session again.
+    fn send_again(&mut self, wabe: &mut Wabe) {
+        let mut any_taken = false;
+        let mut answers = true;
+        for (pane, untold) in std::mem::take(&mut self.starts) {
+            if !still_runs(&untold.start) {
+                continue;
+            }
+            // A Wabe that does not answer costs `LIMIT` once, not per pane.
+            let outcome = if answers {
+                wabe.send(&untold.start)
+            } else {
+                Outcome::Unanswered
+            };
+            answers = outcome != Outcome::Unanswered;
+            if outcome != Outcome::Taken {
+                self.starts.insert(pane, untold);
+                continue;
+            }
+            any_taken = true;
+            if let Some(clients) = untold.clients {
+                wabe.send(&clients);
+            }
+        }
+        let pause = if any_taken { FIRST } else { self.pause * 2 };
+        self.wait(pause.clamp(FIRST, LONGEST));
+    }
+
+    fn wait(&mut self, pause: Duration) {
+        self.pause = pause;
+        self.due = (!self.starts.is_empty()).then(|| Instant::now() + pause);
+    }
+}
+
+/// Whether the process a start names is still the one it named.
+fn still_runs(start: &Report) -> bool {
+    start
+        .pid
+        .is_some_and(|pid| crate::platform::started_at(pid) == start.proc_start)
 }
 
 /// Connects and shakes hands before `deadline`.
@@ -788,6 +923,244 @@ mod tests {
         assert_eq!(lines[1].1["ereignis"], "start");
         assert_eq!(lines[2].1["id"], 2);
         assert_eq!(lines[2].1["ereignis"], "ende");
+    }
+
+    /// A Wabe at `path` that takes reports only while `trusts` is set, as
+    /// the real one answers; every request it reads goes to the receiver.
+    fn doubting_wabe(
+        path: &std::path::Path,
+        trusts: &std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> Receiver<serde_json::Value> {
+        let listener = std::os::unix::net::UnixListener::bind(path).unwrap();
+        let trusts = std::sync::Arc::clone(trusts);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            while let Ok((mut stream, _)) = listener.accept() {
+                let reader = BufReader::new(stream.try_clone().unwrap());
+                for line in reader.lines().map_while(Result::ok) {
+                    let value: serde_json::Value = serde_json::from_str(&line).unwrap();
+                    let answer = match value.get("id") {
+                        None => r#"{"wabe":1,"dienst":"0.3.0","kann":["imkr_clients"]}"#.to_owned(),
+                        Some(id) if trusts.load(std::sync::atomic::Ordering::SeqCst) => {
+                            format!(r#"{{"id":{id},"ok":{{"sitzung":null}}}}"#)
+                        }
+                        Some(id) => format!(
+                            r#"{{"id":{id},"fehler":{{"code":"feld","text":"imkr_adresse"}}}}"#
+                        ),
+                    };
+                    if value.get("id").is_some() && tx.send(value).is_err() {
+                        return;
+                    }
+                    let _ = stream.write_all(format!("{answer}\n").as_bytes());
+                }
+            }
+        });
+        rx
+    }
+
+    /// `start` of session `id` in `pane`, its agent this test process.
+    fn start_of(pane: u32, id: &str) -> Report {
+        let pid = std::process::id();
+        Report {
+            anbieter_sitzung: Some(id.into()),
+            pid: Some(pid),
+            proc_start: crate::platform::started_at(pid),
+            imkr_adresse: format!("claude@host:s/{pane}"),
+            ..report()
+        }
+    }
+
+    fn end_of(pane: u32, id: &str) -> Report {
+        Report {
+            ereignis: Event::Ende,
+            anbieter_sitzung: Some(id.into()),
+            imkr_adresse: format!("claude@host:s/{pane}"),
+            werkzeug: "claude".into(),
+            ..Report::default()
+        }
+    }
+
+    /// Event and session of every request read so far.
+    fn told(seen: &Receiver<serde_json::Value>) -> Vec<String> {
+        seen.try_iter()
+            .map(|r| {
+                let word = |key: &str| r[key].as_str().unwrap_or("-").to_owned();
+                format!("{} {}", word("ereignis"), word("anbieter_sitzung"))
+            })
+            .collect()
+    }
+
+    /// A Wabe that trusts imkr or not, imkr's end of it, and what it read.
+    struct Doubt {
+        trusts: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        wabe: Wabe,
+        seen: Receiver<serde_json::Value>,
+    }
+
+    fn doubt(name: &str) -> Doubt {
+        let path = socket_at(name);
+        let trusts = std::sync::Arc::default();
+        let seen = doubting_wabe(&path, &trusts);
+        Doubt {
+            trusts,
+            wabe: Wabe::at(path),
+            seen,
+        }
+    }
+
+    impl Doubt {
+        fn trust(&self) {
+            self.trusts.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_refused_start_is_sent_again_until_it_is_taken() {
+        // `imkr spawn` called by an agent: the Wabe trusts the server only
+        // once it no longer runs below that agent.
+        let path = socket_at("refusing");
+        let trusts = std::sync::Arc::default();
+        let seen = doubting_wabe(&path, &trusts);
+        let reporter = Reporter::start(Some(path));
+        reporter.send(start_of(0, "a"));
+        let wait = Duration::from_secs(20);
+        let first = seen.recv_timeout(wait).unwrap();
+        trusts.store(true, std::sync::atomic::Ordering::SeqCst);
+        let again = seen.recv_timeout(wait).expect("sent again");
+        assert_eq!(again["anbieter_sitzung"], "a");
+        assert_eq!(again["imkr_adresse"], first["imkr_adresse"]);
+        assert_eq!(again["imkr_auftraggeber"], first["imkr_auftraggeber"]);
+        // Taken: not once more.
+        assert!(seen.recv_timeout(FIRST * 3).is_err());
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_start_reaches_a_wabe_that_comes_later() {
+        let path = socket_at("later");
+        let reporter = Reporter::start(Some(path.clone()));
+        reporter.send(start_of(0, "a"));
+        reporter.flush(Duration::from_secs(10));
+        let seen = answering_wabe(&path);
+        let wait = Duration::from_secs(20);
+        let (_, hello) = seen.recv_timeout(wait).expect("asked again");
+        assert!(hello.contains("programm"), "{hello}");
+        let (_, start) = seen.recv_timeout(wait).unwrap();
+        assert!(start.contains(r#""ereignis":"start""#), "{start}");
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn an_end_takes_back_the_start_that_waits() {
+        let mut d = doubt("ended");
+        let mut waiting = Waiting::default();
+        waiting.report(&mut d.wabe, start_of(0, "a"));
+        assert!(waiting.due.is_some());
+        waiting.report(&mut d.wabe, end_of(0, "a"));
+        assert!(waiting.due.is_none(), "nothing waits");
+        d.trust();
+        waiting.send_again(&mut d.wabe);
+        // Neither is sent again: the start would open the session again,
+        // the end stretch it until now.
+        assert_eq!(told(&d.seen), ["start a", "ende a"]);
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn after_a_switch_only_the_new_session_is_told() {
+        let mut d = doubt("switched");
+        let mut waiting = Waiting::default();
+        waiting.report(&mut d.wabe, start_of(0, "a"));
+        waiting.report(&mut d.wabe, end_of(0, "a"));
+        waiting.report(&mut d.wabe, start_of(0, "b"));
+        told(&d.seen);
+        d.trust();
+        waiting.send_again(&mut d.wabe);
+        assert_eq!(told(&d.seen), ["start b"]);
+        assert!(waiting.due.is_none());
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_killed_agents_start_is_not_sent_again() {
+        // Nobody reports its end; its process is looked up each time.
+        let mut d = doubt("killed");
+        let mut agent = std::process::Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .unwrap();
+        let mut waiting = Waiting::default();
+        let start = Report {
+            pid: Some(agent.id()),
+            proc_start: crate::platform::started_at(agent.id()),
+            ..start_of(0, "a")
+        };
+        waiting.report(&mut d.wabe, start);
+        assert!(waiting.due.is_some());
+        agent.kill().unwrap();
+        agent.wait().unwrap();
+        d.trust();
+        waiting.send_again(&mut d.wabe);
+        assert_eq!(told(&d.seen), ["start a"]);
+        assert!(waiting.due.is_none());
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn the_pause_grows_to_its_cap_and_a_pane_waits_once() {
+        let mut wabe = Wabe::at(socket_at("away"));
+        let mut waiting = Waiting::default();
+        for id in ["a", "b", "c"] {
+            waiting.report(&mut wabe, start_of(0, id));
+        }
+        assert_eq!(waiting.starts.len(), 1, "the latest of the pane");
+        let pauses: Vec<u64> = (0..8)
+            .map(|_| {
+                waiting.send_again(&mut wabe);
+                waiting.pause.as_secs()
+            })
+            .collect();
+        assert_eq!(pauses, [2, 4, 8, 16, 32, 60, 60, 60]);
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn one_start_taken_brings_the_others_at_once() {
+        let mut d = doubt("others");
+        let mut waiting = Waiting::default();
+        waiting.report(&mut d.wabe, start_of(0, "a"));
+        for _ in 0..5 {
+            waiting.send_again(&mut d.wabe);
+        }
+        told(&d.seen);
+        d.trust();
+        waiting.report(&mut d.wabe, start_of(1, "b"));
+        assert!(waiting.due.is_some_and(|due| due <= Instant::now()));
+        waiting.send_again(&mut d.wabe);
+        assert_eq!(told(&d.seen), ["start b", "start a"]);
+        assert!(waiting.due.is_none());
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn the_clients_wait_for_their_sessions_start() {
+        // `aktiv` would open a session the Wabe does not know by its start.
+        let mut d = doubt("clients-wait");
+        let mut waiting = Waiting::default();
+        waiting.report(&mut d.wabe, start_of(0, "a"));
+        waiting.report(
+            &mut d.wabe,
+            Report {
+                ereignis: Event::Aktiv,
+                imkr_clients: Some(vec![LOCAL.into()]),
+                ..end_of(0, "a")
+            },
+        );
+        assert_eq!(told(&d.seen), ["start a"]);
+        d.trust();
+        waiting.send_again(&mut d.wabe);
+        assert_eq!(told(&d.seen), ["start a", "aktiv a"]);
     }
 
     /// A report of the clients, then an end: what reaches a Wabe that

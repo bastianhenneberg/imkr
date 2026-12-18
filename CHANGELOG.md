@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- The server tells the Wabe of an agent again when the Wabe did not take its start: after 1 s, then
+  2, 4, … at most every 60 s, until it does or the agent is gone (#11536). Before, such an agent
+  stayed unknown until it was started anew: one opened with `imkr spawn` from inside another agent
+  (the Wabe trusts no server that still runs below an agent), one from before imkr was entered at
+  the Wabe, and one started while the Wabe was not running. An end is still sent once: late, it
+  would stretch a session that is over.
+
 ## 0.21.210 — 2026-12-18
 
 - The server tells the Wabe (the machine's record of agent sessions, time and tokens) when an
