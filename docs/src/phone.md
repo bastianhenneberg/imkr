@@ -445,8 +445,11 @@ and stops it with the next.
 
 The app asks for the microphone at the first press, not before; refused, it says so, and once
 Android will not ask again it points to Android's settings. It records only while the button is
-held or locked and the app is in front: leaving the app drops the recording. The recording lives in
-memory, on the phone and on the machine, and is never written to disk; neither its sound nor its
+held or locked and the app is in front. While it records the screen stays on, so a long dictation
+is not cut by the screen timeout. Should the app leave the front anyway (the power key, a call,
+another app), the recording ends there and what was said goes to the machine: its text lands in the
+field, never in the pane by itself. The field's text is kept should Android end the app in the
+background meanwhile. The recording lives in memory, on the phone and on the machine, and is never written to disk; neither its sound nor its
 text goes into a log (`remote.log` notes how many kB and how long). When the service is off,
 slow or out of memory, the line says what the machine said (*the speech-to-text service at
 127.0.0.1:8092 failed (502): …*) and the field stays as it was. At most two recordings are
@@ -692,7 +695,10 @@ Android uses Material's.
     servers are involved, so the app asks only for the microphone, at the first press. Hold,
     slide up to lock, tap to lock, slide left to cancel, stop and ✕ when locked, the same words
     above the field. iOS asks once: refused, the line points to the Settings app, where the
-    microphone is allowed for imkr under Apps. Leaving the app drops a recording. In iOS 17 the
+    microphone is allowed for imkr under Apps. While it records the phone does not lock by itself;
+    leaving the app ends the recording and its text lands in the field, never in the pane by
+    itself. The field's text is kept on the phone (in the app's caches, not in backups) until it is
+    sent or emptied, or the phone is unpaired, should iOS end the app in the background. In iOS 17 the
     text goes at the end of the field, from iOS 18 at the cursor.
 - Leaving the app covers it, so the app switcher's picture shows no pane and no pairing code.
 - **Notifications** as on Android while the app is open: see the next section.

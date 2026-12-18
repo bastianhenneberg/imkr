@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Android and iPhone app: while a dictation records, the screen stays on, so the screen timeout no
+  longer locks the phone mid-sentence and throws the recording away. Leaving the app during a
+  recording (power key, a call) now ends it and puts what was said into the field instead of
+  dropping it; it is never typed into the pane by itself. The field's text survives the system
+  ending the app in the background (#1917).
+
 ## 0.21.210 — 2026-12-18
 
 - The server tells the Wabe (the machine's record of agent sessions, time and tokens) when an
