@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- `imkr` typed in a pane no longer shows the pane's own session inside itself (#1923): bare
+  `imkr`, `imkr attach` and `imkr -s OWN` there attached to it, the session shrank to the pane
+  showing it and the server drew it again without end, dozens of windows one behind the other.
+  They now say so and how to reach another session; `imkr -s OWN --host` back to this machine
+  stops the same way (the gate of a paired machine lets the note through), and picking the own
+  session in the session list of a session shown in a pane leaves the client where it is. Other
+  sessions, here and on other machines, are shown from a pane as before; `env -u IMKR_PANE imkr`
+  nests on purpose. The phone's terminal view no longer inherits the pane of the `imkr remote`
+  it runs under.
+
 ## 0.21.210 — 2026-12-18
 
 - The server tells the Wabe (the machine's record of agent sessions, time and tokens) when an

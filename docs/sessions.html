@@ -231,6 +231,13 @@ or in the archive is what brings one back.
 A message to an ended session names that destination and says whether it was <em>stopped</em>
 (crash or reboot) or <em>closed</em> deliberately, with <code>imkr revive NAME</code> to bring it back.
 A remote session's rejection is returned directly; only transport failures queue the message.
+Typed in a pane, <code>imkr</code> shows other sessions (<code>imkr -s other</code>, <code>imkr --host H -s other</code>), but
+not the pane's own: <code>imkr</code>, <code>imkr attach</code> and <code>imkr -s OWN</code> (through <code>--host</code> back to this
+machine too) say so and stop, and picking the own session in the list of a session shown there
+leaves the client where it is. A session shown inside one of its own panes would shrink to that
+pane and show itself again and again, like a mirror facing a mirror. As in tmux, which says
+"sessions should be nested with care", you can still do it: start imkr with
+<code>env -u IMKR_PANE</code>.
 Every list (sessions, agents, hives, marks, machines) takes <code>/</code> to search: typing narrows it to
 what matches every word, in name, machine, session or directory, Esc clears the search.
 Sessions an agent started for its workers (<code>imkr new --by</code>) sit under it with an arrow — see

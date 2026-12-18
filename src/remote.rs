@@ -4086,6 +4086,8 @@ fn attach(
         // The session asked for, not the one this process was started from.
         cmd.env_remove("IMKR_SOCKET");
         cmd.env_remove("IMKR_SESSION");
+        // Nor a pane of it: the phone's view is no client nested in one.
+        cmd.env_remove("IMKR_PANE");
         if let Some(home) = std::env::var_os("HOME") {
             cmd.cwd(home);
         }

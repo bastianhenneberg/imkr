@@ -1093,10 +1093,28 @@ pub fn remember_caller() {
         .filter(|pane| pane.parse::<PaneId>().is_ok())
         .map(|pane| format!("{}:{}/{pane}", machine_name(), session_name()));
     let _ = CALLER.set(caller);
+    let pane = std::env::var("IMKR_PANE")
+        .ok()
+        .filter(|pane| pane.parse::<PaneId>().is_ok());
+    let own = pane
+        .and(std::env::var_os("IMKR_SOCKET"))
+        .filter(|socket| !socket.is_empty())
+        .map(PathBuf::from);
+    let _ = OWN_SERVER.set(own);
 }
 
 pub fn caller() -> Option<String> {
     CALLER.get().cloned().flatten()
+}
+
+/// The socket of the server whose pane this command was typed in, or
+/// `None` outside an imkr pane. Remembered with `remember_caller`, before
+/// `-s NAME` takes `IMKR_SOCKET` away.
+static OWN_SERVER: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+
+/// The server this process runs in a pane of: see `OWN_SERVER`.
+pub fn own_server() -> Option<PathBuf> {
+    OWN_SERVER.get().cloned().flatten()
 }
 
 pub fn session_name() -> String {

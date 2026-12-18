@@ -33,6 +33,17 @@ pub fn detach(cmd: &mut std::process::Command) {
     }
 }
 
+/// Whether `a` and `b` name the same file, links followed: a session's
+/// socket under its name and under an old name that links to it. Paths
+/// that do not exist are the same only when they are equal.
+pub fn same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (std::fs::metadata(a), std::fs::metadata(b)) {
+        (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
+        _ => a == b,
+    }
+}
+
 /// Runs `cmd` in place of this process: the same process id, session and
 /// inherited files (a log on stderr stays the log). Returns only if that
 /// failed.
@@ -245,6 +256,23 @@ mod tests {
 
     use super::*;
     use std::os::fd::AsRawFd;
+
+    /// A session's socket under an old name, a link to it, is the same
+    /// file; another session's is not, nor are two that do not exist.
+    #[test]
+    fn same_file_follows_links() {
+        let dir = crate::testdir::root().join("same-file");
+        std::fs::create_dir_all(&dir).unwrap();
+        let (new, old, other) = (dir.join("new"), dir.join("old"), dir.join("other"));
+        std::fs::write(&new, "").unwrap();
+        std::fs::write(&other, "").unwrap();
+        std::os::unix::fs::symlink(&new, &old).unwrap();
+        assert!(same_file(&old, &new));
+        assert!(same_file(&new, &new));
+        assert!(!same_file(&new, &other));
+        assert!(!same_file(&dir.join("gone-a"), &dir.join("gone-b")));
+        assert!(!same_file(&new, &dir.join("gone-a")));
+    }
 
     /// One holder at a time: a second one is refused without waiting, gets
     /// it once the first is dropped, and one that waits gets it only after

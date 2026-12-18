@@ -531,6 +531,7 @@ pub fn allowed(command: &str) -> Result<(), String> {
                 machines::HOSTS_ENV,
                 machines::CALLER_ENV,
                 crate::live::EVENTS_ENV,
+                crate::client::FROM_PANE_OF,
             ]
             .contains(&key)
             {
@@ -971,6 +972,15 @@ mod tests {
         );
         assert_eq!(allowed(&line), Ok(()));
         let line = remote_command_with(&[(crate::live::EVENTS_ENV, "")], &["ls", "--json"]);
+        assert_eq!(allowed(&line), Ok(()));
+        // `imkr --host` typed in a pane: where it was typed goes along.
+        let line = remote_command_with(
+            &[(
+                crate::client::FROM_PANE_OF,
+                "0123abcd /run/user/1000/imkr/my work.sock",
+            )],
+            &["-s", "api", "proxy", "--start"],
+        );
         assert_eq!(allowed(&line), Ok(()));
         let other = remote_command_with(&[("IMKR_OTHER", "1")], &["ls", "--json"]);
         assert_eq!(allowed(&other), Err(GATE_REFUSES.into()));

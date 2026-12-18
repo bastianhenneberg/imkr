@@ -72,10 +72,16 @@ impl Conn {
         if start {
             args.push("--start");
         }
+        // From a pane: the proxy there tells whether the session asked for
+        // is this pane's own, also when `host` is this machine under
+        // another name or address.
+        let from = crate::protocol::own_server()
+            .map(|own| format!("{} {}", crate::protocol::machine_id(), own.display()));
+        let env: Vec<(&str, &str)> = from.iter().map(|f| (FROM_PANE_OF, f.as_str())).collect();
         let mut ssh = Command::new("ssh")
             .args(["-C", "-T", "-o", "ServerAliveInterval=15"])
             .args(crate::machines::ssh_to(host))
-            .arg(remote_command(&args))
+            .arg(remote_command_with(&env, &args))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -95,6 +101,7 @@ impl Conn {
             let mut message = String::new();
             let _ = errors.read_to_string(&mut message);
             let message = message.trim();
+            let message = message.strip_prefix("Error: ").unwrap_or(message);
             if message.is_empty() {
                 bail!("could not reach imkr on {host}");
             }
@@ -812,6 +819,7 @@ pub fn run(start: bool, alone: bool, remote: Option<Remote>, last: bool) -> Resu
         }
     } else {
         let path = socket_path()?;
+        refuse_own_session(&path)?;
         let stream = match UnixStream::connect(&path) {
             Ok(stream) => stream,
             Err(_) if start => start_server(&path, None)?,
@@ -1179,6 +1187,7 @@ fn connect(host: Option<&str>, name: &str) -> Result<Conn> {
         Conn::remote(host, Some(name), true)
     } else {
         let path = session_socket(name)?;
+        refuse_own_session(&path)?;
         let stream = match UnixStream::connect(&path) {
             Ok(stream) => stream,
             Err(_) => start_server(&path, Some(name))?,
@@ -2145,6 +2154,14 @@ fn spawn_server(
 /// first if there is none.
 pub fn proxy(start: bool) -> Result<()> {
     let path = socket_path()?;
+    // A client in a pane of this very session, come back through ssh.
+    if let Ok(from) = std::env::var(FROM_PANE_OF)
+        && let Some((machine, socket)) = from.split_once(' ')
+        && machine == crate::protocol::machine_id()
+        && crate::platform::same_file(Path::new(socket), &path)
+    {
+        bail!(nested(&crate::protocol::session_name()));
+    }
     let stream = match UnixStream::connect(&path) {
         Ok(stream) => stream,
         Err(_) if start => start_server(&path, None)?,
@@ -2165,6 +2182,39 @@ pub fn proxy(start: bool) -> Result<()> {
     let mut from_server = stream;
     pass_on(&mut from_server, &mut out)?;
     Ok(())
+}
+
+/// Set for `imkr proxy` by a client started in a pane: `MACHINE-ID SOCKET`,
+/// the machine and the socket path of the server that pane belongs to.
+/// Nothing secret: the id goes along with `machines::CALLER_ENV` too. The
+/// gate lets it through (`pairing::allowed`).
+pub const FROM_PANE_OF: &str = "IMKR_FROM_PANE_OF";
+
+/// Refuses to show, in one of its own panes, the session that pane belongs
+/// to: the pane would show the session showing the pane, ever smaller, and
+/// the server would draw it again without end. `IMKR_PANE` unset lets it.
+fn refuse_own_session(target: &Path) -> Result<()> {
+    match crate::protocol::own_server() {
+        Some(own) if crate::platform::same_file(&own, target) => {
+            let name = target
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .map_or_else(crate::protocol::session_name, |name| {
+                    crate::protocol::current_session_name(name)
+                });
+            bail!(nested(&name))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Why a client in a pane of session `name` does not show `name`.
+fn nested(name: &str) -> String {
+    format!(
+        "this pane belongs to session {name}: showing {name} here would show it inside itself, \
+         over and over. Another session: imkr -s NAME (imkr ls lists them); \
+         to nest it anyway, start imkr with env -u IMKR_PANE"
+    )
 }
 
 /// Copies `from` to `to` until `from` ends, each read as soon as it comes.
