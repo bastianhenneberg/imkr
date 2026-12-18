@@ -24,8 +24,11 @@ final class PaneModel {
     private(set) var unpaired = false
     /// The pane takes the phone's size ("Phone size"), kept for the next pane.
     private(set) var phoneSize: Bool
-    /// What is typed into the input line, not sent yet.
-    var draft = ""
+    /// What is typed into the input line, not sent yet; kept in `drafts`, for
+    /// when iOS ends the app in the background.
+    var draft = "" {
+        didSet { drafts.save(draftKey, draft) }
+    }
     /// Something is being typed into the pane.
     private(set) var sending = false
     /// The wheel over the pane, for a program that scrolls its own text.
@@ -40,6 +43,8 @@ final class PaneModel {
     @ObservationIgnored private let paired: Paired
     @ObservationIgnored private let client: any ImkrClientProtocol
     @ObservationIgnored private let sizes: any PhoneSizeStore
+    @ObservationIgnored private let drafts: any DraftStore
+    @ObservationIgnored private let draftKey: String
     /// The machine can watch a pane; false once it said it is too old.
     @ObservationIgnored private var live = true
     /// A watch or read gave the pane this phone's size: it must be given back.
@@ -50,18 +55,21 @@ final class PaneModel {
 
     init(
         core: any Core, paired: Paired, address: PaneAddress, sizes: any PhoneSizeStore = DefaultsPhoneSizeStore(),
-        microphone: any Microphone = Microphones.microphone
+        drafts: any DraftStore = FileDraftStore.shared, microphone: any Microphone = Microphones.microphone,
+        awake: any Awake = PhoneAwake()
     ) {
         self.core = core
         self.paired = paired
         self.address = address
         self.sizes = sizes
+        self.drafts = drafts
+        draftKey = paneDraftKey(paired, address)
         let client = core.client(paired)
         self.client = client
         phoneSize = sizes.load()
         dictation = Dictation(
             client: client, microphone: microphone,
-            limitBytes: core.dictationLimitSeconds() * Recording.bytesPerSecond)
+            limitBytes: core.dictationLimitSeconds() * Recording.bytesPerSecond, awake: awake)
         wheel = Wheel { lines in
             do {
                 return .success(
@@ -77,6 +85,7 @@ final class PaneModel {
             await self?.typeStraight(run) ?? false
         }
         dictation.insert = { [weak self] text in self?.dictated(text) }
+        draft = drafts.load(draftKey)
     }
 
     /// Puts dictated `text` where the cursor is, a space apart from words before and after it.

@@ -92,8 +92,9 @@ struct PaneView: View {
             if gone { onUnpaired() }
         }
         .onChange(of: scenePhase) { _, phase in
-            // No recording in the background: leaving the app drops what is being recorded.
-            if phase != .active { model.dictation.cancel() }
+            // No recording in the background: leaving the app ends the recording,
+            // and what was said goes into the draft (never into the pane by itself).
+            if phase != .active { model.dictation.take(.leave) }
         }
         .task(id: Watching(fit: fit, phoneSize: model.phoneSize)) {
             guard let fit else { return }

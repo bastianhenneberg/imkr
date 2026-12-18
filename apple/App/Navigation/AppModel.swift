@@ -32,13 +32,16 @@ final class AppModel {
     let core: any Core
     let store: any PairingStore
     let notices: NoticesModel
+    /// The panes' drafts: forgotten with the pairing.
+    private let drafts: any DraftStore
 
     init(
         core: any Core, store: any PairingStore, noticeStore: any NoticeStore = DefaultsNoticeStore(),
-        notifications: any Notifications = LocalNotifications()
+        notifications: any Notifications = LocalNotifications(), drafts: any DraftStore = FileDraftStore.shared
     ) {
         self.core = core
         self.store = store
+        self.drafts = drafts
         notices = NoticesModel(core: core, store: noticeStore, notifications: notifications)
     }
 
@@ -73,6 +76,7 @@ final class AppModel {
     func forget(reason: PairAgain? = nil) async {
         do {
             try await Blocking.run { [store] in try store.forget() }
+            drafts.forgetAll()
             problem = nil
             pairAgain = reason
             phase = .unpaired

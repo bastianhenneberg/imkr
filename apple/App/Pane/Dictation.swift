@@ -21,6 +21,10 @@ enum DictateStep: Equatable {
     case stop
     /// The press was taken away, or the screen left: nothing is sent.
     case cancel
+    /// The app left the front (the side button, a call, another app): the
+    /// recording ends as with stop and what was said goes, even when the press
+    /// is taken away right after.
+    case leave
     /// The permission was refused. iOS asks only once: after that only its Settings give it.
     case refused
 }
@@ -82,18 +86,23 @@ final class Dictation {
     @ObservationIgnored private let holding = Flag()
     /// The recording under way is to be thrown away, not sent.
     @ObservationIgnored private let dropped = Flag()
+    /// The app left the front during the recording under way: it is sent, a cancel after that aside.
+    @ObservationIgnored private var left = false
+    /// Keeps the screen on while recording, and asks for time to bring the text back.
+    @ObservationIgnored private let awake: any Awake
     @ObservationIgnored private var counting: Task<Void, Never>?
 
     /// Less than a third of a second: let go before a word.
     static let shortest = Recording.bytesPerSecond / 3
 
     init(
-        client: any ImkrClientProtocol, microphone: any Microphone, limitBytes: Int,
+        client: any ImkrClientProtocol, microphone: any Microphone, limitBytes: Int, awake: any Awake,
         insert: @escaping @MainActor (String) -> Void = { _ in }
     ) {
         self.client = client
         self.microphone = microphone
         self.limitBytes = limitBytes
+        self.awake = awake
         self.insert = insert
         state = DictationState(limitSeconds: limitBytes / Recording.bytesPerSecond)
     }
@@ -111,6 +120,7 @@ final class Dictation {
         case .lock: lock()
         case .stop: stop()
         case .cancel: cancel()
+        case .leave: leave()
         case .refused: refused()
         }
     }
@@ -120,7 +130,8 @@ final class Dictation {
         guard state.offered, state.phase == .idle else { return }
         holding.set(true)
         dropped.set(false)
-        state.phase = .recording
+        left = false
+        move(to: .recording)
         state.problem = nil
         state.note = nil
         state.seconds = 0
@@ -140,7 +151,7 @@ final class Dictation {
         do {
             heard = try await microphone.record(limitBytes: limitBytes) { [holding] in holding.get }
         } catch {
-            state.phase = .idle
+            move(to: .idle)
             state.problem = (error as? MicrophoneError)?.message ?? problemText(error)
             heard = nil
         }
@@ -150,9 +161,9 @@ final class Dictation {
         state.locked = false
         guard let heard else { return }
         if dropped.get {
-            state.phase = .idle
+            move(to: .idle)
         } else if heard.count < Self.shortest {
-            state.phase = .idle
+            move(to: .idle)
             state.note = .tooShort
         } else {
             await turn(heard)
@@ -171,8 +182,25 @@ final class Dictation {
 
     /// Cancelled, or the screen went away mid-recording: nothing is sent, no microphone kept.
     func cancel() {
-        dropped.set(true)
+        if !left { dropped.set(true) }
         holding.set(false)
+    }
+
+    /// The app left the front mid-recording: the microphone stops (nothing
+    /// records in the background) and what was said so far goes to the
+    /// machine, its text into the draft only. A cancel that follows, the press
+    /// taken away as the screen goes off, drops nothing.
+    func leave() {
+        guard state.phase == .recording else { return }
+        left = true
+        holding.set(false)
+    }
+
+    /// The one place the phase changes: the screen stays on exactly while recording.
+    private func move(to phase: DictationPhase) {
+        let was = state.phase == .recording
+        state.phase = phase
+        if was != (phase == .recording) { awake.keepScreenOn(phase == .recording) }
     }
 
     /// The permission was refused.
@@ -181,7 +209,10 @@ final class Dictation {
     }
 
     private func turn(_ heard: Data) async {
-        state.phase = .turning
+        move(to: .turning)
+        // Sent as the app left the front: iOS gives the seconds to bring the text back.
+        awake.beginFinishing()
+        defer { awake.endFinishing() }
         let limited = heard.count >= limitBytes
         do {
             let text = try await Blocking.run { [client] in
@@ -197,7 +228,7 @@ final class Dictation {
             // Nothing goes into the draft: no half text.
             state.problem = problemText(error)
         }
-        state.phase = .idle
+        move(to: .idle)
     }
 }
 

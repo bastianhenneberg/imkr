@@ -33,10 +33,13 @@ struct AppModelTests {
 
     @Test func forgettingEmptiesTheStoreAndAsksAgain() async {
         store.stored.set(paired)
-        let app = AppModel(core: FakeCore(), store: store)
+        let drafts = FakeDraftStore()
+        drafts.save(paneDraftKey(paired, address), "half a thought")
+        let app = AppModel(core: FakeCore(), store: store, drafts: drafts)
         await app.load()
         await app.forget()
         #expect(store.stored.get == nil)
+        #expect(drafts.stored.get.isEmpty, "no draft kept for the machine left")
         #expect(app.phase == .unpaired)
     }
 
