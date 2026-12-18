@@ -138,6 +138,99 @@ pub fn tty_mode(fd: std::os::fd::RawFd) -> Option<(bool, bool)> {
     ))
 }
 
+/// Connects to the Unix socket at `path`, giving up at `deadline`: also when
+/// the listener's queue is full, where a plain `connect` waits for as long
+/// as the listener does not accept. The stream returned blocks again.
+pub fn connect_until(
+    path: &std::path::Path,
+    deadline: std::time::Instant,
+) -> std::io::Result<std::os::unix::net::UnixStream> {
+    use std::io::{Error, ErrorKind};
+    use std::os::fd::{FromRawFd, OwnedFd};
+    use std::os::unix::ffi::OsStrExt;
+    let bytes = path.as_os_str().as_bytes();
+    // SAFETY: sockaddr_un is plain data, zeroed is a valid value for it.
+    let mut addr: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+    if bytes.len() >= addr.sun_path.len() || bytes.contains(&0) {
+        return Err(Error::from(ErrorKind::InvalidInput));
+    }
+    addr.sun_family = libc::sa_family_t::try_from(libc::AF_UNIX).unwrap_or_default();
+    for (to, from) in addr.sun_path.iter_mut().zip(bytes) {
+        *to = libc::c_char::from_ne_bytes([*from]);
+    }
+    // SAFETY: socket only makes a new descriptor.
+    let fd = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0) };
+    if fd < 0 {
+        return Err(Error::last_os_error());
+    }
+    // SAFETY: `fd` is the new socket's, owned by nobody else.
+    let socket = unsafe { OwnedFd::from_raw_fd(fd) };
+    // SAFETY: fcntl only changes the flags of the descriptor just made.
+    let flags_set = unsafe {
+        libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) == 0
+            && libc::fcntl(fd, libc::F_SETFL, libc::O_NONBLOCK) == 0
+    };
+    if !flags_set {
+        return Err(Error::last_os_error());
+    }
+    let len = libc::socklen_t::try_from(std::mem::size_of::<libc::sockaddr_un>())
+        .map_err(|_| Error::from(ErrorKind::InvalidInput))?;
+    loop {
+        // SAFETY: `addr` is a valid sockaddr_un of `len` bytes for the call.
+        let done = unsafe { libc::connect(fd, (&raw const addr).cast::<libc::sockaddr>(), len) };
+        if done == 0 {
+            break;
+        }
+        let error = Error::last_os_error();
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        match error.raw_os_error() {
+            Some(libc::EINTR) => {}
+            // Linux: the queue is full; nothing is pending, so ask again.
+            Some(libc::EAGAIN) if !left.is_zero() => {
+                std::thread::sleep(left.min(std::time::Duration::from_millis(5)));
+            }
+            Some(libc::EAGAIN) => return Err(ErrorKind::TimedOut.into()),
+            Some(libc::EINPROGRESS) => {
+                let mut out = libc::pollfd {
+                    fd,
+                    events: libc::POLLOUT,
+                    revents: 0,
+                };
+                let ms = libc::c_int::try_from(left.as_millis()).unwrap_or(libc::c_int::MAX);
+                // SAFETY: `out` lives on this stack for the call.
+                if unsafe { libc::poll(&raw mut out, 1, ms) } != 1 {
+                    return Err(ErrorKind::TimedOut.into());
+                }
+                let mut failed: libc::c_int = 0;
+                let mut size = libc::socklen_t::try_from(std::mem::size_of::<libc::c_int>())
+                    .map_err(|_| Error::from(ErrorKind::InvalidInput))?;
+                // SAFETY: `failed` and `size` live for the call and fit
+                // SO_ERROR's answer.
+                let asked = unsafe {
+                    libc::getsockopt(
+                        fd,
+                        libc::SOL_SOCKET,
+                        libc::SO_ERROR,
+                        (&raw mut failed).cast::<libc::c_void>(),
+                        &raw mut size,
+                    )
+                };
+                if asked != 0 {
+                    return Err(Error::last_os_error());
+                }
+                if failed != 0 {
+                    return Err(Error::from_raw_os_error(failed));
+                }
+                break;
+            }
+            _ => return Err(error),
+        }
+    }
+    let stream = std::os::unix::net::UnixStream::from(socket);
+    stream.set_nonblocking(false)?;
+    Ok(stream)
+}
+
 /// The NUL-separated parts of a `cmdline` or `environ` as `cmdline` and
 /// `environ` return them, without empty ones.
 pub fn parts(raw: &[u8]) -> impl Iterator<Item = &[u8]> {

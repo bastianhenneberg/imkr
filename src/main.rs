@@ -65,6 +65,7 @@ mod tmux;
 mod transcribe;
 mod upgrade;
 mod usage;
+mod wabe;
 mod webpush;
 mod workspace;
 mod worktree;

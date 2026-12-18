@@ -260,6 +260,8 @@ impl App {
             later: None,
             session_id: persist::new_session_id(),
             noted: HashMap::new(),
+            wabe: crate::wabe::Reporter::start(crate::wabe::socket()),
+            wabe_seen: crate::wabe::Tracker::default(),
             confirm_archive: None,
             reuse: None,
             watched_hosts: Arc::default(),
@@ -414,6 +416,9 @@ impl App {
             app.start_fresh()?;
         }
         app.event_loop(rx);
+        // An agent that ended with the last pane, and what is still queued.
+        app.report_to_wabe();
+        app.wabe.flush(crate::wabe::FLUSH);
         if app.config.notifications == Notifications::System {
             crate::desktop::send_before_exit(app.desktop.finish(Instant::now()));
         }
@@ -861,6 +866,9 @@ impl App {
     /// Becomes the binary at `exe` with the session kept, see `upgrade`.
     /// Returns only if that fails.
     pub(super) fn upgrade(&mut self, exe: &std::path::Path) {
+        // The next binary starts with nothing queued: the agents still
+        // running are reported again, what ended is not.
+        self.wabe.flush(crate::wabe::FLUSH);
         let mut panes = BTreeMap::new();
         for (&id, pane) in &self.panes {
             let Some(handed) = pane.handover() else {

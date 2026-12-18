@@ -41,6 +41,9 @@ impl App {
             }
             AppEvent::PtyExited(id) => {
                 self.close(id);
+                // At once: the last pane gone ends the server before the
+                // next look at the agents.
+                self.report_to_wabe();
                 Ok(())
             }
             AppEvent::Clipboard(sequence) => {

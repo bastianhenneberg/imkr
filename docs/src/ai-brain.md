@@ -29,6 +29,33 @@ conversation (`Ctrl+B s c`). `ai-brain-harness verbrauch` reads it when it repor
 usage and sends AI Brain the agent, the one who started it, the keeper mark and the tokens split
 per account (#9352). A transcript names no account, every account's folder links the same one.
 
+## The Wabe: which pane, for whom
+
+The Wabe is the machine's own record of agent sessions, their time and their tokens (a service of
+its own, `wabe`). It sees each agent's process and transcript itself; what it cannot see is the
+pane an agent runs in and who started that imkr session. The imkr server tells it, over the
+Wabe's socket `$XDG_RUNTIME_DIR/wabe/wabe.sock` (`sitzung.melden`):
+
+- **start**: when an agent (Claude, Codex) appears in a pane, with its process and start time,
+  the pane's address (`claude@machine:session/3`), who started the session (`by`, e.g. its
+  keeper), its folder and imkr's name of its account (none for `standard`); again once the agent's
+  hook names its session id, also after `/clear` or a resume in the same pane;
+- **end**: when an agent that said its session ended (its `SessionEnd` hook) has left the pane or
+  its pane closed, and for the old session after `/clear` or `/resume`. An agent killed or crashed
+  says nothing, and imkr says nothing either: an end from imkr counts as a clean one, and the Wabe
+  sees the process gone itself.
+
+imkr never waits for the Wabe. Reports go through a queue to a thread of their own, each with
+200 ms for connecting, handshake, sending and the answer together; without a Wabe they go nowhere,
+without a word. The Wabe takes the pane and the keeper only from an imkr it trusts, which a person
+enters once, in a terminal:
+
+```bash
+wabe melder eintragen imkr --exe "$(command -v imkr)"
+```
+
+Until then the server log says once that the Wabe does not trust this imkr yet.
+
 ## brain: a conversation, like Hermes
 
 `ai-brain-harness chat`, short `brain`, is the harness with an input line: it signs in to AI Brain,

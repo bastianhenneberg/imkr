@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- The server tells the Wabe (the machine's record of agent sessions, time and tokens) when an
+  agent starts and ends in a pane: with the pane's address, who started the session (its keeper),
+  the agent's process, folder and account, again with its session id once its hook names it,
+  also after `/clear` and a resume in the same pane, and its end once the agent said its session
+  ended; a killed agent's end is left to the Wabe, which sees it by the process (#11536). Never
+  in the way: a queue and a thread of its own, 200 ms per report, nothing without a Wabe.
+
 ## 0.21.209 — 2026-12-17
 
 - Docs: `imkr new --start -- COMMAND` without `--window` gives the command a pane beside the

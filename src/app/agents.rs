@@ -46,6 +46,7 @@ impl App {
         }
         self.name_accounts();
         self.watch_logins();
+        self.report_to_wabe();
         let now = Instant::now();
         if self.carried_until.is_some_and(|until| now > until) {
             self.carried.clear();

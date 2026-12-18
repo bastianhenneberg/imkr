@@ -28,6 +28,7 @@ mod request;
 mod sessions;
 mod sidebar_view;
 mod starts;
+mod wabe;
 mod windows;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -1147,6 +1148,10 @@ pub struct App {
     /// The agent session and account last written to `sittings` per pane,
     /// so a hook's report writes only when one of them changed.
     noted: HashMap<PaneId, (String, String)>,
+    /// Reports agents' starts and ends to the Wabe, see `report_to_wabe`.
+    wabe: crate::wabe::Reporter,
+    /// The agents last reported to the Wabe, per pane.
+    wabe_seen: crate::wabe::Tracker,
     /// The archive entry `Action::ForgetSession` forgets, by id, when it was
     /// picked in the archive: another of the same name stays.
     confirm_archive: Option<String>,

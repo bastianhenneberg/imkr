@@ -250,6 +250,12 @@ pub fn parent_and_name(pid: u32) -> Option<(u32, String)> {
     Some((info.pbsi_ppid, name.to_string_lossy().into_owned()))
 }
 
+/// When `pid` started as Linux counts it (ticks since boot): only the Wabe
+/// asks, which runs on Linux alone.
+pub fn started_at(_pid: u32) -> Option<u64> {
+    None
+}
+
 /// The device and inode of the binary as it is on disk now.
 fn exe_identity() -> Option<(u64, u64)> {
     let meta = std::fs::metadata(std::env::current_exe().ok()?).ok()?;

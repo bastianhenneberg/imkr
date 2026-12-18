@@ -1,0 +1,811 @@
+//! Tells the Wabe (the machine's own record of agent sessions, time and
+//! tokens) when an agent starts and ends in a pane: with the pane's address,
+//! who started the imkr session and the account imkr started it in. The
+//! Wabe sees the agent's process and transcript itself; what it cannot see
+//! is which pane it runs in and for whom. Its protocol: `sitzung.melden` in
+//! the Wabe's `docs/protokoll.md`.
+//!
+//! Never in the way: the server hands each report to a thread of its own
+//! through a bounded queue and never waits. The thread gives each report
+//! `LIMIT` for connecting, the handshake, sending and the answer together,
+//! and drops it after that. Without a Wabe (no socket, no service) reports
+//! go nowhere, silently.
+
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, SyncSender, TrySendError};
+use std::time::{Duration, Instant};
+
+use serde::Serialize;
+
+/// The most one report may take, from connecting to the answer.
+pub const LIMIT: Duration = Duration::from_millis(200);
+
+/// Reports waiting for the thread; more are dropped.
+const QUEUE: usize = 256;
+
+/// A connection idle this long is made anew before the next report: the
+/// Wabe closes one after 60 s without a request.
+const IDLE: Duration = Duration::from_secs(30);
+
+/// The Wabe's socket: `$XDG_RUNTIME_DIR/wabe/wabe.sock`, `None` without a
+/// runtime folder.
+pub fn socket() -> Option<PathBuf> {
+    // Unit tests build servers in this process's world, the caller's:
+    // they must never reach its Wabe.
+    if cfg!(test) {
+        return None;
+    }
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").filter(|dir| !dir.is_empty())?;
+    Some(PathBuf::from(runtime).join("wabe").join("wabe.sock"))
+}
+
+/// What happened to the agent.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Event {
+    #[default]
+    Start,
+    Ende,
+}
+
+/// One `sitzung.melden`, with the protocol's names.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Report {
+    pub ereignis: Event,
+    /// `claude` or `codex`.
+    pub werkzeug: String,
+    /// The agent's own session id, once its hook told it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub anbieter_sitzung: Option<String>,
+    /// The agent's process. Only while it runs: the Wabe checks that it
+    /// lives and has imkr among its ancestors.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
+    /// When it started, field 22 of `/proc/<pid>/stat`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proc_start: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ordner: Option<String>,
+    /// `claude@machine:session/3`.
+    pub imkr_adresse: String,
+    /// Who started this imkr session, e.g. its keeper.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub imkr_auftraggeber: Option<String>,
+    /// The account imkr started the agent in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub konto_name: Option<String>,
+}
+
+impl Report {
+    /// The request line for `id`, ended by `\n`.
+    pub fn line(&self, id: u64) -> String {
+        let mut value = serde_json::to_value(self).unwrap_or_default();
+        if let Some(map) = value.as_object_mut() {
+            map.insert("id".into(), id.into());
+            map.insert("op".into(), "sitzung.melden".into());
+        }
+        format!("{value}\n")
+    }
+}
+
+/// The handshake line imkr opens each connection with.
+pub fn hello() -> String {
+    format!(
+        "{}\n",
+        serde_json::json!({
+            "wabe": 1,
+            "programm": "imkr",
+            "version": env!("CARGO_PKG_VERSION"),
+        })
+    )
+}
+
+/// The most the server waits for reports still queued when it ends.
+pub const FLUSH: Duration = Duration::from_millis(500);
+
+/// What the thread is handed: a report, or a call to say when all before
+/// it are done.
+enum Item {
+    Report(Report),
+    Flush(std::sync::mpsc::Sender<()>),
+}
+
+/// Hands reports to the thread that sends them.
+pub struct Reporter {
+    queue: SyncSender<Item>,
+}
+
+impl Reporter {
+    /// Starts the thread that reports to the Wabe at `socket`.
+    pub fn start(socket: Option<PathBuf>) -> Self {
+        let (queue, reports) = std::sync::mpsc::sync_channel(QUEUE);
+        let _ = std::thread::Builder::new()
+            .name("wabe".into())
+            .spawn(move || run(socket, &reports));
+        Self { queue }
+    }
+
+    /// Queues `report`; drops it when the queue is full or the thread is
+    /// gone. Never waits.
+    pub fn send(&self, report: Report) {
+        match self.queue.try_send(Item::Report(report)) {
+            Ok(()) | Err(TrySendError::Disconnected(_)) => {}
+            Err(TrySendError::Full(_)) => warn_once(
+                &FULL,
+                "imkr: the Wabe takes no reports, some are dropped".into(),
+            ),
+        }
+    }
+
+    /// Waits until the reports queued so far are sent or given up, at most
+    /// `limit`: before the server ends, which would drop them.
+    pub fn flush(&self, limit: Duration) {
+        let (done, wait) = std::sync::mpsc::channel();
+        if self.queue.try_send(Item::Flush(done)).is_ok() {
+            let _ = wait.recv_timeout(limit);
+        }
+    }
+}
+
+static FULL: std::sync::Once = std::sync::Once::new();
+static REFUSED: std::sync::Once = std::sync::Once::new();
+
+fn warn_once(once: &std::sync::Once, text: String) {
+    once.call_once(|| eprintln!("{text}"));
+}
+
+/// A connection to the Wabe, with when it was last used.
+struct Connection {
+    stream: UnixStream,
+    reader: BufReader<UnixStream>,
+    used: Instant,
+}
+
+fn run(socket: Option<PathBuf>, items: &Receiver<Item>) {
+    let mut connection: Option<Connection> = None;
+    let mut id = 0;
+    while let Ok(item) = items.recv() {
+        let report = match item {
+            Item::Report(report) => report,
+            Item::Flush(done) => {
+                let _ = done.send(());
+                continue;
+            }
+        };
+        let Some(path) = &socket else {
+            continue;
+        };
+        let deadline = Instant::now() + LIMIT;
+        if connection.as_ref().is_some_and(|c| c.used.elapsed() > IDLE) {
+            connection = None;
+        }
+        let mut conn = match connection.take() {
+            Some(conn) => conn,
+            None => match open(path, deadline) {
+                Ok(conn) => conn,
+                Err(_) => continue,
+            },
+        };
+        id += 1;
+        match exchange(&mut conn, &report.line(id), deadline) {
+            Ok(answer) => {
+                if answer.contains("\"fehler\"") && answer.contains("\"feld\"") {
+                    warn_once(
+                        &REFUSED,
+                        format!(
+                            "imkr: the Wabe does not trust this imkr yet, in a terminal: \
+                             wabe melder eintragen imkr --exe {}",
+                            std::env::current_exe().map_or_else(
+                                |_| "<path of imkr>".into(),
+                                |p| p.display().to_string()
+                            )
+                        ),
+                    );
+                }
+                conn.used = Instant::now();
+                connection = Some(conn);
+            }
+            // Sent or not, the report is not sent again: the Wabe may have
+            // it already, and a second one would count twice.
+            Err(_) => connection = None,
+        }
+    }
+}
+
+/// Connects and shakes hands before `deadline`.
+fn open(path: &std::path::Path, deadline: Instant) -> std::io::Result<Connection> {
+    let stream = crate::platform::connect_until(path, deadline)?;
+    let reader = BufReader::new(stream.try_clone()?);
+    let mut conn = Connection {
+        stream,
+        reader,
+        used: Instant::now(),
+    };
+    let answer = exchange(&mut conn, &hello(), deadline)?;
+    let answer: serde_json::Value =
+        serde_json::from_str(&answer).map_err(|_| std::io::Error::other("no Wabe handshake"))?;
+    if answer.get("dienst").is_none() {
+        return Err(std::io::Error::other("no Wabe handshake"));
+    }
+    Ok(conn)
+}
+
+/// Writes `line` and reads one line back, both before `deadline`.
+fn exchange(conn: &mut Connection, line: &str, deadline: Instant) -> std::io::Result<String> {
+    let left = || {
+        deadline
+            .checked_duration_since(Instant::now())
+            .filter(|left| !left.is_zero())
+            .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::TimedOut))
+    };
+    conn.stream.set_write_timeout(Some(left()?))?;
+    conn.stream.write_all(line.as_bytes())?;
+    let mut answer = String::new();
+    // A Wabe that answers byte by byte gets no more time than one that
+    // answers at once: each read waits at most what is left.
+    loop {
+        conn.stream.set_read_timeout(Some(left()?))?;
+        let buffer = conn.reader.fill_buf()?;
+        if buffer.is_empty() {
+            return Err(std::io::ErrorKind::UnexpectedEof.into());
+        }
+        let (taken, done) = match buffer.iter().position(|&b| b == b'\n') {
+            Some(at) => (at + 1, true),
+            None => (buffer.len(), false),
+        };
+        answer.push_str(&String::from_utf8_lossy(&buffer[..taken]));
+        conn.reader.consume(taken);
+        if done {
+            return Ok(answer);
+        }
+        if answer.len() > 64 * 1024 {
+            return Err(std::io::Error::other("answer too long"));
+        }
+    }
+}
+
+/// Asked again once without a session id after this: the Wabe finds the
+/// session itself from the agent's process once the agent wrote its pid
+/// file, which it has not right after the start.
+pub const AGAIN: Duration = Duration::from_secs(3);
+
+/// The agent a pane shows now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Now {
+    pub tool: String,
+    pub pid: u32,
+    /// The session id the pane's hook last reported.
+    pub session: Option<String>,
+    /// How many hook reports named a session in the pane so far.
+    pub reports: u64,
+    /// The session whose agent said it ended (its `SessionEnd` hook), with
+    /// `reports` then.
+    pub closed: Option<(String, u64)>,
+}
+
+/// What to tell the Wabe about a pane.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Change {
+    Start {
+        tool: String,
+        pid: u32,
+        session: Option<String>,
+    },
+    End {
+        tool: String,
+        session: String,
+    },
+}
+
+/// The agent last reported for a pane.
+struct Known {
+    tool: String,
+    pid: u32,
+    session: Option<String>,
+    /// `Now::reports` when last looked at.
+    reports: u64,
+    /// Its agent said its session ended: the end the Wabe hears from imkr
+    /// when the process is gone. An agent killed or crashed says nothing,
+    /// and nothing is reported: an end from imkr counts as a clean one, the
+    /// Wabe tells the others by the process itself.
+    closed: bool,
+    /// `Now::reports` when its session was taken: an end said before is
+    /// another agent's.
+    taken: u64,
+    since: Instant,
+    again: bool,
+}
+
+/// Which agent was reported in which pane, so that only a change is.
+#[derive(Default)]
+pub struct Tracker {
+    known: std::collections::HashMap<crate::layout::PaneId, Known>,
+    /// The session last ended in a pane, with `Now::reports` then: a pane
+    /// keeps the id its hook last reported, and the next agent there has not
+    /// reported its own yet. The same id reported again is the next agent's,
+    /// e.g. after `claude --resume`.
+    ended: std::collections::HashMap<crate::layout::PaneId, (String, u64)>,
+}
+
+impl Tracker {
+    /// What changed since the last call, given every pane there is with
+    /// the agent it shows `now`, if any, at `at`: ends first.
+    pub fn update(
+        &mut self,
+        now: &std::collections::HashMap<crate::layout::PaneId, Option<Now>>,
+        at: Instant,
+    ) -> Vec<(crate::layout::PaneId, Change)> {
+        let mut changes = Vec::new();
+        let mut gone: Vec<_> = self
+            .known
+            .iter()
+            .filter(|(pane, k)| {
+                now.get(pane)
+                    .and_then(Option::as_ref)
+                    .is_none_or(|n| n.pid != k.pid || n.tool != k.tool)
+            })
+            .map(|(pane, _)| *pane)
+            .collect();
+        gone.sort_unstable();
+        for pane in gone {
+            let Some(k) = self.known.remove(&pane) else {
+                continue;
+            };
+            if let Some(session) = k.session {
+                self.ended.insert(pane, (session.clone(), k.reports));
+                if !k.closed {
+                    continue;
+                }
+                changes.push((
+                    pane,
+                    Change::End {
+                        tool: k.tool,
+                        session,
+                    },
+                ));
+            }
+        }
+        self.ended.retain(|pane, _| now.contains_key(pane));
+        let mut panes: Vec<_> = now
+            .iter()
+            .filter_map(|(pane, n)| Some((*pane, n.as_ref()?)))
+            .collect();
+        panes.sort_unstable_by_key(|(pane, _)| *pane);
+        for (pane, n) in panes {
+            let session = n.session.clone().filter(|s| {
+                self.ended
+                    .get(&pane)
+                    .is_none_or(|(old, at)| old != s || n.reports > *at)
+            });
+            let start = |session: Option<String>| Change::Start {
+                tool: n.tool.clone(),
+                pid: n.pid,
+                session,
+            };
+            let Some(k) = self.known.get_mut(&pane) else {
+                changes.push((pane, start(session.clone())));
+                self.known.insert(
+                    pane,
+                    Known {
+                        tool: n.tool.clone(),
+                        pid: n.pid,
+                        session,
+                        reports: n.reports,
+                        closed: false,
+                        taken: n.reports,
+                        since: at,
+                        again: false,
+                    },
+                );
+                continue;
+            };
+            if session.is_some() && session != k.session {
+                // `/clear` or `/resume`: the same process, a new session;
+                // the old one was ended by the agent itself.
+                if let Some(old) = k.session.take() {
+                    self.ended.insert(pane, (old.clone(), k.reports));
+                    changes.push((
+                        pane,
+                        Change::End {
+                            tool: k.tool.clone(),
+                            session: old,
+                        },
+                    ));
+                }
+                k.session.clone_from(&session);
+                k.closed = false;
+                k.taken = n.reports;
+                changes.push((pane, start(session)));
+            } else if k.session.is_none() && !k.again && at.duration_since(k.since) >= AGAIN {
+                k.again = true;
+                changes.push((pane, start(None)));
+            }
+            // Every report counts: the hooks report the same id all along.
+            k.reports = n.reports;
+            k.closed |= n
+                .closed
+                .as_ref()
+                .is_some_and(|(s, at)| Some(s) == k.session.as_ref() && *at > k.taken);
+        }
+        changes
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    fn agent(pid: u32, session: Option<&str>) -> Now {
+        agent_after(pid, session, 0)
+    }
+
+    /// An agent after `reports` hook reports in its pane.
+    fn agent_after(pid: u32, session: Option<&str>, reports: u64) -> Now {
+        Now {
+            tool: "claude".into(),
+            pid,
+            session: session.map(Into::into),
+            reports,
+            closed: None,
+        }
+    }
+
+    /// `agent` after its `SessionEnd` hook, the report after `reports`.
+    fn closing(agent: Now) -> Now {
+        let reports = agent.reports + 1;
+        Now {
+            closed: agent.session.clone().map(|s| (s, reports)),
+            reports,
+            ..agent
+        }
+    }
+
+    fn start(pid: u32, session: Option<&str>) -> Change {
+        Change::Start {
+            tool: "claude".into(),
+            pid,
+            session: session.map(Into::into),
+        }
+    }
+
+    fn end(session: &str) -> Change {
+        Change::End {
+            tool: "claude".into(),
+            session: session.into(),
+        }
+    }
+
+    #[test]
+    fn an_agent_starts_gets_its_session_and_ends() {
+        let mut tracker = Tracker::default();
+        let t = Instant::now();
+        let mut now = HashMap::from([(3, Some(agent(100, None)))]);
+        assert_eq!(tracker.update(&now, t), vec![(3, start(100, None))]);
+        assert_eq!(tracker.update(&now, t), vec![]);
+        now.insert(3, Some(agent(100, Some("s1"))));
+        assert_eq!(tracker.update(&now, t), vec![(3, start(100, Some("s1")))]);
+        assert_eq!(tracker.update(&now, t + AGAIN), vec![]);
+        now.insert(3, Some(closing(agent(100, Some("s1")))));
+        assert_eq!(tracker.update(&now, t), vec![]);
+        now.clear();
+        assert_eq!(tracker.update(&now, t), vec![(3, end("s1"))]);
+        assert_eq!(tracker.update(&now, t), vec![]);
+    }
+
+    #[test]
+    fn a_killed_agent_is_the_wabes_to_find() {
+        // No `SessionEnd`: killed, crashed, hung up. An end from imkr would
+        // count as a clean one; the Wabe sees the process gone itself.
+        let mut tracker = Tracker::default();
+        let t = Instant::now();
+        let mut now = HashMap::from([(3, Some(agent(100, Some("s1"))))]);
+        tracker.update(&now, t);
+        now.insert(3, None);
+        assert_eq!(tracker.update(&now, t), vec![]);
+        // Nor does it hand its session to the next agent there.
+        now.insert(3, Some(agent(101, Some("s1"))));
+        assert_eq!(tracker.update(&now, t), vec![(3, start(101, None))]);
+    }
+
+    #[test]
+    fn without_a_session_it_is_reported_once_more() {
+        let mut tracker = Tracker::default();
+        let t = Instant::now();
+        let now = HashMap::from([(1, Some(agent(7, None)))]);
+        tracker.update(&now, t);
+        assert_eq!(tracker.update(&now, t + AGAIN / 2), vec![]);
+        assert_eq!(tracker.update(&now, t + AGAIN), vec![(1, start(7, None))]);
+        assert_eq!(tracker.update(&now, t + AGAIN * 5), vec![]);
+        // Its end is not known to the Wabe by an id: nothing to say.
+        assert_eq!(tracker.update(&HashMap::new(), t), vec![]);
+    }
+
+    #[test]
+    fn the_next_agent_does_not_take_the_last_ones_session() {
+        let mut tracker = Tracker::default();
+        let t = Instant::now();
+        let mut now = HashMap::from([(2, Some(agent(10, Some("old"))))]);
+        tracker.update(&now, t);
+        now.insert(2, Some(closing(agent(10, Some("old")))));
+        tracker.update(&now, t);
+        // A new process in the same pane; the pane still holds the old id.
+        now.insert(2, Some(closing(agent(11, Some("old")))));
+        assert_eq!(
+            tracker.update(&now, t),
+            vec![(2, end("old")), (2, start(11, None))]
+        );
+        now.insert(2, Some(agent(11, Some("new"))));
+        assert_eq!(tracker.update(&now, t), vec![(2, start(11, Some("new")))]);
+    }
+
+    #[test]
+    fn a_resumed_session_in_the_same_pane_starts_again() {
+        let mut tracker = Tracker::default();
+        let t = Instant::now();
+        // Its hooks report the id again and again while it runs.
+        let mut now = HashMap::from([(5, Some(agent_after(30, Some("s"), 1)))]);
+        tracker.update(&now, t);
+        now.insert(5, Some(agent_after(30, Some("s"), 9)));
+        assert_eq!(tracker.update(&now, t), vec![]);
+        let closed = closing(agent_after(30, Some("s"), 9));
+        now.insert(5, Some(closed.clone()));
+        assert_eq!(tracker.update(&now, t), vec![]);
+        // Its shell is back in front; the pane keeps the id.
+        now.insert(5, None);
+        assert_eq!(tracker.update(&now, t), vec![(5, end("s"))]);
+        assert_eq!(tracker.update(&now, t), vec![]);
+        // `claude --resume s` in that pane: a new process, and its hook
+        // reports the same id once more.
+        let resumed = |pid, session: Option<&str>, reports| Now {
+            closed: closed.closed.clone(),
+            ..agent_after(pid, session, reports)
+        };
+        now.insert(5, Some(resumed(31, Some("s"), 10)));
+        assert_eq!(tracker.update(&now, t), vec![(5, start(31, None))]);
+        now.insert(5, Some(resumed(31, Some("s"), 11)));
+        assert_eq!(tracker.update(&now, t), vec![(5, start(31, Some("s")))]);
+        // The end said before is the last agent's: killed, this one is
+        // not reported as ended.
+        now.insert(5, None);
+        assert_eq!(tracker.update(&now, t), vec![]);
+    }
+
+    #[test]
+    fn resume_inside_the_agent_switches_its_session() {
+        let mut tracker = Tracker::default();
+        let t = Instant::now();
+        let mut now = HashMap::from([(6, Some(agent_after(40, Some("a"), 1)))]);
+        tracker.update(&now, t);
+        now.insert(6, Some(agent_after(40, Some("b"), 2)));
+        assert_eq!(
+            tracker.update(&now, t),
+            vec![(6, end("a")), (6, start(40, Some("b")))]
+        );
+        // `/resume a` in the same process.
+        now.insert(6, Some(agent_after(40, Some("a"), 3)));
+        assert_eq!(
+            tracker.update(&now, t),
+            vec![(6, end("b")), (6, start(40, Some("a")))]
+        );
+    }
+
+    #[test]
+    fn clear_ends_one_session_and_starts_the_next() {
+        let mut tracker = Tracker::default();
+        let t = Instant::now();
+        let mut now = HashMap::from([(4, Some(agent(20, Some("a"))))]);
+        tracker.update(&now, t);
+        now.insert(4, Some(agent(20, Some("b"))));
+        assert_eq!(
+            tracker.update(&now, t),
+            vec![(4, end("a")), (4, start(20, Some("b")))]
+        );
+    }
+
+    fn report() -> Report {
+        Report {
+            ereignis: Event::Start,
+            werkzeug: "claude".into(),
+            anbieter_sitzung: Some("5b0c9e7e-2a41-4d7a-9a5f-0f3b8e6c1d22".into()),
+            pid: Some(48211),
+            proc_start: Some(912_345),
+            ordner: Some("/home/u/Development/wabe".into()),
+            imkr_adresse: "claude@codingmachine:wabe/3".into(),
+            imkr_auftraggeber: Some("claude@codingmachine:wabe/0".into()),
+            konto_name: Some("crewtex".into()),
+        }
+    }
+
+    #[test]
+    fn a_report_is_the_protocols_example() {
+        // The example of `sitzung.melden` in the Wabe's docs/protokoll.md
+        // (v0.2.0), field for field.
+        let example = r#"{"id":1,"op":"sitzung.melden","ereignis":"start","werkzeug":"claude","anbieter_sitzung":"5b0c9e7e-2a41-4d7a-9a5f-0f3b8e6c1d22","pid":48211,"proc_start":912345,"ordner":"/home/u/Development/wabe","imkr_adresse":"claude@codingmachine:wabe/3","imkr_auftraggeber":"claude@codingmachine:wabe/0","konto_name":"crewtex"}"#;
+        let line = report().line(1);
+        assert!(line.ends_with('\n'));
+        let sent: serde_json::Value = serde_json::from_str(&line).unwrap();
+        let wanted: serde_json::Value = serde_json::from_str(example).unwrap();
+        assert_eq!(sent, wanted);
+    }
+
+    #[test]
+    fn an_end_names_no_process() {
+        let end = Report {
+            ereignis: Event::Ende,
+            pid: None,
+            proc_start: None,
+            ordner: None,
+            imkr_auftraggeber: None,
+            konto_name: None,
+            ..report()
+        };
+        let sent: serde_json::Value = serde_json::from_str(&end.line(7)).unwrap();
+        assert_eq!(
+            sent,
+            serde_json::json!({
+                "id": 7,
+                "op": "sitzung.melden",
+                "ereignis": "ende",
+                "werkzeug": "claude",
+                "anbieter_sitzung": "5b0c9e7e-2a41-4d7a-9a5f-0f3b8e6c1d22",
+                "imkr_adresse": "claude@codingmachine:wabe/3",
+            })
+        );
+    }
+
+    /// A socket path in this test process's own folder.
+    fn socket_at(name: &str) -> PathBuf {
+        let dir = crate::testdir::root().join("wabe").join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("wabe.sock");
+        let _ = std::fs::remove_file(&path);
+        path
+    }
+
+    /// A Wabe that shakes hands and answers every request, sending what it
+    /// read, one connection after another, to the returned receiver.
+    fn answering_wabe(path: &std::path::Path) -> Receiver<(usize, String)> {
+        wabe_answering_with(path, r#"{"wabe":1,"dienst":"0.2.0"}"#)
+    }
+
+    /// `answering_wabe` with `hello` as its handshake answer.
+    fn wabe_answering_with(
+        path: &std::path::Path,
+        hello: &'static str,
+    ) -> Receiver<(usize, String)> {
+        let listener = std::os::unix::net::UnixListener::bind(path).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for (n, stream) in listener.incoming().enumerate() {
+                let Ok(mut stream) = stream else { return };
+                let reader = BufReader::new(stream.try_clone().unwrap());
+                for line in reader.lines() {
+                    let Ok(line) = line else { break };
+                    let value: serde_json::Value = serde_json::from_str(&line).unwrap();
+                    let answer = match value.get("id") {
+                        Some(id) => format!("{{\"id\":{id},\"ok\":{{\"sitzung\":null}}}}\n"),
+                        None => format!("{hello}\n"),
+                    };
+                    let _ = stream.write_all(answer.as_bytes());
+                    if tx.send((n, line)).is_err() {
+                        return;
+                    }
+                }
+            }
+        });
+        rx
+    }
+
+    #[test]
+    fn reports_reach_the_wabe_on_one_connection() {
+        let path = socket_at("answering");
+        let seen = answering_wabe(&path);
+        let reporter = Reporter::start(Some(path));
+        reporter.send(report());
+        reporter.send(Report {
+            ereignis: Event::Ende,
+            ..report()
+        });
+        let wait = Duration::from_secs(10);
+        let lines: Vec<(usize, serde_json::Value)> = (0..3)
+            .map(|_| {
+                let (n, line) = seen.recv_timeout(wait).unwrap();
+                (n, serde_json::from_str(&line).unwrap())
+            })
+            .collect();
+        assert!(
+            lines.iter().all(|(n, _)| *n == 0),
+            "one connection: {lines:?}"
+        );
+        assert_eq!(lines[0].1["programm"], "imkr");
+        assert_eq!(lines[1].1["id"], 1);
+        assert_eq!(lines[1].1["ereignis"], "start");
+        assert_eq!(lines[2].1["id"], 2);
+        assert_eq!(lines[2].1["ereignis"], "ende");
+    }
+
+    #[test]
+    fn without_a_wabe_reports_go_nowhere_at_once() {
+        let path = socket_at("none");
+        let started = Instant::now();
+        assert!(open(&path, started + LIMIT).is_err());
+        assert!(started.elapsed() < LIMIT);
+    }
+
+    /// Takes the time `open` needs against a Wabe that accepts and then
+    /// sends `answer` a byte every `every`, or nothing without `answer`.
+    fn open_against(name: &str, answer: Option<&'static str>, every: Duration) -> Duration {
+        let path = socket_at(name);
+        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        std::thread::spawn(move || {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            for byte in answer.unwrap_or_default().bytes() {
+                std::thread::sleep(every);
+                if stream.write_all(&[byte]).is_err() {
+                    return;
+                }
+            }
+            std::thread::sleep(Duration::from_secs(5));
+        });
+        let started = Instant::now();
+        assert!(open(&path, started + LIMIT).is_err());
+        started.elapsed()
+    }
+
+    // The bounds leave room for a loaded machine; without the limit each
+    // case takes seconds.
+
+    #[test]
+    fn a_silent_wabe_costs_no_more_than_the_limit() {
+        let took = open_against("silent", None, Duration::ZERO);
+        assert!(took < LIMIT + Duration::from_millis(150), "{took:?}");
+    }
+
+    #[test]
+    fn a_dripping_wabe_costs_no_more_than_the_limit() {
+        let answer = Some("{\"wabe\":1,\"dienst\":\"0.2.0\"}\n");
+        let took = open_against("dripping", answer, Duration::from_millis(40));
+        assert!(took < LIMIT + Duration::from_millis(150), "{took:?}");
+    }
+
+    #[test]
+    fn a_full_queue_on_the_socket_costs_no_more_than_the_limit() {
+        // A Wabe that never accepts: connections pile up until the kernel
+        // queue is full, then a plain connect would wait for good.
+        use std::os::fd::AsRawFd;
+        let path = socket_at("full");
+        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        // std listens with the system's limit (often 4096): a queue of one
+        // fills at once.
+        // SAFETY: listen again only changes the queue of a socket held open.
+        assert_eq!(unsafe { libc::listen(listener.as_raw_fd(), 1) }, 0);
+        let mut held = Vec::new();
+        for _ in 0..64 {
+            let started = Instant::now();
+            match crate::platform::connect_until(&path, started + LIMIT) {
+                Ok(stream) => held.push(stream),
+                Err(error) => {
+                    assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+                    let took = started.elapsed();
+                    assert!(took >= LIMIT, "{took:?}");
+                    assert!(took < LIMIT + Duration::from_millis(150), "{took:?}");
+                    return;
+                }
+            }
+        }
+        panic!("the queue never filled: {} connections", held.len());
+    }
+
+    #[test]
+    fn the_handshake_names_imkr() {
+        let hello: serde_json::Value = serde_json::from_str(&hello()).unwrap();
+        assert_eq!(hello["wabe"], 1);
+        assert_eq!(hello["programm"], "imkr");
+        assert_eq!(hello["version"], env!("CARGO_PKG_VERSION"));
+    }
+}

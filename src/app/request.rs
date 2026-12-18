@@ -368,6 +368,7 @@ impl App {
                 }
                 if session.is_some() {
                     p.session = session;
+                    p.session_reports += 1;
                 }
                 if transcript.is_some() {
                     p.transcript = transcript;
@@ -703,6 +704,7 @@ impl App {
                 p.handed.clear();
             }
             if state.is_none() {
+                p.session_closed = p.session.clone().map(|s| (s, p.session_reports));
                 p.transcript = None;
                 p.meta = None;
                 // Its session ended (`SessionEnd`): whatever starts here

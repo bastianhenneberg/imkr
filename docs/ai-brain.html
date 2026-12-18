@@ -218,6 +218,28 @@ keeper, and under which account it ran from when, also across a switch of the ac
 conversation (<code>Ctrl+B s c</code>). <code>ai-brain-harness verbrauch</code> reads it when it reports the session's
 usage and sends AI Brain the agent, the one who started it, the keeper mark and the tokens split
 per account (#9352). A transcript names no account, every account's folder links the same one.</p>
+<h2 id="the-wabe-which-pane-for-whom">The Wabe: which pane, for whom</h2>
+<p>The Wabe is the machine's own record of agent sessions, their time and their tokens (a service of
+its own, <code>wabe</code>). It sees each agent's process and transcript itself; what it cannot see is the
+pane an agent runs in and who started that imkr session. The imkr server tells it, over the
+Wabe's socket <code>$XDG_RUNTIME_DIR/wabe/wabe.sock</code> (<code>sitzung.melden</code>):</p>
+<ul>
+<li><strong>start</strong>: when an agent (Claude, Codex) appears in a pane, with its process and start time,
+  the pane's address (<code>claude@machine:session/3</code>), who started the session (<code>by</code>, e.g. its
+  keeper), its folder and imkr's name of its account (none for <code>standard</code>); again once the agent's
+  hook names its session id, also after <code>/clear</code> or a resume in the same pane;</li>
+<li><strong>end</strong>: when an agent that said its session ended (its <code>SessionEnd</code> hook) has left the pane or
+  its pane closed, and for the old session after <code>/clear</code> or <code>/resume</code>. An agent killed or crashed
+  says nothing, and imkr says nothing either: an end from imkr counts as a clean one, and the Wabe
+  sees the process gone itself.</li>
+</ul>
+<p>imkr never waits for the Wabe. Reports go through a queue to a thread of their own, each with
+200 ms for connecting, handshake, sending and the answer together; without a Wabe they go nowhere,
+without a word. The Wabe takes the pane and the keeper only from an imkr it trusts, which a person
+enters once, in a terminal:</p>
+<pre><code class="language-bash">wabe melder eintragen imkr --exe &quot;$(command -v imkr)&quot;
+</code></pre>
+<p>Until then the server log says once that the Wabe does not trust this imkr yet.</p>
 <h2 id="brain-a-conversation-like-hermes">brain: a conversation, like Hermes</h2>
 <p><code>ai-brain-harness chat</code>, short <code>brain</code>, is the harness with an input line: it signs in to AI Brain,
 brings the project's knowledge and AI Brain's tools, and then hands you Claude's or Codex' own
