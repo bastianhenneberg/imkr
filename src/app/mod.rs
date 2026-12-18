@@ -941,6 +941,9 @@ struct Client {
     /// change says nothing: every client sends a resize when it attaches,
     /// so a terminal reconnecting on an idle machine looked like the user.
     typed_at: Option<Instant>,
+    /// `SSH_CLIENT` of the client's process, when it came in over ssh: where
+    /// the terminal is, for the Wabe.
+    ssh_client: Option<String>,
 }
 
 impl Client {
@@ -1152,6 +1155,8 @@ pub struct App {
     wabe: crate::wabe::Reporter,
     /// The agents last reported to the Wabe, per pane.
     wabe_seen: crate::wabe::Tracker,
+    /// Where the attached terminals were when last reported to the Wabe.
+    wabe_clients: Vec<String>,
     /// The archive entry `Action::ForgetSession` forgets, by id, when it was
     /// picked in the archive: another of the same name stays.
     confirm_archive: Option<String>,

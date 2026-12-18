@@ -32,7 +32,33 @@ fn receive_window(
     Ok((window, fds))
 }
 
+/// `SSH_CLIENT` of the process at the other end of `stream`, a client.
+fn ssh_client_of(stream: &UnixStream) -> Option<String> {
+    let environ = crate::platform::environ(crate::platform::peer_pid(stream)?)?;
+    crate::platform::parts(&environ).find_map(|part| {
+        let value = part.strip_prefix(b"SSH_CLIENT=")?;
+        Some(String::from_utf8_lossy(value).into_owned())
+    })
+}
+
 impl App {
+    /// Where each attached terminal is, for the Wabe: sorted, each once.
+    pub(super) fn client_hosts(&self) -> Vec<String> {
+        let mut hosts: Vec<String> = self
+            .clients
+            .iter()
+            .map(|c| {
+                crate::wabe::client_host(
+                    c.caps.origin.as_ref().map(|o| o.host.as_str()),
+                    c.ssh_client.as_deref(),
+                )
+            })
+            .collect();
+        hosts.sort_unstable();
+        hosts.dedup();
+        hosts
+    }
+
     pub(super) fn handle(&mut self, event: AppEvent) {
         let result = match event {
             AppEvent::PtyOutput => {
@@ -267,6 +293,7 @@ impl App {
             self.mode = Mode::Normal;
         }
         let terminal = Client::terminal_for(&stream, self.screen)?;
+        let stream_of_client = stream.try_clone()?;
         self.clients.push(Client {
             id,
             stream,
@@ -279,6 +306,7 @@ impl App {
             workspace: self.workspace,
             sidebar_tab: self.sidebar_tab,
             typed_at: None,
+            ssh_client: ssh_client_of(&stream_of_client),
         });
         self.run_hooks("attach", Vec::new());
         if self.clients.len() == 1 && (!self.resume_later.is_empty() || self.resume_note.is_some())

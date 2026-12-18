@@ -7,7 +7,9 @@
   the agent's process, folder and account, again with its session id once its hook names it,
   also after `/clear` and a resume in the same pane, and its end once the agent said its session
   ended; a killed agent's end is left to the Wabe, which sees it by the process (#11536). Never
-  in the way: a queue and a thread of its own, 200 ms per report, nothing without a Wabe.
+  in the way: a queue and a thread of its own, 200 ms per report, nothing without a Wabe. Where
+  the attached terminals are (`imkr_clients`) is prepared and goes only to a Wabe that says it
+  takes it.
 
 ## 0.21.209 — 2026-12-17
 

@@ -34,7 +34,20 @@ impl App {
             .map(|(&id, pane)| (id, agent_in(pane)))
             .collect();
         let changes = self.wabe_seen.update(&now, Instant::now());
-        if changes.is_empty() {
+        let clients = self.client_hosts();
+        // I2: every agent's session learns where the terminals are, when
+        // that changed or the session is new to the Wabe.
+        let tell_clients = clients != self.wabe_clients
+            || changes.iter().any(|(_, c)| {
+                matches!(
+                    c,
+                    Change::Start {
+                        session: Some(_),
+                        ..
+                    }
+                )
+            });
+        if changes.is_empty() && !tell_clients {
             return;
         }
         let (machine, session) = (protocol::machine_name(), protocol::session_name());
@@ -69,6 +82,7 @@ impl App {
                             .get(&pane)
                             .and_then(|p| p.accounts.get(&tool).cloned())
                             .filter(|name| name != crate::account::STANDARD),
+                        imkr_clients: None,
                         werkzeug: tool,
                     }
                 }
@@ -81,6 +95,19 @@ impl App {
                 },
             };
             self.wabe.send(report);
+        }
+        if tell_clients {
+            for (pane, tool, id) in self.wabe_seen.sessions() {
+                self.wabe.send(Report {
+                    ereignis: Event::Aktiv,
+                    anbieter_sitzung: Some(id),
+                    imkr_adresse: address(&tool, pane),
+                    imkr_clients: Some(clients.clone()),
+                    werkzeug: tool,
+                    ..Report::default()
+                });
+            }
+            self.wabe_clients = clients;
         }
     }
 }

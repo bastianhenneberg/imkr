@@ -256,6 +256,12 @@ pub fn started_at(_pid: u32) -> Option<u64> {
     None
 }
 
+/// The process at the other end of a Unix socket: only the Wabe asks
+/// (which clients are attached, by where they came from), on Linux alone.
+pub fn peer_pid(_stream: &std::os::unix::net::UnixStream) -> Option<u32> {
+    None
+}
+
 /// The device and inode of the binary as it is on disk now.
 fn exe_identity() -> Option<(u64, u64)> {
     let meta = std::fs::metadata(std::env::current_exe().ok()?).ok()?;

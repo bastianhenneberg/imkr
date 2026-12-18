@@ -262,6 +262,7 @@ impl App {
             noted: HashMap::new(),
             wabe: crate::wabe::Reporter::start(crate::wabe::socket()),
             wabe_seen: crate::wabe::Tracker::default(),
+            wabe_clients: Vec::new(),
             confirm_archive: None,
             reuse: None,
             watched_hosts: Arc::default(),

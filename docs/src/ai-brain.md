@@ -56,6 +56,10 @@ wabe melder eintragen imkr --exe "$(command -v imkr)"
 
 Until then the server log says once that the Wabe does not trust this imkr yet.
 
+Prepared, not sent yet: where the attached terminals are (`imkr_clients`, the machine a client
+switched over from, else its ssh address, else `lokal`), with `aktiv` on attach and detach. imkr
+sends it only to a Wabe that names `imkr_clients` in its handshake (`kann`).
+
 ## brain: a conversation, like Hermes
 
 `ai-brain-harness chat`, short `brain`, is the harness with an input line: it signs in to AI Brain,

@@ -88,6 +88,32 @@ pub fn started_at(pid: u32) -> Option<u64> {
         .ok()
 }
 
+/// The process at the other end of the Unix socket `stream`, as it was
+/// when it connected.
+pub fn peer_pid(stream: &std::os::unix::net::UnixStream) -> Option<u32> {
+    let mut cred = libc::ucred {
+        pid: 0,
+        uid: 0,
+        gid: 0,
+    };
+    let mut size = libc::socklen_t::try_from(std::mem::size_of::<libc::ucred>()).ok()?;
+    // SAFETY: `cred` and `size` live for the call and fit SO_PEERCRED's
+    // answer; the descriptor is the stream's, open while it is borrowed.
+    let asked = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            (&raw mut cred).cast::<libc::c_void>(),
+            &raw mut size,
+        )
+    };
+    (asked == 0)
+        .then(|| u32::try_from(cred.pid).ok())
+        .flatten()
+        .filter(|pid| *pid != 0)
+}
+
 /// How long process `pid` has been running.
 pub fn running_for(pid: u32) -> Option<Duration> {
     let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;

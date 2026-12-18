@@ -47,6 +47,7 @@ pub fn socket() -> Option<PathBuf> {
 pub enum Event {
     #[default]
     Start,
+    Aktiv,
     Ende,
 }
 
@@ -76,6 +77,39 @@ pub struct Report {
     /// The account imkr started the agent in.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub konto_name: Option<String>,
+    /// Where the terminals attached to the imkr session are, see
+    /// `client_host`: only to a Wabe that names `CLIENTS` among what it
+    /// takes (`kann` in its handshake), dropped for any other.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub imkr_clients: Option<Vec<String>>,
+}
+
+/// What a Wabe names in its handshake (`kann`) when it takes
+/// `imkr_clients`. The Wabe 0.2.0 does not.
+pub const CLIENTS: &str = "imkr_clients";
+
+/// A client on this machine, not over ssh.
+pub const LOCAL: &str = "lokal";
+
+/// Where an attached terminal is: the machine it switched over from
+/// (`origin`), else the host it came in from over ssh (`SSH_CLIENT` of the
+/// client process), else `LOCAL`.
+pub fn client_host(origin: Option<&str>, ssh_client: Option<&str>) -> String {
+    origin
+        .filter(|host| !host.is_empty())
+        .map(str::to_owned)
+        .or_else(|| ssh_client.and_then(ssh_host))
+        .unwrap_or_else(|| LOCAL.to_owned())
+}
+
+/// The address in `SSH_CLIENT` (`ip port port`), if it is one.
+pub fn ssh_host(ssh_client: &str) -> Option<String> {
+    let host = ssh_client.split_whitespace().next()?;
+    (host.len() <= 64
+        && host
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() || ".:".contains(c)))
+    .then(|| host.to_owned())
 }
 
 impl Report {
@@ -161,6 +195,8 @@ struct Connection {
     stream: UnixStream,
     reader: BufReader<UnixStream>,
     used: Instant,
+    /// The Wabe takes `imkr_clients` (`CLIENTS`).
+    clients: bool,
 }
 
 fn run(socket: Option<PathBuf>, items: &Receiver<Item>) {
@@ -188,6 +224,11 @@ fn run(socket: Option<PathBuf>, items: &Receiver<Item>) {
                 Err(_) => continue,
             },
         };
+        // A field the Wabe does not know would cost the whole report.
+        if report.imkr_clients.is_some() && !conn.clients {
+            connection = Some(conn);
+            continue;
+        }
         id += 1;
         match exchange(&mut conn, &report.line(id), deadline) {
             Ok(answer) => {
@@ -222,6 +263,7 @@ fn open(path: &std::path::Path, deadline: Instant) -> std::io::Result<Connection
         stream,
         reader,
         used: Instant::now(),
+        clients: false,
     };
     let answer = exchange(&mut conn, &hello(), deadline)?;
     let answer: serde_json::Value =
@@ -229,7 +271,16 @@ fn open(path: &std::path::Path, deadline: Instant) -> std::io::Result<Connection
     if answer.get("dienst").is_none() {
         return Err(std::io::Error::other("no Wabe handshake"));
     }
+    conn.clients = takes_clients(&answer);
     Ok(conn)
+}
+
+/// Whether the Wabe's handshake answer names `CLIENTS` in `kann`.
+fn takes_clients(answer: &serde_json::Value) -> bool {
+    answer
+        .get("kann")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|kann| kann.iter().any(|k| k == CLIENTS))
 }
 
 /// Writes `line` and reads one line back, both before `deadline`.
@@ -330,6 +381,17 @@ pub struct Tracker {
 }
 
 impl Tracker {
+    /// The agents reported with their session id: pane, tool and id.
+    pub fn sessions(&self) -> Vec<(crate::layout::PaneId, String, String)> {
+        let mut all: Vec<_> = self
+            .known
+            .iter()
+            .filter_map(|(pane, k)| Some((*pane, k.tool.clone(), k.session.clone()?)))
+            .collect();
+        all.sort_unstable();
+        all
+    }
+
     /// What changed since the last call, given every pane there is with
     /// the agent it shows `now`, if any, at `at`: ends first.
     pub fn update(
@@ -616,6 +678,7 @@ mod tests {
             imkr_adresse: "claude@codingmachine:wabe/3".into(),
             imkr_auftraggeber: Some("claude@codingmachine:wabe/0".into()),
             konto_name: Some("crewtex".into()),
+            imkr_clients: None,
         }
     }
 
@@ -725,6 +788,69 @@ mod tests {
         assert_eq!(lines[1].1["ereignis"], "start");
         assert_eq!(lines[2].1["id"], 2);
         assert_eq!(lines[2].1["ereignis"], "ende");
+    }
+
+    /// A report of the clients, then an end: what reaches a Wabe that
+    /// answers the handshake with `hello`.
+    fn clients_reaching(name: &str, hello: &'static str) -> Vec<serde_json::Value> {
+        let path = socket_at(name);
+        let seen = wabe_answering_with(&path, hello);
+        let reporter = Reporter::start(Some(path));
+        reporter.send(Report {
+            ereignis: Event::Aktiv,
+            imkr_clients: Some(vec!["192.0.2.10".into(), LOCAL.into()]),
+            ..report()
+        });
+        reporter.send(Report {
+            ereignis: Event::Ende,
+            ..report()
+        });
+        let mut got = Vec::new();
+        while let Ok((_, line)) = seen.recv_timeout(Duration::from_secs(10)) {
+            let value: serde_json::Value = serde_json::from_str(&line).unwrap();
+            let done = value["ereignis"] == "ende";
+            got.push(value);
+            if done {
+                break;
+            }
+        }
+        got
+    }
+
+    #[test]
+    fn clients_go_only_to_a_wabe_that_takes_them() {
+        // The Wabe 0.2.0 rejects a request with a field it does not know:
+        // the report of the clients stays here, what follows goes.
+        let old = clients_reaching("clients-old", r#"{"wabe":1,"dienst":"0.2.0"}"#);
+        let events: Vec<_> = old.iter().map(|v| v["ereignis"].clone()).collect();
+        assert_eq!(events, [serde_json::Value::Null, "ende".into()], "{old:?}");
+        let new = clients_reaching(
+            "clients-new",
+            r#"{"wabe":1,"dienst":"0.3.0","kann":["imkr_clients"]}"#,
+        );
+        assert_eq!(new.len(), 3, "{new:?}");
+        assert_eq!(new[1]["ereignis"], "aktiv");
+        assert_eq!(
+            new[1]["imkr_clients"],
+            serde_json::json!(["192.0.2.10", "lokal"])
+        );
+    }
+
+    #[test]
+    fn a_client_is_where_it_came_from() {
+        assert_eq!(client_host(None, None), LOCAL);
+        assert_eq!(
+            client_host(Some("laptop"), Some("192.0.2.10 5000 22")),
+            "laptop"
+        );
+        assert_eq!(client_host(None, Some("192.0.2.10 5000 22")), "192.0.2.10");
+        assert_eq!(
+            client_host(None, Some("2001:db8::1 5000 22")),
+            "2001:db8::1"
+        );
+        // Not an address: nothing taken from it.
+        assert_eq!(client_host(None, Some("$(rm -rf /) 1 2")), LOCAL);
+        assert_eq!(client_host(Some(""), None), LOCAL);
     }
 
     #[test]

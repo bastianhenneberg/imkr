@@ -240,6 +240,9 @@ enters once, in a terminal:</p>
 <pre><code class="language-bash">wabe melder eintragen imkr --exe &quot;$(command -v imkr)&quot;
 </code></pre>
 <p>Until then the server log says once that the Wabe does not trust this imkr yet.</p>
+<p>Prepared, not sent yet: where the attached terminals are (<code>imkr_clients</code>, the machine a client
+switched over from, else its ssh address, else <code>lokal</code>), with <code>aktiv</code> on attach and detach. imkr
+sends it only to a Wabe that names <code>imkr_clients</code> in its handshake (<code>kann</code>).</p>
 <h2 id="brain-a-conversation-like-hermes">brain: a conversation, like Hermes</h2>
 <p><code>ai-brain-harness chat</code>, short <code>brain</code>, is the harness with an input line: it signs in to AI Brain,
 brings the project's knowledge and AI Brain's tools, and then hands you Claude's or Codex' own
