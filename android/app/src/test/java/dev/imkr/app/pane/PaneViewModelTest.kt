@@ -3,6 +3,7 @@
 package dev.imkr.app.pane
 
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewmodel.initializer
@@ -53,7 +54,7 @@ class PaneViewModelTest {
             client,
             main.dispatcher,
             at,
-            OnThePhone(sizes, FakeMicrophone(), DICTATION_BYTES),
+            OnThePhone(sizes, FakeMicrophone(), DICTATION_BYTES, SavedStateHandle()),
             leaving,
             pollEvery = 2.seconds,
         )

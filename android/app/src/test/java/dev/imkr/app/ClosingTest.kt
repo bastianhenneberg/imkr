@@ -2,6 +2,7 @@
 
 package dev.imkr.app
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
@@ -58,7 +59,8 @@ class ClosingTest {
                     "new session" to Screen { NewSessionViewModel(it, main.dispatcher, seen) },
                     "pane" to
                         Screen {
-                            val phone = OnThePhone(FakePhoneSizeStore(), FakeMicrophone(), DICTATION_BYTES)
+                            val phone =
+                                OnThePhone(FakePhoneSizeStore(), FakeMicrophone(), DICTATION_BYTES, SavedStateHandle())
                             PaneViewModel(it, main.dispatcher, at, phone, leaving)
                         },
                 )

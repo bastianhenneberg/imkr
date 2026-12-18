@@ -20,6 +20,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.NavEntry
@@ -176,6 +177,7 @@ private fun PaneEntry(
                     graph.phoneSize,
                     graph.microphone,
                     graph.core.dictationLimitSeconds() * Microphone.BYTES_PER_SECOND,
+                    createSavedStateHandle(),
                 ),
                 graph.scope,
             )
@@ -252,8 +254,6 @@ private fun PaneEntry(
             }
         }
     val change = followChanges(windows, navigation, route)
-    // No recording in the background: leaving the app drops what is being recorded.
-    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { pane.dictation.cancel() }
     val counted = notesWaiting(null, session, route.at.pane)
     LaunchedEffect(counted) { notes.counted(counted) }
     val waiting = notesWaiting(notepad.open, session, route.at.pane)

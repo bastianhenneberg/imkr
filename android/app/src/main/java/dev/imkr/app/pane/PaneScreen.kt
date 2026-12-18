@@ -120,7 +120,7 @@ fun PaneScreen(
                 state.sendProblem?.let { Problem(problemText(it)) }
                 state.scrollProblem?.let { Problem(stringResource(R.string.pane_not_scrolled, problemText(it))) }
                 heading.change.problem?.let { Problem(stringResource(R.string.pane_not_changed, problemText(it))) }
-                DictationLine(state.dictation)
+                DictationLine(state.dictation, actions::dictate)
                 KeyBar(enabled = !state.sending, onKey = actions::key)
                 Input(draft, state.sending, state.dictation, actions)
             }

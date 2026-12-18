@@ -1,7 +1,9 @@
 package dev.imkr.app.pane
 
+import android.os.Bundle
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.imkr.app.core.Answer
@@ -70,12 +72,15 @@ data class PaneUiState(
 
 /**
  * What a pane uses of the phone itself: the stored "phone size" choice
- * ([sizes]) and the [microphone], recording at most [dictationBytes].
+ * ([sizes]), the [microphone], recording at most [dictationBytes], and
+ * where Android keeps the screen's state while it ends the app in the
+ * background ([saved]).
  */
 class OnThePhone(
     val sizes: PhoneSizeStore,
     val microphone: Microphone,
     val dictationBytes: Int,
+    val saved: SavedStateHandle,
 )
 
 /**
@@ -93,6 +98,9 @@ class OnThePhone(
  *
  * When the machine turns speech into text, [dictation] records from the
  * [phone]'s microphone while its button is held and puts the text into the draft.
+ * The draft is kept in the phone's saved state: when Android ends the app in
+ * the background (the screen locked mid-dictation, a call), it is there again
+ * when the pane comes back.
  */
 class PaneViewModel(
     private val client: Client,
@@ -103,10 +111,21 @@ class PaneViewModel(
     pollEvery: Duration = 2.seconds,
 ) : ViewModel() {
     /** What is about to be typed. */
-    val draft = TextFieldState()
+    val draft =
+        TextFieldState(
+            phone.saved
+                .get<Bundle>(DRAFT)
+                ?.getString(DRAFT)
+                .orEmpty(),
+        )
 
     /** Dictating into [draft]. */
     val dictation = Dictation(viewModelScope, io, client, phone.microphone, draft, phone.dictationBytes)
+
+    init {
+        // Read when Android saves the screen's state, not on every key.
+        phone.saved.setSavedStateProvider(DRAFT) { Bundle().apply { putString(DRAFT, draft.text.toString()) } }
+    }
 
     private val sizes = phone.sizes
 
@@ -405,6 +424,9 @@ class PaneViewModel(
     )
 
     private companion object {
+        /** The draft's key in the saved state. */
+        const val DRAFT = "draft"
+
         fun PaneScreen.reading(): Reading {
             val said = withoutBlankEnd(text, cursor)
             return Reading(said, spans, cursor, screenTop?.toInt(), cells, links)

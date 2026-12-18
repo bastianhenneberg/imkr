@@ -175,6 +175,8 @@ dependencies {
     testImplementation("com.google.crypto.tink:tink:1.24.0")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
     testImplementation("org.robolectric:robolectric:4.18.1")
+    // ViewModelScenario.recreate(): Android ending the app in the background, saved state and all.
+    testImplementation("androidx.lifecycle:lifecycle-viewmodel-testing:2.11.1")
     testImplementation("androidx.compose.ui:ui-test-junit4")
     // ui-test brings Espresso 3.5, which calls InputManager.getInstance(),
     // gone from the Android versions Robolectric runs: every UI test failed.
