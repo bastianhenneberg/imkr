@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.215 — 2026-12-20
 
 - A pane whose program does not read its input (#1933) no longer freezes the whole session. Its
   pty filled up and the server waited in the write: every other pane, client, `imkr list` and
