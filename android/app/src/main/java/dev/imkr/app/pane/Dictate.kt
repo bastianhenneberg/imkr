@@ -6,15 +6,19 @@ import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -22,17 +26,23 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -43,7 +53,14 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import dev.imkr.app.R
@@ -79,7 +96,8 @@ internal fun DictationAwake(
  * in chat apps: held, it records and letting go sends the recording to the
  * machine, its text into the field; slid up while held, or just tapped, it
  * locks and records on without the finger; slid left while held, the
- * recording is thrown away. Locked, it turns into a stop button with a
+ * recording is thrown away. While held, a pill over it shows the way to lock
+ * ([LockHint]). Locked, it turns into a stop button with a
  * cancel button beside it. The first press asks for the microphone; until
  * then nothing records. A screen reader starts a locked recording with one
  * activation and stops it with the next.
@@ -110,6 +128,8 @@ internal fun DictateButton(
     val locked = recording && dictation.locked
     // Read while a press goes on: locking must not restart the press.
     val lockedNow by rememberUpdatedState(locked)
+    // How far the finger slid up towards locking, 0 to 1: the lock hint follows it.
+    var lift by remember { mutableFloatStateOf(0f) }
     val label = stringResource(if (locked) R.string.pane_dictate_stop else R.string.pane_dictate)
     val colors = MaterialTheme.colorScheme
     if (locked) CancelDictation { said(DictateStep.Cancel) }
@@ -121,13 +141,15 @@ internal fun DictateButton(
             .testTag(DICTATE_TAG)
             .pointerInput(phase == DictationPhase.Turning) {
                 if (phase == DictationPhase.Turning) return@pointerInput
-                val gesture = { HoldGesture(LOCK_SLIDE.toPx(), CANCEL_SLIDE.toPx(), TAP_MILLIS) }
+                val lockPx = LOCK_SLIDE.toPx()
+                val gesture = { HoldGesture(lockPx, CANCEL_SLIDE.toPx(), TAP_MILLIS) }
                 awaitEachGesture {
                     val down = awaitFirstDown()
+                    lift = 0f
                     when {
                         lockedNow -> if (waitForUpOrCancellation() != null) said(DictateStep.Stop)
                         !allowed() -> askFor()
-                        else -> follow(down, gesture(), said)
+                        else -> follow(down, gesture(), said) { up -> lift = (up / lockPx).coerceIn(0f, 1f) }
                     }
                 }
             }.semantics {
@@ -139,7 +161,76 @@ internal fun DictateButton(
                 }
             },
         contentAlignment = Alignment.Center,
-    ) { MicrophoneSymbol(phase, locked) }
+    ) {
+        MicrophoneSymbol(phase, locked)
+        if (recording && !locked) LockHint { lift }
+    }
+}
+
+/**
+ * Over the microphone while it is held, not locked: a pill with an open lock
+ * and an arrow up, the way to lock. As the finger slides up ([lift], 0 to 1)
+ * the arrow climbs to the lock and fades, and the lock takes the accent
+ * colour. Locked, let go or thrown away, it is gone. Its own window, as the
+ * input clips what it holds; it takes no touch, so the press stays the
+ * microphone's.
+ */
+@Composable
+private fun LockHint(lift: () -> Float) {
+    val colors = MaterialTheme.colorScheme
+    val gap = with(LocalDensity.current) { LOCK_HINT_GAP.roundToPx() }
+    val climb = with(LocalDensity.current) { LOCK_HINT_CLIMB.toPx() }
+    val shape = RoundedCornerShape(LOCK_HINT_WIDTH / 2)
+    Popup(
+        popupPositionProvider = remember(gap) { Above(gap) },
+        properties = PopupProperties(focusable = false, clippingEnabled = false),
+    ) {
+        Column(
+            Modifier
+                .size(LOCK_HINT_WIDTH, LOCK_HINT_HEIGHT)
+                .testTag(DICTATE_LOCK_HINT_TAG)
+                .clip(shape)
+                .background(colors.surfaceContainerHigh)
+                .border(1.dp, colors.outline, shape)
+                .padding(vertical = LOCK_HINT_PADDING),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Icon(
+                painterResource(R.drawable.ic_lock_open),
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+                tint = lerp(colors.onSurfaceVariant, colors.primary, lift()),
+            )
+            Icon(
+                painterResource(R.drawable.ic_chevron_up),
+                contentDescription = null,
+                modifier =
+                    Modifier.size(20.dp).graphicsLayer {
+                        val up = lift()
+                        translationY = -up * climb
+                        alpha = 1f - up
+                    },
+                tint = colors.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** Places a popup centred over what it belongs to, [gap] pixels above it. */
+private class Above(
+    private val gap: Int,
+) : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize,
+    ): IntOffset =
+        IntOffset(
+            anchorBounds.left + (anchorBounds.width - popupContentSize.width) / 2,
+            anchorBounds.top - popupContentSize.height - gap,
+        )
 }
 
 /** A spinner while [phase] is turning speech into text, a stop square when [locked], else the microphone. */
@@ -191,12 +282,14 @@ private fun activate(
  * Follows one press from [down] to its end through [gesture], saying each
  * step it decides: lifted, slid far enough, or taken away (the system
  * cancelled it, another gesture took it, or the button left the screen:
- * Compose then lifts it consumed).
+ * Compose then lifts it consumed). [slid] hears how far up the finger is, in
+ * pixels.
  */
 private suspend fun AwaitPointerEventScope.follow(
     down: PointerInputChange,
     gesture: HoldGesture,
     said: (DictateStep) -> Unit,
+    slid: (Float) -> Unit,
 ) {
     said(gesture.down())
     down.consume()
@@ -215,6 +308,7 @@ private suspend fun AwaitPointerEventScope.follow(
 
             else -> {
                 val moved = change.position - down.position
+                slid(-moved.y)
                 gesture.move(moved.x, moved.y)?.let(said)
                 change.consume()
             }
@@ -318,11 +412,20 @@ private fun noteText(
 
 private const val SECONDS_A_MINUTE = 60
 
-/** Slid up this far while held, the recording locks. */
-private val LOCK_SLIDE = 56.dp
+/** Slid up this far while held, the recording locks (mobile/look/look.txt, size dictate-lock). */
+internal val LOCK_SLIDE = 56.dp
 
-/** Slid left this far while held, the recording is thrown away. */
-private val CANCEL_SLIDE = 80.dp
+/** Slid left this far while held, the recording is thrown away (look.txt, size dictate-cancel). */
+internal val CANCEL_SLIDE = 80.dp
+
+/** The lock hint over a held microphone: as wide as it, this high, this far above it (look.txt, size lock-hint-*). */
+internal val LOCK_HINT_WIDTH = 36.dp
+internal val LOCK_HINT_HEIGHT = 88.dp
+internal val LOCK_HINT_GAP = 8.dp
+
+/** Room above and below the hint's two symbols, and how far its arrow climbs to the lock. */
+private val LOCK_HINT_PADDING = 10.dp
+private val LOCK_HINT_CLIMB = 24.dp
 
 /**
  * Lifted sooner than this, a press was a tap and locks. Longer than the
@@ -338,6 +441,9 @@ const val DICTATE_CANCEL_TAG = "pane-dictate-cancel"
 
 /** The open lock over the input while the microphone is held, for tests. */
 const val DICTATE_HELD_TAG = "pane-dictate-held"
+
+/** The pill over a held microphone that shows the way to lock, for tests. */
+const val DICTATE_LOCK_HINT_TAG = "pane-dictate-lock-hint"
 
 /** The shut lock over the input while the microphone is locked, for tests. */
 const val DICTATE_LOCKED_TAG = "pane-dictate-locked"

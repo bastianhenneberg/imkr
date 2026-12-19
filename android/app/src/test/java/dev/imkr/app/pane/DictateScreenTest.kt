@@ -24,6 +24,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import dev.imkr.app.LookFixture
 import dev.imkr.app.core.Problem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -237,6 +238,50 @@ class DictateScreenTest {
         assertEquals(listOf("Stop"), asked)
         compose.onNodeWithContentDescription("Cancel dictating").performClick()
         assertEquals(listOf("Stop", "Cancel"), asked)
+    }
+
+    /** Held, a pill over the microphone shows the way to lock, as in chat apps (#11649). */
+    @Test
+    fun `held, a lock hint shows over the microphone, and is gone once locked, let go or thrown away`() {
+        allowMicrophone()
+        val held = offered.copy(phase = DictationPhase.Recording)
+        show(offered)
+        compose.onNodeWithTag(DICTATE_LOCK_HINT_TAG).assertDoesNotExist()
+        show(held)
+        val hint = compose.onNodeWithTag(DICTATE_LOCK_HINT_TAG).assertExists().fetchSemanticsNode()
+        val microphone = compose.onNodeWithTag(DICTATE_TAG).fetchSemanticsNode()
+        val gap = LOCK_HINT_GAP.value * density
+        assertEquals(microphone.positionOnScreen.y - gap, hint.positionOnScreen.y + hint.size.height, 1f)
+        assertEquals(
+            microphone.positionOnScreen.x + microphone.size.width / 2f,
+            hint.positionOnScreen.x + hint.size.width / 2f,
+            1f,
+        )
+        assertEquals(LOCK_HINT_HEIGHT.value * density, hint.size.height.toFloat(), 1f)
+        // Locked: the stop button and the cancel button say the rest.
+        show(held.copy(locked = true))
+        compose.onNodeWithTag(DICTATE_LOCK_HINT_TAG).assertDoesNotExist()
+        // Let go: the text is on its way.
+        show(held)
+        compose.onNodeWithTag(DICTATE_LOCK_HINT_TAG).assertExists()
+        show(offered.copy(phase = DictationPhase.Turning))
+        compose.onNodeWithTag(DICTATE_LOCK_HINT_TAG).assertDoesNotExist()
+        // Thrown away.
+        show(held)
+        compose.onNodeWithTag(DICTATE_LOCK_HINT_TAG).assertExists()
+        show(offered)
+        compose.onNodeWithTag(DICTATE_LOCK_HINT_TAG).assertDoesNotExist()
+    }
+
+    /** The slides and the lock hint measure what the iPhone app's do: mobile/look/look.txt. */
+    @Test
+    fun `the slides and the lock hint are the iPhone app's sizes`() {
+        val sizes = LookFixture.sizes
+        assertEquals(sizes.getValue("dictate-lock"), LOCK_SLIDE.value)
+        assertEquals(sizes.getValue("dictate-cancel"), CANCEL_SLIDE.value)
+        assertEquals(sizes.getValue("lock-hint-width"), LOCK_HINT_WIDTH.value)
+        assertEquals(sizes.getValue("lock-hint-height"), LOCK_HINT_HEIGHT.value)
+        assertEquals(sizes.getValue("lock-hint-gap"), LOCK_HINT_GAP.value)
     }
 
     @Test

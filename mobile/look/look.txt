@@ -71,6 +71,16 @@ symbol later U+F0150
 # pane: a pane's text keeps it to the screen's edges, its columns counted between
 margin pane 8
 
+# size WHAT DP: dictation's sizes, in dp (Android) and points (iPhone): how far a held
+# microphone slides up to lock and left to throw the recording away; the lock hint, the
+# pill over a held microphone that shows the way to lock: as wide as the microphone, its
+# height, and how far above the microphone it sits
+size dictate-lock 56
+size dictate-cancel 80
+size lock-hint-width 36
+size lock-hint-height 88
+size lock-hint-gap 8
+
 # spinner MILLISECONDS FRAME...: a working agent's spinner, a frame each
 spinner 120 ✢ ✶ ✻ ✽ ✻ ✶ ✢ ·
 

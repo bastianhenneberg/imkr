@@ -31,6 +31,7 @@ object LookFixture {
 
     /** Room left and right of what, in dp. */
     val margins = mutableMapOf<String, Float>()
+    val sizes = mutableMapOf<String, Float>()
     var spinnerMs = 0L
     var spinner = emptyList<String>()
     val hives = mutableListOf<Pair<List<List<AgentState>>, Hive>>()
@@ -75,6 +76,7 @@ object LookFixture {
             "screen" -> screens[f[1]] = generateSequence { lines.next().takeIf { it != "end" } }.joinToString("\n")
             "wide" -> wide[f[1]] = f.drop(2)
             "margin" -> margins[f[1]] = f[2].toFloat()
+            "size" -> sizes[f[1]] = f[2].toFloat()
             else -> error("look.txt: what is ${f[0]}?")
         }
     }
