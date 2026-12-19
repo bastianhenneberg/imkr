@@ -20,6 +20,16 @@
   recording (power key, a call) now ends it and puts what was said into the field instead of
   dropping it; it is never typed into the pane by itself. The field's text survives the system
   ending the app in the background (#1917).
+- The server tells the Wabe of an agent again when the Wabe did not take its start: after 1 s, then
+  2, 4, … at most every 60 s, until it does or the agent is gone (#11536). Before, such an agent
+  stayed unknown until it was started anew: one opened with `imkr spawn` from inside another agent
+  (the Wabe trusts no server that still runs below an agent), one from before imkr was entered at
+  the Wabe, and one started while the Wabe was not running. An end is still sent once: late, it
+  would stretch a session that is over.
+- The end of an agent that left its pane right after its `SessionEnd` hook reaches the Wabe (#11536).
+  On a busy machine the server looked again only when the agent was gone, took it for killed and
+  said nothing. An end also gets up to 1 s instead of 200 ms, and a server that ends waits for it at
+  most 1.5 s instead of 0.5 s; closing a pane waits for nothing.
 
 ## 0.21.210 — 2026-12-18
 

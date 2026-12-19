@@ -32,9 +32,9 @@ struct World {
 }
 
 impl World {
-    fn new() -> World {
+    fn new(name: &str) -> World {
         let id = std::process::id();
-        let root = std::env::temp_dir().join(format!("imkr-wabe-{id}"));
+        let root = std::env::temp_dir().join(format!("imkr-wabe-{id}-{name}"));
         let run = root.join("run");
         let _ = std::fs::remove_dir_all(&root);
         let bin = root.join("bin");
@@ -108,9 +108,12 @@ impl World {
                             Some(id) => format!("{{\"id\":{id},\"ok\":{{\"sitzung\":null}}}}\n"),
                             None => "{\"wabe\":1,\"dienst\":\"0.2.0\"}\n".to_owned(),
                         };
-                        if stream.write_all(answer.as_bytes()).is_err()
-                            || (value.get("id").is_some() && tx.send(value).is_err())
-                        {
+                        // Read is received, whether or not imkr still waits
+                        // for the answer.
+                        if value.get("id").is_some() && tx.send(value).is_err() {
+                            return;
+                        }
+                        if stream.write_all(answer.as_bytes()).is_err() {
                             return;
                         }
                     }
@@ -154,7 +157,7 @@ fn session_of(pid: &str) -> String {
 
 #[test]
 fn an_agent_in_a_pane_is_reported_with_its_pane_and_its_end() {
-    let world = World::new();
+    let world = World::new("ends");
     let reports = world.wabe();
     let stop = world.root.join("stop");
     let pids = world.root.join("agents");
@@ -258,4 +261,60 @@ fn an_agent_in_a_pane_is_reported_with_its_pane_and_its_end() {
         late.is_err_and(|seen| seen.is_empty()),
         "nothing after the ends"
     );
+}
+
+#[test]
+fn an_agent_that_ran_before_the_wabe_is_reported_once_it_is_there() {
+    let world = World::new("later");
+    let pids = world.root.join("agents");
+    let claude = world.script(
+        "claude",
+        &format!(
+            "printf '{{\"hook_event_name\":\"SessionStart\",\"session_id\":\"fake-%s\"}}' $$ \
+             | imkr status idle --pane \"$IMKR_PANE\"\n\
+             echo $$ >> {pids}\n\
+             while :; do sleep 0.1; done",
+            pids = pids.display(),
+        ),
+    );
+    let started = world.imkr(
+        &["-s", SESSION, "new", "--start", "--by", "testhost:keeper/0"],
+        &claude.display().to_string(),
+    );
+    assert!(
+        started.status.success(),
+        "{}",
+        String::from_utf8_lossy(&started.stderr)
+    );
+    let limit = Duration::from_secs(30);
+    let until = Instant::now() + limit;
+    let agents = loop {
+        let agents = std::fs::read_to_string(&pids).unwrap_or_default();
+        if agents.lines().count() == AGENTS {
+            break agents;
+        }
+        assert!(
+            Instant::now() < until,
+            "not every agent started: {agents:?}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    // Long enough for every first report to have found no Wabe.
+    std::thread::sleep(Duration::from_secs(2));
+    let reports = world.wabe();
+    let mut missing: HashSet<String> = agents.lines().map(session_of).collect();
+    let mut opened = false;
+    while !missing.is_empty() {
+        let start = wait_for(&reports, limit, |r| r["ereignis"] == "start")
+            .unwrap_or_else(|seen| panic!("no start of {missing:?}; seen: {seen:?}"));
+        // Pane 0 is the shell the server starts with, here an agent too: it
+        // may be reported before the request that says who asked. The pane
+        // that request opened always names them.
+        if start["imkr_adresse"] == format!("claude@testhost:{SESSION}/1") {
+            assert_eq!(start["imkr_auftraggeber"], "testhost:keeper/0", "{start}");
+            opened = true;
+        }
+        missing.remove(start["anbieter_sitzung"].as_str().unwrap_or_default());
+    }
+    assert!(opened, "the pane `new --by` opened is among them");
 }

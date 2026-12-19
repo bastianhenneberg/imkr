@@ -433,10 +433,6 @@ pub struct Pane {
     /// How many hook reports named a session so far: a report of the same
     /// id as before is still news, e.g. after `claude --resume` (the Wabe).
     pub session_reports: u64,
-    /// The session whose agent said it ended (`SessionEnd`), as opposed to
-    /// one killed or crashed, which says nothing; with `session_reports`
-    /// then, so a later agent resuming that session is not taken as ended.
-    pub session_closed: Option<(String, u64)>,
     /// The agent's transcript, from its hooks, and what it tells (read
     /// again whenever the file changed, at that time).
     pub transcript: Option<PathBuf>,
@@ -850,7 +846,6 @@ impl Pane {
             failure: None,
             session: None,
             session_reports: 0,
-            session_closed: None,
             transcript: None,
             meta: None,
             name: None,
