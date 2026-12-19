@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Phone apps: a pane's text keeps a margin of 8 dp (Android) / 8 points (iPhone) to the screen's left
+  and right edges instead of running to them, also when it is moved sideways. The columns a pane
+  gets at the phone's size are counted between the margins, so nothing is cut off; a tap, a long
+  press and a link still hit the character under the finger (#11625).
+
 ## 0.21.210 — 2026-12-18
 
 - The server tells the Wabe (the machine's record of agent sessions, time and tokens) when an
