@@ -22,6 +22,7 @@ struct LookFixture {
     private(set) var symbols: [String: String] = [:]
     /// Room left and right of what, in points.
     private(set) var margins: [String: Double] = [:]
+    private(set) var sizes: [String: Double] = [:]
     private(set) var spinnerMs: Int64 = 0
     private(set) var spinner: [String] = []
     private(set) var hives: [(sessions: [[AgentState]], hive: Hive)] = []
@@ -99,6 +100,7 @@ struct LookFixture {
                 screens[f[1]] = body.joined(separator: "\n")
             case "wide": wide[f[1]] = Set(f.dropFirst(2))
             case "margin": margins[f[1]] = Double(f[2]) ?? .nan
+            case "size": sizes[f[1]] = Double(f[2]) ?? .nan
             default: fatalError("look.txt: what is \(f[0])?")
             }
         }

@@ -56,6 +56,9 @@ struct DictationState: Equatable {
     var seconds = 0
     /// Recording without the finger on it: it ends with stop or cancel, not on letting go.
     var locked = false
+
+    /// Held, not locked: the pill over the microphone shows the way to lock.
+    var showsLockHint: Bool { phase == .recording && !locked }
 }
 
 /// A flag set on the main actor and read by the microphone's own task.

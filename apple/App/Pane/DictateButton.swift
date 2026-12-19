@@ -4,7 +4,8 @@ import SwiftUI
 /// messages in chat apps: held, it records and letting go sends the
 /// recording to the machine, its text into the field; slid up while held, or
 /// just tapped, it locks and records on without the finger; slid left while
-/// held, the recording is thrown away. Locked, it turns into a stop button
+/// held, the recording is thrown away. While held, a pill over it shows the
+/// way to lock (`LockHint`). Locked, it turns into a stop button
 /// with a cancel button beside it. The first press asks for the microphone;
 /// until then nothing records. VoiceOver starts a locked recording with one
 /// activation and stops it with the next (Android: pane/Dictate.kt).
@@ -16,10 +17,15 @@ struct DictateButton: View {
     let onAsk: () -> Void
     let onStep: (DictateStep) -> Void
 
-    /// Slid up this far while held, the recording locks.
+    /// Slid up this far while held, the recording locks (mobile/look/look.txt, size dictate-lock).
     static let lockSlide = 56.0
-    /// Slid left this far while held, the recording is thrown away.
+    /// Slid left this far while held, the recording is thrown away (look.txt, size dictate-cancel).
     static let cancelSlide = 80.0
+    /// The lock hint over a held microphone: as wide as it, this high, this far above it
+    /// (look.txt, size lock-hint-*).
+    static let lockHintWidth = 36.0
+    static let lockHintHeight = 88.0
+    static let lockHintGap = 8.0
     /// Lifted sooner than this, a press was a tap and locks. Longer than the
     /// shortest recording dictation sends, so a held one is never too short.
     static let tapSeconds = 0.4
@@ -35,6 +41,8 @@ struct DictateButton: View {
     }
 
     @State private var press: Press?
+    /// How far the finger slid up towards locking, 0 to 1: the lock hint follows it.
+    @State private var lift = 0.0
     @GestureState private var touching = false
 
     var body: some View {
@@ -59,6 +67,11 @@ struct DictateButton: View {
                 .frame(width: 36, height: 36)
                 .background(Circle().fill(recording ? Honey.danger.color : .clear))
                 .contentShape(Circle())
+                .overlay(alignment: .top) {
+                    if dictation.showsLockHint {
+                        LockHint(lift: lift).offset(y: -(Self.lockHintHeight + Self.lockHintGap))
+                    }
+                }
                 .gesture(hold(locked: locked))
                 .onChange(of: touching) { _, now in
                     // Lifted without an end: the system, another gesture or the screen took
@@ -111,9 +124,11 @@ struct DictateButton: View {
                             lockAt: Self.lockSlide, cancelAt: Self.cancelSlide, tapSeconds: Self.tapSeconds)
                         onStep(gesture.down())
                         press = .following(gesture, value.time)
+                        lift = 0
                     }
                 }
                 if case .following(var gesture, let since) = press {
+                    lift = min(max(-value.translation.height / Self.lockSlide, 0), 1)
                     let step = gesture.move(dx: value.translation.width, dy: value.translation.height)
                     press = .following(gesture, since)
                     if let step { onStep(step) }
@@ -200,4 +215,36 @@ func limitText(minutes: Int) -> String {
     minutes == 1
         ? String(localized: "Stopped at 1 minute: the text so far is in the field.")
         : String(localized: "Stopped at \(String(minutes)) minutes: the text so far is in the field.")
+}
+
+/// Over the microphone while it is held, not locked: a pill with an open lock
+/// and an arrow up, the way to lock. As the finger slides up (`lift`, 0 to 1)
+/// the arrow climbs to the lock and fades, and the lock takes the accent
+/// colour. Locked, let go or thrown away, it is gone. It takes no touch, so
+/// the press stays the microphone's (Android: LockHint in pane/Dictate.kt).
+struct LockHint: View {
+    let lift: Double
+    /// How far the arrow climbs to the lock.
+    static let climb = 24.0
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                Image(systemName: "lock.open").foregroundStyle(Honey.muted.color).opacity(1 - lift)
+                Image(systemName: "lock.open").foregroundStyle(Honey.accent.color).opacity(lift)
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.up")
+                .foregroundStyle(Honey.muted.color)
+                .offset(y: -lift * Self.climb)
+                .opacity(1 - lift)
+        }
+        .font(.system(size: 15))
+        .padding(.vertical, 10)
+        .frame(width: DictateButton.lockHintWidth, height: DictateButton.lockHintHeight)
+        .background(Capsule().fill(Honey.surface.color))
+        .overlay(Capsule().strokeBorder(Honey.muted.color, lineWidth: 1))
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
 }

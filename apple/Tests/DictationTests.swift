@@ -241,6 +241,35 @@ struct DictationTests {
         #expect(client.sent.get.isEmpty, "nothing typed into the pane by itself")
     }
 
+    /// Held, a pill over the microphone shows the way to lock, as in chat apps (#11649).
+    @Test func theLockHintShowsOnlyWhileHeld() async {
+        client.dictating.set(.success("text"))
+        let dictation = await dictation()
+        #expect(!dictation.state.showsLockHint)
+        dictation.take(.start)
+        #expect(dictation.state.showsLockHint, "held")
+        dictation.take(.lock)
+        #expect(!dictation.state.showsLockHint, "locked")
+        dictation.take(.stop)
+        #expect(await eventually { dictation.state.phase == .idle })
+        #expect(!dictation.state.showsLockHint, "let go")
+        dictation.take(.start)
+        #expect(dictation.state.showsLockHint)
+        dictation.take(.cancel)
+        #expect(await eventually { dictation.state.phase == .idle })
+        #expect(!dictation.state.showsLockHint, "thrown away")
+    }
+
+    /// The slides and the lock hint measure what the Android app's do: mobile/look/look.txt.
+    @Test func theSlidesAndTheLockHintAreTheAndroidAppsSizes() {
+        let sizes = LookFixture.shared.sizes
+        #expect(sizes["dictate-lock"] == DictateButton.lockSlide)
+        #expect(sizes["dictate-cancel"] == DictateButton.cancelSlide)
+        #expect(sizes["lock-hint-width"] == DictateButton.lockHintWidth)
+        #expect(sizes["lock-hint-height"] == DictateButton.lockHintHeight)
+        #expect(sizes["lock-hint-gap"] == DictateButton.lockHintGap)
+    }
+
     /// iOS ended the app in the background after a dictation: the draft is there when the pane opens again.
     @Test func theDraftOutlivesTheApp() async {
         let core = FakeCore()
