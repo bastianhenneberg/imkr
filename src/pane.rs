@@ -2002,16 +2002,29 @@ mod tests {
             waiting > (3 << 20) && waiting <= 4 << 20,
             "{waiting} bytes wait"
         );
-        // Up to the limit, and not a byte more: refused whole.
-        let rest = vec![b'y'; input::LIMIT - waiting];
-        pane.write(&rest).unwrap();
+        // Up to the limit, and not a byte more: refused whole. Filled again
+        // until refused: the writer may still be filling the pty meanwhile
+        // (it takes 15 KiB here, measured: at first 0, 1 ms later all of it).
+        let mut tries = 0;
+        let refused = loop {
+            let waiting = pane.input_waiting();
+            if waiting < input::LIMIT {
+                pane.write(&vec![b'y'; input::LIMIT - waiting]).unwrap();
+            }
+            if let Err(refused) = pane.write(b"z") {
+                break refused;
+            }
+            tries += 1;
+            assert!(tries < 100, "never refused: no limit");
+        };
+        // Refused only at the limit, which it never passes.
         assert_eq!(
-            pane.write(b"z"),
-            Err(NotTaken {
+            refused,
+            NotTaken {
                 queued: input::LIMIT
-            })
+            }
         );
-        assert_eq!(pane.input_waiting(), input::LIMIT);
+        assert!(pane.input_waiting() <= input::LIMIT);
         // Stopping does not wait for the program either.
         let start = Instant::now();
         pane.stop_reading();
