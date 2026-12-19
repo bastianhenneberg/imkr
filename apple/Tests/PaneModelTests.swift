@@ -10,7 +10,8 @@ struct PaneModelTests {
     let sizes = FakePhoneSizeStore()
 
     func model() -> PaneModel {
-        PaneModel(core: core, paired: paired, address: address, sizes: sizes)
+        PaneModel(
+            core: core, paired: paired, address: address, sizes: sizes, drafts: FakeDraftStore(), awake: FakeAwake())
     }
 
     @Test func showsTheScreensAndTheMachinesWordsAtThisSize() async {

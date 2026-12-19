@@ -101,6 +101,32 @@ final class NotesUITests: XCTestCase {
         XCTAssertTrue(waitForValue(input, heard), "held and let go: \(String(describing: input.value))")
     }
 
+    /// The app leaves the front mid-dictation (#1917: the phone locked, the text was gone): the
+    /// recording ends, its text waits in the field when the app is back, and is not sent by itself.
+    func testLeavingTheAppMidDictationKeepsWhatWasSaid() throws {
+        let app = try pairedApp(environment: ["IMKR_FAKE_MICROPHONE": "granted"])
+        let screen = open(app, "notes", showing: "NOTES")
+        let microphone = app.descendants(matching: .any)["pane.dictate"].firstMatch
+        XCTAssertTrue(microphone.waitForExistence(timeout: 10), "the machine dictates: the microphone shows")
+        // The pane is the world's, shared with the other tests: what they typed into it stays.
+        let sentBefore = screen.label.components(separatedBy: heard).count
+        microphone.tap()
+        let line = app.staticTexts["pane.dictation"]
+        XCTAssertTrue(waitFor(line, "Listening 0:02, locked", timeout: 5), line.label)
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10), "the app left the front")
+        sleep(3)
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10), "the app is back")
+        let input = app.descendants(matching: .any)["pane.input"].firstMatch
+        XCTAssertTrue(waitForValue(input, heard), "what was said is in the field: \(String(describing: input.value))")
+        XCTAssertFalse(app.images["pane.dictateLocked"].exists, "no recording runs on")
+        shoot(self, "live_dictate_left")
+        sleep(2)
+        XCTAssertEqual(
+            screen.label.components(separatedBy: heard).count, sentBefore, "not sent by itself: \(screen.label)")
+    }
+
     /// The microphone refused: the line says where to allow it, nothing records.
     func testARefusedMicrophoneSaysWhereToAllowIt() throws {
         let app = try pairedApp(environment: ["IMKR_FAKE_MICROPHONE": "denied"])

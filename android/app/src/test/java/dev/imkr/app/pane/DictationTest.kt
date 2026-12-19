@@ -4,6 +4,7 @@ package dev.imkr.app.pane
 
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.ui.text.TextRange
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewmodel.initializer
@@ -46,7 +47,7 @@ class DictationTest {
     private fun paneViewModel(): PaneViewModel {
         val leaving = CoroutineScope(SupervisorJob() + main.dispatcher)
         val at = PaneAddress(null, "work", 1u)
-        val phone = OnThePhone(FakePhoneSizeStore(), microphone, DICTATION_BYTES)
+        val phone = OnThePhone(FakePhoneSizeStore(), microphone, DICTATION_BYTES, SavedStateHandle())
         return PaneViewModel(client, main.dispatcher, at, phone, leaving)
     }
 
@@ -189,6 +190,40 @@ class DictationTest {
             assertTrue(client.dictated.isEmpty())
             assertEquals("", draft.text.toString())
             assertEquals(DictationUi(offered = true, limitSeconds = 120, seconds = 5), dictation.state.value)
+        }
+
+    /** The screen went off mid-dictation (#1917): what was said lands in the field, not lost. */
+    @Test
+    fun `leaving the app ends the recording and sends what was said, a cancel after it aside`() =
+        runTest(main.dispatcher) {
+            client.spoken = { "bis hierher gesagt" }
+            draft.edit { append("vorher") }
+            val dictation = dictation()
+            dictation.take(DictateStep.Start)
+            dictation.take(DictateStep.Lock)
+            advanceTimeBy(40.seconds)
+            dictation.take(DictateStep.Leave)
+            // The press is taken away as the screen goes off: it no longer drops the recording.
+            dictation.take(DictateStep.Cancel)
+            settle()
+            assertEquals(0, microphone.running)
+            assertEquals(1, client.dictated.size)
+            assertEquals("vorher bis hierher gesagt", draft.text.toString())
+            assertEquals(DictationPhase.Idle, dictation.state.value.phase)
+            // Only into the draft: nothing is typed into the pane by itself.
+            assertTrue(client.sent.isEmpty())
+            assertTrue(client.keyed.isEmpty())
+            // The next recording is its own: cancelled, it is dropped again.
+            dictation.take(DictateStep.Start)
+            advanceTimeBy(1.seconds)
+            dictation.take(DictateStep.Cancel)
+            settle()
+            assertEquals(1, client.dictated.size)
+            // Leaving with nothing recording does nothing.
+            dictation.take(DictateStep.Leave)
+            settle()
+            assertEquals(2, microphone.started)
+            assertEquals(1, client.dictated.size)
         }
 
     @Test

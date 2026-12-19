@@ -9,19 +9,20 @@ struct DictationTests {
     let client = FakeClient()
     let microphone = TestMicrophone()
     let put = Locked<[String]>([])
+    let awake = FakeAwake()
 
     /// Dictation offered by the machine, the limit `seconds` long.
     func dictation(seconds: Int = 120) async -> Dictation {
         client.dictationOffered.set(.success(true))
         let dictation = Dictation(
-            client: client, microphone: microphone, limitBytes: seconds * Recording.bytesPerSecond
+            client: client, microphone: microphone, limitBytes: seconds * Recording.bytesPerSecond, awake: awake
         ) { [put] text in put.update { $0.append(text) } }
         await dictation.ask()
         return dictation
     }
 
     @Test func theMicrophoneShowsOnlyWhenTheMachineDictates() async {
-        let none = Dictation(client: client, microphone: microphone, limitBytes: 1)
+        let none = Dictation(client: client, microphone: microphone, limitBytes: 1, awake: awake)
         await none.ask()
         #expect(!none.state.offered, "a machine too old for it")
         client.dictationOffered.set(.success(false))
@@ -156,7 +157,8 @@ struct DictationTests {
         core.client.dictationOffered.set(.success(true))
         core.client.dictating.set(.success("rebase"))
         let model = PaneModel(
-            core: core, paired: paired, address: address, sizes: FakePhoneSizeStore(), microphone: microphone)
+            core: core, paired: paired, address: address, sizes: FakePhoneSizeStore(), drafts: FakeDraftStore(),
+            microphone: microphone, awake: awake)
         await model.dictation.ask()
         model.draft = "please now"
         model.cursor = 6..<6
@@ -165,6 +167,93 @@ struct DictationTests {
         #expect(await eventually { model.draft == "please rebase now" })
         #expect(model.cursor == 13..<13, "after the text put in")
         #expect(core.client.sent.get.isEmpty, "the draft waits to be checked")
+    }
+
+    /// The auto-lock ended a long dictation and the text was gone (#1917).
+    @Test func theScreenStaysOnOnlyWhileItRecords() async {
+        client.dictating.set(.success("text"))
+        let dictation = await dictation()
+        #expect(awake.screen.isEmpty, "nothing recorded yet")
+        dictation.take(.start)
+        #expect(awake.screen == [true])
+        dictation.take(.lock)
+        dictation.take(.stop)
+        #expect(await eventually { dictation.state.phase == .idle && put.get == ["text"] })
+        #expect(awake.screen == [true, false], "stopped")
+        #expect(awake.asked == 1 && awake.finishing == 0, "seconds asked for the text, and given back")
+        dictation.take(.start)
+        dictation.take(.cancel)
+        #expect(await eventually { dictation.state.phase == .idle && !microphone.recording.get })
+        #expect(awake.screen == [true, false, true, false], "cancelled")
+        client.dictating.set(.failure(.TooOld))
+        dictation.take(.start)
+        dictation.take(.stop)
+        #expect(await eventually { dictation.state.problem != nil })
+        #expect(awake.screen == [true, false, true, false, true, false], "the machine failed")
+        #expect(awake.finishing == 0)
+        microphone.failure.set(MicrophoneError(message: "The microphone stopped."))
+        dictation.take(.start)
+        #expect(await eventually { dictation.state.problem == "The microphone stopped." })
+        #expect(awake.screen.suffix(2) == [true, false], "the microphone failed")
+        #expect(awake.screen.count == 8)
+    }
+
+    /// The side button, a call: the recording ends and its text goes into the draft, not into the pane.
+    @Test func leavingTheAppPutsWhatWasSaidIntoTheDraftOnly() async {
+        client.dictating.set(.success("bis hierher gesagt"))
+        let dictation = await dictation()
+        dictation.take(.start)
+        dictation.take(.lock)
+        #expect(await eventually { microphone.recording.get })
+        dictation.take(.leave)
+        // The press is taken away as the screen goes off: it drops nothing now.
+        dictation.take(.cancel)
+        #expect(await eventually { dictation.state.phase == .idle && !put.get.isEmpty })
+        #expect(put.get == ["bis hierher gesagt"])
+        #expect(client.dictated.get.count == 1)
+        #expect(client.sent.get.isEmpty, "nothing typed into the pane by itself")
+        #expect(awake.screen == [true, false])
+        // The next recording is its own: cancelled, it is dropped again.
+        dictation.take(.start)
+        dictation.take(.cancel)
+        #expect(await eventually { dictation.state.phase == .idle && !microphone.recording.get })
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(client.dictated.get.count == 1)
+        // Leaving with nothing recording does nothing.
+        dictation.take(.leave)
+        #expect(dictation.state.phase == .idle && client.dictated.get.count == 1)
+    }
+
+    /// iOS ended the app in the background after a dictation: the draft is there when the pane opens again.
+    @Test func theDraftOutlivesTheApp() async {
+        let core = FakeCore()
+        core.client.dictationOffered.set(.success(true))
+        core.client.dictating.set(.success("und diktiert"))
+        let drafts = FakeDraftStore()
+        func open() -> PaneModel {
+            PaneModel(
+                core: core, paired: paired, address: address, sizes: FakePhoneSizeStore(), drafts: drafts,
+                microphone: microphone, awake: awake)
+        }
+        let before = open()
+        await before.dictation.ask()
+        before.draft = "getippt"
+        before.dictation.take(.start)
+        before.dictation.take(.lock)
+        #expect(await eventually { microphone.recording.get })
+        before.dictation.take(.leave)
+        #expect(await eventually { before.draft == "getippt und diktiert" })
+        #expect(open().draft == "getippt und diktiert", "the pane opened again")
+        let other = PaneAddress(host: nil, session: "work", pane: 4, label: "work · 1 · sh")
+        #expect(
+            PaneModel(
+                core: core, paired: paired, address: other, sizes: FakePhoneSizeStore(), drafts: drafts,
+                microphone: microphone, awake: awake
+            ).draft.isEmpty,
+            "another pane has its own")
+        #expect(core.client.sent.get.isEmpty, "nothing typed into the pane by itself")
+        before.draft = ""
+        #expect(drafts.stored.get.isEmpty, "an emptied draft is not kept")
     }
 
     @Test func insertingKeepsWordsApart() {

@@ -2,6 +2,7 @@
 
 package dev.imkr.app.pane
 
+import androidx.lifecycle.SavedStateHandle
 import dev.imkr.app.DICTATION_BYTES
 import dev.imkr.app.FakeClient
 import dev.imkr.app.FakeMicrophone
@@ -73,7 +74,7 @@ class PaneWatchingTest {
             client,
             io,
             at,
-            OnThePhone(sizes, FakeMicrophone(), DICTATION_BYTES),
+            OnThePhone(sizes, FakeMicrophone(), DICTATION_BYTES, SavedStateHandle()),
             leaving,
             pollEvery = 2.seconds,
         )

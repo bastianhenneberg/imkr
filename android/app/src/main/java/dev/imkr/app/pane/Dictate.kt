@@ -20,6 +20,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
@@ -32,6 +33,7 @@ import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -42,8 +44,35 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import dev.imkr.app.R
 import dev.imkr.app.ui.problemText
+
+/**
+ * While [dictation] records the screen stays on: the screen timeout would
+ * otherwise lock the phone mid-sentence. When the app leaves the front anyway
+ * (power key, a call, another app), the recording ends there and what was said
+ * goes to the machine, its text into the draft ([DictateStep.Leave]): nothing
+ * records in the background, and nothing said is lost.
+ */
+@Composable
+internal fun DictationAwake(
+    dictation: DictationUi,
+    onStep: (DictateStep) -> Unit,
+) {
+    val recording = dictation.phase == DictationPhase.Recording
+    if (recording) {
+        val view = LocalView.current
+        DisposableEffect(view) {
+            view.keepScreenOn = true
+            onDispose { view.keepScreenOn = false }
+        }
+    }
+    val step by rememberUpdatedState(onStep)
+    val now by rememberUpdatedState(recording)
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { if (now) step(DictateStep.Leave) }
+}
 
 /**
  * The microphone, a circle as small as the send arrow, used as voice messages
@@ -216,7 +245,11 @@ private fun CancelDictation(onCancel: () -> Unit) {
 
 /** What dictation has to say over the input: listening, turning, or why it did not work. */
 @Composable
-internal fun DictationLine(dictation: DictationUi) {
+internal fun DictationLine(
+    dictation: DictationUi,
+    onStep: (DictateStep) -> Unit,
+) {
+    DictationAwake(dictation, onStep)
     val colors = MaterialTheme.colorScheme
     val style = MaterialTheme.typography.bodySmall
     val problem = dictation.problem

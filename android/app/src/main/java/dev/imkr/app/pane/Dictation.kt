@@ -57,6 +57,12 @@ sealed interface DictateStep {
     /** The press was taken away, or the screen left: nothing is sent. */
     data object Cancel : DictateStep
 
+    /**
+     * The app left the front (power key, a call, another app): the recording ends as with
+     * [Stop] and what was said goes, even when the press is taken away right after.
+     */
+    data object Leave : DictateStep
+
     /** The permission was refused, [forGood] when Android will not ask again. */
     data class Refused(
         val forGood: Boolean,
@@ -104,6 +110,9 @@ class Dictation(
     /** The recording under way is to be thrown away, not sent. */
     @Volatile private var dropped = false
 
+    /** The app left the front during the recording under way: it is sent, a cancel after that aside. */
+    @Volatile private var left = false
+
     init {
         scope.launch {
             val offered = withContext(io) { asking { client.dictation() } }
@@ -117,6 +126,7 @@ class Dictation(
         if (!now.offered || now.phase != DictationPhase.Idle) return
         holding = true
         dropped = false
+        left = false
         shown.value =
             now.copy(phase = DictationPhase.Recording, problem = null, note = null, seconds = 0, locked = false)
         val counting =
@@ -163,6 +173,7 @@ class Dictation(
             DictateStep.Lock -> lock()
             DictateStep.Stop -> stop()
             DictateStep.Cancel -> cancel()
+            DictateStep.Leave -> leave()
             is DictateStep.Refused -> refused(step.forGood)
         }
 
@@ -178,7 +189,18 @@ class Dictation(
 
     /** Cancelled, or the screen went away mid-recording: nothing is sent, no microphone kept. */
     fun cancel() {
-        dropped = true
+        if (!left) dropped = true
+        holding = false
+    }
+
+    /**
+     * The app left the front mid-recording: the microphone stops (nothing records in the
+     * background) and what was said so far goes to the machine, its text into the draft.
+     * A cancel that follows, the press taken away as the screen goes off, drops nothing.
+     */
+    fun leave() {
+        if (shown.value.phase != DictationPhase.Recording) return
+        left = true
         holding = false
     }
 

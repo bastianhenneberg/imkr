@@ -15,6 +15,11 @@
   and right edges instead of running to them, also when it is moved sideways. The columns a pane
   gets at the phone's size are counted between the margins, so nothing is cut off; a tap, a long
   press and a link still hit the character under the finger (#11625).
+- Android and iPhone app: while a dictation records, the screen stays on, so the screen timeout no
+  longer locks the phone mid-sentence and throws the recording away. Leaving the app during a
+  recording (power key, a call) now ends it and puts what was said into the field instead of
+  dropping it; it is never typed into the pane by itself. The field's text survives the system
+  ending the app in the background (#1917).
 
 ## 0.21.210 — 2026-12-18
 

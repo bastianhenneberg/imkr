@@ -433,3 +433,30 @@ final class TestMicrophone: Microphone, @unchecked Sendable {
         return heard.get.prefix(limitBytes)
     }
 }
+
+/// The screen switch and the background seconds, as dictation asked for them.
+@MainActor
+final class FakeAwake: Awake {
+    /// Each switch of the screen, in order: true kept on, false free to lock again.
+    private(set) var screen: [Bool] = []
+    /// Background seconds asked for and not given back yet.
+    private(set) var finishing = 0
+    /// How often seconds were asked for.
+    private(set) var asked = 0
+
+    func keepScreenOn(_ on: Bool) { screen.append(on) }
+    func beginFinishing() {
+        finishing += 1
+        asked += 1
+    }
+    func endFinishing() { finishing -= 1 }
+}
+
+/// Drafts kept in memory, as the caches keep them across an ended app.
+final class FakeDraftStore: DraftStore, @unchecked Sendable {
+    let stored = Locked<[String: String]>([:])
+
+    func load(_ key: String) -> String { stored.get[key] ?? "" }
+    func save(_ key: String, _ draft: String) { stored.update { $0[key] = draft.isEmpty ? nil : draft } }
+    func forgetAll() { stored.set([:]) }
+}

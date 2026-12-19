@@ -1,11 +1,14 @@
 package dev.imkr.app.pane
 
 import android.Manifest
+import android.view.View
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertTouchHeightIsEqualTo
 import androidx.compose.ui.test.assertTouchWidthIsEqualTo
@@ -17,8 +20,14 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.imkr.app.core.Problem
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -249,6 +258,53 @@ class DictateScreenTest {
         compose.onNodeWithText("allow it for imkr in Android's settings", substring = true).assertExists()
         show(offered.copy(note = DictationNote.LimitReached))
         compose.onNodeWithText("Stopped at 2 minutes: the text so far is in the field.").assertExists()
+    }
+
+    /** The screen timeout locked the phone mid-dictation and the text was gone (#1917). */
+    @Test
+    fun `while it records the screen stays on, and leaving the app sends what was said`() {
+        allowMicrophone()
+        val owner =
+            object : LifecycleOwner {
+                val registry = LifecycleRegistry.createUnsafe(this)
+                override val lifecycle: Lifecycle get() = registry
+            }
+        owner.registry.currentState = Lifecycle.State.RESUMED
+        lateinit var view: View
+        dictation = offered
+        compose.setContent {
+            view = LocalView.current
+            CompositionLocalProvider(LocalLifecycleOwner provides owner) {
+                val state = PaneUiState(text = "$ ", dictation = dictation)
+                PaneScreen(PaneHeading("claude in work"), state, TextFieldState(), actions)
+            }
+        }
+
+        fun screenOn(now: DictationUi): Boolean {
+            dictation = now
+            compose.waitForIdle()
+            return compose.runOnIdle { view.keepScreenOn }
+        }
+        val recording = offered.copy(phase = DictationPhase.Recording, locked = true)
+        assertFalse(screenOn(offered))
+        assertTrue(screenOn(recording))
+        // Stopped or cancelled: the text is on its way, or nothing is; the screen may go off again.
+        assertFalse(screenOn(offered.copy(phase = DictationPhase.Turning)))
+        assertTrue(screenOn(recording))
+        assertFalse(screenOn(offered))
+        assertTrue(screenOn(recording))
+        assertFalse(screenOn(offered.copy(problem = Problem.Recording("The microphone stopped (-3)."))))
+        // The power key, a call: the recording ends and is sent, not dropped.
+        assertTrue(screenOn(recording))
+        compose.runOnIdle { owner.registry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE) }
+        compose.waitForIdle()
+        assertEquals(listOf("Leave"), asked)
+        // Leaving when nothing records asks for nothing.
+        compose.runOnIdle { owner.registry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME) }
+        screenOn(offered)
+        compose.runOnIdle { owner.registry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE) }
+        compose.waitForIdle()
+        assertEquals(listOf("Leave"), asked)
     }
 
     private companion object {
