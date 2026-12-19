@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Phone apps (Android and iPhone, #1917): a dictation **held** with the finger (not locked) no
+  longer loses what was said when the app leaves the front — the home button, the power key, a
+  call. The phone takes the finger away from the button then, at times before the app hears that
+  it left, and that counted as a cancel. Now only sliding left or the ✕ throws a recording away;
+  a press taken away ends the recording and its text lands in the field, never sent by itself.
+- Phone apps (#11649): while the microphone is held, a pill over it shows that sliding up locks
+  the recording — an open lock with an arrow; the arrow climbs and the lock turns yellow as the
+  finger slides, and the pill goes once the recording is locked, sent or thrown away. Both apps
+  draw it at the same size (`mobile/look/look.txt`).
+
 ## 0.21.212 — 2026-12-19
 
 - The checks on macOS run again (tests only, #11536): test helpers of the Wabe reporting that only

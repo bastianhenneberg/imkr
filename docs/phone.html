@@ -574,7 +574,9 @@ before. It works like voice messages in chat apps:</p>
   <code>imkr remote</code>, which hands it to the service, and the text lands in the field at the cursor, a
   space apart from the words around it, to read and correct before you send it.</li>
 <li><strong>Slide up</strong> while holding and it locks (the open lock above the field shuts): it records on
-  with the finger off. A <strong>tap</strong> starts it locked straight away. Locked, the microphone turns into
+  with the finger off. While you hold, a narrow pill over the microphone shows the way: an open
+  lock with an arrow under it. The arrow climbs to the lock as you slide and the lock turns
+  yellow; locked, let go or thrown away, the pill is gone. A <strong>tap</strong> starts it locked straight away. Locked, the microphone turns into
   a stop button — tap it to send the recording — with an ✕ beside it to throw it away.</li>
 <li><strong>Slide left</strong> while holding and the recording is thrown away, nothing goes to the machine.</li>
 </ul>
@@ -588,7 +590,9 @@ Android will not ask again it points to Android's settings. It records only whil
 held or locked and the app is in front. While it records the screen stays on, so a long dictation
 is not cut by the screen timeout. Should the app leave the front anyway (the power key, a call,
 another app), the recording ends there and what was said goes to the machine: its text lands in the
-field, never in the pane by itself. The field's text is kept should Android end the app in the
+field, never in the pane by itself. That holds for a held recording too: the phone takes the finger
+away from the button as the screen goes off, and that is not a cancel — only sliding left or the ✕
+throws a recording away. The field's text is kept should Android end the app in the
 background meanwhile. The recording lives in memory, on the phone and on the machine, and is never written to disk; neither its sound nor its
 text goes into a log (<code>remote.log</code> notes how many kB and how long). When the service is off,
 slow or out of memory, the line says what the machine said (<em>the speech-to-text service at
