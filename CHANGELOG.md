@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.21.212 — 2026-12-19
+
+- The checks on macOS run again (tests only, #11536): test helpers of the Wabe reporting that only
+  Linux tests used counted as dead code there, so clippy stopped the macOS job before any test ran.
+  Seven of those tests now run on macOS too, and the test of a full socket queue expects what each
+  system does: Linux waits until the deadline, macOS refuses at once; on both imkr is held up no
+  longer than the limit.
+
 ## 0.21.211 — 2026-12-19
 
 - `imkr` typed in a pane no longer shows the pane's own session inside itself (#1923): bare
