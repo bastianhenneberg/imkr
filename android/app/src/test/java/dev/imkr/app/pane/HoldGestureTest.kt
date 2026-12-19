@@ -40,9 +40,16 @@ class HoldGestureTest {
         )
     }
 
+    /** The home button or the power key cancels the press, at times before the app leaves (#1917). */
     @Test
-    fun `taken away by another gesture while held, it is dropped`() {
-        assertEquals(listOf(DictateStep.Start, DictateStep.Cancel), press { listOf(move(0f, -10f), takenAway()) })
+    fun `taken away while held, what was said is kept, not thrown away`() {
+        assertEquals(listOf(DictateStep.Start, DictateStep.Leave), press { listOf(move(0f, -10f), takenAway()) })
+        // Slid left first, it stays thrown away: taken away after that says nothing more.
+        val slid = HoldGesture(lockAt = LOCK, cancelAt = CANCEL, tapMillis = TAP)
+        assertEquals(
+            listOf(DictateStep.Start, DictateStep.Cancel),
+            listOfNotNull(slid.down(), slid.move(-CANCEL, 0f), slid.takenAway()),
+        )
     }
 
     @Test

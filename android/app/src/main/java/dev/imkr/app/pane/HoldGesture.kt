@@ -4,9 +4,9 @@ package dev.imkr.app.pane
  * What one press on the microphone means, as voice messages in chat apps
  * take it: held, it records until let go; slid up [lockAt] pixels while
  * held, it locks and records on without the finger; slid left [cancelAt]
- * pixels, the recording is thrown away; a tap shorter than [tapMillis]
- * locks too, so a press alone needs no holding. Pure: the screen feeds it
- * the finger, a test feeds it numbers.
+ * pixels, the recording is thrown away (the only way a press drops it);
+ * a tap shorter than [tapMillis] locks too, so a press alone needs no
+ * holding. Pure: the screen feeds it the finger, a test feeds it numbers.
  */
 internal class HoldGesture(
     private val lockAt: Float,
@@ -52,6 +52,12 @@ internal class HoldGesture(
             else -> DictateStep.Stop
         }.also { decided = true }
 
-    /** Another gesture took the press away: a held recording is dropped, a locked one goes on. */
-    fun takenAway(): DictateStep? = if (decided) null else DictateStep.Cancel.also { decided = true }
+    /**
+     * The press was taken away without the finger lifted: the system cancelled it (the power
+     * key, the home button, a call), another gesture took it, or the button left the screen.
+     * A held recording ends and what was said goes into the draft, as when the app leaves the
+     * front ([DictateStep.Leave]): only sliding left throws a recording away. Which comes first,
+     * this or the app leaving, is not fixed (#1917). A locked recording goes on.
+     */
+    fun takenAway(): DictateStep? = if (decided) null else DictateStep.Leave.also { decided = true }
 }

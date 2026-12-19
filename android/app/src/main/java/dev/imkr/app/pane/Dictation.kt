@@ -54,12 +54,13 @@ sealed interface DictateStep {
     /** Let go, or stopped when locked: the recording goes to the machine. */
     data object Stop : DictateStep
 
-    /** The press was taken away, or the screen left: nothing is sent. */
+    /** Slid left, the cancel button, or the screen left: nothing is sent. */
     data object Cancel : DictateStep
 
     /**
-     * The app left the front (power key, a call, another app): the recording ends as with
-     * [Stop] and what was said goes, even when the press is taken away right after.
+     * The app left the front (power key, a call, another app), or the system took the press
+     * away: the recording ends as with [Stop] and what was said goes into the draft, even when
+     * a cancel follows right after.
      */
     data object Leave : DictateStep
 

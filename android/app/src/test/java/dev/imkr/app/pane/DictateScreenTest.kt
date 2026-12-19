@@ -128,8 +128,9 @@ class DictateScreenTest {
         assertEquals(listOf("Start", "Stop"), asked)
     }
 
+    /** The system cancels the press as the app leaves (power key, home button): not a cancel by the user (#1917). */
     @Test
-    fun `a press taken away by another gesture is dropped, not sent`() {
+    fun `a press taken away keeps what was said, only sliding left throws it away`() {
         allowMicrophone()
         show(offered)
         compose.onNodeWithTag(DICTATE_TAG).performTouchInput {
@@ -138,18 +139,21 @@ class DictateScreenTest {
             cancel()
         }
         compose.waitForIdle()
-        assertEquals(listOf("Start", "Cancel"), asked)
+        assertEquals(listOf("Start", "Leave"), asked)
     }
 
-    /** Held while it leaves the screen (another finger switched the input): no recording runs on unseen. */
+    /**
+     * Held while it leaves the screen (another finger switched the input): no recording runs on
+     * unseen, and what was said so far goes into the draft.
+     */
     @Test
-    fun `held while the microphone goes away, the recording is dropped`() {
+    fun `held while the microphone goes away, the recording ends and is kept`() {
         allowMicrophone()
         show(offered)
         compose.onNodeWithTag(DICTATE_TAG).performTouchInput { down(center) }
         compose.waitForIdle()
         show(DictationUi())
-        assertEquals(listOf("Start", "Cancel"), asked)
+        assertEquals(listOf("Start", "Leave"), asked)
     }
 
     @Test

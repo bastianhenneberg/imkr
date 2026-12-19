@@ -189,8 +189,9 @@ private fun activate(
 
 /**
  * Follows one press from [down] to its end through [gesture], saying each
- * step it decides: lifted, slid far enough, or taken away (another gesture
- * took it, or the button left the screen: Compose then lifts it consumed).
+ * step it decides: lifted, slid far enough, or taken away (the system
+ * cancelled it, another gesture took it, or the button left the screen:
+ * Compose then lifts it consumed).
  */
 private suspend fun AwaitPointerEventScope.follow(
     down: PointerInputChange,

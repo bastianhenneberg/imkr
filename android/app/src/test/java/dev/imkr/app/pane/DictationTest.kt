@@ -226,6 +226,30 @@ class DictationTest {
             assertEquals(1, client.dictated.size)
         }
 
+    /**
+     * Held, not locked, and the home button or the power key: Android cancels the press, at
+     * times before the app is paused (measured on the emulator, #1917). Either way round, what
+     * was said lands in the draft and is not sent.
+     */
+    @Test
+    fun `a held recording whose press the system takes away keeps what was said`() =
+        runTest(main.dispatcher) {
+            client.spoken = { "bis hierher gesagt" }
+            val dictation = dictation()
+            val gesture = HoldGesture(lockAt = 150f, cancelAt = 200f, tapMillis = 400L)
+            dictation.take(gesture.down())
+            advanceTimeBy(5.seconds)
+            gesture.takenAway()?.let(dictation::take)
+            dictation.take(DictateStep.Leave)
+            settle()
+            assertEquals(0, microphone.running)
+            assertEquals(1, client.dictated.size)
+            assertEquals("bis hierher gesagt", draft.text.toString())
+            assertEquals(DictationPhase.Idle, dictation.state.value.phase)
+            assertTrue(client.sent.isEmpty())
+            assertTrue(client.keyed.isEmpty())
+        }
+
     @Test
     fun `nothing to lock when nothing records`() =
         runTest(main.dispatcher) {
