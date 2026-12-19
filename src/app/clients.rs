@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
+use std::sync::Arc;
 use std::thread;
 use std::time::Instant;
 
@@ -17,6 +18,7 @@ use crate::protocol::{self, Caps, ClientMsg, Request, ServerMsg};
 use crate::sidebar;
 use crate::upgrade;
 
+use super::inflow::{Counted, Inflow};
 use super::{App, AppEvent, Client, ClientId, HookPanes, Mode, list_key_char, outside, unix_now};
 
 /// Reads a moved window and the descriptors of its ptys that follow it on
@@ -60,6 +62,11 @@ impl App {
     }
 
     pub(super) fn handle(&mut self, event: AppEvent) {
+        if let AppEvent::ClientMsg(id, _) | AppEvent::MoveIn(id, _) = &event
+            && let Some(inflow) = self.inflows.get(id)
+        {
+            inflow.taken();
+        }
         let result = match event {
             AppEvent::PtyOutput => {
                 self.type_when_ready();
@@ -148,6 +155,9 @@ impl App {
             }
             AppEvent::ClientGone(id) => {
                 self.conns.remove(&id);
+                if let Some(inflow) = self.inflows.remove(&id) {
+                    inflow.close();
+                }
                 if let Some(pane) = self.taps.remove(&id).and_then(|p| self.panes.get(&p)) {
                     pane.untap(id);
                 }
@@ -248,12 +258,23 @@ impl App {
         let id = self.next_client_id;
         self.next_client_id += 1;
 
-        let mut reader = stream.try_clone()?;
+        let reader = stream.try_clone()?;
         let events = self.events.clone();
+        let inflow = Arc::new(Inflow::default());
+        self.inflows.insert(id, Arc::clone(&inflow));
         thread::Builder::new()
             .name(format!("client-{id}"))
             .spawn(move || {
-                while let Ok(Some(msg)) = ClientMsg::read_from(&mut reader) {
+                let mut counted = Counted {
+                    inner: &reader,
+                    read: 0,
+                };
+                while let Ok(Some(msg)) = ClientMsg::read_from(&mut counted) {
+                    // Waits while the main loop has not taken enough of
+                    // what came before: see `inflow`.
+                    if !inflow.admit(std::mem::take(&mut counted.read)) {
+                        return;
+                    }
                     let event = match msg {
                         // The descriptors come right after the frame and
                         // must be taken off the socket before reading on.

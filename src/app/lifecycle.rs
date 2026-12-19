@@ -53,6 +53,26 @@ fn is_input(event: &AppEvent, attached: &[Client]) -> bool {
     }
 }
 
+/// The next event to handle before drawing again, `None` to draw: right
+/// away after input, after the rest of `FRAME` since the last draw
+/// (`rendered`) for output alone. Never more than `FRAME` after the first
+/// event was taken (`taking`), so input that never ends (a flooded client)
+/// cannot keep the screen from being drawn.
+fn next_in_frame(
+    rx: &Receiver<AppEvent>,
+    input: bool,
+    rendered: Instant,
+    taking: Instant,
+) -> Option<AppEvent> {
+    FRAME.checked_sub(taking.elapsed())?;
+    if input {
+        rx.try_recv().ok()
+    } else {
+        rx.recv_timeout(FRAME.saturating_sub(rendered.elapsed()))
+            .ok()
+    }
+}
+
 /// Whether the upkeep is due, last run at `last` (`None`: right away, after
 /// input): every `UPKEEP` while programs write (`busy`), else every `TICK`,
 /// as when nothing at all happens.
@@ -230,6 +250,7 @@ impl App {
             hide_old: true,
             show_archive: false,
             conns: HashMap::new(),
+            inflows: HashMap::new(),
             next_client_id: 0,
             socket,
             moved: HashMap::new(),
@@ -1090,20 +1111,14 @@ impl App {
                     Err(RecvTimeoutError::Disconnected) => break,
                 },
             };
+            let taking = Instant::now();
             let mut input = is_input(&event, &self.clients);
             busy |= matches!(event, AppEvent::PtyOutput);
             self.handle(event);
             // Output alone waits for the rest of the frame, so programs that
             // print fast are drawn at FRAME, not at every read; what the
             // user does is drawn right away.
-            loop {
-                let next = if input {
-                    rx.try_recv().map_err(|_| ())
-                } else {
-                    let left = FRAME.saturating_sub(rendered.elapsed());
-                    rx.recv_timeout(left).map_err(|_| ())
-                };
-                let Ok(event) = next else { break };
+            while let Some(event) = next_in_frame(rx, input, rendered, taking) {
                 input |= is_input(&event, &self.clients);
                 busy |= matches!(event, AppEvent::PtyOutput);
                 self.handle(event);
@@ -1280,6 +1295,28 @@ impl App {
 #[cfg(test)]
 mod tests {
     use crate::protocol;
+
+    /// A queue that never runs dry, as from a client whose input never
+    /// ends, still lets the screen be drawn once `FRAME` is over.
+    #[test]
+    fn endless_input_still_lets_the_screen_be_drawn() {
+        use super::{FRAME, next_in_frame};
+        use crate::app::AppEvent;
+        use std::time::Instant;
+        let (tx, rx) = std::sync::mpsc::channel();
+        for _ in 0..100 {
+            tx.send(AppEvent::PtyOutput).unwrap();
+        }
+        let now = Instant::now();
+        // Long after the last draw, as after a quiet spell: a burst is
+        // still taken whole up to FRAME.
+        let drawn = now.checked_sub(10 * FRAME).unwrap();
+        assert!(next_in_frame(&rx, true, drawn, now).is_some());
+        assert!(next_in_frame(&rx, false, drawn, now).is_some());
+        let long_ago = now.checked_sub(FRAME).unwrap();
+        assert!(next_in_frame(&rx, true, drawn, long_ago).is_none());
+        assert!(next_in_frame(&rx, false, drawn, long_ago).is_none());
+    }
 
     /// Another session asking for the pane list is no input: it neither
     /// runs the upkeep at once nor makes it run at the busy rate. A key is.

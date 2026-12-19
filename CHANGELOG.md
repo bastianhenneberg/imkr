@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- A terminal whose input never ends (#1931) no longer fills the server's memory. Each connection's
+  reader now waits while 1 MiB of its messages is still queued for the main loop, so the socket
+  fills and the client stops reading its terminal: the sender is slowed down instead. Measured
+  with a pane that does not read and a client flooded with keys (2 GB cap): the server went from
+  38 MB to 338 MB in 70 s before, and stays at 35 MB over 90 s now. Typing and a 12 MiB paste
+  arrive as before. (The 75 GB seen came from `script` itself, which buffers its input without a
+  limit; imkr cannot change that.)
+- The screen is drawn again while input pours in: the server takes events for at most a frame
+  (8 ms) before it draws, where a queue that never ran dry kept it from drawing at all.
+
 ## 0.21.213 — 2026-12-19
 
 - Phone apps (Android and iPhone, #1917): a dictation **held** with the finger (not locked) no

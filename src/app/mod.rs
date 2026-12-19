@@ -11,6 +11,7 @@ mod crew;
 mod draw;
 mod feed;
 mod images;
+mod inflow;
 mod input;
 mod lifecycle;
 mod mail;
@@ -1052,6 +1053,8 @@ pub struct App {
     active: Option<ClientId>,
     /// Every open connection, attached or not, to answer requests on.
     conns: HashMap<ClientId, UnixStream>,
+    /// How much of each connection waits in the queue, see `inflow`.
+    inflows: HashMap<ClientId, std::sync::Arc<inflow::Inflow>>,
     /// Connections showing a pane elsewhere, see `Request::Tap`.
     taps: HashMap<ClientId, PaneId>,
     /// Those of `taps` that only watch: their size is not the pane's.
