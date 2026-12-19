@@ -126,37 +126,6 @@ class ScreenshotTest {
             ) = Unit
         }
 
-    private val paneActions =
-        object : PaneActions {
-            override fun change(change: PaneChange) = Unit
-
-            override fun send(enter: Boolean) = Unit
-
-            override fun key(key: PaneKey) = Unit
-
-            override fun direct(typed: List<Typed>) = Unit
-
-            override fun back() = Unit
-
-            override fun fit(fit: PaneFit) = Unit
-
-            override fun wheel(lines: Int) = Unit
-
-            override fun toEnd() = Unit
-
-            override fun phoneSize(on: Boolean) = Unit
-
-            override fun showLayout(on: Boolean) = Unit
-
-            override fun switchTo(pane: Pane) = Unit
-
-            override fun dictate(step: DictateStep) = Unit
-
-            override fun notes() = Unit
-
-            override fun nextWaiting() = Unit
-        }
-
     private fun capture(
         name: String,
         content: @Composable () -> Unit,
@@ -789,7 +758,7 @@ class ScreenshotTest {
     @Test
     fun `a shell at the phone's size wraps as its terminal does, the cursor after what is typed`() {
         val fit = showShellPhoneSized()
-        // 56 columns: the prompt fits, a long command after it goes on in the next row.
+        // 54 columns between the margins: the prompt (52) fits, a long command after it goes on in the next row.
         assertTrue("$fit", fit != null && fit.cols.toInt() in SHELL_PROMPT.length..<SHELL_PROMPT.length * 2)
         compose.onRoot().captureRoboImage("src/test/screenshots/pane_shell_phone.png")
     }
@@ -920,7 +889,39 @@ class ScreenshotTest {
         }
 }
 
-private const val PHONE = "w412dp-h915dp-xxhdpi"
+/** A pane's actions that do nothing: the screens are only looked at. */
+internal val paneActions =
+    object : PaneActions {
+        override fun change(change: PaneChange) = Unit
+
+        override fun send(enter: Boolean) = Unit
+
+        override fun key(key: PaneKey) = Unit
+
+        override fun direct(typed: List<Typed>) = Unit
+
+        override fun back() = Unit
+
+        override fun fit(fit: PaneFit) = Unit
+
+        override fun wheel(lines: Int) = Unit
+
+        override fun toEnd() = Unit
+
+        override fun phoneSize(on: Boolean) = Unit
+
+        override fun showLayout(on: Boolean) = Unit
+
+        override fun switchTo(pane: Pane) = Unit
+
+        override fun dictate(step: DictateStep) = Unit
+
+        override fun notes() = Unit
+
+        override fun nextWaiting() = Unit
+    }
+
+internal const val PHONE = "w412dp-h915dp-xxhdpi"
 private const val LANDSCAPE = "w915dp-h412dp-land-xxhdpi"
 private const val NARROW = "w360dp-h780dp-xxhdpi"
 
@@ -932,7 +933,7 @@ private val ARRANGE =
     ).joinToString(" ")
 
 /** A Claude Code screen as it draws itself in a pane of [fit]'s columns and rows. */
-private fun claudeAt(fit: PaneFit): String {
+internal fun claudeAt(fit: PaneFit): String {
     val cols = fit.cols.toInt()
     val inner = cols - 2
     val said =
@@ -964,7 +965,7 @@ private fun claudeAt(fit: PaneFit): String {
 
 /** Bastian's oh-my-posh prompt in a repository on main: 51 columns, ending in a blank. */
 private const val SHELL_PROMPT =
-    "\uF303 codingmachine@codingmachine ~/..\uE5FE../ai-brain \uE725 main \uF105 "
+    "\uF303 codingmachine@codingmachine ~/..\uE5FE../imkr \uE725 main \uF105 "
 
 /** The computer's width of the pane the shell runs in. */
 private const val WIDE_SHELL = 302

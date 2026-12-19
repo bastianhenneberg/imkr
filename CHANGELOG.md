@@ -11,6 +11,10 @@
   sessions, here and on other machines, are shown from a pane as before; `env -u IMKR_PANE imkr`
   nests on purpose. The phone's terminal view no longer inherits the pane of the `imkr remote`
   it runs under.
+- Phone apps: a pane's text keeps a margin of 8 dp (Android) / 8 points (iPhone) to the screen's left
+  and right edges instead of running to them, also when it is moved sideways. The columns a pane
+  gets at the phone's size are counted between the margins, so nothing is cut off; a tap, a long
+  press and a link still hit the character under the finger (#11625).
 
 ## 0.21.210 — 2026-12-18
 

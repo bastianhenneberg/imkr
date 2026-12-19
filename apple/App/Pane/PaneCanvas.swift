@@ -56,7 +56,7 @@ struct PaneCanvas: View {
         let cell = PaneFont.cell(fontSize)
         let content = CGSize(
             width: CGFloat(layout.columns) * cell.width, height: CGFloat(layout.lines.count) * cell.height)
-        let places = PanePlaces(layout: layout, cell: cell, zoom: zoom, viewport: viewport)
+        let places = PanePlaces(layout: layout, cell: cell, zoom: zoom, viewport: viewport, margin: PaneSize.margin)
         let marks = marking.map { places.marks($0.marked) } ?? []
         let shownZoom = zoom
         let fontSize = fontSize
@@ -82,7 +82,8 @@ struct PaneCanvas: View {
                     if turned != 0 && marking == nil { onWheel(turned) }
                 },
                 onPinch: { by, at in
-                    zoom.transform(centroid: at, pan: .zero, zoomBy: by, content: content, viewport: viewport)
+                    zoom.transform(
+                        centroid: places.inBox(at), pan: .zero, zoomBy: by, content: content, viewport: viewport)
                 },
                 onDoubleTap: {
                     withAnimation(.easeOut(duration: 0.2)) { zoom.toggle(content: content, viewport: viewport) }
@@ -130,8 +131,9 @@ struct PaneCanvas: View {
         }
         .coordinateSpace(.named("pane"))
         .onGeometryChange(for: CGSize.self, of: \.size) { size in
-            viewport = size
-            let fit = PaneSize.fit(area: size, cell: cell)
+            // The text's box, between the margins: what fits, zooms and moves is counted in it.
+            viewport = PaneSize.textBox(size)
+            let fit = PaneSize.fit(pane: size, cell: cell)
             rows = Int(fit.rows)
             onFit(fit)
         }
@@ -229,8 +231,11 @@ struct PaneCanvas: View {
         _ layout: PaneLayout, zoom: PaneZoom, cell: CGSize, fontSize: Double, content: CGSize, marks: [CGRect],
         in context: inout GraphicsContext, size: CGSize
     ) {
+        // Only between the margins: the text does not run to the screen's edges.
+        let margin = PaneSize.margin
+        context.clip(to: Path(CGRect(x: margin, y: 0, width: max(size.width - 2 * margin, 0), height: size.height)))
         let top = zoom.textTop(height: content.height, viewport: size.height)
-        context.translateBy(x: -zoom.x, y: top)
+        context.translateBy(x: margin - zoom.x, y: top)
         context.scaleBy(x: zoom.zoom, y: zoom.zoom)
         // Behind marked text: the honey of the cursor, the text still readable through it.
         for mark in marks {

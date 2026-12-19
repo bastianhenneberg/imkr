@@ -67,6 +67,10 @@ symbol shell U+F07B7
 symbol questions U+F0817
 symbol later U+F0150
 
+# margin WHAT DP: room left and right, in dp (Android) and points (iPhone);
+# pane: a pane's text keeps it to the screen's edges, its columns counted between
+margin pane 8
+
 # spinner MILLISECONDS FRAME...: a working agent's spinner, a frame each
 spinner 120 ✢ ✶ ✻ ✽ ✻ ✶ ✢ ·
 

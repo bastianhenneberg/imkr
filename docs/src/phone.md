@@ -340,7 +340,9 @@ machine whose imkr is older (no `rect`) the layout shows the panes side by side.
 
 A pane opens at the phone's size (*Phone size*: the phone symbol in the pane's bar, filled while
 on; on by default): it gets as many columns and rows as fit the screen at 12 sp, so Claude Code and
-other programs draw themselves for the phone and stay readable. Turning the phone or opening the
+other programs draw themselves for the phone and stay readable. The text keeps 8 dp (points on the
+iPhone) to the screen's left and right edges, and the columns are counted between them; a finger on
+that margin still drags, marks and taps as on the text next to it. Turning the phone or opening the
 keyboard gives it the new size once the screen has settled (a quarter of a second), the text there
 showing meanwhile: the keyboard folding away is one new size, not one per step. Leave the
 pane, or the app, and it gets its own size back; should the phone just vanish (no network, the app

@@ -9,6 +9,8 @@ final class PaneUITests: XCTestCase {
     /// A cell of the pane's text at the readable size (12 pt Adwaita Mono, Dynamic Type's default):
     /// 600 of its 1000 units wide, 1.2 font sizes high.
     private let cell = CGSize(width: 7.2, height: 14.4)
+    /// Left and right of the pane's text, in points (PaneSize.margin): its columns begin after it.
+    private let margin: CGFloat = 8
 
     override func setUp() {
         continueAfterFailure = false
@@ -40,7 +42,7 @@ final class PaneUITests: XCTestCase {
         let lines = screen.label.components(separatedBy: "\n")
         let row = try XCTUnwrap(lines.firstIndex { $0.contains(part) }, "\(part) in \(screen.label)") + below
         return screen.coordinate(withNormalizedOffset: .zero).withOffset(
-            CGVector(dx: (CGFloat(column) + 0.5) * cell.width, dy: (CGFloat(row) + 0.5) * cell.height))
+            CGVector(dx: margin + (CGFloat(column) + 0.5) * cell.width, dy: (CGFloat(row) + 0.5) * cell.height))
     }
 
     /// What the pasteboard holds, pasted into the pane's input as a person does: the app reads it, not the test.
@@ -102,7 +104,8 @@ final class PaneUITests: XCTestCase {
         let screen = open(app, "sizes", showing: "SIZE")
         let phoneSize = app.buttons["pane.phoneSize"]
         XCTAssertTrue(phoneSize.exists)
-        let fits = Int((screen.frame.width / cell.width).rounded(.down))
+        // Counted between the margins: the whole width would be two more.
+        let fits = Int(((screen.frame.width - 2 * margin) / cell.width).rounded(.down))
         XCTAssertTrue(columns(screen) { $0 == fits }, "as many columns as fit the phone, \(fits): \(screen.label)")
         shoot(self, "live_pane_phone_size_on")
         phoneSize.tap()

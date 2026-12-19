@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.captureToImage
@@ -14,7 +15,9 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
+import dev.imkr.app.LookFixture
 import dev.imkr.app.ui.Honey
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -25,6 +28,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.GraphicsMode
 import uniffi.imkr_mobile.PaneCells
 import uniffi.imkr_mobile.PaneCursor
+import uniffi.imkr_mobile.PaneFit
 import uniffi.imkr_mobile.PaneSpan
 
 /**
@@ -43,6 +47,50 @@ class PaneTextTest {
             val text = List(30) { "$it ".padEnd(WIDE, '-') }.joinToString("\n")
             PaneText(PaneShown(text), view, {}, {}, Modifier.size(300.dp, 400.dp))
         }
+
+    /**
+     * 300 dp wide, 8 dp left and right for the margins: the columns are those of 284 dp, two fewer than the
+     * whole width's (its cells measured as the pane measures them, in [STYLE]); the rows are the whole height's.
+     */
+    @Test
+    fun `the columns that fit are counted between the margins`() {
+        var fit: PaneFit? = null
+        var cell = Size.Zero
+        compose.setContent {
+            val block = List(CELLS) { "M".repeat(CELLS) }.joinToString("\n")
+            val measured = rememberTextMeasurer().measure(block, STYLE, softWrap = false)
+            cell = Size(measured.size.width / CELLS.toFloat(), measured.size.height / CELLS.toFloat())
+            PaneText(PaneShown("x"), view, { fit = it }, {}, Modifier.size(300.dp, 400.dp))
+        }
+        compose.waitForIdle()
+        val (width, height) = with(compose.density) { 300.dp.toPx() to 400.dp.toPx() }
+        val between = width - 2 * with(compose.density) { PaneMargin.toPx() }
+        assertEquals(phoneFit(Size(between, height), cell), fit)
+        assertTrue("the margins take whole columns", phoneFit(Size(width, height), cell).cols > (fit?.cols ?: 0u))
+    }
+
+    @Test
+    fun `the margin is the one both apps keep`() {
+        assertEquals(LookFixture.margins.getValue("pane"), PaneMargin.value)
+    }
+
+    @Test
+    fun `the text is drawn inside the margins, the margins stay the background`() {
+        // Every line full to its last column: text up to the right margin, none in it.
+        compose.setContent {
+            val text = List(30) { "M".repeat(WIDE) }.joinToString("\n")
+            PaneText(PaneShown(text), view, {}, {}, Modifier.size(300.dp, 400.dp))
+        }
+        val pixels = compose.onRoot().captureToImage().toPixelMap()
+        val margin = with(compose.density) { PaneMargin.toPx() }.toInt()
+        // Nothing is drawn behind the text: the top left corner shows what is under it.
+        val nothing = pixels[0, 0]
+        val drawn = { x: Int -> (0 until pixels.height).any { pixels[x, it] != nothing } }
+        assertTrue("left margin", (0 until margin - 1).none(drawn))
+        assertTrue("right margin", (pixels.width - margin + 1 until pixels.width).none(drawn))
+        assertTrue("text right of the left margin", (margin until margin * 2).any(drawn))
+        assertTrue("text left of the right margin", (pixels.width - margin * 2 until pixels.width - margin).any(drawn))
+    }
 
     @Test
     fun `a wide pane is shown readable and moved sideways`() {
@@ -133,7 +181,8 @@ class PaneTextTest {
         compose.waitForIdle()
         val (greenLeft, barTop, greenRight, barBottom) = box(GREEN)
         val (arrowLeft, arrowTop, _, arrowBottom) = box(RED)
-        assertEquals("the bar starts the line", 0, greenLeft)
+        val margin = with(compose.density) { PaneMargin.roundToPx() }
+        assertEquals("the bar starts the line, at the margin", margin, greenLeft)
         assertEquals("arrow's top, bar's $barTop", barTop.toFloat(), arrowTop.toFloat(), 1f)
         assertEquals("arrow's bottom, bar's $barBottom", barBottom.toFloat(), arrowBottom.toFloat(), 1f)
         assertEquals("arrow's left, bar's right $greenRight", greenRight + 1f, arrowLeft.toFloat(), 1f)
@@ -217,6 +266,9 @@ class PaneTextTest {
 }
 
 private const val WIDE = 220
+
+/** Cells measured in rows and lines for a cell's size: many, as the pane measures them. */
+private const val CELLS = 50
 
 /** CJK chars in a row, two columns each. */
 private const val WIDE_CHARS = 10
