@@ -1288,7 +1288,8 @@ mod tests {
     #[test]
     fn a_full_queue_on_the_socket_costs_no_more_than_the_limit() {
         // A Wabe that never accepts: connections pile up until the kernel
-        // queue is full, then a plain connect would wait for good.
+        // queue is full. Then a plain connect would wait for good on Linux;
+        // macOS refuses it at once.
         use std::os::fd::AsRawFd;
         let path = socket_at("full");
         let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
@@ -1302,10 +1303,14 @@ mod tests {
             match crate::platform::connect_until(&path, started + LIMIT) {
                 Ok(stream) => held.push(stream),
                 Err(error) => {
-                    assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
                     let took = started.elapsed();
-                    assert!(took >= LIMIT, "{took:?}");
                     assert!(took < LIMIT + Duration::from_millis(150), "{took:?}");
+                    if cfg!(target_os = "linux") {
+                        assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+                        assert!(took >= LIMIT, "{took:?}");
+                    } else {
+                        assert_eq!(error.kind(), std::io::ErrorKind::ConnectionRefused);
+                    }
                     return;
                 }
             }
