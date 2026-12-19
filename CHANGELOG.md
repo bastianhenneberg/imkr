@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.213 — 2026-12-19
 
 - Phone apps (Android and iPhone, #1917): a dictation **held** with the finger (not locked) no
   longer loses what was said when the app leaves the front — the home button, the power key, a
