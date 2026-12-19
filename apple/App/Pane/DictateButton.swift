@@ -26,6 +26,10 @@ struct DictateButton: View {
     static let lockHintWidth = 36.0
     static let lockHintHeight = 88.0
     static let lockHintGap = 8.0
+    /// From the input's end to where the lock hint starts, and the hint's gap
+    /// again: the input's padding, the send arrow, the gap before it and the
+    /// microphone (InputBar). The dictation line ends there while held.
+    static let lockHintClearance = 4 + 36 + 4 + lockHintWidth + lockHintGap
     /// Lifted sooner than this, a press was a tap and locks. Longer than the
     /// shortest recording dictation sends, so a held one is never too short.
     static let tapSeconds = 0.4
@@ -169,6 +173,7 @@ struct DictationLine: View {
         if dictation.phase == .recording {
             let time = "\(dictation.seconds / 60):\(String(format: "%02d", dictation.seconds % 60))"
             // The lock: open while held (slide up to close it), shut once locked.
+            // Held, the line ends before the lock hint, which says how to lock.
             HStack(spacing: 4) {
                 Image(systemName: dictation.locked ? "lock.fill" : "lock.open")
                     .font(.system(size: 13))
@@ -176,10 +181,11 @@ struct DictationLine: View {
                 said(
                     dictation.locked
                         ? String(localized: "Listening \(time), locked: stop to send")
-                        : String(localized: "Listening \(time): release to send, slide up to lock, left to cancel"),
+                        : String(localized: "Listening \(time): release to send, left to cancel"),
                     Honey.danger)
             }
             .foregroundStyle(Honey.danger.color)
+            .padding(.trailing, Self.trailing(dictation))
         } else if dictation.phase == .turning {
             said(String(localized: "Turning speech into text…"), Honey.muted)
         } else if let problem = dictation.problem {
@@ -187,6 +193,11 @@ struct DictationLine: View {
         } else if let note = dictation.note {
             said(noteText(note), note == .limitReached ? Honey.muted : Honey.danger)
         }
+    }
+
+    /// Room after the line: while held, clear of the lock hint over the microphone.
+    static func trailing(_ dictation: DictationState) -> Double {
+        dictation.showsLockHint ? DictateButton.lockHintClearance : 0
     }
 
     private func said(_ text: String, _ colour: RGB) -> some View {

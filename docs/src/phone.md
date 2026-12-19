@@ -442,8 +442,8 @@ before. It works like voice messages in chat apps:
 - **Slide left** while holding and the recording is thrown away, nothing goes to the machine.
 
 The text is never sent to the pane by itself. Above the field a line says *Listening 0:07:
-release to send, slide up to lock, left to cancel* while held, *Listening 0:07, locked: stop to
-send* while locked and *Turning speech into text…* after. A recording stops by itself at two
+release to send, left to cancel* while held (the pill says how to lock, and the line ends
+before it), *Listening 0:07, locked: stop to send* while locked and *Turning speech into text…* after. A recording stops by itself at two
 minutes, and what was said goes. A screen reader starts a locked recording with one activation
 and stops it with the next.
 

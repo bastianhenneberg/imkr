@@ -260,6 +260,14 @@ struct DictationTests {
         #expect(!dictation.state.showsLockHint, "thrown away")
     }
 
+    /// Held, the line over the input ends before the lock hint: no word runs under it.
+    @Test func heldTheLineKeepsClearOfTheLockHint() {
+        let held = DictationState(offered: true, phase: .recording)
+        #expect(DictationLine.trailing(held) == 88, "padding, send, gap, microphone, and the hint's gap")
+        #expect(DictationLine.trailing(DictationState(offered: true, phase: .recording, locked: true)) == 0)
+        #expect(DictationLine.trailing(DictationState(offered: true, phase: .turning)) == 0)
+    }
+
     /// The slides and the lock hint measure what the Android app's do: mobile/look/look.txt.
     @Test func theSlidesAndTheLockHintAreTheAndroidAppsSizes() {
         let sizes = LookFixture.shared.sizes

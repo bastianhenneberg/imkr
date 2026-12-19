@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -354,8 +355,16 @@ internal fun DictationLine(
             val seconds = dictation.seconds
             val time = "${seconds / SECONDS_A_MINUTE}:${(seconds % SECONDS_A_MINUTE).toString().padStart(2, '0')}"
             val locked = dictation.locked
-            // The lock: open while held (slide up to close it), shut once locked.
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            // The lock: open while held (slide up to close it), shut once locked. Held, the line
+            // ends before the lock hint over the microphone, which says how to lock.
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(end = if (locked) 0.dp else LOCK_HINT_CLEARANCE)
+                    .testTag(DICTATE_LINE_TAG),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 Icon(
                     painterResource(if (locked) R.drawable.ic_lock else R.drawable.ic_lock_open),
                     contentDescription = null,
@@ -441,6 +450,9 @@ const val DICTATE_CANCEL_TAG = "pane-dictate-cancel"
 
 /** The open lock over the input while the microphone is held, for tests. */
 const val DICTATE_HELD_TAG = "pane-dictate-held"
+
+/** The line over the input while the microphone records, for tests. */
+const val DICTATE_LINE_TAG = "pane-dictate-line"
 
 /** The pill over a held microphone that shows the way to lock, for tests. */
 const val DICTATE_LOCK_HINT_TAG = "pane-dictate-lock-hint"

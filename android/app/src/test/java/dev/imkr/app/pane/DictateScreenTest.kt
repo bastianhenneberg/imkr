@@ -258,6 +258,9 @@ class DictateScreenTest {
             1f,
         )
         assertEquals(LOCK_HINT_HEIGHT.value * density, hint.size.height.toFloat(), 1f)
+        // The line over the input ends before the hint: no word runs under it.
+        val line = compose.onNodeWithTag(DICTATE_LINE_TAG).fetchSemanticsNode()
+        assertTrue(line.positionOnScreen.x + line.size.width <= hint.positionOnScreen.x - gap + 1f)
         // Locked: the stop button and the cancel button say the rest.
         show(held.copy(locked = true))
         compose.onNodeWithTag(DICTATE_LOCK_HINT_TAG).assertDoesNotExist()
@@ -297,7 +300,7 @@ class DictateScreenTest {
     @Test
     fun `the line over the input says what dictation does and what went wrong`() {
         show(offered.copy(phase = DictationPhase.Recording))
-        compose.onNodeWithText("Listening 0:00: release to send, slide up to lock, left to cancel").assertExists()
+        compose.onNodeWithText("Listening 0:00: release to send, left to cancel").assertExists()
         show(offered.copy(phase = DictationPhase.Turning))
         compose.onNodeWithText("Turning speech into text…").assertExists()
         val failed = "the speech-to-text service at 127.0.0.1:8092 failed (502)"

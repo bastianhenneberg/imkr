@@ -229,5 +229,11 @@ private val FIELD_CORNER = CONTROL / 2 + FIELD_PADDING
 /** Between the text and the controls, and between the microphone and the send circle. */
 private val CONTROL_GAP = 4.dp
 
+/**
+ * From the input's end to where the lock hint over the microphone starts, and
+ * the hint's gap again: the dictation line ends there while held, clear of it.
+ */
+internal val LOCK_HINT_CLEARANCE = FIELD_PADDING + CONTROL + CONTROL_GAP + CONTROL + LOCK_HINT_GAP
+
 /** The controls' symbols. */
 private val ICON = 20.dp

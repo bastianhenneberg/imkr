@@ -10,7 +10,8 @@
 - Phone apps (#11649): while the microphone is held, a pill over it shows that sliding up locks
   the recording — an open lock with an arrow; the arrow climbs and the lock turns yellow as the
   finger slides, and the pill goes once the recording is locked, sent or thrown away. Both apps
-  draw it at the same size (`mobile/look/look.txt`).
+  draw it at the same size (`mobile/look/look.txt`). The line over the field says less while
+  held (*Listening 0:07: release to send, left to cancel*) and ends before the pill.
 
 ## 0.21.212 — 2026-12-19
 
