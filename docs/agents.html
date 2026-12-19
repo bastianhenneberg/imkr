@@ -677,6 +677,11 @@ goes back — so a normal restart does not deliver anything twice.</p>
 to start again in another account until the new one answers, the pane has no agent at all —
 the bare shell is in front, and a message typed there is eaten by the shell. Messages wait for
 the new agent instead, and say so: <code>waits: its agent is restarting in another account</code>.</p>
+<p><strong>And nothing goes into a pane whose program does not read.</strong> A program that is stopped or hung
+takes no input; what was typed into its pane waits for it, up to 16 MiB. While anything waits
+there, messages for that pane stay in the mailbox (<code>waits: the pane does not read its input</code>) and
+go in once it reads again, in order. A program that never reads again does not hold up the rest of
+the session: every other pane, client and command goes on.</p>
 <p><strong>And nothing is ever typed on top of it.</strong> While a message imkr typed is still standing in an
 agent's input line unsent, the next one waits. Otherwise it would be appended to the first and
 the Enter would send both as a single prompt, headed by the older message — the agent then reads

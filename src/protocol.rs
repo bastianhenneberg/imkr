@@ -18,7 +18,7 @@ use crate::agent::AgentState;
 use crate::layout::PaneId;
 
 /// Frames larger than this are treated as a broken stream.
-const MAX_FRAME: usize = 16 * 1024 * 1024;
+pub const MAX_FRAME: usize = 16 * 1024 * 1024;
 
 /// Client to server.
 #[derive(Debug, PartialEq)]

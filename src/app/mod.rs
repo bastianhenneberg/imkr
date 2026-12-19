@@ -2094,6 +2094,181 @@ mod tests {
         assert_eq!(received(&mut pane, &log), "weiter\r");
     }
 
+    /// Bug #1933, the whole way: a client pastes into a pane whose program
+    /// reads nothing, far past what its pty buffers. The server's main
+    /// loop handles every paste at once (it used to hang in the first
+    /// write that did not fit), refuses what does not fit any more, and
+    /// another pane still gets what is typed into it.
+    #[test]
+    fn a_pane_that_reads_nothing_does_not_hold_the_server() {
+        use crate::protocol::ClientMsg;
+        use ratatui::crossterm::event::Event;
+        use std::os::unix::net::UnixStream;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::{Duration, Instant};
+
+        // Without the fix the main loop hangs for good: end the test
+        // process with a message rather than let it wait for ever.
+        let finished = std::sync::Arc::new(AtomicBool::new(false));
+        let watched = std::sync::Arc::clone(&finished);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(60));
+            if !watched.load(Ordering::SeqCst) {
+                eprintln!("a pane that reads nothing held the main loop");
+                std::process::exit(101);
+            }
+        });
+        let log = log_in("stuck-neighbour");
+        let rule = "─".repeat(40);
+        let stuck = running(
+            format!(
+                "stty raw -echo; printf '%s\\r\\n❯ \\r\\n%s\\r\\n' '{rule}' '{rule}'; \
+                 : > '{}'; exec sleep 60",
+                log.with_extension("stuck").display()
+            ),
+            &log.with_extension("stuck"),
+        );
+        let mut other = stand_in("❯ ", &log);
+        let (mut app, rx) = App::for_test();
+        app.ws = crate::workspace::Workspace::new(0);
+        app.panes.insert(0, stuck);
+        app.next_id = 1;
+        let (mut client, server) = UnixStream::pair().unwrap();
+        app.connect(server).unwrap();
+        // What the server draws is read, as a terminal would.
+        let mut drawn = client.try_clone().unwrap();
+        std::thread::spawn(move || std::io::copy(&mut drawn, &mut std::io::sink()));
+        ClientMsg::Attach { alone: false }
+            .write_to(&mut client)
+            .unwrap();
+        let paste = "x".repeat(64 << 10);
+        // 20 MiB: past what any pty holds, and past the pane's limit.
+        let pastes = 320;
+        std::thread::spawn(move || {
+            for _ in 0..pastes {
+                if ClientMsg::Event(Event::Paste(paste.clone()))
+                    .write_to(&mut client)
+                    .is_err()
+                {
+                    break;
+                }
+            }
+            client
+        });
+        let start = Instant::now();
+        let mut handled = 0;
+        while handled < pastes {
+            let event = rx
+                .recv_timeout(Duration::from_secs(20))
+                .expect("the pastes never came");
+            if matches!(
+                event,
+                AppEvent::ClientMsg(_, ClientMsg::Event(Event::Paste(_)))
+            ) {
+                handled += 1;
+            }
+            app.handle(event);
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(30),
+            "{:?} for the pastes",
+            start.elapsed()
+        );
+        // The pane's limit held, and the user was told.
+        assert!(
+            app.flash
+                .as_deref()
+                .is_some_and(|f| f.contains("does not read its input")),
+            "{:?}",
+            app.flash
+        );
+        // The other pane still takes what is typed.
+        let done = send_into(&mut other, "hallo", true, true, false).unwrap();
+        assert_eq!(done, super::SendDone::Typed);
+        assert_eq!(received(&mut other, &log), "hallo\r");
+        finished.store(true, Ordering::SeqCst);
+    }
+
+    /// Mail for a pane whose program has not read what was typed before
+    /// (#1933) is never lost: it stays in the mailbox, `imkr mail` says
+    /// why it waits, and it goes in once the program reads again.
+    #[test]
+    fn mail_waits_while_its_pane_does_not_read_and_goes_in_after() {
+        let log = log_in("mail-not-reading");
+        let rule = "─".repeat(40);
+        // Reads nothing for two seconds, then everything; no shell in
+        // front, which would hold the message for a reason of its own.
+        let pane = running(
+            format!(
+                "stty raw -echo; printf '%s\\r\\n❯ \\r\\n%s\\r\\n' '{rule}' '{rule}'; \
+                 : > '{log}'; exec python3 -c 'import os, sys, time\n\
+                 time.sleep(2)\n\
+                 out = open(sys.argv[1], \"ab\", buffering=0)\n\
+                 while True:\n    out.write(os.read(0, 65536))' '{log}'",
+                log = log.display()
+            ),
+            &log,
+        );
+        let (mut app, rx) = App::for_test();
+        std::mem::forget(rx);
+        app.ws = crate::workspace::Workspace::new(0);
+        app.panes.insert(0, pane);
+        app.next_id = 1;
+        let before = vec![b'j'; 1 << 20];
+        app.panes.get_mut(&0).unwrap().write(&before).unwrap();
+        app.post_mail(0, "test", "hallo", "hallo".to_owned());
+        app.deliver_mail();
+        assert_eq!(app.mailbox.len(), 1, "the message did not wait");
+        let held = app.mail_log.last().unwrap();
+        assert_eq!(held.what, protocol::MailWhat::Held);
+        assert_eq!(
+            held.why.as_deref(),
+            Some("the pane does not read its input")
+        );
+        let start = std::time::Instant::now();
+        while !app.mailbox.is_empty() {
+            assert!(start.elapsed().as_secs() < 20, "never delivered");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            app.deliver_mail();
+        }
+        let start = std::time::Instant::now();
+        loop {
+            let got = std::fs::read(&log).unwrap();
+            if got.ends_with(b"hallo\r") {
+                assert_eq!(got.len(), before.len() + 6);
+                break;
+            }
+            assert!(start.elapsed().as_secs() < 10, "{} bytes", got.len());
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    /// A pane whose pty is gone refuses what is typed into it, with
+    /// nothing waiting: the message stays in the mailbox all the same.
+    #[test]
+    fn mail_a_pane_refuses_stays_in_the_mailbox() {
+        let log = log_in("mail-refused");
+        let mut pane = stand_in("❯ ", &log);
+        // What a write that failed for good leaves (Linux takes writes to
+        // a pty whose program ended, other systems may not).
+        pane.break_input();
+        assert!(pane.write(b"x").is_err());
+        let (mut app, rx) = App::for_test();
+        std::mem::forget(rx);
+        app.ws = crate::workspace::Workspace::new(0);
+        app.panes.insert(0, pane);
+        app.next_id = 1;
+        app.post_mail(0, "test", "hallo", "hallo".to_owned());
+        app.deliver_mail();
+        assert_eq!(app.mailbox.len(), 1, "the message is lost");
+        let held = app.mail_log.last().unwrap();
+        assert_eq!(held.what, protocol::MailWhat::Held);
+        assert_eq!(
+            held.why.as_deref(),
+            Some("the pane does not read its input")
+        );
+    }
+
     /// An empty input line: `send` is what it always was.
     #[test]
     fn send_into_an_empty_input_line_types_as_before() {

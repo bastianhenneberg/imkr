@@ -504,6 +504,10 @@ const QUIET_BEFORE_TYPING: Duration = Duration::from_secs(5);
 /// pick, or the notice stops meaning anything.
 pub(super) const MAIL_OVERDUE: Duration = Duration::from_secs(600);
 
+/// Why a message waits for a pane whose program has not read what was
+/// typed into it before.
+const NOT_READING: &str = "the pane does not read its input";
+
 impl App {
     /// Types `text` into pane `pane`, then Enter if `enter`, as a paste if
     /// it has several lines or goes to Codex, if the program takes pastes
@@ -959,6 +963,11 @@ impl App {
         if let Some(why) = shell_hold(&pane.foreground_argv()) {
             return Some(why);
         }
+        // What was typed before has not been read: a message would only
+        // wait behind it, or be refused (#1933).
+        if pane.input_waiting() > 0 {
+            return Some(NOT_READING);
+        }
         let standing = input_standing(pane.input_line(), program.as_deref(), &pane.screen());
         mail_hold(
             self.switching.contains_key(&id) || self.resumed.contains_key(&id),
@@ -1288,6 +1297,12 @@ impl App {
                 bytes.extend_from_slice(mail.text.as_bytes());
             }
             if pane.write(&bytes).is_err() {
+                // Refused whole, nothing typed: it stays, said as held.
+                if self.mail_held.insert(mail.seq) {
+                    self.note_became(id, protocol::MailWhat::Held, Some(NOT_READING), mail.seq);
+                    self.flash = Some(format!("✉ message for pane {id} waits: {NOT_READING}"));
+                }
+                self.mailbox.push(mail);
                 continue;
             }
             thread::sleep(Duration::from_millis(20));

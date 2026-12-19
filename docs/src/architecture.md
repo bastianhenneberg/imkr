@@ -31,6 +31,12 @@ programs write (with `alacritty_terminal`), lays out the panes and draws the scr
 is thin: it sends key and mouse events and writes what the server drew to your terminal. Detach,
 and only the client goes. Several clients can attach to one session, as in tmux.
 
+What you type goes to a pane's own writer thread, never straight from the server's main loop: a
+program that stops reading its input (stopped, hung, `sleep` in raw mode) fills its pty, and only
+its own input waits, up to 16 MiB. Beyond that input is refused whole, never cut, and the control
+bar says `the pane does not read its input`; `imkr send` gets it as an error. Every other pane,
+client and request goes on.
+
 Scripts and agents talk to the same socket: `imkr send`, `imkr read`, `imkr msg` and the MCP
 server are requests over it, answered and done.
 

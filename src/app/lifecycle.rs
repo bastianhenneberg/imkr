@@ -892,12 +892,21 @@ impl App {
         // running are reported again, what ended is not.
         self.wabe.flush(crate::wabe::FLUSH);
         let mut panes = BTreeMap::new();
-        for (&id, pane) in &self.panes {
+        for (&id, pane) in &mut self.panes {
             let Some(handed) = pane.handover() else {
+                self.write_on();
                 self.flash = Some(format!("update: pane {id} cannot be handed over"));
                 return;
             };
             panes.insert(id, handed);
+        }
+        // Input a program has not read in `input::DRAIN` does not go along:
+        // the next binary starts with empty queues.
+        for (id, pane) in &self.panes {
+            let left = pane.input_waiting();
+            if left > 0 {
+                eprintln!("update: pane {id} drops {left} bytes of input its program did not read");
+            }
         }
         let clients: Vec<_> = self
             .clients
@@ -938,8 +947,19 @@ impl App {
             panes,
         };
         let e = upgrade::exec(exe, &self.socket, &handover);
+        self.write_on();
         eprintln!("update failed: {e:#}");
         self.flash = Some(format!("update failed: {e:#}"));
+    }
+
+    /// Writes the panes' input again after an update that did not happen
+    /// (`Pane::handover` stopped it).
+    fn write_on(&mut self) {
+        for (id, pane) in &mut self.panes {
+            if let Err(e) = pane.read_on() {
+                eprintln!("pane {id} cannot be written anymore: {e:#}");
+            }
+        }
     }
 
     /// The layout as `persist` saves it.

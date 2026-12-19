@@ -109,7 +109,7 @@ impl App {
         let mut panes = BTreeMap::new();
         let mut fds = Vec::new();
         for id in &ids {
-            let handed = self.panes.get(id).and_then(|pane| {
+            let handed = self.panes.get_mut(id).and_then(|pane| {
                 let mut handed = pane.handover()?;
                 fds.push(handed.fd);
                 handed.fd = (fds.len() - 1) as RawFd;

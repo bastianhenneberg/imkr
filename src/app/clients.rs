@@ -108,7 +108,7 @@ impl App {
                 if let Some(pane) = self.taps.get(&id).and_then(|p| self.panes.get_mut(p)) {
                     pane.note_input();
                     pane.note_typed(&bytes);
-                    pane.write(&bytes)
+                    pane.write(&bytes).map_err(anyhow::Error::from)
                 } else {
                     Ok(())
                 }
@@ -169,7 +169,13 @@ impl App {
             }
         };
         if let Err(e) = result {
-            eprintln!("{e:#}");
+            // A pane that reads no input refuses every key of a flood:
+            // said on the screen, not once per key in the log.
+            if let Some(refused) = e.downcast_ref::<crate::pane::NotTaken>() {
+                self.flash = Some(refused.to_string());
+            } else {
+                eprintln!("{e:#}");
+            }
         }
         self.follow_active();
     }

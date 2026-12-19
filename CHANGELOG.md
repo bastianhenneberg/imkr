@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- A pane whose program does not read its input (#1933) no longer freezes the whole session. Its
+  pty filled up and the server waited in the write: every other pane, client, `imkr list` and
+  `imkr send` hung with it, even after the input stopped. Each pane now has its own writer thread
+  and queue; the main loop never waits for a program. What waits for one pane is capped at
+  16 MiB (a whole paste of up to 16 MiB fits), input beyond that is refused whole, never cut, and
+  says so: "the pane does not read its input". `imkr send` gets that as an error; mail waits in
+  the mailbox (`waits: the pane does not read its input`) and goes in once the program reads.
+  Measured with a client flooding a `stty raw; sleep` pane (2 GB cap): `imkr list` and `send`
+  timed out after 10 s before and stayed hung after the flood; now they answer in 150–450 ms
+  during the flood (as with a flooded pane that reads) and in 1–3 ms after, with the server at
+  15 MB. Typing and a 12 MiB paste are as before. `imkr update` keeps the panes; input a
+  program has not read 200 ms into the update is dropped and the count logged.
+
 ## 0.21.214 — 2026-12-19
 
 - A terminal whose input never ends (#1931) no longer fills the server's memory. Each connection's

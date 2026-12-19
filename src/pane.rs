@@ -20,6 +20,9 @@ use crate::app::AppEvent;
 use crate::graphics::{Advance, Chunk, PaneGraphics, Scanner};
 use crate::layout::PaneId;
 
+mod input;
+pub use input::NotTaken;
+
 const SCROLLBACK_LINES: usize = 10_000;
 
 /// What bytes the user typed mean for the line they are writing:
@@ -392,7 +395,10 @@ pub struct Pane {
     id: PaneId,
     parser: Arc<Mutex<crate::term::Parser>>,
     master: Box<dyn MasterPty + Send>,
-    writer: Box<dyn Write + Send>,
+    /// What waits to be written to the program, see `input`.
+    input: Arc<input::Input>,
+    /// The thread writing it, while the pty is this pane's.
+    writer: Option<input::Writer>,
     child: Box<dyn Child + Send + Sync>,
     size: (u16, u16),
     last_output: Arc<Mutex<Instant>>,
@@ -777,9 +783,17 @@ impl Pane {
 
     /// What `imkr update` hands over for this pane: the pty, the process
     /// and what the screen shows. `None` if the pty has no descriptor.
-    pub fn handover(&self) -> Option<crate::upgrade::HandoverPane> {
+    ///
+    /// Stops writing its input first (`read_on` starts it again if the
+    /// handover does not happen), and gives the descriptor back blocking,
+    /// the way older servers read it.
+    pub fn handover(&mut self) -> Option<crate::upgrade::HandoverPane> {
         let fd = self.master.as_raw_fd()?;
         let pid = self.child.process_id()?;
+        self.stop_writing();
+        if let Err(e) = input::set_nonblocking(fd, false) {
+            eprintln!("pane {}: its pty stays non-blocking: {e}", self.id);
+        }
         let history_len = self.history_len();
         let (rows, cols) = self.size;
         let history = if history_len == 0 {
@@ -819,23 +833,14 @@ impl Pane {
         before: &[u8],
         events: Sender<AppEvent>,
     ) -> Result<Self> {
-        // A copy of the master rather than portable-pty's writer: that one
-        // types Ctrl+D when dropped, which ends a shell whose pane moved to
-        // another session. Closing a pane ends its process with SIGHUP anyway.
-        let writer: Box<dyn Write + Send> = match master.as_raw_fd() {
-            // SAFETY: the master stays open while it is borrowed here.
-            Some(fd) => Box::new(File::from(
-                unsafe { std::os::fd::BorrowedFd::borrow_raw(fd) }.try_clone_to_owned()?,
-            )),
-            None => master.take_writer()?,
-        };
         let mut parser = crate::term::Parser::new(rows, cols, SCROLLBACK_LINES);
         parser.process(before);
         let mut pane = Self {
             id,
             parser: Arc::new(Mutex::new(parser)),
             master,
-            writer,
+            input: input::Input::new()?,
+            writer: None,
             child,
             size: (rows, cols),
             last_output: Arc::new(Mutex::new(Instant::now())),
@@ -880,20 +885,31 @@ impl Pane {
     /// Starts the thread that reads the pty into the terminal state. It
     /// sends `AppEvent::PtyOutput` after every chunk and
     /// `AppEvent::PtyExited` at the end, unless `stop_reading` stopped it.
+    /// Also starts the thread that writes its input, see `input`.
     pub fn read_on(&mut self) -> Result<()> {
+        if self.writer.is_none() {
+            // A copy of the master rather than portable-pty's writer: that
+            // one types Ctrl+D when dropped, which ends a shell whose pane
+            // moved to another session. Closing a pane ends its process
+            // with SIGHUP anyway.
+            let sink = match self.master.as_raw_fd() {
+                // SAFETY: the master stays open while it is borrowed here.
+                Some(fd) => input::Sink::Pty(File::from(
+                    unsafe { std::os::fd::BorrowedFd::borrow_raw(fd) }.try_clone_to_owned()?,
+                )),
+                None => input::Sink::Plain(self.master.take_writer()?),
+            };
+            self.writer = Some(input::Writer::start(Arc::clone(&self.input), sink)?);
+        }
         if self.reader.is_some() {
             return Ok(());
         }
         let id = self.id;
         let mut reader = self.master.try_clone_reader()?;
         let pty = self.master.as_raw_fd();
-        // Where the terminal's answers to the program go: the cursor
-        // position, colours or size it asked for.
-        let mut answer_to: Option<File> = pty.and_then(|fd| {
-            // SAFETY: the master stays open while the reader runs.
-            let fd = unsafe { std::os::fd::BorrowedFd::borrow_raw(fd) };
-            fd.try_clone_to_owned().ok().map(File::from)
-        });
+        // Where the terminal's answers to the program go (the cursor
+        // position, colours or size it asked for): after what was typed.
+        let answer_to = Arc::clone(&self.input);
         let (wake, stop) = stop_pipe()?;
         let reader_parser = Arc::clone(&self.parser);
         let reader_last_output = Arc::clone(&self.last_output);
@@ -920,6 +936,13 @@ impl Pane {
                         return;
                     }
                     match reader.read(&mut buf) {
+                        // The master does not block (see `input`): there
+                        // was nothing after all.
+                        Err(e)
+                            if matches!(
+                                e.kind(),
+                                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
+                            ) => {}
                         Ok(0) | Err(_) => break,
                         Ok(n) => {
                             for copy in copies.feed(&buf[..n]) {
@@ -1008,11 +1031,10 @@ impl Pane {
                             drop(parser);
                             // A tapped pane's terminal is the one showing it,
                             // which answers itself.
-                            if !answers.is_empty()
-                                && !tapped
-                                && let Some(out) = &mut answer_to
-                            {
-                                let _ = out.write_all(&answers);
+                            if !answers.is_empty() && !tapped {
+                                // Not taken: the program reads nothing, it
+                                // will not miss the answer.
+                                let _ = answer_to.push(&answers);
                             }
                             *reader_last_output.lock_ok() = Instant::now();
                             if events.send(AppEvent::PtyOutput).is_err() {
@@ -1134,11 +1156,32 @@ impl Pane {
 
     /// Stops reading the pty and waits until the reader is done, so the
     /// terminal state holds everything read and nothing more comes in.
+    /// The input still waiting is written for a moment (`input::DRAIN`),
+    /// then the writer stops too; what is left waits for `read_on`.
     pub fn stop_reading(&mut self) {
         if let Some(Reader { mut stop, thread }) = self.reader.take() {
             let _ = stop.write_all(&[1]);
             let _ = thread.join();
         }
+        self.stop_writing();
+    }
+
+    /// Stops writing the pane's input, see `stop_reading`.
+    fn stop_writing(&mut self) {
+        if let Some(mut writer) = self.writer.take() {
+            writer.stop(input::DRAIN);
+        }
+    }
+
+    /// Makes the pane refuse all input, as when its pty is gone.
+    #[cfg(test)]
+    pub fn break_input(&self) {
+        self.input.break_for_test();
+    }
+
+    /// Bytes typed into the pane its program has not read yet.
+    pub fn input_waiting(&self) -> usize {
+        self.input.queued()
     }
 
     /// Lets the process go on without this pane: it is not ended when the
@@ -1146,6 +1189,13 @@ impl Pane {
     /// zombie once it exits.
     pub fn release(&mut self) {
         self.stop_reading();
+        let dropped = self.input.drop_all();
+        if dropped > 0 {
+            eprintln!(
+                "pane {}: {dropped} bytes of input its program never read are dropped",
+                self.id
+            );
+        }
         self.released = true;
         let mut child = std::mem::replace(
             &mut self.child,
@@ -1740,10 +1790,10 @@ impl Pane {
         self.parser.lock_ok()
     }
 
-    pub fn write(&mut self, bytes: &[u8]) -> Result<()> {
-        self.writer.write_all(bytes)?;
-        self.writer.flush()?;
-        Ok(())
+    /// Types `bytes` into the pane: queued for its program, all or
+    /// nothing, never waiting for it to read (see `input`).
+    pub fn write(&mut self, bytes: &[u8]) -> std::result::Result<(), NotTaken> {
+        self.input.push(bytes)
     }
 
     /// Resizes the pty and the VT screen. A no-op when the size is unchanged.
@@ -1887,6 +1937,176 @@ mod tests {
             events,
         )
         .unwrap()
+    }
+
+    /// A pane running `sh -c script`, once it printed `ready`.
+    fn ready_pane(script: &str) -> Pane {
+        let (events, rx) = std::sync::mpsc::channel();
+        std::mem::forget(rx);
+        let command = ["sh".to_owned(), "-c".to_owned(), script.to_owned()];
+        let pane = Pane::spawn(
+            Spawn {
+                id: 3,
+                rows: 12,
+                cols: 60,
+                cwd: None,
+                command: &command,
+                socket: Path::new("/nonexistent/imkr-test.sock"),
+                accounts: &std::collections::BTreeMap::default(),
+            },
+            events,
+        )
+        .unwrap();
+        let start = Instant::now();
+        while !pane.read(None).contains("ready") {
+            assert!(start.elapsed().as_secs() < 10, "the pane never got ready");
+            thread::sleep(Duration::from_millis(10));
+        }
+        pane
+    }
+
+    /// Bug #1933: a program that reads no input let the pty fill, and the
+    /// write into it held the server's main loop — every pane, client and
+    /// CLI request — until it read again. Writing returns at once now,
+    /// what waits is bounded, and input that does not fit is refused whole.
+    #[test]
+    fn a_pane_that_reads_nothing_holds_no_writer_and_its_input_is_bounded() {
+        let pane = ready_pane("stty raw -echo; printf ready; exec sleep 60");
+        let (back, done) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            let mut pane = pane;
+            let piece = vec![b'x'; 64 << 10];
+            // 4 MiB: far past what any pty buffers.
+            for _ in 0..64 {
+                pane.write(&piece).unwrap();
+            }
+            let _ = back.send(pane);
+        });
+        let mut pane = done
+            .recv_timeout(Duration::from_secs(5))
+            .expect("writing into a pane that reads nothing blocked");
+        let waiting = pane.input_waiting();
+        assert!(
+            waiting > (3 << 20) && waiting <= 4 << 20,
+            "{waiting} bytes wait"
+        );
+        // Up to the limit, and not a byte more: refused whole.
+        let rest = vec![b'y'; input::LIMIT - waiting];
+        pane.write(&rest).unwrap();
+        assert_eq!(
+            pane.write(b"z"),
+            Err(NotTaken {
+                queued: input::LIMIT
+            })
+        );
+        assert_eq!(pane.input_waiting(), input::LIMIT);
+        // Stopping does not wait for the program either.
+        let start = Instant::now();
+        pane.stop_reading();
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            start.elapsed()
+        );
+    }
+
+    /// Input reaches a program that reads it, all of it and in order, also
+    /// a paste far larger than the pty buffers.
+    #[test]
+    fn a_pane_that_reads_gets_all_of_its_input_in_order() {
+        let file = crate::testdir::root().join("pane-input-in-order");
+        let script = format!(
+            "stty raw -echo; printf ready; exec cat > '{}'",
+            file.display()
+        );
+        let mut pane = ready_pane(&script);
+        let mut sent = Vec::new();
+        for i in 0..200u32 {
+            let piece = format!("{i:05}:").repeat(1000 + (i as usize % 7) * 300);
+            pane.write(piece.as_bytes()).unwrap();
+            sent.extend_from_slice(piece.as_bytes());
+        }
+        let start = Instant::now();
+        loop {
+            let got = std::fs::metadata(&file).map_or(0, |m| m.len());
+            if usize::try_from(got).unwrap() >= sent.len() {
+                break;
+            }
+            assert!(
+                start.elapsed().as_secs() < 20,
+                "{got} of {} bytes",
+                sent.len()
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(std::fs::read(&file).unwrap() == sent, "not the bytes sent");
+        assert_eq!(pane.input_waiting(), 0);
+    }
+
+    /// Once a pane stopped reading (its window moves to another session or
+    /// server) not a byte more is written to its pty from here; what still
+    /// waits goes in once it reads on, e.g. after a move that failed.
+    #[test]
+    fn a_stopped_pane_writes_nothing_more_and_goes_on_after_read_on() {
+        let file = crate::testdir::root().join("pane-input-stopped");
+        // Reads nothing for a second, longer than a stop waits for it.
+        let script = format!(
+            "stty raw -echo; printf ready; sleep 1; exec cat > '{}'",
+            file.display()
+        );
+        let mut pane = ready_pane(&script);
+        let sent = vec![b'q'; 1 << 20];
+        pane.write(&sent).unwrap();
+        pane.stop_reading();
+        let waiting = pane.input_waiting();
+        assert!(waiting > 0, "all written before the program read");
+        thread::sleep(Duration::from_millis(1500));
+        assert_eq!(pane.input_waiting(), waiting, "written after the stop");
+        let written = sent.len() - waiting;
+        let got = std::fs::metadata(&file).map_or(0, |m| m.len());
+        assert_eq!(usize::try_from(got).unwrap(), written);
+        pane.read_on().unwrap();
+        let start = Instant::now();
+        while std::fs::metadata(&file).map_or(0, |m| m.len()) < sent.len() as u64 {
+            assert!(start.elapsed().as_secs() < 10, "the rest never came");
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(std::fs::read(&file).unwrap(), sent);
+    }
+
+    /// A program that ends while its pty is full: the writer sees the
+    /// pty hang up, drops what waits and refuses more, rather than wait
+    /// for room that never comes (a hang-up wakes `poll` at once: it would
+    /// spin).
+    #[test]
+    fn input_for_a_program_that_ended_is_dropped_and_refused() {
+        let mut pane = ready_pane("stty raw -echo; printf ready; exec sleep 1");
+        pane.write(&vec![b'x'; 1 << 20]).unwrap();
+        let start = Instant::now();
+        while pane.write(b"x").is_ok() {
+            assert!(
+                start.elapsed().as_secs() < 10,
+                "still taken, {} bytes wait",
+                pane.input_waiting()
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(pane.input_waiting(), 0);
+    }
+
+    /// The pty goes on to the next server blocking, as servers before this
+    /// one read it: theirs would take a read without data for its end.
+    #[test]
+    fn a_handed_over_pty_blocks_again() {
+        let mut pane = ready_pane("stty raw -echo; printf ready; exec sleep 60");
+        let fd = pane.master.as_raw_fd().unwrap();
+        // SAFETY: F_GETFL only reads the flags of an open descriptor.
+        let flags = || unsafe { libc::fcntl(fd, libc::F_GETFL) };
+        assert_ne!(flags() & libc::O_NONBLOCK, 0, "written blocking");
+        pane.stop_reading();
+        let handed = pane.handover().unwrap();
+        assert_eq!(handed.fd, fd);
+        assert_eq!(flags() & libc::O_NONBLOCK, 0, "handed over non-blocking");
     }
 
     /// A phone's size holds the pane while its lease lasts; two phones

@@ -633,13 +633,14 @@ impl App {
         } else {
             text.as_bytes()
         });
-        if bracketed {
-            pane.write(b"\x1b[200~")?;
-            pane.write(text.as_bytes())?;
-            pane.write(b"\x1b[201~")
+        // One write: a pane that does not read takes all of it or nothing,
+        // never an open bracket.
+        let bytes = if bracketed {
+            [b"\x1b[200~", text.as_bytes(), b"\x1b[201~"].concat()
         } else {
-            pane.write(text.replace('\n', "\r").as_bytes())
-        }
+            text.replace('\n', "\r").into_bytes()
+        };
+        Ok(pane.write(&bytes)?)
     }
 }
 
