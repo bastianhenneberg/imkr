@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.211 — 2026-12-19
 
 - `imkr` typed in a pane no longer shows the pane's own session inside itself (#1923): bare
   `imkr`, `imkr attach` and `imkr -s OWN` there attached to it, the session shrank to the pane
