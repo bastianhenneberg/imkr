@@ -8,6 +8,10 @@
   (the Wabe trusts no server that still runs below an agent), one from before imkr was entered at
   the Wabe, and one started while the Wabe was not running. An end is still sent once: late, it
   would stretch a session that is over.
+- The end of an agent that left its pane right after its `SessionEnd` hook reaches the Wabe (#11536).
+  On a busy machine the server looked again only when the agent was gone, took it for killed and
+  said nothing. An end also gets up to 1 s instead of 200 ms, and a server that ends waits for it at
+  most 1.5 s instead of 0.5 s; closing a pane waits for nothing.
 
 ## 0.21.210 — 2026-12-18
 

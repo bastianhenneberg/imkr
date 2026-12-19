@@ -419,7 +419,7 @@ impl App {
         app.event_loop(rx);
         // An agent that ended with the last pane, and what is still queued.
         app.report_to_wabe();
-        app.wabe.flush(crate::wabe::FLUSH);
+        app.wabe.flush(crate::wabe::LAST_FLUSH);
         if app.config.notifications == Notifications::System {
             crate::desktop::send_before_exit(app.desktop.finish(Instant::now()));
         }

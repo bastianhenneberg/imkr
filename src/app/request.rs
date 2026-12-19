@@ -704,7 +704,11 @@ impl App {
                 p.handed.clear();
             }
             if state.is_none() {
-                p.session_closed = p.session.clone().map(|s| (s, p.session_reports));
+                // Now, not at the next look at the agents: by then it may
+                // be gone, and would pass for one that was killed.
+                if let Some(session) = &p.session {
+                    self.wabe_seen.said_end(pane, session);
+                }
                 p.transcript = None;
                 p.meta = None;
                 // Its session ended (`SessionEnd`): whatever starts here
@@ -1111,6 +1115,45 @@ mod tests {
         app.panes
             .insert(7, crate::app::tests::stand_in("❯\u{a0}", &log));
         app
+    }
+
+    /// An agent leaves right after its `SessionEnd` hook, often before the
+    /// server looks at its agents again: its end is told all the same.
+    #[test]
+    fn an_agent_gone_right_after_its_session_end_is_told_as_ended() {
+        let mut app = app_with_pane("ended");
+        let status = |state, event: &str| Request::Status {
+            pane: 7,
+            state,
+            session: Some("s".into()),
+            transcript: None,
+            reason: None,
+            event: Some(event.into()),
+            prompt: None,
+        };
+        app.request(status(Some(AgentState::Idle), "SessionStart"))
+            .unwrap();
+        let agent = crate::wabe::Now {
+            tool: "claude".into(),
+            pid: 1,
+            session: Some("s".into()),
+            reports: 1,
+        };
+        let now = std::time::Instant::now();
+        app.wabe_seen
+            .update(&std::collections::HashMap::from([(7, Some(agent))]), now);
+        app.request(status(None, "SessionEnd")).unwrap();
+        // The next look: the agent and its pane are gone.
+        assert_eq!(
+            app.wabe_seen.update(&std::collections::HashMap::new(), now),
+            [(
+                7,
+                crate::wabe::Change::End {
+                    tool: "claude".into(),
+                    session: "s".into(),
+                }
+            )]
+        );
     }
 
     fn texts(reply: &serde_json::Value) -> Vec<(String, bool)> {

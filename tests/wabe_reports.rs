@@ -108,9 +108,12 @@ impl World {
                             Some(id) => format!("{{\"id\":{id},\"ok\":{{\"sitzung\":null}}}}\n"),
                             None => "{\"wabe\":1,\"dienst\":\"0.2.0\"}\n".to_owned(),
                         };
-                        if stream.write_all(answer.as_bytes()).is_err()
-                            || (value.get("id").is_some() && tx.send(value).is_err())
-                        {
+                        // Read is received, whether or not imkr still waits
+                        // for the answer.
+                        if value.get("id").is_some() && tx.send(value).is_err() {
+                            return;
+                        }
+                        if stream.write_all(answer.as_bytes()).is_err() {
                             return;
                         }
                     }

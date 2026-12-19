@@ -6,9 +6,10 @@
 //! the Wabe's `docs/protokoll.md`.
 //!
 //! Never in the way: the server hands each report to a thread of its own
-//! through a bounded queue and never waits. The thread gives each report
-//! `LIMIT` for connecting, the handshake, sending and the answer together,
-//! and gives up after that. Without a Wabe (no socket, no service) reports
+//! through a bounded queue and never waits, but for `LAST_FLUSH` at most
+//! when it ends. The thread gives each report `LIMIT` (an end `END_LIMIT`)
+//! for connecting, the handshake, sending and the answer together, and
+//! gives up after that. Without a Wabe (no socket, no service) reports
 //! go nowhere, silently.
 //!
 //! A start the Wabe did not take is kept and sent again, see `Waiting`: it
@@ -26,6 +27,10 @@ use serde::Serialize;
 
 /// The most one report may take, from connecting to the answer.
 pub const LIMIT: Duration = Duration::from_millis(200);
+
+/// The same for an end, which is sent only once: on a busy machine the
+/// Wabe's handshake alone can take longer than `LIMIT`.
+const END_LIMIT: Duration = Duration::from_secs(1);
 
 /// Reports waiting for the thread; more are dropped.
 const QUEUE: usize = 256;
@@ -146,8 +151,13 @@ pub fn hello() -> String {
     )
 }
 
-/// The most the server waits for reports still queued when it ends.
+/// The most the server waits for reports still queued before it becomes
+/// another binary (`upgrade`), while its clients look on.
 pub const FLUSH: Duration = Duration::from_millis(500);
+
+/// The same when it ends, with nobody left to wait: long enough for the last
+/// agent's end (`END_LIMIT`) and a report or two before it.
+pub const LAST_FLUSH: Duration = Duration::from_millis(1500);
 
 /// What the thread is handed: a report, or a call to say when all before
 /// it are done.
@@ -254,9 +264,13 @@ impl Wabe {
         }
     }
 
-    /// Sends `report` once, within `LIMIT`.
+    /// Sends `report` once, within `LIMIT`, an end within `END_LIMIT`.
     fn send(&mut self, report: &Report) -> Outcome {
-        let deadline = Instant::now() + LIMIT;
+        let limit = match report.ereignis {
+            Event::Ende => END_LIMIT,
+            Event::Start | Event::Aktiv => LIMIT,
+        };
+        let deadline = Instant::now() + limit;
         let usable = self.connection.take().filter(|c| c.used.elapsed() <= IDLE);
         let Some(mut conn) = usable.or_else(|| open(&self.path, deadline).ok()) else {
             return Outcome::Unanswered;
@@ -466,9 +480,6 @@ pub struct Now {
     pub session: Option<String>,
     /// How many hook reports named a session in the pane so far.
     pub reports: u64,
-    /// The session whose agent said it ended (its `SessionEnd` hook), with
-    /// `reports` then.
-    pub closed: Option<(String, u64)>,
 }
 
 /// What to tell the Wabe about a pane.
@@ -497,9 +508,6 @@ struct Known {
     /// and nothing is reported: an end from imkr counts as a clean one, the
     /// Wabe tells the others by the process itself.
     closed: bool,
-    /// `Now::reports` when its session was taken: an end said before is
-    /// another agent's.
-    taken: u64,
     since: Instant,
     again: bool,
 }
@@ -525,6 +533,16 @@ impl Tracker {
             .collect();
         all.sort_unstable();
         all
+    }
+
+    /// The agent in `pane` said that its `session` ended (its `SessionEnd`
+    /// hook). It is told as ended once it has left the pane.
+    pub fn said_end(&mut self, pane: crate::layout::PaneId, session: &str) {
+        if let Some(k) = self.known.get_mut(&pane)
+            && k.session.as_deref() == Some(session)
+        {
+            k.closed = true;
+        }
     }
 
     /// What changed since the last call, given every pane there is with
@@ -591,7 +609,6 @@ impl Tracker {
                         session,
                         reports: n.reports,
                         closed: false,
-                        taken: n.reports,
                         since: at,
                         again: false,
                     },
@@ -613,7 +630,6 @@ impl Tracker {
                 }
                 k.session.clone_from(&session);
                 k.closed = false;
-                k.taken = n.reports;
                 changes.push((pane, start(session)));
             } else if k.session.is_none() && !k.again && at.duration_since(k.since) >= AGAIN {
                 k.again = true;
@@ -621,10 +637,6 @@ impl Tracker {
             }
             // Every report counts: the hooks report the same id all along.
             k.reports = n.reports;
-            k.closed |= n
-                .closed
-                .as_ref()
-                .is_some_and(|(s, at)| Some(s) == k.session.as_ref() && *at > k.taken);
         }
         changes
     }
@@ -646,17 +658,6 @@ mod tests {
             pid,
             session: session.map(Into::into),
             reports,
-            closed: None,
-        }
-    }
-
-    /// `agent` after its `SessionEnd` hook, the report after `reports`.
-    fn closing(agent: Now) -> Now {
-        let reports = agent.reports + 1;
-        Now {
-            closed: agent.session.clone().map(|s| (s, reports)),
-            reports,
-            ..agent
         }
     }
 
@@ -685,7 +686,7 @@ mod tests {
         now.insert(3, Some(agent(100, Some("s1"))));
         assert_eq!(tracker.update(&now, t), vec![(3, start(100, Some("s1")))]);
         assert_eq!(tracker.update(&now, t + AGAIN), vec![]);
-        now.insert(3, Some(closing(agent(100, Some("s1")))));
+        tracker.said_end(3, "s1");
         assert_eq!(tracker.update(&now, t), vec![]);
         now.clear();
         assert_eq!(tracker.update(&now, t), vec![(3, end("s1"))]);
@@ -726,10 +727,9 @@ mod tests {
         let t = Instant::now();
         let mut now = HashMap::from([(2, Some(agent(10, Some("old"))))]);
         tracker.update(&now, t);
-        now.insert(2, Some(closing(agent(10, Some("old")))));
-        tracker.update(&now, t);
+        tracker.said_end(2, "old");
         // A new process in the same pane; the pane still holds the old id.
-        now.insert(2, Some(closing(agent(11, Some("old")))));
+        now.insert(2, Some(agent(11, Some("old"))));
         assert_eq!(
             tracker.update(&now, t),
             vec![(2, end("old")), (2, start(11, None))]
@@ -747,8 +747,8 @@ mod tests {
         tracker.update(&now, t);
         now.insert(5, Some(agent_after(30, Some("s"), 9)));
         assert_eq!(tracker.update(&now, t), vec![]);
-        let closed = closing(agent_after(30, Some("s"), 9));
-        now.insert(5, Some(closed.clone()));
+        now.insert(5, Some(agent_after(30, Some("s"), 10)));
+        tracker.said_end(5, "s");
         assert_eq!(tracker.update(&now, t), vec![]);
         // Its shell is back in front; the pane keeps the id.
         now.insert(5, None);
@@ -756,13 +756,9 @@ mod tests {
         assert_eq!(tracker.update(&now, t), vec![]);
         // `claude --resume s` in that pane: a new process, and its hook
         // reports the same id once more.
-        let resumed = |pid, session: Option<&str>, reports| Now {
-            closed: closed.closed.clone(),
-            ..agent_after(pid, session, reports)
-        };
-        now.insert(5, Some(resumed(31, Some("s"), 10)));
+        now.insert(5, Some(agent_after(31, Some("s"), 10)));
         assert_eq!(tracker.update(&now, t), vec![(5, start(31, None))]);
-        now.insert(5, Some(resumed(31, Some("s"), 11)));
+        now.insert(5, Some(agent_after(31, Some("s"), 11)));
         assert_eq!(tracker.update(&now, t), vec![(5, start(31, Some("s")))]);
         // The end said before is the last agent's: killed, this one is
         // not reported as ended.
@@ -1048,6 +1044,28 @@ mod tests {
         assert!(hello.contains("programm"), "{hello}");
         let (_, start) = seen.recv_timeout(wait).unwrap();
         assert!(start.contains(r#""ereignis":"start""#), "{start}");
+    }
+
+    #[test]
+    fn an_end_waits_for_a_slow_handshake() {
+        // It is sent once: given up after `LIMIT`, it would be lost, and
+        // the Wabe would take the agent for killed.
+        let path = socket_at("slow");
+        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let (tx, seen) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
+            lines.next();
+            std::thread::sleep(LIMIT * 2);
+            let _ = stream.write_all(b"{\"wabe\":1,\"dienst\":\"0.2.0\"}\n");
+            if let Some(Ok(line)) = lines.next() {
+                let _ = tx.send(line);
+            }
+        });
+        Reporter::start(Some(path)).send(end_of(0, "a"));
+        let end = seen.recv_timeout(Duration::from_secs(10)).expect("the end");
+        assert!(end.contains(r#""ereignis":"ende""#), "{end}");
     }
 
     #[test]

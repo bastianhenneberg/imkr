@@ -21,7 +21,6 @@ fn agent_in(pane: &crate::pane::Pane) -> Option<Now> {
         pid: pane.foreground_pid()?,
         session: pane.session.clone(),
         reports: pane.session_reports,
-        closed: pane.session_closed.clone(),
     })
 }
 
