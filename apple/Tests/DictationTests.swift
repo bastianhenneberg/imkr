@@ -224,6 +224,23 @@ struct DictationTests {
         #expect(dictation.state.phase == .idle && client.dictated.get.count == 1)
     }
 
+    /// Held, not locked, and the side button or a call: iOS takes the touch away,
+    /// maybe before the scene leaves the front (#1917). Either way round, what was
+    /// said lands in the draft and is not sent.
+    @Test func aHeldRecordingWhosePressIsTakenAwayKeepsWhatWasSaid() async {
+        client.dictating.set(.success("bis hierher gesagt"))
+        let dictation = await dictation()
+        var gesture = HoldGesture(lockAt: 56, cancelAt: 80, tapSeconds: 0.4)
+        dictation.take(gesture.down())
+        #expect(await eventually { microphone.recording.get })
+        if let step = gesture.takenAway() { dictation.take(step) }
+        dictation.take(.leave)
+        #expect(await eventually { dictation.state.phase == .idle && !put.get.isEmpty })
+        #expect(put.get == ["bis hierher gesagt"])
+        #expect(client.dictated.get.count == 1)
+        #expect(client.sent.get.isEmpty, "nothing typed into the pane by itself")
+    }
+
     /// iOS ended the app in the background after a dictation: the draft is there when the pane opens again.
     @Test func theDraftOutlivesTheApp() async {
         let core = FakeCore()
@@ -302,9 +319,13 @@ struct HoldGestureTests {
         #expect(hold.up(held: 3) == nil)
     }
 
-    @Test func takenAwayAHeldOneIsDroppedALockedOneGoesOn() {
+    /// The side button or a call cancels the touch, perhaps before the scene leaves (#1917).
+    @Test func takenAwayAHeldOneIsKeptALockedOneGoesOn() {
         var held = gesture()
-        #expect(held.takenAway() == .cancel)
+        #expect(held.takenAway() == .leave)
+        var slid = gesture()
+        #expect(slid.move(dx: -80, dy: 0) == .cancel)
+        #expect(slid.takenAway() == nil, "slid left, it stays thrown away")
         var locked = gesture()
         _ = locked.move(dx: 0, dy: -60)
         #expect(locked.takenAway() == nil)

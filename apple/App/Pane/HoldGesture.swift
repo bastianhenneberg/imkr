@@ -1,9 +1,10 @@
 /// What one press on the microphone means, as voice messages in chat apps
 /// take it: held, it records until let go; slid up `lockAt` points while
 /// held, it locks and records on without the finger; slid left `cancelAt`
-/// points, the recording is thrown away; a tap shorter than `tapSeconds`
-/// locks too, so a press alone needs no holding. Pure: the screen feeds it
-/// the finger, a test feeds it numbers (Android: pane/HoldGesture.kt).
+/// points, the recording is thrown away (the only way a press drops it); a
+/// tap shorter than `tapSeconds` locks too, so a press alone needs no
+/// holding. Pure: the screen feeds it the finger, a test feeds it numbers
+/// (Android: pane/HoldGesture.kt).
 struct HoldGesture {
     let lockAt: Double
     let cancelAt: Double
@@ -41,10 +42,15 @@ struct HoldGesture {
         return held < tapSeconds ? .lock : .stop
     }
 
-    /// Something took the press away: a held recording is dropped, a locked one goes on.
+    /// The press was taken away without the finger lifted: the system cancelled
+    /// it (the side button, a call, leaving the app), another gesture took it, or
+    /// the button left the screen. A held recording ends and what was said goes
+    /// into the draft, as when the app leaves the front (`.leave`): only sliding
+    /// left throws a recording away. Which comes first, this or the app leaving,
+    /// is not fixed (#1917). A locked recording goes on.
     mutating func takenAway() -> DictateStep? {
         if decided { return nil }
         decided = true
-        return .cancel
+        return .leave
     }
 }

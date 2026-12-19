@@ -19,11 +19,11 @@ enum DictateStep: Equatable {
     case lock
     /// Let go, or stopped when locked: the recording goes to the machine.
     case stop
-    /// The press was taken away, or the screen left: nothing is sent.
+    /// Slid left, the cancel button, or the screen left: nothing is sent.
     case cancel
-    /// The app left the front (the side button, a call, another app): the
-    /// recording ends as with stop and what was said goes, even when the press
-    /// is taken away right after.
+    /// The app left the front (the side button, a call, another app), or the
+    /// system took the press away: the recording ends as with stop and what was
+    /// said goes into the draft, even when a cancel follows right after.
     case leave
     /// The permission was refused. iOS asks only once: after that only its Settings give it.
     case refused

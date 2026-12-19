@@ -61,7 +61,8 @@ struct DictateButton: View {
                 .contentShape(Circle())
                 .gesture(hold(locked: locked))
                 .onChange(of: touching) { _, now in
-                    // Lifted without an end: another gesture or the screen took the press.
+                    // Lifted without an end: the system, another gesture or the screen took
+                    // the press; what was said is kept (HoldGesture.takenAway).
                     if !now, case .following(var gesture, _) = press, let step = gesture.takenAway() {
                         onStep(step)
                     }
