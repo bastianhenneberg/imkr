@@ -303,10 +303,18 @@ fn an_agent_that_ran_before_the_wabe_is_reported_once_it_is_there() {
     std::thread::sleep(Duration::from_secs(2));
     let reports = world.wabe();
     let mut missing: HashSet<String> = agents.lines().map(session_of).collect();
+    let mut opened = false;
     while !missing.is_empty() {
         let start = wait_for(&reports, limit, |r| r["ereignis"] == "start")
             .unwrap_or_else(|seen| panic!("no start of {missing:?}; seen: {seen:?}"));
-        assert_eq!(start["imkr_auftraggeber"], "testhost:keeper/0", "{start}");
+        // Pane 0 is the shell the server starts with, here an agent too: it
+        // may be reported before the request that says who asked. The pane
+        // that request opened always names them.
+        if start["imkr_adresse"] == format!("claude@testhost:{SESSION}/1") {
+            assert_eq!(start["imkr_auftraggeber"], "testhost:keeper/0", "{start}");
+            opened = true;
+        }
         missing.remove(start["anbieter_sitzung"].as_str().unwrap_or_default());
     }
+    assert!(opened, "the pane `new --by` opened is among them");
 }
