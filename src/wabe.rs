@@ -1011,7 +1011,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(target_os = "linux")]
     fn a_refused_start_is_sent_again_until_it_is_taken() {
         // `imkr spawn` called by an agent: the Wabe trusts the server only
         // once it no longer runs below that agent.
@@ -1032,7 +1031,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(target_os = "linux")]
     fn a_start_reaches_a_wabe_that_comes_later() {
         let path = socket_at("later");
         let reporter = Reporter::start(Some(path.clone()));
@@ -1069,7 +1067,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(target_os = "linux")]
     fn an_end_takes_back_the_start_that_waits() {
         let mut d = doubt("ended");
         let mut waiting = Waiting::default();
@@ -1085,7 +1082,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(target_os = "linux")]
     fn after_a_switch_only_the_new_session_is_told() {
         let mut d = doubt("switched");
         let mut waiting = Waiting::default();
@@ -1099,6 +1095,8 @@ mod tests {
         assert!(waiting.due.is_none());
     }
 
+    /// Linux only: on macOS `platform::started_at` knows no process, so a
+    /// killed agent looks like one that still runs.
     #[test]
     #[cfg(target_os = "linux")]
     fn a_killed_agents_start_is_not_sent_again() {
@@ -1125,7 +1123,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(target_os = "linux")]
     fn the_pause_grows_to_its_cap_and_a_pane_waits_once() {
         let mut wabe = Wabe::at(socket_at("away"));
         let mut waiting = Waiting::default();
@@ -1143,7 +1140,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(target_os = "linux")]
     fn one_start_taken_brings_the_others_at_once() {
         let mut d = doubt("others");
         let mut waiting = Waiting::default();
@@ -1161,7 +1157,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(target_os = "linux")]
     fn the_clients_wait_for_their_sessions_start() {
         // `aktiv` would open a session the Wabe does not know by its start.
         let mut d = doubt("clients-wait");
