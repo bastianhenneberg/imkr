@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.21.215 — 2026-12-20
+## 0.21.216 — 2026-12-20
+
+(0.21.215 was tagged but never released: a new test failed in CI; this is the same change with that test fixed.)
 
 - A pane whose program does not read its input (#1933) no longer freezes the whole session. Its
   pty filled up and the server waited in the write: every other pane, client, `imkr list` and
