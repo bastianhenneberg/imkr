@@ -39,7 +39,6 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
-use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Result;
@@ -796,8 +795,7 @@ fn type_keys(p: &mut Pane, text: &str, enter: bool) -> Result<(), String> {
     if enter {
         // A separate write, so programs see Enter as a key and
         // not as part of a paste.
-        thread::sleep(Duration::from_millis(20));
-        p.write(b"\r").map_err(|e| e.to_string())?;
+        p.write_apart(b"\r").map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -2108,11 +2106,19 @@ mod tests {
         use std::time::{Duration, Instant};
 
         // Without the fix the main loop hangs for good: end the test
-        // process with a message rather than let it wait for ever.
-        let finished = std::sync::Arc::new(AtomicBool::new(false));
-        let watched = std::sync::Arc::clone(&finished);
+        // process with a message rather than let it wait for ever. Only
+        // while the test runs: once it ended, also by a failed assertion
+        // (the guard is dropped then too), the other tests go on.
+        struct Finished(std::sync::Arc<AtomicBool>);
+        impl Drop for Finished {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+        let finished = Finished(std::sync::Arc::new(AtomicBool::new(false)));
+        let watched = std::sync::Arc::clone(&finished.0);
         std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_secs(60));
+            std::thread::sleep(Duration::from_secs(120));
             if !watched.load(Ordering::SeqCst) {
                 eprintln!("a pane that reads nothing held the main loop");
                 std::process::exit(101);
@@ -2186,7 +2192,7 @@ mod tests {
         let done = send_into(&mut other, "hallo", true, true, false).unwrap();
         assert_eq!(done, super::SendDone::Typed);
         assert_eq!(received(&mut other, &log), "hallo\r");
-        finished.store(true, Ordering::SeqCst);
+        drop(finished);
     }
 
     /// Mail for a pane whose program has not read what was typed before
@@ -2266,6 +2272,67 @@ mod tests {
         assert_eq!(
             held.why.as_deref(),
             Some("the pane does not read its input")
+        );
+    }
+
+    /// The Enter after a long text goes in on its own, `KEY_APART` after
+    /// the text's last byte reached the pty — not when the text was queued:
+    /// with a program that reads slowly and a text larger than the pty
+    /// takes at once, the Enter came right behind the text, in the same
+    /// read, and the text stood unsent in the input line (#9379).
+    #[test]
+    fn send_into_a_slow_reader_types_enter_apart_after_a_long_text() {
+        let log = log_in("slow-reader");
+        let rule = "─".repeat(40);
+        // Reads 1 KiB a millisecond and notes when it read what.
+        let reader = "import os, sys, time\n\
+                      out = open(sys.argv[1], \"a\", buffering=1)\n\
+                      while True:\n    b = os.read(0, 1024)\n    \
+                      out.write(\"%d %d %d\\n\" % (time.monotonic_ns(), len(b), b.count(13)))\n    \
+                      time.sleep(0.001)";
+        let mut pane = running(
+            format!(
+                "stty raw -echo; printf '%s\\r\\n❯ \\r\\n%s\\r\\n' '{rule}' '{rule}'; \
+                 : > '{log}'; exec python3 -c '{reader}' '{log}'",
+                log = log.display()
+            ),
+            &log,
+        );
+        let text = "w".repeat(200 << 10);
+        let done = send_into(&mut pane, &text, true, true, false).unwrap();
+        assert_eq!(done, super::SendDone::Typed);
+        let start = std::time::Instant::now();
+        let reads: Vec<(u64, usize, usize)> = loop {
+            let got = std::fs::read_to_string(&log).unwrap();
+            let reads: Vec<(u64, usize, usize)> = got
+                .lines()
+                .filter_map(|l| {
+                    let mut f = l.split(' ').map(|n| n.parse::<u64>().ok());
+                    Some((
+                        f.next()??,
+                        usize::try_from(f.next()??).ok()?,
+                        usize::try_from(f.next()??).ok()?,
+                    ))
+                })
+                .collect();
+            if reads.iter().any(|r| r.2 > 0) {
+                break reads;
+            }
+            assert!(
+                start.elapsed().as_secs() < 20,
+                "no Enter came: {} reads",
+                reads.len()
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        let total: usize = reads.iter().map(|r| r.1).sum();
+        assert_eq!(total, text.len() + 1, "not all of it arrived");
+        let at = reads.iter().position(|r| r.2 > 0).unwrap();
+        assert_eq!(reads[at].1, 1, "the Enter came in one read with text");
+        let gap = std::time::Duration::from_nanos(reads[at].0 - reads[at - 1].0);
+        assert!(
+            gap >= std::time::Duration::from_millis(10),
+            "the Enter came {gap:?} after the text"
         );
     }
 

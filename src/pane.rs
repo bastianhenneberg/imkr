@@ -25,6 +25,10 @@ pub use input::NotTaken;
 
 const SCROLLBACK_LINES: usize = 10_000;
 
+/// How long a key typed apart (`Pane::write_apart`) waits after what went
+/// into the pty before it.
+pub const KEY_APART: Duration = Duration::from_millis(20);
+
 /// What bytes the user typed mean for the line they are writing:
 /// `Some(true)` begins or carries one on, `Some(false)` ends it, `None`
 /// leaves it as it was.
@@ -1794,6 +1798,14 @@ impl Pane {
     /// nothing, never waiting for it to read (see `input`).
     pub fn write(&mut self, bytes: &[u8]) -> std::result::Result<(), NotTaken> {
         self.input.push(bytes)
+    }
+
+    /// `write`, but `bytes` go into the pty in a write of their own, `KEY_APART`
+    /// after the last byte queued before them: an Enter after a paste is a key
+    /// to the program, not the paste's last line — however long the paste or
+    /// however slowly the program reads it (#9379).
+    pub fn write_apart(&mut self, bytes: &[u8]) -> std::result::Result<(), NotTaken> {
+        self.input.push_apart(bytes, KEY_APART)
     }
 
     /// Resizes the pty and the VT screen. A no-op when the size is unchanged.

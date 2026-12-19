@@ -14,6 +14,10 @@
   during the flood (as with a flooded pane that reads) and in 1–3 ms after, with the server at
   15 MB. Typing and a 12 MiB paste are as before. `imkr update` keeps the panes; input a
   program has not read 200 ms into the update is dropped and the count logged.
+- The Enter after text imkr types in (`imkr send`, mail, `send --key`) goes into the pty 20 ms
+  after the text's last byte, as its own write, now kept apart by the pane's writer instead of a
+  pause in the server: also behind a long text or a slowly reading program, where it came right
+  behind the text and the text could stay unsent (#9379).
 
 ## 0.21.214 — 2026-12-19
 

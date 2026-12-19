@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use anyhow::Result;
 
@@ -1090,9 +1090,8 @@ impl App {
         for key in keys {
             let app_cursor = p.screen().screen().application_cursor();
             let bytes = crate::keys::named_for(key, app_cursor, for_the_user).unwrap_or_default();
-            p.write(&bytes).map_err(|e| e.to_string())?;
-            // Each its own write, so a program reads each as a key.
-            thread::sleep(Duration::from_millis(20));
+            // Each its own write, apart, so a program reads each as a key.
+            p.write_apart(&bytes).map_err(|e| e.to_string())?;
         }
         self.note_what(pane, &from, false, &shown, protocol::MailWhat::Send, None);
         Ok(serde_json::json!({ "pane": pane, "keys": keys }))

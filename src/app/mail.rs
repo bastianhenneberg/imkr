@@ -1305,8 +1305,7 @@ impl App {
                 self.mailbox.push(mail);
                 continue;
             }
-            thread::sleep(Duration::from_millis(20));
-            let _ = pane.write(b"\r");
+            let _ = pane.write_apart(b"\r");
             if agent {
                 self.watch_enter(id, &mail.text, mail.seq, &mail.from);
             }

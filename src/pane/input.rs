@@ -58,9 +58,17 @@ impl std::fmt::Display for NotTaken {
 
 impl std::error::Error for NotTaken {}
 
+/// Input queued as one piece.
+struct Chunk {
+    bytes: Vec<u8>,
+    /// How long after everything before it is in the pty it may go in: an
+    /// Enter after a paste, so the program reads it as a key of its own.
+    apart: Duration,
+}
+
 #[derive(Default)]
 struct Queue {
-    chunks: VecDeque<Vec<u8>>,
+    chunks: VecDeque<Chunk>,
     /// Bytes of the first chunk already written.
     done: usize,
     bytes: usize,
@@ -69,6 +77,9 @@ struct Queue {
     stop: Option<Instant>,
     /// The pty is gone: writing it failed for good.
     broken: bool,
+    /// Counts up whenever what waits is thrown away: a write that was under
+    /// way then does not count against what came after.
+    generation: u64,
 }
 
 impl Queue {
@@ -77,6 +88,7 @@ impl Queue {
         self.chunks.clear();
         self.done = 0;
         self.bytes = 0;
+        self.generation += 1;
         dropped
     }
 }
@@ -108,6 +120,12 @@ impl Input {
 
     /// Queues `bytes` for the program, all or nothing.
     pub fn push(&self, bytes: &[u8]) -> Result<(), NotTaken> {
+        self.push_apart(bytes, Duration::ZERO)
+    }
+
+    /// `push`, written no sooner than `apart` after what is queued before
+    /// it went into the pty, and in a write of its own.
+    pub fn push_apart(&self, bytes: &[u8], apart: Duration) -> Result<(), NotTaken> {
         if bytes.is_empty() {
             return Ok(());
         }
@@ -128,14 +146,18 @@ impl Input {
         // millions of allocations, each larger than its byte. Not the
         // first chunk, which is being written: its written part is freed
         // only once all of it is.
-        let joins = queue.chunks.len() > 1
-            && queue
-                .chunks
-                .back()
-                .is_some_and(|last| last.len() + bytes.len() <= PIECE);
+        // Never input that is to go apart, nor onto it.
+        let joins = apart.is_zero()
+            && queue.chunks.len() > 1
+            && queue.chunks.back().is_some_and(|last| {
+                last.apart.is_zero() && last.bytes.len() + bytes.len() <= PIECE
+            });
         match queue.chunks.back_mut() {
-            Some(last) if joins => last.extend_from_slice(bytes),
-            _ => queue.chunks.push_back(bytes.to_vec()),
+            Some(last) if joins => last.bytes.extend_from_slice(bytes),
+            _ => queue.chunks.push_back(Chunk {
+                bytes: bytes.to_vec(),
+                apart,
+            }),
         }
         drop(queue);
         self.wake();
@@ -238,8 +260,10 @@ impl Drop for Writer {
 
 /// What the thread does next.
 enum Step {
-    /// Write this much of the first chunk.
-    Write(Vec<u8>),
+    /// Write this much of the first chunk, of the queue's generation.
+    Write(Vec<u8>, u64),
+    /// The first chunk goes apart from what was written before it.
+    Apart(Duration),
     /// Nothing waits: sleep until woken.
     Idle,
     Stop,
@@ -253,20 +277,36 @@ fn next_step(input: &Input) -> Step {
         return Step::Stop;
     }
     match queue.chunks.front() {
+        Some(chunk) if queue.done == 0 && !chunk.apart.is_zero() => Step::Apart(chunk.apart),
         // A piece at most: the queue is not held while the pty is written.
         Some(chunk) => {
-            let end = chunk.len().min(queue.done + PIECE);
-            Step::Write(chunk[queue.done..end].to_vec())
+            let end = chunk.bytes.len().min(queue.done + PIECE);
+            Step::Write(chunk.bytes[queue.done..end].to_vec(), queue.generation)
         }
         None => Step::Idle,
     }
 }
 
-fn written(input: &Input, n: usize) {
+/// The first chunk waited long enough after what went before it.
+fn apart_done(input: &Input) {
+    if let Some(chunk) = input.queue.lock_ok().chunks.front_mut() {
+        chunk.apart = Duration::ZERO;
+    }
+}
+
+fn written(input: &Input, n: usize, generation: u64) {
     let mut queue = input.queue.lock_ok();
+    // Thrown away meanwhile: what was written is no longer counted.
+    if queue.generation != generation {
+        return;
+    }
     queue.done += n;
-    queue.bytes -= n;
-    if queue.chunks.front().is_some_and(|c| queue.done >= c.len()) {
+    queue.bytes = queue.bytes.saturating_sub(n);
+    if queue
+        .chunks
+        .front()
+        .is_some_and(|c| queue.done >= c.bytes.len())
+    {
         queue.chunks.pop_front();
         queue.done = 0;
     }
@@ -281,20 +321,32 @@ fn wait_limit(input: &Input) -> Option<Duration> {
 }
 
 fn write_pty(input: &Input, mut pty: &File) {
+    let mut last_write = Instant::now();
     loop {
         match next_step(input) {
             Step::Stop => return,
             Step::Idle => {
-                wait(input, None);
+                wait(input, None, None);
             }
-            Step::Write(piece) => match pty.write(&piece) {
-                Ok(n) => written(input, n),
+            Step::Apart(apart) => {
+                let due = last_write + apart;
+                if Instant::now() < due {
+                    wait(input, None, Some(due));
+                } else {
+                    apart_done(input);
+                }
+            }
+            Step::Write(piece, generation) => match pty.write(&piece) {
+                Ok(n) => {
+                    last_write = Instant::now();
+                    written(input, n, generation);
+                }
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
                 // A full pty whose program has gone reports a hang-up, not
                 // room: waiting for room again would spin.
                 Err(e)
                     if e.kind() == io::ErrorKind::WouldBlock
-                        && wait(input, Some(pty.as_raw_fd())) => {}
+                        && wait(input, Some(pty.as_raw_fd()), None) => {}
                 Err(_) => {
                     // The pty is gone, or the program with it: nothing
                     // will ever be read.
@@ -304,7 +356,7 @@ fn write_pty(input: &Input, mut pty: &File) {
                     drop(queue);
                     // Until stopped.
                     while !matches!(next_step(input), Step::Stop) {
-                        wait(input, None);
+                        wait(input, None, None);
                     }
                     return;
                 }
@@ -314,13 +366,22 @@ fn write_pty(input: &Input, mut pty: &File) {
 }
 
 fn write_plain(input: &Input, mut writer: Box<dyn Write + Send>) {
+    let mut last_write = Instant::now();
     loop {
         match next_step(input) {
             Step::Stop => return,
             Step::Idle => {
-                wait(input, None);
+                wait(input, None, None);
             }
-            Step::Write(piece) => {
+            Step::Apart(apart) => {
+                let due = last_write + apart;
+                if Instant::now() < due {
+                    wait(input, None, Some(due));
+                } else {
+                    apart_done(input);
+                }
+            }
+            Step::Write(piece, generation) => {
                 if writer
                     .write_all(&piece)
                     .and_then(|()| writer.flush())
@@ -331,16 +392,17 @@ fn write_plain(input: &Input, mut writer: Box<dyn Write + Send>) {
                     queue.drop_all();
                     return;
                 }
-                written(input, piece.len());
+                last_write = Instant::now();
+                written(input, piece.len(), generation);
             }
         }
     }
 }
 
 /// Waits until the thread is woken or, with `pty`, the pty takes input
-/// again; no longer than a set stop allows. False when the pty hung up or
-/// failed instead.
-fn wait(input: &Input, pty: Option<RawFd>) -> bool {
+/// again; no longer than a set stop allows, nor past `until`. False when
+/// the pty hung up or failed instead.
+fn wait(input: &Input, pty: Option<RawFd>, until: Option<Instant>) -> bool {
     let mut fds = [
         libc::pollfd {
             fd: input.woken.as_raw_fd(),
@@ -353,7 +415,15 @@ fn wait(input: &Input, pty: Option<RawFd>) -> bool {
             revents: 0,
         },
     ];
-    let timeout = wait_limit(input).map_or(-1, |left| {
+    let left = match (wait_limit(input), until) {
+        (Some(stop), Some(until)) => {
+            Some(stop.min(until.saturating_duration_since(Instant::now())))
+        }
+        (stop, until) => {
+            stop.or_else(|| until.map(|u| u.saturating_duration_since(Instant::now())))
+        }
+    };
+    let timeout = left.map_or(-1, |left| {
         i32::try_from(left.as_millis().max(1)).unwrap_or(i32::MAX)
     });
     let count = if pty.is_some() { 2 } else { 1 };
@@ -392,6 +462,52 @@ pub fn set_nonblocking(fd: RawFd, on: bool) -> io::Result<()> {
 mod tests {
     use super::*;
 
+    /// A write that was under way while what waits was thrown away
+    /// (`Pane::release` beside a writer that cannot be stopped,
+    /// `Sink::Plain`) counts against nothing that came after it.
+    #[test]
+    fn a_write_under_way_when_the_queue_is_dropped_counts_for_nothing() {
+        let input = Input::new().unwrap();
+        input.push(b"old input").unwrap();
+        let Step::Write(piece, generation) = next_step(&input) else {
+            panic!("nothing to write");
+        };
+        assert_eq!(input.drop_all(), 9);
+        input.push(b"new").unwrap();
+        written(&input, piece.len(), generation);
+        assert_eq!(input.queued(), 3);
+        let Step::Write(piece, _) = next_step(&input) else {
+            panic!("nothing to write");
+        };
+        assert_eq!(piece, b"new");
+    }
+
+    /// An Enter typed apart is a chunk of its own: nothing before it or
+    /// after it is joined to it.
+    #[test]
+    fn input_apart_is_its_own_chunk_and_waits() {
+        let input = Input::new().unwrap();
+        input.push(b"first").unwrap();
+        input.push(b"second").unwrap();
+        input.push_apart(b"\r", Duration::from_millis(20)).unwrap();
+        input.push(b"third").unwrap();
+        let queue = input.queue.lock_ok();
+        let chunks: Vec<(&[u8], bool)> = queue
+            .chunks
+            .iter()
+            .map(|c| (c.bytes.as_slice(), c.apart.is_zero()))
+            .collect();
+        assert_eq!(
+            chunks,
+            [
+                (&b"first"[..], true),
+                (&b"second"[..], true),
+                (&b"\r"[..], false),
+                (&b"third"[..], true)
+            ]
+        );
+    }
+
     /// A flood of single keys into a pane that reads nothing: what waits
     /// is gathered into few chunks, so the memory it takes is the bytes
     /// and not an allocation per key (measured: 2 MB of keys held 130 MB).
@@ -409,6 +525,12 @@ mod tests {
             "{} chunks for {keys} keys",
             queue.chunks.len()
         );
-        assert!(queue.chunks.iter().flatten().all(|&b| b == b'k'));
+        assert!(
+            queue
+                .chunks
+                .iter()
+                .flat_map(|c| &c.bytes)
+                .all(|&b| b == b'k')
+        );
     }
 }
