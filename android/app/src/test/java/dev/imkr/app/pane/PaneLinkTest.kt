@@ -55,11 +55,14 @@ class PaneLinkTest {
     private val line get() = with(compose.density) { (12 * 1.2).sp.toPx() }
     private val cell get() = with(compose.density) { (12 * 0.6).sp.toPx() }
 
-    /** The middle of column [column] on line [index]. */
+    /** The pane's margin left of its text, in pixels. */
+    private val margin get() = with(compose.density) { PaneMargin.toPx() }
+
+    /** The middle of column [column] on line [index]: the columns begin at the margin. */
     private fun at(
         index: Int,
         column: Float,
-    ) = Offset(cell * column, line * (index + 0.5f))
+    ) = Offset(margin + cell * column, line * (index + 0.5f))
 
     private fun tap(point: Offset) {
         compose.onRoot().performTouchInput { click(point) }
@@ -131,6 +134,16 @@ class PaneLinkTest {
             noMenu()
         }
         assertNull(shadowOf(RuntimeEnvironment.getApplication()).nextStartedActivity)
+    }
+
+    @Test
+    fun `a tap is counted in columns from the margin, not from the screen's edge`() {
+        show()
+        // "see the do": the blank before the link is column 3, the link begins at column 4.
+        tap(at(0, 3.5f))
+        noMenu()
+        tap(at(0, 4.5f))
+        menuShows(URL)
     }
 
     @Test

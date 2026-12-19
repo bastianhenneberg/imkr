@@ -2,10 +2,10 @@ package dev.imkr.app.pane
 
 import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.SideEffect
@@ -22,9 +22,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -36,6 +36,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.toSize
@@ -99,18 +100,8 @@ fun PaneText(
     // Before this text is drawn: the lines being read stay where they are.
     SideEffect { seen.drawing(lines, block, view, cell.height, layout.size.toSize()) }
     marker.Menu(pane, seen)
-    Box(
-        modifier
-            .clipToBounds()
-            .onGloballyPositioned { seen.coordinates = it }
-            .onSizeChanged {
-                seen.viewport = it.toSize()
-                val fit = phoneFit(it.toSize(), cell)
-                rows = fit.rows.toInt()
-                reportFit(fit)
-                seen.reveal(shownBlock, view, current.text.size.toSize())
-            },
-    ) {
+    // The whole width takes fingers; the text is drawn inside the margins.
+    Box(modifier.clipToBounds()) {
         Canvas(
             Modifier
                 .fillMaxSize()
@@ -130,11 +121,48 @@ fun PaneText(
                         }
                     },
                 ),
-        ) { drawPane(pane, view, marks, block) }
-        marker.Handles(pane, seen, cell.height)
-        links.Menu()
+        ) { inset(PaneMargin.toPx(), 0f) { clipRect { drawPane(pane, view, marks, block) } } }
+        TextBox(
+            seen,
+            onSize = { size ->
+                val fit = phoneFit(size, cell)
+                rows = fit.rows.toInt()
+                reportFit(fit)
+                seen.reveal(shownBlock, view, current.text.size.toSize())
+            },
+        ) {
+            marker.Handles(pane, seen, cell.height)
+            links.Menu()
+        }
     }
 }
+
+/**
+ * The box the text is drawn in, inside the margins: its size ([onSize]) is what fits, and what is placed
+ * over the text ([content]: handles, a link's menu) is placed in it.
+ */
+@Composable
+private fun TextBox(
+    seen: Seen,
+    onSize: (Size) -> Unit,
+    content: @Composable BoxScope.() -> Unit,
+) = Box(
+    Modifier
+        .fillMaxSize()
+        .padding(horizontal = PaneMargin)
+        .onGloballyPositioned { seen.coordinates = it }
+        .onSizeChanged {
+            seen.viewport = it.toSize()
+            onSize(it.toSize())
+        },
+    content = content,
+)
+
+/**
+ * Left and right of a pane's text, so that it does not run to the screen's edges: the columns that fit
+ * ([phoneFit]) are counted between them. The iPhone app keeps the same (mobile/look/look.txt, margin pane).
+ */
+val PaneMargin = 8.dp
 
 /**
  * [pane] as [view] shows it, its [marks] behind it, the cursor's [block] over it: honey, the character under
@@ -159,32 +187,6 @@ private fun DrawScope.drawPane(
         }
     }
 }
-
-/**
- * What fingers do on the text of [view], [content] pixels at the readable
- * size: a drag moves it, a pinch zooms, a double tap goes to the overview
- * and back; a drag past its top or bottom goes to [onWheel] (pixels on
- * screen), a long press to [onLongPress] (where, on a screen of what size),
- * a tap to [onTap] (where, on a screen of what size).
- */
-private fun Modifier.gestures(
-    view: PaneView,
-    content: () -> Size,
-    onWheel: (Float) -> Unit,
-    onLongPress: (Offset, Size) -> Unit,
-    onTap: (Offset, Size) -> Unit,
-): Modifier =
-    pointerInput(view) {
-        detectTransformGestures { centroid, pan, zoomBy, _ ->
-            onWheel(view.transform(centroid, pan, zoomBy, content(), size.toSize()))
-        }
-    }.pointerInput(view) {
-        detectTapGestures(
-            onDoubleTap = { view.toggle(content(), size.toSize()) },
-            onLongPress = { onLongPress(it, size.toSize()) },
-            onTap = { onTap(it, size.toSize()) },
-        )
-    }
 
 /** The text marked ([marked]) and the text it is marked in ([shown]), held while it is. */
 @Immutable
