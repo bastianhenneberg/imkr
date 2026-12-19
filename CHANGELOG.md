@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.214 — 2026-12-19
 
 - A terminal whose input never ends (#1931) no longer fills the server's memory. Each connection's
   reader now waits while 1 MiB of its messages is still queued for the main loop, so the socket
