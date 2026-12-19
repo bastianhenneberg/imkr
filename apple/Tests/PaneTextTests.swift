@@ -97,10 +97,29 @@ struct PaneTextTests {
     private let cell = CGSize(width: 10, height: 20)
     private let viewport = CGSize(width: 400, height: 200)
 
-    private func places(_ text: String, cells: [PaneCells] = []) -> PanePlaces {
+    /// Where things are in `text`: points counted from the text's box, or on a screen whose margin is `margin`.
+    private func places(_ text: String, cells: [PaneCells] = [], margin: CGFloat = 0) -> PanePlaces {
         PanePlaces(
             layout: PaneLayout(text: text, spans: [], cursor: nil, cells: cells), cell: cell, zoom: PaneZoom(),
-            viewport: viewport)
+            viewport: viewport, margin: margin)
+    }
+
+    @Test func aFingerIsCountedInColumnsFromTheMarginNotFromTheScreensEdge() {
+        let text = "see https://imkr.dev/x\nab cd"
+        let url = "https://imkr.dev/x"
+        let links = [PaneLink(start: 4, end: 22, url: url)]
+        let places = places(text, margin: 8)
+        // The blank before the link is column 3 (x 38 to 48 on screen), the link begins at column 4.
+        #expect(places.link(at: CGPoint(x: 8 + 35, y: 10), in: links) == nil)
+        #expect(places.link(at: CGPoint(x: 8 + 45, y: 10), in: links)?.url == url)
+        #expect(
+            places.link(at: CGPoint(x: 8 + 45, y: 10), in: links)?.at == CGRect(x: 48, y: 0, width: 180, height: 20))
+        // A long press 2.4 cells into the line's text: between "b" and " ".
+        #expect(places.offset(at: CGPoint(x: 8 + 24, y: 30)) == 25)
+        // And back: the place after "ab" on screen, the margin in.
+        #expect(places.onScreen(offset: 25) == CGPoint(x: 28, y: 40))
+        // A finger on the margin: left of the text, its line's start.
+        #expect(places.offset(at: CGPoint(x: 2, y: 30)) == 23)
     }
 
     @Test func aFingerFindsThePlaceBetweenTwoCharsNearestToIt() {

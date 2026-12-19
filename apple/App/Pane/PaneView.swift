@@ -222,7 +222,7 @@ struct PaneScreenView: View {
                     // Measured all the same: the pane is watched at this size.
                     Color.clear
                         .onGeometryChange(for: CGSize.self, of: \.size) { size in
-                            actions.fit(PaneSize.fit(area: size, cell: PaneFont.cell(fontSize)))
+                            actions.fit(PaneSize.fit(pane: size, cell: PaneFont.cell(fontSize)))
                         }
                         .overlay { ProgressView().tint(Honey.accent.color) }
                 }

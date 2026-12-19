@@ -3,27 +3,36 @@ import ImkrCore
 
 /// Where things of a pane's text are on the screen, and what is under a
 /// finger: the text laid out (`layout`) in cells of `cell` points, shown as
-/// `zoom` says on a screen of `viewport` (Android: offsetAt, onScreenAt, linkAt
-/// in pane/PaneText.kt and PaneLinks.kt).
+/// `zoom` says in a box of `viewport` that begins `margin` points in from the
+/// screen's left edge (Android: offsetAt, onScreenAt, linkAt in
+/// pane/PaneText.kt and PaneLinks.kt, the margin taken off by its gestures).
+/// Points on screen are the screen's, margins included.
 struct PanePlaces {
     let layout: PaneLayout
     let cell: CGSize
     let zoom: PaneZoom
     let viewport: CGSize
+    let margin: CGFloat
 
     /// The text's height at the readable size.
     var height: CGFloat { CGFloat(layout.lines.count) * cell.height }
 
     private var top: CGFloat { zoom.textTop(height: height, viewport: viewport.height) }
 
+    /// `point` on screen in the text's box: left of the margin, not on screen.
+    func inBox(_ point: CGPoint) -> CGPoint {
+        CGPoint(x: point.x - margin, y: point.y)
+    }
+
     /// `point` on screen in the text at the readable size, from its top left corner.
     func inText(_ point: CGPoint) -> CGPoint {
-        CGPoint(x: (point.x + zoom.x) / zoom.zoom, y: (point.y - top) / zoom.zoom)
+        let point = inBox(point)
+        return CGPoint(x: (point.x + zoom.x) / zoom.zoom, y: (point.y - top) / zoom.zoom)
     }
 
     /// `point` of the text at the readable size on screen.
     func onScreen(_ point: CGPoint) -> CGPoint {
-        CGPoint(x: point.x * zoom.zoom - zoom.x, y: point.y * zoom.zoom + top)
+        CGPoint(x: point.x * zoom.zoom - zoom.x + margin, y: point.y * zoom.zoom + top)
     }
 
     /// The offset in the text under `point` on screen: the place between two chars nearest to it.
@@ -66,10 +75,10 @@ struct PanePlaces {
         let end = onScreen(offset: marked.end)
         let oneLine = start.y == end.y
         let rect = CGRect(
-            x: oneLine ? start.x : 0, y: start.y - cell.height * zoom.zoom,
+            x: oneLine ? start.x : margin, y: start.y - cell.height * zoom.zoom,
             width: oneLine ? max(end.x - start.x, 1) : viewport.width,
             height: end.y - start.y + cell.height * zoom.zoom)
-        return rect.intersection(CGRect(origin: .zero, size: viewport))
+        return rect.intersection(CGRect(origin: CGPoint(x: margin, y: 0), size: viewport))
     }
 
     /// The link of `links` whose text is under `point` on screen, and where

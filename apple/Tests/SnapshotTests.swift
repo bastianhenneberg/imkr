@@ -87,6 +87,18 @@ struct SnapshotTests {
         try await shoot("pane_overview") { pane("claude in android4-design", paneScreen(widePane), zoom: zoom) }
     }
 
+    /// Moved sideways, as by a drag (Android: pane_moved): the text keeps its margins to the screen's edges.
+    @Test func aDragMovesThePaneSideways() async throws {
+        var zoom = PaneZoom()
+        let cell = PaneFont.cell(PaneFont.readable)
+        zoom.transform(
+            centroid: .zero, pan: CGSize(width: -300, height: 0), zoomBy: 1,
+            content: CGSize(width: 220 * cell.width, height: 40 * cell.height),
+            viewport: CGSize(width: screen.width - 16, height: screen.height - 200))
+        #expect(zoom.x == 300)
+        try await shoot("pane_moved") { pane("claude in android4-design", paneScreen(widePane), zoom: zoom) }
+    }
+
     @Test func aPinchZoomsIn() async throws {
         var zoom = PaneZoom()
         zoom.transform(
