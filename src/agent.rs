@@ -147,6 +147,19 @@ pub fn agent_match(argv: &[String]) -> Option<(String, &'static str)> {
     })
 }
 
+/// The agent `argv` runs among those imkr knows by itself, leaving out the
+/// config's `extra_agents`: the name it is sure of. A hook names its agent
+/// with these words (`imkr status --agent`), and an alias in the config —
+/// a renamed `claude` — would name the pane differently from what its own
+/// hooks say, so the server must not compare with it (#1972).
+pub fn known_agent(argv: &[String]) -> Option<&'static str> {
+    argv.iter().take(2).find_map(|arg| {
+        let base = arg.rsplit('/').next().unwrap_or(arg);
+        let base = base.strip_suffix(".js").unwrap_or(base);
+        AGENTS.iter().find(|agent| **agent == base).copied()
+    })
+}
+
 pub fn is_shell(argv: &[String]) -> bool {
     argv.first().is_some_and(|arg| {
         let base = arg.rsplit('/').next().unwrap_or(arg);
@@ -654,6 +667,43 @@ mod tests {
         assert_eq!(short_model("gpt-5"), "gpt 5");
         assert_eq!(tokens(1_234_567), "1.2M");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The pane's own agent must be named with the word its hooks say
+    /// (`--agent codex`; none, which means claude, for Claude Code), or its
+    /// own reports would be dropped as a stranger's (#1972). The command
+    /// lines of the installs measured on this machine, wrappers resolved
+    /// (`/usr/bin/codex` and Omarchy's account dispatcher both `exec`).
+    #[test]
+    fn a_panes_agent_is_named_as_its_hooks_name_it() {
+        let codex = [
+            &[
+                "/usr/lib/openai-codex/bin/codex",
+                "-c",
+                "check_for_update_on_startup=false",
+            ][..],
+            &[
+                "node",
+                "/home/u/.npm-global/lib/node_modules/@openai/codex/bin/codex.js",
+            ],
+            &["/bin/sh", "/usr/bin/codex"],
+        ];
+        for line in codex {
+            assert_eq!(known_agent(&argv(line)), Some("codex"), "{line:?}");
+        }
+        let claude = argv(&[
+            "/home/u/.local/share/mise/installs/claude/latest/claude",
+            "--dangerously-skip-permissions",
+        ]);
+        assert_eq!(known_agent(&claude), Some("claude"));
+        // Not recognised, so never compared: their hooks are taken.
+        assert_eq!(known_agent(&argv(&["timeout", "300", "codex"])), None);
+        assert_eq!(
+            known_agent(&argv(&["node", "/x/@anthropic-ai/claude-code/cli.js"])),
+            None
+        );
+        // An alias from `extra_agents` is no name its hooks use.
+        assert_eq!(known_agent(&argv(&["/opt/imkr-test-agent"])), None);
     }
 
     #[test]

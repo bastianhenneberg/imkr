@@ -583,6 +583,15 @@ pub enum Request {
         /// `None` from an agent that does not say, and from an older imkr.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prompt: Option<String>,
+        /// The agent whose hook this is (`imkr status --agent`, Claude Code
+        /// when its hook names its event without one). An agent started by
+        /// the pane's agent inherits `IMKR_PANE` and reports here too — a
+        /// `codex exec` run by Claude Code (#1972): when this names another
+        /// agent than the one in the pane, the server drops the report and
+        /// hands it no mail. `None` from an agent that does not say (pi),
+        /// and from an older imkr: taken as before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent: Option<String>,
     },
     /// All panes.
     List,
@@ -672,6 +681,10 @@ pub enum Request {
         /// `UserPromptSubmit`, where it rides along with the user's prompt.
         #[serde(default)]
         digest: bool,
+        /// The agent whose hook asks, as with `Status`: another agent than
+        /// the pane's gets nothing.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent: Option<String>,
     },
     /// Tells the session of a message's **sender** that it has not arrived
     ///: `pane` is the sender's pane here, `to` the address it was
@@ -1778,6 +1791,7 @@ mod tests {
                 reason: None,
                 event: Some("Notification".into()),
                 prompt: None,
+                agent: Some("codex".into()),
             }),
             ClientMsg::Request(Request::Status {
                 pane: 4,
@@ -1787,6 +1801,7 @@ mod tests {
                 reason: Some("limit reached".into()),
                 event: None,
                 prompt: Some("do the thing".into()),
+                agent: None,
             }),
             ClientMsg::Request(Request::Notify {
                 text: "build finished".into(),
@@ -1863,6 +1878,42 @@ mod tests {
             assert_eq!(ServerMsg::read_from(&mut r).unwrap(), Some(msg));
         }
         assert_eq!(ServerMsg::read_from(&mut r).unwrap(), None);
+    }
+
+    /// The hook's agent (#1972) crosses old and new imkr both ways: an
+    /// older `imkr status` sends no `agent` and is taken as before, and an
+    /// older server reads past the key it does not know, as it does any.
+    #[test]
+    fn the_hooks_agent_is_left_out_and_skipped_by_older_imkr() {
+        let old: Request =
+            serde_json::from_str(r#"{"cmd":"status","pane":3,"state":"idle","session":"s"}"#)
+                .unwrap();
+        assert!(
+            matches!(old, Request::Status { agent: None, .. }),
+            "{old:?}"
+        );
+        let old: Request = serde_json::from_str(r#"{"cmd":"take-mail","pane":3}"#).unwrap();
+        assert!(
+            matches!(old, Request::TakeMail { agent: None, .. }),
+            "{old:?}"
+        );
+        // What an older server sees of a newer request: a key unknown to it.
+        let newer: Request = serde_json::from_str(
+            r#"{"cmd":"take-mail","pane":3,"digest":true,"agent":"codex","unknown":1}"#,
+        )
+        .unwrap();
+        assert!(
+            matches!(newer, Request::TakeMail { digest: true, .. }),
+            "{newer:?}"
+        );
+        // Nothing to say, nothing sent: the wire stays as it was.
+        let none = serde_json::to_string(&Request::TakeMail {
+            pane: 3,
+            digest: false,
+            agent: None,
+        })
+        .unwrap();
+        assert!(!none.contains("agent"), "{none}");
     }
 
     #[test]

@@ -92,6 +92,13 @@ transcript's path comes along too: imkr reads the model and context of the agent
 from its end and shows them as `opus 5.5 · 300k` in `Ctrl+B A`, the inbox, `imkr agents` and,
 for the focused agent, in the sidebar.
 
+An agent started by the pane's agent — a `codex exec` run by Claude Code, say — inherits
+`$IMKR_PANE`, and its hooks call `imkr status` for that pane too. They change nothing there: imkr
+compares the agent the hook speaks for (`--agent`, which Codex's hooks pass; Claude Code's name
+their event and pass none) with the one running in the pane, and drops the report of another, so
+the pane keeps its session, state and messages. A hook that does not say which agent it is, like
+pi's extension, is taken as before.
+
 What an agent says it is doing shows under it in the sidebar, after it in `Ctrl+B A` and in
 `imkr agents`, on every machine: the title it gives its terminal. Claude Code keeps a short
 summary of its task there; spinners in front are cut off, and a title that only names the

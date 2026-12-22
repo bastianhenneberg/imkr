@@ -275,6 +275,12 @@ finishing does not mark the agent done, and the session id is kept to resume the
 transcript's path comes along too: imkr reads the model and context of the agent's last answer
 from its end and shows them as <code>opus 5.5 · 300k</code> in <code>Ctrl+B A</code>, the inbox, <code>imkr agents</code> and,
 for the focused agent, in the sidebar.</p>
+<p>An agent started by the pane's agent — a <code>codex exec</code> run by Claude Code, say — inherits
+<code>$IMKR_PANE</code>, and its hooks call <code>imkr status</code> for that pane too. They change nothing there: imkr
+compares the agent the hook speaks for (<code>--agent</code>, which Codex's hooks pass; Claude Code's name
+their event and pass none) with the one running in the pane, and drops the report of another, so
+the pane keeps its session, state and messages. A hook that does not say which agent it is, like
+pi's extension, is taken as before.</p>
 <p>What an agent says it is doing shows under it in the sidebar, after it in <code>Ctrl+B A</code> and in
 <code>imkr agents</code>, on every machine: the title it gives its terminal. Claude Code keeps a short
 summary of its task there; spinners in front are cut off, and a title that only names the

@@ -1,0 +1,304 @@
+//! An agent started by the agent of a pane inherits `IMKR_PANE`, and its
+//! hooks report to that pane: a `codex exec` run by Claude Code (#1972).
+//! Measured before the fix: the pane took Codex's session, looked done while
+//! Claude worked on, handed Claude's mail to Codex, and the Wabe was told
+//! that Claude's session ended and a "Claude" with Codex's session began.
+//!
+//! Here a fake agent is the pane's program and reports by hook as the real
+//! one does (Claude Code without `--agent`, Codex with `--agent codex`); it
+//! starts a fake agent of the other kind as its child, which reports with a
+//! session of its own. A fake Wabe listens on this world's socket.
+//!
+//! Nothing of the desktop is reached: no D-Bus, no notifications, an own
+//! HOME, state and runtime directory, and the real Wabe's socket is not in
+//! that runtime directory.
+
+#![cfg(target_os = "linux")]
+
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::UnixListener;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::mpsc::{Receiver, channel};
+use std::time::{Duration, Instant};
+
+const SESSION: &str = "foreign-hook";
+
+struct World {
+    root: PathBuf,
+    run: PathBuf,
+    bin: PathBuf,
+}
+
+impl World {
+    fn new(name: &str) -> World {
+        let id = std::process::id();
+        let root = std::env::temp_dir().join(format!("imkr-foreign-hook-{id}-{name}"));
+        let run = root.join("run");
+        let _ = std::fs::remove_dir_all(&root);
+        let bin = root.join("bin");
+        for dir in [&run, &bin, &root.join("home")] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::set_permissions(&run, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let world = World { root, run, bin };
+        world.script("notify-send", "exit 0");
+        std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_imkr"), world.bin.join("imkr")).unwrap();
+        std::fs::write(world.root.join("config.toml"), "notifications = \"off\"\n").unwrap();
+        let fake = Command::new("/bin/sh")
+            .args(["-c", "command -v notify-send"])
+            .env("PATH", world.path())
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&fake.stdout).trim(),
+            world.bin.join("notify-send").display().to_string(),
+            "the fake notify-send does not come first"
+        );
+        world
+    }
+
+    fn script(&self, name: &str, body: &str) -> PathBuf {
+        let file = self.bin.join(name);
+        std::fs::write(&file, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        file
+    }
+
+    fn path(&self) -> String {
+        format!("{}:/usr/bin:/bin", self.bin.display())
+    }
+
+    fn file(&self, name: &str) -> PathBuf {
+        self.root.join(name)
+    }
+
+    fn imkr(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_imkr"))
+            .args(["-s", SESSION])
+            .args(args)
+            .env_clear()
+            .env("PATH", self.path())
+            .env("HOME", self.root.join("home"))
+            .env("SHELL", "/bin/sh")
+            .env("XDG_STATE_HOME", self.root.join("state"))
+            .env("XDG_CONFIG_HOME", self.root.join("xdg-config"))
+            .env("XDG_RUNTIME_DIR", &self.run)
+            .env("IMKR_CONFIG", self.root.join("config.toml"))
+            .env("IMKR_HOSTNAME", "testhost")
+            .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent")
+            .env("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/nonexistent")
+            .output()
+            .unwrap()
+    }
+
+    fn ok(&self, args: &[&str]) -> String {
+        let out = self.imkr(args);
+        assert!(
+            out.status.success(),
+            "imkr {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    /// Pane 0 as `imkr list` shows it.
+    fn pane(&self) -> serde_json::Value {
+        let panes: serde_json::Value = serde_json::from_str(&self.ok(&["list", "--json"])).unwrap();
+        panes
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["pane"] == 0)
+            .cloned()
+            .unwrap_or_else(|| panic!("no pane 0: {panes}"))
+    }
+
+    /// A Wabe on this world's socket: answers every request and sends each
+    /// to the receiver.
+    fn wabe(&self) -> Receiver<serde_json::Value> {
+        let dir = self.run.join("wabe");
+        std::fs::create_dir_all(&dir).unwrap();
+        let listener = UnixListener::bind(dir.join("wabe.sock")).unwrap();
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                let tx = tx.clone();
+                std::thread::spawn(move || {
+                    let reader = BufReader::new(stream.try_clone().unwrap());
+                    for line in reader.lines() {
+                        let Ok(line) = line else { return };
+                        let value: serde_json::Value = serde_json::from_str(&line).unwrap();
+                        let answer = match value.get("id") {
+                            Some(id) => format!("{{\"id\":{id},\"ok\":{{\"sitzung\":null}}}}\n"),
+                            None => "{\"wabe\":1,\"dienst\":\"0.2.0\"}\n".to_owned(),
+                        };
+                        if value.get("id").is_some() && tx.send(value).is_err() {
+                            return;
+                        }
+                        if stream.write_all(answer.as_bytes()).is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        rx
+    }
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        // This world's own socket: its XDG_RUNTIME_DIR, no inherited IMKR_*.
+        let _ = self.imkr(&["kill-server"]);
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+fn wait_until(what: &str, test: impl Fn() -> bool) {
+    let until = Instant::now() + Duration::from_secs(30);
+    while !test() {
+        assert!(Instant::now() < until, "timed out: {what}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// The shell lines of a hook of `agent` reporting `state` for `event` with
+/// `session`, its output into `out`: Claude Code's hooks pass no
+/// `--agent`, Codex's pass `--agent codex` (`imkr hooks --install`).
+fn hook(agent: &str, state: &str, event: &str, session: &str, out: &Path) -> String {
+    let flag = if agent == "codex" {
+        " --agent codex"
+    } else {
+        ""
+    };
+    let json = serde_json::json!({
+        "hook_event_name": event,
+        "session_id": session,
+        "transcript_path": format!("/fake/{session}.jsonl"),
+        "prompt": "go on",
+    });
+    format!(
+        "printf '%s' '{json}' | imkr status {state}{flag} > '{}'\n",
+        out.display()
+    )
+}
+
+/// The pane runs `outer`, which starts `inner` as its child: the inner
+/// one's hooks change nothing of the pane and get none of its mail; the
+/// outer one's own `Stop` still gets the message waiting for it.
+fn a_child_agents_hooks_leave_the_pane_alone(outer: &str, inner: &str) {
+    let world = World::new(outer);
+    let reports = world.wabe();
+    let wait = |name: &str| {
+        format!(
+            "while [ ! -e '{}' ]; do sleep 0.05; done\n",
+            world.file(name).display()
+        )
+    };
+    let (own, child) = (format!("{outer}-PANE"), format!("{inner}-CHILD"));
+    let inner_script = world.script(
+        &format!("inner-{inner}"),
+        &[
+            hook(
+                inner,
+                "working",
+                "UserPromptSubmit",
+                &child,
+                &world.file("inner-prompt.out"),
+            ),
+            hook(inner, "idle", "Stop", &child, &world.file("inner-stop.out")),
+        ]
+        .concat(),
+    );
+    let outer_script = world.script(
+        outer,
+        &[
+            hook(
+                outer,
+                "idle",
+                "SessionStart",
+                &own,
+                &world.file("outer-start.out"),
+            ),
+            // Its prompt: it fetches mail by hook from now on, and is
+            // working, so nothing is typed into it.
+            hook(
+                outer,
+                "working",
+                "UserPromptSubmit",
+                &own,
+                &world.file("outer-prompt.out"),
+            ),
+            format!("touch '{}'\n", world.file("ready").display()),
+            wait("go"),
+            format!(
+                "'{}'\ntouch '{}'\n",
+                inner_script.display(),
+                world.file("inner-done").display()
+            ),
+            wait("own-stop"),
+            hook(outer, "idle", "Stop", &own, &world.file("outer-stop.out")),
+            "while :; do sleep 0.1; done\n".to_owned(),
+        ]
+        .concat(),
+    );
+    let script = outer_script.display().to_string();
+    world.ok(&["new", "--start", "--window", "0", "--", &script]);
+    wait_until("the pane's agent reported", || world.file("ready").exists());
+    // The Wabe may hear of the agent before its first hook did, without a
+    // session, and with it once it came.
+    loop {
+        let start = reports
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the pane's agent reported to the Wabe with its session");
+        assert_eq!(start["ereignis"], "start", "{start}");
+        assert_eq!(start["werkzeug"], outer, "{start}");
+        if start["anbieter_sitzung"] == own.as_str() {
+            break;
+        }
+        assert!(start["anbieter_sitzung"].is_null(), "{start}");
+    }
+
+    world.ok(&["msg", &format!("{SESSION}/0"), "MARKER_FOR_THE_PANE"]);
+    std::fs::write(world.file("go"), "").unwrap();
+    wait_until("the child agent's hooks ran", || {
+        world.file("inner-done").exists()
+    });
+    // Ticks of the server (100 ms) and of its Wabe reports.
+    std::thread::sleep(Duration::from_millis(1500));
+
+    for out in ["inner-prompt.out", "inner-stop.out"] {
+        let got = std::fs::read_to_string(world.file(out)).unwrap();
+        assert!(got.is_empty(), "{inner} got the pane's mail ({out}): {got}");
+    }
+    let pane = world.pane();
+    assert_eq!(pane["program"], outer, "{pane}");
+    assert_eq!(pane["session"], own.as_str(), "{pane}");
+    assert_eq!(pane["state"], "working", "{inner}'s Stop: {pane}");
+    let late: Vec<_> = reports.try_iter().collect();
+    assert!(late.is_empty(), "the Wabe heard of {inner}: {late:?}");
+
+    // The pane's own agent fetches its mail as before.
+    std::fs::write(world.file("own-stop"), "").unwrap();
+    wait_until("the pane's agent stopped", || {
+        std::fs::read_to_string(world.file("outer-stop.out"))
+            .is_ok_and(|got| got.contains("MARKER_FOR_THE_PANE"))
+    });
+    let stop: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(world.file("outer-stop.out")).unwrap())
+            .unwrap();
+    assert_eq!(stop["decision"], "block", "{stop}");
+}
+
+#[test]
+fn a_codex_started_by_claude_leaves_claudes_pane_alone() {
+    a_child_agents_hooks_leave_the_pane_alone("claude", "codex");
+}
+
+#[test]
+fn a_claude_started_by_codex_leaves_codexs_pane_alone() {
+    a_child_agents_hooks_leave_the_pane_alone("codex", "claude");
+}
