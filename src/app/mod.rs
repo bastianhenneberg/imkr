@@ -2195,6 +2195,70 @@ mod tests {
         drop(finished);
     }
 
+    /// The Enter of an `imkr send` waits in imkr until the program has
+    /// read the text (#1974): with a program that reads nothing it waits
+    /// there for good. That holds nothing else up (#1933): the send
+    /// returns, the server lists and types into other panes, mail for the
+    /// pane waits with its reason, and a send that no longer fits says why.
+    #[test]
+    fn an_enter_waiting_for_a_pane_that_reads_nothing_holds_nothing_else() {
+        use std::time::{Duration, Instant};
+        let log = log_in("enter-waits");
+        let rule = "─".repeat(40);
+        let stuck = running(
+            format!(
+                "stty raw -echo; printf '%s\\r\\n❯ \\r\\n%s\\r\\n' '{rule}' '{rule}'; \
+                 : > '{}'; exec sleep 60",
+                log.with_extension("stuck").display()
+            ),
+            &log.with_extension("stuck"),
+        );
+        let mut other = stand_in("❯ ", &log);
+        let (mut app, rx) = App::for_test();
+        std::mem::forget(rx);
+        app.ws = crate::workspace::Workspace::new(0);
+        app.panes.insert(0, stuck);
+        app.next_id = 1;
+        let start = Instant::now();
+        let stuck = app.panes.get_mut(&0).unwrap();
+        let done = send_into(stuck, "hallo", true, false, false).unwrap();
+        assert_eq!(done, super::SendDone::Typed);
+        assert!(start.elapsed() < Duration::from_secs(1), "the send waited");
+        // The text is in the pty, unread; the Enter waits behind it.
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(app.panes[&0].input_waiting(), 1, "the Enter did not wait");
+        // Mail waits, and says why.
+        app.post_mail(0, "test", "hallo", "hallo".to_owned());
+        app.deliver_mail();
+        assert_eq!(app.mailbox.len(), 1, "the message did not wait");
+        let held = app.mail_log.last().unwrap();
+        assert_eq!(held.what, protocol::MailWhat::Held);
+        assert_eq!(
+            held.why.as_deref(),
+            Some("the pane does not read its input")
+        );
+        // A send that does not fit any more says why, at once.
+        let start = Instant::now();
+        let big = "w".repeat(crate::protocol::MAX_FRAME);
+        let stuck = app.panes.get_mut(&0).unwrap();
+        let refused = send_into(stuck, &big, true, false, false).unwrap_err();
+        assert!(refused.contains("does not read its input"), "{refused}");
+        assert!(start.elapsed() < Duration::from_secs(5), "the send waited");
+        // The server still answers and other panes still take input.
+        assert!(app.request(protocol::Request::List).is_ok());
+        let done = send_into(&mut other, "hallo", true, true, false).unwrap();
+        assert_eq!(done, super::SendDone::Typed);
+        assert_eq!(received(&mut other, &log), "hallo\r");
+        // And the pane lets go of its writer at once.
+        let start = Instant::now();
+        drop(app);
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            start.elapsed()
+        );
+    }
+
     /// Mail for a pane whose program has not read what was typed before
     /// (#1933) is never lost: it stays in the mailbox, `imkr mail` says
     /// why it waits, and it goes in once the program reads again.
@@ -2276,20 +2340,23 @@ mod tests {
     }
 
     /// The Enter after a long text goes in on its own, `KEY_APART` after
-    /// the text's last byte reached the pty — not when the text was queued:
-    /// with a program that reads slowly and a text larger than the pty
-    /// takes at once, the Enter came right behind the text, in the same
-    /// read, and the text stood unsent in the input line (#9379).
+    /// the program READ the text's last byte — not when the text was
+    /// queued: with a program that reads slowly and a text larger than the
+    /// pty takes at once, the Enter came right behind the text, in the same
+    /// read, and the text stood unsent in the input line (#9379). Nor when
+    /// the last byte went into the pty (#1974): the pty holds 16 KiB and
+    /// more, which this program takes 60 ms and more to read, and the Enter
+    /// 20 ms after the write came in the same read as the text's end.
     #[test]
     fn send_into_a_slow_reader_types_enter_apart_after_a_long_text() {
         let log = log_in("slow-reader");
         let rule = "─".repeat(40);
-        // Reads 1 KiB a millisecond and notes when it read what.
+        // Reads 500 bytes every 2 ms and notes when it read what.
         let reader = "import os, sys, time\n\
                       out = open(sys.argv[1], \"a\", buffering=1)\n\
-                      while True:\n    b = os.read(0, 1024)\n    \
+                      while True:\n    b = os.read(0, 500)\n    \
                       out.write(\"%d %d %d\\n\" % (time.monotonic_ns(), len(b), b.count(13)))\n    \
-                      time.sleep(0.001)";
+                      time.sleep(0.002)";
         let mut pane = running(
             format!(
                 "stty raw -echo; printf '%s\\r\\n❯ \\r\\n%s\\r\\n' '{rule}' '{rule}'; \
@@ -2298,7 +2365,7 @@ mod tests {
             ),
             &log,
         );
-        let text = "w".repeat(200 << 10);
+        let text = "w".repeat(64 << 10);
         let done = send_into(&mut pane, &text, true, true, false).unwrap();
         assert_eq!(done, super::SendDone::Typed);
         let start = std::time::Instant::now();

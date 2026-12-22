@@ -282,6 +282,18 @@ impl ProcessHandle {
     }
 }
 
+/// The slave of the pty whose master is `master`, opened without becoming
+/// anyone's terminal and without blocking.
+pub(super) fn open_slave(master: RawFd) -> Option<OwnedFd> {
+    let flags = libc::O_RDONLY | libc::O_NOCTTY | libc::O_NONBLOCK | libc::O_CLOEXEC;
+    // SAFETY: TIOCGPTPEER takes the open flags as its argument and returns
+    // a new descriptor, or -1.
+    let fd = unsafe { libc::ioctl(master, libc::TIOCGPTPEER, flags) };
+    // SAFETY: a descriptor the kernel just opened for us, owned by no one
+    // else.
+    (fd >= 0).then(|| unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
 fn set_cloexec(fd: &OwnedFd) {
     // SAFETY: plain fcntl on a descriptor we own.
     unsafe {

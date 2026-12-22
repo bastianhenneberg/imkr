@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- The Enter after an `imkr send`, a message or `send --key` now goes in 20 ms after the program
+  has READ the text, not 20 ms after the text went into the pty (#1974). The pty holds 16 KiB
+  and more; a program slow to take a long text read its end up to 14 ms after it was written, so
+  the Enter came as little as 6 ms behind it, or in the same read, and an agent could take text
+  and Enter as one paste and leave it unsent. imkr asks the pty how much its program has not read
+  yet, only while such an Enter waits. Into a program that reads nothing at all the Enter now
+  waits in imkr, not in the pty: the send returns at once, mail for the pane waits with "the pane
+  does not read its input", other panes are not held up.
+
 ## 0.21.217 — 2026-12-22
 
 - An agent started by the agent of a pane (#1972) — a `codex exec` run by Claude Code, or a

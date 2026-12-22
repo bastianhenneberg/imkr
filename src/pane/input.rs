@@ -61,8 +61,9 @@ impl std::error::Error for NotTaken {}
 /// Input queued as one piece.
 struct Chunk {
     bytes: Vec<u8>,
-    /// How long after everything before it is in the pty it may go in: an
-    /// Enter after a paste, so the program reads it as a key of its own.
+    /// How long after everything before it is in the pty and read by the
+    /// program it may go in: an Enter after a paste, so the program reads
+    /// it as a key of its own.
     apart: Duration,
 }
 
@@ -124,7 +125,8 @@ impl Input {
     }
 
     /// `push`, written no sooner than `apart` after what is queued before
-    /// it went into the pty, and in a write of its own.
+    /// it went into the pty and the program read it, and in a write of its
+    /// own.
     pub fn push_apart(&self, bytes: &[u8], apart: Duration) -> Result<(), NotTaken> {
         if bytes.is_empty() {
             return Ok(());
@@ -312,6 +314,71 @@ fn written(input: &Input, n: usize, generation: u64) {
     }
 }
 
+/// The first check whether the program has read what is in the pty, and
+/// the longest wait between two while it does not: a program that reads
+/// nothing is asked a few times a second, not hundreds.
+const READ_OUT_CHECK: Duration = Duration::from_millis(5);
+const READ_OUT_CHECK_MAX: Duration = Duration::from_millis(100);
+
+/// Input typed apart waits until the program has READ what went before it,
+/// not only until it went into the pty: the pty holds several KiB, and a
+/// program slow to read a long text read its last bytes up to 14ms after
+/// they were written — the Enter 20ms after the write then came 6ms after
+/// the text, and the program took both as one paste (#1974).
+#[derive(Default)]
+struct ReadOut {
+    /// Since when the pty has been seen empty, at every check.
+    empty_since: Option<Instant>,
+    /// The wait until the next check while it is not.
+    check: Option<Duration>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Due {
+    Now,
+    /// Not before this: then it is asked again.
+    At(Instant),
+}
+
+impl ReadOut {
+    /// When input `apart` may go in, with `unread` bytes still in the pty
+    /// (`None`: cannot be asked, `apart` after the last write as before).
+    fn due(
+        &mut self,
+        unread: Option<usize>,
+        last_write: Instant,
+        apart: Duration,
+        now: Instant,
+    ) -> Due {
+        let due = match unread {
+            None => last_write + apart,
+            Some(0) => {
+                self.check = None;
+                let since = *self.empty_since.get_or_insert(now);
+                since.max(last_write) + apart
+            }
+            Some(_) => {
+                self.empty_since = None;
+                let check = self
+                    .check
+                    .map_or(READ_OUT_CHECK, |c| (c * 2).min(READ_OUT_CHECK_MAX));
+                self.check = Some(check);
+                return Due::At(now + check);
+            }
+        };
+        if now >= due {
+            Due::Now
+        } else if unread.is_some() {
+            // Empty must hold for all of `apart`: the kernel moves what was
+            // written on to the program's side in steps of its own, and a
+            // moment between two may look empty.
+            Due::At(due.min(now + READ_OUT_CHECK))
+        } else {
+            Due::At(due)
+        }
+    }
+}
+
 /// The time left until the stop, if one is set: how long a wait may last.
 fn wait_limit(input: &Input) -> Option<Duration> {
     let queue = input.queue.lock_ok();
@@ -322,6 +389,7 @@ fn wait_limit(input: &Input) -> Option<Duration> {
 
 fn write_pty(input: &Input, mut pty: &File) {
     let mut last_write = Instant::now();
+    let mut read_out = ReadOut::default();
     loop {
         match next_step(input) {
             Step::Stop => return,
@@ -329,11 +397,16 @@ fn write_pty(input: &Input, mut pty: &File) {
                 wait(input, None, None);
             }
             Step::Apart(apart) => {
-                let due = last_write + apart;
-                if Instant::now() < due {
-                    wait(input, None, Some(due));
-                } else {
-                    apart_done(input);
+                let now = Instant::now();
+                let unread = crate::platform::unread_input(pty.as_raw_fd());
+                match read_out.due(unread, last_write, apart, now) {
+                    Due::Now => {
+                        apart_done(input);
+                        read_out = ReadOut::default();
+                    }
+                    Due::At(due) => {
+                        wait(input, None, Some(due));
+                    }
                 }
             }
             Step::Write(piece, generation) => match pty.write(&piece) {
@@ -505,6 +578,77 @@ mod tests {
                 (&b"\r"[..], false),
                 (&b"third"[..], true)
             ]
+        );
+    }
+
+    /// The Enter after a text waits until the program has read the text
+    /// and the pty then stood empty for `apart`; a pty that fills again
+    /// starts the wait over (#1974).
+    #[test]
+    fn input_apart_waits_for_the_text_to_be_read() {
+        let ms = Duration::from_millis;
+        let apart = ms(20);
+        let t0 = Instant::now();
+        let mut read_out = ReadOut::default();
+        // Written at t0, 14 KiB still unread at t0 + 20 ms: not yet.
+        assert_eq!(
+            read_out.due(Some(14 << 10), t0, apart, t0 + ms(20)),
+            Due::At(t0 + ms(25))
+        );
+        // Read out at t0 + 25 ms: 20 ms from then, asked again meanwhile.
+        assert_eq!(
+            read_out.due(Some(0), t0, apart, t0 + ms(25)),
+            Due::At(t0 + ms(30))
+        );
+        assert_eq!(
+            read_out.due(Some(0), t0, apart, t0 + ms(40)),
+            Due::At(t0 + ms(45))
+        );
+        assert_eq!(read_out.due(Some(0), t0, apart, t0 + ms(45)), Due::Now);
+        // Filled again in between: from the next time it is empty.
+        let mut read_out = ReadOut::default();
+        assert_eq!(
+            read_out.due(Some(0), t0, apart, t0 + ms(1)),
+            Due::At(t0 + ms(6))
+        );
+        assert!(matches!(
+            read_out.due(Some(100), t0, apart, t0 + ms(6)),
+            Due::At(_)
+        ));
+        assert_eq!(
+            read_out.due(Some(0), t0, apart, t0 + ms(30)),
+            Due::At(t0 + ms(35))
+        );
+        assert_eq!(read_out.due(Some(0), t0, apart, t0 + ms(50)), Due::Now);
+        // A pty that cannot be asked: `apart` after the last write.
+        let mut read_out = ReadOut::default();
+        assert_eq!(
+            read_out.due(None, t0, apart, t0 + ms(1)),
+            Due::At(t0 + apart)
+        );
+        assert_eq!(read_out.due(None, t0, apart, t0 + apart), Due::Now);
+    }
+
+    /// A program that reads nothing is asked less and less often, down to
+    /// a few times a second, and quickly again once it read.
+    #[test]
+    fn a_program_that_reads_nothing_is_asked_seldom() {
+        let t0 = Instant::now();
+        let apart = Duration::from_millis(20);
+        let mut read_out = ReadOut::default();
+        let mut now = t0;
+        let mut waits = Vec::new();
+        for _ in 0..8 {
+            let Due::At(next) = read_out.due(Some(1), t0, apart, now) else {
+                panic!("went in unread");
+            };
+            waits.push((next - now).as_millis());
+            now = next;
+        }
+        assert_eq!(waits, [5, 10, 20, 40, 80, 100, 100, 100]);
+        assert_eq!(
+            read_out.due(Some(0), t0, apart, now),
+            Due::At(now + READ_OUT_CHECK)
         );
     }
 
