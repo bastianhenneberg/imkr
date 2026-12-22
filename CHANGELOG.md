@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- The account imkr names for an agent (to the Wabe as `konto_name`, in `imkr list`/`agents`,
+  the pane frame, the account menu, the used-up and near-limit moves) is now the one the agent's
+  own process runs in (#1973): read from its `CLAUDE_CONFIG_DIR` / `CODEX_HOME`, an old folder
+  left by a rename counting as the renamed account. Before, imkr kept the account it noted when
+  it started the shell or switched, so an agent started by hand in another account
+  (`imkr account run claude:B -- claude`, `CLAUDE_CONFIG_DIR=… claude`, or plain `claude` in a
+  shell after `imkr account switch`) was told in the wrong one. Measured in a test world with a
+  pane in account A: those three paths reported A/A/B for agents running in B/B/A, now B/B/A;
+  `imkr account switch` reported right before and after. Not while imkr itself restarts the
+  agent in another account. A session revived after a crash now starts that pane's shell in the
+  account its agent last ran in.
+
 ## 0.21.216 — 2026-12-20
 
 (0.21.215 was tagged but never released: a new test failed in CI; this is the same change with that test fixed.)

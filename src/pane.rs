@@ -1600,6 +1600,26 @@ impl Pane {
         self.accounts.get(program?).cloned()
     }
 
+    /// Notes in `accounts` the account its agent `tool`, in front, really
+    /// runs in, from the agent's own environment: one started by hand
+    /// runs in another account than imkr noted when it started the shell
+    /// or switched (#1973). A directory that is no account here leaves the
+    /// note as it was.
+    pub fn follow_account(&mut self, tool: &str, store: &crate::account::Store) {
+        let Some(name) = self
+            .foreground_pid()
+            .and_then(crate::platform::environ)
+            .and_then(|environ| store.in_environ(tool, &environ))
+        else {
+            return;
+        };
+        if name == crate::account::STANDARD {
+            self.accounts.remove(tool);
+        } else {
+            self.accounts.insert(tool.to_owned(), name);
+        }
+    }
+
     /// What the program says it does, from its terminal title: Claude
     /// Code puts a summary of its task there. Spinners and the like in
     /// front are cut off; a title that only names the program is none.
