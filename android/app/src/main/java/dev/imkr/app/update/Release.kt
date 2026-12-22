@@ -10,9 +10,6 @@ data class Release(
 
     override fun toString(): String = "$major.$minor.$patch"
 
-    /** This release's APK, attached to its GitHub release next to imkr's binaries. */
-    val apk: String get() = "$RELEASES/download/v$this/imkr-android.apk"
-
     companion object {
         private val ORDER = compareBy(Release::major, Release::minor, Release::patch)
 
@@ -25,8 +22,6 @@ data class Release(
             }
     }
 }
-
-private const val RELEASES = "https://github.com/bastianhenneberg/imkr/releases"
 
 /**
  * The release to update the app to: the [machine]'s imkr when it is newer

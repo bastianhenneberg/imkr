@@ -1,6 +1,7 @@
 package dev.imkr.app.sessions
 
 import dev.imkr.app.pane.PaneAddress
+import dev.imkr.app.update.Release
 import uniffi.imkr_mobile.Session
 
 /** What the sessions screen asks for. */
@@ -43,4 +44,10 @@ interface SessionsActions {
 
     /** Opens the settings; the machine lists this phone as [device]. */
     fun settings(device: String)
+
+    /** Updates the app to [release], the machine's imkr. */
+    fun update(release: Release)
+
+    /** Stops downloading the update. */
+    fun cancelUpdate()
 }

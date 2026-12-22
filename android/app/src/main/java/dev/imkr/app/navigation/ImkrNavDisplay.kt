@@ -63,6 +63,7 @@ import dev.imkr.app.sessions.SessionsScreen
 import dev.imkr.app.sessions.SessionsUiState
 import dev.imkr.app.sessions.SessionsViewModel
 import dev.imkr.app.sessions.waitingPane
+import dev.imkr.app.sessions.withUpdate
 import dev.imkr.app.settings.SettingsActions
 import dev.imkr.app.settings.SettingsFacts
 import dev.imkr.app.settings.SettingsScreen
@@ -70,6 +71,7 @@ import dev.imkr.app.start.NewSessionActions
 import dev.imkr.app.start.NewSessionScreen
 import dev.imkr.app.start.NewSessionViewModel
 import dev.imkr.app.ui.SecureWindow
+import dev.imkr.app.update.Release
 import uniffi.imkr_mobile.NoticeKind
 import uniffi.imkr_mobile.Paired
 import uniffi.imkr_mobile.Pane
@@ -371,9 +373,14 @@ private fun Sessions(
                 override fun close(session: Session) = sessions.close(session.host, session.name)
 
                 override fun newSession() = navigation.open(Route.NewSession)
+
+                override fun update(release: Release) = graph.updater.start(release)
+
+                override fun cancelUpdate() = graph.updater.cancel()
             }
         }
-    SessionsScreen(SessionsBar(paired.machine, paired.name), state, actions)
+    val updating by graph.updater.state.collectAsStateWithLifecycle()
+    SessionsScreen(SessionsBar(paired.machine, paired.name), state.withUpdate(updating), actions)
 }
 
 /**

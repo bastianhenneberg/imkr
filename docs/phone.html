@@ -412,9 +412,20 @@ release workflow's log print it too. Android installs a newer APK over an older 
 carry the same signature: a phone with an app built by hand (signed with a debug key) has to
 uninstall it first, and pair again, since the pairing goes with the app.</p>
 <p>When the paired machine runs a newer imkr than the app, the session list says so at the top
-(<em>The machine runs imkr 0.21.157: get the app for it</em>); tapping it opens that release's APK in the
-browser. The app learns the version from the machine it already talks to (<code>/api/state</code>), and asks
-nobody else.</p>
+(<em>The machine runs imkr 0.21.157: update the app</em>). The app learns the version from the machine it
+already talks to (<code>/api/state</code>). Tapping it updates the app from inside, without the browser: it
+downloads that release's <code>imkr-android.apk.sha256</code> and <code>imkr-android.apk</code> from GitHub (only over
+https, and only from github.com and its download hosts, redirects included), shows how far it is
+(<em>Cancel</em> stops it), and checks the file before Android sees it:</p>
+<ul>
+<li>its SHA-256 is the one the <code>.sha256</code> names;</li>
+<li>it is imkr (<code>dev.imkr.app</code>), signed with the same certificate as the installed app, the version
+  the machine runs, and newer than the app.</li>
+</ul>
+<p>Anything else is refused with what was wrong, and the file is deleted. Then Android's installer asks
+(the first time also whether imkr may install apps: <em>Install unknown apps</em> in the settings); after a
+yes Android replaces the app and the pairing stays. An app built by hand (debug key) refuses a
+release's APK as <em>signed differently</em>, as Android itself would.</p>
 <p>The pairing is kept encrypted with a key in the phone's Keystore, and nothing in the app deletes
 it except <em>Unpair</em> (in the settings, behind the gear in the session list's bar, after a question)
 or the machine refusing it. If the phone cannot read it (right after an update,

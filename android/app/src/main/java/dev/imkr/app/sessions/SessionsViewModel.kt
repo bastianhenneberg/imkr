@@ -9,6 +9,7 @@ import dev.imkr.app.core.Problem
 import dev.imkr.app.core.asking
 import dev.imkr.app.core.states
 import dev.imkr.app.update.Release
+import dev.imkr.app.update.UpdateState
 import dev.imkr.app.update.updateFor
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.channels.Channel
@@ -35,7 +36,8 @@ sealed interface SessionsUiState {
      * machine's imkr release when it is newer than this app; [markProblem] if
      * marking a session "later at the computer" (or taking it off) failed,
      * [closeProblem] if closing one did. [filter]: which sessions are
-     * shown.
+     * shown. [updating]: how far updating the app to [update] is — not
+     * the machine's, the app's [dev.imkr.app.update.Updater], put in by the screen.
      */
     data class Shown(
         val state: State,
@@ -46,6 +48,7 @@ sealed interface SessionsUiState {
         val markProblem: Problem? = null,
         val closeProblem: Problem? = null,
         val filter: ListFilter = ListFilter(),
+        val updating: UpdateState = UpdateState.Idle,
     ) : SessionsUiState
 
     /** Nothing to show yet: the first look failed. */
@@ -57,6 +60,10 @@ sealed interface SessionsUiState {
     /** The machine does not know this device any more. */
     data object Unpaired : SessionsUiState
 }
+
+/** This state with the app's update at [updating], if it shows sessions. */
+fun SessionsUiState.withUpdate(updating: UpdateState): SessionsUiState =
+    if (this is SessionsUiState.Shown) copy(updating = updating) else this
 
 /**
  * The sessions of the paired machine and the machines it reaches. Watches

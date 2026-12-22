@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Android: *update the app* in the session list updates the app from inside instead of opening the
+  APK on GitHub in the browser. The app downloads the release's APK and `.sha256` (https, GitHub's
+  hosts only), refuses it unless its SHA-256 matches, it is imkr signed with the same certificate,
+  the version the machine runs and newer, and hands it to Android's installer, which asks as
+  before. Progress, *Cancel* and a message for every refusal are shown in the list.
+
 ## 0.21.217 — 2026-12-22
 
 - An agent started by the agent of a pane (#1972) — a `codex exec` run by Claude Code, or a

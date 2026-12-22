@@ -12,6 +12,7 @@ import dev.imkr.app.navigation.AppViewModel
 import dev.imkr.app.navigation.ImkrNavDisplay
 import dev.imkr.app.notify.tapped
 import dev.imkr.app.ui.ImkrTheme
+import dev.imkr.app.update.UpdateQuestion
 import uniffi.imkr_mobile.Paired
 
 class MainActivity : ComponentActivity() {
@@ -33,6 +34,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             ImkrTheme {
                 ImkrNavDisplay(graph, navigation)
+                UpdateQuestion(graph.updater)
             }
         }
     }
