@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.217 — 2026-12-22
 
 - An agent started by the agent of a pane (#1972) — a `codex exec` run by Claude Code, or a
   Claude started by Codex — inherits `IMKR_PANE`, and its hooks reported to that pane as if they
