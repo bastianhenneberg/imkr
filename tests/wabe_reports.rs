@@ -318,3 +318,90 @@ fn an_agent_that_ran_before_the_wabe_is_reported_once_it_is_there() {
     }
     assert!(opened, "the pane `new --by` opened is among them");
 }
+
+/// An agent started in another account than its pane (`imkr account run`
+/// or `CLAUDE_CONFIG_DIR=… claude` typed by hand, plain `claude` after a
+/// switch) is told in the account its own process runs in, not in the one
+/// imkr noted for the pane (#1973): to the Wabe, and in `list`.
+#[test]
+fn an_agent_is_told_in_the_account_its_process_runs_in() {
+    let world = World::new("account");
+    let reports = world.wabe();
+    let accounts = world.root.join("state/imkr/accounts");
+    let beta = accounts.join("claude/beta");
+    std::fs::create_dir_all(&beta).unwrap();
+    std::fs::write(
+        accounts.join("accounts.toml"),
+        "[[account]]\nname = \"beta\"\ntool = \"claude\"\n",
+    )
+    .unwrap();
+    let pids = world.root.join("agents");
+    let claude = world.script(
+        "claude",
+        &format!(
+            "echo $$ >> {pids}\n\
+             printf '{{\"hook_event_name\":\"SessionStart\",\"session_id\":\"fake-%s\"}}' $$ \
+             | imkr status idle --pane \"$IMKR_PANE\"\n\
+             while :; do sleep 0.1; done",
+            pids = pids.display(),
+        ),
+    );
+    // The panes start in `standard`; the agent sets its own account, as
+    // `imkr account run claude:beta -- claude` does.
+    let by_hand = world.script(
+        "by-hand",
+        &format!(
+            "CLAUDE_CONFIG_DIR={beta} exec {claude}",
+            beta = beta.display(),
+            claude = claude.display()
+        ),
+    );
+    let started = world.imkr(
+        &["-s", SESSION, "new", "--start"],
+        &by_hand.display().to_string(),
+    );
+    assert!(
+        started.status.success(),
+        "{}",
+        String::from_utf8_lossy(&started.stderr)
+    );
+    let limit = Duration::from_secs(30);
+    let until = Instant::now() + limit;
+    let mut starts: HashMap<String, serde_json::Value> = HashMap::new();
+    loop {
+        let agents = std::fs::read_to_string(&pids).unwrap_or_default();
+        if agents.lines().count() == AGENTS
+            && agents.lines().all(|p| starts.contains_key(&session_of(p)))
+        {
+            break;
+        }
+        let left = until
+            .checked_duration_since(Instant::now())
+            .unwrap_or_else(|| panic!("not every agent started: {agents:?}, {starts:?}"));
+        let start = wait_for(&reports, left, |r| {
+            r["ereignis"] == "start" && r["anbieter_sitzung"].is_string()
+        })
+        .unwrap_or_else(|seen| panic!("no start with a session; seen: {seen:?}"));
+        starts.insert(
+            start["anbieter_sitzung"].as_str().unwrap().to_owned(),
+            start,
+        );
+    }
+    for start in starts.values() {
+        assert_eq!(start["konto_name"], "beta", "{start}");
+    }
+    // Lists name it too.
+    let until = Instant::now() + limit;
+    loop {
+        let list = world.imkr(&["-s", SESSION, "list", "--json"], "/bin/sh");
+        let panes: serde_json::Value = serde_json::from_slice(&list.stdout).unwrap_or_default();
+        let named: Vec<_> = panes.as_array().map_or_else(Vec::new, |panes| {
+            panes.iter().map(|p| p["account"].clone()).collect()
+        });
+        if named.len() == AGENTS && named.iter().all(|a| *a == "beta") {
+            break;
+        }
+        assert!(Instant::now() < until, "list: {panes}");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}

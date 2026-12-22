@@ -392,6 +392,49 @@ impl Store {
         (!account.is_standard()).then(|| self.root.join(&account.tool).join(&account.name))
     }
 
+    /// The name of the account a process of `tool` runs in, read from its
+    /// environment (`environ`: `NAME=value` parts split by NUL, as
+    /// `platform::environ` gives it): the account whose directory its
+    /// `CLAUDE_CONFIG_DIR` / `CODEX_HOME` names, `standard` without one.
+    /// `None` for a directory that is no account here. An agent started
+    /// by hand (`imkr account run`, `CLAUDE_CONFIG_DIR=… claude`, plain
+    /// `claude` in a shell started in another account) runs in this one,
+    /// whatever imkr noted for its pane (#1973).
+    pub fn in_environ(&self, tool: &str, environ: &[u8]) -> Option<String> {
+        let key = format!("{}=", variables(tool)[0]);
+        let value = crate::platform::parts(environ)
+            .find_map(|part| part.strip_prefix(key.as_bytes()))
+            .map(|value| String::from_utf8_lossy(value).into_owned())
+            .filter(|value| !value.is_empty());
+        let Some(value) = value else {
+            return Some(STANDARD.to_owned());
+        };
+        let dir = Path::new(&value);
+        let same = |a: &Path, b: &Path| {
+            a.components().eq(b.components())
+                || a.canonicalize()
+                    .is_ok_and(|a| b.canonicalize().ok() == Some(a))
+        };
+        if same(dir, &self.usual_dir(tool)) {
+            return Some(STANDARD.to_owned());
+        }
+        // Under its own name, or a name it had before (`rename` leaves a
+        // link there): `find` knows both.
+        if dir
+            .parent()
+            .is_some_and(|parent| same(parent, &self.root.join(tool)))
+            && let Some(name) = dir.file_name().and_then(|name| name.to_str())
+            && let Some(account) = self.find(tool, name)
+        {
+            return Some(account.name);
+        }
+        self.load()
+            .into_iter()
+            .filter(|account| account.tool == tool)
+            .find(|account| self.dir_of(account).is_some_and(|own| same(dir, &own)))
+            .map(|account| account.name)
+    }
+
     /// The environment an agent starts with in `account`: names with
     /// values. `standard` sets nothing.
     pub fn env(&self, account: &Account) -> Vec<(&'static str, String)> {
@@ -1599,6 +1642,90 @@ mod tests {
         )
         .unwrap();
         std::fs::write(dir.join(".credentials.json"), "secret").unwrap();
+    }
+
+    /// The account an agent runs in is read from its environment: its
+    /// directory under its name, under a name it had before (`rename`
+    /// leaves a link there), `standard` without a directory or with the
+    /// usual one, and nothing for a directory that is no account (#1973).
+    #[test]
+    fn the_account_is_read_from_an_agents_environment() {
+        let base = crate::testdir::root().join(format!("imkr-in-environ-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let store = Store {
+            root: base.join("state/accounts"),
+            home: base.join("home"),
+        };
+        for (tool, name) in [("claude", "old"), ("codex", "work")] {
+            store
+                .add(Account {
+                    name: name.into(),
+                    tool: tool.into(),
+                    ..Account::default()
+                })
+                .unwrap();
+        }
+        let env = |pairs: &[(&str, &Path)]| -> Vec<u8> {
+            let mut raw = b"HOME=/h\0PATH=/bin\0".to_vec();
+            for (key, value) in pairs {
+                raw.extend(format!("{key}={}\0", value.display()).bytes());
+            }
+            raw
+        };
+        let old = store.root.join("claude/old");
+        assert_eq!(
+            store.in_environ("claude", &env(&[("CLAUDE_CONFIG_DIR", &old)])),
+            Some("old".into())
+        );
+        store.rename("claude", "old", "new").unwrap();
+        // A process started before the rename still names the old folder.
+        assert_eq!(
+            store.in_environ("claude", &env(&[("CLAUDE_CONFIG_DIR", &old)])),
+            Some("new".into())
+        );
+        assert_eq!(
+            store.in_environ(
+                "claude",
+                &env(&[("CLAUDE_CONFIG_DIR", &store.root.join("claude/new/"))])
+            ),
+            Some("new".into())
+        );
+        // Through a link to the accounts' folder.
+        let link = base.join("link");
+        std::os::unix::fs::symlink(&store.root, &link).unwrap();
+        assert_eq!(
+            store.in_environ(
+                "claude",
+                &env(&[("CLAUDE_CONFIG_DIR", &link.join("claude/new"))])
+            ),
+            Some("new".into())
+        );
+        assert_eq!(store.in_environ("claude", &env(&[])), Some(STANDARD.into()));
+        assert_eq!(
+            store.in_environ(
+                "claude",
+                &env(&[("CLAUDE_CONFIG_DIR", &store.usual_dir("claude"))])
+            ),
+            Some(STANDARD.into())
+        );
+        assert_eq!(
+            store.in_environ(
+                "claude",
+                &env(&[("CLAUDE_CONFIG_DIR", &base.join("elsewhere"))])
+            ),
+            None
+        );
+        // Each agent its own variable.
+        let work = store.root.join("codex/work");
+        assert_eq!(
+            store.in_environ("codex", &env(&[("CODEX_HOME", &work)])),
+            Some("work".into())
+        );
+        assert_eq!(
+            store.in_environ("claude", &env(&[("CODEX_HOME", &work)])),
+            Some(STANDARD.into())
+        );
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// Standard and a second account logged in to the same subscription:

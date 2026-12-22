@@ -364,6 +364,9 @@ impl App {
     /// runs in (`Pane::shown_account`). Read from the accounts' login files,
     /// so at most every `ACCOUNTS_EVERY`, and only for Claude and Codex
     /// running here: a hosted window's agent runs in an account there.
+    /// The account is the one the agent's own environment names
+    /// (`Pane::follow_account`), so lists, frames and the Wabe follow an
+    /// agent started by hand in another one.
     pub(super) fn name_accounts(&mut self) {
         if self
             .accounts_named
@@ -375,6 +378,7 @@ impl App {
         let Ok(store) = crate::account::Store::here() else {
             return;
         };
+        self.follow_accounts(&store);
         let mut known: HashMap<(String, String), String> = HashMap::new();
         for pane in self.panes.values_mut() {
             let tool = pane.program().filter(|p| {
@@ -397,6 +401,37 @@ impl App {
         }
         self.watch_place_logins(&store);
         self.explain_account_dialogs();
+    }
+
+    /// Notes in each pane the account its agent, Claude or Codex running
+    /// here, really runs in (`Pane::follow_account`).
+    pub(super) fn follow_accounts(&mut self, store: &crate::account::Store) {
+        let ids: Vec<PaneId> = self.panes.keys().copied().collect();
+        for id in ids {
+            let tool = self.panes.get(&id).and_then(|pane| {
+                pane.program().filter(|p| {
+                    crate::account::TOOLS.contains(&p.as_str()) && pane.remote_agent().is_none()
+                })
+            });
+            if let Some(tool) = tool {
+                self.follow_account(id, &tool, store);
+            }
+        }
+    }
+
+    /// `Pane::follow_account` for pane `id` and its agent `tool`, but not
+    /// while imkr itself restarts that agent in another account
+    /// (`switching`, `resumed`): until the new one runs, the old agent or
+    /// none is in front, and would take back the account the switch noted.
+    pub(super) fn follow_account(&mut self, id: PaneId, tool: &str, store: &crate::account::Store) {
+        if self.switching.contains_key(&id) || self.resumed.contains_key(&id) {
+            return;
+        }
+        if let Some(pane) = self.panes.get_mut(&id)
+            && pane.remote_agent().is_none()
+        {
+            pane.follow_account(tool, store);
+        }
     }
 
     /// Says when the login of an account changes under the agents running
@@ -1431,6 +1466,98 @@ mod tests {
         UNSENT_WAIT, account_dialog, account_dialog_text, account_switch_line, login_changes,
         switch_waits_for, switches_ahead,
     };
+
+    /// The account noted for a pane follows the agent that really runs in
+    /// it, but not while imkr restarts that agent in another account: until
+    /// the new one runs, the old one in front would take the switch back
+    /// (#1973).
+    #[test]
+    fn a_pane_follows_its_agents_account_but_not_during_a_switch() {
+        let base =
+            crate::testdir::root().join(format!("imkr-follow-account-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let store = crate::account::Store {
+            root: base.join("state/accounts"),
+            home: base.join("home"),
+        };
+        for name in ["alpha", "beta"] {
+            store
+                .add(crate::account::Account {
+                    name: name.into(),
+                    tool: "claude".into(),
+                    ..crate::account::Account::default()
+                })
+                .unwrap();
+        }
+        // An agent started by hand in beta, in a pane noted as alpha.
+        let claude = base.join("claude");
+        std::fs::write(&claude, "#!/bin/sh\nwhile :; do sleep 1; done\n").unwrap();
+        std::fs::set_permissions(&claude, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+        let (events, rx) = std::sync::mpsc::channel();
+        std::mem::forget(rx);
+        let script = format!(
+            "CLAUDE_CONFIG_DIR={} exec {}",
+            store.root.join("claude/beta").display(),
+            claude.display()
+        );
+        let mut pane = crate::pane::Pane::spawn(
+            crate::pane::Spawn {
+                id: 7,
+                rows: 12,
+                cols: 60,
+                cwd: None,
+                command: &["sh".to_owned(), "-c".to_owned(), script],
+                socket: std::path::Path::new("/nonexistent/imkr-test.sock"),
+                accounts: &std::collections::BTreeMap::default(),
+            },
+            events,
+        )
+        .unwrap();
+        let start = std::time::Instant::now();
+        while pane.program().as_deref() != Some("claude") {
+            assert!(start.elapsed().as_secs() < 10, "the agent never started");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        pane.accounts.insert("claude".into(), "alpha".into());
+        let (mut app, _rx) = super::super::App::for_test();
+        app.panes.insert(7, pane);
+        // imkr switches it to alpha: the agent in beta is still in front.
+        app.switching.insert(
+            7,
+            super::super::Switch {
+                line: String::new(),
+                shown: "alpha".into(),
+                tool: "claude".into(),
+                account: "alpha".into(),
+                since: std::time::Instant::now(),
+                told: false,
+            },
+        );
+        app.follow_accounts(&store);
+        assert_eq!(
+            app.panes[&7].accounts.get("claude").map(String::as_str),
+            Some("alpha")
+        );
+        app.switching.clear();
+        app.resumed.insert(
+            7,
+            ("alpha".into(), "claude".into(), std::time::Instant::now()),
+        );
+        app.follow_accounts(&store);
+        assert_eq!(
+            app.panes[&7].accounts.get("claude").map(String::as_str),
+            Some("alpha")
+        );
+        // No switch under way: the agent's own account counts.
+        app.resumed.clear();
+        app.follow_accounts(&store);
+        assert_eq!(
+            app.panes[&7].accounts.get("claude").map(String::as_str),
+            Some("beta")
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     /// A /login in a keeper can move its account to another person; every
     /// bee in it goes with it, unsaid. A change of

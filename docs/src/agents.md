@@ -274,7 +274,9 @@ machines, without logins: log in there once with `imkr account login NAME`.
 
 Every agent's frame says what it runs on, after its state: `claude ✢ working · alice · opus 5.5`
 (the subscription by its address before the @, then the model), or `· Ollama · qwen3-coder` for a
-provider.
+provider. The account named there, in `imkr list` and `imkr agents` and to the Wabe is the one
+the agent's own process runs in, by its `CLAUDE_CONFIG_DIR` or `CODEX_HOME`: an agent started by
+hand in another account (`imkr account run`, plain `claude` after a switch) is named in that one.
 
 `Ctrl+B k` starts an agent and asks which account it runs in: every account of Claude Code and
 Codex (those installed), logged out ones marked, the default selected; Enter or its number starts

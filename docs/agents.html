@@ -422,7 +422,9 @@ it started in, also when the default changes later. <code>imkr settings sync</co
 machines, without logins: log in there once with <code>imkr account login NAME</code>.</p>
 <p>Every agent's frame says what it runs on, after its state: <code>claude ✢ working · alice · opus 5.5</code>
 (the subscription by its address before the @, then the model), or <code>· Ollama · qwen3-coder</code> for a
-provider.</p>
+provider. The account named there, in <code>imkr list</code> and <code>imkr agents</code> and to the Wabe is the one
+the agent's own process runs in, by its <code>CLAUDE_CONFIG_DIR</code> or <code>CODEX_HOME</code>: an agent started by
+hand in another account (<code>imkr account run</code>, plain <code>claude</code> after a switch) is named in that one.</p>
 <p><code>Ctrl+B k</code> starts an agent and asks which account it runs in: every account of Claude Code and
 Codex (those installed), logged out ones marked, the default selected; Enter or its number starts
 it. With only one account logged in, it starts right away. It starts in the focused pane, or in a

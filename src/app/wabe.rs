@@ -59,6 +59,12 @@ impl App {
                     session: id,
                 } => {
                     let started = crate::platform::started_at(pid);
+                    // The account is the agent's own, not the one imkr
+                    // noted for the pane: it may have been started by
+                    // hand in another (#1973).
+                    if let Ok(store) = crate::account::Store::here() {
+                        self.follow_account(pane, &tool, &store);
+                    }
                     Report {
                         ereignis: Event::Start,
                         anbieter_sitzung: id,
