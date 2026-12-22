@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- An agent started by the agent of a pane (#1972) — a `codex exec` run by Claude Code, or a
+  Claude started by Codex — inherits `IMKR_PANE`, and its hooks reported to that pane as if they
+  were the pane's agent. Measured: the pane took the child's session (the one a restart resumes),
+  showed done while Claude worked on, handed Claude's waiting messages to the Codex, and the Wabe
+  was told that Claude's session ended and a Claude with Codex's session began. `imkr status` now
+  tells the server which agent's hook it is (`--agent`, else Claude Code when the hook names its
+  event), and the server drops the report and hands no mail when that is another agent than the
+  one running in the pane. A hook that does not say (pi, an `imkr status` of an older install) and
+  a pane whose agent imkr does not recognise by itself (an `extra_agents` alias, `timeout 300
+  codex`) are taken as before; old and new `imkr status` and server work with each other.
+
 ## 0.21.216 — 2026-12-20
 
 (0.21.215 was tagged but never released: a new test failed in CI; this is the same change with that test fixed.)

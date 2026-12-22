@@ -43,6 +43,7 @@ pub fn status(args: &[String]) -> Result<()> {
             .and_then(|hook| hook[name].as_str())
             .map(str::to_owned)
     };
+    let agent = hook_agent(from.as_deref(), hook.as_ref());
     let _ = client::request(Request::Status {
         pane,
         state,
@@ -55,6 +56,7 @@ pub fn status(args: &[String]) -> Result<()> {
         // What the agent took, so a typed message can be proven to have
         // gone off instead of merely counted.
         prompt: field("prompt"),
+        agent: agent.clone(),
     });
     // The same call fetches the messages waiting for this pane and puts
     // them in front of the agent itself, so nothing is typed into the line
@@ -62,7 +64,7 @@ pub fn status(args: &[String]) -> Result<()> {
     // pi's extension sends no `hook_event_name`.
     if hook_takes_mail(from.as_deref())
         && let Some(hook) = &hook
-        && let Some(json) = mail_for_hook(hook, pane)
+        && let Some(json) = mail_for_hook(hook, pane, agent)
     {
         println!("{json}");
     }
@@ -88,6 +90,20 @@ const MAIL_EVENTS: &[&str] = &["Stop", "UserPromptSubmit"];
 /// mail and keeps the typed delivery.
 const HOOK_MAIL_AGENTS: &[&str] = &["claude", "codex"];
 
+/// The agent a hook speaks for, so the server can tell it from the pane's
+/// own (`Request::Status::agent`): `--agent` where the hook names it
+/// (Codex's do), else Claude Code when it names its event — the hooks
+/// `imkr hooks --install` writes for Claude Code pass no `--agent`. pi's
+/// extension passes neither, nor does a hand-run `imkr status`: `None`,
+/// which the server takes as it always did.
+fn hook_agent(from: Option<&str>, hook: Option<&serde_json::Value>) -> Option<String> {
+    if let Some(from) = from {
+        return Some(from.to_owned());
+    }
+    hook.is_some_and(|hook| hook["hook_event_name"].is_string())
+        .then(|| "claude".to_owned())
+}
+
 /// Whether the hook of `agent` (`--agent`, none = Claude Code) fetches
 /// the messages waiting for its pane.
 fn hook_takes_mail(agent: Option<&str>) -> bool {
@@ -96,7 +112,7 @@ fn hook_takes_mail(agent: Option<&str>) -> bool {
 
 /// What a hook has to print so its agent sees the messages waiting for
 /// `pane`, or `None` for an event that does not carry them or no mail.
-fn mail_for_hook(hook: &serde_json::Value, pane: PaneId) -> Option<String> {
+fn mail_for_hook(hook: &serde_json::Value, pane: PaneId, agent: Option<String>) -> Option<String> {
     let event = hook["hook_event_name"].as_str()?;
     if !MAIL_EVENTS.contains(&event) {
         return None;
@@ -105,7 +121,12 @@ fn mail_for_hook(hook: &serde_json::Value, pane: PaneId) -> Option<String> {
     // The line about bees that stopped rides along with the user's prompt,
     // never with `Stop`: there it would come back as a turn of its own.
     let digest = event == "UserPromptSubmit";
-    let reply = client::request(Request::TakeMail { pane, digest }).ok()?;
+    let reply = client::request(Request::TakeMail {
+        pane,
+        digest,
+        agent,
+    })
+    .ok()?;
     let messages: Vec<String> = reply["messages"]
         .as_array()?
         .iter()
@@ -225,6 +246,23 @@ mod tests {
         assert!(hook_takes_mail(Some("claude")));
         assert!(hook_takes_mail(Some("codex")));
         assert!(!hook_takes_mail(Some("pi")));
+    }
+
+    /// Who a hook speaks for: what `--agent` says, else Claude Code when
+    /// the hook names its event; pi and a hand-run `imkr status` say
+    /// nothing (#1972).
+    #[test]
+    fn a_hook_says_which_agent_it_is() {
+        let claude = serde_json::json!({"hook_event_name": "Stop", "session_id": "s"});
+        let pi = serde_json::json!({"session_id": "s"});
+        assert_eq!(
+            hook_agent(Some("codex"), Some(&claude)).as_deref(),
+            Some("codex")
+        );
+        assert_eq!(hook_agent(None, Some(&claude)).as_deref(), Some("claude"));
+        assert_eq!(hook_agent(None, Some(&pi)), None);
+        assert_eq!(hook_agent(None, None), None);
+        assert_eq!(hook_agent(Some("pi"), None).as_deref(), Some("pi"));
     }
 
     fn args(list: &[&str]) -> Vec<String> {

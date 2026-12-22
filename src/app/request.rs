@@ -101,6 +101,33 @@ fn handed_done(reported: Option<AgentState>) -> bool {
     reported.is_some()
 }
 
+/// Whether a hook of agent `hook` speaks for another agent than `pane`,
+/// the one running in the pane. An agent that the pane's agent started
+/// inherits `IMKR_PANE`, and its hooks report to the pane: measured with a
+/// `codex exec` run by Claude Code (#1972), which gave the pane Codex's
+/// session, made it look done while Claude worked on, took its mail and
+/// had the Wabe told that Claude's session ended. Only two names that
+/// differ prove it: a hook that does not say who it is (pi, an older imkr)
+/// and a pane whose agent imkr does not recognise by itself (`timeout 300
+/// codex`, a shell in front, an alias from `extra_agents`) are taken as
+/// before.
+fn foreign(hook: Option<&str>, pane: Option<&str>) -> bool {
+    matches!((hook, pane), (Some(hook), Some(pane)) if hook != pane)
+}
+
+impl App {
+    /// The agent of `pane` when a hook of `agent` is not its own and must
+    /// change nothing there, see `foreign`.
+    fn foreign_hook(&self, pane: PaneId, agent: Option<&str>) -> Option<String> {
+        let p = self.panes.get(&pane)?;
+        if p.remote_agent().is_some() {
+            return None;
+        }
+        let own = crate::agent::known_agent(&p.foreground_argv());
+        foreign(agent, own).then(|| own.unwrap_or_default().to_owned())
+    }
+}
+
 /// Who typed with `Request::Send` when the request does not say: an older
 /// imkr that did not send it, or a caller that left it out.
 const UNKNOWN_SENDER: &str = "an unknown sender";
@@ -338,6 +365,7 @@ impl App {
                 reason,
                 event,
                 prompt,
+                agent,
             } => {
                 // An agent in a pane that moved on still reports here.
                 if let Some((socket, there)) = self.moved.get(&pane).cloned() {
@@ -349,9 +377,13 @@ impl App {
                         reason,
                         event,
                         prompt,
+                        agent,
                     };
                     thread::spawn(move || crate::client::request_at(&socket, request));
                     return Ok(serde_json::json!({ "pane": pane, "moved": true }));
+                }
+                if let Some(other) = self.foreign_hook(pane, agent.as_deref()) {
+                    return Ok(serde_json::json!({ "pane": pane, "ignored": other }));
                 }
                 let p = self.panes.get_mut(&pane).ok_or(format!("no pane {pane}"))?;
                 p.reported = state;
@@ -486,7 +518,16 @@ impl App {
                 self.note_mail(pane, &to, true, &text);
                 Ok(serde_json::json!({}))
             }
-            Request::TakeMail { pane, digest } => self.take_mail(pane, digest),
+            Request::TakeMail {
+                pane,
+                digest,
+                agent,
+            } => {
+                if self.foreign_hook(pane, agent.as_deref()).is_some() {
+                    return Ok(serde_json::json!({ "pane": pane, "messages": [] }));
+                }
+                self.take_mail(pane, digest)
+            }
             Request::Overdue {
                 pane,
                 to,
@@ -1100,6 +1141,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use super::foreign;
     use crate::agent::AgentState;
     use crate::protocol::{NoteEdit, Request};
 
@@ -1116,6 +1158,20 @@ mod tests {
         app
     }
 
+    /// Only two agent names that differ make a hook a stranger's (#1972):
+    /// a hook that does not say (pi, an older imkr) and a pane whose agent
+    /// imkr does not recognise keep being taken.
+    #[test]
+    fn only_another_named_agent_is_a_strangers_hook() {
+        assert!(foreign(Some("codex"), Some("claude")));
+        assert!(foreign(Some("claude"), Some("codex")));
+        assert!(!foreign(Some("codex"), Some("codex")));
+        assert!(!foreign(Some("claude"), Some("claude")));
+        assert!(!foreign(None, Some("claude")));
+        assert!(!foreign(Some("codex"), None));
+        assert!(!foreign(None, None));
+    }
+
     /// An agent leaves right after its `SessionEnd` hook, often before the
     /// server looks at its agents again: its end is told all the same.
     #[test]
@@ -1129,6 +1185,7 @@ mod tests {
             reason: None,
             event: Some(event.into()),
             prompt: None,
+            agent: None,
         };
         app.request(status(Some(AgentState::Idle), "SessionStart"))
             .unwrap();
