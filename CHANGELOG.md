@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- A session closed on purpose and started again under its name comes back with its layout and
+  agents, instead of an empty session of that name (#1983). A plain `imkr` on another machine
+  whose last place was the closed session ran `imkr -s NAME proxy --start` here and got a shell
+  in `~` without Claude; when that one ended it pushed the closed session into the archive under
+  another id, and opening the session by its name brought the shell back. The same held for
+  `imkr -s NAME` here and for moving a window to a closed session's name.
+- `Ctrl+B S`, `imkr ls` and `imkr archive` show for every session that does not run, and every
+  archive entry, its id and what comes back with it (`claude`, `shell only`): a closed session
+  and an archived one of the same name looked alike.
+
 ## 0.21.219 — 2026-12-23
 
 - 0.21.218 was tagged but never published: a new test of its #1974 change hung on macOS and on

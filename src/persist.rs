@@ -94,6 +94,30 @@ pub struct Note {
 }
 
 impl Saved {
+    /// What comes back with it, to tell sessions of one name apart in a
+    /// list: its agents (`claude`, `claude, codex`) or `shell only`.
+    pub fn agents_said(&self) -> String {
+        let agents: std::collections::BTreeSet<&str> = self
+            .panes
+            .values()
+            .filter_map(|pane| pane.agent.as_deref())
+            .collect();
+        if agents.is_empty() {
+            "shell only".to_owned()
+        } else {
+            agents.into_iter().collect::<Vec<_>>().join(", ")
+        }
+    }
+
+    /// `agents_said` after its id, as `revive` and `forget` take it, when it
+    /// has one: `0123456789ab · claude`.
+    pub fn summary(&self) -> String {
+        match &self.id {
+            Some(id) => format!("{id} · {}", self.agents_said()),
+            None => self.agents_said(),
+        }
+    }
+
     pub fn new(
         active: u8,
         workspaces: BTreeMap<u8, Workspace>,
@@ -504,22 +528,40 @@ fn follow_rename_in(
 /// server starting for it restores. A stopped session has one already.
 pub fn revive(name: &str) -> Result<()> {
     let path = path_for(name)?;
-    if path.exists() {
+    if path.exists() || revive_closed(name, &path)? {
         return Ok(());
-    }
-    // Out of `last` for good: it runs again, and when it ends it goes back
-    // in as itself, not beside an old copy of itself.
-    if let Some(mut hive) = load_hive(LAST)?
-        && let Some(session) = hive.sessions.remove(name)
-    {
-        write(&path, &to_json(&session.layout)?)?;
-        hive.hive_of.remove(name);
-        return write_hive(LAST, &hive).map(|_| ());
     }
     // Older ones are in the archive; back out of it, it is a session again.
     let entry = unarchive(name)?
         .with_context(|| format!("{name} is not among the closed or archived sessions"))?;
     write(&path, &to_json(&entry.layout)?)
+}
+
+/// `revive` from the hive `last` alone, into the state file `path`: true
+/// when session `name` was closed there and has its state file again. False
+/// when it has one already or is not in `last`; the archive is left alone.
+///
+/// A server starting under a closed session's name calls it: before, it
+/// started an empty session of that name (a bare `imkr` going back to the
+/// last place, `imkr -s NAME proxy --start` from another machine), and
+/// when that one ended it pushed the closed one, agent and all, into the
+/// archive under a new id (#1983).
+pub fn revive_closed(name: &str, path: &Path) -> Result<bool> {
+    if path.exists() {
+        return Ok(false);
+    }
+    // Out of `last` for good: it runs again, and when it ends it goes back
+    // in as itself, not beside an old copy of itself.
+    let Some(mut hive) = load_hive(LAST)? else {
+        return Ok(false);
+    };
+    let Some(session) = hive.sessions.remove(name) else {
+        return Ok(false);
+    };
+    write(path, &to_json(&session.layout)?)?;
+    hive.hive_of.remove(name);
+    write_hive(LAST, &hive)?;
+    Ok(true)
 }
 
 /// Forgets session `name` that does not run: its state file and its place
@@ -744,6 +786,11 @@ impl Archived {
             Some(id) => id.clone(),
             None => format!("{}-{}", self.name, self.saved_at),
         }
+    }
+
+    /// Its id and agents, see `Saved::summary`.
+    pub fn summary(&self) -> String {
+        format!("{} · {}", self.id(), self.layout.agents_said())
     }
 }
 
@@ -1729,6 +1776,39 @@ mod tests {
                 .contains_key("web")
         );
         fs::remove_file(path_for("web").unwrap()).unwrap();
+
+        // What a server starting under a name takes (#1983): from `last`
+        // only. An archived one stays there, the name starts empty.
+        let mut old = closed.clone();
+        old.id = Some("cccccccccccc".into());
+        keep_in_last("docs", old).unwrap();
+        set_aside("docs").unwrap();
+        let docs = path_for("docs").unwrap();
+        assert!(!revive_closed("docs", &docs).unwrap());
+        assert!(!docs.exists(), "an archived session came back on its own");
+        assert!(archived_by_id("cccccccccccc").is_some());
+        // A state file there already is the session's own: kept, and the
+        // closed one stays in `last`.
+        keep_in_last("web", closed.clone()).unwrap();
+        let web = path_for("web").unwrap();
+        write(&web, &to_json(&with_id(Some("dddddddddddd"))).unwrap()).unwrap();
+        assert!(!revive_closed("web", &web).unwrap());
+        assert_eq!(
+            load(&web).unwrap().unwrap().id.as_deref(),
+            Some("dddddddddddd")
+        );
+        assert!(
+            load_hive(LAST)
+                .unwrap()
+                .unwrap()
+                .sessions
+                .contains_key("web")
+        );
+        fs::remove_file(&web).unwrap();
+        // Closed: back into the path asked for, out of `last`.
+        assert!(revive_closed("web", &web).unwrap());
+        assert_eq!(load(&web).unwrap().unwrap().id, closed.id);
+        fs::remove_file(&web).unwrap();
 
         // SAFETY: test only: these variables are read by this test's code alone.
         unsafe { std::env::remove_var("XDG_STATE_HOME") };

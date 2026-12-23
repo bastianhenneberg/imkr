@@ -662,6 +662,7 @@ pub fn local_sessions() -> Vec<SessionInfo> {
             windows: dormant.layout.workspaces.len(),
             dormant: Some(if dormant.closed { "closed" } else { "stopped" }.to_owned()),
             dormant_since: dormant.since,
+            saved: dormant.layout.summary(),
             by: dormant.layout.by.clone().unwrap_or_default(),
             keeper: dormant.layout.keeper,
             later: dormant.layout.later.clone(),

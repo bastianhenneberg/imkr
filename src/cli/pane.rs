@@ -65,8 +65,13 @@ pub fn ls(args: &[String]) -> Result<()> {
             } else {
                 format!(" · by {}", info.by)
             };
+            let saved = if info.saved.is_empty() {
+                String::new()
+            } else {
+                format!(" · {}", info.saved)
+            };
             println!(
-                "◌ {name:<16} {label}, {} panes in {} windows{by} · `imkr revive {}` brings it back",
+                "◌ {name:<16} {label}, {} panes in {} windows{saved}{by} · `imkr revive {}` brings it back",
                 info.panes, info.windows, info.name
             );
             continue;

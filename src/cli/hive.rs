@@ -183,7 +183,7 @@ pub fn archive(args: &[String]) -> Result<()> {
                     "{:<14} {:<20} {hive:<14} {when:<12} {}",
                     machine,
                     entry.name,
-                    entry.id()
+                    entry.summary()
                 );
             };
             let here = crate::protocol::machine_name();

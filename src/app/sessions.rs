@@ -52,10 +52,17 @@ struct SessionLook<'a> {
 fn listed_entry(infos: &[protocol::SessionInfo], place: Place, hint: String) -> SessionEntry {
     let info = infos.iter().find(|s| s.name == place.name);
     let agents = info.map_or_default(|s| s.agents.clone());
-    // "stopped 21:57 · 2 windows" for a session that does not run.
+    // "stopped 21:57 · 0123456789ab · claude · 2 windows" for a session
+    // that does not run: an archived one of the same name looks alike
+    // otherwise (#1983).
     let dormant = info.and_then(|info| {
         let label = info.dormant_label()?;
-        Some(format!("{label} · {} windows", info.windows))
+        let saved = if info.saved.is_empty() {
+            String::new()
+        } else {
+            format!(" · {}", info.saved)
+        };
+        Some(format!("{label}{saved} · {} windows", info.windows))
     });
     let quiet = info.and_then(protocol::SessionInfo::quiet_for);
     let by = info.map(|s| s.by.clone()).filter(|by| !by.is_empty());
@@ -169,6 +176,7 @@ fn archive_entries(
         }
         let day = protocol::chrono_like(entry.saved_at).unwrap_or_default();
         let hive = entry.hive.as_deref().unwrap_or("no hive");
+        let summary = entry.summary();
         let machine = host.clone().unwrap_or_else(|| here.clone());
         archive_of.insert(key, format!("▣ {hive} · {machine}"));
         entries.push((
@@ -179,7 +187,11 @@ fn archive_entries(
             },
             String::new(),
             BTreeMap::new(),
-            Some(format!("archived {day}").trim_end().to_owned()),
+            Some(if day.is_empty() {
+                format!("archived · {summary}")
+            } else {
+                format!("archived {day} · {summary}")
+            }),
             None,
             None,
         ));
@@ -1586,6 +1598,60 @@ mod tests {
     use super::is_old_session;
     use crate::app::App;
     use crate::protocol;
+
+    /// A layout with one pane, `agent` in it, saved under `id`.
+    fn layout(id: &str, agent: Option<&str>) -> crate::persist::Saved {
+        let pane = crate::persist::SavedPane {
+            agent: agent.map(str::to_owned),
+            ..Default::default()
+        };
+        let mut saved = crate::persist::Saved::new(
+            1,
+            std::collections::BTreeMap::from([(1, crate::workspace::Workspace::new(0))]),
+            std::collections::BTreeMap::from([(0, pane)]),
+        );
+        saved.id = Some(id.to_owned());
+        saved
+    }
+
+    /// #1983: a closed session of a name and an archived one of the same
+    /// name looked alike in `Ctrl+B S`; the shell-only one was opened and
+    /// the one with Claude stayed in the archive. Each says its id and
+    /// whether an agent comes back with it.
+    #[test]
+    fn closed_and_archived_rows_of_one_name_say_their_id_and_agents() {
+        let closed = protocol::SessionInfo {
+            name: "umstellung".into(),
+            windows: 1,
+            dormant: Some("closed".into()),
+            saved: layout("b4aca4b00da2", None).summary(),
+            ..Default::default()
+        };
+        let place = super::Place {
+            name: "umstellung".into(),
+            ..Default::default()
+        };
+        let (.., dormant, _, _) = super::listed_entry(&[closed], place, String::new());
+        assert_eq!(
+            dormant.as_deref(),
+            Some("closed · b4aca4b00da2 · shell only · 1 windows")
+        );
+
+        let archived = crate::persist::Archived {
+            name: "umstellung".into(),
+            hive: None,
+            saved_at: 0,
+            layout: layout("92a9fe743266", Some("claude")),
+        };
+        let mut groups = std::collections::BTreeMap::new();
+        let entries = super::archive_entries(
+            &super::Places::default(),
+            vec![(None, archived)],
+            &mut groups,
+        );
+        let (_, _, _, said, ..) = &entries[0];
+        assert_eq!(said.as_deref(), Some("archived · 92a9fe743266 · claude"));
+    }
 
     /// A session started for a pane of rusty-claw follows it when it is
     /// renamed, twice; one started for another session or machine stays.

@@ -430,9 +430,23 @@ impl App {
         app.watched_hosts.lock_ok().clone_from(&app.config.hosts);
         super::feed::watch_places(Arc::clone(&app.places), Arc::clone(&app.watched_hosts));
         keep_remote_running();
-        match handover {
-            Some(handover) => app.adopt(handover),
-            None => app.restore(),
+        if let Some(handover) = handover {
+            app.adopt(handover);
+        } else {
+            // Started under the name of a session closed on purpose, by
+            // whatever started it: that session comes back, as it does
+            // when chosen in the list, not an empty one beside it.
+            let name = protocol::session_name();
+            let revived = app
+                .state_path
+                .as_deref()
+                .map_or(Ok(false), |path| persist::revive_closed(&name, path));
+            match revived {
+                Ok(true) => eprintln!("{name} was closed: brought back from the hive last"),
+                Ok(false) => {}
+                Err(e) => eprintln!("could not bring back the closed {name}: {e:#}"),
+            }
+            app.restore();
         }
         if app.panes.is_empty() {
             app.start_fresh()?;
