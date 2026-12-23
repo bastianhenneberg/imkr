@@ -105,8 +105,12 @@ impl World {
                         let Ok(line) = line else { return };
                         let value: serde_json::Value = serde_json::from_str(&line).unwrap();
                         let answer = match value.get("id") {
-                            Some(id) => format!("{{\"id\":{id},\"ok\":{{\"sitzung\":null}}}}\n"),
-                            None => "{\"wabe\":1,\"dienst\":\"0.2.0\"}\n".to_owned(),
+                            Some(id) => format!("{{\"id\":{id},\"ok\":{{\"session\":null}}}}\n"),
+                            // Protocol 2 only, as imkr speaks it.
+                            None if value["wabe"] == 2 && value["program"] == "imkr" => {
+                                "{\"wabe\":2,\"daemon\":\"0.8.0\",\"features\":[]}\n".to_owned()
+                            }
+                            None => panic!("not a hello of protocol 2: {value}"),
                         };
                         // Read is received, whether or not imkr still waits
                         // for the answer.
@@ -202,29 +206,29 @@ fn an_agent_in_a_pane_is_reported_with_its_pane_and_its_end() {
             .checked_duration_since(Instant::now())
             .unwrap_or_else(|| panic!("not every agent started: {agents:?}, {starts:?}"));
         let start = wait_for(&reports, left, |r| {
-            r["ereignis"] == "start" && r["anbieter_sitzung"].is_string()
+            r["event"] == "start" && r["provider_session"].is_string()
         })
         .unwrap_or_else(|seen| panic!("no start with a session; seen: {seen:?}"));
         starts.insert(
-            start["anbieter_sitzung"].as_str().unwrap().to_owned(),
+            start["provider_session"].as_str().unwrap().to_owned(),
             start,
         );
     }
     let mut addresses = HashSet::new();
     for (session, start) in &starts {
         let pid = session.strip_prefix("fake-").unwrap();
-        assert_eq!(start["op"], "sitzung.melden");
-        assert_eq!(start["werkzeug"], "claude");
+        assert_eq!(start["op"], "session.report");
+        assert_eq!(start["tool"], "claude");
         assert_eq!(start["pid"].to_string(), pid, "the agent's own process");
         assert!(start["proc_start"].as_u64().is_some(), "{start}");
-        let address = start["imkr_adresse"].as_str().unwrap().to_owned();
+        let address = start["imkr_address"].as_str().unwrap().to_owned();
         assert!(
             address.starts_with(&format!("claude@testhost:{SESSION}/")),
             "{address}"
         );
         assert!(addresses.insert(address), "one pane each: {starts:?}");
         // The standard account has no folder of its own: nothing to name.
-        assert!(start.get("konto_name").is_none(), "{start}");
+        assert!(start.get("account_name").is_none(), "{start}");
     }
     // One is killed: it says nothing of its end, and imkr does not say it
     // either. An end from imkr would count as a clean one; the Wabe sees
@@ -240,21 +244,18 @@ fn an_agent_in_a_pane_is_reported_with_its_pane_and_its_end() {
             .unwrap()
             .success()
     );
-    let after_kill = wait_for(&reports, Duration::from_secs(3), |r| {
-        r["ereignis"] == "ende"
-    });
+    let after_kill = wait_for(&reports, Duration::from_secs(3), |r| r["event"] == "end");
     assert!(
         after_kill.is_err(),
         "no end of a killed agent: {after_kill:?}"
     );
     // The other ends as an agent does, its pane the last: the server ends
-    // with it, and its end must still go out. The fake Wabe names no
-    // `kann`: no report of the clients reaches it.
+    // with it, and its end must still go out.
     std::fs::write(&stop, "").unwrap();
-    let end = wait_for(&reports, limit, |r| r["ereignis"] == "ende")
+    let end = wait_for(&reports, limit, |r| r["event"] == "end")
         .unwrap_or_else(|seen| panic!("no end of {clean}; seen: {seen:?}"));
-    assert_eq!(end["anbieter_sitzung"], clean.as_str(), "{end}");
-    assert_eq!(end["imkr_adresse"], starts[clean]["imkr_adresse"]);
+    assert_eq!(end["provider_session"], clean.as_str(), "{end}");
+    assert_eq!(end["imkr_address"], starts[clean]["imkr_address"]);
     assert!(end.get("pid").is_none(), "{end}");
     let late = wait_for(&reports, Duration::from_secs(2), |_| true);
     assert!(
@@ -305,16 +306,16 @@ fn an_agent_that_ran_before_the_wabe_is_reported_once_it_is_there() {
     let mut missing: HashSet<String> = agents.lines().map(session_of).collect();
     let mut opened = false;
     while !missing.is_empty() {
-        let start = wait_for(&reports, limit, |r| r["ereignis"] == "start")
+        let start = wait_for(&reports, limit, |r| r["event"] == "start")
             .unwrap_or_else(|seen| panic!("no start of {missing:?}; seen: {seen:?}"));
         // Pane 0 is the shell the server starts with, here an agent too: it
         // may be reported before the request that says who asked. The pane
         // that request opened always names them.
-        if start["imkr_adresse"] == format!("claude@testhost:{SESSION}/1") {
-            assert_eq!(start["imkr_auftraggeber"], "testhost:keeper/0", "{start}");
+        if start["imkr_address"] == format!("claude@testhost:{SESSION}/1") {
+            assert_eq!(start["imkr_principal"], "testhost:keeper/0", "{start}");
             opened = true;
         }
-        missing.remove(start["anbieter_sitzung"].as_str().unwrap_or_default());
+        missing.remove(start["provider_session"].as_str().unwrap_or_default());
     }
     assert!(opened, "the pane `new --by` opened is among them");
 }
@@ -379,16 +380,16 @@ fn an_agent_is_told_in_the_account_its_process_runs_in() {
             .checked_duration_since(Instant::now())
             .unwrap_or_else(|| panic!("not every agent started: {agents:?}, {starts:?}"));
         let start = wait_for(&reports, left, |r| {
-            r["ereignis"] == "start" && r["anbieter_sitzung"].is_string()
+            r["event"] == "start" && r["provider_session"].is_string()
         })
         .unwrap_or_else(|seen| panic!("no start with a session; seen: {seen:?}"));
         starts.insert(
-            start["anbieter_sitzung"].as_str().unwrap().to_owned(),
+            start["provider_session"].as_str().unwrap().to_owned(),
             start,
         );
     }
     for start in starts.values() {
-        assert_eq!(start["konto_name"], "beta", "{start}");
+        assert_eq!(start["account_name"], "beta", "{start}");
     }
     // Lists name it too.
     let until = Instant::now() + limit;

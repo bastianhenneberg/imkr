@@ -66,36 +66,36 @@ impl App {
                         self.follow_account(pane, &tool, &store);
                     }
                     Report {
-                        ereignis: Event::Start,
-                        anbieter_sitzung: id,
+                        event: Event::Start,
+                        provider_session: id,
                         // Only with its start time: a pid alone may by now
                         // name another process.
                         pid: started.map(|_| pid),
                         proc_start: started,
-                        ordner: self
+                        dir: self
                             .panes
                             .get(&pane)
                             .and_then(crate::pane::Pane::cwd)
                             .map(|dir| dir.to_string_lossy().into_owned()),
-                        imkr_adresse: address(&tool, pane),
-                        imkr_auftraggeber: self.by.clone(),
+                        imkr_address: address(&tool, pane),
+                        imkr_principal: self.by.clone(),
                         // imkr's name of the account, the last part of
                         // its folder: what the Wabe reads from the agent's
                         // CLAUDE_CONFIG_DIR. `standard` sets no folder.
-                        konto_name: self
+                        account_name: self
                             .panes
                             .get(&pane)
                             .and_then(|p| p.accounts.get(&tool).cloned())
                             .filter(|name| name != crate::account::STANDARD),
                         imkr_clients: None,
-                        werkzeug: tool,
+                        tool,
                     }
                 }
                 Change::End { tool, session: id } => Report {
-                    ereignis: Event::Ende,
-                    anbieter_sitzung: Some(id),
-                    imkr_adresse: address(&tool, pane),
-                    werkzeug: tool,
+                    event: Event::End,
+                    provider_session: Some(id),
+                    imkr_address: address(&tool, pane),
+                    tool,
                     ..Report::default()
                 },
             };
@@ -104,11 +104,11 @@ impl App {
         if tell_clients {
             for (pane, tool, id) in self.wabe_seen.sessions() {
                 self.wabe.send(Report {
-                    ereignis: Event::Aktiv,
-                    anbieter_sitzung: Some(id),
-                    imkr_adresse: address(&tool, pane),
+                    event: Event::Active,
+                    provider_session: Some(id),
+                    imkr_address: address(&tool, pane),
                     imkr_clients: Some(clients.clone()),
-                    werkzeug: tool,
+                    tool,
                     ..Report::default()
                 });
             }

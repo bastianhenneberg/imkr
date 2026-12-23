@@ -34,7 +34,7 @@ per account (#9352). A transcript names no account, every account's folder links
 The Wabe is the machine's own record of agent sessions, their time and their tokens (a service of
 its own, `wabe`). It sees each agent's process and transcript itself; what it cannot see is the
 pane an agent runs in and who started that imkr session. The imkr server tells it, over the
-Wabe's socket `$XDG_RUNTIME_DIR/wabe/wabe.sock` (`sitzung.melden`):
+Wabe's socket `$XDG_RUNTIME_DIR/wabe/wabe.sock` (`session.report`, protocol 2 of Wabe 0.8):
 
 - **start**: when an agent (Claude, Codex) appears in a pane, with its process and start time,
   the pane's address (`claude@machine:session/3`), who started the session (`by`, e.g. its
@@ -57,15 +57,19 @@ The Wabe takes the pane and the keeper only from an imkr it trusts, which a pers
 enters once, in a terminal:
 
 ```bash
-wabe melder eintragen imkr --exe "$(command -v imkr)"
+wabe reporter add imkr --exe "$(command -v imkr)"
 ```
 
 Until then the server log says once that the Wabe does not trust this imkr yet; the agents that
 already run appear there within a minute of the entry.
 
-Prepared, not sent yet: where the attached terminals are (`imkr_clients`, the machine a client
-switched over from, else its ssh address, else `lokal`), with `aktiv` on attach and detach. imkr
-sends it only to a Wabe that names `imkr_clients` in its handshake (`kann`).
+Where the attached terminals are (`imkr_clients`: the machine a client switched over from, else
+its ssh address, else `local`) goes with `active` on attach and detach.
+
+imkr speaks only protocol 2, the Wabe's English names, and needs Wabe 0.8 or later. A Wabe
+before 0.8 knows only protocol 1 and refuses imkr's handshake; imkr does not fall back to it.
+The server log then says once that the Wabe speaks only protocol 1, and the agents are reported
+once the Wabe is updated (starts are sent again as above).
 
 ## brain: a conversation, like Hermes
 

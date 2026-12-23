@@ -2,8 +2,9 @@
 //! tokens) when an agent starts and ends in a pane: with the pane's address,
 //! who started the imkr session and the account imkr started it in. The
 //! Wabe sees the agent's process and transcript itself; what it cannot see
-//! is which pane it runs in and for whom. Its protocol: `sitzung.melden` in
-//! the Wabe's `docs/protokoll.md`.
+//! is which pane it runs in and for whom. Its protocol: `session.report` in
+//! the Wabe's `docs/protocol.md`, protocol 2 only: a Wabe before 0.8 speaks
+//! only protocol 1 and gets nothing, see `warn_old_wabe`.
 //!
 //! Never in the way: the server hands each report to a thread of its own
 //! through a bounded queue and never waits, but for `LAST_FLUSH` at most
@@ -62,19 +63,19 @@ pub fn socket() -> Option<PathBuf> {
 pub enum Event {
     #[default]
     Start,
-    Aktiv,
-    Ende,
+    Active,
+    End,
 }
 
-/// One `sitzung.melden`, with the protocol's names.
+/// One `session.report`, with the names of protocol 2.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Report {
-    pub ereignis: Event,
+    pub event: Event,
     /// `claude` or `codex`.
-    pub werkzeug: String,
+    pub tool: String,
     /// The agent's own session id, once its hook told it.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub anbieter_sitzung: Option<String>,
+    pub provider_session: Option<String>,
     /// The agent's process. Only while it runs: the Wabe checks that it
     /// lives and has imkr among its ancestors.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -83,28 +84,26 @@ pub struct Report {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub proc_start: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub ordner: Option<String>,
+    pub dir: Option<String>,
     /// `claude@machine:session/3`.
-    pub imkr_adresse: String,
+    pub imkr_address: String,
     /// Who started this imkr session, e.g. its keeper.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub imkr_auftraggeber: Option<String>,
+    pub imkr_principal: Option<String>,
     /// The account imkr started the agent in.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub konto_name: Option<String>,
+    pub account_name: Option<String>,
     /// Where the terminals attached to the imkr session are, see
-    /// `client_host`: only to a Wabe that names `CLIENTS` among what it
-    /// takes (`kann` in its handshake), dropped for any other.
+    /// `client_host`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub imkr_clients: Option<Vec<String>>,
 }
 
-/// What a Wabe names in its handshake (`kann`) when it takes
-/// `imkr_clients`. The Wabe 0.2.0 does not.
-pub const CLIENTS: &str = "imkr_clients";
+/// The protocol imkr speaks: 2, with English names (Wabe 0.8 and later).
+pub const PROTOCOL: u64 = 2;
 
 /// A client on this machine, not over ssh.
-pub const LOCAL: &str = "lokal";
+pub const LOCAL: &str = "local";
 
 /// Where an attached terminal is: the machine it switched over from
 /// (`origin`), else the host it came in from over ssh (`SSH_CLIENT` of the
@@ -133,7 +132,7 @@ impl Report {
         let mut value = serde_json::to_value(self).unwrap_or_default();
         if let Some(map) = value.as_object_mut() {
             map.insert("id".into(), id.into());
-            map.insert("op".into(), "sitzung.melden".into());
+            map.insert("op".into(), "session.report".into());
         }
         format!("{value}\n")
     }
@@ -144,8 +143,8 @@ pub fn hello() -> String {
     format!(
         "{}\n",
         serde_json::json!({
-            "wabe": 1,
-            "programm": "imkr",
+            "wabe": PROTOCOL,
+            "program": "imkr",
             "version": env!("CARGO_PKG_VERSION"),
         })
     )
@@ -205,6 +204,7 @@ impl Reporter {
 
 static FULL: std::sync::Once = std::sync::Once::new();
 static REFUSED: std::sync::Once = std::sync::Once::new();
+static OLD: std::sync::Once = std::sync::Once::new();
 
 fn warn_once(once: &std::sync::Once, text: String) {
     once.call_once(|| eprintln!("{text}"));
@@ -215,8 +215,6 @@ struct Connection {
     stream: UnixStream,
     reader: BufReader<UnixStream>,
     used: Instant,
-    /// The Wabe takes `imkr_clients` (`CLIENTS`).
-    clients: bool,
 }
 
 fn run(socket: Option<PathBuf>, items: &Receiver<Item>) {
@@ -266,20 +264,15 @@ impl Wabe {
 
     /// Sends `report` once, within `LIMIT`, an end within `END_LIMIT`.
     fn send(&mut self, report: &Report) -> Outcome {
-        let limit = match report.ereignis {
-            Event::Ende => END_LIMIT,
-            Event::Start | Event::Aktiv => LIMIT,
+        let limit = match report.event {
+            Event::End => END_LIMIT,
+            Event::Start | Event::Active => LIMIT,
         };
         let deadline = Instant::now() + limit;
         let usable = self.connection.take().filter(|c| c.used.elapsed() <= IDLE);
         let Some(mut conn) = usable.or_else(|| open(&self.path, deadline).ok()) else {
             return Outcome::Unanswered;
         };
-        // A field the Wabe does not know would cost the whole report.
-        if report.imkr_clients.is_some() && !conn.clients {
-            self.connection = Some(conn);
-            return Outcome::Refused;
-        }
         self.id += 1;
         let Ok(answer) = exchange(&mut conn, &report.line(self.id), deadline) else {
             return Outcome::Unanswered;
@@ -290,7 +283,7 @@ impl Wabe {
         if answer.get("ok").is_some() {
             return Outcome::Taken;
         }
-        if answer["fehler"].to_string().contains("\"feld\"") {
+        if answer["error"]["code"] == "field" {
             warn_untrusted();
         }
         Outcome::Refused
@@ -305,7 +298,7 @@ fn warn_untrusted() {
         format!(
             "imkr: the Wabe does not trust this imkr yet, its agents are reported again until \
              it does. Unless imkr is entered there already, in a terminal: \
-             wabe melder eintragen imkr --exe {exe}"
+             wabe reporter add imkr --exe {exe}"
         ),
     );
 }
@@ -335,8 +328,8 @@ struct Waiting {
 impl Waiting {
     /// Sends a new `report`, and keeps it if it is a start not taken.
     fn report(&mut self, wabe: &mut Wabe, report: Report) {
-        let pane = report.imkr_adresse.clone();
-        if report.ereignis == Event::Aktiv {
+        let pane = report.imkr_address.clone();
+        if report.event == Event::Active {
             match self.starts.get_mut(&pane) {
                 Some(untold) => untold.clients = Some(report),
                 None => {
@@ -347,7 +340,7 @@ impl Waiting {
         }
         self.starts.remove(&pane);
         let outcome = wabe.send(&report);
-        if outcome != Outcome::Taken && report.ereignis == Event::Start && still_runs(&report) {
+        if outcome != Outcome::Taken && report.event == Event::Start && still_runs(&report) {
             let untold = Untold {
                 start: report,
                 clients: None,
@@ -412,24 +405,26 @@ fn open(path: &std::path::Path, deadline: Instant) -> std::io::Result<Connection
         stream,
         reader,
         used: Instant::now(),
-        clients: false,
     };
     let answer = exchange(&mut conn, &hello(), deadline)?;
     let answer: serde_json::Value =
         serde_json::from_str(&answer).map_err(|_| std::io::Error::other("no Wabe handshake"))?;
-    if answer.get("dienst").is_none() {
+    if answer["wabe"] != PROTOCOL || answer.get("daemon").is_none() {
+        warn_old_wabe();
         return Err(std::io::Error::other("no Wabe handshake"));
     }
-    conn.clients = takes_clients(&answer);
     Ok(conn)
 }
 
-/// Whether the Wabe's handshake answer names `CLIENTS` in `kann`.
-fn takes_clients(answer: &serde_json::Value) -> bool {
-    answer
-        .get("kann")
-        .and_then(serde_json::Value::as_array)
-        .is_some_and(|kann| kann.iter().any(|k| k == CLIENTS))
+/// A Wabe answered, but not with protocol 2: one before 0.8 refuses its
+/// hello. imkr does not fall back to protocol 1, which the Wabe drops.
+fn warn_old_wabe() {
+    warn_once(
+        &OLD,
+        "imkr: the Wabe speaks only protocol 1, imkr needs Wabe 0.8 or later; \
+         until then its agents are not reported"
+            .into(),
+    );
 }
 
 /// Writes `line` and reads one line back, both before `deadline`.
@@ -800,24 +795,24 @@ mod tests {
 
     fn report() -> Report {
         Report {
-            ereignis: Event::Start,
-            werkzeug: "claude".into(),
-            anbieter_sitzung: Some("5b0c9e7e-2a41-4d7a-9a5f-0f3b8e6c1d22".into()),
+            event: Event::Start,
+            tool: "claude".into(),
+            provider_session: Some("5b0c9e7e-2a41-4d7a-9a5f-0f3b8e6c1d22".into()),
             pid: Some(48211),
             proc_start: Some(912_345),
-            ordner: Some("/home/u/Development/wabe".into()),
-            imkr_adresse: "claude@codingmachine:wabe/3".into(),
-            imkr_auftraggeber: Some("claude@codingmachine:wabe/0".into()),
-            konto_name: Some("crewtex".into()),
+            dir: Some("/home/u/Development/wabe".into()),
+            imkr_address: "claude@codingmachine:wabe/3".into(),
+            imkr_principal: Some("codingmachine:wabe/0".into()),
+            account_name: Some("crewtex".into()),
             imkr_clients: None,
         }
     }
 
     #[test]
     fn a_report_is_the_protocols_example() {
-        // The example of `sitzung.melden` in the Wabe's docs/protokoll.md
-        // (v0.2.0), field for field.
-        let example = r#"{"id":1,"op":"sitzung.melden","ereignis":"start","werkzeug":"claude","anbieter_sitzung":"5b0c9e7e-2a41-4d7a-9a5f-0f3b8e6c1d22","pid":48211,"proc_start":912345,"ordner":"/home/u/Development/wabe","imkr_adresse":"claude@codingmachine:wabe/3","imkr_auftraggeber":"claude@codingmachine:wabe/0","konto_name":"crewtex"}"#;
+        // The example of `session.report` in the Wabe's docs/protocol.md
+        // (0.8.0, protocol 2), field for field.
+        let example = r#"{"id":1,"op":"session.report","event":"start","tool":"claude","provider_session":"5b0c9e7e-2a41-4d7a-9a5f-0f3b8e6c1d22","pid":48211,"proc_start":912345,"dir":"/home/u/Development/wabe","imkr_address":"claude@codingmachine:wabe/3","imkr_principal":"codingmachine:wabe/0","account_name":"crewtex"}"#;
         let line = report().line(1);
         assert!(line.ends_with('\n'));
         let sent: serde_json::Value = serde_json::from_str(&line).unwrap();
@@ -828,12 +823,12 @@ mod tests {
     #[test]
     fn an_end_names_no_process() {
         let end = Report {
-            ereignis: Event::Ende,
+            event: Event::End,
             pid: None,
             proc_start: None,
-            ordner: None,
-            imkr_auftraggeber: None,
-            konto_name: None,
+            dir: None,
+            imkr_principal: None,
+            account_name: None,
             ..report()
         };
         let sent: serde_json::Value = serde_json::from_str(&end.line(7)).unwrap();
@@ -841,11 +836,11 @@ mod tests {
             sent,
             serde_json::json!({
                 "id": 7,
-                "op": "sitzung.melden",
-                "ereignis": "ende",
-                "werkzeug": "claude",
-                "anbieter_sitzung": "5b0c9e7e-2a41-4d7a-9a5f-0f3b8e6c1d22",
-                "imkr_adresse": "claude@codingmachine:wabe/3",
+                "op": "session.report",
+                "event": "end",
+                "tool": "claude",
+                "provider_session": "5b0c9e7e-2a41-4d7a-9a5f-0f3b8e6c1d22",
+                "imkr_address": "claude@codingmachine:wabe/3",
             })
         );
     }
@@ -862,7 +857,7 @@ mod tests {
     /// A Wabe that shakes hands and answers every request, sending what it
     /// read, one connection after another, to the returned receiver.
     fn answering_wabe(path: &std::path::Path) -> Receiver<(usize, String)> {
-        wabe_answering_with(path, r#"{"wabe":1,"dienst":"0.2.0"}"#)
+        wabe_answering_with(path, r#"{"wabe":2,"daemon":"0.8.0","features":[]}"#)
     }
 
     /// `answering_wabe` with `hello` as its handshake answer.
@@ -880,7 +875,7 @@ mod tests {
                     let Ok(line) = line else { break };
                     let value: serde_json::Value = serde_json::from_str(&line).unwrap();
                     let answer = match value.get("id") {
-                        Some(id) => format!("{{\"id\":{id},\"ok\":{{\"sitzung\":null}}}}\n"),
+                        Some(id) => format!("{{\"id\":{id},\"ok\":{{\"session\":null}}}}\n"),
                         None => format!("{hello}\n"),
                     };
                     let _ = stream.write_all(answer.as_bytes());
@@ -900,7 +895,7 @@ mod tests {
         let reporter = Reporter::start(Some(path));
         reporter.send(report());
         reporter.send(Report {
-            ereignis: Event::Ende,
+            event: Event::End,
             ..report()
         });
         let wait = Duration::from_secs(10);
@@ -914,11 +909,11 @@ mod tests {
             lines.iter().all(|(n, _)| *n == 0),
             "one connection: {lines:?}"
         );
-        assert_eq!(lines[0].1["programm"], "imkr");
+        assert_eq!(lines[0].1["program"], "imkr");
         assert_eq!(lines[1].1["id"], 1);
-        assert_eq!(lines[1].1["ereignis"], "start");
+        assert_eq!(lines[1].1["event"], "start");
         assert_eq!(lines[2].1["id"], 2);
-        assert_eq!(lines[2].1["ereignis"], "ende");
+        assert_eq!(lines[2].1["event"], "end");
     }
 
     /// A Wabe at `path` that takes reports only while `trusts` is set, as
@@ -936,12 +931,12 @@ mod tests {
                 for line in reader.lines().map_while(Result::ok) {
                     let value: serde_json::Value = serde_json::from_str(&line).unwrap();
                     let answer = match value.get("id") {
-                        None => r#"{"wabe":1,"dienst":"0.3.0","kann":["imkr_clients"]}"#.to_owned(),
+                        None => r#"{"wabe":2,"daemon":"0.8.0","features":[]}"#.to_owned(),
                         Some(id) if trusts.load(std::sync::atomic::Ordering::SeqCst) => {
-                            format!(r#"{{"id":{id},"ok":{{"sitzung":null}}}}"#)
+                            format!(r#"{{"id":{id},"ok":{{"session":null}}}}"#)
                         }
                         Some(id) => format!(
-                            r#"{{"id":{id},"fehler":{{"code":"feld","text":"imkr_adresse"}}}}"#
+                            r#"{{"id":{id},"error":{{"code":"field","message":"imkr_address"}}}}"#
                         ),
                     };
                     if value.get("id").is_some() && tx.send(value).is_err() {
@@ -958,20 +953,20 @@ mod tests {
     fn start_of(pane: u32, id: &str) -> Report {
         let pid = std::process::id();
         Report {
-            anbieter_sitzung: Some(id.into()),
+            provider_session: Some(id.into()),
             pid: Some(pid),
             proc_start: crate::platform::started_at(pid),
-            imkr_adresse: format!("claude@host:s/{pane}"),
+            imkr_address: format!("claude@host:s/{pane}"),
             ..report()
         }
     }
 
     fn end_of(pane: u32, id: &str) -> Report {
         Report {
-            ereignis: Event::Ende,
-            anbieter_sitzung: Some(id.into()),
-            imkr_adresse: format!("claude@host:s/{pane}"),
-            werkzeug: "claude".into(),
+            event: Event::End,
+            provider_session: Some(id.into()),
+            imkr_address: format!("claude@host:s/{pane}"),
+            tool: "claude".into(),
             ..Report::default()
         }
     }
@@ -981,7 +976,7 @@ mod tests {
         seen.try_iter()
             .map(|r| {
                 let word = |key: &str| r[key].as_str().unwrap_or("-").to_owned();
-                format!("{} {}", word("ereignis"), word("anbieter_sitzung"))
+                format!("{} {}", word("event"), word("provider_session"))
             })
             .collect()
     }
@@ -1023,9 +1018,9 @@ mod tests {
         let first = seen.recv_timeout(wait).unwrap();
         trusts.store(true, std::sync::atomic::Ordering::SeqCst);
         let again = seen.recv_timeout(wait).expect("sent again");
-        assert_eq!(again["anbieter_sitzung"], "a");
-        assert_eq!(again["imkr_adresse"], first["imkr_adresse"]);
-        assert_eq!(again["imkr_auftraggeber"], first["imkr_auftraggeber"]);
+        assert_eq!(again["provider_session"], "a");
+        assert_eq!(again["imkr_address"], first["imkr_address"]);
+        assert_eq!(again["imkr_principal"], first["imkr_principal"]);
         // Taken: not once more.
         assert!(seen.recv_timeout(FIRST * 3).is_err());
     }
@@ -1039,9 +1034,9 @@ mod tests {
         let seen = answering_wabe(&path);
         let wait = Duration::from_secs(20);
         let (_, hello) = seen.recv_timeout(wait).expect("asked again");
-        assert!(hello.contains("programm"), "{hello}");
+        assert!(hello.contains(r#""program":"imkr""#), "{hello}");
         let (_, start) = seen.recv_timeout(wait).unwrap();
-        assert!(start.contains(r#""ereignis":"start""#), "{start}");
+        assert!(start.contains(r#""event":"start""#), "{start}");
     }
 
     #[test]
@@ -1056,14 +1051,14 @@ mod tests {
             let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
             lines.next();
             std::thread::sleep(LIMIT * 2);
-            let _ = stream.write_all(b"{\"wabe\":1,\"dienst\":\"0.2.0\"}\n");
+            let _ = stream.write_all(b"{\"wabe\":2,\"daemon\":\"0.8.0\",\"features\":[]}\n");
             if let Some(Ok(line)) = lines.next() {
                 let _ = tx.send(line);
             }
         });
         Reporter::start(Some(path)).send(end_of(0, "a"));
         let end = seen.recv_timeout(Duration::from_secs(10)).expect("the end");
-        assert!(end.contains(r#""ereignis":"ende""#), "{end}");
+        assert!(end.contains(r#""event":"end""#), "{end}");
     }
 
     #[test]
@@ -1078,7 +1073,7 @@ mod tests {
         waiting.send_again(&mut d.wabe);
         // Neither is sent again: the start would open the session again,
         // the end stretch it until now.
-        assert_eq!(told(&d.seen), ["start a", "ende a"]);
+        assert_eq!(told(&d.seen), ["start a", "end a"]);
     }
 
     #[test]
@@ -1158,14 +1153,14 @@ mod tests {
 
     #[test]
     fn the_clients_wait_for_their_sessions_start() {
-        // `aktiv` would open a session the Wabe does not know by its start.
+        // `active` would open a session the Wabe does not know by its start.
         let mut d = doubt("clients-wait");
         let mut waiting = Waiting::default();
         waiting.report(&mut d.wabe, start_of(0, "a"));
         waiting.report(
             &mut d.wabe,
             Report {
-                ereignis: Event::Aktiv,
+                event: Event::Active,
                 imkr_clients: Some(vec![LOCAL.into()]),
                 ..end_of(0, "a")
             },
@@ -1173,7 +1168,7 @@ mod tests {
         assert_eq!(told(&d.seen), ["start a"]);
         d.trust();
         waiting.send_again(&mut d.wabe);
-        assert_eq!(told(&d.seen), ["start a", "aktiv a"]);
+        assert_eq!(told(&d.seen), ["start a", "active a"]);
     }
 
     /// A report of the clients, then an end: what reaches a Wabe that
@@ -1183,18 +1178,18 @@ mod tests {
         let seen = wabe_answering_with(&path, hello);
         let reporter = Reporter::start(Some(path));
         reporter.send(Report {
-            ereignis: Event::Aktiv,
+            event: Event::Active,
             imkr_clients: Some(vec!["192.0.2.10".into(), LOCAL.into()]),
             ..report()
         });
         reporter.send(Report {
-            ereignis: Event::Ende,
+            event: Event::End,
             ..report()
         });
         let mut got = Vec::new();
         while let Ok((_, line)) = seen.recv_timeout(Duration::from_secs(10)) {
             let value: serde_json::Value = serde_json::from_str(&line).unwrap();
-            let done = value["ereignis"] == "ende";
+            let done = value["event"] == "end";
             got.push(value);
             if done {
                 break;
@@ -1204,21 +1199,18 @@ mod tests {
     }
 
     #[test]
-    fn clients_go_only_to_a_wabe_that_takes_them() {
-        // The Wabe 0.2.0 rejects a request with a field it does not know:
-        // the report of the clients stays here, what follows goes.
-        let old = clients_reaching("clients-old", r#"{"wabe":1,"dienst":"0.2.0"}"#);
-        let events: Vec<_> = old.iter().map(|v| v["ereignis"].clone()).collect();
-        assert_eq!(events, [serde_json::Value::Null, "ende".into()], "{old:?}");
+    fn clients_go_to_every_wabe_of_protocol_2() {
+        // Protocol 2 has `imkr_clients` from the start: `features` is
+        // empty, and nothing waits for a word in it.
         let new = clients_reaching(
             "clients-new",
-            r#"{"wabe":1,"dienst":"0.3.0","kann":["imkr_clients"]}"#,
+            r#"{"wabe":2,"daemon":"0.8.0","features":[]}"#,
         );
         assert_eq!(new.len(), 3, "{new:?}");
-        assert_eq!(new[1]["ereignis"], "aktiv");
+        assert_eq!(new[1]["event"], "active");
         assert_eq!(
             new[1]["imkr_clients"],
-            serde_json::json!(["192.0.2.10", "lokal"])
+            serde_json::json!(["192.0.2.10", "local"])
         );
     }
 
@@ -1280,7 +1272,7 @@ mod tests {
 
     #[test]
     fn a_dripping_wabe_costs_no_more_than_the_limit() {
-        let answer = Some("{\"wabe\":1,\"dienst\":\"0.2.0\"}\n");
+        let answer = Some("{\"wabe\":2,\"daemon\":\"0.8.0\",\"features\":[]}\n");
         let took = open_against("dripping", answer, Duration::from_millis(40));
         assert!(took < LIMIT + Duration::from_millis(150), "{took:?}");
     }
@@ -1320,9 +1312,80 @@ mod tests {
 
     #[test]
     fn the_handshake_names_imkr() {
+        // Protocol 2, as in the Wabe's docs/protocol.md: `program`, not
+        // protocol 1's `programm`.
         let hello: serde_json::Value = serde_json::from_str(&hello()).unwrap();
-        assert_eq!(hello["wabe"], 1);
-        assert_eq!(hello["programm"], "imkr");
-        assert_eq!(hello["version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(
+            hello,
+            serde_json::json!({
+                "wabe": 2,
+                "program": "imkr",
+                "version": env!("CARGO_PKG_VERSION"),
+            })
+        );
+    }
+
+    /// A Wabe before 0.8, which speaks only protocol 1: it refuses a hello
+    /// of protocol 2 (`program` is a field it does not know) and would
+    /// take one of protocol 1. Every line it reads goes to the receiver.
+    fn wabe_of_protocol_1(path: &std::path::Path) -> Receiver<serde_json::Value> {
+        let listener = std::os::unix::net::UnixListener::bind(path).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            while let Ok((mut stream, _)) = listener.accept() {
+                let reader = BufReader::new(stream.try_clone().unwrap());
+                for line in reader.lines().map_while(Result::ok) {
+                    let value: serde_json::Value = serde_json::from_str(&line).unwrap();
+                    let answer = if value["wabe"] == 1 && value.get("programm").is_some() {
+                        r#"{"wabe":1,"dienst":"0.7.4","kann":["imkr_clients"]}"#.to_owned()
+                    } else if let Some(id) = value.get("id") {
+                        format!(r#"{{"id":{id},"ok":{{"sitzung":null}}}}"#)
+                    } else {
+                        r#"{"id":0,"fehler":{"code":"form","text":"unbekanntes Feld"}}"#.to_owned()
+                    };
+                    if tx.send(value).is_err() {
+                        return;
+                    }
+                    let _ = stream.write_all(format!("{answer}\n").as_bytes());
+                }
+            }
+        });
+        rx
+    }
+
+    #[test]
+    fn a_wabe_of_protocol_1_gets_nothing() {
+        // No fall back to protocol 1: the Wabe drops it once nobody speaks
+        // it. A start waits and asks again, in protocol 2 only.
+        let path = socket_at("protocol-1");
+        let seen = wabe_of_protocol_1(&path);
+        let reporter = Reporter::start(Some(path));
+        reporter.send(start_of(0, "a"));
+        reporter.send(Report {
+            event: Event::Active,
+            imkr_clients: Some(vec![LOCAL.into()]),
+            ..end_of(1, "b")
+        });
+        reporter.send(end_of(2, "c"));
+        reporter.flush(Duration::from_secs(10));
+        // The first round and the start's next one, a second later.
+        std::thread::sleep(FIRST * 2);
+        reporter.flush(Duration::from_secs(10));
+        let lines: Vec<_> = seen.try_iter().collect();
+        assert!(lines.len() >= 2, "asked again: {lines:?}");
+        for line in &lines {
+            assert_eq!(line["wabe"], 2, "{line}");
+            assert_eq!(line["program"], "imkr", "{line}");
+            assert!(line.get("id").is_none(), "no request: {line}");
+        }
+        assert!(OLD.is_completed(), "the log says why, once");
+    }
+
+    #[test]
+    fn a_refused_field_asks_for_the_reporter_entry() {
+        // `field` is what the Wabe answers an imkr it does not trust yet.
+        let mut d = doubt("refused-field");
+        assert_eq!(d.wabe.send(&start_of(0, "a")), Outcome::Refused);
+        assert!(REFUSED.is_completed());
     }
 }
