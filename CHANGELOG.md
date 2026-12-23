@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.220 — 2026-12-23
 
 - A session closed on purpose and started again under its name comes back with its layout and
   agents, instead of an empty session of that name (#1983). A plain `imkr` on another machine
