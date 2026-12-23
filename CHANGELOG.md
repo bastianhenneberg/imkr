@@ -1,7 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.21.219 — 2026-12-23
 
+- 0.21.218 was tagged but never published: a new test of its #1974 change hung on macOS and on
+  GitHub's Linux runner (#1981; the test, not the product). 0.21.219 carries everything listed
+  under 0.21.218, with that test fixed.
 - macOS 27 shows nothing of the environment of Apple's own programs (`/bin/sh` and the like), so
   imkr cannot read the account of an agent that runs as one of them. Such a pane now KEEPS the
   account imkr noted for it instead of falling back to `standard` (#1982). Claude Code and Codex
