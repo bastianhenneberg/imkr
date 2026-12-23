@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.221 — 2026-12-23
 
 - Installing or upgrading imkr says how the machine's Wabe stands (#11837): install.sh,
   `imkr upgrade` and `imkr hosts sync` (per machine) print one line, whether the Wabe is there and
