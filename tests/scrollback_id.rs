@@ -506,3 +506,27 @@ fn history_kept_under_the_name_goes_into_the_archive_with_its_session() {
         world.screen("foo-2")
     );
 }
+
+/// An archived session from before ids, its history under the name, comes
+/// back by its name with it.
+#[test]
+fn history_of_an_archived_session_from_before_ids_comes_back_by_name() {
+    let world = World::new("oldarch");
+    stopped_the_old_way(&world, None);
+    let state = world.state();
+    let layout: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(state.join("foo.json")).unwrap()).unwrap();
+    std::fs::remove_file(state.join("foo.json")).unwrap();
+    let archive =
+        serde_json::json!([{"name": "foo", "saved_at": 1_797_960_000u64, "layout": layout}]);
+    std::fs::create_dir_all(state.join("saves")).unwrap();
+    std::fs::write(state.join("saves/.archive.json"), archive.to_string()).unwrap();
+    world.ok(&["revive", "foo"]);
+    assert!(
+        world.shows("foo", "MARK-LEGACY-HISTORY"),
+        "foo came back without its history: {}",
+        world.screen("foo")
+    );
+    // Under the id it is picked by in the archive.
+    assert!(state.join("scrollback/foo-1797960000/0.txt").exists());
+}
