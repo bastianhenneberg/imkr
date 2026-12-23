@@ -196,6 +196,12 @@ pub struct SessionInfo {
     /// When it stopped or was closed, seconds since 1970.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub dormant_since: u64,
+    /// For one that does not run: its id and what comes back with it,
+    /// `0123456789ab · claude` or `… · shell only` (`Saved::summary`), so
+    /// that it is told apart from an archived one of the same name. Empty
+    /// for running ones and from versions before.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub saved: String,
     /// Who had this session started, as an address (`laptop:imker/0`):
     /// an agent that orchestrates others opens sessions for them, and
     /// they belong under it in every list. Empty for a session

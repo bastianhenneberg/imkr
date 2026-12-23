@@ -600,11 +600,15 @@ back an empty copy of the ended one.</p>
 <p>Sessions that do not run are listed with <code>◌</code>, in <code>Ctrl+B S</code> as a group of their own after the
 running ones (<code>o</code> hides them and quiet ones) and in <code>imkr ls</code>; the sidebar shows running ones only:
 <em>stopped</em> ones (the machine restarted, or the server crashed) and <em>closed</em> ones (ended on
-purpose). Enter brings one back with its layout and agents, <code>x</code> forgets it. After the machine
+purpose). Each says its id and what comes back with it, its agents or <em>shell only</em>, so a closed
+session is told apart from an archived one of the same name. Enter brings one back with its
+layout and agents, <code>x</code> forgets it. Starting a session under the name of a closed one brings that
+one back as well, not an empty session beside it: <code>imkr -s NAME</code>, a plain <code>imkr</code> going back to
+it, a client on another machine. After the machine
 restarted, the first <code>imkr</code> brings back every session that ran when it went down, not just the
 one it goes to (setting <em>Restart all sessions after a reboot</em>); closed ones stay closed. From a
 shell:</p>
-<pre><code class="language-bash">imkr ls              # ◌ deckbox   stopped 21:57, 2 panes in 2 windows
+<pre><code class="language-bash">imkr ls              # ◌ deckbox   stopped 21:57, 2 panes in 2 windows · 3f09c2a1b4e7 · claude
 imkr revive deckbox  # back, without attaching
 imkr forget deckbox  # its saved layout is deleted
 </code></pre>

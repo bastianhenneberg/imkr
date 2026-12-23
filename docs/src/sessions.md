@@ -262,13 +262,17 @@ back an empty copy of the ended one.
 Sessions that do not run are listed with `◌`, in `Ctrl+B S` as a group of their own after the
 running ones (`o` hides them and quiet ones) and in `imkr ls`; the sidebar shows running ones only:
 *stopped* ones (the machine restarted, or the server crashed) and *closed* ones (ended on
-purpose). Enter brings one back with its layout and agents, `x` forgets it. After the machine
+purpose). Each says its id and what comes back with it, its agents or *shell only*, so a closed
+session is told apart from an archived one of the same name. Enter brings one back with its
+layout and agents, `x` forgets it. Starting a session under the name of a closed one brings that
+one back as well, not an empty session beside it: `imkr -s NAME`, a plain `imkr` going back to
+it, a client on another machine. After the machine
 restarted, the first `imkr` brings back every session that ran when it went down, not just the
 one it goes to (setting *Restart all sessions after a reboot*); closed ones stay closed. From a
 shell:
 
 ```bash
-imkr ls              # ◌ deckbox   stopped 21:57, 2 panes in 2 windows
+imkr ls              # ◌ deckbox   stopped 21:57, 2 panes in 2 windows · 3f09c2a1b4e7 · claude
 imkr revive deckbox  # back, without attaching
 imkr forget deckbox  # its saved layout is deleted
 ```

@@ -25,7 +25,8 @@ forgets it. It shows the archive of every machine, grouped by hive and machine
 still shows. Enter brings a session back where it was archived; if that machine does not answer,
 imkr asks whether to start it here instead, from its archived layout; once that machine answers
 again, it drops exactly that entry from its archive. `imkr archive` lists them
-all on the command line, each with its id. Sessions stopped by a crash or a reboot are not in
+all on the command line, each with its id and its agents (or *shell only*); the view shows the
+same. Sessions stopped by a crash or a reboot are not in
 `last` and always come back.
 
 A name is a label, not the session (#10630). Every session has an id of its own, so the archive
