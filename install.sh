@@ -83,6 +83,14 @@ install -m 755 "$tmp/$BIN" "$BIN_DIR/$BIN"
 installed=$("$BIN_DIR/$BIN" version 2>/dev/null || echo "$BIN")
 note "installed $installed to $BIN_DIR/$BIN"
 
+# How the Wabe stands, said by the new imkr itself: there and new enough,
+# too old, or missing. It installs no Wabe and never fails the install; a
+# release that does not know `imkr wabe` yet says nothing.
+wabe=$("$BIN_DIR/$BIN" wabe 2>/dev/null) || true
+case $wabe in
+wabe:*) note "$wabe" ;;
+esac
+
 case ":$PATH:" in
 *":$BIN_DIR:"*) ;;
 *) note "$BIN_DIR is not in PATH, add it: export PATH=\"$BIN_DIR:\$PATH\"" ;;

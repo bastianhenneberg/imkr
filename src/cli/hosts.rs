@@ -173,13 +173,14 @@ fn hosts_sync() -> Result<()> {
                 let result = match client::installed_on(&host) {
                     Err(e) => Err(e),
                     Ok(false) => client::install_on(&host, false)
-                        .map(|()| "installed the latest release".to_owned()),
+                        .map(|wabe| joined(&["installed the latest release", &wabe])),
                     Ok(true) => client::remote_output(&host, &["upgrade"], "").map(|out| {
                         out.lines()
                             .filter(|line| {
                                 line.contains("->")
                                     || line.contains("already")
                                     || line.contains("updated to")
+                                    || line.starts_with("wabe:")
                             })
                             .collect::<Vec<_>>()
                             .join("; ")
@@ -221,6 +222,16 @@ fn hosts_sync() -> Result<()> {
         bail!("not every machine is up to date");
     }
     Ok(())
+}
+
+/// The parts that say something, joined by `; `.
+fn joined(parts: &[&str]) -> String {
+    parts
+        .iter()
+        .filter(|part| !part.is_empty())
+        .copied()
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 /// The other machines: from the config, then the remembered ones.

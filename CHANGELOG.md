@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Installing or upgrading imkr says how the machine's Wabe stands (#11837): install.sh,
+  `imkr upgrade` and `imkr hosts sync` (per machine) print one line, whether the Wabe is there and
+  new enough (0.8.0, protocol 2), too old, or missing; on macOS that it does not run there yet.
+  The new `imkr wabe` says the same at any time and exits 1 when imkr's agents do not reach a
+  Wabe. imkr only asks `wabe --version` (on the PATH, else `~/.local/bin/wabe`, at most 3 s) and
+  installs or upgrades no Wabe: that waits for the Wabe's own install path (#11838). It never
+  fails an install.
+- The closed-session tests compare resolved directories: on macOS `/var` is a link to
+  `/private/var`, and they failed there although Claude resumed correctly (#1986).
+
 ## 0.21.220 — 2026-12-23
 
 - A session closed on purpose and started again under its name comes back with its layout and
