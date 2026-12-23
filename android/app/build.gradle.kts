@@ -42,6 +42,14 @@ val versionParts: List<Int> =
         ?: error("imkrVersion must be MAJOR.MINOR.PATCH with MINOR and PATCH below 1000, not \"$imkrVersion\"")
 
 /**
+ * Debug builds only: the base URL the in-app update downloads from
+ * (`-PimkrUpdateBase=https://localhost:8443`), to try an update against a
+ * local server with debug-signed APKs. Empty: GitHub. The release build
+ * never reads it (src/release/), and build.sh checks its APK for that.
+ */
+val updateBase: String = providers.gradleProperty("imkrUpdateBase").orNull.orEmpty()
+
+/**
  * The release key, from the environment (never from a file in the repository
  * or a command line): ANDROID_KEYSTORE_FILE is the path of the decoded
  * keystore, the other three are the GitHub secrets of the same names. With
@@ -122,6 +130,9 @@ android {
     }
 
     buildTypes {
+        debug {
+            resValue("string", "update_base", updateBase)
+        }
         release {
             optimization {
                 enable = true // R8: code and resource shrinking

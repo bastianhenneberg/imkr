@@ -260,9 +260,22 @@ carry the same signature: a phone with an app built by hand (signed with a debug
 uninstall it first, and pair again, since the pairing goes with the app.
 
 When the paired machine runs a newer imkr than the app, the session list says so at the top
-(*The machine runs imkr 0.21.157: get the app for it*); tapping it opens that release's APK in the
-browser. The app learns the version from the machine it already talks to (`/api/state`), and asks
-nobody else.
+(*The machine runs imkr 0.21.157: update the app*). The app learns the version from the machine it
+already talks to (`/api/state`). Tapping it updates the app from inside, without the browser: it
+downloads that release's `imkr-android.apk.sha256` and `imkr-android.apk` from GitHub (only over
+https, and only from github.com and its download hosts, redirects included), shows how far it is
+(*Cancel* stops it), and checks the file before Android sees it:
+
+- its SHA-256 is the one the `.sha256` names;
+- it is imkr (`dev.imkr.app`), signed with the same certificate as the installed app, the version
+  the machine runs, and newer than the app.
+
+Anything else is refused with what was wrong, and the file is deleted. Then Android's installer asks;
+after a yes Android replaces the app and the pairing stays. The first time, Android first sends you to
+*Install unknown apps* in its settings. If you allow it there and Android's question is gone when you
+are back in the app (Android 16 ends it with the back key or arrow), the app asks Android once more by
+itself; not allowed, or a second no, ends it quietly. An app built by hand (debug key) refuses a
+release's APK as *signed differently*, as Android itself would.
 
 The pairing is kept encrypted with a key in the phone's Keystore, and nothing in the app deletes
 it except *Unpair* (in the settings, behind the gear in the session list's bar, after a question)

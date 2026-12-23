@@ -38,3 +38,24 @@ if [ $# -eq 0 ]; then
 fi
 ./gradlew --quiet "$@"
 ls -la app/build/outputs/apk/*/*.apk
+
+# The release APK updates from GitHub only: the debug build's switch to a
+# local server (-PimkrUpdateBase) and its network config must not be in it.
+case " $* " in
+*" assembleRelease "*)
+    aapt2=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
+    for apk in app/build/outputs/apk/release/*.apk; do
+        manifest=$("$aapt2" dump xmltree --file AndroidManifest.xml "$apk")
+        resources=$("$aapt2" dump resources "$apk")
+        github=$(unzip -p "$apk" 'classes*.dex' | grep -a -c 'https://github.com/bastianhenneberg/imkr/releases/download' || true)
+        case $manifest in *networkSecurityConfig*)
+            echo "build.sh: $apk has a network security config" >&2; exit 1 ;;
+        esac
+        case $resources in *update_base*)
+            echo "build.sh: $apk has the debug update switch (update_base)" >&2; exit 1 ;;
+        esac
+        [ "$github" -gt 0 ] || { echo "build.sh: $apk does not update from GitHub" >&2; exit 1; }
+        echo "build.sh: $apk updates from GitHub only"
+    done
+    ;;
+esac

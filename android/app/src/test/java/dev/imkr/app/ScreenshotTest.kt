@@ -59,6 +59,7 @@ import dev.imkr.app.start.NewSessionScreen
 import dev.imkr.app.start.NewSessionUiState
 import dev.imkr.app.start.Place
 import dev.imkr.app.ui.ImkrTheme
+import dev.imkr.app.update.Release
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.Assert.assertEquals
@@ -117,6 +118,10 @@ class ScreenshotTest {
             ) = Unit
 
             override fun settings(device: String) = Unit
+
+            override fun update(release: Release) = Unit
+
+            override fun cancelUpdate() = Unit
 
             override fun filter(filter: ListFilter) = Unit
 

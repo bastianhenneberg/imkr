@@ -19,7 +19,23 @@
     <string name="pair_details_copy">Copy</string>
     <string name="pair_lost">The pairing stored on this phone cannot be read right now. The app keeps trying for an hour; if it stays unreadable, pair again.</string>
 
-    <string name="sessions_update">The machine runs imkr %1$s: get the app for it</string>
+    <string name="sessions_update">The machine runs imkr %1$s: update the app</string>
+    <string name="update_downloading">Downloading imkr %1$s: %2$d %%</string>
+    <string name="update_installing">Android is installing the new version…</string>
+    <string name="update_no_checksum">The release has no readable checksum; the app was not installed.</string>
+    <string name="update_checksum_mismatch">The download does not match the release\'s checksum and was discarded.</string>
+    <string name="update_unreadable">The downloaded file is not a readable app. Try again.</string>
+    <string name="update_other_app">The downloaded file is not imkr and was discarded.</string>
+    <string name="update_other_signer">The downloaded app is signed differently from this one and was discarded.</string>
+    <string name="update_other_version">The downloaded app is not the version the machine runs and was discarded.</string>
+    <string name="update_not_newer">The downloaded app is not newer than this one.</string>
+    <string name="update_server">The release is not available right now (error %1$d).</string>
+    <string name="update_elsewhere">The download led away from imkr\'s releases and was stopped.</string>
+    <string name="update_network">The download broke off. It needs the internet, and imkr must stay open.</string>
+    <string name="update_space">Not enough free space for the new version.</string>
+    <string name="update_no_installer">This phone cannot install apps.</string>
+    <string name="update_blocked">This phone blocked the installation.</string>
+    <string name="update_rejected">Android refused the new version.</string>
     <string name="sessions_retry">Try again</string>
     <string name="sessions_stale">Not up to date: %1$s</string>
     <string name="sessions_not_marked">Not marked: %1$s</string>

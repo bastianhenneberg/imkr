@@ -143,7 +143,7 @@ private fun TreeList(
             }
         }
         shown.update?.let { release ->
-            item(key = "update") { UpdateHint(release) }
+            item(key = "update") { UpdateHint(release, shown.updating, actions::update, actions::cancelUpdate) }
         }
         if (shown.filter.needsMe && rows.isEmpty()) {
             item(key = "nothing-waits") { NothingWaits { actions.filter(shown.filter.copy(needsMe = false)) } }

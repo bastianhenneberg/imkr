@@ -16,6 +16,7 @@ import dev.imkr.app.sessions.SessionsScreen
 import dev.imkr.app.sessions.SessionsUiState
 import dev.imkr.app.sessions.SymbolsLegend
 import dev.imkr.app.ui.ImkrTheme
+import dev.imkr.app.update.Release
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -69,6 +70,10 @@ class SymbolsScreenshotTest {
             ) = Unit
 
             override fun settings(device: String) = Unit
+
+            override fun update(release: Release) = Unit
+
+            override fun cancelUpdate() = Unit
 
             override fun filter(filter: ListFilter) = Unit
 

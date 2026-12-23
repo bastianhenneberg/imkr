@@ -1,6 +1,7 @@
 package dev.imkr.app
 
 import android.content.Context
+import android.os.storage.StorageManager
 import dev.imkr.app.core.Core
 import dev.imkr.app.core.RustCore
 import dev.imkr.app.notify.Background
@@ -25,11 +26,17 @@ import dev.imkr.app.pane.PhoneSizeStore
 import dev.imkr.app.pane.PreferencesPhoneSizeStore
 import dev.imkr.app.sessions.FoldStore
 import dev.imkr.app.sessions.PreferencesFoldStore
+import dev.imkr.app.update.Download
+import dev.imkr.app.update.SessionInstaller
+import dev.imkr.app.update.Updater
+import dev.imkr.app.update.refusal
+import dev.imkr.app.update.updateSource
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.withContext
 import uniffi.imkr_mobile.State
 import java.io.File
 
@@ -83,4 +90,33 @@ class AppGraph(
 
     /** Whether Android lets it run in the background. */
     val background: Background = SystemBackground
+
+    /** Whether the app is in front (resumed): set by [MainActivity]. */
+    val inFront = MutableStateFlow(false)
+
+    /** Hands a new version to Android. */
+    val installer = SessionInstaller(context, io)
+
+    /** Downloads and checks a release's APK. */
+    val download =
+        Download(
+            dir = File(context.cacheDir, "update"),
+            io = io,
+            source = context.updateSource(),
+            // Frees other apps' caches for it if needed.
+            reserve = context.getSystemService(StorageManager::class.java)::allocateBytes,
+        )
+
+    /** Updates the app to the machine's imkr, from download to Android's question. */
+    val updater =
+        Updater(
+            scope = scope,
+            download = download::fetch,
+            refusal = { apk, release ->
+                withContext(io) { context.packageManager.refusal(apk, context.packageName, release) }
+            },
+            installer = installer,
+            mayInstall = { context.packageManager.canRequestPackageInstalls() },
+            inFront = inFront,
+        )
 }

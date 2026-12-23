@@ -51,7 +51,10 @@ import dev.imkr.app.markedLater
 import dev.imkr.app.pane
 import dev.imkr.app.pane.PaneAddress
 import dev.imkr.app.session
+import dev.imkr.app.update.Refusal
 import dev.imkr.app.update.Release
+import dev.imkr.app.update.UpdateProblem
+import dev.imkr.app.update.UpdateState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.Assert.assertEquals
@@ -76,6 +79,8 @@ class SessionsScreenTest {
     private val closes = mutableListOf<String>()
     private var newSessions = 0
     private val filters = mutableListOf<ListFilter>()
+    private val updates = mutableListOf<Release>()
+    private var cancelled = 0
 
     private val actions =
         object : SessionsActions {
@@ -118,6 +123,14 @@ class SessionsScreenTest {
 
             override fun filter(filter: ListFilter) {
                 filters += filter
+            }
+
+            override fun update(release: Release) {
+                updates += release
+            }
+
+            override fun cancelUpdate() {
+                cancelled++
             }
 
             override fun later(
@@ -483,7 +496,7 @@ class SessionsScreenTest {
     }
 
     @Test
-    fun `a machine on a newer imkr offers that release's app`() {
+    fun `a machine on a newer imkr updates the app from here, not in the browser`() {
         val links = mutableListOf<String>()
         val browser =
             object : UriHandler {
@@ -497,15 +510,49 @@ class SessionsScreenTest {
                 SessionsScreen(SessionsBar("codingmachine", "Pixel 8"), shown, actions)
             }
         }
-        compose.onNodeWithText("The machine runs imkr 0.21.153: get the app for it").performClick()
-        val apk = "https://github.com/bastianhenneberg/imkr/releases/download/v0.21.153/imkr-android.apk"
-        assertEquals(listOf(apk), links)
+        compose.onNodeWithText("The machine runs imkr 0.21.153: update the app").performClick()
+        assertEquals(listOf(Release(0, 21, 153)), updates)
+        assertEquals(emptyList<String>(), links)
+    }
+
+    @Test
+    fun `a download shows how far it is and can be cancelled`() {
+        val release = Release(0, 21, 153)
+        showUpdating(UpdateState.Downloading(release, 42))
+        compose.onNodeWithText("Downloading imkr 0.21.153: 42 %").assertExists()
+        compose.onNodeWithText("update the app", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Cancel").performClick()
+        assertEquals(1, cancelled)
+    }
+
+    @Test
+    fun `a refused download says why and can be retried`() {
+        val release = Release(0, 21, 153)
+        showUpdating(UpdateState.Failed(release, UpdateProblem.Refused(Refusal.ChecksumMismatch)))
+        compose
+            .onNodeWithText("The download does not match the release's checksum and was discarded.")
+            .assertExists()
+        compose.onNodeWithText("Try again").performClick()
+        assertEquals(listOf(release), updates)
+    }
+
+    @Test
+    fun `while Android installs, the hint says so`() {
+        showUpdating(UpdateState.Installing(Release(0, 21, 153)))
+        compose.onNodeWithText("Android is installing the new version…").assertExists()
+    }
+
+    private fun showUpdating(updating: UpdateState) {
+        compose.setContent {
+            val shown = SessionsUiState.Shown(STATE, update = Release(0, 21, 153), updating = updating)
+            SessionsScreen(SessionsBar("codingmachine", "Pixel 8"), shown, actions)
+        }
     }
 
     @Test
     fun `without a newer imkr there is no hint`() {
         show(SessionsUiState.Shown(STATE))
-        compose.onNodeWithText("get the app", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("update the app", substring = true).assertDoesNotExist()
         compose.onNode(open("⌂ codingmachine")).assertExists()
     }
 

@@ -17,6 +17,7 @@ import dev.imkr.app.pane
 import dev.imkr.app.pane.PaneAddress
 import dev.imkr.app.session
 import dev.imkr.app.ui.ImkrTheme
+import dev.imkr.app.update.Release
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -135,4 +136,8 @@ private val NO_ACTIONS =
         override fun filter(filter: ListFilter) = Unit
 
         override fun settings(device: String) = Unit
+
+        override fun update(release: Release) = Unit
+
+        override fun cancelUpdate() = Unit
     }

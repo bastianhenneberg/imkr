@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Asked for when notifications are turned on in the app (Android 13+). -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -13,6 +14,11 @@
     <!-- Dictation (pane/Microphone.kt): asked for at the first press on the
          microphone, recorded only while it is held, never in the background. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Updates from inside the app (update/): Android still asks every time.
+         Lint warns because of Google Play's rules; the app is not on Play. -->
+    <uses-permission
+        android:name="android.permission.REQUEST_INSTALL_PACKAGES"
+        tools:ignore="RequestInstallPackagesPolicy" />
     <!-- No backup and no device transfer: the pairing is this phone's alone
          (its key cannot leave the Keystore). -->
     <application
@@ -72,5 +78,9 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+        <!-- Only for Android: the result of the app's own install session. -->
+        <receiver
+            android:name=".update.InstallResult"
+            android:exported="false" />
     </application>
 </manifest>

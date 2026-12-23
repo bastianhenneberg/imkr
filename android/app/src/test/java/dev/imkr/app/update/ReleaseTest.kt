@@ -36,12 +36,4 @@ class ReleaseTest {
         }
         assertNull(updateFor(app = "dev", machine = "0.21.156"))
     }
-
-    @Test
-    fun `the link is the release's APK`() {
-        assertEquals(
-            "https://github.com/bastianhenneberg/imkr/releases/download/v0.21.156/imkr-android.apk",
-            Release(0, 21, 156).apk,
-        )
-    }
 }

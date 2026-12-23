@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug builds only, and only while debuggable (debug-overrides): certificates
+     the person added to the phone are trusted too, so an update can be tried
+     against a local server (-PimkrUpdateBase). The release build has no
+     network config of its own; build.sh checks its APK. Rust's connections
+     do not use this at all: they pin the machine's certificate. -->
+<network-security-config>
+    <debug-overrides>
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </debug-overrides>
+</network-security-config>
