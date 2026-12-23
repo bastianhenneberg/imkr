@@ -326,35 +326,83 @@ mod tests {
         }
     }
 
+    /// `unread_input` once it is above 0, or after 2 s what it is.
+    fn unread_settled_some(master: std::os::fd::RawFd) -> Option<usize> {
+        let start = std::time::Instant::now();
+        loop {
+            let got = unread_input(master);
+            if got.is_some_and(|n| n > 0) || start.elapsed() > std::time::Duration::from_secs(2) {
+                return got;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
     /// What is written to a pty's master counts as unread until the
-    /// program on the slave reads it, more than the slave's line buffer
-    /// (4 KiB on Linux) holds included; then it is 0 (#1974).
+    /// program on the slave reads it, then it is 0 (#1974); also more than
+    /// the pty holds at once, written meanwhile by a thread. A write the pty
+    /// cannot take waits for the program to read: on macOS past 1 KiB, on a
+    /// loaded Linux at times below 13 KiB; written before the reads, as
+    /// before, the test hung there (#1981).
     #[test]
     fn unread_input_counts_what_the_program_has_not_read() {
         use std::io::{Read, Write};
+        use std::sync::atomic::{AtomicUsize, Ordering};
         let (master, mut slave) = raw_pty();
         assert_eq!(unread_input(master.as_raw_fd()), Some(0));
         let mut writer = std::fs::File::from(master.try_clone().unwrap());
-        writer.write_all(&[b'w'; 3000]).unwrap();
-        assert_eq!(unread_settled(master.as_raw_fd(), 3000), Some(3000));
-        let mut buf = vec![0; 1000];
+        // Less than any pty takes at once.
+        writer.write_all(&[b'w'; 600]).unwrap();
+        assert_eq!(unread_settled(master.as_raw_fd(), 600), Some(600));
+        let mut buf = vec![0; 200];
         slave.read_exact(&mut buf).unwrap();
-        assert_eq!(unread_settled(master.as_raw_fd(), 2000), Some(2000));
-        let mut buf = vec![0; 2000];
+        assert_eq!(unread_settled(master.as_raw_fd(), 400), Some(400));
+        let mut buf = vec![0; 400];
         slave.read_exact(&mut buf).unwrap();
         assert_eq!(unread_settled(master.as_raw_fd(), 0), Some(0));
-        // More than the line buffer: not 0 before all of it is read.
-        writer.write_all(&[b'w'; 10_000]).unwrap();
-        let mut left = 10_000;
+        // More than any pty takes at once, more than Linux's line buffer
+        // (4 KiB) too: not 0 while some of it is in the pty.
+        const TOTAL: usize = 64 << 10;
+        let written = std::sync::Arc::new(AtomicUsize::new(0));
+        let feeder = {
+            let written = written.clone();
+            std::thread::spawn(move || {
+                let piece = [b'w'; 1000];
+                let mut sent = 0;
+                while sent < TOTAL {
+                    let n = writer.write(&piece[..piece.len().min(TOTAL - sent)])?;
+                    sent += n;
+                    written.store(sent, Ordering::Release);
+                }
+                std::io::Result::Ok(())
+            })
+        };
+        let start = std::time::Instant::now();
+        let mut read = 0;
         let mut buf = vec![0; 1000];
-        while left > 0 {
+        while read < TOTAL {
             assert!(
-                unread_input(master.as_raw_fd()).is_some_and(|n| n > 0),
-                "empty with {left} bytes unread"
+                start.elapsed() < std::time::Duration::from_secs(20),
+                "stuck: {read} of {TOTAL} read, {} written",
+                written.load(Ordering::Acquire)
             );
-            let n = slave.read(&mut buf).unwrap();
-            left -= n;
+            if written.load(Ordering::Acquire) == read {
+                // Nothing in the pty to read: a read would wait.
+                assert!(!feeder.is_finished(), "the writer gave up");
+                std::thread::yield_now();
+                continue;
+            }
+            // Written and not read: in the pty, so it counts, once the
+            // kernel moved it to where the program reads from.
+            let unread = unread_settled_some(master.as_raw_fd());
+            assert!(
+                unread.is_some_and(|n| n > 0),
+                "{unread:?} with {} bytes in the pty",
+                written.load(Ordering::Acquire) - read
+            );
+            read += slave.read(&mut buf).unwrap();
         }
+        feeder.join().unwrap().unwrap();
         assert_eq!(unread_settled(master.as_raw_fd(), 0), Some(0));
     }
 
