@@ -203,6 +203,21 @@ main { min-width: 0; }
 <pre><code class="language-bash">cargo install imkr --locked   # once imkr is on crates.io
 cargo install --git https://github.com/bastianhenneberg/imkr --locked
 </code></pre>
+<h2 id="the-wabe">The Wabe</h2>
+<p>imkr tells the machine's Wabe which pane an agent runs in and for whom (see
+<a href="ai-brain.html#the-wabe-which-pane-for-whom">AI Brain</a>). It needs Wabe 0.8.0 or later, which
+speaks protocol 2. imkr runs without one; its agents are then just not reported.</p>
+<p>The installer, <code>imkr upgrade</code> and <code>imkr hosts sync</code> say in one line how the Wabe stands, and
+<code>imkr wabe</code> says it at any time:</p>
+<pre><code class="language-text">wabe: 0.8.0 (~/.local/bin/wabe), new enough for imkr
+wabe: 0.7.4 (~/.local/bin/wabe) is older than the 0.8.0 imkr needs; imkr's agents are not reported to it until the Wabe is upgraded
+wabe: none here; imkr runs without it, its agents are not reported until a Wabe 0.8.0 or later is set up
+</code></pre>
+<p>The Wabe is the <code>wabe</code> on the PATH, else <code>~/.local/bin/wabe</code>, asked with <code>wabe --version</code>;
+nothing else of it is touched. imkr installs and upgrades no Wabe yet: that takes the Wabe's own
+install path (a backup of its database, its service, a way back), which is still to come. On
+macOS the Wabe does not run yet, and the line says so. <code>imkr wabe</code> exits 1 when imkr's agents do
+not reach a Wabe, for scripts.</p>
 <h2 id="macos">macOS</h2>
 <p>imkr runs on macOS (Apple silicon) like on Linux: sessions, panes, agents and their states,
 other machines, <code>imkr update</code> and <code>imkr upgrade</code>. What a pane runs and where is read through
@@ -223,6 +238,10 @@ libproc instead of <code>/proc</code>; the code that knows the difference lives 
 <tr>
 <td><code>revive_at_boot</code></td>
 <td>systemd only: on macOS nothing starts the sessions at boot, and <code>imkr boot</code> says so</td>
+</tr>
+<tr>
+<td>The Wabe</td>
+<td>does not run on macOS yet: imkr works without it, its agents are not reported</td>
 </tr>
 <tr>
 <td><code>imkr screen</code></td>
