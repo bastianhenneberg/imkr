@@ -456,11 +456,20 @@ fn hosts_sync_shows_the_wabe_of_each_machine() {
         "notifications = \"off\"\nhosts = [\"bare\"]\n",
     )
     .unwrap();
-    // `ssh` here runs the remote command (its last word) in `there`'s world.
+    // `ssh` here runs the remote command (its last word) in `there`'s world,
+    // whose login shell keeps the world's PATH: macOS's /etc/profile puts
+    // /usr/bin first, and the real curl fetched the real release.
+    let shell = there.script(
+        "login-sh",
+        "[ \"$1\" = -lc ] && shift\nexec /bin/sh -c \"$1\"",
+    );
     let vars: Vec<String> = there
         .env()
         .into_iter()
-        .map(|(key, value)| format!("'{key}={value}'"))
+        .map(|(key, value)| match key {
+            "SHELL" => format!("'SHELL={}'", shell.display()),
+            _ => format!("'{key}={value}'"),
+        })
         .collect();
     here.script(
         "ssh",
@@ -483,6 +492,12 @@ fn hosts_sync_shows_the_wabe_of_each_machine() {
         "{line}"
     );
     assert!(there.home().join(".local/bin/imkr").is_file());
+    let served = || std::fs::read_to_string(there.root.join("curl.log")).unwrap_or_default();
+    assert!(
+        served().contains("/install.sh"),
+        "not this release: {}",
+        served()
+    );
 
     // imkr there now: upgraded, and the Wabe it finds there is told.
     there.wabe_at(&there.home().join(".local/bin/wabe"), "0.8.0");
@@ -495,5 +510,10 @@ fn hosts_sync_shows_the_wabe_of_each_machine() {
     assert!(
         line.contains("wabe: 0.8.0 (~/.local/bin/wabe), new enough for imkr"),
         "{line}"
+    );
+    assert!(
+        served().contains(".tar.gz.sha256"),
+        "not this release: {}",
+        served()
     );
 }
