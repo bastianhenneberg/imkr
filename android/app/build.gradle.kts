@@ -182,7 +182,7 @@ dependencies {
     // gone from the Android versions Robolectric runs: every UI test failed.
     testImplementation("androidx.test.espresso:espresso-core:3.7.0")
     // Screenshot tests under Robolectric (Apache-2.0).
-    testImplementation("io.github.takahirom.roborazzi:roborazzi:1.81.0")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi:1.82.0")
     testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.81.0")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
