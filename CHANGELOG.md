@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.218 — 2026-12-23
 
 - The Enter after an `imkr send`, a message or `send --key` now goes in 20 ms after the program
   has READ the text, not 20 ms after the text went into the pty (#1974). The pty holds 16 KiB
