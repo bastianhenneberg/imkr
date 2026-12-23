@@ -256,6 +256,12 @@ const COMMANDS: &[Command] = &[
         &[],
         Nothing,
     ),
+    cmd(
+        "wabe",
+        "whether this machine's Wabe is there and new enough",
+        &[],
+        Nothing,
+    ),
     cmd("version", "the version", &[], Nothing),
     cmd(
         "list",

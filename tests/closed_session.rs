@@ -208,10 +208,14 @@ fn came_back_with_claude(world: &World, mut proxy: std::process::Child) {
     let said = wait_for("claude resumed", Duration::from_secs(20), || {
         std::fs::read_to_string(&ran).ok()
     });
+    // Compared resolved: on macOS `/var` is a link to `/private/var`, and the
+    // fake's `pwd` may name either (#1986).
     let work = world.root.join("work");
+    let ran_in = said.split(" --").next().unwrap_or_default();
     assert!(
         said.contains(&format!("--resume {CLAUDE_SESSION}"))
-            && said.starts_with(&work.display().to_string()),
+            && std::fs::canonicalize(ran_in).ok() == std::fs::canonicalize(&work).ok()
+            && std::fs::canonicalize(&work).is_ok(),
         "claude ran as {said:?}, not resumed in {}",
         work.display()
     );

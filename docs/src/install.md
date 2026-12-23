@@ -16,6 +16,27 @@ cargo install imkr --locked   # once imkr is on crates.io
 cargo install --git https://github.com/bastianhenneberg/imkr --locked
 ```
 
+## The Wabe
+
+imkr tells the machine's Wabe which pane an agent runs in and for whom (see
+[AI Brain](ai-brain.md#the-wabe-which-pane-for-whom)). It needs Wabe 0.8.0 or later, which
+speaks protocol 2. imkr runs without one; its agents are then just not reported.
+
+The installer, `imkr upgrade` and `imkr hosts sync` say in one line how the Wabe stands, and
+`imkr wabe` says it at any time:
+
+```text
+wabe: 0.8.0 (~/.local/bin/wabe), new enough for imkr
+wabe: 0.7.4 (~/.local/bin/wabe) is older than the 0.8.0 imkr needs; imkr's agents are not reported to it until the Wabe is upgraded
+wabe: none here; imkr runs without it, its agents are not reported until a Wabe 0.8.0 or later is set up
+```
+
+The Wabe is the `wabe` on the PATH, else `~/.local/bin/wabe`, asked with `wabe --version`;
+nothing else of it is touched. imkr installs and upgrades no Wabe yet: that takes the Wabe's own
+install path (a backup of its database, its service, a way back), which is still to come. On
+macOS the Wabe does not run yet, and the line says so. `imkr wabe` exits 1 when imkr's agents do
+not reach a Wabe, for scripts.
+
 ## macOS
 
 imkr runs on macOS (Apple silicon) like on Linux: sessions, panes, agents and their states,
@@ -28,6 +49,7 @@ What differs:
 |---|---|
 | Release binaries | Apple silicon only (`aarch64-apple-darwin`); Intel Macs build from source |
 | `revive_at_boot` | systemd only: on macOS nothing starts the sessions at boot, and `imkr boot` says so |
+| The Wabe | does not run on macOS yet: imkr works without it, its agents are not reported |
 | `imkr screen` | Hyprland only, see [Computer use](computer-use.md#other-systems) |
 | Desktop notifications | sent through `notify-send`, which macOS does not have: none appear. The bell, the red tab and the inbox work |
 | Pasting an image | read with `wl-paste` or `xclip`, so not from the macOS clipboard. Copying text works through the terminal (OSC 52) |

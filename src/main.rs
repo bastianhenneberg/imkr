@@ -192,7 +192,8 @@ Commands:
   hosts key     make this machine's own key and send it with the register,
                 for machines set up by hand before pairing existed
   hosts sync    the latest release on every one of them: installed where
-                imkr is missing, upgraded with its sessions elsewhere
+                imkr is missing, upgraded with its sessions elsewhere, and
+                how the Wabe there stands
   hosts vpn     the machines of your Tailscale network, and which imkr
                 uses (also `hosts tailnet`); NetBird peers are not listed
   settings sync [--yes] [HOST…]
@@ -228,7 +229,11 @@ Commands:
                 screens stay
   keys          list the key bindings
   upgrade       download the latest release, replace this binary and
-                move every running session (or the one of -s) to it
+                move every running session (or the one of -s) to it; then
+                says how the Wabe stands, as `imkr wabe` does
+  wabe          whether this machine's Wabe is there and new enough for
+                imkr (0.8.0 or later, protocol 2); installs nothing, exits
+                1 if imkr's agents do not reach it
   version       print the version
 
 For scripts and agents:
@@ -716,6 +721,10 @@ fn main() -> Result<()> {
         ["hooks", ..] => cli::hooks(&args[1..]),
         ["update"] => cli::update(chosen),
         ["upgrade"] => release::upgrade(chosen),
+        ["wabe"] => {
+            wabe::check();
+            Ok(())
+        }
         ["hive", ..] => cli::hive(&args[1..]),
         ["save", ..] => cli::save(&args[1..]),
         ["restore", ..] => cli::restore(&args[1..]),

@@ -188,6 +188,10 @@ pub fn upgrade(only: Option<String>) -> Result<()> {
 
     if there == here {
         println!("imkr {here} is already the latest release");
+        println!(
+            "{}",
+            crate::wabe::installed().line(cfg!(target_os = "macos"))
+        );
         // Sessions started before, or left out last time, move over now.
         let _ = crate::cli::update_to(std::env::current_exe()?, only);
         return Ok(());
@@ -220,6 +224,9 @@ pub fn upgrade(only: Option<String>) -> Result<()> {
     replace_binary(&exe, &fresh)?;
     let _ = std::fs::remove_dir_all(&dir);
     println!("replaced {}", exe.display());
+    // The new binary says how the Wabe stands, by its own rule: a later
+    // imkr may need a later Wabe.
+    tell_wabe(&exe);
 
     // Only worth saying something about if a session is actually running.
     match crate::cli::update_to(exe, only) {
@@ -227,6 +234,24 @@ pub fn upgrade(only: Option<String>) -> Result<()> {
         Err(_) => println!("no running session to move over"),
     }
     Ok(())
+}
+
+/// Prints the `wabe:` line of `imkr wabe` run by `exe`; nothing from a
+/// binary too old to know it.
+fn tell_wabe(exe: &Path) {
+    let Ok(out) = Command::new(exe)
+        .arg("wabe")
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+    else {
+        return;
+    };
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        if line.starts_with("wabe:") {
+            println!("{line}");
+        }
+    }
 }
 
 fn verify_checksum(dir: &Path, archive_name: &str, url: &str) -> Result<()> {

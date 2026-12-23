@@ -637,6 +637,162 @@ impl Tracker {
     }
 }
 
+/// A Wabe's version, `0.8.0`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Version(pub u64, pub u64, pub u64);
+
+impl std::fmt::Display for Version {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}.{}.{}", self.0, self.1, self.2)
+    }
+}
+
+/// The oldest Wabe that speaks `PROTOCOL`.
+pub const NEEDED: Version = Version(0, 8, 0);
+
+/// How long `wabe --version` may take.
+const VERSION_LIMIT: Duration = Duration::from_secs(3);
+
+/// How this machine's Wabe stands for imkr, as an install or upgrade of
+/// imkr tells it (#11837). imkr only looks: it installs and upgrades no
+/// Wabe, which takes the Wabe's own install path (backup, schema, unit,
+/// way back) and does not exist yet (#11838).
+#[derive(Debug, PartialEq, Eq)]
+pub enum Installed {
+    /// No `wabe` on the PATH or in `~/.local/bin`.
+    Missing,
+    /// One that did not say which version it is, and why.
+    Unreadable(PathBuf, String),
+    /// One older than `NEEDED`: imkr's reports do not reach it.
+    Old(PathBuf, Version),
+    Fine(PathBuf, Version),
+}
+
+impl Installed {
+    /// Whether imkr's reports reach it.
+    pub fn usable(&self) -> bool {
+        matches!(self, Installed::Fine(..))
+    }
+
+    /// One line for the person installing, starting with `wabe:` so that
+    /// `imkr hosts sync` finds it in what another machine printed.
+    pub fn line(&self, on_macos: bool) -> String {
+        match self {
+            Installed::Fine(path, version) => {
+                format!("wabe: {version} ({}), new enough for imkr", shown(path))
+            }
+            Installed::Old(path, version) => format!(
+                "wabe: {version} ({}) is older than the {NEEDED} imkr needs; \
+                 imkr's agents are not reported to it until the Wabe is upgraded",
+                shown(path)
+            ),
+            Installed::Unreadable(path, why) => format!(
+                "wabe: {} did not say its version ({why}); imkr needs {NEEDED} or later",
+                shown(path)
+            ),
+            Installed::Missing if on_macos => {
+                "wabe: none here, the Wabe does not run on macOS yet; imkr runs without it".into()
+            }
+            Installed::Missing => format!(
+                "wabe: none here; imkr runs without it, its agents are not reported \
+                 until a Wabe {NEEDED} or later is set up"
+            ),
+        }
+    }
+}
+
+/// This machine's Wabe: the `wabe` on the PATH, else `~/.local/bin/wabe`,
+/// where the Wabe is installed and which a login shell over ssh often
+/// lacks; asked with `wabe --version`, which needs no running service.
+pub fn installed() -> Installed {
+    let name = format!("wabe{}", std::env::consts::EXE_SUFFIX);
+    let on_path = std::env::var_os("PATH").and_then(|path| {
+        std::env::split_paths(&path)
+            .map(|dir| dir.join(&name))
+            .find(|file| file.is_file())
+    });
+    let local = || {
+        let home = PathBuf::from(std::env::var_os("HOME").filter(|home| !home.is_empty())?);
+        Some(home.join(".local/bin").join(&name)).filter(|file| file.is_file())
+    };
+    let Some(path) = on_path.or_else(local) else {
+        return Installed::Missing;
+    };
+    match version_of(&path) {
+        Ok(version) if version >= NEEDED => Installed::Fine(path, version),
+        Ok(version) => Installed::Old(path, version),
+        Err(why) => Installed::Unreadable(path, why),
+    }
+}
+
+/// What `wabe --version` at `path` says, within `VERSION_LIMIT`.
+fn version_of(path: &std::path::Path) -> Result<Version, String> {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    let mut child = Command::new(path)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let deadline = Instant::now() + VERSION_LIMIT;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("no answer within {}s", VERSION_LIMIT.as_secs()));
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+    };
+    let mut out = String::new();
+    if let Some(mut stdout) = child.stdout.take() {
+        let _ = stdout.read_to_string(&mut out);
+    }
+    if !status.success() {
+        return Err(format!("`--version` ended with {status}"));
+    }
+    parse_version(&out).ok_or_else(|| format!("`--version` said {:?}", out.trim()))
+}
+
+/// The version in `wabe 0.8.0`; a pre-release (`0.9.0-rc1`) counts as its
+/// release.
+fn parse_version(out: &str) -> Option<Version> {
+    let mut words = out.lines().next()?.split_whitespace();
+    if words.next()? != "wabe" {
+        return None;
+    }
+    let number = words.next()?.split(['-', '+']).next()?;
+    let mut parts = number.split('.').map(|part| part.parse::<u64>().ok());
+    let version = Version(parts.next()??, parts.next()??, parts.next()??);
+    parts.next().is_none().then_some(version)
+}
+
+/// `path` with the home folder as `~`.
+fn shown(path: &std::path::Path) -> String {
+    std::env::var_os("HOME")
+        .filter(|home| !home.is_empty())
+        .and_then(|home| path.strip_prefix(home).ok())
+        .map_or_else(
+            || path.display().to_string(),
+            |rest| format!("~/{}", rest.display()),
+        )
+}
+
+/// `imkr wabe`: says how this machine's Wabe stands; exits 1 when imkr's
+/// reports do not reach it.
+pub fn check() {
+    let wabe = installed();
+    println!("{}", wabe.line(cfg!(target_os = "macos")));
+    if !wabe.usable() {
+        std::process::exit(1);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1387,5 +1543,25 @@ mod tests {
         let mut d = doubt("refused-field");
         assert_eq!(d.wabe.send(&start_of(0, "a")), Outcome::Refused);
         assert!(REFUSED.is_completed());
+    }
+
+    #[test]
+    fn the_version_comes_out_of_wabe_version() {
+        assert_eq!(parse_version("wabe 0.8.0\n"), Some(Version(0, 8, 0)));
+        assert_eq!(parse_version("wabe 0.10.2"), Some(Version(0, 10, 2)));
+        assert_eq!(parse_version("wabe 0.9.0-rc1"), Some(Version(0, 9, 0)));
+        assert_eq!(parse_version("wabe 1.2.3+build"), Some(Version(1, 2, 3)));
+        for said in [
+            "",
+            "wabe",
+            "wabe 0.8",
+            "wabe 0.8.0.1",
+            "wabe x.8.0",
+            "imkr 0.8.0",
+        ] {
+            assert_eq!(parse_version(said), None, "{said:?}");
+        }
+        // Compared as numbers, not text.
+        assert!(Version(0, 10, 0) >= NEEDED && Version(0, 7, 4) < NEEDED);
     }
 }

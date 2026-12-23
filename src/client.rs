@@ -208,7 +208,7 @@ fn offer_install(host: &str, error: anyhow::Error) -> Result<()> {
     if !matches!(answer.trim(), "" | "y" | "Y" | "yes" | "j" | "ja") {
         return Err(error);
     }
-    install_on(host, true)
+    install_on(host, true).map(|_| ())
 }
 
 /// The install script of the releases, run by a shell on another machine.
@@ -216,8 +216,9 @@ const INSTALL: &str = "u=https://raw.githubusercontent.com/bastianhenneberg/imkr
      (curl -fsSL $u 2>/dev/null || wget -qO- $u) | sh";
 
 /// Installs the latest release on `host` through ssh (into `~/.local/bin`),
-/// its output shown if `show`, else only in the error.
-pub fn install_on(host: &str, show: bool) -> Result<()> {
+/// its output shown if `show`, else only in the error. Gives back the
+/// `wabe:` line install.sh printed there when not shown.
+pub fn install_on(host: &str, show: bool) -> Result<String> {
     let mut ssh = Command::new("ssh");
     ssh.args(["-T", "-o", "ConnectTimeout=10"])
         .args(crate::machines::ssh_to(host))
@@ -227,14 +228,22 @@ pub fn install_on(host: &str, show: bool) -> Result<()> {
         if !ssh.status().context("could not run ssh")?.success() {
             bail!("installing imkr on {host} failed");
         }
-        return Ok(());
+        return Ok(String::new());
     }
     let output = ssh.output().context("could not run ssh")?;
+    let said = String::from_utf8_lossy(&output.stderr);
     if !output.status.success() {
-        let why = String::from_utf8_lossy(&output.stderr);
-        bail!("installing failed: {}", why.trim());
+        bail!("installing failed: {}", said.trim());
     }
-    Ok(())
+    Ok(wabe_lines(&said))
+}
+
+/// The `wabe:` lines of what an install or upgrade printed, joined.
+pub fn wabe_lines(said: &str) -> String {
+    said.lines()
+        .filter(|line| line.starts_with("wabe:"))
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 /// What `installed_on` runs there; `imkr gate` lets it through as it is.
