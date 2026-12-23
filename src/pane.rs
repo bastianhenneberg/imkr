@@ -25,8 +25,8 @@ pub use input::NotTaken;
 
 const SCROLLBACK_LINES: usize = 10_000;
 
-/// How long a key typed apart (`Pane::write_apart`) waits after what went
-/// into the pty before it.
+/// How long a key typed apart (`Pane::write_apart`) waits after the
+/// program read what went into the pty before it.
 pub const KEY_APART: Duration = Duration::from_millis(20);
 
 /// What bytes the user typed mean for the line they are writing:
@@ -1821,7 +1821,8 @@ impl Pane {
     }
 
     /// `write`, but `bytes` go into the pty in a write of their own, `KEY_APART`
-    /// after the last byte queued before them: an Enter after a paste is a key
+    /// after the program read the last byte queued before them (#1974), or
+    /// after it was written where that cannot be asked: an Enter after a paste is a key
     /// to the program, not the paste's last line — however long the paste or
     /// however slowly the program reads it (#9379).
     pub fn write_apart(&mut self, bytes: &[u8]) -> std::result::Result<(), NotTaken> {

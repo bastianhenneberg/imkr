@@ -11,6 +11,30 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+/// The slave of the pty whose master is `master`, opened without becoming
+/// anyone's terminal and without blocking: by its name, which
+/// `TIOCPTYGNAME` gives (`ptsname` is not thread-safe).
+pub(super) fn open_slave(master: std::os::fd::RawFd) -> Option<OwnedFd> {
+    let mut name = [0 as libc::c_char; 128];
+    // SAFETY: TIOCPTYGNAME writes a NUL-terminated name of at most 128
+    // bytes into `name`, which lives for the call.
+    if unsafe {
+        libc::ioctl(
+            master,
+            libc::c_ulong::from(libc::TIOCPTYGNAME),
+            name.as_mut_ptr(),
+        )
+    } != 0
+    {
+        return None;
+    }
+    let flags = libc::O_RDONLY | libc::O_NOCTTY | libc::O_NONBLOCK | libc::O_CLOEXEC;
+    // SAFETY: the kernel wrote a NUL-terminated name into `name`.
+    let fd = unsafe { libc::open(name.as_ptr(), flags) };
+    // SAFETY: a descriptor just opened, owned by no one else.
+    (fd >= 0).then(|| unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
 /// How long `ProcessHandle::ended` waits at a time.
 const SLICE: Duration = Duration::from_millis(50);
 

@@ -149,6 +149,25 @@ pub fn tty_mode(fd: std::os::fd::RawFd) -> Option<(bool, bool)> {
     ))
 }
 
+/// Bytes typed into the pty behind `master` that its program has not read
+/// yet, the kernel's buffers on the way included: what was written to the
+/// master is still there until this is 0. `None` when it cannot be asked.
+///
+/// Asked on the slave side (the master side reports nothing), which is
+/// opened for the question only: a slave held open would keep the pty from
+/// hanging up when its program ends.
+pub fn unread_input(master: std::os::fd::RawFd) -> Option<usize> {
+    use std::os::fd::AsRawFd;
+    let slave = open_slave(master)?;
+    let mut unread: libc::c_int = 0;
+    // SAFETY: FIONREAD writes one c_int into `unread`, which lives for the
+    // call; `slave` is open.
+    if unsafe { libc::ioctl(slave.as_raw_fd(), libc::FIONREAD, &raw mut unread) } != 0 {
+        return None;
+    }
+    usize::try_from(unread).ok()
+}
+
 /// Connects to the Unix socket at `path`, giving up at `deadline`: also when
 /// the listener's queue is full, where a plain `connect` waits for as long
 /// as the listener does not accept. The stream returned blocks again.
@@ -256,6 +275,162 @@ mod tests {
 
     use super::*;
     use std::os::fd::AsRawFd;
+
+    /// A pty pair with the slave in raw mode: what is written to the
+    /// master reaches the slave byte for byte.
+    fn raw_pty() -> (std::os::fd::OwnedFd, std::fs::File) {
+        use std::os::fd::FromRawFd;
+        let (mut master, mut slave) = (-1, -1);
+        // SAFETY: openpty writes two descriptors; name, termios and size
+        // may be null.
+        let got = unsafe {
+            libc::openpty(
+                &raw mut master,
+                &raw mut slave,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        assert_eq!(got, 0, "{}", std::io::Error::last_os_error());
+        // SAFETY: both were just opened for us and are owned by no one else.
+        let (master, slave) = unsafe {
+            (
+                std::os::fd::OwnedFd::from_raw_fd(master),
+                std::fs::File::from_raw_fd(slave),
+            )
+        };
+        // SAFETY: termios is plain data; tcgetattr fills it, cfmakeraw and
+        // tcsetattr only read and change it.
+        unsafe {
+            let mut termios: libc::termios = std::mem::zeroed();
+            assert_eq!(libc::tcgetattr(slave.as_raw_fd(), &raw mut termios), 0);
+            libc::cfmakeraw(&raw mut termios);
+            assert_eq!(
+                libc::tcsetattr(slave.as_raw_fd(), libc::TCSANOW, &raw const termios),
+                0
+            );
+        }
+        (master, slave)
+    }
+
+    /// `unread_input` while the kernel still moves what was written on.
+    fn unread_settled(master: std::os::fd::RawFd, want: usize) -> Option<usize> {
+        let start = std::time::Instant::now();
+        loop {
+            let got = unread_input(master);
+            if got == Some(want) || start.elapsed() > std::time::Duration::from_secs(2) {
+                return got;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    /// What is written to a pty's master counts as unread until the
+    /// program on the slave reads it, more than the slave's line buffer
+    /// (4 KiB on Linux) holds included; then it is 0 (#1974).
+    #[test]
+    fn unread_input_counts_what_the_program_has_not_read() {
+        use std::io::{Read, Write};
+        let (master, mut slave) = raw_pty();
+        assert_eq!(unread_input(master.as_raw_fd()), Some(0));
+        let mut writer = std::fs::File::from(master.try_clone().unwrap());
+        writer.write_all(&[b'w'; 3000]).unwrap();
+        assert_eq!(unread_settled(master.as_raw_fd(), 3000), Some(3000));
+        let mut buf = vec![0; 1000];
+        slave.read_exact(&mut buf).unwrap();
+        assert_eq!(unread_settled(master.as_raw_fd(), 2000), Some(2000));
+        let mut buf = vec![0; 2000];
+        slave.read_exact(&mut buf).unwrap();
+        assert_eq!(unread_settled(master.as_raw_fd(), 0), Some(0));
+        // More than the line buffer: not 0 before all of it is read.
+        writer.write_all(&[b'w'; 10_000]).unwrap();
+        let mut left = 10_000;
+        let mut buf = vec![0; 1000];
+        while left > 0 {
+            assert!(
+                unread_input(master.as_raw_fd()).is_some_and(|n| n > 0),
+                "empty with {left} bytes unread"
+            );
+            let n = slave.read(&mut buf).unwrap();
+            left -= n;
+        }
+        assert_eq!(unread_settled(master.as_raw_fd(), 0), Some(0));
+    }
+
+    /// Asking does not make the pty anyone's terminal: a process without
+    /// a controlling terminal (the server, after `setsid`) still has none
+    /// after it asked.
+    #[test]
+    fn unread_input_gives_the_asker_no_terminal() {
+        let (master, slave) = raw_pty();
+        drop(slave);
+        let master = master.as_raw_fd();
+        let tty = c"/dev/tty";
+        // SAFETY: the child only calls setsid, ioctl, open, close and
+        // _exit, and allocates nothing, until it exits.
+        let pid = unsafe { libc::fork() };
+        assert!(pid >= 0, "{}", std::io::Error::last_os_error());
+        if pid == 0 {
+            // SAFETY: see above; the child ends in _exit and never returns
+            // into the test harness.
+            unsafe {
+                if libc::setsid() < 0 {
+                    libc::_exit(2);
+                }
+                if unread_input(master).is_none() {
+                    libc::_exit(3);
+                }
+                let fd = libc::open(tty.as_ptr(), libc::O_RDWR | libc::O_NOCTTY);
+                libc::_exit(i32::from(fd >= 0));
+            }
+        }
+        let mut status = 0;
+        // SAFETY: waits for the child just forked.
+        assert_eq!(unsafe { libc::waitpid(pid, &raw mut status, 0) }, pid);
+        assert!(libc::WIFEXITED(status));
+        match libc::WEXITSTATUS(status) {
+            0 => {}
+            1 => panic!("asking made the pty the asker's terminal"),
+            code => panic!("the child could not ask: {code}"),
+        }
+    }
+
+    /// Asking keeps nothing open: when the program on the slave ends, its
+    /// reader still sees the pty hang up, as without asking.
+    #[test]
+    fn unread_input_keeps_the_hangup() {
+        use std::io::Read;
+        let (master, slave) = raw_pty();
+        let mut child = std::process::Command::new("sleep")
+            .arg("0.3")
+            .stdin(slave.try_clone().unwrap())
+            .stdout(slave.try_clone().unwrap())
+            .stderr(slave)
+            .spawn()
+            .unwrap();
+        for _ in 0..5 {
+            assert!(unread_input(master.as_raw_fd()).is_some());
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        child.wait().unwrap();
+        assert!(unread_input(master.as_raw_fd()).is_some());
+        let mut fds = libc::pollfd {
+            fd: master.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: one valid pollfd for the call.
+        let ready = unsafe { libc::poll(&raw mut fds, 1, 2000) };
+        assert_eq!(ready, 1, "the pty did not hang up");
+        let mut reader = std::fs::File::from(master);
+        let mut buf = [0; 64];
+        // Linux reports EIO, other systems an end.
+        assert!(
+            matches!(reader.read(&mut buf), Err(_) | Ok(0)),
+            "the pty did not hang up"
+        );
+    }
 
     /// A session's socket under an old name, a link to it, is the same
     /// file; another session's is not, nor are two that do not exist.
