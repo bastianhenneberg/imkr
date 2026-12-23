@@ -270,9 +270,11 @@ https, and only from github.com and its download hosts, redirects included), sho
 - it is imkr (`dev.imkr.app`), signed with the same certificate as the installed app, the version
   the machine runs, and newer than the app.
 
-Anything else is refused with what was wrong, and the file is deleted. Then Android's installer asks
-(the first time also whether imkr may install apps: *Install unknown apps* in the settings); after a
-yes Android replaces the app and the pairing stays. An app built by hand (debug key) refuses a
+Anything else is refused with what was wrong, and the file is deleted. Then Android's installer asks;
+after a yes Android replaces the app and the pairing stays. The first time, Android first sends you to
+*Install unknown apps* in its settings. If you allow it there and Android's question is gone when you
+are back in the app (Android 16 ends it with the back key or arrow), the app asks Android once more by
+itself; not allowed, or a second no, ends it quietly. An app built by hand (debug key) refuses a
 release's APK as *signed differently*, as Android itself would.
 
 The pairing is kept encrypted with a key in the phone's Keystore, and nothing in the app deletes

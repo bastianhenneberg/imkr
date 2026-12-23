@@ -20,17 +20,26 @@ import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
 
+/** How Android's install session ended, if it did not fail. */
+enum class Outcome {
+    /** Installed; Android ends the app. */
+    Installed,
+
+    /** The person said no, or left Android's screen (to allow installing apps, too). */
+    Declined,
+}
+
 /** Hands a checked APK to Android. */
 fun interface Installer {
     /**
-     * Gives [apk] to Android and returns once the person said no; after a
-     * yes Android ends the app. When Android wants the person's yes, [ask]
-     * gets the screen to show. Anything else is an [UpdateFailure].
+     * Gives [apk] to Android and returns how it ended. When Android wants
+     * the person's yes, [ask] gets the screen to show. A failure is an
+     * [UpdateFailure].
      */
     suspend fun install(
         apk: File,
         ask: (Intent) -> Unit,
-    )
+    ): Outcome
 }
 
 /**
@@ -52,7 +61,7 @@ class SessionInstaller(
     override suspend fun install(
         apk: File,
         ask: (Intent) -> Unit,
-    ) {
+    ): Outcome {
         val id = withContext(io) { create(apk) }
         try {
             val end =
@@ -64,7 +73,11 @@ class SessionInstaller(
                         if (asking) ask(answer.question() ?: throw UpdateFailure(UpdateProblem.NoInstaller))
                         !asking
                     }
-            installProblem(end.status())?.let { throw UpdateFailure(it) }
+            return when (val status = end.status()) {
+                PackageInstaller.STATUS_SUCCESS -> Outcome.Installed
+                PackageInstaller.STATUS_FAILURE_ABORTED -> Outcome.Declined
+                else -> throw UpdateFailure(UpdateProblem.Installer(status))
+            }
         } finally {
             abandon(id)
         }
@@ -124,13 +137,6 @@ private fun Intent.question(): Intent? =
     } else {
         @Suppress("DEPRECATION") // The replacement came with Android 13.
         getParcelableExtra(Intent.EXTRA_INTENT)
-    }
-
-/** What a final installer [status] means: null after a yes or a no. */
-fun installProblem(status: Int): UpdateProblem? =
-    when (status) {
-        PackageInstaller.STATUS_SUCCESS, PackageInstaller.STATUS_FAILURE_ABORTED -> null
-        else -> UpdateProblem.Installer(status)
     }
 
 /** Android's answers about the install session. Not exported: only the system sends them. */

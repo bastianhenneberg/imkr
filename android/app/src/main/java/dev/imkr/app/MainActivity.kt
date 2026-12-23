@@ -39,6 +39,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        graph.inFront.value = true
+    }
+
+    override fun onPause() {
+        graph.inFront.value = false
+        super.onPause()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         opened(intent)

@@ -65,6 +65,11 @@ class Download(
     private val reserve: (FileDescriptor, Long) -> Unit,
     private val open: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
 ) {
+    /** Deletes what an update left: after a yes, Android ends the app before it cleans up. */
+    suspend fun clear() {
+        withContext(io) { dir.deleteRecursively() }
+    }
+
     /** The checked APK of [release]; reports [progress] in percent. Fails only with [UpdateFailure]. */
     suspend fun fetch(
         release: Release,

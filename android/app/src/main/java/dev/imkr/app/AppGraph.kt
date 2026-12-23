@@ -91,24 +91,32 @@ class AppGraph(
     /** Whether Android lets it run in the background. */
     val background: Background = SystemBackground
 
+    /** Whether the app is in front (resumed): set by [MainActivity]. */
+    val inFront = MutableStateFlow(false)
+
     /** Hands a new version to Android. */
     val installer = SessionInstaller(context, io)
+
+    /** Downloads and checks a release's APK. */
+    val download =
+        Download(
+            dir = File(context.cacheDir, "update"),
+            io = io,
+            source = context.updateSource(),
+            // Frees other apps' caches for it if needed.
+            reserve = context.getSystemService(StorageManager::class.java)::allocateBytes,
+        )
 
     /** Updates the app to the machine's imkr, from download to Android's question. */
     val updater =
         Updater(
             scope = scope,
-            download =
-                Download(
-                    dir = File(context.cacheDir, "update"),
-                    io = io,
-                    source = context.updateSource(),
-                    // Frees other apps' caches for it if needed.
-                    reserve = context.getSystemService(StorageManager::class.java)::allocateBytes,
-                )::fetch,
+            download = download::fetch,
             refusal = { apk, release ->
                 withContext(io) { context.packageManager.refusal(apk, context.packageName, release) }
             },
             installer = installer,
+            mayInstall = { context.packageManager.canRequestPackageInstalls() },
+            inFront = inFront,
         )
 }

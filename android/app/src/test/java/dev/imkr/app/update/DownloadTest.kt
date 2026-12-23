@@ -97,6 +97,15 @@ class DownloadTest {
             assertEquals(emptyList<String>(), dir.list()!!.toList())
         }
 
+    @Test
+    fun `what an update left is deleted`() =
+        runTest {
+            val dir = temp.newFolder("update")
+            File(dir, "imkr-android.apk").writeBytes(apk)
+            download(dir).clear()
+            assertFalse(dir.exists())
+        }
+
     private suspend fun assertProblem(
         expected: UpdateProblem,
         block: suspend () -> Unit,
