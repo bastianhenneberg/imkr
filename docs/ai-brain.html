@@ -222,7 +222,7 @@ per account (#9352). A transcript names no account, every account's folder links
 <p>The Wabe is the machine's own record of agent sessions, their time and their tokens (a service of
 its own, <code>wabe</code>). It sees each agent's process and transcript itself; what it cannot see is the
 pane an agent runs in and who started that imkr session. The imkr server tells it, over the
-Wabe's socket <code>$XDG_RUNTIME_DIR/wabe/wabe.sock</code> (<code>sitzung.melden</code>):</p>
+Wabe's socket <code>$XDG_RUNTIME_DIR/wabe/wabe.sock</code> (<code>session.report</code>, protocol 2 of Wabe 0.8):</p>
 <ul>
 <li><strong>start</strong>: when an agent (Claude, Codex) appears in a pane, with its process and start time,
   the pane's address (<code>claude@machine:session/3</code>), who started the session (<code>by</code>, e.g. its
@@ -242,13 +242,16 @@ still below the agent that called <code>imkr spawn</code>) is sent again after 1
 Wabe dates it by its arrival, so a late one would stretch a session that is over.</p>
 <p>The Wabe takes the pane and the keeper only from an imkr it trusts, which a person
 enters once, in a terminal:</p>
-<pre><code class="language-bash">wabe melder eintragen imkr --exe &quot;$(command -v imkr)&quot;
+<pre><code class="language-bash">wabe reporter add imkr --exe &quot;$(command -v imkr)&quot;
 </code></pre>
 <p>Until then the server log says once that the Wabe does not trust this imkr yet; the agents that
 already run appear there within a minute of the entry.</p>
-<p>Prepared, not sent yet: where the attached terminals are (<code>imkr_clients</code>, the machine a client
-switched over from, else its ssh address, else <code>lokal</code>), with <code>aktiv</code> on attach and detach. imkr
-sends it only to a Wabe that names <code>imkr_clients</code> in its handshake (<code>kann</code>).</p>
+<p>Where the attached terminals are (<code>imkr_clients</code>: the machine a client switched over from, else
+its ssh address, else <code>local</code>) goes with <code>active</code> on attach and detach.</p>
+<p>imkr speaks only protocol 2, the Wabe's English names, and needs Wabe 0.8 or later. A Wabe
+before 0.8 knows only protocol 1 and refuses imkr's handshake; imkr does not fall back to it.
+The server log then says once that the Wabe speaks only protocol 1, and the agents are reported
+once the Wabe is updated (starts are sent again as above).</p>
 <h2 id="brain-a-conversation-like-hermes">brain: a conversation, like Hermes</h2>
 <p><code>ai-brain-harness chat</code>, short <code>brain</code>, is the harness with an input line: it signs in to AI Brain,
 brings the project's knowledge and AI Brain's tools, and then hands you Claude's or Codex' own

@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- imkr speaks only protocol 2 to the Wabe, its English names (#11830): `session.report` with
+  `event`, `tool`, `provider_session`, `dir`, `imkr_address`, `imkr_principal`, `account_name`,
+  events `start`/`active`/`end`, a local client is `local`. There is no fall back to protocol 1, so
+  the Wabe can drop it: imkr needs Wabe 0.8 or later. Against an older Wabe nothing is reported
+  and the server log says so once. Where the terminals are (`imkr_clients`) now goes to every
+  Wabe, no longer only to one that names it in `kann`. The hint for an untrusted imkr says
+  `wabe reporter add imkr --exe …`.
+
 ## 0.21.218 — 2026-12-23
 
 - The Enter after an `imkr send`, a message or `send --key` now goes in 20 ms after the program

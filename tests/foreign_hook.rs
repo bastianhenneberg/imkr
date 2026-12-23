@@ -132,8 +132,12 @@ impl World {
                         let Ok(line) = line else { return };
                         let value: serde_json::Value = serde_json::from_str(&line).unwrap();
                         let answer = match value.get("id") {
-                            Some(id) => format!("{{\"id\":{id},\"ok\":{{\"sitzung\":null}}}}\n"),
-                            None => "{\"wabe\":1,\"dienst\":\"0.2.0\"}\n".to_owned(),
+                            Some(id) => format!("{{\"id\":{id},\"ok\":{{\"session\":null}}}}\n"),
+                            // Protocol 2 only, as imkr speaks it.
+                            None if value["wabe"] == 2 && value["program"] == "imkr" => {
+                                "{\"wabe\":2,\"daemon\":\"0.8.0\",\"features\":[]}\n".to_owned()
+                            }
+                            None => panic!("not a hello of protocol 2: {value}"),
                         };
                         if value.get("id").is_some() && tx.send(value).is_err() {
                             return;
@@ -254,12 +258,12 @@ fn a_child_agents_hooks_leave_the_pane_alone(outer: &str, inner: &str) {
         let start = reports
             .recv_timeout(Duration::from_secs(30))
             .expect("the pane's agent reported to the Wabe with its session");
-        assert_eq!(start["ereignis"], "start", "{start}");
-        assert_eq!(start["werkzeug"], outer, "{start}");
-        if start["anbieter_sitzung"] == own.as_str() {
+        assert_eq!(start["event"], "start", "{start}");
+        assert_eq!(start["tool"], outer, "{start}");
+        if start["provider_session"] == own.as_str() {
             break;
         }
-        assert!(start["anbieter_sitzung"].is_null(), "{start}");
+        assert!(start["provider_session"].is_null(), "{start}");
     }
 
     world.ok(&["msg", &format!("{SESSION}/0"), "MARKER_FOR_THE_PANE"]);
@@ -278,7 +282,17 @@ fn a_child_agents_hooks_leave_the_pane_alone(outer: &str, inner: &str) {
     assert_eq!(pane["program"], outer, "{pane}");
     assert_eq!(pane["session"], own.as_str(), "{pane}");
     assert_eq!(pane["state"], "working", "{inner}'s Stop: {pane}");
-    let late: Vec<_> = reports.try_iter().collect();
+    // Where the terminals are goes for the pane's own session; nothing
+    // names the child agent.
+    let late: Vec<_> = reports
+        .try_iter()
+        .filter(|r| {
+            !(r["event"] == "active"
+                && r["tool"] == outer
+                && r["provider_session"] == own.as_str()
+                && r["imkr_clients"].is_array())
+        })
+        .collect();
     assert!(late.is_empty(), "the Wabe heard of {inner}: {late:?}");
 
     // The pane's own agent fetches its mail as before.
