@@ -1182,8 +1182,8 @@ impl App {
         self.socket = socket;
         let state = persist::path().ok();
         if let (Some(from), Some(to)) = (&self.state_path, &state) {
+            // The history goes by the session id, it stays where it is.
             let _ = std::fs::rename(from, to);
-            let _ = std::fs::rename(persist::scrollback_dir(from), persist::scrollback_dir(to));
         }
         self.state_path = state;
         self.last_saved.clear();

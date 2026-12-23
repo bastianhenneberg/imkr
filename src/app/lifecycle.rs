@@ -432,11 +432,22 @@ impl App {
         keep_remote_running();
         if let Some(handover) = handover {
             app.adopt(handover);
+            // Moved here from an older imkr, which kept the history under
+            // the name: it is this session's own.
+            if let Some(path) = &app.state_path
+                && let Err(e) = persist::adopt_legacy_scrollback(path, &app.session_id)
+            {
+                eprintln!("could not move the history to the session id: {e:#}");
+            }
         } else {
             // Started under the name of a session closed on purpose, by
             // whatever started it: that session comes back, as it does
             // when chosen in the list, not an empty one beside it.
             let name = protocol::session_name();
+            // History an older imkr kept under the name, to whose id it is.
+            if let Some(path) = &app.state_path {
+                persist::migrate_scrollback(path, &name);
+            }
             let revived = app
                 .state_path
                 .as_deref()
@@ -492,10 +503,6 @@ impl App {
 
     /// One shell in workspace 1.
     fn start_fresh(&mut self) -> Result<()> {
-        // History of a session by this name before is no one's now.
-        if let Some(path) = &self.state_path {
-            persist::prune_scrollback(path, &[]);
-        }
         let inner = pane_inner(self.body);
         let first = Pane::spawn(
             Spawn {
@@ -541,6 +548,10 @@ impl App {
         self.later.clone_from(&saved.later);
         if let Some(id) = &saved.id {
             self.session_id.clone_from(id);
+        } else if let Err(e) = persist::adopt_legacy_scrollback(&path, &self.session_id) {
+            // From before ids: its history under the name goes with the id
+            // it has now.
+            eprintln!("could not move the history to the session id: {e:#}");
         }
 
         let template = saved.template.clone();
@@ -573,7 +584,7 @@ impl App {
                     .map(|c| self.config.expand_agents(&c, &imkr_path()));
                 let cwd = spec.cwd.as_deref().map(crate::template::home_dir);
                 let inner = pane_inner(rect);
-                let before = persist::read_scrollback(&path, id)
+                let before = persist::read_scrollback(&path, &self.session_id, id)
                     .filter(|text| !text.trim().is_empty())
                     .map_or_default(|text| restored_history(&text));
                 let spawned = Pane::spawn_after(
@@ -650,7 +661,7 @@ impl App {
             }
         }
         let kept: Vec<PaneId> = self.panes.keys().copied().collect();
-        persist::prune_scrollback(&path, &kept);
+        persist::prune_scrollback(&path, &self.session_id, &kept);
         // Said where it is seen, not only in the log: a session whose panes
         // could not start came up as a bare shell, or as nothing at all.
         let failed = (!failed.is_empty()).then(|| failed.join(" — "));
@@ -1072,7 +1083,8 @@ impl App {
             if popups.contains(&id) || written.is_some_and(|&at| at >= pane.last_output()) {
                 continue;
             }
-            match persist::write_scrollback(&path, id, &pane.read(Some(SCROLLBACK_KEPT))) {
+            let text = pane.read(Some(SCROLLBACK_KEPT));
+            match persist::write_scrollback(&path, &self.session_id, id, &text) {
                 Ok(()) => {
                     self.scrollback_at.insert(id, Instant::now());
                 }

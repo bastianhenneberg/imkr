@@ -531,9 +531,14 @@ pub fn revive(name: &str) -> Result<()> {
     if path.exists() || revive_closed(name, &path)? {
         return Ok(());
     }
+    // Before a layout from the archive takes the name: the history kept
+    // under it may be another archived session's.
+    migrate_scrollback(&path, name);
     // Older ones are in the archive; back out of it, it is a session again.
-    let entry = unarchive(name)?
+    let mut entry = unarchive(name)?
         .with_context(|| format!("{name} is not among the closed or archived sessions"))?;
+    // One from before ids keeps the one its history is kept under.
+    entry.layout.id = Some(entry.id());
     write(&path, &to_json(&entry.layout)?)
 }
 
@@ -569,24 +574,38 @@ pub fn revive_closed(name: &str, path: &Path) -> Result<bool> {
 pub fn forget(name: &str) -> Result<bool> {
     let path = path_for(name)?;
     let mut found = false;
-    prune_scrollback(&path, &[]);
+    // The history of exactly the sessions forgotten, by their ids; and what
+    // an older imkr kept under the name.
+    let mut ids: Vec<String> = Vec::new();
+    prune_dir(&legacy_scrollback_dir(&path), &[]);
     if path.exists() {
+        ids.extend(load(&path).ok().flatten().and_then(|saved| saved.id));
         fs::remove_file(&path)?;
         found = true;
     }
     if let Some(mut hive) = load_hive(LAST)?
-        && hive.sessions.remove(name).is_some()
+        && let Some(session) = hive.sessions.remove(name)
     {
+        ids.extend(session.layout.id);
         hive.hive_of.remove(name);
         write_hive(LAST, &hive)?;
         found = true;
     }
     let mut list = archived();
     let before = list.len();
-    list.retain(|a| a.name != name);
+    list.retain(|a| {
+        let keep = a.name != name;
+        if !keep {
+            ids.push(a.id());
+        }
+        keep
+    });
     if list.len() < before {
         write_archive(&list)?;
         found = true;
+    }
+    for id in &ids {
+        prune_scrollback(&path, id, &[]);
     }
     Ok(found)
 }
@@ -986,7 +1005,10 @@ pub fn revive_archived(id: &str, as_name: &str) -> Result<()> {
     let mut entry = list.remove(at);
     // One from before ids keeps the one it was picked by.
     entry.layout.id.get_or_insert_with(|| id.to_owned());
-    write(&path_for(as_name)?, &to_json(&entry.layout)?)?;
+    let path = path_for(as_name)?;
+    // History kept under `as_name` by an older imkr is another session's.
+    migrate_scrollback(&path, as_name);
+    write(&path, &to_json(&entry.layout)?)?;
     write_archive(&list)
 }
 
@@ -1000,6 +1022,8 @@ pub fn forget_archived(id: &str) -> Result<bool> {
         return Ok(false);
     }
     write_archive(&list)?;
+    // Its history, next to the state files of this machine's sessions.
+    prune_scrollback(&path_for(crate::protocol::DEFAULT_SESSION)?, id, &[]);
     Ok(true)
 }
 
@@ -1040,9 +1064,8 @@ pub fn set_aside(name: &str) -> Result<Vec<String>> {
     if !moved.is_empty() {
         archive(moved)?;
     }
-    // Only once it is safe in the archive.
+    // Only once it is safe in the archive. Its history stays, by its id.
     if path.exists() {
-        prune_scrollback(&path, &[]);
         fs::remove_file(&path)?;
     }
     Ok(ids)
@@ -1277,24 +1300,38 @@ pub fn remove(path: &Path) {
     let _ = fs::remove_file(path);
 }
 
-/// Where the panes' history of the session saved at `state` is kept, one
-/// text file per pane. It outlives the state file: a session closed on
-/// purpose can come back from the hive `last` with its history.
-pub fn scrollback_dir(state: &Path) -> PathBuf {
+/// Where the panes' history of the sessions is kept, next to their state
+/// files (`state` is one of them): one folder per session id, one text file
+/// per pane. It outlives the state file: a session closed on purpose, or set
+/// aside into the archive, comes back with its history, also under another
+/// name (#1984).
+pub fn scrollback_root(state: &Path) -> PathBuf {
+    state
+        .parent()
+        .map_or_else(|| PathBuf::from("scrollback"), |dir| dir.join("scrollback"))
+}
+
+/// The history folder of session `id`, next to the state file `state`.
+/// None for an id that is no plain word (letters, digits, - and _), which
+/// could point out of the folder.
+pub fn scrollback_dir(state: &Path, id: &str) -> Option<PathBuf> {
+    crate::protocol::valid_session_name(id).then(|| scrollback_root(state).join(id))
+}
+
+/// Where imkr up to 0.21.221 kept the history of the session saved at
+/// `state`: by its name, which a namesake took over (#1984).
+fn legacy_scrollback_dir(state: &Path) -> PathBuf {
     state.with_extension("scrollback")
 }
 
-/// Keeps `text`, pane `id`'s history, readable by the user only: it holds
-/// whatever ran in the terminal.
-pub fn write_scrollback(state: &Path, id: PaneId, text: &str) -> Result<()> {
+/// Keeps `text`, pane `pane`'s history in session `id`, readable by the
+/// user only: it holds whatever ran in the terminal.
+pub fn write_scrollback(state: &Path, id: &str, pane: PaneId, text: &str) -> Result<()> {
     use std::io::Write;
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-    let dir = scrollback_dir(state);
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&dir)?;
-    let tmp = dir.join(format!("{id}.tmp"));
+    use std::os::unix::fs::OpenOptionsExt;
+    let dir = scrollback_dir(state, id).with_context(|| format!("{id:?} is no session id"))?;
+    private_dirs(&dir)?;
+    let tmp = dir.join(format!("{pane}.tmp"));
     let mut file = fs::OpenOptions::new()
         .write(true)
         .create(true)
@@ -1302,35 +1339,118 @@ pub fn write_scrollback(state: &Path, id: PaneId, text: &str) -> Result<()> {
         .mode(0o600)
         .open(&tmp)?;
     file.write_all(text.as_bytes())?;
-    fs::rename(&tmp, dir.join(format!("{id}.txt")))?;
+    fs::rename(&tmp, dir.join(format!("{pane}.txt")))?;
     Ok(())
 }
 
-/// Pane `id`'s history kept by `write_scrollback`, if any.
-pub fn read_scrollback(state: &Path, id: PaneId) -> Option<String> {
-    fs::read_to_string(scrollback_dir(state).join(format!("{id}.txt"))).ok()
+/// Makes `dir` and the folders up to it that are missing, for the user only.
+fn private_dirs(dir: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
 }
 
-/// Drops the history of every pane but `keep`, all of it when `keep` is
-/// empty.
-pub fn prune_scrollback(state: &Path, keep: &[PaneId]) {
-    let dir = scrollback_dir(state);
+/// Pane `pane`'s history in session `id` kept by `write_scrollback`, if any.
+pub fn read_scrollback(state: &Path, id: &str, pane: PaneId) -> Option<String> {
+    fs::read_to_string(scrollback_dir(state, id)?.join(format!("{pane}.txt"))).ok()
+}
+
+/// Drops the history of every pane of session `id` but `keep`, all of it
+/// when `keep` is empty. No other session's.
+pub fn prune_scrollback(state: &Path, id: &str, keep: &[PaneId]) {
+    let Some(dir) = scrollback_dir(state, id) else {
+        return;
+    };
+    prune_dir(&dir, keep);
+}
+
+fn prune_dir(dir: &Path, keep: &[PaneId]) {
     if keep.is_empty() {
         let _ = fs::remove_dir_all(dir);
         return;
     }
-    let Ok(entries) = fs::read_dir(&dir) else {
+    let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        let id = path
+        let pane = path
             .file_stem()
             .and_then(|s| s.to_str())
             .and_then(|s| s.parse::<PaneId>().ok());
-        if !id.is_some_and(|id| keep.contains(&id)) {
+        if !pane.is_some_and(|pane| keep.contains(&pane)) {
             let _ = fs::remove_file(path);
         }
+    }
+}
+
+/// Moves the history an older imkr kept under the name of the session saved
+/// at `state` to session `id`. File by file, each with a rename: a file is
+/// only ever moved, never copied or deleted, so two servers doing it at once
+/// lose nothing, and doing it again does nothing. A file already there is
+/// replaced: the one under the name is newer, an older server wrote it after
+/// a first move. The folder under the name goes once it is empty.
+pub fn adopt_legacy_scrollback(state: &Path, id: &str) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let legacy = legacy_scrollback_dir(state);
+    let entries = match fs::read_dir(&legacy) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.into()),
+    };
+    let dir = scrollback_dir(state, id).with_context(|| format!("{id:?} is no session id"))?;
+    private_dirs(&dir)?;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        // Only a pane's history: not a file an older server writes now.
+        if Path::new(&name).extension().is_none_or(|e| e != "txt") {
+            continue;
+        }
+        let to = dir.join(&name);
+        match fs::rename(entry.path(), &to) {
+            // For the user only, whatever an older imkr left it as.
+            Ok(()) => fs::set_permissions(&to, fs::Permissions::from_mode(0o600))?,
+            // Another server moved it meanwhile.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    // Only when empty: what is left was not ours to take.
+    let _ = fs::remove_dir(&legacy);
+    Ok(())
+}
+
+/// Moves the history kept under name `name` by an older imkr, next to the
+/// state file `state`, to the session it belongs to: the one that ran under
+/// the name last. That is the one in the state file, else the one closed
+/// under it in the hive `last`, else the newest of the name in the archive
+/// (an older imkr wiped it when it set a session aside, and left it when a
+/// session fell out of `last`). Left where it is when the state file holds
+/// a session from before ids: its restore takes it. Called before a state
+/// file is written from `last` or the archive, which would make the history
+/// that session's.
+pub fn migrate_scrollback(state: &Path, name: &str) {
+    if !legacy_scrollback_dir(state).exists() {
+        return;
+    }
+    let owner = match load(state) {
+        Ok(Some(saved)) => saved.id,
+        _ => match load_hive(LAST).ok().flatten().map(|h| h.sessions) {
+            Some(mut sessions) if sessions.contains_key(name) => {
+                sessions.remove(name).and_then(|s| s.layout.id)
+            }
+            _ => archived()
+                .into_iter()
+                .find(|a| a.name == name)
+                .map(|a| a.id()),
+        },
+    };
+    if let Some(owner) = owner
+        && let Err(e) = adopt_legacy_scrollback(state, &owner)
+    {
+        eprintln!("could not move the history of {name} to {owner}: {e:#}");
     }
 }
 
@@ -1895,23 +2015,150 @@ mod tests {
     }
 
     #[test]
-    fn scrollback_is_kept_private_and_pruned() {
+    fn scrollback_is_kept_private_and_pruned_by_session_id() {
         use std::os::unix::fs::PermissionsExt;
         let dir = crate::testdir::root().join(format!("imkr-scroll-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
         let state = dir.join("work.json");
-        write_scrollback(&state, 1, "one\ntwo").unwrap();
-        write_scrollback(&state, 2, "other").unwrap();
-        assert_eq!(read_scrollback(&state, 1).as_deref(), Some("one\ntwo"));
-        let file = scrollback_dir(&state).join("1.txt");
+        write_scrollback(&state, "aaaa", 1, "one\ntwo").unwrap();
+        write_scrollback(&state, "aaaa", 2, "other").unwrap();
+        // A namesake, another id: its own folder.
+        write_scrollback(&state, "bbbb", 1, "namesake").unwrap();
         assert_eq!(
-            fs::metadata(file).unwrap().permissions().mode() & 0o777,
-            0o600
+            read_scrollback(&state, "aaaa", 1).as_deref(),
+            Some("one\ntwo")
         );
-        prune_scrollback(&state, &[2]);
-        assert_eq!(read_scrollback(&state, 1), None);
-        assert_eq!(read_scrollback(&state, 2).as_deref(), Some("other"));
-        prune_scrollback(&state, &[]);
-        assert!(!scrollback_dir(&state).exists());
+        assert_eq!(
+            read_scrollback(&state, "bbbb", 1).as_deref(),
+            Some("namesake")
+        );
+        let mode = |p: PathBuf| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let file = scrollback_dir(&state, "aaaa").unwrap().join("1.txt");
+        assert_eq!(mode(file), 0o600);
+        assert_eq!(mode(scrollback_dir(&state, "aaaa").unwrap()), 0o700);
+        assert_eq!(mode(scrollback_root(&state)), 0o700);
+        prune_scrollback(&state, "aaaa", &[2]);
+        assert_eq!(read_scrollback(&state, "aaaa", 1), None);
+        assert_eq!(read_scrollback(&state, "aaaa", 2).as_deref(), Some("other"));
+        prune_scrollback(&state, "aaaa", &[]);
+        assert!(!scrollback_dir(&state, "aaaa").unwrap().exists());
+        assert_eq!(
+            read_scrollback(&state, "bbbb", 1).as_deref(),
+            Some("namesake")
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_id_that_is_no_word_keeps_no_history() {
+        let dir = crate::testdir::root().join(format!("imkr-scroll-bad-{}", std::process::id()));
+        let state = dir.join("work.json");
+        for id in ["../escape", "a/b", "", ".."] {
+            assert!(scrollback_dir(&state, id).is_none(), "{id:?}");
+            assert!(write_scrollback(&state, id, 0, "x").is_err(), "{id:?}");
+            assert_eq!(read_scrollback(&state, id, 0), None);
+        }
+        assert!(!dir.join("escape").exists());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// History as imkr up to 0.21.221 kept it, by name, for `state`.
+    fn legacy(state: &Path, files: &[(&str, &str)]) {
+        let dir = legacy_scrollback_dir(state);
+        fs::create_dir_all(&dir).unwrap();
+        for (name, text) in files {
+            fs::write(dir.join(name), text).unwrap();
+        }
+    }
+
+    #[test]
+    fn history_kept_by_name_moves_to_the_id_once_and_merges() {
+        let dir = crate::testdir::root().join(format!("imkr-scroll-adopt-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let state = dir.join("work.json");
+        // Moved before; an older server wrote pane 0 again since.
+        write_scrollback(&state, "aaaa", 0, "older").unwrap();
+        legacy(&state, &[("0.txt", "newer"), ("1.txt", "pane one")]);
+        adopt_legacy_scrollback(&state, "aaaa").unwrap();
+        assert_eq!(read_scrollback(&state, "aaaa", 0).as_deref(), Some("newer"));
+        assert_eq!(
+            read_scrollback(&state, "aaaa", 1).as_deref(),
+            Some("pane one")
+        );
+        assert!(!legacy_scrollback_dir(&state).exists());
+        // Again: nothing there, nothing changes.
+        adopt_legacy_scrollback(&state, "aaaa").unwrap();
+        assert_eq!(read_scrollback(&state, "aaaa", 0).as_deref(), Some("newer"));
+        // A file being written by an older server is not taken, and the
+        // folder holding it stays.
+        legacy(&state, &[("2.tmp", "half"), ("2.txt", "whole")]);
+        adopt_legacy_scrollback(&state, "aaaa").unwrap();
+        assert_eq!(read_scrollback(&state, "aaaa", 2).as_deref(), Some("whole"));
+        assert_eq!(
+            fs::read_to_string(legacy_scrollback_dir(&state).join("2.tmp")).unwrap(),
+            "half"
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// Two servers starting at once (after a reboot) moving the same
+    /// history: every file arrives once, none is lost or left half.
+    #[test]
+    fn history_moved_by_two_at_once_loses_nothing() {
+        let dir = crate::testdir::root().join(format!("imkr-scroll-race-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let state = dir.join("work.json");
+        for round in 0..20 {
+            let files: Vec<(String, String)> = (0..50)
+                .map(|pane| (format!("{pane}.txt"), format!("round {round} pane {pane}")))
+                .collect();
+            let refs: Vec<(&str, &str)> = files
+                .iter()
+                .map(|(n, t)| (n.as_str(), t.as_str()))
+                .collect();
+            legacy(&state, &refs);
+            let barrier = std::sync::Barrier::new(4);
+            std::thread::scope(|scope| {
+                for _ in 0..4 {
+                    scope.spawn(|| {
+                        barrier.wait();
+                        adopt_legacy_scrollback(&state, "aaaa").unwrap();
+                    });
+                }
+            });
+            for pane in 0..50 {
+                assert_eq!(
+                    read_scrollback(&state, "aaaa", pane),
+                    Some(format!("round {round} pane {pane}")),
+                    "round {round} pane {pane}"
+                );
+            }
+            assert!(!legacy_scrollback_dir(&state).exists());
+        }
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn history_kept_by_name_goes_to_the_session_of_the_state_file() {
+        let dir = crate::testdir::root().join(format!("imkr-scroll-owner-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let state = dir.join("work.json");
+        write(&state, &to_json(&with_id(Some("aaaa"))).unwrap()).unwrap();
+        legacy(&state, &[("0.txt", "its own")]);
+        migrate_scrollback(&state, "work");
+        assert_eq!(
+            read_scrollback(&state, "aaaa", 0).as_deref(),
+            Some("its own")
+        );
+        assert!(!legacy_scrollback_dir(&state).exists());
+        // From before ids: it stays for the restore, which gives the id.
+        let old = dir.join("old.json");
+        write(&old, &to_json(&with_id(None)).unwrap()).unwrap();
+        legacy(&old, &[("0.txt", "before ids")]);
+        // A name no `last` has: with no id in the state file it is asked.
+        migrate_scrollback(&old, "imkr-unit-none-such-9f3c");
+        assert!(legacy_scrollback_dir(&old).join("0.txt").exists());
         let _ = fs::remove_dir_all(dir);
     }
     /// A session's layout holds the notes of its panes and the commands
