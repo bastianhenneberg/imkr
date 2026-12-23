@@ -1489,15 +1489,17 @@ mod tests {
                 })
                 .unwrap();
         }
-        // An agent started by hand in beta, in a pane noted as alpha.
+        // An agent started by hand in beta, in a pane noted as alpha: this
+        // test binary under the name claude, waiting as the platform
+        // tests' helper. Not a shell script: macOS 27 shows nothing of the
+        // environment of its own programs, /bin/sh among them (#1982).
         let claude = base.join("claude");
-        std::fs::write(&claude, "#!/bin/sh\nwhile :; do sleep 1; done\n").unwrap();
-        std::fs::set_permissions(&claude, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-            .unwrap();
+        std::os::unix::fs::symlink(std::env::current_exe().unwrap(), &claude).unwrap();
         let (events, rx) = std::sync::mpsc::channel();
         std::mem::forget(rx);
         let script = format!(
-            "CLAUDE_CONFIG_DIR={} exec {}",
+            "CLAUDE_CONFIG_DIR={} IMKR_PLATFORM_TEST=1 exec {} \
+             --exact platform::tests::waits_as_a_helper --ignored",
             store.root.join("claude/beta").display(),
             claude.display()
         );
@@ -1515,7 +1517,13 @@ mod tests {
         )
         .unwrap();
         let start = std::time::Instant::now();
-        while pane.program().as_deref() != Some("claude") {
+        // Until the exec is through: the shell before it has an environment
+        // of its own, or none at all.
+        while !pane
+            .foreground_argv()
+            .first()
+            .is_some_and(|first| first.ends_with("/claude"))
+        {
             assert!(start.elapsed().as_secs() < 10, "the agent never started");
             std::thread::sleep(std::time::Duration::from_millis(20));
         }

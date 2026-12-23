@@ -396,11 +396,15 @@ impl Store {
     /// environment (`environ`: `NAME=value` parts split by NUL, as
     /// `platform::environ` gives it): the account whose directory its
     /// `CLAUDE_CONFIG_DIR` / `CODEX_HOME` names, `standard` without one.
-    /// `None` for a directory that is no account here. An agent started
+    /// `None` for a directory that is no account here, and for an
+    /// environment without a single variable: that one could not be read
+    /// (macOS 27 shows none of its own programs', #1982), and taking it
+    /// for `standard` would drop the account imkr noted. An agent started
     /// by hand (`imkr account run`, `CLAUDE_CONFIG_DIR=… claude`, plain
     /// `claude` in a shell started in another account) runs in this one,
     /// whatever imkr noted for its pane (#1973).
     pub fn in_environ(&self, tool: &str, environ: &[u8]) -> Option<String> {
+        crate::platform::parts(environ).next()?;
         let key = format!("{}=", variables(tool)[0]);
         let value = crate::platform::parts(environ)
             .find_map(|part| part.strip_prefix(key.as_bytes()))
@@ -1701,6 +1705,9 @@ mod tests {
             Some("new".into())
         );
         assert_eq!(store.in_environ("claude", &env(&[])), Some(STANDARD.into()));
+        // An environment that could not be read says nothing (#1982).
+        assert_eq!(store.in_environ("claude", b""), None);
+        assert_eq!(store.in_environ("codex", b""), None);
         assert_eq!(
             store.in_environ(
                 "claude",

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- macOS 27 shows nothing of the environment of Apple's own programs (`/bin/sh` and the like), so
+  imkr cannot read the account of an agent that runs as one of them. Such a pane now KEEPS the
+  account imkr noted for it instead of falling back to `standard` (#1982). Claude Code and Codex
+  are not Apple programs: their panes show the account they run in, as before.
+
 ## 0.21.218 — 2026-12-23
 
 - The Enter after an `imkr send`, a message or `send --key` now goes in 20 ms after the program
