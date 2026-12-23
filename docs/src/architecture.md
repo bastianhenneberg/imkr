@@ -132,7 +132,7 @@ file. `imkr hosts sync` does this on every machine.
 ```mermaid
 flowchart LR
     R[server runs] -->|every second, on change| J[(session.json<br/>layout, dirs,<br/>agent session ids)]
-    R -->|every 20 s| H[(scrollback/<br/>3000 lines per pane)]
+    R -->|every 20 s| H[(scrollback/ID/<br/>3000 lines per pane)]
     J --> B[next imkr after a reboot]
     H --> B
     B --> W["windows and splits back<br/>shells in their directories<br/>claude --resume id"]

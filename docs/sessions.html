@@ -579,7 +579,10 @@ after a restart</em> in the settings starts them, only types the command for you
 Enter, or leaves them off; <code>[resume_commands]</code> in the config sets the command per agent
 (<code>{session}</code> for the id, <code>""</code> turns one off), e.g. <code>gemini = "gemini --resume latest"</code>. Each pane's history
 comes back too, as text above a line <em>restored after a restart</em>: the last 3000 lines are kept
-every 20 seconds in <code>&lt;session&gt;.scrollback/</code> next to the file, readable by you only. Processes
+every 20 seconds in <code>scrollback/&lt;ID&gt;/</code> next to the file, readable by you only. It goes by the
+session's id, not its name: a session brought back from the archive under another name
+(<code>imkr revive ID</code>) has its history, and a new session of the same name does not touch it;
+<code>imkr forget</code> deletes it with the session. Processes
 cannot survive a restart. Ending the session on purpose (<code>Ctrl+B Q</code>, <code>kill-server</code>, or
 exiting the last shell) deletes the file and keeps the layout in the hive <code>last</code>.</p>
 <p><code>Ctrl+B S</code> says how long a session's agents have been quiet, e.g. <code>✓1 2d ago</code>, so an old one
