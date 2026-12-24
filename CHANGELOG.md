@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.223 — 2026-12-24
 
 - macOS: moving history kept by name to its session's id no longer fails with "Invalid argument"
   when two servers move it at once (#1992). APFS answers a rename whose file another server just
