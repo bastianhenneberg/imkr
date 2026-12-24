@@ -94,7 +94,7 @@ internal fun SessionList(
             machine.sessions.any { session -> session.panes.any { it.agent == AgentState.WORKING } }
         }
     val frame = rememberSpinnerFrame(working)
-    val look = rememberTreeLook()
+    val look = rememberTreeLook(shown.answers)
     val rows =
         remember(state.machines, shown.folds, needsMe) {
             treeRows(state.machines, shown.folds, if (needsMe) ::waitingWindows else ::windowsOf)

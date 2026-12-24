@@ -318,7 +318,7 @@ session of a machine the next one stands 16 dp apart, as the sidebar's empty row
 line running through, so an open keeper with its bees ends clearly before the next session; after
 a shut one it stands close, and bees follow each other without one. A tap in that gap does nothing. The arrow before
 a session and the questions button still take a tap within 48 dp. The gear in the bar opens the
-settings: notifications, *Symbols* (a legend of every sign and colour of the list), *Unpair* set apart at the
+settings: notifications, *Answers button* (the speech bubble behind every keeper's name, on or off), *Symbols* (a legend of every sign and colour of the list), *Unpair* set apart at the
 bottom (it asks first), and under it the app's version and the machine it is paired with. The
 arrow before a session shuts it: its windows and its bees go, the session stays. A shut row
 still says what goes on under it: a shut keeper or bee keeps its own dots and its bee, a shut
@@ -526,8 +526,8 @@ the notepad as it is now. `/api/notes` reads and edits it.
 leave it, open others, close the app, and it is in the field again when you come back. It is kept on
 the phone only, and goes when it was sent, when you delete it, or with the pairing.
 
-**What a keeper answered you.** Every keeper's row has a speech bubble with lines of text at its
-end, and the ⋮ menu of its panes says *Answers*: there is what the keeper answered you, the newest
+**What a keeper answered you.** Every keeper's row has a small speech bubble with lines of text right
+behind its name (*Answers button* in the settings hides it), and the ⋮ menu of its panes says *Answers*: there is what the keeper answered you, the newest
 first, each with your question and without the bees' messages in between
 ([how it is kept](agents.md#the-keepers-answers)). A tap opens one whole: headings, lists and code
 as they are meant, a table as one card per row, since columns side by side do not fit a phone. The
@@ -708,11 +708,12 @@ Android uses Material's.
   ready, asking or why it did not start, and a notification says so if those are on. iOS stops an
   app some seconds after it was left; a start whose answer got lost that way says so, and the
   list shows whether the session is there.
-- **Answers**: the speech bubble on every keeper's row, and *Answers* in its panes' menu, open
+- **Answers**: the speech bubble behind every keeper's name (the settings' *Answers button*
+  hides it), and *Answers* in its panes' menu, open
   what the keeper answered you, as on Android: the list, the newest first; a tapped answer whole
   and formatted, its tables as cards, with a field to reply to exactly that one.
 - **Settings** (the gear): *Notifications* (see
-  [Notifications on the iPhone](#notifications-on-the-iphone)), the symbols legend, *Unpair*, and
+  [Notifications on the iPhone](#notifications-on-the-iphone)), the *Answers button*, the symbols legend, *Unpair*, and
   the app's version with the device name the machine knows. When the machine runs a newer imkr than the app, the list says so and
   links to that release.
 - **A pane** does what the Android app's does:

@@ -24,10 +24,12 @@ internal val EDGE = 12.dp
  * so the lines fit at any font size. A column is one and a half characters:
  * flat, as the sidebar is, with room for a branch. Column 0 runs under a
  * machine's ▾; a row's first character stands over its children's column.
+ * [answers]: keepers have the button for their answers behind their name.
  */
 @Immutable
 internal class TreeLook(
     val char: Dp,
+    val answers: Boolean = true,
 ) {
     private val column = char * 1.5f
 
@@ -38,12 +40,12 @@ internal class TreeLook(
 }
 
 @Composable
-internal fun rememberTreeLook(): TreeLook {
+internal fun rememberTreeLook(answers: Boolean): TreeLook {
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    return remember(measurer, density) {
+    return remember(measurer, density, answers) {
         val width = measurer.measure("0", Mono).size.width
-        TreeLook(with(density) { width.toDp() })
+        TreeLook(with(density) { width.toDp() }, answers)
     }
 }
 

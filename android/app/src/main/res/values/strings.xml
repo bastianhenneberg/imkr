@@ -102,6 +102,8 @@
     <string name="settings">Settings</string>
     <string name="settings_on">On</string>
     <string name="settings_off">Off</string>
+    <string name="settings_answers">Answers button</string>
+    <string name="settings_answers_what">A speech bubble behind every keeper\'s name. Without it, the answers are in the menu of its panes.</string>
     <string name="settings_unpair">Unpair from %1$s</string>
     <string name="settings_unpair_what">This phone no longer reaches the machine until it is paired again</string>
     <string name="settings_version">imkr app %1$s</string>

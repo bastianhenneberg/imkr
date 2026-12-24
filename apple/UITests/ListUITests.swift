@@ -103,6 +103,27 @@ final class ListUITests: XCTestCase {
         XCTAssertTrue(app.textFields["pair.link"].waitForExistence(timeout: 10), "the pairing screen")
     }
 
+    /// The settings' switch takes the answers button off the keepers' rows, and brings it back.
+    func testTheAnswersButtonIsTurnedOffAndOn() throws {
+        let app = try pairedApp()
+        let button = app.buttons["answers.helm"]
+        XCTAssertTrue(button.waitForExistence(timeout: 20), "shown to begin with")
+        let name = app.buttons["session.open.helm"].frame
+        XCTAssertLessThan(name.width, app.frame.width / 2, "as wide as the name, not the row")
+        XCTAssertEqual(button.frame.minX, name.maxX, accuracy: 2, "right behind the name")
+        for on in [false, true] {
+            app.buttons["sessions.settings"].tap()
+            let toggle = app.switches["settings.answers"].firstMatch
+            XCTAssertTrue(toggle.waitForExistence(timeout: 5), "the switch")
+            toggle.switches.firstMatch.tap()
+            XCTAssertEqual(toggle.value as? String, on ? "1" : "0")
+            shoot(self, "answers-button-\(on ? "on" : "off")")
+            app.navigationBars.buttons.firstMatch.tap()
+            XCTAssertTrue(app.buttons["session.open.helm"].waitForExistence(timeout: 5), "helm's row")
+            XCTAssertEqual(button.waitForExistence(timeout: on ? 5 : 1), on)
+        }
+    }
+
     /// The ?N chip opens the keeper's board.
     func testTheQuestionChipOpensTheBoard() throws {
         let app = try pairedApp()

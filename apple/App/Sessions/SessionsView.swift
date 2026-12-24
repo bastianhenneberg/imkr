@@ -21,6 +21,7 @@ struct SessionsView: View {
     let paired: Paired
     @State private var model: SessionsModel
     @State private var path: [ListRoute] = []
+    @AppStorage(AnswersButton.key) private var answersButton = true
 
     init(app: AppModel, paired: Paired) {
         self.app = app
@@ -33,7 +34,7 @@ struct SessionsView: View {
             SessionsContent(
                 state: model.state, problem: model.problem, folds: model.folds, filter: model.filter,
                 launches: app.launches.background, update: model.update, markProblem: model.markProblem,
-                closeProblem: model.closeProblem, actions: actions
+                closeProblem: model.closeProblem, answersButton: answersButton, actions: actions
             )
             .navigationDestination(for: ListRoute.self) { route in
                 destination(route)
@@ -170,6 +171,8 @@ struct SessionsContent: View {
     var update: Release?
     var markProblem: String?
     var closeProblem: String?
+    /// Keepers have the button for their answers behind their name.
+    var answersButton = true
     var actions = SessionsActions()
     /// The session the person is asked about before it is closed.
     @State private var closing: Session?
@@ -261,7 +264,7 @@ struct SessionsContent: View {
         if filter.needsMe && rows.isEmpty {
             NothingWaits(onShowAll: showAll)
         }
-        SessionTreeView(rows: rows, actions: actions, onAskClose: askClose)
+        SessionTreeView(rows: rows, answersButton: answersButton, actions: actions, onAskClose: askClose)
     }
 
     /// The rows the filter and the folds leave: with "Needs me" only the windows where something waits.

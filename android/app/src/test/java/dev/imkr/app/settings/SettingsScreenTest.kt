@@ -2,6 +2,7 @@ package dev.imkr.app.settings
 
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
@@ -33,6 +34,10 @@ class SettingsScreenTest {
                 asked += "notices"
             }
 
+            override fun answers(on: Boolean) {
+                asked += "answers $on"
+            }
+
             override fun unpair() {
                 asked += "unpair"
             }
@@ -41,8 +46,10 @@ class SettingsScreenTest {
     private fun show(
         device: String = "Pixel 8",
         notifying: Boolean = false,
+        answers: Boolean = true,
     ) {
-        compose.setContent { SettingsScreen(SettingsFacts("codingmachine", device, notifying, "0.21.165"), actions) }
+        val facts = SettingsFacts("codingmachine", device, notifying, answers, "0.21.165")
+        compose.setContent { SettingsScreen(facts, actions) }
     }
 
     @Test
@@ -58,6 +65,14 @@ class SettingsScreenTest {
     fun `off, the row says so`() {
         show(notifying = false)
         compose.onNode(hasText("Notifications") and hasText("Off") and hasClickAction()).assertExists()
+    }
+
+    @Test
+    fun `the answers button is a switch that says whether it is on, a tap turns it`() {
+        show(answers = false)
+        val row = compose.onNode(hasText("Answers button") and hasClickAction())
+        row.assertIsOff().assertHeightIsAtLeast(48.dp).performClick()
+        assertEquals(listOf("answers true"), asked)
     }
 
     @Test
@@ -82,14 +97,16 @@ class SettingsScreenTest {
     }
 
     @Test
-    fun `only a divider lies between notifications, the symbols and unpairing, no empty space`() {
+    fun `only a divider lies between notifications, the answers button, the symbols and unpairing, no empty space`() {
         show()
 
         fun row(text: String) = compose.onNode(hasText(text) and hasClickAction()).getUnclippedBoundsInRoot()
         val notices = row("Notifications")
+        val answers = row("Answers button")
         val symbols = row("Symbols")
         val unpair = row("Unpair from codingmachine")
-        assertTrue("${notices.bottom} ${symbols.top}", symbols.top - notices.bottom in 0.dp..1.dp)
+        assertTrue("${notices.bottom} ${answers.top}", answers.top - notices.bottom in 0.dp..1.dp)
+        assertTrue("${answers.bottom} ${symbols.top}", symbols.top - answers.bottom in 0.dp..1.dp)
         assertTrue("${symbols.bottom} ${unpair.top}", unpair.top - symbols.bottom in 0.dp..1.dp)
     }
 

@@ -9,6 +9,8 @@ import UIKit
 struct SessionTreeView: View {
     /// The rows to draw (`treeRows`), as the filter and the folds leave them.
     let rows: [Row]
+    /// Keepers have the button for their answers behind their name.
+    let answersButton: Bool
     let actions: SessionsActions
     /// A long press asked to close a session: the list asks first.
     let onAskClose: (Session) -> Void
@@ -18,7 +20,7 @@ struct SessionTreeView: View {
         let look = TreeLook(textSize: textSize)
         LazyVStack(spacing: 0) {
             ForEach(rows, id: \.id) { row in
-                TreeRow(row: row, look: look, actions: actions, onAskClose: onAskClose)
+                TreeRow(row: row, look: look, answersButton: answersButton, actions: actions, onAskClose: onAskClose)
             }
         }
         .padding(.vertical, 8)
@@ -113,6 +115,7 @@ struct TreeLines: View {
 private struct TreeRow: View {
     let row: Row
     let look: TreeLook
+    let answersButton: Bool
     let actions: SessionsActions
     let onAskClose: (Session) -> Void
 
@@ -128,7 +131,7 @@ private struct TreeRow: View {
         case .session(let session, let open, let lines, let byLines, let hidden, let gapLines):
             SessionRowView(
                 session: session, open: open, lines: lines, byLines: byLines, hidden: hidden, gapLines: gapLines,
-                look: look, onFold: { onFold(Folds.session(session).key, $0) },
+                look: look, answersButton: answersButton, onFold: { onFold(Folds.session(session).key, $0) },
                 onOpen: { onOpen(WindowRoute(session: session, selected: firstPane(of: session.panes)?.id ?? 0)) },
                 onQuestions: { actions.questions(session) }, onAnswers: { actions.answers(session) },
                 onLater: { actions.later(session, session.later == nil) },
@@ -301,8 +304,8 @@ struct SymbolText: View {
 
 /// A session as the sidebar draws it, behind an arrow that opens and shuts
 /// its windows and bees: `?N` for a keeper's questions, its symbol and name,
-/// its agents' dots, the mark of the sessions under it and the button for a
-/// keeper's answers.
+/// the button for a keeper's answers right behind it, its agents' dots and
+/// the mark of the sessions under it.
 private struct SessionRowView: View {
     let session: Session
     let open: Bool
@@ -311,6 +314,7 @@ private struct SessionRowView: View {
     let hidden: Summary
     let gapLines: Lines?
     let look: TreeLook
+    let answersButton: Bool
     let onFold: (Bool) -> Void
     let onOpen: () -> Void
     let onQuestions: () -> Void
@@ -352,25 +356,21 @@ private struct SessionRowView: View {
                     .accessibilityAddTraits(.isButton)
                     .accessibilityIdentifier("questions.\(session.name)")
                 }
-                Button(action: onOpen) {
-                    HStack(spacing: 0) {
-                        SessionName(session: session, look: look)
-                        HiddenMarks(summary: hidden, look: look)
-                    }
-                    .frame(minHeight: look.row)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("session.open.\(session.name)")
-                if session.keeper {
-                    Button("Answers of \(session.name)", systemImage: "text.bubble", action: onAnswers)
-                        .labelStyle(.iconOnly)
-                        .font(.system(size: look.textSize * 18 / 14))
-                        .foregroundStyle(Honey.accent.color)
-                        .frame(width: 44, height: look.row)
+                if session.keeper && answersButton {
+                    keeper
+                } else {
+                    Button(action: onOpen) {
+                        HStack(spacing: 0) {
+                            SessionName(session: session, look: look)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            SessionMarks(session: session, look: look)
+                            HiddenMarks(summary: hidden, look: look)
+                        }
+                        .frame(minHeight: look.row)
                         .contentShape(Rectangle())
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("answers.\(session.name)")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("session.open.\(session.name)")
                 }
             }
             .padding(.leading, max(0, look.centre(lines.column + 1) - foldWidth / 2))
@@ -404,6 +404,42 @@ private struct SessionRowView: View {
         }
     }
 
+    /// A keeper's name with the button for its answers right behind it: a long
+    /// name is cut, not the button. The rest of the row opens the session as
+    /// its name does.
+    @ViewBuilder
+    private var keeper: some View {
+        Button(action: onOpen) {
+            SessionName(session: session, look: look)
+                .frame(minHeight: look.row)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .layoutPriority(1)
+        .accessibilityValue(hidden.questions > 0 ? Text("\(String(hidden.questions)) open questions") : Text(""))
+        .accessibilityIdentifier("session.open.\(session.name)")
+        Button("Answers of \(session.name)", systemImage: "text.bubble", action: onAnswers)
+            .labelStyle(.iconOnly)
+            .font(.system(size: look.textSize))
+            .foregroundStyle(Honey.keeper.color)
+            .frame(width: 44, height: look.row)
+            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("answers.\(session.name)")
+        Button(action: onOpen) {
+            HStack(spacing: 0) {
+                SessionMarks(session: session, look: look)
+                HiddenMarks(summary: hidden, look: look)
+            }
+            .fixedSize()
+            .frame(maxWidth: .infinity, minHeight: look.row, alignment: .trailing)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        // Said with the name, whose tap does the same.
+        .accessibilityHidden(true)
+    }
+
     private var questionsSaid: String {
         session.questions == 1
             ? String(localized: "1 open question of \(session.name)")
@@ -412,7 +448,7 @@ private struct SessionRowView: View {
 }
 
 /// What the session is — a hive for a keeper, a bee for a session another one
-/// started, else a terminal — then its name in bold, and its agents' dots.
+/// started, else a terminal — then its name in bold.
 private struct SessionName: View {
     let session: Session
     let look: TreeLook
@@ -425,18 +461,37 @@ private struct SessionName: View {
             case .keeper: Glyphs.keeper
             case .session: Glyphs.session
             }
-        SymbolText(glyph: symbol, color: kindTone(kind), size: look.textSize)
-            .frame(width: look.icon)
-            .padding(.trailing, 6)
-            .accessibilityLabel(kindSaid(kind))
         let name = Text(session.name).fontWeight(.bold)
             .foregroundStyle(session.keeper ? Honey.keeper.color : Honey.text.color)
         let elsewhere = Text(session.elsewhere.map { " · \($0)" } ?? "").foregroundStyle(Honey.muted.color)
-        Text("\(name)\(elsewhere)")
-            .font(look.font)
-            .lineLimit(1)
-            .truncationMode(.tail)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        // One view: the row's frames are for the whole of it, not for each part.
+        HStack(spacing: 0) {
+            SymbolText(glyph: symbol, color: kindTone(kind), size: look.textSize)
+                .frame(width: look.icon)
+                .padding(.trailing, 6)
+                .accessibilityLabel(kindSaid(kind))
+            Text("\(name)\(elsewhere)")
+                .font(look.font)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+    }
+
+    private func kindSaid(_ kind: Kind) -> Text {
+        switch kind {
+        case .bee: Text("Bee")
+        case .keeper: Text("Keeper")
+        case .session: Text("Session")
+        }
+    }
+}
+
+/// The mark "later at the computer" and the session's agents' dots.
+private struct SessionMarks: View {
+    let session: Session
+    let look: TreeLook
+
+    var body: some View {
         if session.later != nil {
             SymbolText(glyph: Glyphs.later, color: Honey.cyan, size: look.textSize)
                 .padding(.horizontal, 6)
@@ -455,14 +510,6 @@ private struct SessionName: View {
                 .fontWeight(look.bold ? .bold : .regular)
                 .foregroundStyle(look.color.color)
             return Text("\(text)\(glyph) ")
-        }
-    }
-
-    private func kindSaid(_ kind: Kind) -> Text {
-        switch kind {
-        case .bee: Text("Bee")
-        case .keeper: Text("Keeper")
-        case .session: Text("Session")
         }
     }
 }

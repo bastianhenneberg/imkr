@@ -9,7 +9,8 @@ struct SettingsFacts: Hashable, Sendable {
     let version: String
 }
 
-/// The app's settings, one row each: notifications, the symbols' legend;
+/// The app's settings, one row each: notifications, the list's answers
+/// button, the symbols' legend;
 /// unpairing set apart below them, as what cannot be undone here; under it
 /// the app's version and the pairing.
 struct SettingsView: View {
@@ -19,6 +20,7 @@ struct SettingsView: View {
     @State private var asking = false
     @State private var legend = false
     @State private var notifying = false
+    @AppStorage(AnswersButton.key) private var answersButton = true
 
     var body: some View {
         List {
@@ -36,6 +38,20 @@ struct SettingsView: View {
                     }
                 }
                 .accessibilityIdentifier("settings.notices")
+                Toggle(isOn: $answersButton) {
+                    SettingsRow(
+                        title: String(localized: "Answers button"),
+                        detail: String(
+                            localized: """
+                                A speech bubble behind every keeper's name. Without it, the answers are in the menu \
+                                of its panes.
+                                """)
+                    ) {
+                        Image(systemName: "text.bubble").foregroundStyle(Honey.text.color)
+                    }
+                }
+                .tint(Honey.accent.color)
+                .accessibilityIdentifier("settings.answers")
                 Button {
                     legend = true
                 } label: {

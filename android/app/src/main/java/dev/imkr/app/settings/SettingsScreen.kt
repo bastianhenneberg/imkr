@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -16,6 +17,7 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -39,13 +41,15 @@ import dev.imkr.app.ui.Symbol
 
 /**
  * What the settings show: the paired [machine], the name it lists this
- * phone under ([device]), whether notifications are on ([notifying]) and the
+ * phone under ([device]), whether notifications are on ([notifying]), whether
+ * keepers in the list have the button for their answers ([answers]) and the
  * app's [version]. All known already: nothing is asked of the machine.
  */
 data class SettingsFacts(
     val machine: String,
     val device: String,
     val notifying: Boolean,
+    val answers: Boolean,
     val version: String,
 )
 
@@ -56,12 +60,16 @@ interface SettingsActions {
     /** Opens the notification settings. */
     fun notices()
 
+    /** Shows or hides the button for a keeper's answers in the list. */
+    fun answers(on: Boolean)
+
     /** Forgets the pairing on this phone, once asked. */
     fun unpair()
 }
 
 /**
- * The app's settings, one row each: notifications; unpairing set apart at
+ * The app's settings, one row each: notifications, the list's answers button,
+ * its symbols; unpairing set apart at
  * the bottom, as what cannot be undone here; under it the app's version and
  * the pairing.
  */
@@ -107,6 +115,7 @@ fun SettingsScreen(
                 },
                 modifier = Modifier.clickable(role = Role.Button, onClick = actions::notices),
             )
+            AnswersRow(facts.answers, actions::answers)
             ListItem(
                 headlineContent = { Text(stringResource(R.string.legend)) },
                 supportingContent = { Text(stringResource(R.string.legend_what)) },
@@ -126,6 +135,27 @@ fun SettingsScreen(
             About(facts)
         }
     }
+}
+
+/** Whether keepers in the list have the button for their answers. */
+@Composable
+private fun AnswersRow(
+    on: Boolean,
+    onChange: (Boolean) -> Unit,
+) {
+    ListItem(
+        headlineContent = { Text(stringResource(R.string.settings_answers)) },
+        supportingContent = { Text(stringResource(R.string.settings_answers_what)) },
+        leadingContent = { Icon(painterResource(R.drawable.ic_answers), contentDescription = null) },
+        // The row is the control: the switch only shows its state.
+        trailingContent = { Switch(checked = on, onCheckedChange = null) },
+        modifier =
+            Modifier.toggleable(
+                value = on,
+                role = Role.Switch,
+                onValueChange = onChange,
+            ),
+    )
 }
 
 /** The app's version and the pairing, small and quiet. */

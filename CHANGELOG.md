@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Android and iPhone: the button for a keeper's answers is smaller, in the keeper's colour and right
+  behind its name, so the agents' dots line up at the right again. *Answers button* in the app's
+  settings hides it; the answers stay in the menu of the keeper's panes.
 - iPhone: a keeper's answers in an area of their own, as on Android (#11910): the speech bubble on
   every keeper's row and *Answers* in its panes' menu, each answer whole and formatted, and a
   field to reply to exactly that one.

@@ -34,6 +34,7 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
@@ -61,6 +62,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -217,6 +219,38 @@ class SessionsScreenTest {
         compose.onNodeWithContentDescription("Answers of imkr").performClick()
         compose.onNodeWithContentDescription("Answers of android4-design").assertDoesNotExist()
         assertEquals(listOf<Pair<String?, String>>(null to "imkr"), answers)
+    }
+
+    @Test
+    fun `the answers button is right behind the keeper's name, a long name is cut before it`() {
+        fun keeper(name: String) =
+            NOTHING_WAITS.machines
+                .first()
+                .sessions
+                .first { it.keeper }
+                .copy(name = name)
+        val home = NOTHING_WAITS.machines.first()
+        val long = "a-keeper-with-a-name-longer-than-any-phone-is-wide-and-longer"
+        val state = NOTHING_WAITS.copy(machines = listOf(home.copy(sessions = listOf(keeper("hive"), keeper(long)))))
+        show(SessionsUiState.Shown(state))
+
+        fun name(of: String) = compose.onNodeWithText(of, useUnmergedTree = true).getUnclippedBoundsInRoot()
+
+        fun button(of: String) = compose.onNodeWithContentDescription("Answers of $of").getUnclippedBoundsInRoot()
+        val gap = button("hive").left - name("hive").right
+        assertTrue("$gap", gap in 0.dp..4.dp)
+        val screen = compose.onRoot().getUnclippedBoundsInRoot()
+        // Behind the name, not at the row's end with the dots.
+        assertTrue("${button("hive")} $screen", button("hive").right < screen.right / 2)
+        assertTrue("${button(long)} $screen", button(long).right < screen.right)
+        assertTrue("${button(long)} ${name(long)}", button(long).left >= name(long).right)
+    }
+
+    @Test
+    fun `without the answers button no keeper has one`() {
+        show(SessionsUiState.Shown(NOTHING_WAITS).withAnswers(false))
+        compose.onNodeWithText("imkr", useUnmergedTree = true).assertExists()
+        compose.onNodeWithContentDescription("Answers of imkr").assertDoesNotExist()
     }
 
     @Test

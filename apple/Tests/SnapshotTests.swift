@@ -300,6 +300,14 @@ struct SnapshotTests {
         }
     }
 
+    @Test func keepersWithoutTheAnswersButton() async throws {
+        try await shoot("sessions_no_answers") {
+            NavigationStack {
+                SessionsContent(state: fixtureState, problem: nil, folds: [:], answersButton: false)
+            }
+        }
+    }
+
     @Test func theSettingsUnpairingSetApart() async throws {
         let notices = notices(NoticeChoice(on: true))
         try await shoot("settings") {

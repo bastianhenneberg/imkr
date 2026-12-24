@@ -63,12 +63,15 @@ private val FOLD_WIDTH = 32.dp
  */
 internal val GAP = 16.dp
 
+/** The size of the answers button's bubble: a letter of the name high. */
+private val ANSWERS = 16.dp
+
 /** How far from its arrow's middle the line of a session's fold button stops and starts. */
 private val ARROW_REACH = 7.dp
 
 /**
- * A session as the sidebar draws it — `?N` for a keeper's questions, a
- * button for its answers, its agents' dots on the right — behind an arrow that opens and shuts its panes
+ * A session as the sidebar draws it — `?N` for a keeper's questions, its
+ * agents' dots on the right, a button for its answers behind its name — behind an arrow that opens and shuts its panes
  * and bees. A tap on the row opens its first agent's pane; a long press offers
  * to mark it "later at the computer", or to take that mark off, and to close
  * it, asked first.
@@ -118,10 +121,12 @@ internal fun SessionRow(
                 if (session.questions > 0u) {
                     QuestionsMark(session) { actions.questions(session.host, session.name) }
                 }
-                SessionName(session, Modifier.weight(1f))
-                if (session.keeper) {
-                    BarButton(R.drawable.ic_answers, stringResource(R.string.answers_title, session.name)) {
-                        actions.answers(session.host, session.name)
+                SessionName(session, Modifier.weight(1f)) {
+                    if (session.keeper && look.answers) {
+                        val said = stringResource(R.string.answers_title, session.name)
+                        BarButton(R.drawable.ic_answers, said, ANSWERS, Honey.keeper) {
+                            actions.answers(session.host, session.name)
+                        }
                     }
                 }
                 HiddenMarks(row.hidden, onOpen = { actions.fold(Folds.session(session).first, true) })
@@ -253,12 +258,14 @@ internal fun kindTone(kind: Kind): Color =
  * One symbol for what the session is — a hive for a keeper, a bee for a
  * session another one started, else a terminal — then the name in bold. A
  * keeper's hive and name and a bee's bee are in honey, a bee's name is in the
- * text's colour, as the app always drew them. Then its agents' dots.
+ * text's colour, as the app always drew them. [behind] comes right after
+ * the name; a long name is cut, not that. Then its agents' dots.
  */
 @Composable
 private fun SessionName(
     session: Session,
     modifier: Modifier,
+    behind: @Composable () -> Unit,
 ) {
     when (kindOf(session)) {
         // The sidebar's bee (`md-bee`), drawn from the same font: Material has none.
@@ -281,17 +288,20 @@ private fun SessionName(
             )
         }
     }
-    Text(
-        buildAnnotatedString {
-            val tone = if (session.keeper) Honey.keeper else Color.Unspecified
-            withStyle(SpanStyle(color = tone, fontWeight = FontWeight.Bold)) { append(session.name) }
-            session.elsewhere?.let { withStyle(SpanStyle(color = Honey.muted)) { append(" · $it") } }
-        },
-        style = Mono,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = modifier,
-    )
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            buildAnnotatedString {
+                val tone = if (session.keeper) Honey.keeper else Color.Unspecified
+                withStyle(SpanStyle(color = tone, fontWeight = FontWeight.Bold)) { append(session.name) }
+                session.elsewhere?.let { withStyle(SpanStyle(color = Honey.muted)) { append(" · $it") } }
+            },
+            style = Mono,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        behind()
+    }
     session.later?.let { later ->
         val said = stringResource(R.string.sessions_later_said, later.by)
         Symbol(Glyphs.LATER, Honey.cyan, Modifier.padding(horizontal = 6.dp).semantics { contentDescription = said })

@@ -39,7 +39,8 @@ sealed interface SessionsUiState {
      * [closeProblem] if closing one did. [filter]: which sessions are
      * shown. [updating]: how far updating the app to [update] is — not
      * the machine's, the app's [dev.imkr.app.update.Updater], put in by the screen;
-     * so are [launches], the sessions the app starts in the background.
+     * so are [launches], the sessions the app starts in the background, and
+     * [answers], whether keepers have the button for their answers.
      */
     data class Shown(
         val state: State,
@@ -52,6 +53,7 @@ sealed interface SessionsUiState {
         val filter: ListFilter = ListFilter(),
         val updating: UpdateState = UpdateState.Idle,
         val launches: List<Launch> = emptyList(),
+        val answers: Boolean = true,
     ) : SessionsUiState
 
     /** Nothing to show yet: the first look failed. */
@@ -67,6 +69,10 @@ sealed interface SessionsUiState {
 /** This state with those of [launches] nobody waits for in the form, if it shows sessions. */
 fun SessionsUiState.withLaunches(launches: List<Launch>): SessionsUiState =
     if (this is SessionsUiState.Shown) copy(launches = launches.filter { it.left }) else this
+
+/** This state with the button for a keeper's answers or without, if it shows sessions. */
+fun SessionsUiState.withAnswers(answersButton: Boolean): SessionsUiState =
+    if (this is SessionsUiState.Shown) copy(answers = answersButton) else this
 
 /** This state with the app's update at [updating], if it shows sessions. */
 fun SessionsUiState.withUpdate(updating: UpdateState): SessionsUiState =

@@ -185,9 +185,12 @@ class ScreenshotTest {
 
                     override fun notices() = Unit
 
+                    override fun answers(on: Boolean) = Unit
+
                     override fun unpair() = Unit
                 }
-            SettingsScreen(SettingsFacts("codingmachine", "Pixel 9", notifying = true, version = "0.21.165"), actions)
+            val facts = SettingsFacts("codingmachine", "Pixel 9", notifying = true, answers = true, "0.21.165")
+            SettingsScreen(facts, actions)
         }
 
     @Test

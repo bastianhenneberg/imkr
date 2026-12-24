@@ -61,7 +61,7 @@ fun SessionsScreen(
                 title = { Text(bar.machine) },
                 expandedHeight = BAR_HEIGHT,
                 actions = {
-                    BarButton(R.drawable.ic_add, stringResource(R.string.start_title), actions::newSession)
+                    BarButton(R.drawable.ic_add, stringResource(R.string.start_title), onClick = actions::newSession)
                     BarButton(R.drawable.ic_settings, stringResource(R.string.settings)) { actions.settings(device) }
                 },
             )

@@ -27,7 +27,9 @@ import dev.imkr.app.pane.Microphone
 import dev.imkr.app.pane.PhoneSizeStore
 import dev.imkr.app.pane.PreferencesDrafts
 import dev.imkr.app.pane.PreferencesPhoneSizeStore
+import dev.imkr.app.sessions.AnswersButton
 import dev.imkr.app.sessions.FoldStore
+import dev.imkr.app.sessions.PreferencesAnswersButton
 import dev.imkr.app.sessions.PreferencesFoldStore
 import dev.imkr.app.start.Launches
 import dev.imkr.app.update.Download
@@ -72,6 +74,9 @@ class AppGraph(
 
     /** Whether panes take the phone's size, kept between starts. */
     val phoneSize: PhoneSizeStore = PreferencesPhoneSizeStore(context)
+
+    /** Whether the session list has the button for a keeper's answers. */
+    val answersButton: AnswersButton by lazy { PreferencesAnswersButton(context) }
 
     /** What was written for a pane and not sent. */
     val drafts: Drafts = PreferencesDrafts(context)

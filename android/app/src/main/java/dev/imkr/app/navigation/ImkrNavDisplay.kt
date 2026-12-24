@@ -67,6 +67,7 @@ import dev.imkr.app.sessions.SessionsScreen
 import dev.imkr.app.sessions.SessionsUiState
 import dev.imkr.app.sessions.SessionsViewModel
 import dev.imkr.app.sessions.waitingPane
+import dev.imkr.app.sessions.withAnswers
 import dev.imkr.app.sessions.withLaunches
 import dev.imkr.app.sessions.withUpdate
 import dev.imkr.app.settings.SettingsActions
@@ -438,7 +439,9 @@ private fun Sessions(
         }
     val updating by graph.updater.state.collectAsStateWithLifecycle()
     val launches by graph.launches.all.collectAsStateWithLifecycle()
-    SessionsScreen(SessionsBar(paired.machine, paired.name), state.withUpdate(updating).withLaunches(launches), actions)
+    val answers by graph.answersButton.shown.collectAsStateWithLifecycle()
+    val shown = state.withUpdate(updating).withLaunches(launches).withAnswers(answers)
+    SessionsScreen(SessionsBar(paired.machine, paired.name), shown, actions)
 }
 
 /**
@@ -537,10 +540,13 @@ private fun Settings(
                     notifying = true
                 }
 
+                override fun answers(on: Boolean) = graph.answersButton.show(on)
+
                 override fun unpair() = navigation.forget(reason = null)
             }
         }
-    SettingsScreen(SettingsFacts(paired.machine, route.device, noticesOn, graph.appVersion), actions)
+    val answers by graph.answersButton.shown.collectAsStateWithLifecycle()
+    SettingsScreen(SettingsFacts(paired.machine, route.device, noticesOn, answers, graph.appVersion), actions)
 }
 
 /**
