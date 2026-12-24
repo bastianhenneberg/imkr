@@ -19,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -100,7 +101,13 @@ internal fun SessionList(
         }
     // Rows, arrows and marks as low as a row: see [ROW].
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides ROW) {
-        TreeList(shown, rows, look, actions, frame::value)
+        Column(Modifier.fillMaxSize()) {
+            // Over the list, not in it: one added at its top would be out of sight, scrolled past.
+            for (launch in shown.launches) {
+                key(launch.id) { LaunchRow(launch, { actions.openLaunch(launch) }, { actions.dropLaunch(launch) }) }
+            }
+            TreeList(shown, rows, look, actions, frame::value)
+        }
     }
 }
 
@@ -145,11 +152,6 @@ private fun TreeList(
         }
         shown.update?.let { release ->
             item(key = "update") { UpdateHint(release, shown.updating, actions::update, actions::cancelUpdate) }
-        }
-        for (launch in shown.launches) {
-            item(key = "launch:${launch.id}") {
-                LaunchRow(launch, { actions.openLaunch(launch) }, { actions.dropLaunch(launch) })
-            }
         }
         if (shown.filter.needsMe && rows.isEmpty()) {
             item(key = "nothing-waits") { NothingWaits { actions.filter(shown.filter.copy(needsMe = false)) } }

@@ -187,6 +187,7 @@ private fun PaneEntry(
                     graph.microphone,
                     graph.core.dictationLimitSeconds() * Microphone.BYTES_PER_SECOND,
                     createSavedStateHandle(),
+                    graph.drafts,
                 ),
                 graph.scope,
             )

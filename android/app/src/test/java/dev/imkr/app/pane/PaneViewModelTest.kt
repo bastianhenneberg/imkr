@@ -10,6 +10,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.imkr.app.DICTATION_BYTES
 import dev.imkr.app.FakeClient
+import dev.imkr.app.FakeDrafts
 import dev.imkr.app.FakeMicrophone
 import dev.imkr.app.FakePhoneSizeStore
 import dev.imkr.app.FakeWatch
@@ -49,12 +50,14 @@ class PaneViewModelTest {
     /** A machine too old to watch: these tests read, as before. */
     private val client = FakeClient().apply { watching = { it.updates.put(FakeWatch.TOO_OLD) } }
 
+    private val drafts = FakeDrafts()
+
     private fun viewModel() =
         PaneViewModel(
             client,
             main.dispatcher,
             at,
-            OnThePhone(sizes, FakeMicrophone(), DICTATION_BYTES, SavedStateHandle()),
+            OnThePhone(sizes, FakeMicrophone(), DICTATION_BYTES, SavedStateHandle(), drafts),
             leaving,
             pollEvery = 2.seconds,
         )

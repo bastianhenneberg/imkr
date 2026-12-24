@@ -10,8 +10,10 @@ import dev.imkr.app.notify.NoticeStore
 import dev.imkr.app.pairing.PairingLog
 import dev.imkr.app.pairing.PairingStore
 import dev.imkr.app.pairing.Stored
+import dev.imkr.app.pane.Drafts
 import dev.imkr.app.pane.Microphone
 import dev.imkr.app.pane.MicrophoneException
+import dev.imkr.app.pane.PaneAddress
 import dev.imkr.app.pane.PhoneSizeStore
 import dev.imkr.app.sessions.FoldStore
 import dev.imkr.app.sessions.ListFilter
@@ -49,6 +51,7 @@ import uniffi.imkr_mobile.Session
 import uniffi.imkr_mobile.SessionBoard
 import uniffi.imkr_mobile.StartedSession
 import uniffi.imkr_mobile.State
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.LinkedBlockingQueue
 
@@ -426,6 +429,22 @@ private fun empty(
     name: String,
     problem: String? = null,
 ) = Machine(host = name, name = name, problem = problem, sessions = emptyList(), closed = emptyList())
+
+/** Drafts in memory. */
+class FakeDrafts : Drafts {
+    val kept = ConcurrentHashMap<PaneAddress, String>()
+
+    override fun of(at: PaneAddress): String = kept[at].orEmpty()
+
+    override fun keep(
+        at: PaneAddress,
+        text: String,
+    ) {
+        if (text.isEmpty()) kept.remove(at) else kept[at] = text
+    }
+
+    override fun clear() = kept.clear()
+}
 
 /** Folds kept in memory, as preferences keep them across restarts. */
 class FakePhoneSizeStore(

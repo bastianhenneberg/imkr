@@ -1,7 +1,11 @@
 package dev.imkr.app.sessions
 
 import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -24,7 +28,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import uniffi.imkr_mobile.AgentState
+import uniffi.imkr_mobile.NewSession
 import uniffi.imkr_mobile.Session
+import uniffi.imkr_mobile.SessionStarts
 
 /**
  * Back from a pane, the session list is where it was: measured with the
@@ -102,6 +108,19 @@ class ScrollKeptTest {
         compose.runOnIdle { stack.removeAt(stack.lastIndex) }
         compose.onNodeWithText("work35").assertExists()
         compose.onNodeWithText("work1", substring = false).assertDoesNotExist()
+    }
+
+    @Test
+    fun `a session started in the background is in sight, wherever the list is scrolled`() {
+        var state by mutableStateOf<SessionsUiState>(SessionsUiState.Shown(many))
+        compose.setContent { ImkrTheme { SessionsScreen(SessionsBar("codingmachine", "Pixel 9"), state, NO_ACTIONS) } }
+        val asked = NewSession(null, "~/site", null, SessionStarts.AGENT, null)
+        for (scrolled in listOf("work1", "work35")) {
+            state = SessionsUiState.Shown(many)
+            compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(scrolled))
+            state = SessionsUiState.Shown(many).withLaunches(listOf(Launch(1, asked, "codingmachine", 0, left = true)))
+            compose.onNodeWithText("site", substring = true).assertIsDisplayed()
+        }
     }
 }
 

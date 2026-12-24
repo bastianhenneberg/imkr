@@ -64,7 +64,13 @@ class ClosingTest {
                     "pane" to
                         Screen {
                             val phone =
-                                OnThePhone(FakePhoneSizeStore(), FakeMicrophone(), DICTATION_BYTES, SavedStateHandle())
+                                OnThePhone(
+                                    FakePhoneSizeStore(),
+                                    FakeMicrophone(),
+                                    DICTATION_BYTES,
+                                    SavedStateHandle(),
+                                    FakeDrafts(),
+                                )
                             PaneViewModel(it, main.dispatcher, at, phone, leaving)
                         },
                 )

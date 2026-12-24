@@ -11,6 +11,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.imkr.app.DICTATION_BYTES
 import dev.imkr.app.FakeClient
+import dev.imkr.app.FakeDrafts
 import dev.imkr.app.FakeMicrophone
 import dev.imkr.app.FakePhoneSizeStore
 import dev.imkr.app.FakeWatch
@@ -47,7 +48,7 @@ class DictationTest {
     private fun paneViewModel(): PaneViewModel {
         val leaving = CoroutineScope(SupervisorJob() + main.dispatcher)
         val at = PaneAddress(null, "work", 1u)
-        val phone = OnThePhone(FakePhoneSizeStore(), microphone, DICTATION_BYTES, SavedStateHandle())
+        val phone = OnThePhone(FakePhoneSizeStore(), microphone, DICTATION_BYTES, SavedStateHandle(), FakeDrafts())
         return PaneViewModel(client, main.dispatcher, at, phone, leaving)
     }
 

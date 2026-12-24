@@ -72,15 +72,16 @@ data class PaneUiState(
 
 /**
  * What a pane uses of the phone itself: the stored "phone size" choice
- * ([sizes]), the [microphone], recording at most [dictationBytes], and
+ * ([sizes]), the [microphone], recording at most [dictationBytes],
  * where Android keeps the screen's state while it ends the app in the
- * background ([saved]).
+ * background ([saved]), and the [drafts] of the panes left.
  */
 class OnThePhone(
     val sizes: PhoneSizeStore,
     val microphone: Microphone,
     val dictationBytes: Int,
     val saved: SavedStateHandle,
+    val drafts: Drafts,
 )
 
 /**
@@ -100,7 +101,8 @@ class OnThePhone(
  * [phone]'s microphone while its button is held and puts the text into the draft.
  * The draft is kept in the phone's saved state: when Android ends the app in
  * the background (the screen locked mid-dictation, a call), it is there again
- * when the pane comes back.
+ * when the pane comes back. So it is when the pane was left and is opened
+ * again: what was written and not sent stays with its pane.
  */
 class PaneViewModel(
     private val client: Client,
@@ -116,15 +118,21 @@ class PaneViewModel(
             phone.saved
                 .get<Bundle>(DRAFT)
                 ?.getString(DRAFT)
-                .orEmpty(),
+                ?: phone.drafts.of(at),
         )
 
     /** Dictating into [draft]. */
     val dictation = Dictation(viewModelScope, io, client, phone.microphone, draft, phone.dictationBytes)
 
+    /** Keeps [draft] for when the pane is opened again. */
+    private val unsent = Unsent(phone.drafts, at, draft)
+
     init {
         // Read when Android saves the screen's state, not on every key.
-        phone.saved.setSavedStateProvider(DRAFT) { Bundle().apply { putString(DRAFT, draft.text.toString()) } }
+        phone.saved.setSavedStateProvider(DRAFT) {
+            unsent.keep()
+            Bundle().apply { putString(DRAFT, draft.text.toString()) }
+        }
     }
 
     private val sizes = phone.sizes
@@ -252,9 +260,16 @@ class PaneViewModel(
         val text = draft.text.toString()
         if (text.isEmpty()) return
         type(
-            call = { client.send(at.host, at.session, at.pane, text, enter) },
+            call = {
+                client.send(at.host, at.session, at.pane, text, enter)
+                // Here and not in `done`, which does not run once the pane was left.
+                unsent.arrived(text)
+            },
             // Not what was typed meanwhile.
-            done = { if (draft.text.toString() == text) draft.clearText() },
+            done = {
+                if (draft.text.toString() == text) draft.clearText()
+                unsent.cleared()
+            },
         )
     }
 
@@ -304,6 +319,7 @@ class PaneViewModel(
     }
 
     override fun onCleared() {
+        unsent.keep()
         release()
         cleared = true
         later { client.close() }

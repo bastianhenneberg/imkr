@@ -206,7 +206,9 @@ fn came_back_with_claude(world: &World, mut proxy: std::process::Child) {
     });
     let ran = world.root.join("claude-ran");
     let said = wait_for("claude resumed", Duration::from_secs(20), || {
-        std::fs::read_to_string(&ran).ok()
+        // Made before it is written: empty is not there yet.
+        let text = std::fs::read_to_string(&ran).ok()?;
+        (!text.is_empty()).then_some(text)
     });
     // Compared resolved: on macOS `/var` is a link to `/private/var`, and the
     // fake's `pwd` may name either (#1986).

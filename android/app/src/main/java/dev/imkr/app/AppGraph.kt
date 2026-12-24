@@ -22,8 +22,10 @@ import dev.imkr.app.pairing.PairingLog
 import dev.imkr.app.pairing.PairingStore
 import dev.imkr.app.pairing.SharedPairingStore
 import dev.imkr.app.pane.AudioMicrophone
+import dev.imkr.app.pane.Drafts
 import dev.imkr.app.pane.Microphone
 import dev.imkr.app.pane.PhoneSizeStore
+import dev.imkr.app.pane.PreferencesDrafts
 import dev.imkr.app.pane.PreferencesPhoneSizeStore
 import dev.imkr.app.sessions.FoldStore
 import dev.imkr.app.sessions.PreferencesFoldStore
@@ -70,6 +72,9 @@ class AppGraph(
 
     /** Whether panes take the phone's size, kept between starts. */
     val phoneSize: PhoneSizeStore = PreferencesPhoneSizeStore(context)
+
+    /** What was written for a pane and not sent. */
+    val drafts: Drafts = PreferencesDrafts(context)
 
     /** The notification choice and push target, kept between starts. */
     val notices: NoticeStore = PreferencesNoticeStore(context)

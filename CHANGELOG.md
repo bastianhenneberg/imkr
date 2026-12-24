@@ -9,6 +9,10 @@
 - Android: an area of its own for a keeper's answers (#11910), behind the speech bubble on every
   keeper's row and in its panes' menu: the list, each answer whole and formatted, and a field to
   reply to exactly that one.
+- Android: what was written for a pane and not sent stays with it when the pane is left, also
+  across a restart of the app.
+- Android: the *Start* button of a new session no longer lies under the navigation bar with its
+  three buttons.
 - Android: while a session starts, a loading screen says which one, where and for how long
   (#11911). It can go on in the background: the list then shows it starting, ready, asking or why
   it did not start, and a notification says so if those are on.

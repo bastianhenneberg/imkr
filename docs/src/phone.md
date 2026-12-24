@@ -522,6 +522,10 @@ puts it on the phone's clipboard, **Remove** takes it away. A note is named by i
 text: when the notepad changed at the computer meanwhile, the machine refuses, and the app shows
 the notepad as it is now. `/api/notes` reads and edits it.
 
+**Written, not sent.** What you wrote or dictated for a pane and did not send stays with that pane:
+leave it, open others, close the app, and it is in the field again when you come back. It is kept on
+the phone only, and goes when it was sent, when you delete it, or with the pairing.
+
 **What a keeper answered you.** Every keeper's row has a speech bubble with lines of text at its
 end, and the ⋮ menu of its panes says *Answers*: there is what the keeper answered you, the newest
 first, each with your question and without the bees' messages in between

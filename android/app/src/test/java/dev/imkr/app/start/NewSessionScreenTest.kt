@@ -1,9 +1,12 @@
 package dev.imkr.app.start
 
+import android.view.View
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -11,6 +14,9 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import dev.imkr.app.core.Problem
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -121,5 +127,26 @@ class NewSessionScreenTest {
         val refused = Problem.Server(409, "there is a session site already")
         show(NewSessionUiState(machines, folders = (1..30).map { "folder$it" }, problem = refused))
         compose.onNodeWithText("The machine said: there is a session site already (HTTP 409).").assertExists()
+    }
+
+    @Test
+    fun `the start button is above Android's navigation bar`() {
+        lateinit var view: View
+        compose.setContent {
+            view = LocalView.current
+            NewSessionScreen(NewSessionUiState(machines = machines), TextFieldState(), TextFieldState(), actions)
+        }
+        val start = hasText("Start in", substring = true)
+        val without = compose.onNode(start).getUnclippedBoundsInRoot().bottom
+        val bar = Insets.of(0, 0, 0, BAR)
+        val insets = WindowInsetsCompat.Builder().setInsets(WindowInsetsCompat.Type.navigationBars(), bar).build()
+        compose.runOnUiThread { ViewCompat.dispatchApplyWindowInsets(view, insets) }
+        val raised = without - compose.onNode(start).getUnclippedBoundsInRoot().bottom
+        assertEquals(BAR.toFloat(), with(compose.density) { raised.toPx() }, 1f)
+    }
+
+    private companion object {
+        /** The height of a navigation bar with three buttons, in pixels. */
+        const val BAR = 48
     }
 }
