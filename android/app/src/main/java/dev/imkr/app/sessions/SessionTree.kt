@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.imkr.app.R
 import dev.imkr.app.pane.PaneAddress
+import dev.imkr.app.start.LaunchRow
 import dev.imkr.app.ui.Glyphs
 import dev.imkr.app.ui.Honey
 import dev.imkr.app.ui.Symbol
@@ -144,6 +145,11 @@ private fun TreeList(
         }
         shown.update?.let { release ->
             item(key = "update") { UpdateHint(release, shown.updating, actions::update, actions::cancelUpdate) }
+        }
+        for (launch in shown.launches) {
+            item(key = "launch:${launch.id}") {
+                LaunchRow(launch, { actions.openLaunch(launch) }, { actions.dropLaunch(launch) })
+            }
         }
         if (shown.filter.needsMe && rows.isEmpty()) {
             item(key = "nothing-waits") { NothingWaits { actions.filter(shown.filter.copy(needsMe = false)) } }

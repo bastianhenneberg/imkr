@@ -19,7 +19,7 @@ class MainActivity : ComponentActivity() {
     private val graph get() = (application as ImkrApplication).graph
 
     private val navigation: AppViewModel by viewModels {
-        viewModelFactory { initializer { AppViewModel(graph.store, graph.core, graph.io, onForget = ::stopNotices) } }
+        viewModelFactory { initializer { AppViewModel(graph.store, graph.core, graph.io, onForget = ::forgotten) } }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -64,8 +64,12 @@ class MainActivity : ComponentActivity() {
         tapped(intent)?.let(navigation::openTapped)
     }
 
-    /** Unpaired: the distributor forgets this app, the live connection ends, and no notification is told any more. */
-    private fun stopNotices(paired: Paired) {
+    /**
+     * Unpaired: what is being started there is no longer listed, the distributor
+     * forgets this app, the live connection ends, and no notification is told any more.
+     */
+    private fun forgotten(paired: Paired) {
+        graph.launches.clear()
         graph.live.stop()
         graph.push.unregister(this)
         graph.pushes.unpaired(paired)

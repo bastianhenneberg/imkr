@@ -17,6 +17,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import uniffi.imkr_mobile.NewSession
 import uniffi.imkr_mobile.SessionStarts
 
 @RunWith(RobolectricTestRunner::class)
@@ -99,10 +100,13 @@ class NewSessionScreenTest {
     }
 
     @Test
-    fun `while it starts, it says what it waits for and starts nothing twice`() {
-        show(NewSessionUiState(machines, folders = listOf("api"), starting = true))
-        compose.onNodeWithText("Starting: the machine waits until the agent is ready.").assertExists()
-        compose.onNodeWithText("Start in ~").assertIsNotEnabled()
+    fun `while it starts, the loading screen is in the form's place, and back leaves it running`() {
+        val launch = Launch(1, NewSession("laptop", "~/api", "work", SessionStarts.AGENT, null), "laptop", 0)
+        show(NewSessionUiState(machines, folders = listOf("api"), launch = launch))
+        compose.onNodeWithText("Starting work").assertExists()
+        compose.onNodeWithText("Start in ~").assertDoesNotExist()
+        compose.onNodeWithText("Continue in the background").performClick()
+        assertEquals(listOf<Any?>("back"), asked)
     }
 
     @Test

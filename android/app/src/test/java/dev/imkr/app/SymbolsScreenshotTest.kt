@@ -15,6 +15,7 @@ import dev.imkr.app.sessions.SessionsBar
 import dev.imkr.app.sessions.SessionsScreen
 import dev.imkr.app.sessions.SessionsUiState
 import dev.imkr.app.sessions.SymbolsLegend
+import dev.imkr.app.start.Launch
 import dev.imkr.app.ui.ImkrTheme
 import dev.imkr.app.update.Release
 import org.junit.Rule
@@ -48,6 +49,15 @@ class SymbolsScreenshotTest {
 
     private val actions =
         object : SessionsActions {
+            override fun answers(
+                host: String?,
+                session: String,
+            ) = Unit
+
+            override fun openLaunch(launch: Launch) = Unit
+
+            override fun dropLaunch(launch: Launch) = Unit
+
             override fun close(session: Session) = Unit
 
             override fun newSession() = Unit

@@ -8,6 +8,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import dev.imkr.app.answers.AnswersViewModel
 import dev.imkr.app.pane.NotesViewModel
 import dev.imkr.app.pane.OnThePhone
 import dev.imkr.app.pane.PaneAddress
@@ -15,6 +16,7 @@ import dev.imkr.app.pane.PaneViewModel
 import dev.imkr.app.pane.WindowsViewModel
 import dev.imkr.app.questions.QuestionsViewModel
 import dev.imkr.app.sessions.SessionsViewModel
+import dev.imkr.app.start.Launches
 import dev.imkr.app.start.NewSessionViewModel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -34,6 +36,7 @@ class ClosingTest {
     private val at = PaneAddress("laptop", "work", 3u)
     private val seen = MutableStateFlow<State?>(null)
     private val leaving = CoroutineScope(SupervisorJob() + main.dispatcher)
+    private val launches = Launches(leaving, main.dispatcher, seen, { 0L }) {}
 
     /** A screen's ViewModel made by [make] with its own client, kept in a store as a screen keeps it. */
     private class Screen(
@@ -56,7 +59,8 @@ class ClosingTest {
                     "windows" to Screen { WindowsViewModel(it, main.dispatcher, at.host, at.session, seen) },
                     "notes" to Screen { NotesViewModel(it, main.dispatcher, at) },
                     "questions" to Screen { QuestionsViewModel(it, main.dispatcher, at.host, at.session) },
-                    "new session" to Screen { NewSessionViewModel(it, main.dispatcher, seen) },
+                    "answers" to Screen { AnswersViewModel(it, main.dispatcher, at.host, at.session) },
+                    "new session" to Screen { NewSessionViewModel(it, main.dispatcher, seen, launches) { it } },
                     "pane" to
                         Screen {
                             val phone =

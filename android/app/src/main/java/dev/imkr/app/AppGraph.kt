@@ -1,6 +1,7 @@
 package dev.imkr.app
 
 import android.content.Context
+import android.os.SystemClock
 import android.os.storage.StorageManager
 import dev.imkr.app.core.Core
 import dev.imkr.app.core.RustCore
@@ -26,6 +27,7 @@ import dev.imkr.app.pane.PhoneSizeStore
 import dev.imkr.app.pane.PreferencesPhoneSizeStore
 import dev.imkr.app.sessions.FoldStore
 import dev.imkr.app.sessions.PreferencesFoldStore
+import dev.imkr.app.start.Launches
 import dev.imkr.app.update.Download
 import dev.imkr.app.update.SessionInstaller
 import dev.imkr.app.update.Updater
@@ -82,6 +84,9 @@ class AppGraph(
     val scope = CoroutineScope(SupervisorJob())
 
     val notifier = SystemNotifier(context, notices, scope, io) { askedText(core, store, it) }
+
+    /** The sessions being started, whether their form is still open or not. */
+    val launches = Launches(scope, io, seen, SystemClock::elapsedRealtime, notifier::launched)
 
     val pushes = Pushes(core, store, notices, notifier, scope, io)
 

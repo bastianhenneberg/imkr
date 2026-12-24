@@ -42,6 +42,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import dev.imkr.app.R
 import dev.imkr.app.pane.PaneAddress
+import dev.imkr.app.ui.BarButton
 import dev.imkr.app.ui.Glyphs
 import dev.imkr.app.ui.Honey
 import dev.imkr.app.ui.MENU_SYMBOL
@@ -66,8 +67,8 @@ internal val GAP = 16.dp
 private val ARROW_REACH = 7.dp
 
 /**
- * A session as the sidebar draws it — `?N` for a keeper's questions, its
- * agents' dots on the right — behind an arrow that opens and shuts its panes
+ * A session as the sidebar draws it — `?N` for a keeper's questions, a
+ * button for its answers, its agents' dots on the right — behind an arrow that opens and shuts its panes
  * and bees. A tap on the row opens its first agent's pane; a long press offers
  * to mark it "later at the computer", or to take that mark off, and to close
  * it, asked first.
@@ -118,6 +119,11 @@ internal fun SessionRow(
                     QuestionsMark(session) { actions.questions(session.host, session.name) }
                 }
                 SessionName(session, Modifier.weight(1f))
+                if (session.keeper) {
+                    BarButton(R.drawable.ic_answers, stringResource(R.string.answers_title, session.name)) {
+                        actions.answers(session.host, session.name)
+                    }
+                }
                 HiddenMarks(row.hidden, onOpen = { actions.fold(Folds.session(session).first, true) })
             }
         }

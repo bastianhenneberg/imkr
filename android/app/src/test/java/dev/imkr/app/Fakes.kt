@@ -21,6 +21,7 @@ import uniffi.imkr_mobile.AgentDot
 import uniffi.imkr_mobile.AgentState
 import uniffi.imkr_mobile.ClientException
 import uniffi.imkr_mobile.CloseTarget
+import uniffi.imkr_mobile.KeeperAnswer
 import uniffi.imkr_mobile.LaterMark
 import uniffi.imkr_mobile.LiveEvent
 import uniffi.imkr_mobile.LiveException
@@ -597,6 +598,28 @@ class FakeClient : Client {
     ) {
         answered += listOf(host, session, id, text)
         answering()
+    }
+
+    /** What `answers` gives: a keeper's answers, or throws. */
+    var keeperAnswers: () -> List<KeeperAnswer> = { emptyList() }
+
+    /** The replies sent: host, session, answer and text; what `reply` does besides. */
+    val replies = mutableListOf<List<Any?>>()
+    var replying: () -> Unit = {}
+
+    override fun answers(
+        host: String?,
+        session: String,
+    ): List<KeeperAnswer> = keeperAnswers()
+
+    override fun reply(
+        host: String?,
+        session: String,
+        id: UInt,
+        text: String,
+    ) {
+        replies += listOf(host, session, id, text)
+        replying()
     }
 
     /** Whether the machine turns speech into text, or throws. */

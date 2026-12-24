@@ -3,10 +3,12 @@
 package dev.imkr.app.start
 
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.lifecycle.ViewModelStore
 import dev.imkr.app.FakeClient
 import dev.imkr.app.MainDispatcherRule
 import dev.imkr.app.STATE
 import dev.imkr.app.core.Problem
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runCurrent
@@ -29,7 +31,10 @@ class NewSessionViewModelTest {
     private val client = FakeClient()
     private val seen = MutableStateFlow<State?>(STATE)
 
-    private fun viewModel() = NewSessionViewModel(client, main.dispatcher, seen)
+    private val reported = mutableListOf<Launch>()
+    private val launches = Launches(CoroutineScope(main.dispatcher), main.dispatcher, seen, { 0L }) { reported += it }
+
+    private fun viewModel() = NewSessionViewModel(client, main.dispatcher, seen, launches) { client }
 
     @Test
     fun `the machines that answer, the paired one chosen, its home's folders listed`() =
@@ -103,13 +108,19 @@ class NewSessionViewModelTest {
             vm.message.setTextAndPlaceCursorAtEnd("look at the failing test")
             vm.start()
             assertTrue(vm.state.value.starting)
+            assertEquals(
+                "laptop" to "site",
+                vm.state.value.launch
+                    ?.let { it.machine to it.name },
+            )
             runCurrent()
             assertEquals(
                 listOf(NewSession("laptop", "~/site", null, SessionStarts.AGENT, "look at the failing test")),
                 client.starts,
             )
             assertEquals(StartedSession("laptop", "site", 0u, asking = false, sent = true), vm.state.value.started)
-            assertFalse(vm.state.value.starting)
+            // Seen through here: nothing left for the list.
+            assertEquals(emptyList<Launch>(), launches.all.value)
             // Asked again, for the session list and the tabs.
             assertEquals(1, client.calls)
         }
@@ -137,7 +148,8 @@ class NewSessionViewModelTest {
             runCurrent()
             assertEquals(Problem.Server(409, "there is a session site already"), vm.state.value.problem)
             assertNull(vm.state.value.started)
-            assertFalse(vm.state.value.starting)
+            // Seen through here: nothing left for the list.
+            assertEquals(emptyList<Launch>(), launches.all.value)
         }
 
     @Test
@@ -148,5 +160,25 @@ class NewSessionViewModelTest {
             runCurrent()
             assertEquals(Problem.TooOld, vm.state.value.foldersProblem)
             assertEquals(emptyList<String>(), vm.state.value.folders)
+        }
+
+    @Test
+    fun `left while it starts, it goes on and the list has it`() =
+        runTest(main.dispatcher) {
+            val store = ViewModelStore()
+            val vm = viewModel().also { store.put("form", it) }
+            runCurrent()
+            vm.into("site")
+            vm.start()
+            store.clear()
+            assertTrue(
+                launches.all.value
+                    .single()
+                    .left,
+            )
+            runCurrent()
+            assertEquals(1, client.starts.size)
+            assertEquals(listOf("site"), reported.map { it.name })
+            assertEquals(reported, launches.all.value)
         }
 }

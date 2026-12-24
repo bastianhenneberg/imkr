@@ -46,11 +46,13 @@ import dev.imkr.app.KEEPER_THEN_SESSION
 import dev.imkr.app.NOTHING_WAITS
 import dev.imkr.app.STATE
 import dev.imkr.app.WAITING_STATE
+import dev.imkr.app.core.Answer
 import dev.imkr.app.core.Problem
 import dev.imkr.app.markedLater
 import dev.imkr.app.pane
 import dev.imkr.app.pane.PaneAddress
 import dev.imkr.app.session
+import dev.imkr.app.start.Launch
 import dev.imkr.app.update.Refusal
 import dev.imkr.app.update.Release
 import dev.imkr.app.update.UpdateProblem
@@ -64,7 +66,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.GraphicsMode
+import uniffi.imkr_mobile.NewSession
 import uniffi.imkr_mobile.Session
+import uniffi.imkr_mobile.SessionStarts
+import uniffi.imkr_mobile.StartedSession
 
 @RunWith(RobolectricTestRunner::class)
 class SessionsScreenTest {
@@ -77,6 +82,8 @@ class SessionsScreenTest {
     private val boards = mutableListOf<Pair<String?, String>>()
     private val marks = mutableListOf<Pair<String, Boolean>>()
     private val closes = mutableListOf<String>()
+    private val answers = mutableListOf<Pair<String?, String>>()
+    private val opens = mutableListOf<Launch>()
     private var newSessions = 0
     private val filters = mutableListOf<ListFilter>()
     private val updates = mutableListOf<Release>()
@@ -84,6 +91,19 @@ class SessionsScreenTest {
 
     private val actions =
         object : SessionsActions {
+            override fun answers(
+                host: String?,
+                session: String,
+            ) {
+                answers += host to session
+            }
+
+            override fun openLaunch(launch: Launch) {
+                opens += launch
+            }
+
+            override fun dropLaunch(launch: Launch) = Unit
+
             override fun close(session: Session) {
                 closes += session.name
             }
@@ -189,6 +209,28 @@ class SessionsScreenTest {
         // Off: shut, greyed, and said so.
         compose.onNode(shut("⇄ desktop, off")).assertExists()
         compose.onNode(open("⇄ kiserver, no sessions")).assertExists()
+    }
+
+    @Test
+    fun `a keeper's row opens its answers, with or without a question, a bee's has no such button`() {
+        show(SessionsUiState.Shown(NOTHING_WAITS))
+        compose.onNodeWithContentDescription("Answers of imkr").performClick()
+        compose.onNodeWithContentDescription("Answers of android4-design").assertDoesNotExist()
+        assertEquals(listOf<Pair<String?, String>>(null to "imkr"), answers)
+    }
+
+    @Test
+    fun `a session started in the background is listed, not one its form still waits for`() {
+        val asked = NewSession("laptop", "~/site", null, SessionStarts.AGENT, null)
+        val waited = Launch(1, asked.copy(name = "waited"), "laptop", 0)
+        val left = Launch(2, asked, "laptop", 0, left = true)
+        val through = Answer.Ok(StartedSession("laptop", "api", 0u, asking = true, sent = false))
+        val asks = Launch(3, asked, "laptop", 0, left = true, outcome = through)
+        show(SessionsUiState.Shown(STATE).withLaunches(listOf(waited, left, asks)))
+        compose.onNodeWithText("Starting site").assertExists()
+        compose.onNodeWithText("Starting waited").assertDoesNotExist()
+        compose.onNodeWithText("api asks you something first").performClick()
+        assertEquals(listOf(asks), opens)
     }
 
     /** Shut, a machine and a keeper say in words what goes on under them, the marks themselves are not read. */

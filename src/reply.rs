@@ -154,9 +154,9 @@ pub fn keep_heard(file: &Path, transcript: &Path) -> Result<()> {
         return Ok(());
     }
     change(file, |replies| {
-        heard
-            .into_iter()
-            .for_each(|exchange| replies.keep(exchange));
+        for exchange in heard {
+            replies.keep(exchange);
+        }
         Ok(())
     })
 }

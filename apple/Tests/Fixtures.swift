@@ -178,6 +178,6 @@ let answeredQuestion = BoardQuestion(
     answer: "Yes, push.", answeredBy: "Pixel", askedAt: 1_765_432_100, answeredAt: 1_765_432_200)
 
 let keeperReply = KeeperAnswer(
-    id: 2, question: "Is the release out?", text: "Not yet: the tests run.", at: 1_765_432_300)
+    id: 2, question: "Is the release out?", text: "Not yet: the tests run.", blocks: [], at: 1_765_432_300)
 
 let board = SessionBoard(open: [openQuestion], answered: [answeredQuestion], answers: [keeperReply])

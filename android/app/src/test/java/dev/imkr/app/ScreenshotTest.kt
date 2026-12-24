@@ -54,6 +54,7 @@ import dev.imkr.app.sessions.waitingAfter
 import dev.imkr.app.settings.SettingsActions
 import dev.imkr.app.settings.SettingsFacts
 import dev.imkr.app.settings.SettingsScreen
+import dev.imkr.app.start.Launch
 import dev.imkr.app.start.NewSessionActions
 import dev.imkr.app.start.NewSessionScreen
 import dev.imkr.app.start.NewSessionUiState
@@ -94,42 +95,7 @@ import java.util.TimeZone
 class ScreenshotTest {
     @get:Rule val compose = createComposeRule()
 
-    private val sessionActions =
-        object : SessionsActions {
-            override fun close(session: Session) = Unit
-
-            override fun newSession() = Unit
-
-            override fun refresh() = Unit
-
-            override fun open(
-                at: PaneAddress,
-                label: String,
-            ) = Unit
-
-            override fun fold(
-                key: String,
-                open: Boolean,
-            ) = Unit
-
-            override fun questions(
-                host: String?,
-                session: String,
-            ) = Unit
-
-            override fun settings(device: String) = Unit
-
-            override fun update(release: Release) = Unit
-
-            override fun cancelUpdate() = Unit
-
-            override fun filter(filter: ListFilter) = Unit
-
-            override fun later(
-                session: Session,
-                on: Boolean,
-            ) = Unit
-        }
+    private val sessionActions = noSessionsActions
 
     private fun capture(
         name: String,
@@ -897,6 +863,8 @@ class ScreenshotTest {
 /** A pane's actions that do nothing: the screens are only looked at. */
 internal val paneActions =
     object : PaneActions {
+        override fun answers() = Unit
+
         override fun change(change: PaneChange) = Unit
 
         override fun send(enter: Boolean) = Unit
@@ -1179,3 +1147,50 @@ private val IN_BACKGROUND =
                 )
             },
     )
+
+/** The session list's actions that do nothing. */
+internal val noSessionsActions =
+    object : SessionsActions {
+        override fun answers(
+            host: String?,
+            session: String,
+        ) = Unit
+
+        override fun openLaunch(launch: Launch) = Unit
+
+        override fun dropLaunch(launch: Launch) = Unit
+
+        override fun close(session: Session) = Unit
+
+        override fun newSession() = Unit
+
+        override fun refresh() = Unit
+
+        override fun open(
+            at: PaneAddress,
+            label: String,
+        ) = Unit
+
+        override fun fold(
+            key: String,
+            open: Boolean,
+        ) = Unit
+
+        override fun questions(
+            host: String?,
+            session: String,
+        ) = Unit
+
+        override fun settings(device: String) = Unit
+
+        override fun update(release: Release) = Unit
+
+        override fun cancelUpdate() = Unit
+
+        override fun filter(filter: ListFilter) = Unit
+
+        override fun later(
+            session: Session,
+            on: Boolean,
+        ) = Unit
+    }

@@ -8,6 +8,7 @@ import dev.imkr.app.core.Look
 import dev.imkr.app.core.Problem
 import dev.imkr.app.core.asking
 import dev.imkr.app.core.states
+import dev.imkr.app.start.Launch
 import dev.imkr.app.update.Release
 import dev.imkr.app.update.UpdateState
 import dev.imkr.app.update.updateFor
@@ -37,7 +38,8 @@ sealed interface SessionsUiState {
      * marking a session "later at the computer" (or taking it off) failed,
      * [closeProblem] if closing one did. [filter]: which sessions are
      * shown. [updating]: how far updating the app to [update] is — not
-     * the machine's, the app's [dev.imkr.app.update.Updater], put in by the screen.
+     * the machine's, the app's [dev.imkr.app.update.Updater], put in by the screen;
+     * so are [launches], the sessions the app starts in the background.
      */
     data class Shown(
         val state: State,
@@ -49,6 +51,7 @@ sealed interface SessionsUiState {
         val closeProblem: Problem? = null,
         val filter: ListFilter = ListFilter(),
         val updating: UpdateState = UpdateState.Idle,
+        val launches: List<Launch> = emptyList(),
     ) : SessionsUiState
 
     /** Nothing to show yet: the first look failed. */
@@ -60,6 +63,10 @@ sealed interface SessionsUiState {
     /** The machine does not know this device any more. */
     data object Unpaired : SessionsUiState
 }
+
+/** This state with those of [launches] nobody waits for in the form, if it shows sessions. */
+fun SessionsUiState.withLaunches(launches: List<Launch>): SessionsUiState =
+    if (this is SessionsUiState.Shown) copy(launches = launches.filter { it.left }) else this
 
 /** This state with the app's update at [updating], if it shows sessions. */
 fun SessionsUiState.withUpdate(updating: UpdateState): SessionsUiState =

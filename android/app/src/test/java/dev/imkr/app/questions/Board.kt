@@ -38,6 +38,12 @@ val ANSWERED =
     )
 
 val REPLY =
-    KeeperAnswer(id = 2u, question = "Is the release out?", text = "Not yet: the tests run.", at = 1_765_432_300u)
+    KeeperAnswer(
+        id = 2u,
+        question = "Is the release out?",
+        text = "Not yet: the tests run.",
+        blocks = emptyList(),
+        at = 1_765_432_300u,
+    )
 
 val BOARD = SessionBoard(open = listOf(OPEN), answered = listOf(ANSWERED), answers = listOf(REPLY))

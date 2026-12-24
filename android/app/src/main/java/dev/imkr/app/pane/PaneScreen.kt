@@ -183,7 +183,7 @@ private fun PaneBar(
                 view.reset()
                 actions.phoneSize(on)
             }
-            PaneMenu(heading, { actions.change(PaneChange.Split(it)) }, onAsk)
+            PaneMenu(heading, actions::answers, { actions.change(PaneChange.Split(it)) }, onAsk)
         },
     )
 }

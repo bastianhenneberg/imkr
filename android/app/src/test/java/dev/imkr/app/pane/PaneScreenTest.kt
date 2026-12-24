@@ -75,6 +75,10 @@ class PaneScreenTest {
 
     private val actions =
         object : PaneActions {
+            override fun answers() {
+                asked += "answers"
+            }
+
             override fun change(change: PaneChange) {
                 asked += change
             }
@@ -641,6 +645,22 @@ class PaneScreenTest {
             compose.onNodeWithText(item).performClick()
             assertEquals(PaneChange.Split(how), asked.last())
         }
+    }
+
+    @Test
+    fun `a keeper's menu opens its answers, another session's has no such entry`() {
+        showIn(pane = 1, session = SPLIT.copy(keeper = true), layout = false)
+        compose.onNodeWithContentDescription("Windows and panes").performClick()
+        compose.onNodeWithText("Answers").performClick()
+        assertEquals(listOf<Any>("answers"), asked)
+    }
+
+    @Test
+    fun `no answers in the menu of a session that is no keeper`() {
+        showIn(pane = 1, layout = false)
+        compose.onNodeWithContentDescription("Windows and panes").performClick()
+        compose.onNodeWithText("New window").assertExists()
+        compose.onNodeWithText("Answers").assertDoesNotExist()
     }
 
     @Test

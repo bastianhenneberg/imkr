@@ -4,6 +4,10 @@
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
 /// A run of text in one look.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each look stands alone: any of them may meet in one text"
+)]
 #[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
 pub struct TextSpan {
     pub text: String,

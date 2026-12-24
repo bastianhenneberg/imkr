@@ -16,6 +16,7 @@ import dev.imkr.app.doing
 import dev.imkr.app.pane
 import dev.imkr.app.pane.PaneAddress
 import dev.imkr.app.session
+import dev.imkr.app.start.Launch
 import dev.imkr.app.ui.ImkrTheme
 import dev.imkr.app.update.Release
 import org.junit.Rule
@@ -107,6 +108,15 @@ class ScrollKeptTest {
 /** The list's actions in a test that asks nothing of them. */
 private val NO_ACTIONS =
     object : SessionsActions {
+        override fun answers(
+            host: String?,
+            session: String,
+        ) = Unit
+
+        override fun openLaunch(launch: Launch) = Unit
+
+        override fun dropLaunch(launch: Launch) = Unit
+
         override fun refresh() = Unit
 
         override fun open(

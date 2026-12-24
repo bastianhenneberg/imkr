@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- What a keeper answers you is kept by itself (#11909): at the end of each turn of a Claude Code
+  keeper imkr reads the conversation and puts the answer with your question on the keeper's
+  answers board, bees' messages left out. `imkr answer reply A7 TEXT` replies to one, and the
+  keeper reads which. New for the apps: `/api/answers` and `/api/reply`.
+- Android: an area of its own for a keeper's answers (#11910), behind the speech bubble on every
+  keeper's row and in its panes' menu: the list, each answer whole and formatted, and a field to
+  reply to exactly that one.
+- Android: while a session starts, a loading screen says which one, where and for how long
+  (#11911). It can go on in the background: the list then shows it starting, ready, asking or why
+  it did not start, and a notification says so if those are on.
+
 ## 0.21.223 — 2026-12-24
 
 - macOS: moving history kept by name to its session's id no longer fails with "Invalid argument"

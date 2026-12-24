@@ -49,6 +49,12 @@ sealed interface Route {
         val open: UInt? = null,
     ) : Route
 
+    /** What the keeper of [session] (on [host] behind the machine) answered the person. */
+    data class Answers(
+        val host: String?,
+        val session: String,
+    ) : Route
+
     /** The form for a new session. */
     data object NewSession : Route
 

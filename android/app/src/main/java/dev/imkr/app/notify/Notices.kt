@@ -9,8 +9,11 @@ import android.content.Intent
 import androidx.annotation.StringRes
 import dev.imkr.app.MainActivity
 import dev.imkr.app.R
+import dev.imkr.app.core.Answer
 import dev.imkr.app.navigation.Route
+import dev.imkr.app.navigation.paneOf
 import dev.imkr.app.pane.PaneAddress
+import dev.imkr.app.start.Launch
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -91,6 +94,29 @@ fun shown(
             )
         }
     }
+
+/** What came of [launch], started in the background; `null` while it is starting. */
+fun shown(
+    context: Context,
+    launch: Launch,
+): Shown? {
+    val outcome = launch.outcome ?: return null
+    val started = (outcome as? Answer.Ok)?.value
+    val (title, channel) =
+        when {
+            started == null -> R.string.launch_not_started to NoticeChannel.FAILED
+            started.asking -> R.string.launch_asks to NoticeChannel.WAITS
+            else -> R.string.launch_ready to NoticeChannel.DONE
+        }
+    val open = started?.let { paneOf(it, launch.asked.starts, context.resources) }
+    return Shown(
+        channel = channel,
+        title = context.getString(title, launch.name),
+        text = context.getString(R.string.launch_on, launch.machine),
+        id = open?.at?.hashCode() ?: listOf("launch", launch.id).hashCode(),
+        open = open,
+    )
+}
 
 /** A keeper's question: its first line in the title, all of it when opened, one notification per question. */
 private fun asking(
@@ -218,6 +244,12 @@ class SystemNotifier(
         } else {
             post(shown(context, notice))
         }
+    }
+
+    /** A session started in the background is through: ready, asking, or not started. */
+    fun launched(launch: Launch) {
+        val shown = shown(context, launch) ?: return
+        if (store.load().on && manager.areNotificationsEnabled()) post(shown)
     }
 
     private fun post(shown: Shown) {

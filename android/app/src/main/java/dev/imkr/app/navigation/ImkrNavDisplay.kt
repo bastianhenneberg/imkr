@@ -29,6 +29,10 @@ import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import dev.imkr.app.AppGraph
 import dev.imkr.app.R
+import dev.imkr.app.answers.AnswersActions
+import dev.imkr.app.answers.AnswersScreen
+import dev.imkr.app.answers.AnswersViewModel
+import dev.imkr.app.core.Answer
 import dev.imkr.app.notify.NoticeActions
 import dev.imkr.app.notify.NoticesDialog
 import dev.imkr.app.notify.NoticesViewModel
@@ -63,10 +67,12 @@ import dev.imkr.app.sessions.SessionsScreen
 import dev.imkr.app.sessions.SessionsUiState
 import dev.imkr.app.sessions.SessionsViewModel
 import dev.imkr.app.sessions.waitingPane
+import dev.imkr.app.sessions.withLaunches
 import dev.imkr.app.sessions.withUpdate
 import dev.imkr.app.settings.SettingsActions
 import dev.imkr.app.settings.SettingsFacts
 import dev.imkr.app.settings.SettingsScreen
+import dev.imkr.app.start.Launch
 import dev.imkr.app.start.NewSessionActions
 import dev.imkr.app.start.NewSessionScreen
 import dev.imkr.app.start.NewSessionViewModel
@@ -151,6 +157,7 @@ private fun screens(
             PaneEntry(graph, navigation, paired, route)
         }
         entry<Route.Questions> { route -> Questions(graph, navigation, route) }
+        entry<Route.Answers> { route -> Answers(graph, navigation, route) }
         entry<Route.NewSession> {
             val paired = navigation.paired ?: return@entry
             NewSession(graph, navigation, paired)
@@ -222,6 +229,8 @@ private fun PaneEntry(
                 override fun wheel(lines: Int) = pane.wheel.turn(lines)
 
                 override fun toEnd() = pane.wheel.toEnd()
+
+                override fun answers() = navigation.open(Route.Answers(route.at.host, route.at.session))
 
                 override fun showLayout(on: Boolean) {
                     navigation.paneLayout = on
@@ -319,6 +328,39 @@ private fun Questions(
     QuestionsScreen(route.session, state, board.draft, actions)
 }
 
+/** What the keeper of [route]'s session answered the person, read through the pairing. */
+@Composable
+private fun Answers(
+    graph: AppGraph,
+    navigation: AppViewModel,
+    route: Route.Answers,
+) {
+    // As private as the pane the answers were given in.
+    SecureWindow()
+    val paired = navigation.paired ?: return
+    val answers = viewModel { AnswersViewModel(graph.core.connect(paired), graph.io, route.host, route.session) }
+    val state by answers.state.collectAsStateWithLifecycle()
+    if (state.unpaired) {
+        LaunchedEffect(Unit) { navigation.forget(PairAgain.Revoked) }
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { answers.refresh() }
+    val actions =
+        remember(answers) {
+            object : AnswersActions {
+                override fun refresh() = answers.refresh()
+
+                override fun open(id: UInt) = answers.open(id)
+
+                override fun close() = answers.close()
+
+                override fun reply() = answers.reply()
+
+                override fun back() = navigation.back()
+            }
+        }
+    AnswersScreen(route.session, state, answers.draft, actions)
+}
+
 /** The sessions of [paired]'s machine, and the notification settings over them. */
 @Composable
 private fun Sessions(
@@ -341,8 +383,9 @@ private fun Sessions(
     if (state == SessionsUiState.Unpaired) {
         LaunchedEffect(Unit) { navigation.forget(PairAgain.Revoked) }
     }
+    val resources = LocalResources.current
     val actions =
-        remember(sessions) {
+        remember(sessions, resources) {
             object : SessionsActions {
                 override fun refresh() = sessions.refresh()
 
@@ -355,6 +398,19 @@ private fun Sessions(
                     host: String?,
                     session: String,
                 ) = navigation.open(Route.Questions(host, session))
+
+                override fun answers(
+                    host: String?,
+                    session: String,
+                ) = navigation.open(Route.Answers(host, session))
+
+                override fun openLaunch(launch: Launch) {
+                    graph.launches.drop(launch.id)
+                    val started = (launch.outcome as? Answer.Ok)?.value ?: return
+                    navigation.open(paneOf(started, launch.asked.starts, resources))
+                }
+
+                override fun dropLaunch(launch: Launch) = graph.launches.drop(launch.id)
 
                 override fun later(
                     session: Session,
@@ -380,7 +436,8 @@ private fun Sessions(
             }
         }
     val updating by graph.updater.state.collectAsStateWithLifecycle()
-    SessionsScreen(SessionsBar(paired.machine, paired.name), state.withUpdate(updating), actions)
+    val launches by graph.launches.all.collectAsStateWithLifecycle()
+    SessionsScreen(SessionsBar(paired.machine, paired.name), state.withUpdate(updating).withLaunches(launches), actions)
 }
 
 /**
@@ -421,18 +478,16 @@ private fun NewSession(
     navigation: AppViewModel,
     paired: Paired,
 ) {
-    val form = viewModel { NewSessionViewModel(graph.core.connect(paired), graph.io, graph.seen) }
+    val form =
+        viewModel {
+            NewSessionViewModel(graph.core.connect(paired), graph.io, graph.seen, graph.launches) {
+                graph.core.connect(paired)
+            }
+        }
     val state by form.state.collectAsStateWithLifecycle()
     val resources = LocalResources.current
     state.started?.let { started ->
-        LaunchedEffect(started) {
-            val program =
-                resources.getString(
-                    if (state.starts == SessionStarts.AGENT) R.string.start_agent else R.string.start_shell,
-                )
-            val label = resources.getString(R.string.pane_label, program, started.session)
-            navigation.switchTo(Route.Pane(PaneAddress(started.host, started.session, started.pane), label))
-        }
+        LaunchedEffect(started) { navigation.switchTo(paneOf(started, state.starts, resources)) }
     }
     val actions =
         remember(form) {

@@ -139,6 +139,24 @@
     <string name="notice_test_title">%1$s can reach this phone</string>
     <string name="notice_test_text">A test from imkr push test.</string>
 
+    <string name="answers">Answers</string>
+    <string name="answers_title">Answers of %1$s</string>
+    <string name="answers_none">Nothing here yet. From now on, what you ask this keeper and what it answers is kept here, without the bees\' messages.</string>
+    <string name="answers_field">Reply to A%1$d</string>
+    <string name="answers_sent">Sent. What the keeper answers comes as a new entry.</string>
+
+    <string name="launch_title">Starting %1$s</string>
+    <string name="launch_where">%1$s on %2$s</string>
+    <string name="launch_agent">The machine waits until the agent is ready. That can take a minute or two.</string>
+    <string name="launch_leave">Continue in the background</string>
+    <string name="launch_since">on %1$s · %2$s</string>
+    <string name="launch_on">on %1$s</string>
+    <string name="launch_ready">%1$s is ready</string>
+    <string name="launch_asks">%1$s asks you something first</string>
+    <string name="launch_failed">%1$s did not start. %2$s</string>
+    <string name="launch_not_started">%1$s did not start</string>
+    <string name="launch_drop">Take %1$s off the list</string>
+
     <string name="questions_title">Questions of %1$s</string>
     <string name="questions_open">Open</string>
     <string name="questions_none">No open questions.</string>
@@ -261,8 +279,6 @@
     <string name="start_name">Name (optional)</string>
     <string name="start_message">First message to the agent (optional)</string>
     <string name="start_start">Start in %1$s</string>
-    <string name="start_waiting">Starting…</string>
-    <string name="start_waiting_agent">Starting: the machine waits until the agent is ready.</string>
 
     <string name="problem_unreachable">Cannot reach %1$s, port %2$d: %3$s.</string>
     <string name="problem_server">The machine said: %1$s (HTTP %2$d).</string>

@@ -1524,6 +1524,17 @@ it whole. <code>a</code> shows all of them and back. <strong>Tab</strong> switch
 one shows (<code>[keeper's] yours · Tab</code>). <code>imkr question ls --answers</code> keeps listing yours. The
 answers are a file of their own, <code>~/.local/state/imkr/answers/SESSION.json</code>, under a lock like
 the board. <code>antwort</code> works as well as <code>answer</code>, <code>-s</code> names another session.</p>
+<p><strong>By itself.</strong> With a Claude Code keeper imkr puts its answers there without being told: at the
+end of each of the keeper's turns it reads the conversation and keeps what the keeper said to
+<em>you</em>, with what you had asked, word for word. Bees' messages, reports of background jobs and
+what the keeper says to those are left out. It needs imkr's hooks (<code>imkr hooks --install</code>) and a
+session marked as a keeper (<code>imkr keeper</code>, <code>imkr keeper --mark</code>). Not kept by itself: a Codex
+keeper's answers, and an answer the keeper only gives after a bee reported back — <code>imkr answer
+add</code> is there for those.</p>
+<p><strong>Reply to one.</strong> <code>imkr answer reply A7 "Take the second one"</code> (or <code>--stdin</code>) sends the keeper
+your words together with the answer they are about: <em>About your answer A7 ("Which map tool?"):
+Take the second one</em>. The phone apps do the same under each answer, see
+<a href="phone.html">phone</a>.</p>
 <p>An agent that asks something before it starts — Claude Code's "trust this folder?" in a new
 worktree, a version manager's question in front of it — is left asking: nothing is answered for
 you, and nothing is typed in. <code>imkr spawn</code> says where it waits and what to send once you

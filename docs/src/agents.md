@@ -1231,6 +1231,19 @@ one shows (`[keeper's] yours · Tab`). `imkr question ls --answers` keeps listin
 answers are a file of their own, `~/.local/state/imkr/answers/SESSION.json`, under a lock like
 the board. `antwort` works as well as `answer`, `-s` names another session.
 
+**By itself.** With a Claude Code keeper imkr puts its answers there without being told: at the
+end of each of the keeper's turns it reads the conversation and keeps what the keeper said to
+*you*, with what you had asked, word for word. Bees' messages, reports of background jobs and
+what the keeper says to those are left out. It needs imkr's hooks (`imkr hooks --install`) and a
+session marked as a keeper (`imkr keeper`, `imkr keeper --mark`). Not kept by itself: a Codex
+keeper's answers, and an answer the keeper only gives after a bee reported back — `imkr answer
+add` is there for those.
+
+**Reply to one.** `imkr answer reply A7 "Take the second one"` (or `--stdin`) sends the keeper
+your words together with the answer they are about: *About your answer A7 ("Which map tool?"):
+Take the second one*. The phone apps do the same under each answer, see
+[phone](phone.md).
+
 An agent that asks something before it starts — Claude Code's "trust this folder?" in a new
 worktree, a version manager's question in front of it — is left asking: nothing is answered for
 you, and nothing is typed in. `imkr spawn` says where it waits and what to send once you

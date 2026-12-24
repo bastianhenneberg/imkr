@@ -12,6 +12,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -29,7 +31,7 @@ data class Place(
 /**
  * The "new session" form: the machines that answer, the one chosen ([host]),
  * the folder [dir] there and the folders in it (`null` while they are read),
- * what the session runs at first; [starting] while the machine starts it,
+ * what the session runs at first; [launch] while the machine starts it,
  * [started] once it did.
  */
 data class NewSessionUiState(
@@ -39,13 +41,17 @@ data class NewSessionUiState(
     val folders: List<String>? = null,
     val foldersProblem: Problem? = null,
     val starts: SessionStarts = SessionStarts.AGENT,
-    val starting: Boolean = false,
+    val launch: Launch? = null,
     val problem: Problem? = null,
     val started: StartedSession? = null,
 ) {
     /** Where the session would start, as the name field suggests it: the folder's last name. */
     val folderName: String
-        get() = dir.trimEnd('/').substringAfterLast('/').ifEmpty { dir }
+        get() = lastName(dir)
+
+    /** While the machine starts it, and until its pane is on screen. */
+    val starting: Boolean
+        get() = launch != null
 
     /** Whether [dir] has a folder above it here: `~` goes on to `/`, `/` is the top. */
     val canGoUp: Boolean
@@ -57,14 +63,16 @@ const val HOME = "~"
 
 /**
  * Starts a session on the paired machine or one behind it ([NewSessionUiState]).
- * The machines come from what the session list saw last ([seen]); once
- * started, the machine is asked again and [seen] holds the new session, so
- * the lists show it at once.
+ * The machines come from what the session list saw last ([seen]). The start
+ * is one of the [launches], over a connection of its own ([connect]): it goes
+ * on when the form is left.
  */
 class NewSessionViewModel(
     private val client: Client,
     private val io: CoroutineDispatcher,
     private val seen: MutableStateFlow<State?>,
+    private val launches: Launches,
+    private val connect: () -> Client,
 ) : ViewModel(client) {
     private val shown = MutableStateFlow(NewSessionUiState())
     val state: StateFlow<NewSessionUiState> = shown.asStateFlow()
@@ -76,6 +84,9 @@ class NewSessionViewModel(
     val message = TextFieldState()
 
     private var listing: Job? = null
+
+    /** The number of the launch this form began last. */
+    private var launched: Int? = null
 
     init {
         viewModelScope.launch {
@@ -127,7 +138,6 @@ class NewSessionViewModel(
     fun start() {
         val now = shown.value
         if (now.starting) return
-        shown.update { it.copy(starting = true, problem = null) }
         val asked =
             NewSession(
                 host = now.host,
@@ -143,18 +153,29 @@ class NewSessionViewModel(
                         .toString()
                         .takeIf { now.starts == SessionStarts.AGENT && it.isNotBlank() },
             )
+        val machine =
+            now.machines
+                .firstOrNull { it.host == now.host }
+                ?.name
+                .orEmpty()
+        val launch = launches.begin(asked, machine, connect)
+        launched = launch.id
+        shown.update { it.copy(launch = launch, problem = null) }
         viewModelScope.launch {
-            when (val answer = withContext(io) { asking { client.startSession(asked) } }) {
-                is Answer.Ok -> {
-                    (withContext(io) { asking { client.state() } } as? Answer.Ok)?.let { seen.value = it.value }
-                    shown.update { it.copy(starting = false, started = answer.value) }
-                }
-
-                is Answer.Err -> {
-                    shown.update { it.copy(starting = false, problem = answer.problem) }
+            val outcome = launches.all.mapNotNull { all -> all.firstOrNull { it.id == launch.id }?.outcome }.first()
+            launches.drop(launch.id)
+            shown.update {
+                when (outcome) {
+                    is Answer.Ok -> it.copy(started = outcome.value)
+                    is Answer.Err -> it.copy(launch = null, problem = outcome.problem)
                 }
             }
         }
+    }
+
+    /** The person went on while it starts: the session list says what comes of it. */
+    override fun onCleared() {
+        launched?.let(launches::leave)
     }
 
     private fun list() {

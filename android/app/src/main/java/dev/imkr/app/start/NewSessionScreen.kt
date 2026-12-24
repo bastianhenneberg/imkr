@@ -41,7 +41,8 @@ import uniffi.imkr_mobile.SessionStarts
 
 /**
  * A new session: the machine, the folder (browsed from the home), the agent
- * or a shell, a name and a first message for the agent, both optional.
+ * or a shell, a name and a first message for the agent, both optional; while
+ * the machine starts it, [LaunchScreen] in its place.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -52,6 +53,10 @@ fun NewSessionScreen(
     actions: NewSessionActions,
     modifier: Modifier = Modifier,
 ) {
+    state.launch?.let {
+        LaunchScreen(it, onLeave = actions::back, modifier)
+        return
+    }
     Scaffold(
         modifier = modifier.imePadding(),
         topBar = {
@@ -207,7 +212,7 @@ private fun FolderRow(
     }
 }
 
-/** Start, in the folder shown; while the machine starts it, what it waits for; why it did not. */
+/** Start, in the folder shown; why it did not. */
 @Composable
 private fun StartBar(
     state: NewSessionUiState,
@@ -218,14 +223,6 @@ private fun StartBar(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         state.problem?.let { Problem(problemText(it)) }
-        if (state.starting) {
-            Text(
-                stringResource(
-                    if (state.starts == SessionStarts.AGENT) R.string.start_waiting_agent else R.string.start_waiting,
-                ),
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
         Button(
             onClick = onStart,
             enabled = !state.starting && state.foldersProblem == null && state.machines.isNotEmpty(),

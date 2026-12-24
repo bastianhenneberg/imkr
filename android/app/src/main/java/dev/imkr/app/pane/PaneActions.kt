@@ -40,6 +40,9 @@ interface PaneActions :
 
 /** Where the pane screen goes from here. */
 interface PaneMoves {
+    /** Opens what the keeper in this session answered the person. */
+    fun answers()
+
     /** Back to where the pane was opened from. */
     fun back()
 

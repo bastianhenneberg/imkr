@@ -335,6 +335,18 @@ try:
     check('plain HTTP: answered once', status == 409, status)
     status, _ = api('/api/questions', {'session': 'work', 'host': 'offbox'}, token)
     check('plain HTTP: a machine that does not answer is a problem', status == 409, status)
+    # What a keeper answered: read, and replied to where no keeper is.
+    cli('-s', 'work', 'answer', 'add', '--q', 'Which map?', '**Leaflet**.')
+    status, got = api('/api/answers', {'session': 'work'}, token)
+    kept = next((a for a in got.get('answers', []) if a['text'] == '**Leaflet**.'), {})
+    check('plain HTTP: the keeper\'s answers with the question', status == 200
+          and kept.get('question') == 'Which map?', (status, got))
+    status, _ = api('/api/answers', {'session': 'work'})
+    check('plain HTTP: no answers for a stranger', status == 401, status)
+    status, _ = api('/api/reply', {'session': 'work', 'id': kept.get('id'), 'text': 'x'})
+    check('plain HTTP: no reply from a stranger', status == 401, status)
+    status, said = api('/api/reply', {'session': 'work', 'id': 99, 'text': 'x'}, token)
+    check('plain HTTP: no reply to an answer that is not there', status == 409, (status, said))
     r = cli('-s', 'work', 'new', '--', 'sh', '-c',
             "stty size; trap 'stty size' WINCH; while :; do sleep 0.1; done")
     check('a pane that says its size', r.returncode == 0, r.stdout + r.stderr)

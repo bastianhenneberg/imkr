@@ -303,6 +303,15 @@ final class FakeClient: ImkrClientProtocol, @unchecked Sendable {
         boardReads.update { $0 += 1 }
         return try boardRead.get.get()
     }
+    /// What the keeper's answers give, and the replies sent to them.
+    let answersRead = Locked<Result<[KeeperAnswer], ClientError>>(.success([]))
+    let replies = Locked<[(String, UInt32, String)]>([])
+    func answers(host: String?, session: String) throws -> [KeeperAnswer] {
+        try answersRead.get.get()
+    }
+    func reply(host: String?, session: String, id: UInt32, text: String) throws {
+        replies.update { $0.append((session, id, text)) }
+    }
     /// The sizes the pane was read at, and what reading gives.
     let readsAt = Locked<[PaneFit?]>([])
     let reading = Locked<Result<PaneScreen, ClientError>>(.failure(.TooOld))

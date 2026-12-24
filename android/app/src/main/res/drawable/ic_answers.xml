@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A speech bubble with lines of text: what a keeper answered. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="@android:color/white"
+        android:fillType="evenOdd"
+        android:pathData="M4 3H20A2 2 0 0 1 22 5V16A2 2 0 0 1 20 18H7L2 22.5V5A2 2 0 0 1 4 3ZM4 5V18L6.2 16H20V5ZM7 7.5H17V9.5H7ZM7 11.5H14V13.5H7Z" />
+</vector>

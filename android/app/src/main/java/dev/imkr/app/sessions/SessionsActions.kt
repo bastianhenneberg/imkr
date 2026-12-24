@@ -1,11 +1,14 @@
 package dev.imkr.app.sessions
 
 import dev.imkr.app.pane.PaneAddress
+import dev.imkr.app.start.Launch
 import dev.imkr.app.update.Release
 import uniffi.imkr_mobile.Session
 
 /** What the sessions screen asks for. */
-interface SessionsActions {
+interface SessionsActions :
+    KeeperActions,
+    LaunchActions {
     /** Pull to refresh, or retry after a failure. */
     fun refresh()
 
@@ -13,12 +16,6 @@ interface SessionsActions {
     fun open(
         at: PaneAddress,
         label: String,
-    )
-
-    /** Opens the question board of [session] (on [host] behind the machine). */
-    fun questions(
-        host: String?,
-        session: String,
     )
 
     /** Marks [session] "later at the computer" ([on]), or takes the mark off. */
@@ -50,4 +47,28 @@ interface SessionsActions {
 
     /** Stops downloading the update. */
     fun cancelUpdate()
+}
+
+/** What a keeper's row opens. */
+interface KeeperActions {
+    /** Opens the question board of [session] (on [host] behind the machine). */
+    fun questions(
+        host: String?,
+        session: String,
+    )
+
+    /** Opens what the keeper of [session] (on [host] behind the machine) answered the person. */
+    fun answers(
+        host: String?,
+        session: String,
+    )
+}
+
+/** What the row of a session started in the background asks for. */
+interface LaunchActions {
+    /** Opens the session [launch] started. */
+    fun openLaunch(launch: Launch)
+
+    /** Takes [launch] off the list. */
+    fun dropLaunch(launch: Launch)
 }

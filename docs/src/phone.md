@@ -156,6 +156,8 @@ GET  /api/tls    →  {"host": null | "192.168.1.20", "port": 4658, "fingerprint
 POST /api/questions {"session", "host"?}
               →  {"open": [question, …], "answered": [question, …], "answers": [answer, …]}
 POST /api/answer    {"session", "id", "text", "host"?}   →  {"id", "state": "answered"}
+POST /api/answers   {"session", "host"?}                 →  {"answers": [{"id", "question", "text", "at"}]}
+POST /api/reply     {"session", "id", "text", "host"?}   →  {"id"}
 POST /api/later     {"session", "set": true | false, "host"?}   →  {"later": {"at", "by"} | null}
 POST /api/notes     {"session", "pane", "host"?, "edit"?: {"op": "add", "text"}
                      | {"op": "send" | "remove", "index", "text"}}   →  {"pane", "notes": [{"text", "sent"}]}
@@ -174,6 +176,10 @@ against; a refused answer tells it nothing.
 For a session on another machine (`host`) imkr runs `imkr question ls` and `imkr question
 answer --open --by DEVICE` there; an imkr there too old for `--open` refuses the answer, so
 nothing is overwritten either.
+
+`/api/answers` reads what a keeper answered the user ([its answers](agents.md#the-keepers-answers)),
+the newest 200, `text` as Markdown. `/api/reply` sends the keeper `text` as a reply to answer
+`id` (A*n*), the same as `imkr answer reply`; an answer that is not there is refused.
 
 `/api/keys` types named keys as the user: those of `imkr send --key`, and `ctrl-c`, `backspace`
 and `ctrl-l`, which only the user may type (an agent's `imkr send --key ctrl-c` is refused). `/api/read` gives a pane's last
@@ -516,6 +522,15 @@ puts it on the phone's clipboard, **Remove** takes it away. A note is named by i
 text: when the notepad changed at the computer meanwhile, the machine refuses, and the app shows
 the notepad as it is now. `/api/notes` reads and edits it.
 
+**What a keeper answered you.** Every keeper's row has a speech bubble with lines of text at its
+end, and the ⋮ menu of its panes says *Answers*: there is what the keeper answered you, the newest
+first, each with your question and without the bees' messages in between
+([how it is kept](agents.md#the-keepers-answers)). A tap opens one whole: headings, lists and code
+as they are meant, a table as one card per row, since columns side by side do not fit a phone. The
+field under it replies to exactly that answer, and the keeper reads which one you mean; what it
+says to that comes as a new entry (pull down to read again). The questions the keeper asks *you*
+stay on their own board, behind the button before its name.
+
 **Starting and closing, without the computer.** The **+** in the session list's bar opens *New
 session*: pick the machine (the paired one or one behind it), the folder (browsed from the home,
 *Up* goes on past it to `/`), the agent — the one `imkr spawn` starts, the machine's
@@ -524,6 +539,11 @@ and a first message for the agent. *Start* waits until the agent is ready, types
 once it is (never into a question it asks first), and the app lands in the new pane. The folder
 travels as a path, never as shell text: one with shell characters (`$`, `;`, a backtick …) is
 refused before anything starts or goes over ssh; nothing typed on the phone becomes a command line.
+
+While the machine starts it, a loading screen says which session, where and for how long already:
+an agent can take a minute or two. *Continue in the background* (or Back) leads to the list, where
+the session stands on top as starting, then as ready or asking something first — a tap opens it —
+or with the reason why it did not start. With notifications on, one says so too.
 
 The same long press on a session that marks it for later offers *Close session…*: it asks by the
 session's name and names the agents that end with it, then closes the session hard, as `imkr

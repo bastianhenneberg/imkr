@@ -47,6 +47,8 @@ class DictateScreenTest {
 
     private val actions =
         object : PaneActions {
+            override fun answers() = Unit
+
             override fun change(change: PaneChange) = Unit
 
             override fun send(enter: Boolean) {

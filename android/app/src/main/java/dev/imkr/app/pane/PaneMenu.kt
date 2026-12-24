@@ -27,13 +27,14 @@ import uniffi.imkr_mobile.PaneSplit
 import uniffi.imkr_mobile.Session
 
 /**
- * The pane's ⋮ menu: a shell beside or below it or in a new window, and
+ * The pane's ⋮ menu: a keeper's answers, a shell beside or below it or in a new window, and
  * closing the pane or its window, which [onAsk] asks about first. Only once
  * its session is known, and not while a change is on its way ([enabled]).
  */
 @Composable
 internal fun PaneMenu(
     heading: PaneHeading,
+    onAnswers: () -> Unit,
     onSplit: (PaneSplit) -> Unit,
     onAsk: (CloseTarget) -> Unit,
 ) {
@@ -59,6 +60,10 @@ internal fun PaneMenu(
                 )
             }
             val drawn = { icon: Int -> @Composable { Icon(painterResource(icon), contentDescription = null) } }
+            if (session.keeper) {
+                item(R.string.answers, drawn(R.drawable.ic_answers), onAnswers)
+                HorizontalDivider()
+            }
             item(R.string.pane_split_beside, drawn(R.drawable.ic_pane_next)) { onSplit(PaneSplit.BESIDE) }
             item(R.string.pane_split_below, drawn(R.drawable.ic_key_down)) { onSplit(PaneSplit.BELOW) }
             // The sidebar's window symbol, as on a window's row.

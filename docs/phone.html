@@ -321,6 +321,8 @@ GET  /api/tls    →  {&quot;host&quot;: null | &quot;192.168.1.20&quot;, &quot;
 POST /api/questions {&quot;session&quot;, &quot;host&quot;?}
               →  {&quot;open&quot;: [question, …], &quot;answered&quot;: [question, …], &quot;answers&quot;: [answer, …]}
 POST /api/answer    {&quot;session&quot;, &quot;id&quot;, &quot;text&quot;, &quot;host&quot;?}   →  {&quot;id&quot;, &quot;state&quot;: &quot;answered&quot;}
+POST /api/answers   {&quot;session&quot;, &quot;host&quot;?}                 →  {&quot;answers&quot;: [{&quot;id&quot;, &quot;question&quot;, &quot;text&quot;, &quot;at&quot;}]}
+POST /api/reply     {&quot;session&quot;, &quot;id&quot;, &quot;text&quot;, &quot;host&quot;?}   →  {&quot;id&quot;}
 POST /api/later     {&quot;session&quot;, &quot;set&quot;: true | false, &quot;host&quot;?}   →  {&quot;later&quot;: {&quot;at&quot;, &quot;by&quot;} | null}
 POST /api/notes     {&quot;session&quot;, &quot;pane&quot;, &quot;host&quot;?, &quot;edit&quot;?: {&quot;op&quot;: &quot;add&quot;, &quot;text&quot;}
                      | {&quot;op&quot;: &quot;send&quot; | &quot;remove&quot;, &quot;index&quot;, &quot;text&quot;}}   →  {&quot;pane&quot;, &quot;notes&quot;: [{&quot;text&quot;, &quot;sent&quot;}]}
@@ -338,6 +340,9 @@ against; a refused answer tells it nothing.
 For a session on another machine (<code>host</code>) imkr runs <code>imkr question ls</code> and <code>imkr question
 answer --open --by DEVICE</code> there; an imkr there too old for <code>--open</code> refuses the answer, so
 nothing is overwritten either.</p>
+<p><code>/api/answers</code> reads what a keeper answered the user (<a href="agents.html#the-keepers-answers">its answers</a>),
+the newest 200, <code>text</code> as Markdown. <code>/api/reply</code> sends the keeper <code>text</code> as a reply to answer
+<code>id</code> (A<em>n</em>), the same as <code>imkr answer reply</code>; an answer that is not there is refused.</p>
 <p><code>/api/keys</code> types named keys as the user: those of <code>imkr send --key</code>, and <code>ctrl-c</code>, <code>backspace</code>
 and <code>ctrl-l</code>, which only the user may type (an agent's <code>imkr send --key ctrl-c</code> is refused). <code>/api/read</code> gives a pane's last
 <code>lines</code> lines (at most 2000, history included), or its screen without <code>lines</code>. With <code>fit</code> the
@@ -648,6 +653,14 @@ the agent is idle, never into a question, as Enter on a picked note does at the 
 puts it on the phone's clipboard, <strong>Remove</strong> takes it away. A note is named by its place and its
 text: when the notepad changed at the computer meanwhile, the machine refuses, and the app shows
 the notepad as it is now. <code>/api/notes</code> reads and edits it.</p>
+<p><strong>What a keeper answered you.</strong> Every keeper's row has a speech bubble with lines of text at its
+end, and the ⋮ menu of its panes says <em>Answers</em>: there is what the keeper answered you, the newest
+first, each with your question and without the bees' messages in between
+(<a href="agents.html#the-keepers-answers">how it is kept</a>). A tap opens one whole: headings, lists and code
+as they are meant, a table as one card per row, since columns side by side do not fit a phone. The
+field under it replies to exactly that answer, and the keeper reads which one you mean; what it
+says to that comes as a new entry (pull down to read again). The questions the keeper asks <em>you</em>
+stay on their own board, behind the button before its name.</p>
 <p><strong>Starting and closing, without the computer.</strong> The <strong>+</strong> in the session list's bar opens <em>New
 session</em>: pick the machine (the paired one or one behind it), the folder (browsed from the home,
 <em>Up</em> goes on past it to <code>/</code>), the agent — the one <code>imkr spawn</code> starts, the machine's
@@ -656,6 +669,10 @@ and a first message for the agent. <em>Start</em> waits until the agent is ready
 once it is (never into a question it asks first), and the app lands in the new pane. The folder
 travels as a path, never as shell text: one with shell characters (<code>$</code>, <code>;</code>, a backtick …) is
 refused before anything starts or goes over ssh; nothing typed on the phone becomes a command line.</p>
+<p>While the machine starts it, a loading screen says which session, where and for how long already:
+an agent can take a minute or two. <em>Continue in the background</em> (or Back) leads to the list, where
+the session stands on top as starting, then as ready or asking something first — a tap opens it —
+or with the reason why it did not start. With notifications on, one says so too.</p>
 <p>The same long press on a session that marks it for later offers <em>Close session…</em>: it asks by the
 session's name and names the agents that end with it, then closes the session hard, as <code>imkr
 kill-server</code> does; the session list shows it gone at once (a closed session stays revivable at the
