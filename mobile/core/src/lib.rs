@@ -9,6 +9,7 @@ uniffi::setup_scaffolding!();
 mod client;
 mod http;
 mod live;
+mod markdown;
 mod notice;
 mod screen;
 mod sessions;
@@ -21,6 +22,7 @@ pub use client::{
     StartedSession, State, dictation_limit_seconds, pair, upgrade_to_tls,
 };
 pub use live::{Listener, LiveError, LiveEvent};
+pub use markdown::{TextBlock, TextCell, TextRow, TextSpan};
 pub use notice::{Notice, NoticeError, NoticeKind, PushTarget, parse_notice};
 pub use screen::{PaneCells, PaneLink, PaneScreen, PaneSpan};
 pub use sessions::{AgentDot, AgentState, LaterMark, Machine, Pane, Session};

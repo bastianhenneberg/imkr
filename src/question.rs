@@ -612,25 +612,30 @@ pub fn keeper_agent(panes: &[serde_json::Value]) -> Option<crate::layout::PaneId
 /// board. Said on stderr when there is none: the answer is on the board
 /// all the same.
 pub fn tell_keeper(session: &str, note: String) {
+    let from = format!("{}:{session}/questions", crate::protocol::machine_name());
+    if let Err(e) = send_to_keeper(session, note, from) {
+        eprintln!("the keeper was not told: {e:#}");
+    }
+}
+
+/// Sends `note` to the keeper's agent of `session` as a message of `from`.
+pub fn send_to_keeper(session: &str, note: String, from: String) -> Result<()> {
     use crate::protocol::Request;
     let (config, _) = crate::config::Config::load();
     crate::agent::configure(&config.extra_agents, &config.question_phrases);
-    let sent = crate::protocol::session_socket(session).and_then(|socket| {
-        let panes = crate::client::request_at(&socket, Request::List)?;
-        let list = panes.as_array().cloned().unwrap_or_default();
-        let agent = keeper_agent(&list).context("no single keeper agent in the session")?;
-        crate::client::request_at(
-            &socket,
-            Request::Message {
-                to: agent.to_string(),
-                text: note,
-                from: format!("{}:{session}/questions", crate::protocol::machine_name()),
-            },
-        )
-    });
-    if let Err(e) = sent {
-        eprintln!("the keeper was not told: {e:#}");
-    }
+    let socket = crate::protocol::session_socket(session)?;
+    let panes = crate::client::request_at(&socket, Request::List)?;
+    let list = panes.as_array().cloned().unwrap_or_default();
+    let agent = keeper_agent(&list).context("no single keeper agent in the session")?;
+    crate::client::request_at(
+        &socket,
+        Request::Message {
+            to: agent.to_string(),
+            text: note,
+            from,
+        },
+    )?;
+    Ok(())
 }
 
 /// Tells the user at this machine that session `session` asks question

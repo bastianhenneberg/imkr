@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use crate::PairLink;
 use crate::http::{self, Failure, Limits, Transport};
+use crate::markdown::TextBlock;
 use crate::notice::{NoticeKind, PushTarget};
 use crate::screen::PaneScreen;
 use crate::sessions::Machine;
@@ -344,9 +345,11 @@ pub struct BoardQuestion {
 pub struct KeeperAnswer {
     /// The number after the A.
     pub id: u32,
-    /// The user's question, in the keeper's words.
+    /// The user's question: their own words, or the keeper's.
     pub question: Option<String>,
     pub text: String,
+    /// `text`, which is Markdown, as blocks to draw.
+    pub blocks: Vec<TextBlock>,
     /// Seconds since 1970.
     pub at: u64,
 }
@@ -534,6 +537,42 @@ impl ImkrClient {
         let answer = self.call("api/questions", Some(&body))?;
         let wire: wire::Board = serde_json::from_str(&answer).map_err(|e| not_understood(&e))?;
         Ok(wire.into())
+    }
+
+    /// What `session`'s keeper answered the user, the latest first: more
+    /// than the board's last few. A machine too old for it:
+    /// `ClientError::TooOld`.
+    pub fn answers(
+        &self,
+        host: Option<String>,
+        session: &str,
+    ) -> Result<Vec<KeeperAnswer>, ClientError> {
+        let body = serde_json::json!({
+            "host": serde_json::Value::from(host),
+            "session": session,
+        });
+        let answer = newer(self.call("api/answers", Some(&body)))?;
+        let wire: wire::Answers = serde_json::from_str(&answer).map_err(|e| not_understood(&e))?;
+        Ok(wire.answers.into_iter().map(Into::into).collect())
+    }
+
+    /// Writes `text` to the keeper about its answer `id`: it reads which
+    /// one is meant. No agent there to read it: the machine refuses with
+    /// 409 (`ClientError::Server`).
+    pub fn reply(
+        &self,
+        host: Option<String>,
+        session: &str,
+        id: u32,
+        text: &str,
+    ) -> Result<(), ClientError> {
+        let body = serde_json::json!({
+            "host": serde_json::Value::from(host),
+            "session": session,
+            "id": id,
+            "text": text,
+        });
+        newer(self.call("api/reply", Some(&body))).map(drop)
     }
 
     /// Answers open question `id` of `session` with `text`, word for word,
@@ -1128,6 +1167,12 @@ mod wire {
         pub answers: Vec<Reply>,
     }
 
+    /// `POST /api/answers`, as `imkr answer ls --json` gives them.
+    #[derive(Deserialize)]
+    pub struct Answers {
+        pub answers: Vec<Reply>,
+    }
+
     #[derive(Deserialize)]
     pub struct Question {
         pub id: u32,
@@ -1193,6 +1238,7 @@ mod wire {
             Self {
                 id: r.id,
                 question: r.question,
+                blocks: crate::markdown::blocks(&r.text),
                 text: r.text,
                 at: r.at,
             }
@@ -1601,6 +1647,46 @@ mod tests {
         assert_eq!(laptop.sessions[0].panes[0].rect, None);
         // A machine that did not answer, with why.
         assert_eq!(state.machines[2].problem.as_deref(), Some("offline"));
+    }
+
+    #[test]
+    fn a_keepers_answers_are_read_and_one_is_replied_to() {
+        let sent = |body: &str| serde_json::from_str::<serde_json::Value>(body).unwrap();
+        let list = r##"{"answers": [{"id": 4, "question": "Which map?", "at": 300, "key": "m",
+                         "text": "# Maps\nLeaflet."}]}"##;
+        let (port, served) = machine(move |head, _| checks_token(head, list));
+        let got = plain("127.0.0.1", port, TOKEN)
+            .answers(None, "keeper")
+            .unwrap();
+        let (head, body) = served.join().unwrap();
+        assert!(head.starts_with("POST /api/answers HTTP/1.1\r\n"), "{head}");
+        assert_eq!(
+            sent(&body),
+            serde_json::json!({ "host": null, "session": "keeper" })
+        );
+        assert_eq!((got[0].id, got[0].at), (4, 300));
+        assert_eq!(got[0].question.as_deref(), Some("Which map?"));
+        assert!(matches!(
+            got[0].blocks[0],
+            TextBlock::Heading { level: 1, .. }
+        ));
+
+        let (port, served) = machine(|head, _| checks_token(head, r#"{"id":4}"#));
+        plain("127.0.0.1", port, TOKEN)
+            .reply(Some("laptop".into()), "keeper", 4, "Take \"it\"\nnow")
+            .unwrap();
+        let (head, body) = served.join().unwrap();
+        assert!(head.starts_with("POST /api/reply HTTP/1.1\r\n"), "{head}");
+        assert_eq!(
+            sent(&body),
+            serde_json::json!({ "host": "laptop", "session": "keeper", "id": 4,
+                                "text": "Take \"it\"\nnow" })
+        );
+
+        let (port, served) = machine(|_, _| (404, r#"{"error":"nothing here"}"#.into()));
+        let old = plain("127.0.0.1", port, TOKEN).answers(None, "keeper");
+        served.join().unwrap();
+        assert_eq!(old, Err(ClientError::TooOld));
     }
 
     #[test]

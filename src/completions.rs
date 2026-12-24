@@ -476,10 +476,11 @@ const COMMANDS: &[Command] = &[
     with_subs(
         "answer",
         "the keeper's answers to your questions",
-        &["--q", "--stdin", "--all", "--json", "--follow"],
+        &["--q", "--stdin", "--by", "--all", "--json", "--follow"],
         &[
             sub("add", Nothing),
             sub("drop", Nothing),
+            sub("reply", Nothing),
             sub("ls", Nothing),
         ],
     ),

@@ -406,7 +406,12 @@ impl App {
                     p.transcript = transcript;
                 }
                 self.status_taken(pane, state);
-                Ok(serde_json::json!({ "pane": pane }))
+                // A keeper's hook keeps what it told the user (`heard`).
+                Ok(serde_json::json!({
+                    "pane": pane,
+                    "keeper": self.keeper,
+                    "name": protocol::session_name(),
+                }))
             }
             Request::Notify { text, title, pane } => {
                 self.notify_request(text, title, pane);

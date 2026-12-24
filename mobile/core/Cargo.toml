@@ -16,6 +16,8 @@ crate-type = ["lib", "cdylib", "staticlib"]
 # mobile/bindgen, and does not need to be built for every Android ABI.
 uniffi = { version = "0.33.0", default-features = false, features = ["macro-scaffolding"] }
 thiserror = "2"
+# The keeper's answers are Markdown: read into blocks both apps draw.
+pulldown-cmark = { version = "0.13", default-features = false }
 # HTTPS to `imkr remote`, trusting exactly the certificate of the pairing
 # link: TLS 1.3 only, with aws-lc-rs, rustls' default crypto and the one with
 # post-quantum key exchange (also the fingerprint's SHA-256).

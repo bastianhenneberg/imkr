@@ -15,6 +15,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
+use crate::heard::Exchange;
+
 /// One answer of the keeper.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Reply {
@@ -27,6 +29,10 @@ pub struct Reply {
     pub text: String,
     /// Seconds since 1970.
     pub at: u64,
+    /// Taken from the conversation (`heard`): the message it answers, so
+    /// it is kept once. `None` for one the keeper put here itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
     /// Taken back: mistyped or no longer true. Kept, like every question.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dropped_at: Option<u64>,
@@ -65,6 +71,32 @@ impl Replies {
             .with_context(|| format!("there is no A{id}"))?;
         reply.dropped_at = Some(at);
         Ok(())
+    }
+
+    /// Whether `exchange` is here already, word for word.
+    fn has(&self, exchange: &Exchange) -> bool {
+        self.replies
+            .iter()
+            .any(|r| r.key.as_ref() == Some(&exchange.key) && r.text == exchange.answer)
+    }
+
+    /// Keeps `exchange`: a new answer, or the longer text of one whose
+    /// turn went on.
+    pub fn keep(&mut self, exchange: Exchange) {
+        let known = |r: &&mut Reply| r.key.as_ref() == Some(&exchange.key);
+        if let Some(reply) = self.replies.iter_mut().find(known) {
+            reply.question = Some(exchange.question);
+            reply.text = exchange.answer;
+            reply.at = exchange.at;
+            return;
+        }
+        self.add(Reply {
+            question: Some(exchange.question),
+            text: exchange.answer,
+            at: exchange.at,
+            key: Some(exchange.key),
+            ..Reply::default()
+        });
     }
 
     /// The answers that stand, the latest first; with `all` the dropped
@@ -112,6 +144,54 @@ fn change<T>(file: &Path, f: impl FnOnce(&mut Replies) -> Result<T>) -> Result<T
     crate::question::locked(file, "answer list", f)
 }
 
+/// Keeps in `file` what the keeper said to the user in the conversation
+/// `transcript`. Nothing is written when nothing is new: this runs at
+/// the end of every turn, most of them a bee's.
+pub fn keep_heard(file: &Path, transcript: &Path) -> Result<()> {
+    let heard = crate::heard::read(transcript);
+    let kept = read(file)?;
+    if heard.iter().all(|exchange| kept.has(exchange)) {
+        return Ok(());
+    }
+    change(file, |replies| {
+        heard
+            .into_iter()
+            .for_each(|exchange| replies.keep(exchange));
+        Ok(())
+    })
+}
+
+/// What the keeper reads when the user answers `reply` with `text`: which
+/// answer it is about, by number and the question's beginning.
+pub fn follow_up_note(reply: &Reply, text: &str) -> String {
+    let about = match &reply.question {
+        Some(question) => format!(" (\"{}\")", crate::question::one_line(question, 80)),
+        None => String::new(),
+    };
+    format!("About your answer A{}{about}: {text}", reply.id)
+}
+
+/// The user on `device` answers the keeper's answer `id` in `file` with
+/// `text`: `tell` hands the keeper the note.
+pub fn follow_up(
+    file: &Path,
+    id: u32,
+    text: &str,
+    tell: impl FnOnce(String) -> Result<()>,
+) -> Result<()> {
+    let text = text.trim();
+    if text.is_empty() {
+        bail!("a reply needs its text");
+    }
+    let replies = read(file)?;
+    let reply = replies
+        .replies
+        .iter()
+        .find(|r| r.id == id)
+        .with_context(|| format!("there is no A{id}"))?;
+    tell(follow_up_note(reply, text))
+}
+
 /// The heading over `n` answers of the keeper in `session`, `last` of
 /// them shown (all with `None`).
 pub fn head(n: usize, session: &str, last: Option<usize>) -> String {
@@ -151,6 +231,7 @@ pub fn lines(replies: &Replies, session: &str, width: usize) -> Vec<String> {
 const USAGE: &str = "usage: imkr answer add --q QUESTION [--stdin | ANSWER]
        imkr answer add --stdin        first line the question, the rest the answer
        imkr answer drop A7
+       imkr answer reply A7 [--by WHERE] [--stdin | TEXT]   tells the keeper
        imkr answer show A7            whole, in a dialog on a terminal
        imkr answer ls [--all] [--json] [--follow]
   the keeper's answers to the user's questions, A1, A2 … per session (alias
@@ -202,6 +283,24 @@ pub fn cli(args: &[String]) -> Result<()> {
             let id = parse_id(id)?;
             change(&file, |replies| replies.drop(id, now))?;
             println!("A{id} dropped");
+        }
+        "reply" | "re" => {
+            let by = crate::cli::take_value(&mut rest, "--by")?
+                .unwrap_or_else(crate::protocol::machine_name);
+            let stdin = crate::cli::take_flag(&mut rest, "--stdin");
+            if rest.is_empty() || (stdin && rest.len() > 1) {
+                bail!(USAGE);
+            }
+            let id = parse_id(&rest.remove(0))?;
+            let text = if stdin {
+                std::io::read_to_string(std::io::stdin())?
+            } else {
+                rest.join(" ")
+            };
+            follow_up(&file, id, &text, |note| {
+                crate::question::send_to_keeper(&session, note, crate::heard::user_on(&by))
+            })?;
+            println!("the keeper was told");
         }
         "ls" | "list" => {
             let all = crate::cli::take_flag(&mut rest, "--all");
@@ -299,6 +398,46 @@ mod tests {
         assert_eq!(shown, [3, 2]);
         assert_eq!(replies.shown(true).len(), 3);
         assert!(replies.drop(9, 50).is_err());
+    }
+
+    #[test]
+    fn what_was_heard_is_kept_once_and_grows_with_its_turn() {
+        let heard = |key: &str, answer: &str| Exchange {
+            key: key.to_owned(),
+            question: "q".to_owned(),
+            answer: answer.to_owned(),
+            asked_at: 1,
+            at: 2,
+        };
+        let mut replies = Replies::default();
+        replies.add(reply("by hand", "a", 1));
+        replies.keep(heard("m1", "half"));
+        assert!(replies.has(&heard("m1", "half")));
+        assert!(!replies.has(&heard("m1", "half and more")));
+        replies.keep(heard("m1", "half and more"));
+        replies.keep(heard("m2", "other"));
+        let texts: Vec<_> = replies
+            .replies
+            .iter()
+            .map(|r| (r.id, r.text.as_str()))
+            .collect();
+        assert_eq!(texts, [(1, "a"), (2, "half and more"), (3, "other")]);
+    }
+
+    #[test]
+    fn a_follow_up_names_the_answer_and_goes_out_word_for_word() {
+        let dir = crate::testdir::root().join("reply-follow");
+        let file = path_in(&dir, "keeper");
+        change(&file, |r| Ok(r.add(reply("Which map?", "Leaflet.", 1)))).unwrap();
+        let mut told = String::new();
+        follow_up(&file, 1, " Take \"it\". ", |note| {
+            told = note;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(told, "About your answer A1 (\"Which map?\"): Take \"it\".");
+        assert!(follow_up(&file, 2, "x", |_| Ok(())).is_err(), "no A2");
+        assert!(follow_up(&file, 1, " ", |_| Ok(())).is_err(), "no words");
     }
 
     #[test]

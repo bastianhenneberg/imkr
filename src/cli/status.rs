@@ -44,7 +44,7 @@ pub fn status(args: &[String]) -> Result<()> {
             .map(str::to_owned)
     };
     let agent = hook_agent(from.as_deref(), hook.as_ref());
-    let _ = client::request(Request::Status {
+    let taken = client::request(Request::Status {
         pane,
         state,
         session: field("session_id"),
@@ -68,7 +68,29 @@ pub fn status(args: &[String]) -> Result<()> {
     {
         println!("{json}");
     }
+    if let (Some(hook), Ok(taken)) = (&hook, &taken) {
+        keep_answers(hook, taken);
+    }
     Ok(())
+}
+
+/// At the end of a keeper's turn: keeps what it told the user on its
+/// answers board. `taken` is the server's word on the pane's session. A
+/// hook never breaks the agent, so a failure is only said on stderr.
+fn keep_answers(hook: &serde_json::Value, taken: &serde_json::Value) {
+    if hook["hook_event_name"] != "Stop" || taken["keeper"] != true {
+        return;
+    }
+    let (Some(session), Some(transcript)) =
+        (taken["name"].as_str(), hook["transcript_path"].as_str())
+    else {
+        return;
+    };
+    let kept = crate::reply::path(session)
+        .and_then(|file| crate::reply::keep_heard(&file, std::path::Path::new(transcript)));
+    if let Err(e) = kept {
+        eprintln!("imkr: the answer was not kept: {e:#}");
+    }
 }
 
 /// The hook events that fetch waiting messages, and so hand them to the
