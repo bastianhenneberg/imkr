@@ -157,6 +157,8 @@ struct PaneMoves {
     var showLayout: (Bool) -> Void = { _ in }
     /// A shell beside or below the pane, or in a new window.
     var split: (PaneSplit) -> Void = { _ in }
+    /// Opens what the session's keeper answered the person.
+    var answers: () -> Void = {}
     /// Closes the pane, its window or its session; the person was asked first.
     var shut: (CloseTarget) -> Void = { _ in }
 }
@@ -317,22 +319,27 @@ struct PaneScreenView: View {
             }
             .toggleStyle(.button)
             .accessibilityIdentifier("pane.phoneSize")
-            PaneMenu(heading: heading, onSplit: actions.moves.split) { asked = $0 }
+            PaneMenu(heading: heading, onAnswers: actions.moves.answers, onSplit: actions.moves.split) { asked = $0 }
         }
     }
 }
 
-/// The pane's menu: a shell beside or below it or in a new window, and closing
+/// The pane's menu: a keeper's answers, a shell beside or below it or in a new window, and closing
 /// the pane or its window, which `onAsk` asks about first. Only once its
 /// session is known, and not while a change is on its way.
 private struct PaneMenu: View {
     let heading: PaneHeading
+    let onAnswers: () -> Void
     let onSplit: (PaneSplit) -> Void
     let onAsk: (CloseTarget) -> Void
 
     var body: some View {
         if let window = heading.session?.panes.first(where: { $0.id == heading.pane })?.window {
             Menu {
+                if heading.session?.keeper == true {
+                    Button("Answers", systemImage: "text.bubble", action: onAnswers)
+                    Divider()
+                }
                 Button("New pane beside", systemImage: "rectangle.split.2x1") { onSplit(.beside) }
                 Button("New pane below", systemImage: "rectangle.split.1x2") { onSplit(.below) }
                 Button("New window", systemImage: "macwindow.badge.plus") { onSplit(.window) }

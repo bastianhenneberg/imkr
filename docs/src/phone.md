@@ -702,7 +702,15 @@ Android uses Material's.
   `?N` chip opens the session's questions: open ones, your answers and the keeper's, each
   answered in a sheet (*Take the recommendation* fills it in).
 - **New session** (the + in the bar): machine, agent or shell, a name, the agent's first
-  message, and the folder, browsed on the machine; the started session's pane opens.
+  message, and the folder, browsed on the machine; the started session's pane opens. Until then a
+  loading screen says which session starts, where and for how long. *Continue in the background*,
+  or going back, leaves it to the machine: the list then shows it over the sessions, starting,
+  ready, asking or why it did not start, and a notification says so if those are on. iOS stops an
+  app some seconds after it was left; a start whose answer got lost that way says so, and the
+  list shows whether the session is there.
+- **Answers**: the speech bubble on every keeper's row, and *Answers* in its panes' menu, open
+  what the keeper answered you, as on Android: the list, the newest first; a tapped answer whole
+  and formatted, its tables as cards, with a field to reply to exactly that one.
 - **Settings** (the gear): *Notifications* (see
   [Notifications on the iPhone](#notifications-on-the-iphone)), the symbols legend, *Unpair*, and
   the app's version with the device name the machine knows. When the machine runs a newer imkr than the app, the list says so and
@@ -753,7 +761,7 @@ concurrency, warnings as errors), the unit tests and the UI tests in a simulator
 (*imkr iPhone 18 Pro*, shut down at the end). The UI tests pair with a private imkr world on the
 Mac (`apple/testworld.py`: its own HOME and socket, `imkr remote` on loopback), type into one
 of its panes, switch windows and panes, switch *Phone size*, mark, copy and tap links, hand a
-note to a pane whose agent is idle, and dictate through a fake microphone (`IMKR_FAKE_MICROPHONE`,
+note to a pane whose agent is idle, reply to a keeper's answer, and dictate through a fake microphone (`IMKR_FAKE_MICROPHONE`,
 debug builds only) to the world's fake speech-to-text service. The snapshot tests (`apple/Tests/SnapshotTests.swift`) draw each screen from the
 Android app's fake data into `apple/build/snapshots`, under the names of Android's screenshots,
 to lay beside them. The glyphs, colours, spinner, bee counts and some tree drawings both apps

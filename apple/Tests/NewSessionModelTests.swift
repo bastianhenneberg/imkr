@@ -1,3 +1,4 @@
+import Foundation
 import ImkrCore
 import Testing
 
@@ -7,6 +8,7 @@ import Testing
 @MainActor
 struct NewSessionModelTests {
     let core = FakeCore()
+    let launches = Launches()
 
     init() {
         core.client.folderList.set(.success(["api", "site"]))
@@ -15,7 +17,7 @@ struct NewSessionModelTests {
     }
 
     private func loaded() async -> NewSessionModel {
-        let model = NewSessionModel(core: core, paired: paired)
+        let model = NewSessionModel(core: core, paired: paired, launches: launches)
         await model.load(seen: fixtureState)
         return model
     }
@@ -38,7 +40,7 @@ struct NewSessionModelTests {
 
     @Test func withoutALookTheMachineIsAsked() async {
         core.client.stateRead.set(.success(fixtureState))
-        let model = NewSessionModel(core: core, paired: paired)
+        let model = NewSessionModel(core: core, paired: paired, launches: launches)
         await model.load(seen: nil)
         #expect(core.client.stateAsked.get == 1)
         #expect(model.machines.count == 3)
@@ -89,7 +91,25 @@ struct NewSessionModelTests {
                     host: "laptop", dir: "~/site", name: nil, starts: .agent, message: "look at the failing test")
             ])
         #expect(model.started == StartedSession(host: "laptop", session: "site", pane: 0, asking: false, sent: true))
-        #expect(!model.starting)
+        #expect(launches.all.isEmpty, "the form takes it off")
+    }
+
+    @Test func leftWhileItStartsItGoesOnInTheBackground() async {
+        let gate = DispatchSemaphore(value: 0)
+        core.client.startGate.set(gate)
+        let model = await loaded()
+        await model.choose("laptop")
+        await model.into("site")
+        let start = Task { await model.start() }
+        #expect(await eventually { model.launch != nil })
+        #expect(model.launch?.machine == "laptop")
+        #expect(launches.background.isEmpty)
+        model.leave()
+        #expect(launches.background.map(\.name) == ["site"])
+        gate.signal()
+        await start.value
+        #expect(model.started == nil, "nobody waits for it: no pane opens")
+        #expect(launches.background.first?.started?.session == "site")
     }
 
     @Test func aShellGetsNoMessageEvenOneTypedBefore() async {

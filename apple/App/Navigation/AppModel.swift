@@ -32,6 +32,8 @@ final class AppModel {
     let core: any Core
     let store: any PairingStore
     let notices: NoticesModel
+    /// The sessions being started: they go on whatever screen is shown.
+    let launches: Launches
     /// The panes' drafts: forgotten with the pairing.
     private let drafts: any DraftStore
 
@@ -42,7 +44,9 @@ final class AppModel {
         self.core = core
         self.store = store
         self.drafts = drafts
-        notices = NoticesModel(core: core, store: noticeStore, notifications: notifications)
+        let notices = NoticesModel(core: core, store: noticeStore, notifications: notifications)
+        self.notices = notices
+        launches = Launches { launch in Task { await notices.launched(launch) } }
     }
 
     /// A notification was tapped: the list opens its pane or question.
@@ -77,6 +81,7 @@ final class AppModel {
         do {
             try await Blocking.run { [store] in try store.forget() }
             drafts.forgetAll()
+            launches.clear()
             problem = nil
             pairAgain = reason
             phase = .unpaired

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- iPhone: a keeper's answers in an area of their own, as on Android (#11910): the speech bubble on
+  every keeper's row and *Answers* in its panes' menu, each answer whole and formatted, and a
+  field to reply to exactly that one.
+- iPhone: while a session starts, a loading screen says which one, where and for how long
+  (#11911); it can go on in the background, listed over the sessions until it is through.
+
 ## 0.21.224 — 2026-12-24
 
 - What a keeper answers you is kept by itself (#11909): at the end of each turn of a Claude Code

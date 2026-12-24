@@ -6,7 +6,8 @@ a session `spare` to close, a session `wins` of two windows, the first split in 
 (`ONE`, `TWO`, `THREE`), a session `links` whose pane shows a plain address, an OSC 8 link and
 a long link broken over full lines as Claude Code breaks one, redrawn at each size, and a
 session `sizes` whose pane says its size (`SIZE rows cols`) twice a second, and a session `notes`
-whose pane runs `cat` as an idle agent, so a note handed over is typed in; serves them with
+whose pane runs `cat` as an idle agent, so a note handed over is typed in, and a keeper `helm` with one
+answer kept; serves them with
 `imkr remote` on loopback (the simulator shares the Mac's network), opens a pairing code and
 prints the link as `LINK <url>`. A new code replaces the last one, so a test that pairs again
 gets a fresh link from `LINKS <url>`: each GET there opens a new code and answers with its link.
@@ -261,6 +262,12 @@ try:
     noted = start('notes', 'sh', '-c', 'echo NOTES; exec cat')
     r = cli('-s', 'notes', 'status', 'idle', '--pane', noted, '--agent', 'claude')
     assert r.returncode == 0, r.stderr
+    # A keeper whose agent is idle, with one answer kept: replying types into its pane.
+    helm = start('helm', 'sh', '-c', 'echo HELM; exec cat')
+    for args in (('status', 'idle', '--pane', helm, '--agent', 'claude'), ('keeper', '--mark', 'helm'),
+                 ('answer', 'add', '--q', 'How far is the map?', '## Half done\n\nThe tiles load, **zoom** is missing.')):
+        r = cli('-s', 'helm', *args)
+        assert r.returncode == 0, r.stderr
     start('sizes', 'sh', '-c', 'while :; do printf "\\033[2J\\033[HSIZE %s" "$(stty size)"; sleep 0.5; done')
     remote = subprocess.Popen([IMKR, 'remote'], env=env, cwd=folder, stdin=subprocess.DEVNULL,
                               stdout=open(root / 'remote.out', 'w'),
@@ -288,6 +295,6 @@ finally:
         remote.terminate()
         remote.wait(timeout=5)
     # Through the world's own sockets (its XDG_RUNTIME_DIR is private): each session has its server.
-    for name in ('work', 'keep', 'spare', 'wins', 'links', 'sizes', 'notes', *alarms):
+    for name in ('work', 'keep', 'spare', 'wins', 'links', 'sizes', 'notes', 'helm', *alarms):
         cli('-s', name, 'kill-server')
     shutil.rmtree(folder, ignore_errors=True)

@@ -57,6 +57,12 @@ final class NoticesModel {
         choice = new
     }
 
+    /// Says what came of a session started in the background.
+    func launched(_ launch: Launch) async {
+        guard choice.on, let shown = shownLaunch(launch) else { return }
+        await notifications.post(shown)
+    }
+
     /// Listens to `paired`'s machine while notifications are on, until the
     /// calling task is cancelled or the machine refuses this device: each
     /// notice shown as chosen, the place it got to kept to come back there.

@@ -814,7 +814,15 @@ Android uses Material's.</p>
   <code>?N</code> chip opens the session's questions: open ones, your answers and the keeper's, each
   answered in a sheet (<em>Take the recommendation</em> fills it in).</li>
 <li><strong>New session</strong> (the + in the bar): machine, agent or shell, a name, the agent's first
-  message, and the folder, browsed on the machine; the started session's pane opens.</li>
+  message, and the folder, browsed on the machine; the started session's pane opens. Until then a
+  loading screen says which session starts, where and for how long. <em>Continue in the background</em>,
+  or going back, leaves it to the machine: the list then shows it over the sessions, starting,
+  ready, asking or why it did not start, and a notification says so if those are on. iOS stops an
+  app some seconds after it was left; a start whose answer got lost that way says so, and the
+  list shows whether the session is there.</li>
+<li><strong>Answers</strong>: the speech bubble on every keeper's row, and <em>Answers</em> in its panes' menu, open
+  what the keeper answered you, as on Android: the list, the newest first; a tapped answer whole
+  and formatted, its tables as cards, with a field to reply to exactly that one.</li>
 <li><strong>Settings</strong> (the gear): <em>Notifications</em> (see
   <a href="#notifications-on-the-iphone">Notifications on the iPhone</a>), the symbols legend, <em>Unpair</em>, and
   the app's version with the device name the machine knows. When the machine runs a newer imkr than the app, the list says so and
@@ -865,7 +873,7 @@ concurrency, warnings as errors), the unit tests and the UI tests in a simulator
 (<em>imkr iPhone 18 Pro</em>, shut down at the end). The UI tests pair with a private imkr world on the
 Mac (<code>apple/testworld.py</code>: its own HOME and socket, <code>imkr remote</code> on loopback), type into one
 of its panes, switch windows and panes, switch <em>Phone size</em>, mark, copy and tap links, hand a
-note to a pane whose agent is idle, and dictate through a fake microphone (<code>IMKR_FAKE_MICROPHONE</code>,
+note to a pane whose agent is idle, reply to a keeper's answer, and dictate through a fake microphone (<code>IMKR_FAKE_MICROPHONE</code>,
 debug builds only) to the world's fake speech-to-text service. The snapshot tests (<code>apple/Tests/SnapshotTests.swift</code>) draw each screen from the
 Android app's fake data into <code>apple/build/snapshots</code>, under the names of Android's screenshots,
 to lay beside them. The glyphs, colours, spinner, bee counts and some tree drawings both apps

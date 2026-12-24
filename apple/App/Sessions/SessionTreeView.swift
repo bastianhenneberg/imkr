@@ -130,7 +130,7 @@ private struct TreeRow: View {
                 session: session, open: open, lines: lines, byLines: byLines, hidden: hidden, gapLines: gapLines,
                 look: look, onFold: { onFold(Folds.session(session).key, $0) },
                 onOpen: { onOpen(WindowRoute(session: session, selected: firstPane(of: session.panes)?.id ?? 0)) },
-                onQuestions: { actions.questions(session) },
+                onQuestions: { actions.questions(session) }, onAnswers: { actions.answers(session) },
                 onLater: { actions.later(session, session.later == nil) },
                 onClose: { onAskClose(session) })
         case .window(let session, let window, let lines):
@@ -301,7 +301,8 @@ struct SymbolText: View {
 
 /// A session as the sidebar draws it, behind an arrow that opens and shuts
 /// its windows and bees: `?N` for a keeper's questions, its symbol and name,
-/// its agents' dots and the mark of the sessions under it.
+/// its agents' dots, the mark of the sessions under it and the button for a
+/// keeper's answers.
 private struct SessionRowView: View {
     let session: Session
     let open: Bool
@@ -313,6 +314,7 @@ private struct SessionRowView: View {
     let onFold: (Bool) -> Void
     let onOpen: () -> Void
     let onQuestions: () -> Void
+    let onAnswers: () -> Void
     let onLater: () -> Void
     let onClose: () -> Void
 
@@ -360,6 +362,16 @@ private struct SessionRowView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("session.open.\(session.name)")
+                if session.keeper {
+                    Button("Answers of \(session.name)", systemImage: "text.bubble", action: onAnswers)
+                        .labelStyle(.iconOnly)
+                        .font(.system(size: look.textSize * 18 / 14))
+                        .foregroundStyle(Honey.accent.color)
+                        .frame(width: 44, height: look.row)
+                        .contentShape(Rectangle())
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("answers.\(session.name)")
+                }
             }
             .padding(.leading, max(0, look.centre(lines.column + 1) - foldWidth / 2))
             .padding(.trailing, TreeLook.edge)

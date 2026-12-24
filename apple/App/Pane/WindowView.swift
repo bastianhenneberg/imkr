@@ -8,12 +8,18 @@ import SwiftUI
 /// PaneEntry in navigation/ImkrNavDisplay.kt).
 struct WindowView: View {
     let app: AppModel
+    /// Opens the answers of the session of the pane shown, a keeper's.
+    let onAnswers: (PaneAddress) -> Void
     @State private var at: PaneAddress?
     @State private var windows: WindowModel?
     @Environment(\.dismiss) private var dismiss
 
-    init(app: AppModel, route: WindowRoute, seen: MachineState? = nil) {
+    init(
+        app: AppModel, route: WindowRoute, seen: MachineState? = nil,
+        onAnswers: @escaping (PaneAddress) -> Void = { _ in }
+    ) {
         self.app = app
+        self.onAnswers = onAnswers
         _at = State(initialValue: route.panes.first { $0.pane == route.selected } ?? route.panes.first)
         if case .paired(let paired) = app.phase {
             _windows = State(initialValue: WindowModel(core: app.core, paired: paired, seen: seen))
@@ -61,6 +67,7 @@ struct WindowView: View {
             },
             showLayout: { app.paneLayout = $0 },
             split: { how in Task { await windows.split(at, how: how) } },
+            answers: { onAnswers(at) },
             shut: { what in Task { await windows.shut(what, shown: at) } }
         )
     }

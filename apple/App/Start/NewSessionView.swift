@@ -3,16 +3,31 @@ import SwiftUI
 
 /// A new session (Android: start/NewSessionScreen.kt): the machine, what it
 /// runs, a name and a first message for the agent, both optional, and the
-/// folder, browsed from the home; Start at the bottom.
+/// folder, browsed from the home; Start at the bottom. While the machine
+/// starts it, the loading screen in the form's place.
 struct NewSessionView: View {
     @Bindable var model: NewSessionModel
+    /// Goes on in the app without waiting for the machine.
+    var onLeave: () -> Void = {}
 
     var body: some View {
+        Group {
+            if let launch = model.launch {
+                LaunchView(launch: launch, onLeave: onLeave)
+            } else {
+                form
+            }
+        }
+        .navigationTitle("New session")
+        .navigationBarTitleDisplayMode(.inline)
+        .imkrBar()
+    }
+
+    private var form: some View {
         List {
             Section("Machine") {
                 ChipRow(
-                    choices: model.machines.map { ($0.name, $0.host == model.host) },
-                    disabled: model.starting
+                    choices: model.machines.map { ($0.name, $0.host == model.host) }
                 ) { i in
                     let host = model.machines[i].host
                     Task { await model.choose(host) }
@@ -28,12 +43,10 @@ struct NewSessionView: View {
                 TextField("Name (optional)", text: $model.name, prompt: Text(model.folderName))
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                    .disabled(model.starting)
                     .accessibilityIdentifier("start.name")
                 if model.starts == .agent {
                     TextField("First message to the agent (optional)", text: $model.message, axis: .vertical)
                         .lineLimit(2...6)
-                        .disabled(model.starting)
                         .accessibilityIdentifier("start.message")
                 }
             }
@@ -45,10 +58,10 @@ struct NewSessionView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityIdentifier("start.dir")
                     Button("Up") { Task { await model.up() } }
-                        .disabled(!model.canGoUp || model.starting)
+                        .disabled(!model.canGoUp)
                         .buttonStyle(.borderless)
                     Button("Home") { Task { await model.goHome() } }
-                        .disabled(model.dir == NewSessionModel.home || model.starting)
+                        .disabled(model.dir == NewSessionModel.home)
                         .buttonStyle(.borderless)
                 }
                 folders
@@ -58,9 +71,6 @@ struct NewSessionView: View {
         .background(Honey.background.color)
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom) { startBar }
-        .navigationTitle("New session")
-        .navigationBarTitleDisplayMode(.inline)
-        .imkrBar()
     }
 
     /// The folders in the one shown, while they are read, or why they cannot be.
@@ -80,7 +90,6 @@ struct NewSessionView: View {
                         .lineLimit(1)
                         .foregroundStyle(Honey.text.color)
                 }
-                .disabled(model.starting)
                 .accessibilityIdentifier("start.folder.\(folder)")
             }
         } else {
@@ -88,7 +97,7 @@ struct NewSessionView: View {
         }
     }
 
-    /// Start, in the folder shown; while the machine starts it, what it waits for; why it did not.
+    /// Start, in the folder shown; why the last start did not work.
     private var startBar: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let problem = model.problem {
@@ -96,21 +105,13 @@ struct NewSessionView: View {
                     .foregroundStyle(Honey.danger.color)
                     .accessibilityIdentifier("start.problem")
             }
-            if model.starting {
-                Text(
-                    model.starts == .agent
-                        ? "Starting: the machine waits until the agent is ready." : "Starting…"
-                )
-                .font(.footnote)
-                .foregroundStyle(Honey.text.color)
-            }
             Button {
                 Task { await model.start() }
             } label: {
                 Text("Start in \(model.dir)").lineLimit(1).frame(maxWidth: .infinity)
             }
             .buttonStyle(FilledButton())
-            .disabled(model.starting || model.foldersProblem != nil || model.machines.isEmpty)
+            .disabled(model.foldersProblem != nil || model.machines.isEmpty)
             .accessibilityIdentifier("start.start")
         }
         .padding(16)

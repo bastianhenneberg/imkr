@@ -118,4 +118,39 @@ final class ListUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 5), "the answer field")
         shoot(self, "questions-2-open")
     }
+
+    /// A keeper's row opens what it answered; a reply goes to exactly that answer, and the keeper reads it.
+    func testAKeepersAnswerIsReadWholeAndRepliedTo() throws {
+        let app = try pairedApp()
+        let button = app.buttons["answers.helm"]
+        XCTAssertTrue(button.waitForExistence(timeout: 20), "helm's answers button")
+        XCTAssertFalse(app.buttons["answers.work"].exists, "work is no keeper")
+        button.tap()
+        let row = app.buttons["answers.A1"]
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "A1 in the list")
+        XCTAssertTrue(row.label.contains("How far is the map?"), row.label)
+        shoot(self, "answers-1-list")
+        row.tap()
+        XCTAssertTrue(app.staticTexts["Half done"].waitForExistence(timeout: 5), "the heading, formatted")
+        app.descendants(matching: .any)["answers.field"].firstMatch.focusAndType("take Leaflet")
+        shoot(self, "answers-2-whole")
+        app.buttons["answers.send"].tap()
+        XCTAssertTrue(app.staticTexts["answers.sent"].waitForExistence(timeout: 10), "it reached the keeper")
+        shoot(self, "answers-3-sent")
+        app.buttons["answers.close"].tap()
+        app.navigationBars.buttons.firstMatch.tap()
+        let open = app.buttons["session.open.helm"]
+        XCTAssertTrue(open.waitForExistence(timeout: 5))
+        open.tap()
+        let screen = app.staticTexts["pane.text"]
+        XCTAssertTrue(screen.waitForExistence(timeout: 20), "helm's pane")
+        let typed = NSPredicate(format: "label CONTAINS %@", "take Leaflet")
+        XCTAssertEqual(
+            XCTWaiter().wait(for: [expectation(for: typed, evaluatedWith: screen)], timeout: 20), .completed,
+            screen.label)
+        // The same answers from the pane's menu.
+        app.buttons["pane.more"].tap()
+        app.buttons["Answers"].tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "A1 again")
+    }
 }

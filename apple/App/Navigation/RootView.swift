@@ -31,7 +31,7 @@ struct RootView: View {
             .onChange(of: scenePhase, initial: true) { _, phase in
                 if phase == .active {
                     grace.end()
-                } else if model.notices.choice.on {
+                } else if model.notices.choice.on || model.launches.running {
                     grace.begin()
                 }
             }

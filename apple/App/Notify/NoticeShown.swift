@@ -67,6 +67,18 @@ private func asking(_ notice: Notice, asked: String?) -> ShownNotice {
         subtitle: place, body: asked, id: id, open: open)
 }
 
+/// What came of `launch`, started in the background; nil while it is starting.
+func shownLaunch(_ launch: Launch) -> ShownNotice? {
+    guard launch.outcome != nil else { return nil }
+    let place = String(localized: "on \(launch.machine)")
+    guard let started = launch.started, let at = launch.route?.panes.first else {
+        return ShownNotice(kind: .failed, title: launch.said, body: place, id: "launch/\(launch.id)", open: nil)
+    }
+    return ShownNotice(
+        kind: started.asking ? .waiting : .done, title: launch.said, body: place,
+        id: ["pane", at.host ?? "", at.session, String(at.pane)].joined(separator: "/"), open: .pane(at))
+}
+
 /// What a notification carries for its tap, as text only: it goes into the
 /// notification's `userInfo` (and would come the same way in a push).
 func tapInfo(_ open: NoticeOpen?) -> [String: String] {

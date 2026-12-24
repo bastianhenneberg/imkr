@@ -242,6 +242,8 @@ final class FakeClient: ImkrClientProtocol, @unchecked Sendable {
     /// The sessions asked to start, and what starting gives.
     let startsAsked = Locked<[NewSession]>([])
     let starting = Locked<Result<StartedSession, ClientError>>(.failure(.TooOld))
+    /// Holds a start's answer back until it is signalled.
+    let startGate = Locked<DispatchSemaphore?>(nil)
     /// The marks asked for: session and on.
     let laters = Locked<[(String, Bool)]>([])
     let laterResult = Locked<Result<Void, ClientError>>(.failure(.TooOld))
@@ -306,11 +308,13 @@ final class FakeClient: ImkrClientProtocol, @unchecked Sendable {
     /// What the keeper's answers give, and the replies sent to them.
     let answersRead = Locked<Result<[KeeperAnswer], ClientError>>(.success([]))
     let replies = Locked<[(String, UInt32, String)]>([])
+    let replying = Locked<Result<Void, ClientError>>(.success(()))
     func answers(host: String?, session: String) throws -> [KeeperAnswer] {
         try answersRead.get.get()
     }
     func reply(host: String?, session: String, id: UInt32, text: String) throws {
         replies.update { $0.append((session, id, text)) }
+        try replying.get.get()
     }
     /// The sizes the pane was read at, and what reading gives.
     let readsAt = Locked<[PaneFit?]>([])
@@ -350,6 +354,7 @@ final class FakeClient: ImkrClientProtocol, @unchecked Sendable {
     }
     func startSession(asked: NewSession) throws -> StartedSession {
         startsAsked.update { $0.append(asked) }
+        startGate.get?.wait()
         return try starting.get.get()
     }
     func state() throws -> MachineState {

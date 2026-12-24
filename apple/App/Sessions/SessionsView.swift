@@ -7,6 +7,8 @@ enum ListRoute: Hashable, Sendable {
     case window(WindowRoute)
     /// A keeper's board, its question `open` open to answer (from a notification).
     case questions(host: String?, session: String, open: UInt32? = nil)
+    /// What a keeper answered the person.
+    case answers(host: String?, session: String)
     case newSession
     /// The machine lists this phone as `device`.
     case settings(device: String)
@@ -30,8 +32,8 @@ struct SessionsView: View {
         NavigationStack(path: $path) {
             SessionsContent(
                 state: model.state, problem: model.problem, folds: model.folds, filter: model.filter,
-                update: model.update, markProblem: model.markProblem, closeProblem: model.closeProblem,
-                actions: actions
+                launches: app.launches.background, update: model.update, markProblem: model.markProblem,
+                closeProblem: model.closeProblem, actions: actions
             )
             .navigationDestination(for: ListRoute.self) { route in
                 destination(route)
@@ -63,6 +65,12 @@ struct SessionsView: View {
             later: { session, on in Task { await model.later(session, on: on) } },
             close: { session in Task { await model.close(session) } },
             questions: { path.append(.questions(host: $0.host, session: $0.name)) },
+            answers: { path.append(.answers(host: $0.host, session: $0.name)) },
+            openLaunch: { launch in
+                app.launches.drop(launch.id)
+                if let route = launch.route { path.append(.window(route)) }
+            },
+            dropLaunch: { app.launches.drop($0.id) },
             newSession: { path.append(.newSession) },
             // Renamed on the machine, the phone is listed under its new name: the one the settings name.
             settings: { path.append(.settings(device: model.state?.device ?? paired.name)) },
@@ -73,14 +81,19 @@ struct SessionsView: View {
     private func destination(_ route: ListRoute) -> some View {
         switch route {
         case .window(let window):
-            WindowView(app: app, route: window, seen: model.state)
+            WindowView(app: app, route: window, seen: model.state) { at in
+                path.append(.answers(host: at.host, session: at.session))
+            }
+        case .answers(let host, let session):
+            AnswersView(app: app, paired: paired, host: host, session: session)
         case .questions(let host, let session, let open):
             QuestionsView(app: app, paired: paired, host: host, session: session, open: open)
         case .newSession:
             NewSessionScreen(app: app, paired: paired, seen: model.state) { started in
-                // The started session's pane takes the form's place: back leads to the list.
+                // The started session's pane takes the form's place, back leads to the list; nothing
+                // started yet: on in the background, from the list.
                 if case .newSession = path.last { path.removeLast() }
-                path.append(.window(started))
+                if let started { path.append(.window(started)) }
             }
         case .settings(let device):
             SettingsView(
@@ -97,22 +110,25 @@ struct SessionsView: View {
 private struct NewSessionScreen: View {
     @State private var model: NewSessionModel
     let seen: MachineState?
-    let onStarted: (WindowRoute) -> Void
+    /// Done here: with the started session's pane, or without waiting for it.
+    let onDone: (WindowRoute?) -> Void
 
-    init(app: AppModel, paired: Paired, seen: MachineState?, onStarted: @escaping (WindowRoute) -> Void) {
-        _model = State(initialValue: NewSessionModel(core: app.core, paired: paired))
+    init(app: AppModel, paired: Paired, seen: MachineState?, onDone: @escaping (WindowRoute?) -> Void) {
+        _model = State(initialValue: NewSessionModel(core: app.core, paired: paired, launches: app.launches))
         self.seen = seen
-        self.onStarted = onStarted
+        self.onDone = onDone
     }
 
     var body: some View {
-        NewSessionView(model: model)
+        NewSessionView(model: model) { onDone(nil) }
             .task { await model.load(seen: seen) }
             .onChange(of: model.started) { _, started in
                 guard let started else { return }
                 let program = model.starts == .agent ? String(localized: "Agent") : String(localized: "Shell")
-                onStarted(WindowRoute(started: started, program: program))
+                onDone(WindowRoute(started: started, program: program))
             }
+            // By the button, the bar's back or a swipe: what was started goes on.
+            .onDisappear { model.leave() }
     }
 }
 
@@ -129,6 +145,12 @@ struct SessionsActions {
     var close: (Session) -> Void = { _ in }
     /// Opens a keeper's question board.
     var questions: (Session) -> Void = { _ in }
+    /// Opens what a keeper answered the person.
+    var answers: (Session) -> Void = { _ in }
+    /// Opens the session a launch started.
+    var openLaunch: (Launch) -> Void = { _ in }
+    /// Takes a launch off the list.
+    var dropLaunch: (Launch) -> Void = { _ in }
     var newSession: () -> Void = {}
     var settings: () -> Void = {}
     /// Pull to refresh.
@@ -143,6 +165,8 @@ struct SessionsContent: View {
     let problem: String?
     let folds: [String: Bool]
     var filter = ListFilter()
+    /// The sessions started in the background.
+    var launches: [Launch] = []
     var update: Release?
     var markProblem: String?
     var closeProblem: String?
@@ -155,6 +179,11 @@ struct SessionsContent: View {
         VStack(spacing: 0) {
             if let state {
                 FilterChips(state: state, filter: filter, onChange: actions.filter)
+            }
+            // Over the list, not in it: seen wherever the list is scrolled to.
+            ForEach(launches) { launch in
+                LaunchRow(
+                    launch: launch, onOpen: { actions.openLaunch(launch) }, onDrop: { actions.dropLaunch(launch) })
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {

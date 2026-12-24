@@ -332,7 +332,7 @@ struct SnapshotTests {
     @Test func aNewSessionItsMachineAgentAndFolderChosen() async throws {
         let core = FakeCore()
         core.client.folderList.set(.success(["api", "imkr", "site"]))
-        let model = NewSessionModel(core: core, paired: paired)
+        let model = NewSessionModel(core: core, paired: paired, launches: Launches())
         await model.load(seen: fixtureState)
         await model.choose("laptop")
         await model.into("Development")
@@ -364,6 +364,54 @@ struct SnapshotTests {
         let model = QuestionsModel(core: core, paired: paired, host: nil, session: "keeper")
         await model.refresh()
         return model
+    }
+
+    @Test func aKeepersAnswers() async throws {
+        let model = await answers()
+        try await shoot("answers_list") { NavigationStack { AnswersContent(model: model) } }
+    }
+
+    @Test func anAnswerWholeEverythingAnAgentWrites() async throws {
+        let model = await answers()
+        model.open(releaseAnswer)
+        model.draft = "Release it."
+        try await shoot("answers_whole", height: 1100) {
+            NavigationStack { WholeAnswer(model: model, answer: releaseAnswer) {} }
+        }
+    }
+
+    private func answers() async -> AnswersModel {
+        let core = FakeCore()
+        core.client.answersRead.set(.success([releaseAnswer, shortAnswer]))
+        let model = AnswersModel(core: core, paired: paired, host: nil, session: "keeper")
+        await model.refresh()
+        return model
+    }
+
+    @Test func aSessionStarting() async throws {
+        let asked = NewSession(host: "laptop", dir: "~/site", name: nil, starts: .agent, message: nil)
+        let launch = Launch(id: 1, asked: asked, machine: "laptop", since: .now.addingTimeInterval(-7))
+        try await shoot("start_launch") { LaunchView(launch: launch) {} }
+    }
+
+    @Test func sessionsStartedInTheBackgroundOverTheList() async throws {
+        func launch(_ id: Int, _ dir: String, _ outcome: Result<StartedSession, any Error>?) -> Launch {
+            let asked = NewSession(host: nil, dir: dir, name: nil, starts: .agent, message: nil)
+            return Launch(
+                id: id, asked: asked, machine: "codingmachine", since: .now.addingTimeInterval(-42), left: true,
+                outcome: outcome)
+        }
+        let launches = [
+            launch(1, "~/api", nil),
+            launch(
+                2, "~/site", .success(StartedSession(host: nil, session: "site", pane: 0, asking: false, sent: true))),
+            launch(3, "~/shop", .failure(ClientError.Server(status: 409, detail: "there is a session shop already"))),
+        ]
+        try await shoot("sessions_launches") {
+            NavigationStack {
+                SessionsContent(state: fixtureState, problem: nil, folds: [:], launches: launches)
+            }
+        }
     }
 
     @Test func pairingTheLink() async throws {

@@ -10,7 +10,8 @@ struct Place: Hashable, Sendable {
 /// The "new session" form (Android: start/NewSessionViewModel.kt): the
 /// machines that answer, the one chosen (`host`), the folder `dir` there and
 /// the folders in it (nil while they are read), what the session runs at
-/// first; `starting` while the machine starts it, `started` once it did.
+/// first; `launch` while the machine starts it, `started` once it did. The
+/// start is one of the app's `Launches`: it goes on when the form is left.
 @MainActor
 @Observable
 final class NewSessionModel {
@@ -23,7 +24,8 @@ final class NewSessionModel {
     private(set) var folders: [String]?
     private(set) var foldersProblem: (any Error)?
     var starts = SessionStarts.agent
-    private(set) var starting = false
+    /// What this form started and waits for.
+    private(set) var launch: Launch?
     private(set) var problem: (any Error)?
     private(set) var started: StartedSession?
     /// The session's name; empty: the folder's.
@@ -32,19 +34,22 @@ final class NewSessionModel {
     var message = ""
 
     private let client: any ImkrClientProtocol
+    private let launches: Launches
+    private let machine: String
     /// Which listing is the latest: an older one's answer is dropped.
     private var listing = 0
 
-    init(core: any Core, paired: Paired) {
+    init(core: any Core, paired: Paired, launches: Launches) {
         client = core.client(paired)
+        self.launches = launches
+        machine = paired.machine
     }
 
     /// Where the session would start, as the name field suggests it: the folder's last name.
-    var folderName: String {
-        let trimmed = dir.hasSuffix("/") && dir != "/" ? String(dir.dropLast()) : dir
-        let last = trimmed.split(separator: "/", omittingEmptySubsequences: false).last.map(String.init) ?? ""
-        return last.isEmpty ? dir : last
-    }
+    var folderName: String { lastName(dir) }
+
+    /// The machine starts it, and the form waits.
+    var starting: Bool { launch != nil }
 
     /// Whether `dir` has a folder above it here: `~` goes on to `/`, `/` is the top.
     var canGoUp: Bool { dir != "/" }
@@ -99,18 +104,31 @@ final class NewSessionModel {
     /// Starts it; the machine answers once the agent is ready or asks something first.
     func start() async {
         guard !starting else { return }
-        starting = true
         problem = nil
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let asked = NewSession(
             host: host, dir: dir, name: trimmed.isEmpty ? nil : trimmed, starts: starts,
             message: starts == .agent && !message.allSatisfy(\.isWhitespace) ? message : nil)
-        do {
-            started = try await Blocking.run { [client] in try client.startSession(asked: asked) }
-        } catch {
+        let name = machines.first { $0.host == host }?.name ?? machine
+        let begun = launches.begin(asked, machine: name, client: client)
+        launch = begun.launch
+        // Left meanwhile: the list says what came of it.
+        guard let done = await begun.result.value, !done.left, launch != nil else { return }
+        launches.drop(done.id)
+        switch done.outcome {
+        case .success(let session): started = session
+        case .failure(let error):
             problem = error
+            launch = nil
+        case nil: break
         }
-        starting = false
+    }
+
+    /// The form is left: what it started goes on in the background.
+    func leave() {
+        guard let launch else { return }
+        launches.leave(launch.id)
+        self.launch = nil
     }
 
     private func list() async {
