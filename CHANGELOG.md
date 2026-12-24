@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- A pane's kept history belongs to its session's id, not its name (#1984): it lives in
+  `<state>/scrollback/<ID>/`. `imkr revive ID` under another name (`NAME-2`) comes back with its
+  history, and a new session of a closed one's name no longer wipes it: setting a session aside
+  keeps its history for when it comes back from the archive. `imkr forget` clears the history of
+  exactly the sessions it forgets. History kept under the name by 0.21.221 and before moves to the
+  session it belongs to on the first start, live update or revive, file by file; a save from
+  before ids takes it when it is restored.
+
 ## 0.21.221 — 2026-12-23
 
 - Installing or upgrading imkr says how the machine's Wabe stands (#11837): install.sh,
