@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.224 — 2026-12-24
 
 - What a keeper answers you is kept by itself (#11909): at the end of each turn of a Claude Code
   keeper imkr reads the conversation and puts the answer with your question on the keeper's
