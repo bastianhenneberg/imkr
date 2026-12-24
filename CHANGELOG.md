@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- macOS: moving history kept by name to its session's id no longer fails with "Invalid argument"
+  when two servers move it at once (#1992). APFS answers a rename whose file another server just
+  moved with EINVAL instead of ENOENT; whether the file is gone now decides, not the error number.
+
 ## 0.21.222 — 2026-12-24
 
 - A pane's kept history belongs to its session's id, not its name (#1984): it lives in
