@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.222 — 2026-12-24
 
 - A pane's kept history belongs to its session's id, not its name (#1984): it lives in
   `<state>/scrollback/<ID>/`. `imkr revive ID` under another name (`NAME-2`) comes back with its
