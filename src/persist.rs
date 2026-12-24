@@ -1408,18 +1408,25 @@ pub fn adopt_legacy_scrollback(state: &Path, id: &str) -> Result<()> {
         if Path::new(&name).extension().is_none_or(|e| e != "txt") {
             continue;
         }
-        let to = dir.join(&name);
-        match fs::rename(entry.path(), &to) {
+        let (from, to) = (entry.path(), dir.join(&name));
+        match fs::rename(&from, &to) {
             // For the user only, whatever an older imkr left it as.
             Ok(()) => fs::set_permissions(&to, fs::Permissions::from_mode(0o600))?,
-            // Another server moved it meanwhile.
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            // Another server moved it meanwhile. Linux says so with ENOENT;
+            // macOS can say EINVAL when the other rename lands between its
+            // lookup of the file and the move, so ask the folder, not errno.
+            Err(_) if moved_away(&from) => {}
             Err(e) => return Err(e.into()),
         }
     }
     // Only when empty: what is left was not ours to take.
     let _ = fs::remove_dir(&legacy);
     Ok(())
+}
+
+/// Whether nothing is at `path` any more.
+fn moved_away(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
 }
 
 /// Moves the history kept under name `name` by an older imkr, next to the
@@ -2135,6 +2142,25 @@ mod tests {
             }
             assert!(!legacy_scrollback_dir(&state).exists());
         }
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// A move that fails while the file is still there is an error, not
+    /// taken for another server's move: the file stays where it was.
+    #[test]
+    fn history_that_cannot_move_is_an_error_and_stays() {
+        let dir = crate::testdir::root().join(format!("imkr-scroll-stuck-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let state = dir.join("work.json");
+        legacy(&state, &[("0.txt", "stuck")]);
+        // A folder with something in it where the file would go.
+        let blocker = scrollback_dir(&state, "aaaa").unwrap().join("0.txt");
+        fs::create_dir_all(blocker.join("inside")).unwrap();
+        assert!(adopt_legacy_scrollback(&state, "aaaa").is_err());
+        assert_eq!(
+            fs::read_to_string(legacy_scrollback_dir(&state).join("0.txt")).unwrap(),
+            "stuck"
+        );
         let _ = fs::remove_dir_all(dir);
     }
 
