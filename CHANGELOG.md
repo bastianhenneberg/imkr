@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.225 — 2026-12-25
 
 - Android and iPhone: the button for a keeper's answers is smaller, in the keeper's colour and right
   behind its name, so the agents' dots line up at the right again. *Answers button* in the app's
