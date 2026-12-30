@@ -1291,3 +1291,84 @@ fn the_names_a_call_brings_have_an_end() {
     assert_eq!(lengths, [200, 200]);
     assert_eq!(call.subagent.as_ref().unwrap().len(), 200);
 }
+
+/// Read from its first line on, but more entries came than are held.
+#[test]
+fn going_back_to_a_line_no_longer_held_takes_the_rest_back() {
+    let mut t = Transcript::new("back-to-dropped");
+    t.asked("first");
+    let early = t.said("early answer", "end_turn");
+    for n in 0..1200 {
+        t.said(&format!("later {n}"), "end_turn");
+    }
+    t.line(
+        json!({"type": "user", "origin": {"kind": "human"}, "parentUuid": early,
+        "message": {"content": "back"}}),
+    );
+    let read = Conversation::latest(&t.path).unwrap();
+    let words = read.words();
+    assert_eq!(words, ["back"], "{} still count", words.len());
+}
+
+/// The same when it is the lines that became too many, not the entries.
+#[test]
+fn going_back_past_the_lines_remembered_takes_all_of_it_back() {
+    let mut held = Held::new(Limits::LIST, 0);
+    let mut before = String::new();
+    for n in 0..=10_000 {
+        held.at_row(n, n + 1);
+        let id = format!("line-{n}");
+        held.remember_line(&id, &before);
+        before = id;
+    }
+    held.note("note".into(), 0, NoteKind::Command, "ran".into());
+    held.follows("line-0");
+    assert!(held.kept()[0].entry.gone);
+}
+
+/// What came before the line gone back to is still to be had.
+#[test]
+fn an_older_page_after_going_far_back_has_what_still_counts() {
+    for padding in [0, 3000] {
+        let mut t = Transcript::new(&format!("far-back-{padding}"));
+        t.asked("first");
+        let early = t.said("early answer", "end_turn");
+        for n in 0..1200 {
+            t.said(&format!("later {n} {}", "x".repeat(padding)), "end_turn");
+        }
+        let back = t.line(
+            json!({"type": "user", "origin": {"kind": "human"}, "parentUuid": early,
+            "message": {"content": "back"}}),
+        );
+        let read = Conversation::latest(&t.path).unwrap();
+        let order = read.held.entry(&back).unwrap().order;
+        let page = read.ask(&Query {
+            before: Some(order),
+            ..Query::default()
+        });
+        assert_eq!(
+            page.entries.len(),
+            2,
+            "padding {padding}: older {}",
+            page.older
+        );
+    }
+}
+
+/// Every part of a page is within its limit, also the answer: one can have
+/// been closed by many texts.
+#[test]
+fn a_page_fits_a_frame_however_long_its_answer() {
+    let mut t = Transcript::new("long-closing");
+    t.asked("go");
+    for _ in 0..15 {
+        t.said(&format!("a{}", "\u{1}".repeat(255 * 1024)), "end_turn");
+    }
+    let page = t.read_with(Limits::LIST).ask(&Query::default());
+    let size = serde_json::to_vec(&page).unwrap().len();
+    assert!(size < crate::protocol::MAX_FRAME, "{size}");
+    let answer = page.answer.unwrap();
+    assert_eq!(answer.text.len(), Limits::LIST.words);
+    let all = 15 * (1 + 255 * 1024) + 14 * "\n\n".len();
+    assert_eq!(answer.text.len() + answer.cut, all);
+}

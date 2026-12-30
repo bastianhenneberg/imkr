@@ -190,21 +190,42 @@ impl Conversation {
     /// The entries before `order`, read from the file.
     fn before(&self, order: u64, limit: usize) -> Result<Page> {
         let file = open(&self.path)?;
-        let mut part = Page::default();
-        for tail in TAILS {
-            let from = rows::line_from(&file, order.saturating_sub(tail))?;
+        let mut order = order;
+        loop {
+            let held = self.held_before(&file, order)?;
+            let (entries, all) = last_of(&held, limit, |entry| entry.order < order);
+            // All of it taken back: on from the line the user went back to.
+            let gone_to = held.back_to().filter(|_| entries.is_empty());
+            if let Some(line) = gone_to
+                && let Some(end) = end_of_line(&file, line, order)?
+            {
+                order = end;
+                continue;
+            }
+            return Ok(Page {
+                older: !entries.is_empty() && (held.lost > 0 || !all),
+                entries,
+                ..Page::default()
+            });
+        }
+    }
+
+    /// The stretch of the file before `order`, longer when a short one has
+    /// no entry that counts.
+    fn held_before(&self, file: &File, order: u64) -> Result<Held> {
+        let read = |tail: u64| {
+            let from = rows::line_from(file, order.saturating_sub(tail))?;
             // On past `order`: later lines end calls, and take back what the
             // user went back over.
             let held = Held::new(Limits::LIST, from).up_to(order);
-            let held = self.stretch(&file, held, |_, row| row < order + TAILS[1])?;
-            let (entries, all) = last_of(&held, limit, |entry| entry.order < order);
-            part.older = !entries.is_empty() && (held.lost > 0 || !all);
-            part.entries = entries;
-            if !part.entries.is_empty() || from == 0 {
-                break;
-            }
+            self.stretch(file, held, |_, row| row < order + TAILS[1])
+        };
+        let held = read(TAILS[0])?;
+        let counts = held.kept().iter().any(|kept| !kept.entry.gone);
+        if counts || held.from == 0 {
+            return Ok(held);
         }
-        Ok(part)
+        read(TAILS[1])
     }
 
     /// The entry at `order` with its texts uncut.
@@ -256,6 +277,18 @@ impl Conversation {
         .with_context(|| format!("could not read {}", self.path.display()))?;
         Ok(held)
     }
+}
+
+/// Where the line `id` ends, when it lies before `until`.
+fn end_of_line(file: &File, id: &str, until: u64) -> Result<Option<u64>> {
+    let mut end = None;
+    rows::read(file, 0, |row| {
+        if row.start < until && super::claude::is_line(row.bytes, id) {
+            end = Some(row.end);
+        }
+        row.start < until && end.is_none()
+    })?;
+    Ok(end)
 }
 
 /// The last `limit` of the entries that `fit` and still count, in their

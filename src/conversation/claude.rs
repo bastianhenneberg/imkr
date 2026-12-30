@@ -58,6 +58,12 @@ pub fn take(held: &mut Held, line: &[u8]) -> Option<Meta> {
     meta
 }
 
+/// Whether `line` is the one with the id `id`.
+pub fn is_line(line: &[u8], id: &str) -> bool {
+    let named = std::str::from_utf8(line).is_ok_and(|text| text.contains(id));
+    named && serde_json::from_slice(line).is_ok_and(|row: Value| id_of(&row) == id)
+}
+
 fn id_of(row: &Value) -> &str {
     row["uuid"].as_str().unwrap_or_default()
 }

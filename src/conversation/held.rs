@@ -86,6 +86,10 @@ pub struct Held {
     text: usize,
     /// The lines a later prompt may go back to.
     lines: VecDeque<Line>,
+    /// Lines from before those were read, but are not remembered any more.
+    forgot: bool,
+    /// The line a prompt went back to, when it lies before what is held.
+    back_to: Option<String>,
     turn: Option<Turn>,
     /// Everything that changed up to here may be missing: before it nothing
     /// was read, or what was there is not held any more.
@@ -108,6 +112,8 @@ impl Held {
             kept: VecDeque::new(),
             text: 0,
             lines: VecDeque::new(),
+            forgot: false,
+            back_to: None,
             turn: None,
             lost: from,
             from,
@@ -130,6 +136,11 @@ impl Held {
 
     pub fn kept(&self) -> &VecDeque<Kept> {
         &self.kept
+    }
+
+    /// The line gone back to, when all that is held was taken back with it.
+    pub fn back_to(&self) -> Option<&str> {
+        self.back_to.as_deref()
     }
 
     pub fn turn(&self) -> Option<&Turn> {
@@ -321,6 +332,7 @@ impl Held {
         });
         if self.lines.len() > LINES {
             self.lines.pop_front();
+            self.forgot = true;
         }
     }
 
@@ -330,6 +342,9 @@ impl Held {
         let Some(from) = self.taken_back(parent) else {
             return;
         };
+        if from == 0 && !parent.is_empty() {
+            self.back_to = Some(parent.to_owned());
+        }
         self.lines.retain(|line| line.start < from);
         for kept in &mut self.kept {
             if kept.row >= from && !kept.entry.gone {
@@ -353,9 +368,9 @@ impl Held {
             return Some(0);
         }
         if !self.lines.iter().any(|line| line.id == parent) {
-            // Back to before what was read. With nothing before that, the
+            // Back to before what is held. With nothing before that, the
             // line is of a kind passed over, and tells nothing.
-            return (self.from > 0).then_some(0);
+            return (self.from > 0 || self.forgot).then_some(0);
         }
         // Calls that run side by side make branches: a line on another one
         // than the latest was not gone back to.
@@ -408,13 +423,16 @@ impl Held {
             .iter()
             .map(|(entry, text)| (*text, entry.cut))
             .unzip();
+        let mut text = parts.join("\n\n");
+        let whole = text.len();
+        text.truncate(text.floor_char_boundary(self.limits.words));
         let works = |t: &Turn| t.id == turn && t.state == TurnState::Working;
         Some(Answer {
             entry: latest.id.clone(),
             turn: turn.to_owned(),
             at: latest.at,
-            text: parts.join("\n\n"),
-            cut: cut.iter().sum(),
+            cut: cut.iter().sum::<usize>() + whole - text.len(),
+            text,
             done: !self.turn.as_ref().is_some_and(works),
         })
     }
@@ -443,6 +461,7 @@ impl Held {
             self.lost = self.lost.max(oldest.entry.rev);
             while self.lines.front().is_some_and(|l| l.start < oldest.row) {
                 self.lines.pop_front();
+                self.forgot = true;
             }
         }
     }
