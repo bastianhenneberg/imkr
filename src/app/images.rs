@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use crate::locks::Recover;
 use crate::protocol::Caps;
 
-use super::{App, Mode, Placements, pane_inner};
+use super::{App, Client, Mode, Placements, pane_inner, placements};
 
 impl App {
     /// Whether images are shown: an attached client whose terminal can, and
@@ -41,33 +41,43 @@ impl App {
         }
     }
 
-    /// What every client that shows images needs after a frame: the new
-    /// image data, every image with `resend`, and where the images go, see
-    /// `placements`. Images show only in panes nothing is drawn over.
-    pub(super) fn image_state(&self, enabled: bool, resend: bool) -> (Vec<u8>, Placements) {
-        let mut out = Vec::new();
-        for pane in self.panes.values() {
-            let mut g = pane.graphics.lock_ok();
-            if enabled && resend {
-                g.resend();
-            }
-            for command in g.outbox.drain(..) {
-                if enabled {
-                    out.extend_from_slice(&command);
-                }
-            }
-        }
-
-        (out, self.image_places(enabled))
+    /// The image data the panes have new since the last call, for every
+    /// client that shows images: see `Client::keep_images`.
+    pub(super) fn new_images(&self) -> Vec<u8> {
+        let panes = self.panes.values();
+        panes
+            .flat_map(|pane| std::mem::take(&mut pane.graphics.lock_ok().outbox))
+            .flatten()
+            .collect()
     }
 
-    /// Where the images of the shown window go, see `image_state`.
-    pub(super) fn image_places(&self, enabled: bool) -> Placements {
+    /// What `client` needs for the images after a frame: the data it was
+    /// not sent yet, or every image, and where they go in the shown window.
+    pub(super) fn images_for(&self, client: &mut Client) -> Vec<u8> {
+        let mut out = std::mem::take(&mut client.images);
+        if std::mem::take(&mut client.resend_images) {
+            // An image sent again loses its places, so they go first.
+            let shown = std::mem::take(&mut client.shown_images);
+            out.clear();
+            placements(&mut out, &shown, &Placements::new());
+            for pane in self.panes.values() {
+                out.extend(pane.graphics.lock_ok().sent().flatten());
+            }
+        }
+        let wanted = self.image_places();
+        placements(&mut out, &client.shown_images, &wanted);
+        client.shown_images = wanted;
+        out
+    }
+
+    /// Where the images of the shown window go, see `placements`. Images
+    /// show only in panes nothing is drawn over.
+    fn image_places(&self) -> Placements {
         let mut wanted: Placements = HashMap::new();
         // Nothing may be drawn over them, a popup included.
         let quiet = matches!(self.mode, Mode::Normal | Mode::Repeat(..) | Mode::Copy)
             && self.shown_popup().is_none();
-        if enabled && quiet {
+        if quiet {
             let rects = self.rects_of(&self.ws);
             for (i, &(id, rect)) in rects.iter().enumerate() {
                 // Anything drawn later, i.e. a floating pane, hides it.

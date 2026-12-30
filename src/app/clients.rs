@@ -344,6 +344,7 @@ impl App {
             window_title: String::new(),
             shown_images: HashMap::new(),
             resend_images: true,
+            images: Vec::new(),
             workspace: self.workspace,
             sidebar_tab: self.sidebar_tab,
             typed_at: None,
@@ -387,13 +388,19 @@ impl App {
             client.workspace = earlier.workspace;
             client.sidebar_tab = earlier.sidebar_tab;
         }
+        // Its size came first and made it the active client, whose window
+        // is the one shown: see `follow_active`.
+        if self.active == Some(id) {
+            self.sidebar_tab = earlier.sidebar_tab;
+            self.view(earlier.workspace);
+        }
         self.fit_screen(false);
     }
 
     /// Detaches client `id`; the others stay.
     pub(super) fn detach(&mut self, id: ClientId) {
         if let Some(client) = self.take_client(id) {
-            let _ = client.send(&ServerMsg::Detached);
+            client.send_last(&ServerMsg::Detached);
             self.fit_screen(false);
             self.run_hooks("detach", Vec::new());
         }
@@ -830,5 +837,35 @@ mod tests {
         let (mut app, _far_ends) = attached(&[1]);
         app.clients[0].ssh_client = None;
         assert!(!held_after_a_frame(&mut app));
+    }
+
+    /// One that cannot be told that it is detached is disconnected.
+    #[test]
+    fn a_client_too_far_behind_to_be_detached_is_disconnected() {
+        use std::io::Read;
+        let (mut app, mut far_ends) = attached(&[1]);
+        let large = ServerMsg::Output(vec![b'x'; 5 << 20]);
+        app.clients[0].send(&large).unwrap();
+        app.detach(1);
+        let wait = Some(Duration::from_millis(500));
+        far_ends[0].set_read_timeout(wait).unwrap();
+        let read = far_ends[0].read_to_end(&mut Vec::new());
+        assert!(read.is_ok_and(|n| n < 5 << 20));
+    }
+
+    /// The order in which a client says it: its size comes before its caps,
+    /// and makes it the active one.
+    #[test]
+    fn a_client_that_comes_back_shows_its_window_again() {
+        let (mut app, _far_ends) = attached(&[1, 2]);
+        app.config.own_window_per_client = true;
+        let other = crate::workspace::Workspace::new(9);
+        app.hidden.insert(7, other);
+        says_it_is(&mut app, 1, Some("a"));
+        app.client_mut(1).unwrap().workspace = 7;
+        let size = Event::Resize(80, 24);
+        app.handle(AppEvent::ClientMsg(2, ClientMsg::Event(size)));
+        says_it_is(&mut app, 2, Some("a"));
+        assert_eq!(app.client_mut(2).unwrap().workspace, 7);
     }
 }

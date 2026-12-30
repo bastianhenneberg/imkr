@@ -497,10 +497,10 @@ impl PaneGraphics {
         self.placements.retain(|p| !all && p.row < history);
     }
 
-    /// Everything sent so far, to bring a newly attached client up to date.
-    pub fn resend(&mut self) {
-        let chunks: Vec<Vec<u8>> = self.sent.iter().flat_map(|(_, c)| c.clone()).collect();
-        self.outbox.extend(chunks);
+    /// Everything sent so far, to bring a client up to date that has none
+    /// of it.
+    pub fn sent(&self) -> impl Iterator<Item = &[u8]> {
+        self.sent.iter().flat_map(|(_, c)| c).map(Vec::as_slice)
     }
 }
 
@@ -646,12 +646,12 @@ mod tests {
     }
 
     #[test]
-    fn resend_repeats_the_transmissions() {
+    fn what_was_sent_is_kept_to_send_again() {
         let mut g = enabled();
         g.handle(b"a=T,f=24,s=10,v=10,i=1;AAAA", (0, 0));
-        g.outbox.clear();
-        g.resend();
-        assert_eq!(g.outbox.len(), 1);
+        let sent = std::mem::take(&mut g.outbox);
+        assert_eq!(sent.len(), 1);
+        assert!(g.sent().eq(sent));
     }
 
     #[test]

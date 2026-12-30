@@ -25,7 +25,7 @@ use crate::workspace::Workspace;
 
 use super::{
     AgentStart, App, AppEvent, Client, Mark, Mode, Popup, hosted_command, imkr_path, marks_path,
-    pane_inner, placements, screen_layout, unix_now, view_command,
+    pane_inner, screen_layout, unix_now, view_command,
 };
 
 /// How often the server looks at agent states without other events.
@@ -919,8 +919,8 @@ impl App {
 
     /// Waits until every connection has what it was sent, `LAST_WRITE` at
     /// most for all: the clients, then those that only asked something. One
-    /// that shows a pane connects again. A client still behind is let go: the next binary, or the end,
-    /// would cut a message in two.
+    /// that shows a pane connects again. A client still behind is let go:
+    /// the next binary, or the end, would cut a message in two.
     fn write_clients_out(&mut self) {
         let start = Instant::now();
         self.clients.retain(|client| {
@@ -1265,18 +1265,17 @@ impl App {
         self.origin = self.newest_origin();
         self.merge_plugins();
         let mut clients = std::mem::take(&mut self.clients);
-        let resend = clients.iter().any(|c| c.caps.graphics && c.resend_images);
-        let (data, _) = self.image_state(graphics, resend);
+        // Also for those that get no frame now.
+        let images = self.new_images();
+        for client in &mut clients {
+            client.keep_images(&images);
+        }
         let before = clients.len();
         // The active client last, so its window is the one shown after.
         let back = self.workspace;
         clients.sort_by_key(|c| Some(c.id) == self.active);
         clients.retain_mut(|client| {
-            if client.outbox.behind() {
-                return true;
-            }
-            client.held = !at_once && !client.frame_due_in().is_zero();
-            if client.held {
+            if !client.takes_frame(at_once) {
                 return true;
             }
             client.drawn_at = Some(Instant::now());
@@ -1286,11 +1285,7 @@ impl App {
                 return false;
             }
             if graphics && client.caps.graphics {
-                let wanted = self.image_places(graphics);
-                let mut images = data.clone();
-                placements(&mut images, &client.shown_images, &wanted);
-                client.shown_images = wanted;
-                client.resend_images = false;
+                let images = self.images_for(client);
                 if !images.is_empty() && client.send(&ServerMsg::Output(images)).is_err() {
                     return false;
                 }
@@ -1596,5 +1591,29 @@ mod tests {
         assert_eq!(remote_change(was("failed").as_ref(), "failed"), None);
         assert_eq!(remote_change(was("idle").as_ref(), "working"), None);
         assert_eq!(remote_change(None, "blocked"), None);
+    }
+
+    /// A frame held back for a client that then falls behind: the main loop
+    /// must not wake up for it again and again until the client reads.
+    #[test]
+    fn a_held_frame_does_not_spin_the_loop_while_its_client_is_behind() {
+        use std::os::unix::net::UnixStream;
+        use std::time::Duration;
+
+        let (mut app, _rx) = super::App::for_test();
+        let (_far_end, stream) = UnixStream::pair().unwrap();
+        app.next_client_id = 1;
+        app.connect(stream).unwrap();
+        app.attach(1, false).unwrap();
+        app.clients[0].caps.origin = Some(protocol::Origin::default());
+        app.render(true);
+        app.render(false);
+        assert!(app.clients[0].held);
+        // Something large that is no frame: a copied text, an image.
+        app.active = Some(1);
+        app.send_active(&vec![b'x'; 1 << 20]);
+        std::thread::sleep(super::super::FAR_FRAME);
+        app.render(false);
+        assert_ne!(app.held_frame_due_in(), Some(Duration::ZERO));
     }
 }
