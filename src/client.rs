@@ -1623,63 +1623,28 @@ pub fn snapshot_everywhere(
 /// The layouts of the sessions on `host`, asked through ssh without
 /// prompting.
 fn remote_snapshot(host: &str) -> Result<crate::persist::Hive> {
-    let output = Command::new("ssh")
-        .args(["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5"])
-        .args(crate::machines::ssh_to(host))
-        .arg(remote_command(&["hive", "snapshot"]))
-        .stdin(Stdio::null())
-        .stderr(Stdio::piped())
-        .output()
-        .context("could not run ssh")?;
-    if !output.status.success() {
-        bail!("{host} did not answer");
-    }
-    Ok(serde_json::from_slice(&output.stdout)?)
+    let snapshot = remote_output(host, &["hive", "snapshot"], "")?;
+    Ok(serde_json::from_str(&snapshot)?)
 }
 
 /// Gives hive `name` to every known host that answers, which keeps it if
 /// it is newer than its own. Returns the hosts that took it.
 pub fn push_hive(name: &str, hive: &crate::persist::Hive) -> Vec<String> {
-    let Ok(json) = serde_json::to_vec(&std::collections::BTreeMap::from([(name, hive)])) else {
+    let hives = std::collections::BTreeMap::from([(name, hive)]);
+    let Ok(json) = serde_json::to_string(&hives) else {
         return Vec::new();
     };
     known_hosts()
         .into_iter()
-        .filter(|host| {
-            let child = Command::new("ssh")
-                .args(["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5"])
-                .args(crate::machines::ssh_to(host))
-                .arg(remote_command(&["hive", "import"]))
-                .stdin(Stdio::piped())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn();
-            let Ok(mut child) = child else {
-                return false;
-            };
-            if let Some(mut stdin) = child.stdin.take() {
-                let _ = stdin.write_all(&json);
-            }
-            child.wait().is_ok_and(|status| status.success())
-        })
+        .filter(|host| remote_output(host, &["hive", "import"], &json).is_ok())
         .collect()
 }
 
 /// Takes the hives of `host` that are newer than those here. Returns the
 /// names taken.
 pub fn pull_hives(host: &str) -> Result<Vec<String>> {
-    let output = Command::new("ssh")
-        .args(["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5"])
-        .args(crate::machines::ssh_to(host))
-        .arg(remote_command(&["hive", "export"]))
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .context("could not run ssh")?;
-    if !output.status.success() {
-        bail!("{host} did not answer");
-    }
-    crate::persist::import_hives(serde_json::from_slice(&output.stdout)?)
+    let hives = remote_output(host, &["hive", "export"], "")?;
+    crate::persist::import_hives(serde_json::from_str(&hives)?)
 }
 
 /// Fetches the archive of `host` (`imkr archive export`) and keeps it here,
@@ -1698,18 +1663,8 @@ pub fn pull_archive(host: &str) -> Result<()> {
             let _ = crate::persist::clear_taken(&taken);
         }
     }
-    let output = Command::new("ssh")
-        .args(["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5"])
-        .args(crate::machines::ssh_to(host))
-        .arg(remote_command(&["archive", "export"]))
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .context("could not run ssh")?;
-    if !output.status.success() {
-        bail!("{host} has no archive to give");
-    }
-    crate::persist::store_replica(host, serde_json::from_slice(&output.stdout)?)
+    let archive = remote_output(host, &["archive", "export"], "")?;
+    crate::persist::store_replica(host, serde_json::from_str(&archive)?)
 }
 
 /// Brings hive `name` back, as a map of every machine in it: this
@@ -1771,7 +1726,7 @@ pub fn restore_hive(name: &str, from: Option<&str>, take: Option<&str>) -> Resul
         let restored = remote_restore(&machine.name, &machine.sessions);
         // It knows this machine from now on, a new one included.
         if restored.is_ok() {
-            let _ = remote_run(&machine.name, &["hosts", "add", &here]);
+            let _ = remote_output(&machine.name, &["hosts", "add", &here], "");
         }
         report.push(match restored {
             Ok(started) if started.is_empty() => format!("⇄ {}: all running", machine.name),
@@ -1865,7 +1820,7 @@ pub fn switch_hive(
         let done = match host {
             None if Some(session.as_str()) == keep => continue,
             None => session_socket(session).and_then(|socket| kill_server_at(&socket)),
-            Some(host) => remote_run(host, &["-s", session, "kill-server"]),
+            Some(host) => remote_output(host, &["-s", session, "kill-server"], "").map(drop),
         };
         if done.is_ok() {
             ended.push(match host {
@@ -2149,10 +2104,37 @@ impl std::fmt::Display for RemoteRejected {
 }
 impl std::error::Error for RemoteRejected {}
 
+/// Another machine did not end in time: whether it did what it was asked
+/// to is not known.
+#[derive(Debug)]
+pub struct TookTooLong {
+    host: String,
+    within: std::time::Duration,
+}
+impl std::fmt::Display for TookTooLong {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}: no answer within {} s",
+            self.host,
+            self.within.as_secs()
+        )
+    }
+}
+impl std::error::Error for TookTooLong {}
+
+/// How long another machine may take for what is quick there. ssh itself
+/// notices a connection that is gone, not an imkr that hangs or a machine
+/// that keeps one waiting.
+const QUICK: std::time::Duration = std::time::Duration::from_mins(1);
+
+/// For what starts an agent there or asks the user at that machine.
+pub const STARTS_WITHIN: std::time::Duration = std::time::Duration::from_mins(5);
+
 /// Runs `imkr args...` on `host` through ssh without prompting, with
-/// `input` on its stdin, and returns what it printed.
+/// `input` on its stdin, and returns what it printed. Ends after `QUICK`.
 pub fn remote_output(host: &str, args: &[&str], input: &str) -> Result<String> {
-    remote_output_within(host, args, input, None)
+    remote_output_within(host, args, input, QUICK)
 }
 
 /// The exit code with which ssh says that it failed itself, not the command
@@ -2172,26 +2154,26 @@ pub fn remote_ended(
         .args(["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5"])
         .args(crate::machines::ssh_to(host))
         .arg(remote_command(args));
-    output_within(command, input, within).context("could not run ssh")
+    output_within(command, input, within).map_err(|e| match e.kind() {
+        // It ran there: not an error to try another way after.
+        std::io::ErrorKind::FileTooLarge => RemoteRejected(format!("{host}: {e}")).into(),
+        _ => anyhow::Error::new(e).context("could not run ssh"),
+    })
 }
 
-/// `remote_output`, ended after `within` if it has not by then: for a
-/// caller that must not wait on a machine whose imkr hangs (`imkr remote`
-/// answering a phone).
+/// `remote_output`, ended with `TookTooLong` after `within`.
 pub fn remote_output_within(
     host: &str,
     args: &[&str],
     input: &str,
-    within: Option<std::time::Duration>,
+    within: std::time::Duration,
 ) -> Result<String> {
-    let output = remote_ended(host, args, input, within)?.with_context(|| {
-        format!(
-            "{host}: no answer within {} s",
-            within.unwrap_or_default().as_secs()
-        )
+    let output = remote_ended(host, args, input, Some(within))?.ok_or_else(|| TookTooLong {
+        host: host.to_owned(),
+        within,
     })?;
     if !output.status.success() {
-        let why = String::from_utf8_lossy(&output.stderr);
+        let why = crate::plain::output(&String::from_utf8_lossy(&output.stderr));
         let message = format!("{host}: {}", why.trim());
         if output.status.code().is_some_and(|code| code != SSH_FAILED) {
             return Err(RemoteRejected(message).into());
@@ -2201,15 +2183,40 @@ pub fn remote_output_within(
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
+/// More than this no command prints here: a machine that never stops
+/// would fill the memory.
+const MAX_OUTPUT: u64 = 64 * 1024 * 1024;
+
 /// Runs `command` with `input` on its stdin and what it prints collected,
-/// `None` if `within` passed first: then it is killed. Input and output
-/// move on threads of their own, so neither waits for the other.
+/// `None` if `within` passed first: then it is killed. An error if it
+/// prints more than `MAX_OUTPUT`.
 pub(crate) fn output_within(
-    mut command: Command,
+    command: Command,
     input: &str,
     within: Option<std::time::Duration>,
 ) -> std::io::Result<Option<std::process::Output>> {
-    use std::io::Read as _;
+    output_up_to(command, input, within, MAX_OUTPUT)
+}
+
+/// `output_within` for at most `max` bytes. Input and output move on
+/// threads of their own, so neither waits for the other.
+fn output_up_to(
+    mut command: Command,
+    input: &str,
+    within: Option<std::time::Duration>,
+    max: u64,
+) -> std::io::Result<Option<std::process::Output>> {
+    use std::io::{Error, ErrorKind, Read};
+    use std::thread::JoinHandle;
+
+    /// Reads up to one byte more than `max`, to tell that there is more.
+    fn read(pipe: impl Read + Send + 'static, max: u64) -> JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = pipe.take(max.saturating_add(1)).read_to_end(&mut bytes);
+            bytes
+        })
+    }
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -2218,67 +2225,47 @@ pub(crate) fn output_within(
     let deadline = within.map(|within| std::time::Instant::now() + within);
     let input = input.as_bytes().to_vec();
     let mut stdin = child.stdin.take();
-    let writing = std::thread::spawn(move || {
+    std::thread::spawn(move || {
         if let Some(stdin) = stdin.as_mut() {
             let _ = stdin.write_all(&input);
         }
     });
-    let read = |pipe: Option<Box<dyn std::io::Read + Send>>| {
-        std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            if let Some(mut pipe) = pipe {
-                let _ = pipe.read_to_end(&mut bytes);
+    let no_pipe = || Error::other("no pipe to the command");
+    let mut stdout = Some(read(child.stdout.take().ok_or_else(no_pipe)?, max));
+    let mut stderr = Some(read(child.stderr.take().ok_or_else(no_pipe)?, max));
+    let (mut printed, mut said) = (Vec::new(), Vec::new());
+    loop {
+        for (reading, bytes) in [(&mut stdout, &mut printed), (&mut stderr, &mut said)] {
+            if let Some(ended) = reading.take_if(|r| r.is_finished()) {
+                *bytes = ended.join().unwrap_or_default();
             }
-            bytes
-        })
-    };
-    let stdout = read(
-        child
-            .stdout
-            .take()
-            .map(|p| Box::new(p) as Box<dyn std::io::Read + Send>),
-    );
-    let stderr = read(
-        child
-            .stderr
-            .take()
-            .map(|p| Box::new(p) as Box<dyn std::io::Read + Send>),
-    );
-    let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break status;
+        }
+        if [&printed, &said].iter().any(|b| b.len() as u64 > max) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(Error::new(
+                ErrorKind::FileTooLarge,
+                format!("it printed more than {max} bytes"),
+            ));
+        }
+        // What it started may still hold the pipes after its end.
+        if let Some(status) = child.try_wait()?
+            && stdout.is_none()
+            && stderr.is_none()
+        {
+            return Ok(Some(std::process::Output {
+                status,
+                stdout: printed,
+                stderr: said,
+            }));
         }
         if deadline.is_some_and(|at| std::time::Instant::now() >= at) {
             let _ = child.kill();
             let _ = child.wait();
-            // What it started may still hold the pipes: not waited for.
             return Ok(None);
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
-    };
-    let _ = writing.join();
-    Ok(Some(std::process::Output {
-        status,
-        stdout: stdout.join().unwrap_or_default(),
-        stderr: stderr.join().unwrap_or_default(),
-    }))
-}
-
-/// Runs `imkr args...` on `host` through ssh without prompting.
-fn remote_run(host: &str, args: &[&str]) -> Result<()> {
-    let status = Command::new("ssh")
-        .args(["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5"])
-        .args(crate::machines::ssh_to(host))
-        .arg(remote_command(args))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .context("could not run ssh")?;
-    if !status.success() {
-        bail!("{host} did not do it");
     }
-    Ok(())
 }
 
 /// Has `host` start those of `sessions` that do not run there.
@@ -2286,23 +2273,9 @@ fn remote_restore(
     host: &str,
     sessions: &std::collections::BTreeMap<String, crate::persist::HiveSession>,
 ) -> Result<Vec<String>> {
-    let mut child = Command::new("ssh")
-        .args(["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5"])
-        .args(crate::machines::ssh_to(host))
-        .arg(remote_command(&["hive", "start"]))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("could not run ssh")?;
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(&serde_json::to_vec(sessions)?)?;
-    }
-    let output = child.wait_with_output()?;
-    if !output.status.success() {
-        bail!("{host} did not answer");
-    }
-    Ok(serde_json::from_slice(&output.stdout)?)
+    let layouts = serde_json::to_string(sessions)?;
+    let started = remote_output_within(host, &["hive", "start"], &layouts, STARTS_WITHIN)?;
+    Ok(serde_json::from_str(&started)?)
 }
 
 /// Whether `name` belongs to the agent process that runs imkr rather than
@@ -2733,5 +2706,44 @@ mod tests {
         assert!(reply.is_err());
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
         drop(listener);
+    }
+
+    /// #2064: a machine that never stops printing or never ends.
+    #[test]
+    fn a_command_ends_at_its_size_and_its_time() {
+        use std::time::{Duration, Instant};
+        let sh = |script: &str| {
+            let mut command = Command::new("sh");
+            command.args(["-c", script]);
+            command
+        };
+        let within = Some(Duration::from_secs(20));
+        let start = Instant::now();
+        for endless in ["exec cat /dev/zero", "exec cat /dev/zero >&2"] {
+            let error = output_up_to(sh(endless), "", within, 1000).unwrap_err();
+            assert!(
+                error.to_string().contains("more than 1000 bytes"),
+                "{error}"
+            );
+        }
+        let output = output_up_to(sh("cat; echo no >&2; exit 3"), "abc", within, 3);
+        let output = output.unwrap().unwrap();
+        assert_eq!(
+            (&output.stdout[..], &output.stderr[..]),
+            (&b"abc"[..], &b"no\n"[..])
+        );
+        assert_eq!(output.status.code(), Some(3));
+        // Ended itself, but something it started keeps the pipe.
+        let short = Some(Duration::from_millis(300));
+        for late in ["exec sleep 30", "sleep 30 & exit 0"] {
+            assert!(
+                output_up_to(sh(late), "", short, 3).unwrap().is_none(),
+                "{late}"
+            );
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(15),
+            "waited for the sleep"
+        );
     }
 }

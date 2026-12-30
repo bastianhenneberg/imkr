@@ -2785,7 +2785,7 @@ const SSH_START_WITHIN: Duration = Duration::from_secs(180);
 
 /// `imkr args…` on `host` through ssh, within `SSH_WITHIN`.
 fn ssh_output(host: &str, args: &[&str], input: &str) -> Result<String> {
-    crate::client::remote_output_within(host, args, input, Some(SSH_WITHIN))
+    crate::client::remote_output_within(host, args, input, SSH_WITHIN)
 }
 
 /// Whether `host` is one of the machines this one reaches.
@@ -2932,7 +2932,7 @@ fn start(body: &[u8], device: &str) -> Response {
                 host,
                 &args,
                 message.as_deref().unwrap_or(""),
-                Some(SSH_START_WITHIN),
+                SSH_START_WITHIN,
             )
             .map_err(|e| older_there(host, e))?;
             let value: serde_json::Value = serde_json::from_str(out.trim())

@@ -332,7 +332,7 @@ impl App {
             }
             Notifications::System => {
                 let spawned = std::process::Command::new("notify-send")
-                    .args(["--app-name=imkr", title, body])
+                    .args(["--app-name=imkr", "--", title, body])
                     .stdin(std::process::Stdio::null())
                     .stdout(std::process::Stdio::null())
                     .stderr(std::process::Stdio::null())

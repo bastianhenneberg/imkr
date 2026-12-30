@@ -431,7 +431,7 @@ pub fn new_hosted(here: &std::path::Path, remote: &client::Remote, args: &[Strin
         new.extend(command.iter().cloned());
     }
     let words: Vec<&str> = new.iter().map(String::as_str).collect();
-    let pane = client::remote_output(host, &words, "")?;
+    let pane = client::remote_output_within(host, &words, "", client::STARTS_WITHIN)?;
     // Its sessions and agents show up here from now on.
     client::remember_host(host);
     let pane = pane.trim();

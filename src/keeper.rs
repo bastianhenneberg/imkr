@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::client;
 use crate::layout::PaneId;
+use crate::plain::print_row;
 use crate::protocol::{self, Request};
 use crate::spawn_request::Claim;
 
@@ -884,16 +885,16 @@ pub fn keeper(args: &[String], host: Option<String>) -> Result<()> {
             there.extend(["--account".to_owned(), account]);
         }
         let words: Vec<&str> = there.iter().map(String::as_str).collect();
-        let out = client::remote_output(&host, &words, "")?;
+        let out = client::remote_output_within(&host, &words, "", client::STARTS_WITHIN)?;
         let value: serde_json::Value = serde_json::from_str(out.trim())
             .with_context(|| format!("{host} answered {:?}", out.trim()))?;
         let name = value["name"].as_str().unwrap_or_default().to_owned();
         let pane = value["pane"].as_u64().unwrap_or_default();
         client::remember_host(&host);
         if let Some(chosen) = value["account"].as_str() {
-            println!("{host}: {chosen}");
+            print_row!("{host}: {chosen}");
         }
-        println!(
+        print_row!(
             "keeper {host}:{name}/{pane} in {}",
             value["dir"].as_str().unwrap_or_default()
         );
@@ -1034,7 +1035,8 @@ fn set_mark(session: Option<String>, mark: bool, host: Option<&str>) -> Result<(
     if let Some(host) = host {
         let mut there = vec!["keeper", flag];
         there.extend(session.as_deref());
-        print!("{}", client::remote_output(host, &there, "")?);
+        let out = client::remote_output(host, &there, "")?;
+        print!("{}", crate::plain::output(&out));
         return Ok(());
     }
     let (socket, name) = match session {
@@ -1332,7 +1334,7 @@ fn finish_spawn(spawn: &Spawn, spawned: Spawned, again: bool) -> Result<()> {
             eprintln!("{agent}, as its role suggests (--account TOOL[:NAME] chooses another)");
         }
         if let Some(chosen) = &chosen {
-            eprintln!("{chosen}");
+            eprintln!("{}", crate::plain::row(chosen));
         }
         println!("{}", bee.address);
     }
@@ -1496,7 +1498,7 @@ fn print_review(spawn: &Spawn, review: &Review, host: Option<&str>) -> Result<()
         );
         let out = client::remote_output(host, &there, &with_roles(&spawn.roles, &spawn.text))
             .map_err(|e| too_old(host, "--role", e))?;
-        print!("{out}");
+        print!("{}", crate::plain::output(&out));
         return Ok(());
     }
     let (config, _) = crate::config::Config::load();
@@ -1573,7 +1575,8 @@ fn spawn_there(spawn: &Spawn, host: &str) -> Result<Spawned> {
     // A review briefing is made over there: the roles go along with the
     // keeper's additions. Any other briefing has them in front already.
     let text = with_roles(&spawn.roles, &spawn.text);
-    let out = client::remote_output(host, &there, &text).map_err(|e| {
+    let out = client::remote_output_within(host, &there, &text, client::STARTS_WITHIN);
+    let out = out.map_err(|e| {
         // It prints its usage for an option it does not know.
         let unknown = spawn.request.is_some() && e.to_string().contains("usage: imkr spawn");
         if unknown {

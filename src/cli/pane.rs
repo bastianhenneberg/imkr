@@ -263,7 +263,8 @@ pub fn read(args: &[String]) -> Result<()> {
             if as_shown {
                 args.push("--as-shown");
             }
-            print!("{}", client::remote_output(&machine, &args, "")?);
+            let out = client::remote_output(&machine, &args, "")?;
+            print!("{}", crate::plain::output(&out));
             return Ok(());
         }
         let (socket, pane) = pane_here(address, session.as_deref(), &who)?;

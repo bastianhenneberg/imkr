@@ -106,6 +106,12 @@
   `list`, `agents`, `hosts`, `hive`, `archive`, `worktree` and `connect`. They are cleaned when they come
   in and once more when they are printed. The name of an agent shown from another machine counts only
   if it can be one.
+- **Security:** what `imkr` prints of another machine's answer (`read`, `msg`, `mail`, `keeper`, `spawn`, `screen`
+  with a machine) and every error message is cleaned of escape sequences (#2064). An answer may be 64 MB
+  at most and must come within a minute, five where an agent starts there, fifteen for an upgrade.
+  `imkr msg` to a machine that does not answer in time says that it is not known whether the message
+  arrived; it is not sent again, so that it does not come twice. A notification's title that begins with
+  `-` is no option of `notify-send` any more.
 
 ## 0.21.227 — 2026-12-30
 

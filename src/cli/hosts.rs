@@ -168,6 +168,10 @@ fn remove_host(name: &str) -> Result<()> {
     Ok(())
 }
 
+/// How long another machine may take to fetch a release and move its
+/// sessions over to it.
+const UPGRADES_WITHIN: std::time::Duration = std::time::Duration::from_mins(15);
+
 /// `imkr hosts sync`: every known machine gets the latest release, all at
 /// once: installed where imkr is missing, upgraded with its sessions
 /// elsewhere.
@@ -181,17 +185,21 @@ fn hosts_sync() -> Result<()> {
                     Err(e) => Err(e),
                     Ok(false) => client::install_on(&host, false)
                         .map(|wabe| joined(&["installed the latest release", &wabe])),
-                    Ok(true) => client::remote_output(&host, &["upgrade"], "").map(|out| {
-                        out.lines()
-                            .filter(|line| {
-                                line.contains("->")
-                                    || line.contains("already")
-                                    || line.contains("updated to")
-                                    || line.starts_with("wabe:")
-                            })
-                            .collect::<Vec<_>>()
-                            .join("; ")
-                    }),
+                    Ok(true) => {
+                        client::remote_output_within(&host, &["upgrade"], "", UPGRADES_WITHIN).map(
+                            |out| {
+                                out.lines()
+                                    .filter(|line| {
+                                        line.contains("->")
+                                            || line.contains("already")
+                                            || line.contains("updated to")
+                                            || line.starts_with("wabe:")
+                                    })
+                                    .collect::<Vec<_>>()
+                                    .join("; ")
+                            },
+                        )
+                    }
                 };
                 (host, result)
             })

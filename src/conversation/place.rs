@@ -65,7 +65,7 @@ impl Place {
             } => {
                 let words = words_there(session, who, query);
                 let words: Vec<&str> = words.iter().map(String::as_str).collect();
-                let out = client::remote_output_within(machine, &words, "", Some(WITHIN))?;
+                let out = client::remote_output_within(machine, &words, "", WITHIN)?;
                 understood(serde_json::from_str(&out), machine)
             }
         }

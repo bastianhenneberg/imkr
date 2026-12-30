@@ -304,11 +304,19 @@ fn msg_elsewhere(
     let sent = if wait {
         answer_elsewhere(machine, &args, to, &text)
     } else {
-        client::remote_output(machine, &args, &text).map(|out| print!("{out}"))
+        client::remote_output(machine, &args, &text)
+            .map(|out| print!("{}", crate::plain::output(&out)))
     };
     match sent {
         Ok(()) => {}
         Err(e) if e.downcast_ref::<client::RemoteRejected>().is_some() => return Err(e),
+        // It may have arrived: queued, it could come twice.
+        Err(e) if e.downcast_ref::<client::TookTooLong>().is_some() => {
+            bail!(
+                "{e}, so it is not known whether the message arrived. It is not sent again: \
+                 `imkr read {to}` shows the agent"
+            )
+        }
         // Out of reach from here, e.g. a laptop seen from a server: it
         // picks the message up when it next asks this machine.
         Err(e) => {
@@ -351,8 +359,8 @@ fn answer_elsewhere(machine: &str, args: &[&str], to: &str, text: &str) -> Resul
     else {
         return Err(taken("nothing came for too long").into());
     };
-    let printed = String::from_utf8_lossy(&output.stdout);
-    let said = String::from_utf8_lossy(&output.stderr);
+    let printed = crate::plain::output(&String::from_utf8_lossy(&output.stdout));
+    let said = crate::plain::output(&String::from_utf8_lossy(&output.stderr));
     match output.status.code() {
         Some(0) => {
             eprint!("{said}");
