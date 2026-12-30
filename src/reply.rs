@@ -285,6 +285,7 @@ pub fn cli(args: &[String]) -> Result<()> {
             println!("A{id} dropped");
         }
         "reply" | "re" => {
+            crate::cli::refuse_as_the_user("`imkr answer reply`")?;
             let by = crate::cli::take_value(&mut rest, "--by")?
                 .unwrap_or_else(crate::protocol::machine_name);
             let stdin = crate::cli::take_flag(&mut rest, "--stdin");

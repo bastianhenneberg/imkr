@@ -441,6 +441,9 @@ pub fn cli(args: &[String]) -> Result<()> {
             let id = parse_id(&rest.remove(0))?;
             let open = crate::cli::take_flag(&mut rest, "--open");
             let by = crate::cli::take_value(&mut rest, "--by")?;
+            if by.is_some() {
+                crate::cli::refuse_as_the_user("--by")?;
+            }
             let answer = text_of(&mut rest)?;
             match by {
                 // From a phone, through `imkr remote` on another machine:

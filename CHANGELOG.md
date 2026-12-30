@@ -96,6 +96,11 @@
 - **Security:** what `imkr plugin add`, `update`, `search` and `market` show of a plugin is all of it (#2064).
   Control characters in its title or commands could paint over the line of a command it runs; they are
   now written out, as `\n` or `\u{1b}`, and so are characters that hide text or turn its order around.
+- **Security:** an agent can no longer write to another one as the user (#2065). `imkr msg`, `send` and `spawn`
+  refuse `--from "the user …"` from inside a pane, and so do `imkr answer reply` and `imkr question
+  answer --by`, which pass on your words from a phone. A paired machine speaks only for the user at that
+  machine. The list of what you asked and were answered takes a message for yours by its own header
+  only, no longer by one quoted in an agent's message.
 
 ## 0.21.227 — 2026-12-30
 

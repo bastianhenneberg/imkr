@@ -1143,7 +1143,7 @@ pub fn spawn(args: &[String], host: Option<String>) -> Result<()> {
     let json = take_flag(&mut rest, "--json");
     let request = take_value(&mut rest, "--request-id")?;
     // Passed on from the keeper's machine: it keeps the record.
-    let given = take_value(&mut rest, "--from")?;
+    let given = crate::cli::take_from(&mut rest)?;
     // Without --account a bee runs the agent its role suggests, else that
     // of whoever starts it: a codex keeper's bees are codex, a claude
     // keeper's claude. Passed on, the keeper's machine has decided this

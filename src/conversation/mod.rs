@@ -20,7 +20,7 @@ mod model;
 mod page;
 mod place;
 mod rows;
-mod told;
+pub mod told;
 
 use std::fs::File;
 use std::os::unix::fs::{FileExt, MetadataExt};

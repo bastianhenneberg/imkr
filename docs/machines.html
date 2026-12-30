@@ -332,6 +332,9 @@ Versions up to 0.21.227 did not: a paired machine could send a key with line bre
 get a line without <code>restrict</code> and <code>command=</code>, a login of its own, which <code>hosts rm</code> did not take out.
 If a machine you do not trust was ever paired, look through <code>~/.ssh/authorized_keys</code> for lines you
 did not write; imkr's own all start with <code>restrict,pty,command=</code>.</p>
+<p>A paired machine speaks for the user sitting at it, for nobody else: <code>imkr msg --from "the user at …"</code>
+is let through only with that machine's own name. Still, it can type into your agents with <code>imkr send</code>,
+and pass on the answers you give on a phone. Pair only machines you trust like this one.</p>
 <p><strong>Only its own lines.</strong> imkr writes and removes only lines that end in <code>imkr:&lt;machine id&gt; NAME</code>.
 Every other line of <code>authorized_keys</code> stays byte for byte. Before the first change the file is
 copied to <code>~/.ssh/authorized_keys.imkr-backup</code>; it is written whole through a file beside it, mode

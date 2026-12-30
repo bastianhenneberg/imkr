@@ -167,6 +167,10 @@ get a line without `restrict` and `command=`, a login of its own, which `hosts r
 If a machine you do not trust was ever paired, look through `~/.ssh/authorized_keys` for lines you
 did not write; imkr's own all start with `restrict,pty,command=`.
 
+A paired machine speaks for the user sitting at it, for nobody else: `imkr msg --from "the user at …"`
+is let through only with that machine's own name. Still, it can type into your agents with `imkr send`,
+and pass on the answers you give on a phone. Pair only machines you trust like this one.
+
 **Only its own lines.** imkr writes and removes only lines that end in `imkr:<machine id> NAME`.
 Every other line of `authorized_keys` stays byte for byte. Before the first change the file is
 copied to `~/.ssh/authorized_keys.imkr-backup`; it is written whole through a file beside it, mode

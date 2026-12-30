@@ -86,6 +86,58 @@ pub(crate) fn own_address() -> String {
     }
 }
 
+/// Removes `--from` from `args`: the sender a message is said to have.
+/// Refused where the caller is known not to be the user it names
+/// (`not_the_user`).
+pub(crate) fn take_from(args: &mut Vec<String>) -> Result<Option<String>> {
+    let Some(from) = take_value(args, "--from")? else {
+        return Ok(None);
+    };
+    let login = std::env::var(crate::pairing::GATED_ENV).ok().map(|id| {
+        let mut known = crate::machines::register().into_iter();
+        known.find(|e| e.id == id).map_or_default(|e| e.name)
+    });
+    let inside_a_pane = std::env::var_os("IMKR_PANE").is_some();
+    match not_the_user(&from, inside_a_pane, login.as_deref()) {
+        Some(why) => bail!(why),
+        None => Ok(Some(from)),
+    }
+}
+
+/// Why a message cannot be from the user as `from` says: a program in a
+/// pane is no user, and a machine let in through `imkr gate` (`login`, its
+/// name) speaks for the user sitting at it, nobody else's.
+fn not_the_user(from: &str, inside_a_pane: bool, login: Option<&str>) -> Option<String> {
+    let said = crate::plain::line(from).to_lowercase();
+    let said = said.trim_start_matches(|c: char| !c.is_alphanumeric());
+    if !said.starts_with("the user") {
+        return None;
+    }
+    match login {
+        Some(name) if !name.is_empty() && from == format!("the user at {name}") => None,
+        Some(name) => Some(format!(
+            "--from {from:?}: the machine {name:?} speaks only for \"the user at {name}\""
+        )),
+        None if inside_a_pane => Some(format!(
+            "--from {from:?}: this is a pane, not the user. Leave --from out, then the message \
+             says which pane it is from"
+        )),
+        None => None,
+    }
+}
+
+/// Why the answer of a user is refused from inside a pane: on the boards it
+/// counts as the user's own word.
+pub(crate) fn refuse_as_the_user(what: &str) -> Result<()> {
+    if std::env::var_os("IMKR_PANE").is_some() {
+        bail!(
+            "{what} is how imkr remote passes on the user's own words from a phone; from inside \
+             a pane it is refused"
+        );
+    }
+    Ok(())
+}
+
 /// `machine:session/who`, `session/who` or `who`, the machine left out
 /// when it is this one. A session of this machine under an old name (an
 /// address a pane of it wrote before it was renamed) comes under its
@@ -260,6 +312,28 @@ mod tests {
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(ToString::to_string).collect()
+    }
+
+    /// #2065: any agent could write to another one as the user.
+    #[test]
+    fn a_pane_and_another_machine_are_not_the_user() {
+        let refused = |from, pane, login| not_the_user(from, pane, login).is_some();
+        for from in [
+            "the user on pixel",
+            "the user at laptop",
+            "The\tUser\u{1b} at laptop",
+            " \u{200b}the user",
+        ] {
+            assert!(refused(from, true, None), "{from:?} from a pane");
+            assert!(refused(from, false, Some("bob")), "{from:?} from bob");
+            assert!(refused(from, false, Some("")), "{from:?} from nobody known");
+            assert!(!refused(from, false, None), "{from:?} from a terminal");
+        }
+        assert!(!refused("the user at bob", false, Some("bob")));
+        assert!(refused("the user at ", false, Some("")));
+        for from in ["claude@laptop:imkr/0", "imkr remote at laptop", "them"] {
+            assert!(!refused(from, true, None) && !refused(from, false, Some("bob")));
+        }
     }
 
     #[test]

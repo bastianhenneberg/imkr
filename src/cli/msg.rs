@@ -118,7 +118,7 @@ pub fn msg(args: &[String]) -> Result<()> {
     let wait = take_flag(&mut rest, "--wait");
     let confirm = take_flag(&mut rest, "--confirm");
     let stdin = take_flag(&mut rest, "--stdin");
-    let given = take_value(&mut rest, "--from")?;
+    let given = super::take_from(&mut rest)?;
     refuse_unknown_options(&rest, USAGE)?;
     rest.extend(after);
     // Sent from a pane here (not passed on for one elsewhere): its session
