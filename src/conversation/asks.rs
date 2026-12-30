@@ -37,6 +37,8 @@ pub enum AskKind {
     Question,
     /// Whether its plan is good.
     Plan,
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -76,7 +78,7 @@ impl Asks {
             title: call.title,
             input: match kind {
                 AskKind::Permission => short(&call.input),
-                AskKind::Question => String::new(),
+                AskKind::Question | AskKind::Unknown => String::new(),
                 AskKind::Plan => text(&input["plan"]),
             },
             questions: questions.take(MOST).map(Question::of).collect(),

@@ -8,7 +8,9 @@
   your other machines, and for the apps as `GET /api/conversation` and `/api/conversation/live`.
 - A bee that is done reports the end of its answer to its keeper, and the inbox shows it, from the
   transcript: also when the pane is too narrow for it or shows something else. Without a
-  transcript the screen decides as before.
+  transcript the screen decides as before. The inbox breaks long lines instead of cutting them off.
+- What `imkr msg`, a bee's report, a review or a note brings into an agent's terminal has no control
+  characters any more: until now one in the text could end the paste or press a key there.
 
 ## 0.21.227 — 2026-12-30
 

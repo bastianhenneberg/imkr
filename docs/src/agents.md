@@ -695,7 +695,7 @@ while its imkr runs, so a laptop that was offline gets it later.
 `imkr conversation` reads the conversation from the agent's own transcript (Claude Code and Codex
 name it through their hooks) instead of the screen: what was asked and by whom, what the agent said,
 each tool it used with its state and result, the files it changed, what it waits for, and its
-latest answer whole, however narrow the pane.
+latest answer, however narrow the pane.
 
 ```bash
 imkr conversation api/claude             # its latest part, as text
@@ -709,7 +709,7 @@ With `--json` the answer is one object:
 {"pane": 3, "agent": "claude", "state": "working", "source": "transcript",
  "meta": {"model": "claude-opus-5-5", "context": 120000}, "asks": {…},
  "id": "…", "fresh": true, "cursor": "…", "more": false, "older": true,
- "turn": {…}, "answer": {"entry", "turn", "at", "text", "done"}, "entries": [{…}, …]}
+ "turn": {…}, "answer": {"entry", "turn", "at", "text", "cut", "done"}, "entries": [{…}, …]}
 ```
 
 - `entries` have an `id`, their place in the conversation (`order`), the time (`at`, milliseconds)
@@ -721,9 +721,11 @@ With `--json` the answer is one object:
   conversation). `"fresh": true` means the cursor is no use any more: what comes replaces what
   you have. `"more": true`: ask again at once.
 - `older` says there is more before the first entry: `--before` with its `order` gives it. Long
-  texts are cut (`cut`); `--entry ORDER` gives one entry with its texts whole.
+  texts are cut, a tool's early, words only past 256 KB; `cut` then says how many bytes are left
+  out, also of the `answer`. `--entry ORDER` gives one entry with its texts whole.
 - `asks` is there while the agent waits: for a permission, an answer to its questions with their
   options, or a word on its plan.
+- What only a newer imkr on another machine knows reads `unknown`: a `kind`, a `state`, a `by`.
 
 An agent without hooks, or one that names no transcript (pi), has `"source": "screen"`, no entries
 and in `answer` the last words on its screen. The server only looks twice a second whether a

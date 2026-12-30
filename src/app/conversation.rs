@@ -66,6 +66,7 @@ fn answer_on_screen(pane: &Pane, state: Option<AgentState>) -> Option<Answer> {
         turn: String::new(),
         at: 0,
         text,
+        cut: 0,
         done: state != Some(AgentState::Working),
     })
 }
@@ -92,11 +93,21 @@ pub(super) fn last_lines(pane: &Pane, state: Option<AgentState>) -> String {
     }
 }
 
+/// How long the last lines may be together, in characters: every list of
+/// panes carries them. More than the inbox has room for.
+const LAST_LINES: usize = 2000;
+
 /// The last lines of `text` that have any, as `agent::tail` gives them.
 fn end_of(text: &str) -> String {
     let text = plain::lines(text);
     let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
-    lines[lines.len().saturating_sub(INBOX_LINES)..].join("\n")
+    let last = lines[lines.len().saturating_sub(INBOX_LINES)..].join("\n");
+    let over = last.chars().count().saturating_sub(LAST_LINES);
+    if over == 0 {
+        return last;
+    }
+    let end: String = last.chars().skip(over + 1).collect();
+    format!("…{end}")
 }
 
 #[cfg(test)]
@@ -213,5 +224,36 @@ mod tests {
             !lines.chars().any(|c| c != '\n' && c.is_control()),
             "{lines:?}"
         );
+    }
+
+    #[test]
+    fn a_long_paragraph_is_seen_to_its_end_in_the_inbox() {
+        use ratatui::{Terminal, backend::TestBackend};
+        let mut app = app_with_closed_turn("inbox");
+        let words = format!("{} THE-END", "word ".repeat(60));
+        let pane = app.panes.get_mut(&7).unwrap();
+        let path = pane.transcript.clone().unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, text.replace("All of it.", &words)).unwrap();
+        wait_until_read(pane);
+        app.agents.insert(7, (AgentState::Done, Instant::now()));
+        app.ws = crate::workspace::Workspace::new(7);
+        for (width, height) in [(110, 40), (60, 40)] {
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            terminal
+                .draw(|frame| app.draw_inbox(frame, frame.area(), 0))
+                .unwrap();
+            let drawn = terminal.backend().to_string();
+            assert!(drawn.contains("THE-END"), "{width}:\n{drawn}");
+        }
+    }
+
+    #[test]
+    fn the_last_lines_have_an_end() {
+        let text = format!("{}\n\n{}THE-END", "a\n".repeat(50), "ä".repeat(40_000));
+        let end = end_of(&text);
+        assert_eq!(end.chars().count(), LAST_LINES);
+        assert!(end.starts_with("…ä") && end.ends_with("THE-END"), "{end}");
+        assert_eq!(end_of("one\n\n  two  \n"), "one\n  two  ");
     }
 }

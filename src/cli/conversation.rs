@@ -2,6 +2,7 @@
 //! transcript.
 
 use std::io::Write;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 
@@ -14,6 +15,10 @@ use crate::protocol;
 
 const USAGE: &str = "usage: imkr conversation ADDRESS [--json] [--follow] [--last N] \
                      [--since CURSOR | --before ORDER | --entry ORDER]";
+
+/// How long a follower goes on asking a session that does not answer: one
+/// that is updated drops the question it was just asked.
+const PATIENCE: Duration = Duration::from_secs(15);
 
 /// How many lines of a text are printed; `--entry` and `--json` have all.
 const LINES: usize = 30;
@@ -51,7 +56,10 @@ pub fn conversation(args: &[String]) -> Result<()> {
     let mut out = std::io::stdout().lock();
     let mut before = None;
     loop {
-        let shown = place.ask(&query)?;
+        let shown = match before {
+            None => place.ask(&query)?,
+            Some(_) => ask_on(&place, &query)?,
+        };
         if json {
             // Without news a follower prints nothing.
             if shown.is_news(before.as_ref()) {
@@ -71,6 +79,18 @@ pub fn conversation(args: &[String]) -> Result<()> {
             std::thread::sleep(place.pause());
         }
         before = Some(shown);
+    }
+}
+
+/// Asks a place that answered before, again when it does not: a follower
+/// outlasts an update of the server.
+fn ask_on(place: &Place, query: &Query) -> Result<Shown> {
+    let began = Instant::now();
+    loop {
+        match place.ask(query) {
+            Err(_) if began.elapsed() < PATIENCE => std::thread::sleep(place.pause()),
+            answer => return answer,
+        }
     }
 }
 
@@ -144,6 +164,7 @@ fn entry_lines(entry: &Entry, lines: usize) -> Vec<String> {
                 By::Job => "a background job",
                 By::Imkr => "imkr",
                 By::Harness => "the agent's program",
+                By::Unknown => "someone",
             };
             let head = format!("{time} ▸ {}:", clean(who));
             [vec![head], texts("  ", text, lines)].concat()
@@ -160,6 +181,7 @@ fn entry_lines(entry: &Entry, lines: usize) -> Vec<String> {
                 NoteKind::Interrupted => "interrupted",
                 NoteKind::Error => "error",
                 NoteKind::Command => "printed",
+                NoteKind::Unknown => "note",
             };
             // A summary is long, and for the agent.
             let text = if *note == NoteKind::Compacted {
@@ -169,6 +191,7 @@ fn entry_lines(entry: &Entry, lines: usize) -> Vec<String> {
             };
             [vec![format!("{time} — {what}")], texts("  ", text, lines)].concat()
         }
+        What::Unknown => vec![format!("{time} ? only a newer imkr can show this")],
     }
 }
 
@@ -179,6 +202,7 @@ fn call_lines(time: &str, call: &Call, lines: usize) -> Vec<String> {
         CallState::Failed => '✗',
         CallState::Refused => '⊘',
         CallState::Stopped => '■',
+        CallState::Unknown => '?',
     };
     let mut found = vec![clean(&format!(
         "{time} {mark} {} {}",
@@ -203,7 +227,7 @@ fn call_lines(time: &str, call: &Call, lines: usize) -> Vec<String> {
 fn asks_lines(asks: &Asks) -> Vec<String> {
     let mut found = vec![match asks.kind {
         AskKind::Permission => clean(&format!("? may it use {} {}", asks.tool, asks.title)),
-        AskKind::Question => "? it asks:".to_owned(),
+        AskKind::Question | AskKind::Unknown => "? it asks:".to_owned(),
         AskKind::Plan => "? is this plan good:".to_owned(),
     }];
     found.extend(texts("  ", &asks.input, LINES));
@@ -278,5 +302,23 @@ mod tests {
     fn a_transcript_cannot_steer_the_terminal() {
         let said = json!({"kind": "said", "text": "\u{1b}]52;c;eA==\u{7}red\u{9b}2J"});
         assert_eq!(printed(&said), ["●", "  ]52;c;eA==red2J"]);
+    }
+
+    #[test]
+    fn a_follower_asks_again_when_its_connection_is_dropped() {
+        use crate::protocol::{ClientMsg, ServerMsg};
+        let socket = crate::testdir::root().join("follow.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let server = std::thread::spawn(move || {
+            // What a server does that is replaced, then the new one.
+            drop(listener.accept().unwrap());
+            let (mut asked, _) = listener.accept().unwrap();
+            ClientMsg::read_from(&mut asked).unwrap();
+            let shown = serde_json::to_value(Shown::default()).unwrap();
+            ServerMsg::Reply(Ok(shown)).write_to(&mut asked).unwrap();
+        });
+        let shown = ask_on(&Place::Here(socket, 1), &Query::default()).unwrap();
+        assert_eq!(shown, Shown::default());
+        server.join().unwrap();
     }
 }

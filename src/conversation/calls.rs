@@ -27,7 +27,7 @@ impl Call {
     pub fn begun(name: &Value, input: &Value) -> Self {
         let title = TITLES.iter().find_map(|key| input[key].as_str());
         Self {
-            tool: name.as_str().unwrap_or_default().to_owned(),
+            tool: first_line(name.as_str().unwrap_or_default()),
             title: first_line(title.or(input.as_str()).unwrap_or_default()),
             input: input_text(input),
             state: CallState::Running,
@@ -40,7 +40,8 @@ impl Call {
     }
 }
 
-fn first_line(text: &str) -> String {
+/// The first line of `text`, as much as a title or a name may have.
+pub fn first_line(text: &str) -> String {
     let line = text.trim().lines().next().unwrap_or_default();
     line.chars().take(TITLE).collect()
 }

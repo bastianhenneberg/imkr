@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use super::held::Held;
 use super::model::{By, Call, CallState, FileChange, NoteKind, TurnState, What};
-use super::{millis, told};
+use super::{calls, millis, told};
 use crate::heard::text_of;
 
 /// What has to be known of the lines before.
@@ -45,7 +45,7 @@ impl Reader {
             Some("task_started") => self.awaits_prompt = true,
             Some("task_complete") => {
                 self.open.clear();
-                held.settle(at);
+                held.close_turn(at);
             }
             Some("turn_aborted") => {
                 self.open.clear();
@@ -123,7 +123,7 @@ impl Reader {
             Some("Extension") => finished(&item["kind"], &item["query"]),
             Some("ImageView") => finished(&"view_image".into(), &item["path"]),
             Some("SubAgentActivity") => Call {
-                subagent: item["agent_thread_id"].as_str().map(str::to_owned),
+                subagent: item["agent_thread_id"].as_str().map(calls::first_line),
                 ..finished(&"subagent".into(), &item["kind"])
             },
             _ => return,
@@ -192,15 +192,20 @@ impl Reader {
     /// on, from `UserPromptSubmit` beside a prompt. No item tells of them.
     fn handed(&mut self, held: &mut Held, item: &Value, at: u64) {
         let text = words(&item["content"]);
-        if !text.contains(told::HANDED) {
+        let goes_on = item["role"] == "user";
+        let text = match item["role"].as_str() {
+            Some("user") => hook_prompt(&text),
+            Some("developer") => Some(text.as_str()),
+            _ => None,
+        };
+        let Some(text) = text.filter(|text| text.starts_with(told::HANDED)) else {
             return;
-        }
+        };
         let id = held.row_id();
-        if item["role"] == "user" {
+        if goes_on {
             held.begin_turn(&id, at);
         }
-        let text = text.replace("</hook_prompt>", "");
-        add_prompts(held, &id, at, &text, (0, false));
+        add_prompts(held, &id, at, text, (By::Imkr, 0, false));
     }
 
     /// The user wrote `text`: the beginning of a turn, or a word to one that
@@ -212,12 +217,26 @@ impl Reader {
         if !queued {
             held.begin_turn(id, at);
         }
-        add_prompts(held, id, at, text, (images, queued));
+        add_prompts(held, id, at, text, (By::User, images, queued));
     }
 }
 
-fn add_prompts(held: &mut Held, id: &str, at: u64, text: &str, (images, queued): (usize, bool)) {
-    for told in told::messages(text, By::User) {
+/// What a `Stop` hook said, which Codex wraps to tell it from the user's.
+fn hook_prompt(text: &str) -> Option<&str> {
+    let (_, inside) = text.strip_prefix("<hook_prompt")?.split_once('>')?;
+    Some(inside.trim_end().trim_end_matches("</hook_prompt>"))
+}
+
+/// Adds the messages in `text`, by whom, with how many images, and whether
+/// the agent worked when they came.
+fn add_prompts(
+    held: &mut Held,
+    id: &str,
+    at: u64,
+    text: &str,
+    (by, images, queued): (By, usize, bool),
+) {
+    for told in told::messages(text, by) {
         let id = held.block_id(id);
         held.add(id, at, told.prompt(images, queued));
     }

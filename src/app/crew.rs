@@ -20,6 +20,19 @@ use crate::theme;
 use super::conversation::last_lines;
 use super::{AgentAt, App, Boss, CrewRow, InboxAt, InboxId, Mode, Place, sat_u16, with_title};
 
+/// The lines of `text` as they fit `width` columns. One that does fit stays
+/// as it is: on a screen its spaces have a meaning.
+fn fitted(text: &str, width: usize) -> Vec<String> {
+    let fit = |line: &str| {
+        if line.chars().count() <= width {
+            vec![line.to_owned()]
+        } else {
+            crate::question::wrap(line, width, "")
+        }
+    };
+    text.lines().flat_map(fit).collect()
+}
+
 /// A line of the orchestration view, colored by the agent's state.
 fn crew_item(
     state: Option<AgentState>,
@@ -732,7 +745,9 @@ impl App {
         let tail = targets
             .get(selected)
             .map_or_default(|(_, tail, _)| tail.as_str());
-        let lines = sat_u16(tail.lines().count());
+        let width = body.width.saturating_sub(4).min(110);
+        let tail = fitted(tail, usize::from(width.saturating_sub(4)));
+        let lines = sat_u16(tail.len());
         let ask = if targets.is_empty() { 0 } else { lines + 3 };
         let ask = ask.min(body.height / 2);
         let list = Rect {
@@ -755,7 +770,6 @@ impl App {
             return;
         }
         let t = theme::current();
-        let width = body.width.saturating_sub(4).min(110);
         let area = Rect {
             x: body.x + (body.width - width) / 2,
             y: body.y + body.height - ask,
@@ -772,10 +786,7 @@ impl App {
             }))
             .title(format!(" {title} "))
             .padding(Padding::horizontal(1));
-        let mut text: Vec<Line> = tail
-            .lines()
-            .map(|line| Line::from(line.to_owned()))
-            .collect();
+        let mut text: Vec<Line> = tail.into_iter().map(Line::from).collect();
         let message = matches!(targets.get(selected), Some((InboxAt::Message(_), ..)));
         let answer = if message {
             Span::styled(

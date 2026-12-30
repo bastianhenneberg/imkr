@@ -40,7 +40,15 @@ fn is_zero(n: &usize) -> bool {
     *n == 0
 }
 
-/// What an [`Entry`] is.
+impl Entry {
+    /// How much text it holds, in bytes.
+    pub fn size(&self) -> usize {
+        self.id.len() + self.turn.len() + self.what.size()
+    }
+}
+
+/// What an [`Entry`] is. Here as in the other enums `Unknown` is what only
+/// a newer imkr tells of, on another machine: the rest stays readable.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum What {
@@ -77,19 +85,24 @@ pub enum What {
         #[serde(default, skip_serializing_if = "String::is_empty")]
         text: String,
     },
+    #[serde(other)]
+    Unknown,
 }
 
 impl What {
     /// How much text it holds, in bytes.
-    pub fn size(&self) -> usize {
+    fn size(&self) -> usize {
         match self {
-            Self::Prompt { text, .. }
-            | Self::Said { text, .. }
-            | Self::Thought { text, .. }
-            | Self::Note { text, .. } => text.len(),
+            Self::Unknown => 0,
+            Self::Prompt { text, address, .. } => {
+                text.len() + address.as_ref().map_or(0, String::len)
+            }
+            Self::Said { text, .. } | Self::Thought { text, .. } | Self::Note { text, .. } => {
+                text.len()
+            }
             Self::Call(call) => {
-                let patches: usize = call.files.iter().map(|f| f.patch.len()).sum();
-                call.input.len() + call.result.len() + patches
+                let files: usize = call.files.iter().map(FileChange::size).sum();
+                call.input.len() + call.result.len() + files
             }
         }
     }
@@ -108,6 +121,8 @@ pub enum By {
     Imkr,
     /// The program the agent runs in: a hook, a schedule.
     Harness,
+    #[serde(other)]
+    Unknown,
 }
 
 /// A tool the agent called.
@@ -148,6 +163,8 @@ pub enum CallState {
     Refused,
     /// The user interrupted it.
     Stopped,
+    #[serde(other)]
+    Unknown,
 }
 
 /// A file a call changed.
@@ -161,6 +178,13 @@ pub struct FileChange {
     pub patch: String,
 }
 
+impl FileChange {
+    /// How much text it holds, in bytes.
+    pub fn size(&self) -> usize {
+        self.path.len() + self.patch.len()
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum NoteKind {
@@ -172,6 +196,8 @@ pub enum NoteKind {
     Error,
     /// What a command of the agent's own program printed.
     Command,
+    #[serde(other)]
+    Unknown,
 }
 
 /// The agent's latest turn: from a prompt to the words that close it.
@@ -193,6 +219,8 @@ pub enum TurnState {
     Done,
     Failed,
     Stopped,
+    #[serde(other)]
+    Unknown,
 }
 
 /// What an agent said at the end of a turn.
@@ -204,6 +232,9 @@ pub struct Answer {
     /// Milliseconds since 1970.
     pub at: u64,
     pub text: String,
+    /// How many bytes of it are missing, as in [`Entry::cut`].
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub cut: usize,
     /// The turn is over. Without it these are the latest words of one that
     /// goes on.
     pub done: bool,

@@ -973,6 +973,248 @@ fn a_cut_entry_is_to_be_had_whole() {
     assert!(whole(read.read).is_err(), "nothing there");
 }
 
+/// The first prompt follows no line: going back to it takes everything back.
+#[test]
+fn going_back_to_the_first_prompt_takes_everything_back() {
+    let mut t = Transcript::new("first");
+    t.asked("first");
+    t.said("One.", "end_turn");
+    t.latest.clear();
+    t.asked("another first");
+    assert_eq!(t.read().words(), ["another first"]);
+}
+
+#[test]
+fn older_pages_leave_out_what_was_taken_back() {
+    let mut t = Transcript::new("older-gone");
+    t.asked("first");
+    let kept = t.said("One.", "end_turn");
+    t.asked("second");
+    t.said("Two.", "end_turn");
+    t.latest = kept;
+    t.asked("another second");
+    let read = t.read_with(Limits::LIST);
+    assert_eq!(ids(&read.ask(&Query::default())), ["l0", "l1", "l4"]);
+    let latest = read.ask(&Query {
+        limit: Some(1),
+        ..Query::default()
+    });
+    let older = read.ask(&Query {
+        before: Some(latest.entries[0].order),
+        ..Query::default()
+    });
+    assert_eq!(ids(&older), ["l0", "l1"]);
+}
+
+/// Where reading began in the middle, a prompt can go back to before that.
+#[test]
+fn going_back_to_before_what_was_read_takes_all_of_it_back() {
+    let mut t = Transcript::new("before-tail");
+    let first = t.asked("first");
+    t.said("One.", "end_turn");
+    let begins = std::fs::metadata(&t.path).unwrap().len();
+    t.asked("second");
+    t.said("Two.", "end_turn");
+    let end = std::fs::metadata(&t.path).unwrap().len();
+    let mut read = {
+        let file = open(&t.path).unwrap();
+        Conversation::tail(&t.path, &file, end - begins, Limits::LIST).unwrap()
+    };
+    let latest = read.ask(&Query::default());
+    assert_eq!(ids(&latest), ["l2", "l3"]);
+    t.latest = first;
+    t.asked("another second");
+    read.refresh().unwrap();
+    // The first answer went too, and is not held: begin anew.
+    let next = read.ask(&Query {
+        since: latest.cursor,
+        ..Query::default()
+    });
+    assert!(next.fresh);
+    assert_eq!(ids(&next), ["l4"]);
+}
+
+/// Claude Code sums up in between: that line follows none, and is no prompt.
+#[test]
+fn a_summary_takes_nothing_back_but_can_be_gone_back_over() {
+    let mut t = Transcript::new("summed-up");
+    let first = t.asked("first");
+    let said = t.said("One.", "end_turn");
+    let boundary = json!({"type": "system", "subtype": "compact_boundary",
+        "parentUuid": false, "logicalParentUuid": said});
+    t.line(boundary);
+    t.line(json!({"type": "user", "isCompactSummary": true, "message": {"content": "Sum."}}));
+    t.asked("second");
+    t.said("Two.", "end_turn");
+    assert_eq!(t.read().words(), ["first", "One.", "second", "Two."]);
+    t.latest = first;
+    t.asked("another second");
+    assert_eq!(t.read().words(), ["first", "another second"]);
+}
+
+#[test]
+fn a_codex_transcript_that_was_empty_at_first_is_read() {
+    let mut t = Transcript::new("empty");
+    let mut read = Conversation::latest(&t.path).unwrap();
+    t.row("session_meta", &json!({"id": "x"}));
+    t.codex_asked("u1", "go");
+    t.codex_said("m1", "Went.", "final_answer");
+    read.refresh().unwrap();
+    assert_eq!(read.words(), ["go", "Went."]);
+}
+
+#[test]
+fn a_call_that_never_ended_does_not_hide_older_entries() {
+    let mut t = Transcript::new("orphan");
+    t.asked("first");
+    t.said("One.", "end_turn");
+    t.calls("lost", "Bash", &json!({"command": "x"}));
+    let second = t.asked("second");
+    for n in 0..1100 {
+        t.said(&format!("line {n}"), "tool_use");
+    }
+    let read = t.read_with(Limits::LIST);
+    let order = {
+        let file = open(&t.path).unwrap();
+        let all = Conversation::tail(&t.path, &file, u64::MAX, Limits::WORDS).unwrap();
+        all.held.entry(&second).unwrap().order
+    };
+    let older = read.ask(&Query {
+        before: Some(order),
+        ..Query::default()
+    });
+    assert_eq!(ids(&older), ["l0", "l1", "lost"]);
+}
+
+#[test]
+fn a_transcript_rewritten_in_place_is_read_anew() {
+    let mut t = Transcript::new("in-place");
+    t.asked("old");
+    let mut read = Conversation::latest(&t.path).unwrap();
+    std::fs::write(&t.path, "").unwrap();
+    t.lines = 10;
+    t.latest.clear();
+    t.asked("new one, and longer than the old one was");
+    t.asked("new two");
+    read.refresh().unwrap();
+    let words = read.words();
+    assert_eq!(
+        words,
+        ["new one, and longer than the old one was", "new two"]
+    );
+}
+
+#[test]
+fn the_users_own_words_about_imkr_stay_the_users() {
+    let mut t = Transcript::new("quote");
+    let words =
+        "Where does this come from: \"Messages came in for you through imkr\"?\n\nLook it up.";
+    t.asked(words);
+    let read = t.read();
+    let What::Prompt { by, text, .. } = &read.entries()[0].what else {
+        panic!("not a prompt");
+    };
+    assert_eq!((*by, text.as_str()), (By::User, words));
+}
+
+#[test]
+fn what_codex_says_about_imkr_is_no_prompt() {
+    let mut t = Transcript::codex("codex-quote");
+    t.codex_asked("u1", "go");
+    t.row("response_item", &json!({"type": "message", "role": "assistant", "content": [
+        {"type": "output_text", "text": "It prints: Messages came in for you through imkr.\n\nThat is all."}]}));
+    assert_eq!(t.read().words(), ["go"]);
+}
+
+#[test]
+fn a_page_fits_a_frame_however_many_files_a_call_changed() {
+    let mut t = Transcript::new("files");
+    t.asked("go");
+    let files: Vec<Value> = (0..30_000)
+        .map(|n| json!({"filePath": format!("/w/{n}/{}", "d".repeat(150)),
+            "hunks": [{"oldStart": 1, "oldLines": 0, "newStart": 1, "newLines": 1, "lines": ["+"]}]}))
+        .collect();
+    for n in 0..4 {
+        let id = format!("c{n}");
+        t.calls(&id, "Bash", &json!({"command": "x"}));
+        t.result(
+            &id,
+            "ok",
+            json!({"toolUseResult": {"bashEditDiff": {"files": files}}}),
+        );
+    }
+    let page = t.read_with(Limits::LIST).ask(&Query::default());
+    let size = serde_json::to_vec(&page).unwrap().len();
+    assert!(size < 16 * 1024 * 1024, "{size}");
+}
+
+#[test]
+fn a_long_answer_is_whole_or_says_what_is_missing() {
+    let mut t = Transcript::new("answer");
+    t.asked("go");
+    t.said(&"x".repeat(40_000), "end_turn");
+    let answer = t
+        .read_with(Limits::LIST)
+        .ask(&Query::default())
+        .answer
+        .unwrap();
+    assert_eq!((answer.text.len(), answer.cut), (40_000, 0));
+    let more = "y".repeat(300 * 1024);
+    t.said(&more, "end_turn");
+    let answer = t.read_with(Limits::LIST).ask(&Query::default()).answer;
+    let answer = answer.unwrap();
+    let whole = 40_000 + "\n\n".len() + more.len();
+    assert!(answer.cut > 0);
+    assert_eq!(answer.text.len() + answer.cut, whole);
+}
+
+#[test]
+fn what_a_newer_imkr_tells_does_not_break_the_page() {
+    let shown = json!({"pane": 1, "source": "transcript", "id": "a", "entries": [
+        {"id": "x", "order": 1, "rev": 2, "at": 0, "kind": "brand-new", "text": "t"},
+        {"id": "y", "order": 2, "rev": 3, "at": 0, "kind": "prompt", "by": "a-phone", "text": "t"},
+        {"id": "z", "order": 3, "rev": 4, "at": 0, "kind": "call", "tool": "t", "state": "paused"},
+        {"id": "n", "order": 4, "rev": 5, "at": 0, "kind": "note", "note": "new"}],
+        "turn": {"id": "y", "state": "paused", "began": 0},
+        "asks": {"kind": "a-sum", "tool": "t"}});
+    let shown: Shown = serde_json::from_value(shown).unwrap();
+    assert_eq!(shown.page.entries[0].what, What::Unknown);
+    assert_eq!(ids(&shown.page), ["x", "y", "z", "n"]);
+    let shown: Shown = serde_json::from_value(json!({"source": "elsewhere"})).unwrap();
+    assert_eq!(shown.source, Source::Unknown);
+}
+
+/// Model and context stand with the last answer: of a long transcript only
+/// the end is read for them.
+#[test]
+fn model_and_context_are_read_from_the_end_of_a_long_transcript() {
+    let mut t = Transcript::new("long-meta");
+    let answered = |model: &str, tokens: u64, text: &str| {
+        json!({"type": "assistant", "message": {"model": model, "stop_reason": "end_turn",
+            "usage": {"input_tokens": tokens}, "content": [{"type": "text", "text": text}]}})
+    };
+    t.asked("first");
+    t.line(answered(
+        "claude-haiku-5-5",
+        7,
+        &"x".repeat(3 * 1024 * 1024),
+    ));
+    t.asked("second");
+    let begins = std::fs::metadata(&t.path).unwrap().len();
+    t.line(answered("claude-opus-5-5", 42_000, "Done."));
+    let read = Conversation::latest(&t.path).unwrap();
+    let meta = read.meta.as_ref().unwrap();
+    assert_eq!(
+        (meta.model.as_str(), meta.context),
+        ("claude-opus-5-5", 42_000)
+    );
+    assert!(
+        read.held.from > 0 && read.held.from < begins,
+        "not the end alone"
+    );
+    assert_eq!(read.words(), ["second", "Done."]);
+}
+
 /// Whoever names another user's file through a hook gets nothing of it.
 #[test]
 fn a_file_of_another_user_is_not_read() {

@@ -77,7 +77,7 @@ impl Shown {
     /// every answer is a whole one, and only the first begins something.
     pub fn begins_anew(&self, before: Option<&Self>) -> bool {
         let changed = before.is_none_or(|before| before.source != self.source);
-        changed || (self.page.fresh && self.source == Source::Transcript)
+        changed || (self.page.fresh && self.source != Source::Screen)
     }
 }
 
@@ -89,6 +89,8 @@ pub enum Source {
     /// Its agent names no transcript: only the last words, off the screen.
     #[default]
     Screen,
+    #[serde(other)]
+    Unknown,
 }
 
 /// A part of a conversation.
@@ -167,7 +169,7 @@ impl Conversation {
         let mut entries: Vec<Entry> = Vec::new();
         let mut text = 0;
         for entry in &changed {
-            text += entry.what.size();
+            text += entry.size();
             let full = entries.len() >= limit || text > TEXT;
             // Those of one line go together: the cursor cannot part them.
             if full && entries.last().is_some_and(|last| last.rev < entry.rev) {
@@ -191,13 +193,13 @@ impl Conversation {
         let mut part = Page::default();
         for tail in TAILS {
             let from = rows::line_from(&file, order.saturating_sub(tail))?;
-            // On past `order` until the calls before it have ended.
-            let held = self.stretch(&file, from, Limits::LIST, |held, row| {
-                row < order || (row < order + TAILS[1] && held.open_before(order))
-            })?;
+            // On past `order`: later lines end calls, and take back what the
+            // user went back over.
+            let held = Held::new(Limits::LIST, from).up_to(order);
+            let held = self.stretch(&file, held, |_, row| row < order + TAILS[1])?;
             let (entries, all) = last_of(&held, limit, |entry| entry.order < order);
+            part.older = !entries.is_empty() && (held.lost > 0 || !all);
             part.entries = entries;
-            part.older = held.lost > 0 || !all;
             if !part.entries.is_empty() || from == 0 {
                 break;
             }
@@ -210,7 +212,8 @@ impl Conversation {
         let file = open(&self.path)?;
         let from = rows::line_at(&file, order)?;
         let mut id = None;
-        let held = self.stretch(&file, from, Limits::WHOLE, |held, row| {
+        let held = Held::new(Limits::WHOLE, from);
+        let held = self.stretch(&file, held, |held, row| {
             if id.is_none() {
                 id = held.id_at(order);
             }
@@ -231,18 +234,18 @@ impl Conversation {
         })
     }
 
-    /// Reads from `from` on, as long as `on` says so of what is held and
-    /// where the next line begins.
+    /// Reads into `held` from where it begins, as long as `on` says so of
+    /// what is held and where the next line begins.
     fn stretch(
         &self,
         file: &File,
-        from: u64,
-        limits: Limits,
+        mut held: Held,
         mut on: impl FnMut(&Held, u64) -> bool,
     ) -> Result<Held> {
-        let mut held = Held::new(limits, from);
-        let mut writer = Writer::of(file)?;
-        rows::read(file, from, |row| {
+        let Some(mut writer) = Writer::of(file)? else {
+            return Ok(held);
+        };
+        rows::read(file, held.from, |row| {
             if !on(&held, row.start) {
                 return false;
             }
@@ -263,7 +266,7 @@ fn last_of(held: &Held, limit: usize, fit: impl Fn(&Entry) -> bool) -> (Vec<Entr
     let mut entries = Vec::new();
     let mut text = 0;
     while let Some(entry) = fitting.next_if(|entry| {
-        text += entry.what.size();
+        text += entry.size();
         entries.is_empty() || (entries.len() < limit && text <= TEXT)
     }) {
         entries.push(entry.clone());

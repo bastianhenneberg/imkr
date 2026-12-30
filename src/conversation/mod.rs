@@ -48,10 +48,13 @@ pub struct Conversation {
     path: PathBuf,
     /// Tells it from every other one, also from another in the same place.
     id: String,
-    writer: Writer,
+    /// Not known while the transcript has no line yet.
+    writer: Option<Writer>,
     held: Held,
     /// How far the transcript was read.
     read: u64,
+    /// What stood right before there: gone when the file was written anew.
+    before: Vec<u8>,
     /// The model and context of the last answer.
     meta: Option<Meta>,
 }
@@ -86,9 +89,10 @@ impl Conversation {
         let mut conversation = Self {
             path: path.to_owned(),
             id: id_of(path, &meta),
-            writer: Writer::of(file)?,
+            writer: None,
             held: Held::new(limits, from),
             read: from,
+            before: Vec::new(),
             meta: None,
         };
         conversation.catch_up(file)?;
@@ -96,21 +100,34 @@ impl Conversation {
     }
 
     /// Reads what was written since; anew when another file took its place,
-    /// it became shorter, or more was written than is held.
+    /// it was written anew, or more was written than is held.
     fn refresh(&mut self) -> Result<()> {
         let file = open(&self.path)?;
         let meta = file.metadata()?;
         let grown = meta.len().checked_sub(self.read);
-        if id_of(&self.path, &meta) == self.id && grown.is_some_and(|by| by <= TAILS[1]) {
+        let goes_on = id_of(&self.path, &meta) == self.id
+            && grown.is_some_and(|by| by <= TAILS[1])
+            && end_before(&file, self.read)? == self.before;
+        if goes_on {
             return self.catch_up(&file);
         }
-        *self = Self::latest(&self.path)?;
+        let mut anew = Self::latest(&self.path)?;
+        if anew.id == self.id {
+            // The cursors told so far are of what stood there before.
+            anew.held.lost = anew.read;
+        }
+        *self = anew;
         Ok(())
     }
 
     fn catch_up(&mut self, file: &File) -> Result<()> {
-        let (held, writer) = (&mut self.held, &mut self.writer);
-        let latest = &mut self.meta;
+        if self.writer.is_none() {
+            self.writer = Writer::of(file)?;
+        }
+        let Some(writer) = &mut self.writer else {
+            return Ok(());
+        };
+        let (held, latest) = (&mut self.held, &mut self.meta);
         self.read = rows::read(file, self.read, |row| {
             held.at_row(row.start, row.end);
             if let Some(meta) = writer.take(held, row.bytes) {
@@ -119,6 +136,7 @@ impl Conversation {
             true
         })
         .with_context(|| format!("could not read {}", self.path.display()))?;
+        self.before = end_before(file, self.read)?;
         Ok(())
     }
 
@@ -161,16 +179,17 @@ enum Writer {
 
 impl Writer {
     /// Told by how the first line begins: Codex's describes the session.
-    fn of(file: &File) -> Result<Self> {
+    /// `None` until there is enough of it.
+    fn of(file: &File) -> Result<Option<Self>> {
         let mut begin = [0; 256];
         let length = file.read_at(&mut begin, 0)?;
+        let begin = &begin[..length];
         let codex = b"\"session_meta\"";
-        let found = begin[..length].windows(codex.len()).any(|w| w == codex);
-        Ok(if found {
-            Self::Codex(codex::Reader::default())
-        } else {
-            Self::Claude
-        })
+        if begin.windows(codex.len()).any(|w| w == codex) {
+            return Ok(Some(Self::Codex(codex::Reader::default())));
+        }
+        let enough = length == 256 || begin.contains(&b'\n');
+        Ok(enough.then_some(Self::Claude))
     }
 
     /// Takes in a line, and returns what it tells about the model.
@@ -190,6 +209,14 @@ impl Writer {
 fn id_of(path: &Path, meta: &std::fs::Metadata) -> String {
     let name = path.file_stem().unwrap_or_default().to_string_lossy();
     format!("{name}.{:x}", meta.ino())
+}
+
+/// The last bytes of `file` before `offset`.
+fn end_before(file: &File, offset: u64) -> Result<Vec<u8>> {
+    let from = offset.saturating_sub(256);
+    let mut end = vec![0; usize::try_from(offset - from)?];
+    file.read_exact_at(&mut end, from)?;
+    Ok(end)
 }
 
 /// Opens the transcript at `path`: a file of this user's, nothing that

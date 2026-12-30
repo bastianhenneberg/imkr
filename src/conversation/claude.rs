@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use super::held::Held;
 use super::model::{By, Call, CallState, FileChange, NoteKind, TurnState};
-use super::told;
+use super::{calls, told};
 use crate::agent::Meta;
 use crate::heard::{text_of, without_paste_tags};
 
@@ -49,7 +49,11 @@ pub fn take(held: &mut Held, line: &[u8]) -> Option<Meta> {
         _ => {}
     }
     if let Some(id) = row["uuid"].as_str() {
-        held.remember_line(id, row["parentUuid"].as_str().unwrap_or_default());
+        // Where the conversation was summed up, only the second one names
+        // the line before.
+        let mut before = ["parentUuid", "logicalParentUuid"].into_iter();
+        let parent = before.find_map(|key| row[key].as_str());
+        held.remember_line(id, parent.unwrap_or_default());
     }
     meta
 }
@@ -84,7 +88,7 @@ fn user(held: &mut Held, row: &Value, at: u64) {
         held.note(id, at, NoteKind::Interrupted, String::new());
     } else if let Some(printed) = printed(&text) {
         held.note(id, at, NoteKind::Command, printed);
-        held.settle(at);
+        held.close_turn(at);
     } else if let Some(by) = sender(row, &text) {
         held.follows(row["parentUuid"].as_str().unwrap_or_default());
         held.begin_turn(&id, at);
@@ -95,7 +99,7 @@ fn user(held: &mut Held, row: &Value, at: u64) {
 /// Who a prompt came from; `None` for what Claude Code adds to a turn for
 /// itself, such as a skill's text.
 fn sender(row: &Value, text: &str) -> Option<By> {
-    if text.starts_with("Stop hook feedback:") {
+    if text.starts_with(told::STOP_HOOK) {
         return Some(By::Harness);
     }
     match row["origin"]["kind"].as_str() {
@@ -168,7 +172,7 @@ fn answered(held: &mut Held, row: &Value, at: u64) {
     }
     if message["model"] == "<synthetic>" {
         // "No response requested": nobody's words.
-        held.settle(at);
+        held.close_turn(at);
         return;
     }
     let last = matches!(
@@ -211,14 +215,14 @@ fn finished(held: &mut Held, row: &Value, block: &Value, at: u64) {
     } else {
         CallState::Done
     };
-    let text = |value: &Value| value.as_str().map(str::to_owned);
+    let id_in = |value: &Value| value.as_str().map(calls::first_line);
     held.change_call(id, |call| {
         call.state = state;
         call.ended = Some(at);
         call.result = text_of(&block["content"]).unwrap_or_default();
         call.files = changed_files(known);
-        call.job = text(&known["backgroundTaskId"]);
-        call.subagent = text(&known["agentId"]);
+        call.job = id_in(&known["backgroundTaskId"]);
+        call.subagent = id_in(&known["agentId"]);
     });
 }
 
@@ -292,7 +296,7 @@ fn attached(held: &mut Held, row: &Value, at: u64) {
 
 fn system(held: &mut Held, row: &Value, at: u64) {
     match row["subtype"].as_str() {
-        Some("turn_duration") => held.settle(at),
+        Some("turn_duration") => held.close_turn(at),
         Some("local_command") => {
             if let Some(text) = row["content"].as_str().and_then(printed) {
                 held.note(id_of(row).to_owned(), at, NoteKind::Command, text);

@@ -47,7 +47,7 @@ impl Place {
                     query: query.clone(),
                 };
                 let reply = client::request_at(socket, request)?;
-                serde_json::from_value(reply).context("the session's answer made no sense")
+                understood(serde_json::from_value(reply), "the session")
             }
             Self::There {
                 machine,
@@ -57,11 +57,17 @@ impl Place {
                 let words = words_there(session, who, query);
                 let words: Vec<&str> = words.iter().map(String::as_str).collect();
                 let out = client::remote_output_within(machine, &words, "", Some(WITHIN))?;
-                serde_json::from_str(&out)
-                    .with_context(|| format!("{machine}: its answer made no sense"))
+                understood(serde_json::from_str(&out), machine)
             }
         }
     }
+}
+
+/// The answer `read` from `who`. Why it cannot be read is left out: that
+/// would quote the conversation.
+fn understood(read: serde_json::Result<Shown>, who: &str) -> Result<Shown> {
+    read.ok()
+        .with_context(|| format!("{who}: its answer made no sense, is another imkr running there?"))
 }
 
 /// The command that asks the same on the machine itself.
@@ -122,5 +128,17 @@ mod tests {
             .unwrap();
         let seen = String::from_utf8(out.stdout).unwrap();
         assert_eq!(seen.lines().last(), Some("a'; touch /tmp/x; '"));
+    }
+
+    #[test]
+    fn an_error_does_not_say_what_an_answer_held() {
+        let shown = serde_json::json!({"pane": 1, "entries": [{"id": "x", "order": "SECRET",
+            "rev": 2, "at": 0, "kind": "said", "text": "t"}]});
+        let error = understood(serde_json::from_value(shown), "box").unwrap_err();
+        let said = format!("{error:#}");
+        assert!(
+            said.starts_with("box: ") && !said.contains("SECRET"),
+            "{said}"
+        );
     }
 }

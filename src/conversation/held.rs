@@ -3,7 +3,7 @@
 
 use std::collections::VecDeque;
 
-use super::model::{Answer, Call, CallState, Entry, NoteKind, Turn, TurnState, What};
+use super::model::{Answer, Call, CallState, Entry, FileChange, NoteKind, Turn, TurnState, What};
 
 /// How long the texts of an entry may be, in bytes, before they are cut.
 #[derive(Clone, Copy, Debug)]
@@ -14,7 +14,9 @@ pub struct Limits {
     pub input: usize,
     pub result: usize,
     pub patch: usize,
-    /// All texts of an entry together: a call can change many files.
+    /// How many files of a call are told.
+    pub files: usize,
+    /// All texts of an entry together.
     pub entry: usize,
     /// How many entries are held, and how much text in all of them.
     pub entries: usize,
@@ -22,12 +24,14 @@ pub struct Limits {
 }
 
 impl Limits {
-    /// For the list: enough to show an entry.
+    /// For the list: the words as good as always whole, enough of a call to
+    /// show it.
     pub const LIST: Self = Self {
-        words: 32 * 1024,
+        words: 256 * 1024,
         input: 4 * 1024,
         result: 2 * 1024,
         patch: 16 * 1024,
+        files: 100,
         entry: 256 * 1024,
         entries: 1000,
         text: 4 * 1024 * 1024,
@@ -48,6 +52,7 @@ impl Limits {
         input: 1024 * 1024,
         result: 1024 * 1024,
         patch: 1024 * 1024,
+        files: 5000,
         entry: 4 * 1024 * 1024,
         entries: usize::MAX,
         text: usize::MAX,
@@ -85,6 +90,11 @@ pub struct Held {
     /// Everything that changed up to here may be missing: before it nothing
     /// was read, or what was there is not held any more.
     pub lost: u64,
+    /// Where reading began.
+    pub from: u64,
+    /// Entries from here on are not kept, only what they say of the ones
+    /// before.
+    until: u64,
     /// The line being taken in.
     row: (u64, u64),
     /// How many entries that line has made so far.
@@ -100,9 +110,16 @@ impl Held {
             lines: VecDeque::new(),
             turn: None,
             lost: from,
+            from,
+            until: u64::MAX,
             row: (from, from),
             made: 0,
         }
+    }
+
+    /// Keeps no entry from the line at `until` on.
+    pub fn up_to(self, until: u64) -> Self {
+        Self { until, ..self }
     }
 
     /// The next line is the one from `start` to `end`.
@@ -132,21 +149,22 @@ impl Held {
     pub fn add(&mut self, id: String, at: u64, mut what: What) {
         let cut = cut_texts(&mut what, &self.limits);
         self.remove(&id);
-        self.text += what.size();
         let (row, rev) = self.row;
-        self.kept.push_back(Kept {
-            entry: Entry {
-                id,
-                order: row + self.made,
-                rev,
-                turn: self.turn.as_ref().map_or_default(|t| t.id.clone()),
-                at,
-                gone: false,
-                cut,
-                what,
-            },
-            row,
-        });
+        if row >= self.until {
+            return;
+        }
+        let entry = Entry {
+            id,
+            order: row + self.made,
+            rev,
+            turn: self.turn.as_ref().map_or_default(|t| t.id.clone()),
+            at,
+            gone: false,
+            cut,
+            what,
+        };
+        self.text += entry.size();
+        self.kept.push_back(Kept { entry, row });
         self.made += 1;
         self.forget_oldest();
     }
@@ -180,25 +198,19 @@ impl Held {
             return;
         };
         let entry = &mut self.kept[index].entry;
-        let was = entry.what.size();
+        let was = entry.size();
         if let What::Call(call) = &mut entry.what {
             change(call);
         }
         entry.cut += cut_texts(&mut entry.what, &self.limits);
         entry.rev = self.row.1;
-        self.text = self.text - was + entry.what.size();
+        self.text = self.text - was + entry.size();
         self.forget_oldest();
     }
 
     /// Whether the call `id` goes on.
     pub fn is_open(&self, id: &str) -> bool {
         self.entry(id).is_some_and(goes_on)
-    }
-
-    /// Whether a call before `order` goes on.
-    pub fn open_before(&self, order: u64) -> bool {
-        let mut calls = self.kept.iter().map(|kept| &kept.entry);
-        calls.any(|entry| entry.order < order && goes_on(entry))
     }
 
     pub fn entry(&self, id: &str) -> Option<&Entry> {
@@ -214,7 +226,7 @@ impl Held {
     /// A line told of `id`, which is not held: whoever holds it from an
     /// earlier look has to begin anew.
     pub fn miss(&mut self, id: &str) {
-        if self.index_of(id).is_none() {
+        if self.row.0 < self.until && self.index_of(id).is_none() {
             self.lost = self.row.1;
         }
     }
@@ -263,7 +275,7 @@ impl Held {
     }
 
     /// The turn is over, however it ended.
-    pub fn settle(&mut self, at: u64) {
+    pub fn close_turn(&mut self, at: u64) {
         if self
             .turn
             .as_ref()
@@ -312,34 +324,48 @@ impl Held {
         }
     }
 
-    /// A prompt follows the line `parent`. When that lies further back on
-    /// the way to the latest line, the user went back to it: what came
-    /// after is taken back.
+    /// A prompt follows the line `parent`. When that is not the latest one,
+    /// the user went back to it: what came after is taken back.
     pub fn follows(&mut self, parent: &str) {
-        let Some(back_to) = self.earlier_line(parent) else {
+        let Some(from) = self.taken_back(parent) else {
             return;
         };
-        self.lines.retain(|line| line.start <= back_to);
+        self.lines.retain(|line| line.start < from);
         for kept in &mut self.kept {
-            if kept.row > back_to && !kept.entry.gone {
+            if kept.row >= from && !kept.entry.gone {
                 kept.entry.gone = true;
                 kept.entry.rev = self.row.1;
             }
         }
+        // Whoever holds entries that went with it, but are not held here,
+        // has to begin anew.
+        if self.lost > from {
+            self.lost = self.row.1;
+        }
     }
 
-    /// Where the line `id` begins, when the latest line follows it with
-    /// others between them. Calls that run side by side make branches: a
-    /// line on another one is none of these.
-    fn earlier_line(&self, id: &str) -> Option<u64> {
-        let latest = self.lines.back().filter(|line| line.id != id)?;
+    /// From where on a prompt that follows the line `parent` takes back
+    /// what is there; `None` when it goes on from the latest line. Every
+    /// prompt but the first follows a line that is read.
+    fn taken_back(&self, parent: &str) -> Option<u64> {
+        let latest = self.lines.back().filter(|line| line.id != parent)?;
+        if parent.is_empty() {
+            return Some(0);
+        }
+        if !self.lines.iter().any(|line| line.id == parent) {
+            // Back to before what was read. With nothing before that, the
+            // line is of a kind passed over, and tells nothing.
+            return (self.from > 0).then_some(0);
+        }
+        // Calls that run side by side make branches: a line on another one
+        // than the latest was not gone back to.
         let mut wanted = latest.parent.as_str();
         for line in self.lines.iter().rev().skip(1) {
             if line.id != wanted {
                 continue;
             }
-            if line.id == id {
-                return Some(line.start);
+            if line.id == parent {
+                return Some(line.start + 1);
             }
             wanted = &line.parent;
         }
@@ -362,33 +388,33 @@ impl Held {
     /// What the agent said in turn `turn`: its closing words, or its latest
     /// when there are none.
     pub fn answer_in(&self, turn: &str) -> Option<Answer> {
-        let said: Vec<(&Entry, &str, bool)> = self
+        let said: Vec<(&Entry, &str)> = self
             .kept
             .iter()
             .map(|kept| &kept.entry)
             .filter(|entry| entry.turn == turn && !entry.gone)
             .filter_map(|entry| match &entry.what {
-                What::Said { text, last } => Some((entry, text.as_str(), *last)),
+                What::Said { text, .. } => Some((entry, text.as_str())),
                 _ => None,
             })
             .collect();
-        let (latest, words, closing) = *said.last()?;
-        let text = if closing {
-            let from = said
-                .iter()
-                .rposition(|(_, _, last)| !last)
-                .map_or(0, |i| i + 1);
-            let parts: Vec<&str> = said[from..].iter().map(|(_, text, _)| *text).collect();
-            parts.join("\n\n")
-        } else {
-            words.to_owned()
-        };
+        let (latest, _) = *said.last()?;
+        // The closing words can be several; without any the latest count.
+        let closes =
+            |(entry, _): &(&Entry, &str)| matches!(entry.what, What::Said { last, .. } if last);
+        let from = said.iter().rposition(|said| !closes(said));
+        let from = from.map_or(0, |i| (i + 1).min(said.len() - 1));
+        let (parts, cut): (Vec<&str>, Vec<usize>) = said[from..]
+            .iter()
+            .map(|(entry, text)| (*text, entry.cut))
+            .unzip();
         let works = |t: &Turn| t.id == turn && t.state == TurnState::Working;
         Some(Answer {
             entry: latest.id.clone(),
             turn: turn.to_owned(),
             at: latest.at,
-            text,
+            text: parts.join("\n\n"),
+            cut: cut.iter().sum(),
             done: !self.turn.as_ref().is_some_and(works),
         })
     }
@@ -399,7 +425,7 @@ impl Held {
 
     fn remove(&mut self, id: &str) {
         if let Some(kept) = self.index_of(id).and_then(|i| self.kept.remove(i)) {
-            self.text -= kept.entry.what.size();
+            self.text -= kept.entry.size();
         }
     }
 
@@ -413,7 +439,7 @@ impl Held {
             let Some(oldest) = self.kept.pop_front() else {
                 return;
             };
-            self.text -= oldest.entry.what.size();
+            self.text -= oldest.entry.size();
             self.lost = self.lost.max(oldest.entry.rev);
             while self.lines.front().is_some_and(|l| l.start < oldest.row) {
                 self.lines.pop_front();
@@ -427,6 +453,9 @@ fn goes_on(entry: &Entry) -> bool {
     matches!(&entry.what, What::Call(call) if call.state == CallState::Running && !entry.gone)
 }
 
+/// How long a file's path may be, in bytes: Linux takes none longer.
+const PATH: usize = 4096;
+
 /// The texts of `what` that can be long, each with its limit.
 fn texts<'a>(what: &'a mut What, limits: &Limits) -> Vec<(&'a mut String, usize)> {
     match what {
@@ -434,12 +463,16 @@ fn texts<'a>(what: &'a mut What, limits: &Limits) -> Vec<(&'a mut String, usize)
         | What::Said { text, .. }
         | What::Thought { text, .. }
         | What::Note { text, .. } => vec![(text, limits.words)],
+        What::Unknown => Vec::new(),
         What::Call(call) => {
             let mut all = vec![
                 (&mut call.input, limits.input),
                 (&mut call.result, limits.result),
             ];
-            all.extend(call.files.iter_mut().map(|f| (&mut f.patch, limits.patch)));
+            for file in &mut call.files {
+                all.push((&mut file.path, PATH));
+                all.push((&mut file.patch, limits.patch));
+            }
             all
         }
     }
@@ -449,6 +482,11 @@ fn texts<'a>(what: &'a mut What, limits: &Limits) -> Vec<(&'a mut String, usize)
 fn cut_texts(what: &mut What, limits: &Limits) -> usize {
     let mut left = limits.entry;
     let mut cut = 0;
+    if let What::Call(call) = what {
+        let over = call.files.iter().skip(limits.files);
+        cut += over.map(FileChange::size).sum::<usize>();
+        call.files.truncate(limits.files);
+    }
     for (text, limit) in texts(what, limits) {
         let was = text.len();
         text.truncate(text.floor_char_boundary(limit.min(left)));

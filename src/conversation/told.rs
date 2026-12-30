@@ -6,6 +6,8 @@ use super::model::{By, What};
 const MESSAGE: &str = "[imkr message from ";
 /// What imkr's hooks put before the messages they hand over (`cli::status`).
 pub const HANDED: &str = "Messages came in for you through imkr";
+/// What Claude Code puts before the words of a `Stop` hook.
+pub const STOP_HOOK: &str = "Stop hook feedback:";
 
 /// One message an agent was given.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -43,18 +45,26 @@ impl Told {
 }
 
 /// The messages in `text`, which came to the agent from `by`: imkr puts a
-/// header before what others wrote, and may hand over several at once.
+/// header before what others wrote, and its hooks may hand over several at
+/// once. What a user types is one, whatever it quotes.
 pub fn messages(text: &str, by: By) -> Vec<Told> {
     let text = text.trim();
-    if let Some((_, handed)) = text
-        .split_once(HANDED)
-        .and_then(|(_, rest)| rest.split_once("\n\n"))
+    if matches!(by, By::Harness | By::Imkr)
+        && let Some(handed) = handed(text)
     {
         return starts(handed)
             .map(|message| message_of(message, By::Imkr))
             .collect();
     }
     vec![message_of(text, by)]
+}
+
+/// The messages imkr's hook handed over in `text`, which begins with its
+/// sentence, or with Claude Code's own for what a hook says.
+fn handed(text: &str) -> Option<&str> {
+    let text = text.strip_prefix(STOP_HOOK).unwrap_or(text).trim_start();
+    let (_, messages) = text.strip_prefix(HANDED)?.split_once("\n\n")?;
+    Some(messages)
 }
 
 /// The parts of `handed`, each from imkr's header to the next one.
