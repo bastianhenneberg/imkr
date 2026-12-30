@@ -652,7 +652,28 @@ the sender had been told the message was on its way.
 That restart was only found *after* this check was built, and it is the argument for asking the
 agent rather than reasoning about it: the check does not need to know what can go wrong. A
 resume prompt carries none of your message, so nothing is confirmed, so the notice goes out —
-the same as for a swallowed Enter, a crash, or whatever comes next.
+the same as for a swallowed Enter, a crash, or whatever comes next. This holds from a fresh
+agent's first message on: a long briefing, which Claude Code shows as `[Pasted text #1 +9 lines]`,
+is watched as soon as the agent's hooks have reported its start.
+
+**A crash loses no message.** What has not arrived is written down in `mail/<ID>.json` beside the
+session's saved layout, readable by you only: what waits, what a hook fetched without its agent
+having shown it, what was typed in and not taken, and the bees on a keeper's board. `imkr msg`
+gives its receipt after that. When the server is started again after a crash, a `kill -9` or a
+power cut, each of these messages goes to its agent once that is resumed and ready, and the
+message pane says that it goes again and why:
+
+```
+10:31  ↻ pane 0 gets it again: imkr's server stopped before its agent showed it had it
+```
+
+An agent may then read a message twice, when it had it and the server died before hearing so. It
+never misses one. If imkr cannot write the file, `imkr msg` says so with the receipt.
+
+**Closing on purpose tells the sender.** When a pane is closed, or its window moves to another
+session, with a message still open, the sender is told at once that it has not arrived. The same
+goes for a session that is ended; its messages stay with it and go again if it is brought back
+(`imkr revive`). `imkr forget` deletes them.
 
 ### The message pane
 

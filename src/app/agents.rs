@@ -173,6 +173,7 @@ impl App {
         self.tell_taps(&seen);
         self.check_entered();
         self.digest_pings();
+        self.watch_coming_back();
         self.mirror_keeper();
         self.deliver_mail();
         self.tell_keeper(&seen);

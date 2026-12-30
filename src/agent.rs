@@ -113,6 +113,24 @@ pub fn is_agent(name: &str) -> bool {
     AGENTS.contains(&name) || EXTRA.read_ok().0.iter().any(|a| a == name)
 }
 
+/// The agents whose hooks fetch their mail, and say which
+/// prompts they take (`UserPromptSubmit`). pi's extension reports its state
+/// alone.
+///
+/// Codex measured at 0.163 with its real frontend: `Stop` with
+/// `decision: block` keeps it in the same turn (same `turn_id`, the next
+/// `Stop` says `stop_hook_active`) and hands the model `reason` as a
+/// `<hook_prompt>` user message; `UserPromptSubmit`'s `additionalContext`
+/// reaches the model as a developer message right after the prompt. A
+/// Codex whose hooks were never trusted runs none of them, never takes
+/// mail and keeps the typed delivery.
+const HOOK_MAIL_AGENTS: &[&str] = &["claude", "codex"];
+
+/// Whether the hooks of `agent` do that (`HOOK_MAIL_AGENTS`).
+pub fn hook_takes_mail(agent: &str) -> bool {
+    HOOK_MAIL_AGENTS.contains(&agent)
+}
+
 /// Agents that take input while they work and queue it for their next step
 /// (Claude Code shows it as a queued message). Messages for them need not
 /// wait until they are idle, which a long task may never be.

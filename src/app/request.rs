@@ -901,6 +901,8 @@ impl App {
         self.post_mail(pane, from, &text, &format!("{header} {body}"));
         let seq = self.mail_seq;
         self.deliver_mail();
+        // Before the receipt: accepted means it outlives this server.
+        let unkept = self.keep_mail().err().map(|e| format!("{e:#}"));
         let queued = self.mailbox.iter().any(|m| m.pane == pane);
         let why = queued.then(|| self.mail_why(pane)).flatten();
         // Typed into an agent is not arrived: only the agent's own
@@ -914,6 +916,7 @@ impl App {
             "why": why,
             "seq": seq,
             "agent": agent,
+            "unkept": unkept,
         }))
     }
 

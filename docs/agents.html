@@ -735,7 +735,23 @@ the sender had been told the message was on its way.</p>
 <p>That restart was only found <em>after</em> this check was built, and it is the argument for asking the
 agent rather than reasoning about it: the check does not need to know what can go wrong. A
 resume prompt carries none of your message, so nothing is confirmed, so the notice goes out —
-the same as for a swallowed Enter, a crash, or whatever comes next.</p>
+the same as for a swallowed Enter, a crash, or whatever comes next. This holds from a fresh
+agent's first message on: a long briefing, which Claude Code shows as <code>[Pasted text #1 +9 lines]</code>,
+is watched as soon as the agent's hooks have reported its start.</p>
+<p><strong>A crash loses no message.</strong> What has not arrived is written down in <code>mail/&lt;ID&gt;.json</code> beside the
+session's saved layout, readable by you only: what waits, what a hook fetched without its agent
+having shown it, what was typed in and not taken, and the bees on a keeper's board. <code>imkr msg</code>
+gives its receipt after that. When the server is started again after a crash, a <code>kill -9</code> or a
+power cut, each of these messages goes to its agent once that is resumed and ready, and the
+message pane says that it goes again and why:</p>
+<pre><code>10:31  ↻ pane 0 gets it again: imkr's server stopped before its agent showed it had it
+</code></pre>
+<p>An agent may then read a message twice, when it had it and the server died before hearing so. It
+never misses one. If imkr cannot write the file, <code>imkr msg</code> says so with the receipt.</p>
+<p><strong>Closing on purpose tells the sender.</strong> When a pane is closed, or its window moves to another
+session, with a message still open, the sender is told at once that it has not arrived. The same
+goes for a session that is ended; its messages stay with it and go again if it is brought back
+(<code>imkr revive</code>). <code>imkr forget</code> deletes them.</p>
 <h3 id="the-message-pane">The message pane</h3>
 <p><code>imkr mail</code> shows what a session's messages did: what came in and went out, what still waits and
 why, and what reached its agent — typed into it, or fetched by its own hook.</p>

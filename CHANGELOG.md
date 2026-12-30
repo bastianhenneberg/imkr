@@ -14,6 +14,17 @@
   for the message log (`imkr mail`).
 - The inbox and the questions break lines by the columns they take: the end of a line in Chinese or
   with emoji was cut off.
+- A message `imkr msg` accepted survives a crash of imkr's server (#761): what waits, what a hook
+  fetched and what was typed in without its agent having shown it, and the bees on a keeper's board
+  are written down before the receipt and go to the agent again after the restart. The message pane
+  says so with the reason.
+- A message typed in but not confirmed is still watched after `imkr update`, and said to be overdue
+  if its agent never takes it.
+- Closing a pane or ending a session with a message still open tells its sender at once. An ended
+  session keeps its messages and gets them when it is brought back; `imkr forget` deletes them.
+- The first message to a fresh agent is never dropped in silence (#2055): a long one, shown as
+  `[Pasted text #1 +N lines]`, whose Enter was lost was taken for sent. It is now said to be overdue
+  like any other.
 
 ## 0.21.227 — 2026-12-30
 

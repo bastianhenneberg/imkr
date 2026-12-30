@@ -241,7 +241,8 @@ comes back too, as text above a line *restored after a restart*: the last 3000 l
 every 20 seconds in `scrollback/<ID>/` next to the file, readable by you only. It goes by the
 session's id, not its name: a session brought back from the archive under another name
 (`imkr revive ID`) has its history, and a new session of the same name does not touch it;
-`imkr forget` deletes it with the session. Processes
+`imkr forget` deletes it with the session. Messages that had not reached their agent are kept in
+`mail/<ID>.json` the same way and [go to it again](agents.md). Processes
 cannot survive a restart. Ending the session on purpose (`Ctrl+B Q`, `kill-server`, or
 exiting the last shell) deletes the file and keeps the layout in the hive `last`.
 

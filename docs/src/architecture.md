@@ -133,14 +133,17 @@ file. `imkr hosts sync` does this on every machine.
 flowchart LR
     R[server runs] -->|every second, on change| J[(session.json<br/>layout, dirs,<br/>agent session ids)]
     R -->|every 20 s| H[(scrollback/ID/<br/>3000 lines per pane)]
+    R -->|before the receipt| M[(mail/ID.json<br/>messages not arrived yet)]
     J --> B[next imkr after a reboot]
     H --> B
+    M --> B
     B --> W["windows and splits back<br/>shells in their directories<br/>claude --resume id"]
 ```
 
 Processes cannot survive a reboot, but the layout can: imkr saves it while it runs. The next
 `imkr` builds the windows again, starts shells in their old directories, puts each pane's
-history above them and resumes the agents by their session ids. Ending a session on purpose
+history above them and resumes the agents by their session ids. Messages between agents that had
+not arrived go to them again, and say so. Ending a session on purpose
 deletes the file and keeps the layout in the hive `last`.
 With *Restart sessions at boot* on, a systemd user unit (`imkr boot run`) does the same without
 a client, layout and shells only; see [Sessions](sessions.html). Under systemd every server

@@ -317,7 +317,7 @@ fn shell_hold(argv: &[String]) -> Option<&'static str> {
 /// and `review` and `notes` put messages in the mailbox as well. Those must
 /// not be guessed into an address — a notice sent to a pane that does not
 /// exist is worse than none, because it looks like one that went out.
-fn sender_place(from: &str) -> Option<(Option<String>, String, PaneId)> {
+pub(super) fn sender_place(from: &str) -> Option<(Option<String>, String, PaneId)> {
     let (machine, session, who) = crate::cli::parse_address(from).ok()?;
     let pane = who.parse::<PaneId>().ok()?;
     Some((
@@ -446,7 +446,7 @@ const ENTER_TRIES: u8 = 1;
 /// it, and lost the Enter after it and the one retry 2 s later. The
 /// briefing stood unsent until the keeper pressed Enter 19 s after it was
 /// typed, and that one went off.
-const ENTER_TRIES_SEEN: u8 = 4;
+pub(super) const ENTER_TRIES_SEEN: u8 = 4;
 
 /// How often Enter may go into a pane again: `ENTER_TRIES_SEEN` where
 /// both the line and its sending are seen for sure — what was typed
@@ -467,6 +467,35 @@ pub(super) fn enter_tries(boxed: bool, speaks: bool) -> u8 {
 /// hammered.
 pub(super) fn enter_wait(tries: u8) -> Duration {
     ENTER_AGAIN * 2u32.pow(u32::from(tries))
+}
+
+/// Whether the agent in `pane` says itself which prompts it takes, so that
+/// a message it has not named has not arrived: it has done so, or fetched
+/// mail by its hook, or its hooks at least run (`hooks_answer`).
+pub(super) fn says_what_it_takes(pane: &Pane) -> bool {
+    pane.takes_mail
+        || pane.says_prompts()
+        || hooks_answer(pane.reported.is_some(), pane.program().as_deref())
+}
+
+/// Whether the hooks of `agent` will name the prompts it takes, none
+/// having come yet: it has `reported` a state through them. A fresh agent
+/// reports its start (`SessionStart`) before its first prompt, and that
+/// one is often a long briefing, which Claude Code shows as "[Pasted text
+/// #1 +N lines]": taken for sent because it was not on the screen, one
+/// whose Enter was lost was never spoken of again (#2055).
+fn hooks_answer(reported: bool, agent: Option<&str>) -> bool {
+    reported && agent.is_some_and(agent::hook_takes_mail)
+}
+
+/// `MAIL_OVERDUE`, which a test world may shorten in a debug build
+/// (`IMKR_TEST_MAIL_OVERDUE`, seconds).
+fn mail_overdue() -> Duration {
+    let shortened = std::env::var("IMKR_TEST_MAIL_OVERDUE")
+        .ok()
+        .filter(|_| cfg!(debug_assertions))
+        .and_then(|secs| secs.parse().ok());
+    shortened.map_or(MAIL_OVERDUE, Duration::from_secs)
 }
 
 fn typed_still_shown(pane: &Pane, text: &str) -> bool {
@@ -553,6 +582,7 @@ impl App {
             pane,
             at: Instant::now(),
             since: Instant::now(),
+            typed_at: unix_now(),
             seq,
             from: from.to_owned(),
             told: false,
@@ -560,6 +590,7 @@ impl App {
             tries: 0,
             prompts,
             began: false,
+            speaks: false,
         });
     }
 
@@ -587,7 +618,7 @@ impl App {
                         || pane.last_typed().is_some_and(|typed| typed > e.at),
                     typed_still_shown(pane, &e.text),
                     self.took_input(pane, e),
-                    pane.takes_mail || pane.says_prompts(),
+                    e.speaks || says_what_it_takes(pane),
                     enter_tries(
                         crate::pane::input_box(pane.screen().screen()).is_some(),
                         // It says of itself when it starts a turn: a fresh
@@ -636,7 +667,7 @@ impl App {
                 return false;
             }
             // Said once, and only about a real message.
-            if !e.told && e.since.elapsed() >= MAIL_OVERDUE {
+            if !e.told && e.since.elapsed() >= mail_overdue() {
                 e.told = true;
                 if e.seq != 0 {
                     late.push((e.pane, e.seq, e.from.clone(), e.text.clone()));
@@ -696,7 +727,14 @@ impl App {
     /// it in the log (so `imkr mail` and `Ctrl+B O` show it), a flash, and
     /// the same notification blocked and done already use — never a message
     /// of its own, which would queue behind the very message it is about.
-    fn say_overdue(&mut self, pane: PaneId, seq: u64, why: &str, from: &str, text: &str) {
+    pub(super) fn say_overdue(
+        &mut self,
+        pane: PaneId,
+        seq: u64,
+        why: &str,
+        from: &str,
+        text: &str,
+    ) {
         // The mail log survives an update; mail_told does not. A
         // message the log already calls overdue was told about before the
         // update: the note, the flash, the push and the sender's notice
@@ -742,18 +780,25 @@ impl App {
     /// fail, and the notice is then only where it always is — in the log of
     /// the session that did not get the message. A notice must never be the
     /// thing that breaks.
-    fn tell_sender(&self, pane: PaneId, from: &str, text: &str, why: &str) {
+    ///
+    /// Returns the thread, for a server about to end; `None` when there is
+    /// nobody to tell.
+    pub(super) fn tell_sender(
+        &self,
+        pane: PaneId,
+        from: &str,
+        text: &str,
+        why: &str,
+    ) -> Option<thread::JoinHandle<()>> {
         // Nobody to tell: a person in a plain terminal, or `review`/`notes`.
-        let Some((machine, session, sender)) = sender_place(from) else {
-            return;
-        };
+        let (machine, session, sender) = sender_place(from)?;
         let to = format!(
             "{}:{}/{pane}",
             protocol::machine_name(),
             protocol::session_name()
         );
         let (text, why) = (text.to_owned(), why.to_owned());
-        thread::spawn(move || match machine {
+        Some(thread::spawn(move || match machine {
             None => {
                 let Ok(socket) = protocol::session_socket(&session) else {
                     return;
@@ -773,7 +818,7 @@ impl App {
                 let args = ["-s", &session, "overdue", &pane, "--to", &to, "--why", &why];
                 let _ = crate::client::remote_output(&machine, &args, &text);
             }
-        });
+        }))
     }
 
     /// The pane a message `to` means: its number, or the one pane with that
@@ -838,7 +883,13 @@ impl App {
 
     /// Notes what became of a message for pane `pane` (held, typed in,
     /// fetched by its hook), for the message pane (`imkr mail`).
-    fn note_became(&mut self, pane: PaneId, what: protocol::MailWhat, why: Option<&str>, seq: u64) {
+    pub(super) fn note_became(
+        &mut self,
+        pane: PaneId,
+        what: protocol::MailWhat,
+        why: Option<&str>,
+        seq: u64,
+    ) {
         self.note_what(pane, "", false, "", what, why);
         // Its own number counts on, so `imkr mail --follow` shows it; the
         // message it is about is named beside it.
@@ -898,7 +949,7 @@ impl App {
             return false;
         };
         // The composer itself protects Codex drafts and collapsed pastes,
-        // even after a server handover (Entered is not transferred).
+        // whoever typed them.
         if pane.program().as_deref() == Some("codex") {
             return codex_composer(&pane.screen()).is_none_or(|input| !input.is_empty());
         }
@@ -940,7 +991,7 @@ impl App {
         // Where the agent hands over what it took, that decides: the count
         // alone said "taken" for a continuation the agent wrote itself.
         // Codex does that through its hooks too.
-        if pane.says_prompts() {
+        if pane.says_prompts() || entered.speaks {
             return prompt_took(&pane.submitted, entered.prompts, &entered.text);
         }
         if pane.takes_mail {
@@ -966,6 +1017,9 @@ impl App {
         };
         if let Some(why) = shell_hold(&pane.foreground_argv()) {
             return Some(why);
+        }
+        if self.coming_back.contains_key(&id) {
+            return Some(super::mail_kept::STARTING_AGAIN);
         }
         // What was typed before has not been read: a message would only
         // wait behind it, or be refused (#1933).
@@ -1017,6 +1071,8 @@ impl App {
             }
         }
         self.mailbox = rest;
+        // Its hook runs, so it does.
+        self.coming_back.remove(&pane);
         if let Some(p) = self.panes.get_mut(&pane) {
             p.takes_mail = true;
             // The mailbox is no longer the only copy — this is, until the
@@ -1242,6 +1298,7 @@ impl App {
         let now = crate::persist::now();
         for mail in mail {
             let id = mail.pane;
+            // Its sender was told when it closed (`mail_of_closed`).
             if !self.panes.contains_key(&id) {
                 continue;
             }
@@ -1280,7 +1337,7 @@ impl App {
                 // — the agent's own hook does fetch it, just late — and it
                 // is never typed in after all.
                 let seq = mail.seq;
-                let late = now.saturating_sub(mail.at) >= MAIL_OVERDUE.as_secs();
+                let late = now.saturating_sub(mail.at) >= mail_overdue().as_secs();
                 self.mailbox.push(mail);
                 if late && self.mail_told.insert(seq) {
                     let why = waits.unwrap_or("its agent has not come for it");
@@ -1964,6 +2021,19 @@ mod tests {
             Some("you are typing")
         );
         assert!(hold(false, false, false, Some(AgentState::Blocked), true).is_some());
+    }
+
+    #[test]
+    fn an_agent_whose_hooks_run_is_waited_for_before_its_first_prompt() {
+        for agent in ["claude", "codex"] {
+            assert!(super::hooks_answer(true, Some(agent)), "{agent}");
+            // Its hooks may not be installed, or not be trusted.
+            assert!(!super::hooks_answer(false, Some(agent)), "{agent}");
+        }
+        // It reports its state but no prompts: a turn too short to be seen
+        // would pass for a message that never arrived.
+        assert!(!super::hooks_answer(true, Some("pi")));
+        assert!(!super::hooks_answer(true, None));
     }
 
     /// The point of `MAIL_OVERDUE` is that it sits above a *healthy* wait:

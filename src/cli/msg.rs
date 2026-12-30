@@ -197,6 +197,9 @@ pub fn msg(args: &[String]) -> Result<()> {
     } else {
         println!("delivered to pane {pane}");
     }
+    if let Some(why) = reply["unkept"].as_str() {
+        eprintln!("it would be lost should imkr's server there crash now: {why}");
+    }
     if confirm {
         confirm_arrival(&socket, pane, seq)?;
     }

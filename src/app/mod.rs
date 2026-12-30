@@ -16,6 +16,7 @@ mod inflow;
 mod input;
 mod lifecycle;
 mod mail;
+mod mail_kept;
 mod marks;
 mod menus;
 mod notices;
@@ -731,6 +732,8 @@ struct Entered {
     /// When the message was typed in, which the retries do not move: the
     /// clock for `MAIL_OVERDUE`.
     since: Instant,
+    /// The same in seconds since 1970, for the server after this one.
+    typed_at: u64,
     /// The message this was, so that proof and overdue can be noted against
     /// it. 0 for what `type_into` typed, which is nobody's message.
     seq: u64,
@@ -750,6 +753,11 @@ struct Entered {
     /// Whether the agent has said since that it began a turn. Only for
     /// agents that do not count prompts (no hooks), see `enter_again`.
     began: bool,
+    /// Whether the agent is known to say which prompts it takes, from the
+    /// server before an update. `Pane::says_prompts` starts afresh there,
+    /// and an agent still at the turn before would pass for one that took
+    /// this.
+    speaks: bool,
 }
 
 /// Whether what stands in a pane's input line is imkr's own:
@@ -1307,6 +1315,16 @@ pub struct App {
     /// Messages it has already been said are overdue, so it is said once
     /// per message.
     mail_told: HashSet<u64>,
+    /// The outstanding mail as last written down (`keep_mail`); `None`
+    /// before the first time.
+    mail_kept: Option<crate::mailstore::Kept>,
+    /// The session's last pane has closed: what is written stays.
+    mail_final: bool,
+    /// Why it could not be written, as last said in the log.
+    mail_unkept: Option<String>,
+    /// Agents picked up again after a crash that have mail waiting and have
+    /// not shown they are ready for it.
+    coming_back: HashMap<PaneId, mail_kept::ComingBack>,
     prompt: Option<Prompt>,
     /// The accounts new shells start with, by agent, see `account`.
     accounts: BTreeMap<String, String>,

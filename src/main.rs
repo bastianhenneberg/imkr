@@ -31,6 +31,7 @@ mod live;
 mod locks;
 mod login;
 mod machines;
+mod mailstore;
 mod mcp;
 mod menu;
 mod migrate;

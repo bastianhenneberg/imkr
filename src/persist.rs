@@ -616,7 +616,7 @@ pub fn forget(name: &str) -> Result<bool> {
         found = true;
     }
     for id in &ids {
-        prune_scrollback(&path, id, &[]);
+        forget_kept(&path, id)?;
     }
     Ok(found)
 }
@@ -1033,8 +1033,8 @@ pub fn forget_archived(id: &str) -> Result<bool> {
         return Ok(false);
     }
     write_archive(&list)?;
-    // Its history, next to the state files of this machine's sessions.
-    prune_scrollback(&path_for(crate::protocol::DEFAULT_SESSION)?, id, &[]);
+    // Its history and mail, next to the state files of this machine's sessions.
+    forget_kept(&path_for(crate::protocol::DEFAULT_SESSION)?, id)?;
     Ok(true)
 }
 
@@ -1366,6 +1366,13 @@ fn private_dirs(dir: &Path) -> std::io::Result<()> {
 /// Pane `pane`'s history in session `id` kept by `write_scrollback`, if any.
 pub fn read_scrollback(state: &Path, id: &str, pane: PaneId) -> Option<String> {
     fs::read_to_string(scrollback_dir(state, id)?.join(format!("{pane}.txt"))).ok()
+}
+
+/// Drops what is kept by session id beside the state file `state`: the
+/// history of session `id` and its mail.
+fn forget_kept(state: &Path, id: &str) -> Result<()> {
+    prune_scrollback(state, id, &[]);
+    crate::mailstore::forget(state, id)
 }
 
 /// Drops the history of every pane of session `id` but `keep`, all of it

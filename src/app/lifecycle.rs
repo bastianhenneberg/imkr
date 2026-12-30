@@ -345,6 +345,10 @@ impl App {
             mail_seq: 0,
             mail_held: HashSet::new(),
             mail_told: HashSet::new(),
+            mail_kept: None,
+            mail_final: false,
+            mail_unkept: None,
+            coming_back: HashMap::new(),
             mail_log: Vec::new(),
             pings: Vec::new(),
             mirror_running: std::sync::Arc::default(),
@@ -503,6 +507,7 @@ impl App {
         if let Some(path) = &app.state_path {
             persist::remove(path);
         }
+        app.tell_session_closed();
         Ok(())
     }
 
@@ -670,6 +675,7 @@ impl App {
         // Said where it is seen, not only in the log: a session whose panes
         // could not start came up as a bare shell, or as nothing at all.
         let failed = (!failed.is_empty()).then(|| failed.join(" — "));
+        let mail = self.bring_back_mail();
         if !self.install(workspaces, saved.active) {
             self.flash = failed;
             return;
@@ -691,6 +697,9 @@ impl App {
         };
         if let Some(failed) = failed {
             flash = format!("{flash} — {failed}");
+        }
+        if let Some(mail) = mail {
+            flash = format!("{flash} — {mail}");
         }
         if let Some(note) = not_resumed(&lost) {
             eprintln!("{note}");
@@ -859,6 +868,12 @@ impl App {
                 Err(e) => eprintln!("update: could not take over popup {name}: {e:#}"),
             }
         }
+        for typed in handover.typed {
+            if let Some(pane) = self.panes.get(&typed.mail.pane) {
+                let entered = super::Entered::handed_over(typed.mail, typed.speaks, pane.prompts);
+                self.entered.push(entered);
+            }
+        }
         self.popup_full = handover.popup_full;
         if let Some((name, shown)) = handover.popup
             && self.popups.contains_key(&name)
@@ -971,6 +986,17 @@ impl App {
                 .map(|m| (m.pane, m.text.clone()))
                 .collect(),
             mail: self.mailbox.clone(),
+            typed: self
+                .typed_mail()
+                .map(|entered| upgrade::TypedMail {
+                    mail: entered.as_mail(),
+                    speaks: entered.speaks
+                        || self
+                            .panes
+                            .get(&entered.pane)
+                            .is_some_and(super::mail::says_what_it_takes),
+                })
+                .collect(),
             mail_log: self.mail_log.clone(),
             pings: self.pings.clone(),
             saved: self.saved(),
@@ -1177,6 +1203,7 @@ impl App {
             if input {
                 last_upkeep = None;
             }
+            self.keep_mail_or_log();
             if let Some(exe) = self.upgrade_to.take() {
                 self.upgrade(&exe);
             }

@@ -713,7 +713,7 @@ fn wait_ready(socket: &Path, pane: PaneId, name: &str) -> Result<Ready> {
 /// after the start, the empty input line was drawn 0.63–0.99 s after it.
 /// Codex says nothing before its first prompt, so for it it is the
 /// composer; pi says idle when it starts.
-fn ready_now(quiet: bool, input_empty: Option<bool>, said_idle: bool) -> bool {
+pub fn ready_now(quiet: bool, input_empty: Option<bool>, said_idle: bool) -> bool {
     quiet && input_empty != Some(false) && (input_empty == Some(true) || said_idle)
 }
 

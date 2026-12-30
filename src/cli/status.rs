@@ -102,17 +102,6 @@ fn keep_answers(hook: &serde_json::Value, taken: &serde_json::Value) {
 /// pi sends no `hook_event_name`.
 const MAIL_EVENTS: &[&str] = &["Stop", "UserPromptSubmit"];
 
-/// The agents whose hooks fetch their mail (`--agent`; none = Claude Code).
-///
-/// Codex measured at 0.163 with its real frontend: `Stop` with
-/// `decision: block` keeps it in the same turn (same `turn_id`, the next
-/// `Stop` says `stop_hook_active`) and hands the model `reason` as a
-/// `<hook_prompt>` user message; `UserPromptSubmit`'s `additionalContext`
-/// reaches the model as a developer message right after the prompt. A
-/// Codex whose hooks were never trusted runs none of them, never takes
-/// mail and keeps the typed delivery.
-const HOOK_MAIL_AGENTS: &[&str] = &["claude", "codex"];
-
 /// The agent a hook speaks for, so the server can tell it from the pane's
 /// own (`Request::Status::agent`): `--agent` where the hook names it
 /// (Codex's do), else Claude Code when it names its event — the hooks
@@ -130,7 +119,7 @@ fn hook_agent(from: Option<&str>, hook: Option<&serde_json::Value>) -> Option<St
 /// Whether the hook of `agent` (`--agent`, none = Claude Code) fetches
 /// the messages waiting for its pane.
 fn hook_takes_mail(agent: Option<&str>) -> bool {
-    agent.is_none_or(|agent| HOOK_MAIL_AGENTS.contains(&agent))
+    agent.is_none_or(|agent| crate::agent::hook_takes_mail(agent))
 }
 
 /// What a hook has to print so its agent sees the messages waiting for

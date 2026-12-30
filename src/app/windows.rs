@@ -161,7 +161,10 @@ impl App {
         for id in &ids {
             if let Some(pane) = self.panes.get_mut(id) {
                 pane.release();
+                // It went along with the pane.
+                pane.handed.clear();
             }
+            self.mail_of_closed(*id, &format!("its window moved to session {to}"));
             if let Some(&there) = new_ids.get(id) {
                 self.moved.insert(*id, (socket.clone(), there));
             }
@@ -572,9 +575,10 @@ impl App {
     }
 
     /// Notes the layout as it is now, once, for `last` when the session
-    /// ends without panes.
+    /// ends without panes, and its mail with it.
     fn keep_final_layout(&mut self) {
         if self.final_layout.is_none() {
+            self.finish_mail();
             self.final_layout = Some(self.saved());
         }
     }
@@ -592,6 +596,7 @@ impl App {
         if !popup && others == 0 && self.panes.contains_key(&id) {
             self.keep_final_layout();
         }
+        self.mail_of_closed(id, "its pane was closed");
         if self.panes.remove(&id).is_none() {
             return;
         }

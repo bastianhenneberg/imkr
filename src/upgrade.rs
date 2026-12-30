@@ -62,6 +62,10 @@ pub struct Handover {
     /// taken then.
     #[serde(default)]
     pub mail: Vec<crate::protocol::Mail>,
+    /// Messages typed in that their agent has not taken yet: watched on,
+    /// and still outstanding should the server crash.
+    #[serde(default)]
+    pub typed: Vec<TypedMail>,
     /// Who messaged whom, for the orchestration view.
     #[serde(default)]
     pub mail_log: Vec<crate::protocol::MailNote>,
@@ -76,6 +80,14 @@ pub struct Handover {
     pub resume_note: Option<String>,
     pub saved: Saved,
     pub panes: BTreeMap<PaneId, HandoverPane>,
+}
+
+/// A message typed into a pane whose agent has not taken it.
+#[derive(Serialize, Deserialize)]
+pub struct TypedMail {
+    pub mail: crate::protocol::Mail,
+    /// Whether that agent says which prompts it takes.
+    pub speaks: bool,
 }
 
 /// A window moving to another session: its layout and its panes, whose
