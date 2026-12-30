@@ -74,6 +74,10 @@
 - `imkr hosts pair` starts while `imkr remote` runs: both wanted port 4658, pairing takes 4659 now (#2056).
 - Plugins and catalogs are fetched over HTTPS, ssh or from a local path only, `http://` and `git://` are
   refused; `imkr upgrade` and `install.sh` follow no redirect away from HTTPS.
+- **Security:** a file that is only printed no longer runs a command in the shell of its pane (#2061). With
+  images on and a terminal that shows them (kitty, Ghostty, WezTerm), imkr answered a question about an
+  image with the program's own words, typed into the pane, Enter included. The answer holds
+  numbers only now, and what an image sends on to your terminal holds nothing but the image.
 
 ## 0.21.227 — 2026-12-30
 

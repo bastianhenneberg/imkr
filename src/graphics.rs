@@ -89,7 +89,21 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|w| w == needle)
 }
 
-/// A parsed graphics command: its keys and its base64 payload.
+/// Longest value of a key: a 32-bit number with its sign.
+const MAX_VALUE: usize = 11;
+
+/// Whether `key=value` is something the protocol has: a letter, and a
+/// number or a word of plain characters.
+fn is_plain_key(key: &str, value: &str) -> bool {
+    key.len() == 1
+        && key.chars().all(|c| c.is_ascii_alphabetic())
+        && (1..=MAX_VALUE).contains(&value.len())
+        && value.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
+/// A parsed graphics command: its keys and its base64 payload. Nothing else
+/// a program put between them is kept: what is sent on reaches the user's
+/// terminal past every filter (#2061).
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Command {
     pub keys: HashMap<String, String>,
@@ -99,14 +113,16 @@ pub struct Command {
 impl Command {
     pub fn parse(body: &[u8]) -> Command {
         let (control, payload) = match body.iter().position(|&b| b == b';') {
-            Some(i) => (&body[..i], body[i + 1..].to_vec()),
-            None => (body, Vec::new()),
+            Some(i) => (&body[..i], &body[i + 1..]),
+            None => (body, [].as_slice()),
         };
+        let base64 = |b: &u8| b.is_ascii_alphanumeric() || b"+/=".contains(b);
+        let payload = payload.iter().copied().filter(base64).collect();
         let keys = String::from_utf8_lossy(control)
             .split(',')
             .filter_map(|pair| {
                 let (key, value) = pair.split_once('=')?;
-                Some((key.to_owned(), value.to_owned()))
+                is_plain_key(key, value).then(|| (key.to_owned(), value.to_owned()))
             })
             .collect();
         Command { keys, payload }
@@ -160,16 +176,18 @@ impl Command {
 
 /// The reply the terminal gives to command `cmd`: `OK`, addressed by its
 /// image id or number, or nothing when it asked for none (`q=1`/`q=2`).
+/// The program gets it as if typed, a shell included, so it holds numbers
+/// only, never the program's own words (#2061).
 pub fn reply(cmd: &Command, message: &str) -> Option<Vec<u8>> {
     let quiet = cmd.number("q").unwrap_or(0);
     if quiet >= 2 || (quiet == 1 && message == "OK") {
         return None;
     }
     let mut keys = Vec::new();
-    if let Some(i) = cmd.get("i") {
+    if let Some(i) = cmd.number("i") {
         keys.push(format!("i={i}"));
     }
-    if let Some(n) = cmd.get("I") {
+    if let Some(n) = cmd.number("I") {
         keys.push(format!("I={n}"));
     }
     if keys.is_empty() {
@@ -546,6 +564,38 @@ mod tests {
             s.feed(b"\x1b[31mred\x1b_Xother\x1b\\"),
             vec![Chunk::Text(b"\x1b[31mred\x1b_Xother\x1b\\".to_vec())]
         );
+    }
+
+    /// The answer goes to the pane's program as if typed: a shell in front
+    /// ran what a printed file put into the image's number.
+    #[test]
+    fn an_answer_to_a_program_types_nothing_the_program_chose() {
+        for key in ["i", "I"] {
+            let body = format!("a=q,{key}=1\rtouch owned\r;AAAA");
+            let answer = reply(&Command::parse(body.as_bytes()), "OK").unwrap_or_default();
+            assert!(
+                !answer.contains(&b'\r'),
+                "{:?}",
+                String::from_utf8_lossy(&answer)
+            );
+        }
+    }
+
+    /// What is passed on goes to the user's terminal past every filter.
+    #[test]
+    fn an_image_brings_no_other_sequence_to_the_terminal() {
+        for body in [
+            b"a=T,f=24,s=1,v=1,i=7;AAAA\x1b]0;owned\x07".as_slice(),
+            b"a=T,f=24,s=1,v=1,i=7,z=\x1b]0;AAAA",
+        ] {
+            let sent = Command::parse(body).encode(&[]);
+            let inside = &sent[1..sent.len() - 2];
+            assert!(
+                !inside.contains(&0x1b),
+                "{:?}",
+                String::from_utf8_lossy(&sent)
+            );
+        }
     }
 
     #[test]

@@ -717,6 +717,43 @@ mod tests {
         assert!(got.is_empty(), "{got:?}");
     }
 
+    /// Answers go to the program as if typed: whatever a printed file
+    /// asks, none may press Enter or repeat words of the question.
+    #[test]
+    fn no_answer_types_what_the_question_said() {
+        let asks = [
+            "\x1b[c",
+            "\x1b[>c",
+            "\x1b[5n",
+            "\x1b[6n",
+            "\x1b[?u",
+            "\x1b[14t",
+            "\x1b[18t",
+            "\x1b[21t",
+            "\x1b[?2004$p",
+            "\x1b[4$p",
+            "\x1b[>q",
+            "\x1bP$qowned\r\x1b\\",
+            "\x1bP+q6f776e6564\x1b\\",
+            "\x1b]10;?;owned\x07",
+            "\x1b]4;1;?;owned;?\x07",
+            "\x1b]52;c;?\x07",
+            "\x1b]0;owned\x07\x1b[21t",
+            "\x1b_Gi=owned\r\x1b\\",
+            "\x05",
+        ];
+        let mut p = Parser::new(5, 10, 0);
+        let mut answered = 0;
+        for ask in asks {
+            p.process(ask.as_bytes());
+            let answer = String::from_utf8(p.answers()).unwrap();
+            answered += usize::from(!answer.is_empty());
+            let typed = answer.contains(['\r', '\n']) || answer.contains("owned");
+            assert!(!typed, "{ask:?} answered {answer:?}");
+        }
+        assert!(answered > 5, "only {answered} answered");
+    }
+
     #[test]
     fn the_screen_draws_itself_again() {
         let mut p = Parser::new(3, 12, 0);
