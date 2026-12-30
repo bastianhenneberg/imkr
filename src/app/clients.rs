@@ -903,6 +903,24 @@ mod tests {
         while ServerMsg::read_from(&mut far_ends[0]).unwrap().is_some() {}
     }
 
+    /// macOS refuses to set a timeout on a connection whose other end is
+    /// closed. Taking one is no error for that, and what was said on it
+    /// counts.
+    #[test]
+    fn what_a_client_said_before_it_left_is_still_done() {
+        for _ in 0..20 {
+            let (mut app, events) = App::for_test();
+            let (mut far_end, stream) = UnixStream::pair().unwrap();
+            ClientMsg::KillServer.write_to(&mut far_end).unwrap();
+            drop(far_end);
+            app.connect(stream).unwrap();
+            while !app.conns.is_empty() {
+                app.handle(events.recv_timeout(Duration::from_secs(5)).unwrap());
+            }
+            assert!(app.quit);
+        }
+    }
+
     /// What a new size has cleared goes with the next frame: a client that
     /// reads nothing is not sent it for every size another terminal takes.
     #[test]

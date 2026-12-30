@@ -91,7 +91,6 @@ impl Outbox {
         stream: UnixStream,
         ready: impl Fn() + Send + 'static,
     ) -> io::Result<Self> {
-        stream.set_write_timeout(Some(WRITE_WITHIN.min(stalled)))?;
         let (frames, queue) = channel();
         let flow = Arc::new(Flow::default());
         let writing = Arc::clone(&flow);
@@ -178,7 +177,8 @@ fn encoded(msg: &ServerMsg) -> io::Result<Vec<u8>> {
 
 /// The thread of an outbox: writes each frame of `queue`, until there are
 /// no more or the client is given up. Then the connection is shut, which
-/// ends its reader as well and tells the main loop.
+/// ends its reader as well and tells the main loop. A client may be gone
+/// before the first frame: macOS then refuses the timeout already.
 fn write_out(
     stream: &UnixStream,
     queue: &Receiver<Vec<u8>>,
@@ -186,12 +186,16 @@ fn write_out(
     stalled: Duration,
     ready: impl Fn(),
 ) {
-    for frame in queue {
-        if write_frame(stream, &frame, flow, stalled, &ready).is_err() {
-            flow.break_off();
-            let _ = stream.shutdown(Shutdown::Both);
-            return;
-        }
+    let written = stream
+        .set_write_timeout(Some(WRITE_WITHIN.min(stalled)))
+        .and_then(|()| {
+            queue
+                .iter()
+                .try_for_each(|frame| write_frame(stream, &frame, flow, stalled, &ready))
+        });
+    if written.is_err() {
+        flow.break_off();
+        let _ = stream.shutdown(Shutdown::Both);
     }
 }
 
