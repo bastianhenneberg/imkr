@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- A client on another machine whose line goes silent (a laptop asleep, a network gone without a word)
+  no longer freezes the session for everybody else (#2054): the server waits for no client any more. A
+  client that is slow to read gets fewer frames, one that takes nothing for 30 seconds is disconnected.
+
 ## 0.21.227 — 2026-12-30
 
 - What another session or the machine's watcher wrote is always taken up (#2051): two changes right after

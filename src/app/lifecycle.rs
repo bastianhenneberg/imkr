@@ -37,6 +37,10 @@ const FRAME: Duration = Duration::from_millis(8);
 /// How often agents, hooks, git and files are looked at while busy.
 const UPKEEP: Duration = Duration::from_millis(100);
 
+/// How long the clients have to take what they were sent before the server
+/// ends or becomes another binary.
+const LAST_WRITE: Duration = Duration::from_secs(1);
+
 /// Whether `event` comes from the user or a client, to be drawn at once
 /// and looked at (the upkeep) right after. Not program output, and not a
 /// connection that only asks for the pane list: the machine's watcher
@@ -46,6 +50,7 @@ fn is_input(event: &AppEvent, attached: &[Client]) -> bool {
     match event {
         AppEvent::PtyOutput
         | AppEvent::ClientConnected(_)
+        | AppEvent::ClientReady
         | AppEvent::ClientMsg(_, ClientMsg::Request(Request::List)) => false,
         // An attached client going away changes the screen.
         AppEvent::ClientGone(id) => attached.iter().any(|c| c.id == *id),
@@ -470,9 +475,10 @@ impl App {
         if app.config.notifications == Notifications::System {
             crate::desktop::send_before_exit(app.desktop.finish(Instant::now()));
         }
-        for mut client in app.clients.drain(..) {
+        for client in &app.clients {
             let _ = client.send(&ServerMsg::Exited);
         }
+        app.write_clients_out();
         for link in &app.old_sockets {
             let _ = std::fs::remove_file(link);
         }
@@ -911,6 +917,21 @@ impl App {
         ));
     }
 
+    /// Waits until every client has what it was sent, `LAST_WRITE` at most
+    /// for all. One still behind is let go: the next binary, or the end,
+    /// would cut a message in two.
+    fn write_clients_out(&mut self) {
+        let start = Instant::now();
+        self.clients.retain(|client| {
+            let left = LAST_WRITE.saturating_sub(start.elapsed());
+            let written = client.outbox.drain(left);
+            if !written {
+                let _ = client.stream.shutdown(std::net::Shutdown::Both);
+            }
+            written
+        });
+    }
+
     /// Becomes the binary at `exe` with the session kept, see `upgrade`.
     /// Returns only if that fails.
     pub(super) fn upgrade(&mut self, exe: &std::path::Path) {
@@ -934,6 +955,7 @@ impl App {
                 eprintln!("update: pane {id} drops {left} bytes of input its program did not read");
             }
         }
+        self.write_clients_out();
         let clients: Vec<_> = self
             .clients
             .iter()
@@ -1225,6 +1247,9 @@ impl App {
         let back = self.workspace;
         clients.sort_by_key(|c| Some(c.id) == self.active);
         clients.retain_mut(|client| {
+            if client.outbox.behind() {
+                return true;
+            }
             client.workspace = self.view(client.workspace);
             self.sidebar_tab = client.sidebar_tab;
             if client.terminal.draw(|frame| self.draw(frame)).is_err() {
@@ -1343,6 +1368,28 @@ impl App {
 #[cfg(test)]
 mod tests {
     use crate::protocol;
+
+    /// An update, or the end, waits a moment for what the clients were
+    /// sent. One that takes nothing is let go, the others stay.
+    #[test]
+    fn a_client_that_takes_nothing_is_let_go_before_an_update() {
+        use std::os::unix::net::UnixStream;
+
+        use crate::protocol::ServerMsg;
+        let (mut app, _rx) = super::App::for_test();
+        let (_stuck, first) = UnixStream::pair().unwrap();
+        let (_reads, second) = UnixStream::pair().unwrap();
+        for (id, stream) in [(1, first), (2, second)] {
+            app.conns.insert(id, stream);
+            app.attach(id, false).unwrap();
+        }
+        // More than a socket holds.
+        let large = ServerMsg::Output(vec![b'x'; 2 << 20]);
+        app.client_mut(1).unwrap().send(&large).unwrap();
+        app.write_clients_out();
+        let left: Vec<_> = app.clients.iter().map(|c| c.id).collect();
+        assert_eq!(left, [2]);
+    }
 
     /// A queue that never runs dry, as from a client whose input never
     /// ends, still lets the screen be drawn once `FRAME` is over.

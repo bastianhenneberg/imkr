@@ -26,7 +26,7 @@ impl App {
         };
         client.size = Rect::new(0, 0, cols, rows);
         // Redrawn even at the same size: its screen may hold anything.
-        client.terminal = Client::terminal_for(&client.stream, Rect::default())?;
+        client.terminal = Client::terminal_for(&client.outbox, Rect::default())?;
         self.fit_screen(false);
         Ok(())
     }

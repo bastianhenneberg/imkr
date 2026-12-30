@@ -18,6 +18,7 @@ mod mail;
 mod marks;
 mod menus;
 mod notices;
+mod outbox;
 mod overlays;
 mod panes;
 mod picker;
@@ -63,6 +64,8 @@ use crate::theme;
 use crate::upgrade;
 use crate::workspace::Workspace;
 
+use self::outbox::Outbox;
+
 /// Seconds since 1970.
 fn unix_now() -> u64 {
     std::time::SystemTime::now()
@@ -87,6 +90,9 @@ pub enum AppEvent {
         std::result::Result<(upgrade::MovedWindow, Vec<OwnedFd>), String>,
     ),
     ClientGone(ClientId),
+    /// A client that was behind took what it was sent: what it missed can
+    /// be drawn, see `outbox`.
+    ClientReady,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -917,7 +923,10 @@ type Placements = HashMap<(u32, u32), (u16, u16, u16, u16)>;
 /// output is sent to the client instead of being written to a tty.
 struct Client {
     id: ClientId,
+    /// The connection, for handing it over. Written to only through
+    /// `outbox`.
     stream: UnixStream,
+    outbox: Outbox,
     /// Drawn at the shared screen size, `App::screen`, which is never larger
     /// than `size`.
     terminal: Terminal<CrosstermBackend<FrameSink>>,
@@ -949,11 +958,11 @@ impl Client {
     /// A terminal of exactly `screen`'s size. It never asks a tty for its
     /// size, the server has none, the client reports it instead.
     fn terminal_for(
-        stream: &UnixStream,
+        outbox: &Outbox,
         screen: Rect,
     ) -> io::Result<Terminal<CrosstermBackend<FrameSink>>> {
         let sink = FrameSink {
-            stream: stream.try_clone()?,
+            outbox: outbox.clone(),
             buf: Vec::new(),
         };
         Terminal::with_options(
@@ -964,15 +973,15 @@ impl Client {
         )
     }
 
-    fn send(&mut self, msg: &ServerMsg) -> io::Result<()> {
-        msg.write_to(&mut self.stream)
+    fn send(&self, msg: &ServerMsg) -> io::Result<()> {
+        self.outbox.push(msg)
     }
 }
 
 /// Collects what ratatui writes and sends it to the client as one
 /// `ServerMsg::Output` frame per flush.
 struct FrameSink {
-    stream: UnixStream,
+    outbox: Outbox,
     buf: Vec<u8>,
 }
 
@@ -986,7 +995,8 @@ impl Write for FrameSink {
         if self.buf.is_empty() {
             return Ok(());
         }
-        ServerMsg::Output(std::mem::take(&mut self.buf)).write_to(&mut self.stream)
+        self.outbox
+            .push(&ServerMsg::Output(std::mem::take(&mut self.buf)))
     }
 }
 

@@ -19,6 +19,7 @@ use crate::sidebar;
 use crate::upgrade;
 
 use super::inflow::{Counted, Inflow};
+use super::outbox::Outbox;
 use super::{App, AppEvent, Client, ClientId, HookPanes, Mode, list_key_char, outside, unix_now};
 
 /// Reads a moved window and the descriptors of its ptys that follow it on
@@ -124,10 +125,7 @@ impl App {
             }
             AppEvent::ClientMsg(id, ClientMsg::Request(request)) => {
                 let reply = self.request(request);
-                match self.conns.get_mut(&id) {
-                    Some(stream) => ServerMsg::Reply(reply).write_to(stream).map_err(Into::into),
-                    None => Ok(()),
-                }
+                self.reply(id, reply)
             }
             AppEvent::ClientMsg(id, ClientMsg::Event(event)) if self.client_mut(id).is_some() => {
                 self.active = Some(id);
@@ -148,11 +146,10 @@ impl App {
             AppEvent::ClientMsg(..) => Ok(()),
             AppEvent::MoveIn(id, window) => {
                 let reply = window.and_then(|(window, fds)| self.move_in(window, fds));
-                match self.conns.get_mut(&id) {
-                    Some(stream) => ServerMsg::Reply(reply).write_to(stream).map_err(Into::into),
-                    None => Ok(()),
-                }
+                self.reply(id, reply)
             }
+            // Drawn after this, as after any event.
+            AppEvent::ClientReady => Ok(()),
             AppEvent::ClientGone(id) => {
                 self.conns.remove(&id);
                 if let Some(inflow) = self.inflows.remove(&id) {
@@ -299,6 +296,18 @@ impl App {
         Ok(())
     }
 
+    /// Answers a request of connection `id`. An attached client gets it
+    /// through its outbox, between two frames and not within one.
+    fn reply(&mut self, id: ClientId, reply: protocol::Reply) -> Result<()> {
+        let reply = ServerMsg::Reply(reply);
+        if let Some(client) = self.client_mut(id) {
+            client.send(&reply)?;
+        } else if let Some(stream) = self.conns.get_mut(&id) {
+            reply.write_to(stream)?;
+        }
+        Ok(())
+    }
+
     /// Attaches connection `id`, next to the clients attached already, or
     /// in their place with `alone`. Its size comes with its first resize.
     pub(super) fn attach(&mut self, id: ClientId, alone: bool) -> Result<()> {
@@ -319,11 +328,16 @@ impl App {
         if self.clients.is_empty() && self.agent_start.is_none() {
             self.mode = Mode::Normal;
         }
-        let terminal = Client::terminal_for(&stream, self.screen)?;
-        let stream_of_client = stream.try_clone()?;
+        let events = self.events.clone();
+        let outbox = Outbox::new(stream.try_clone()?, move || {
+            let _ = events.send(AppEvent::ClientReady);
+        })?;
+        let terminal = Client::terminal_for(&outbox, self.screen)?;
+        let ssh_client = ssh_client_of(&stream);
         self.clients.push(Client {
             id,
             stream,
+            outbox,
             terminal,
             size: self.screen,
             caps: Caps::default(),
@@ -333,7 +347,7 @@ impl App {
             workspace: self.workspace,
             sidebar_tab: self.sidebar_tab,
             typed_at: None,
-            ssh_client: ssh_client_of(&stream_of_client),
+            ssh_client,
         });
         self.run_hooks("attach", Vec::new());
         if self.clients.len() == 1 && (!self.resume_later.is_empty() || self.resume_note.is_some())
@@ -355,7 +369,7 @@ impl App {
 
     /// Detaches client `id`; the others stay.
     pub(super) fn detach(&mut self, id: ClientId) {
-        if let Some(mut client) = self.take_client(id) {
+        if let Some(client) = self.take_client(id) {
             let _ = client.send(&ServerMsg::Detached);
             self.fit_screen(false);
             self.run_hooks("detach", Vec::new());
@@ -650,7 +664,7 @@ impl App {
             // for its size. A new terminal draws everything again.
             let rebuilt = client
                 .send(&ServerMsg::Output(out))
-                .and_then(|()| Client::terminal_for(&client.stream, screen));
+                .and_then(|()| Client::terminal_for(&client.outbox, screen));
             match rebuilt {
                 Ok(terminal) => {
                     client.terminal = terminal;
