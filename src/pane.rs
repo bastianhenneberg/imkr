@@ -100,6 +100,15 @@ const SHOWN_TAIL: usize = 40;
 /// after the message they prove has been answered for.
 const PROMPTS_KEPT: usize = 8;
 
+/// A prompt an agent said it took.
+pub struct Submitted {
+    /// `Pane::prompts` with it.
+    pub count: u64,
+    /// `Pane::turns` when it was taken.
+    pub turns: u64,
+    pub text: String,
+}
+
 /// Whether the end of `typed` still stands in `screen`, a piece of the
 /// screen: that is what an Enter the program swallowed looks like.
 ///
@@ -431,12 +440,16 @@ pub struct Pane {
     /// turn ending — a bee whose briefing never arrived was reported
     /// done (`App::no_turn_yet`).
     addressed: Cell<bool>,
-    /// The prompts the agent said it took, newest last, with the count it
-    /// had when it took each. `Pane::prompts` alone cannot say whether a
-    /// *particular* message went off — an agent raises it with
-    /// continuations of its own — so what it took is kept here and
-    /// compared against what was typed. Only the newest `PROMPTS_KEPT`.
-    pub submitted: Vec<(u64, String)>,
+    /// The prompts the agent said it took, newest last. `Pane::prompts`
+    /// alone cannot say whether a *particular* message went off — an agent
+    /// raises it with continuations of its own — so what it took is kept
+    /// here and compared against what was typed. Only the newest
+    /// `PROMPTS_KEPT`.
+    pub submitted: Vec<Submitted>,
+    /// How many turns the agent has said it ended (its `Stop` and
+    /// `StopFailure` hooks). Counts up only: whoever waits for the end of a
+    /// turn sees one that was over before they looked (`imkr msg --wait`).
+    pub turns: u64,
     /// Why its hook said the agent failed, e.g. "limit reached".
     pub failure: Option<String>,
     /// The agent's session id from its hooks, e.g. for `claude --resume`.
@@ -774,6 +787,7 @@ impl Pane {
         pane.failure.clone_from(&from.failure);
         pane.asks.clone_from(&from.asks);
         pane.transcript.clone_from(&from.transcript);
+        pane.turns = from.turns;
         // Mail its agent has not shown it acted on travels, unlike
         // `takes_mail`: dropping it would drop a message.
         pane.handed.clone_from(&from.handed);
@@ -825,6 +839,7 @@ impl Pane {
             failure: self.failure.clone(),
             asks: self.asks.clone(),
             transcript: self.transcript.clone(),
+            turns: self.turns,
             title: parser.screen().title(),
             remote: self.remote_agent(),
             takes_mail: self.takes_mail,
@@ -870,6 +885,7 @@ impl Pane {
             fresh_start: false,
             addressed: Cell::new(false),
             submitted: Vec::new(),
+            turns: 0,
             draft: Cell::new(None),
             draft_length: Cell::new(Some(0)),
             keyed: Cell::new(None),
@@ -1444,8 +1460,11 @@ impl Pane {
         self.fresh_start = false;
         self.addressed.set(true);
         if let Some(prompt) = prompt {
-            let seen = self.prompts;
-            self.submitted.push((seen, prompt));
+            self.submitted.push(Submitted {
+                count: self.prompts,
+                turns: self.turns,
+                text: prompt,
+            });
             let over = self.submitted.len().saturating_sub(PROMPTS_KEPT);
             self.submitted.drain(..over);
         }

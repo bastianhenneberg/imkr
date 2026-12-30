@@ -529,7 +529,7 @@ Agents in imkr can find, read and message each other, on this machine and on the
 ```bash
 imkr agents --all                                  # every agent with its address
 imkr msg server:api/claude "The API returns 409 on duplicates now, please update the client."
-imkr msg --wait api/3 "Which port does the dev server use?"   # waits, prints its screen
+imkr msg --wait api/3 "Which port does the dev server use?"   # waits, prints its answer
 imkr msg server:api/claude < handover.md                       # a long text from stdin
 ```
 
@@ -537,6 +537,21 @@ An address is `machine:session/pane`; in the own session a pane number, name or 
 enough. Each message says who sent it and how to answer. `imkr skill` prints the guide for
 agents, `imkr skill --install` puts it into Claude Code's skills, so the agents use it on their
 own. `imkr read server:api/3` shows another agent's screen, on any machine.
+
+**`--wait` waits for the answer.** It is over when the agent has ended the turn it worked on the
+message in, and jobs it left running in the background are waited for too. stdout is the answer
+alone, whole, as it stands in the agent's conversation (Claude Code and Codex); of any other agent
+it is what the screen shows. Everything else goes to stderr, so a script can use it:
+
+| Exit code | What happened | stdout |
+|---|---|---|
+| 0 | the agent is done | its answer |
+| 1 | it failed or ended, the message did not arrive, or 30 minutes passed | nothing |
+| 2 | it asks something and waits for you | the question |
+
+On another machine it is the same, over ssh. If that connection breaks while waiting, `imkr msg`
+says that the message is there and does not send it again. A message that went into the outbox, to
+a contact or onto a keeper's board has no answer to wait for: exit 1, and the reason on stderr.
 
 ### How a message reaches an agent
 
@@ -877,6 +892,11 @@ carried it, or it says it works (an agent without hooks: its input line emptied)
 that stays in the input line for 40 seconds, Enter sent again included, ends spawn with exit 1
 and `has not begun`, where to look and the Enter to send; the session runs on (#1814). `--account NAME` starts the bee in that account — a used-up default
 account does not stop the keeper from starting the next bee.
+
+A script that starts bees gives each call an ID of its own: `--request-id nightly-42`. When the
+answer got lost, on a broken ssh connection for example, the same call made again prints the bee
+that ID started instead of starting a second one or failing on the name. Two such calls at once
+start one bee, too. An ID is remembered for a week, and stands for one name.
 
 Keeper and bee are pane 0 of window 1: the agent is typed into the session's first shell, which
 waits under it. So its address is `machine:NAME/0`, and it can move to another account like any

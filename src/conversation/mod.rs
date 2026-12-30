@@ -62,10 +62,6 @@ pub struct Conversation {
 impl Conversation {
     /// The conversation in the transcript at `path`, its latest part with
     /// the words uncut. Needs no server.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "for `imkr msg --wait`, which comes on top")
-    )]
     pub fn open(path: &Path) -> Result<Self> {
         let file = open(path)?;
         // An answer is looked for in here: the turn may lie far back.
@@ -146,10 +142,6 @@ impl Conversation {
     /// was delivered, imkr's header included; line breaks do not matter. Of
     /// several times the latest counts. `None` when the agent was not given
     /// it, or has said nothing yet.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "for `imkr msg --wait`, which comes on top")
-    )]
     pub fn answer_to(&self, text: &str, since_ms: u64) -> Option<Answer> {
         // The caller may know the second only.
         let since = since_ms / 1000 * 1000;

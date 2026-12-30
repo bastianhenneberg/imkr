@@ -223,7 +223,8 @@ For scripts and agents:
                 mark a session (this one without a name) as a keeper's
                 afterwards, or take the mark off
   spawn NAME --brief FILE|- [--role ROLE[+ROLE…]] [--host H] [--dir REPO]
-        [--worktree] [--task N] [--keeper K] [--account A] [--json]
+        [--worktree] [--task N] [--keeper K] [--account A]
+        [--request-id ID] [--json]
                 a bee: session NAME with the default agent (in a new git
                 worktree NAME with --worktree), which gets the briefing as
                 its first message from this pane once it is ready, the
@@ -241,7 +242,10 @@ For scripts and agents:
                 typed: exit 1. One whose briefing stays unsent in its
                 input line for 40 s (Enter sent again included) has not
                 begun: exit 1, and what to send. A --dir that is not
-                there (~ is the target machine's home) starts nothing
+                there (~ is the target machine's home) starts nothing.
+                --request-id: called again with the same ID (letters,
+                digits, - and _), as its answer was lost, it prints the
+                bee that ID started and starts none; kept for a week
   spawn NAME --role reviewer[+ROLE…] --commits A..B [--level kurz|voll]
         [--print] [--dir REPO] [--brief FILE|-] [same options]
                 a review bee (alias pruefer): imkr fixes the range to its
@@ -326,7 +330,10 @@ For scripts and agents:
                                         own word and fails if it never comes,
                                         and you are told if a message has not
                                         arrived in ten minutes; --wait waits
-                                        for it to finish and prints its screen
+                                        until its agent is done and prints the
+                                        answer alone: exit 0 answered, 1 failed
+                                        or not arrived, 2 it asks something, the
+                                        question on stdout; the rest on stderr
   skill [keeper] [--install]            the guide for agents driving imkr (or
                                         the keeper's), or install them as Claude
                                         Code skills (an existing keeper skill stays)

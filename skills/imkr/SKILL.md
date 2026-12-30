@@ -37,9 +37,12 @@ imkr conversation api/claude       # what it and its user said, from its transcr
 
 ```bash
 imkr msg server:api/3 "The API now returns 409 on duplicates, please update the client."
-imkr msg --wait api/claude "Which port does the dev server use?"   # waits, prints its screen
+imkr msg --wait api/claude "Which port does the dev server use?"   # waits, prints its answer
 imkr msg server:api/3 < handover.md          # a long text: on stdin, no quoting needed
 ```
+
+`--wait` prints the answer alone and says by its exit code how it ended: 0 answered, 1 failed or
+not arrived (why is on stderr), 2 the agent asks something, with the question on stdout.
 
 Claude Code with imkr's hooks gets the message without anything being typed: its own hook
 hands it over at the end of a turn or with the user's next prompt. Every other agent gets it

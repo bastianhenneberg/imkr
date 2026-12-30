@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::client;
 use crate::layout::PaneId;
 use crate::protocol::{self, Request};
+use crate::spawn_request::Claim;
 
 /// What marks a keeper's session in every list, in the keeper's colour.
 pub const MARK: &str = "⚑";
@@ -259,8 +260,9 @@ pub(crate) enum Ready {
 }
 
 /// How a bee's start ended, as `finish_spawn` tells it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Start {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Start {
     /// It took its briefing.
     Began,
     /// It asks something first, or never showed it was ready: nothing
@@ -1101,7 +1103,7 @@ pub fn spawn(args: &[String], host: Option<String>) -> Result<()> {
     use crate::cli::{take_flag, take_value};
     const USAGE: &str = "usage: imkr spawn NAME --brief FILE|- [--role ROLE[+ROLE…]] [--host H] \
                          [--dir REPO] [--worktree] [--task N] [--keeper K] [--account A] \
-                         [--json]\n       \
+                         [--request-id ID] [--json]\n       \
                          imkr spawn NAME --role reviewer[+ROLE…] --commits A..B \
                          [--level kurz|voll] [--dir REPO] [--brief FILE|-] [--print] \
                          [same options]";
@@ -1139,6 +1141,7 @@ pub fn spawn(args: &[String], host: Option<String>) -> Result<()> {
     let keeper = take_value(&mut rest, "--keeper")?;
     let account = take_value(&mut rest, "--account")?;
     let json = take_flag(&mut rest, "--json");
+    let request = take_value(&mut rest, "--request-id")?;
     // Passed on from the keeper's machine: it keeps the record.
     let given = take_value(&mut rest, "--from")?;
     // Without --account a bee runs the agent its role suggests, else that
@@ -1201,21 +1204,56 @@ pub fn spawn(args: &[String], host: Option<String>) -> Result<()> {
         agent_from,
         inherited,
         suggested,
+        request,
     };
     // Only the briefing: nothing started, nothing recorded.
     if let Some(review) = spawn.review.as_ref().filter(|r| r.print) {
         return print_review(&spawn, review, host.as_deref());
     }
-    let (bee, start, chosen) = match &host {
-        Some(host) => spawn_there(&spawn, host)?,
-        None => spawn_here(&spawn)?,
-    };
-    finish_spawn(&spawn, bee, start, chosen)
+    let host = host.as_deref();
+    match &spawn.request {
+        Some(id) => start_once(&spawn, host, id),
+        None => finish_spawn(&spawn, start_bee(&spawn, host)?, false),
+    }
+}
+
+/// Starts the bee, here or on `host`.
+fn start_bee(spawn: &Spawn, host: Option<&str>) -> Result<Spawned> {
+    match host {
+        Some(host) => spawn_there(spawn, host),
+        None => spawn_here(spawn),
+    }
+}
+
+/// Starts the bee unless a call with the same request `id` did.
+fn start_once(spawn: &Spawn, host: Option<&str>, id: &str) -> Result<()> {
+    let name = &spawn.name;
+    let claim = Claim::take(&crate::persist::state_dir()?, id, name)?;
+    if let Some(spawned) = claim.spawned() {
+        eprintln!("request {id} started this bee before: nothing started now");
+        return finish_spawn(spawn, spawned.clone(), true);
+    }
+    let taken = host.is_none() && session_taken(name);
+    if taken && claim.broke_off() {
+        bail!(
+            "request {id} broke off while it started {name}: its session is there, nothing \
+             started now. `imkr read {name}/0` shows how far it came"
+        );
+    }
+    // A name taken by another is refused below; that is no start of ours.
+    if !taken {
+        claim.begin()?;
+    }
+    let spawned = start_bee(spawn, host)?;
+    claim.finish(&spawned)?;
+    finish_spawn(spawn, spawned, false)
 }
 
 /// After a bee started: recorded for the keeper, unless passed on, and
 /// told — as JSON, or its address with the agent and account chosen.
-fn finish_spawn(spawn: &Spawn, bee: Bee, start: Start, chosen: Option<String>) -> Result<()> {
+/// `again`: an earlier call with the same request id started it.
+fn finish_spawn(spawn: &Spawn, spawned: Spawned, again: bool) -> Result<()> {
+    let Spawned { bee, start, chosen } = spawned;
     let Spawn {
         mine,
         json,
@@ -1234,7 +1272,7 @@ fn finish_spawn(spawn: &Spawn, bee: Bee, start: Start, chosen: Option<String>) -
         if spawn.keeper.is_some() || protocol::caller().is_some() {
             mark_spawner(&keeper);
         }
-        if start != Start::Asking {
+        if start != Start::Asking && !again {
             crate::cli::note_sent(&bee.address, &brief_message(&bee.brief, task));
         }
     }
@@ -1343,11 +1381,20 @@ struct Spawn {
     inherited: Option<String>,
     /// The agent its roles suggest, to say so when it is taken.
     suggested: Option<String>,
+    /// The caller's name for this call (`--request-id`), which starts one
+    /// bee however often it is made.
+    request: Option<String>,
 }
 
-/// A bee started, whether its agent asks something before it takes the
-/// briefing, and the account chosen for it, to say.
-type Spawned = (Bee, Start, Option<String>);
+/// A bee started.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Spawned {
+    pub bee: Bee,
+    /// Whether its agent asks something before it takes the briefing.
+    pub start: Start,
+    /// The account chosen for it, to say.
+    pub chosen: Option<String>,
+}
 
 /// Takes `--commits`, `--level` and `--print` out of `rest`: a review
 /// bee's options, refused unless the roles include `reviewer`. A reviewer
@@ -1445,7 +1492,7 @@ fn print_review(spawn: &Spawn, review: &Review, host: Option<&str>) -> Result<()
             task_text.as_deref(),
         );
         let out = client::remote_output(host, &there, &with_roles(&spawn.roles, &spawn.text))
-            .map_err(|e| too_old(host, e))?;
+            .map_err(|e| too_old(host, "--role", e))?;
         print!("{out}");
         return Ok(());
     }
@@ -1517,12 +1564,19 @@ fn spawn_there(spawn: &Spawn, host: &str) -> Result<Spawned> {
             there.extend(["--account", account]);
         }
     }
+    if let Some(id) = &spawn.request {
+        there.extend(["--request-id", id]);
+    }
     // A review briefing is made over there: the roles go along with the
     // keeper's additions. Any other briefing has them in front already.
     let text = with_roles(&spawn.roles, &spawn.text);
     let out = client::remote_output(host, &there, &text).map_err(|e| {
-        if spawn.review.is_some() {
-            too_old(host, e)
+        // It prints its usage for an option it does not know.
+        let unknown = spawn.request.is_some() && e.to_string().contains("usage: imkr spawn");
+        if unknown {
+            too_old(host, "--request-id", e)
+        } else if spawn.review.is_some() {
+            too_old(host, "--role", e)
         } else {
             e
         }
@@ -1543,7 +1597,11 @@ fn spawn_there(spawn: &Spawn, host: &str) -> Result<Spawned> {
         at: crate::persist::now(),
     };
     let chosen = value["account"].as_str().map(|a| format!("{host}: {a}"));
-    Ok((bee, Start::from_json(&value), chosen))
+    Ok(Spawned {
+        bee,
+        start: Start::from_json(&value),
+        chosen,
+    })
 }
 
 /// A bee on this machine: its session started with the agent, and the
@@ -1600,7 +1658,7 @@ fn spawn_here(spawn: &Spawn) -> Result<Spawned> {
         brief,
         at: crate::persist::now(),
     };
-    Ok((bee, start, chosen))
+    Ok(Spawned { bee, start, chosen })
 }
 
 /// Where a bee here finds its briefing, and the directory it starts in:
@@ -1664,10 +1722,10 @@ fn review_args<'a>(
     }
 }
 
-/// An error from imkr on `host` that may not know `--role` yet.
-fn too_old(host: &str, error: anyhow::Error) -> anyhow::Error {
+/// An error from imkr on `host` that may not know `option` yet.
+fn too_old(host: &str, option: &str, error: anyhow::Error) -> anyhow::Error {
     error.context(format!(
-        "imkr on {host} may be too old for --role: `imkr hosts sync` updates it"
+        "imkr on {host} may be too old for {option}: `imkr hosts sync` updates it"
     ))
 }
 

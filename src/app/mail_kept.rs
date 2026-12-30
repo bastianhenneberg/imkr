@@ -155,6 +155,7 @@ impl App {
                 what: MailWhat::Message,
                 about: None,
                 why: None,
+                turns: None,
             });
         }
         let count = kept.mail.len();
@@ -362,6 +363,33 @@ mod tests {
     fn hand_over(app: &mut App, text: &str) {
         app.post_mail(0, "keeper", text, text);
         app.take_mail(0, false).unwrap();
+    }
+
+    /// `imkr msg --wait` goes by it: the turn with the message is over once
+    /// the agent has ended more turns than when it took it.
+    #[test]
+    fn a_taken_message_says_how_many_turns_its_agent_had_ended() {
+        let mut app = app_with_panes("turns", &[]);
+        let mut says = |event: &str, state| {
+            app.request(Request::Status {
+                pane: 0,
+                state: Some(state),
+                session: None,
+                transcript: None,
+                reason: None,
+                event: Some(event.into()),
+                prompt: None,
+                agent: None,
+                asks: None,
+            })
+            .unwrap();
+            hand_over(&mut app, event);
+            (app.panes[&0].turns, app.mail_log.last().unwrap().turns)
+        };
+        assert_eq!(says("UserPromptSubmit", AgentState::Working), (0, Some(0)));
+        assert_eq!(says("Stop", AgentState::Idle), (1, Some(1)));
+        assert_eq!(says("StopFailure", AgentState::Failed), (2, Some(2)));
+        assert_eq!(says("Notification", AgentState::Blocked), (2, Some(2)));
     }
 
     #[test]

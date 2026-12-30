@@ -51,7 +51,7 @@ fn tools() -> Value {
         },
         {
             "name": "imkr_message",
-            "description": "Sends a message to another agent, typed in once it is idle, never into a question it asks the user. The address is a pane number, name or program in this session, session/pane, or machine:session/pane (see imkr_agents). With wait, waits for its answer and returns its screen.",
+            "description": "Sends a message to another agent, typed in once it is idle, never into a question it asks the user. The address is a pane number, name or program in this session, session/pane, or machine:session/pane (see imkr_agents). With wait, waits until it is done and returns its answer, or the question it asks instead.",
             "inputSchema": { "type": "object", "required": ["to", "text"], "properties": {
                 "to": { "type": "string" },
                 "text": { "type": "string" },
@@ -312,6 +312,14 @@ fn call(tool: &str, args: &Value) -> (String, bool) {
     let mut text = String::from_utf8_lossy(&output.stdout)
         .trim_end()
         .to_owned();
+    // Beside an answer waited for stands only what became of the message.
+    if tool == "imkr_message" && args["wait"].as_bool() == Some(true) {
+        match output.status.code() {
+            Some(0) => return (text, false),
+            Some(crate::cli::ASKS) => return (format!("The agent asks:\n{text}"), false),
+            _ => {}
+        }
+    }
     let errors = String::from_utf8_lossy(&output.stderr);
     if !errors.trim().is_empty() {
         if !text.is_empty() {

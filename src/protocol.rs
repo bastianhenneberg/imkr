@@ -1519,6 +1519,12 @@ pub struct MailNote {
     /// Why it waits, with `what` held: `you are typing`, `working`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
+    /// With `what` taken or confirmed: how many turns its agent had ended
+    /// by then (`Pane::turns`). The turn that worked on the message is over
+    /// once it has ended more. `None` for an agent that does not say when
+    /// its turns end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turns: Option<u64>,
 }
 
 #[cfg(test)]

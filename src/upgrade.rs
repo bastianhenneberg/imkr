@@ -146,6 +146,9 @@ pub struct HandoverPane {
     /// The agent's transcript, see `Pane::transcript`.
     #[serde(default)]
     pub transcript: Option<PathBuf>,
+    /// The turns its agent ended, see `Pane::turns`.
+    #[serde(default)]
+    pub turns: u64,
     /// The terminal title the program set, see `Pane::title`.
     #[serde(default)]
     pub title: Option<String>,

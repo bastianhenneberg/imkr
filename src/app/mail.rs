@@ -8,7 +8,7 @@ use anyhow::Result;
 use crate::agent::{self, AgentState};
 use crate::config::Notifications;
 use crate::layout::PaneId;
-use crate::pane::Pane;
+use crate::pane::{Pane, Submitted};
 use crate::protocol::{self, Reply, Request};
 
 use super::conversation::closing_words;
@@ -330,9 +330,9 @@ pub(super) fn sender_place(from: &str) -> Option<(Option<String>, String, PaneId
 /// Whether one of the prompts an agent took carries what imkr typed, and
 /// so really went off.
 ///
-/// `submitted` are the prompts it said it took with the count it had at the
-/// time (`Pane::submitted`), `since` the count when the message was typed
-/// in: only prompts after it can be about it.
+/// `submitted` are the prompts it said it took (`Pane::submitted`), `since`
+/// the count when the message was typed in: only prompts after it can be
+/// about it.
 ///
 /// Counting alone is not enough. If imkr types a message in and the agent
 /// is restarted seconds later (an account switch), Claude Code comes back
@@ -344,10 +344,10 @@ pub(super) fn sender_place(from: &str) -> Option<(Option<String>, String, PaneId
 /// The restart is what loses the text; the count is what would hide it.
 /// Any prompt that is not ours does that, whoever wrote it — so the proof
 /// cannot be that a prompt happened.
-fn prompt_took(submitted: &[(u64, String)], since: u64, typed: &str) -> bool {
+fn prompt_taking<'a>(submitted: &'a [Submitted], since: u64, typed: &str) -> Option<&'a Submitted> {
     submitted
         .iter()
-        .any(|(seen, prompt)| *seen > since && crate::pane::shows_text(prompt, typed))
+        .find(|prompt| prompt.count > since && crate::pane::shows_text(&prompt.text, typed))
 }
 
 /// Why a message cannot be typed into a pane right now, if it cannot.
@@ -646,7 +646,7 @@ impl App {
             // The agent has it: nothing more to watch here.
             if took {
                 if e.seq != 0 {
-                    confirmed.push((e.pane, e.seq));
+                    confirmed.push((e.pane, e.seq, e.prompts, e.text.clone()));
                 }
                 reached.push(e.pane);
                 return false;
@@ -709,8 +709,12 @@ impl App {
                 p.note_addressed();
             }
         }
-        for (pane, seq) in confirmed {
-            self.note_became(pane, protocol::MailWhat::Confirmed, None, seq);
+        for (pane, seq, since, text) in confirmed {
+            // By the prompt that carried it: its turn may be over already.
+            let turns = self.panes.get(&pane).and_then(|pane| {
+                prompt_taking(&pane.submitted, since, &text).map(|prompt| prompt.turns)
+            });
+            self.note_arrived(pane, protocol::MailWhat::Confirmed, seq, turns);
         }
         for (pane, seq, from, text) in late {
             self.say_overdue(
@@ -898,6 +902,21 @@ impl App {
         }
     }
 
+    /// Notes that message `seq` reached the agent in `pane` (`what`: taken
+    /// or confirmed), which had ended `turns` turns by then.
+    fn note_arrived(
+        &mut self,
+        pane: PaneId,
+        what: protocol::MailWhat,
+        seq: u64,
+        turns: Option<u64>,
+    ) {
+        self.note_became(pane, what, None, seq);
+        if let Some(note) = self.mail_log.last_mut() {
+            note.turns = turns;
+        }
+    }
+
     pub(super) fn note_what(
         &mut self,
         pane: PaneId,
@@ -920,6 +939,7 @@ impl App {
             what,
             about: None,
             why: why.map(crate::plain::line),
+            turns: None,
         });
         let over = self.mail_log.len().saturating_sub(MAIL_LOG);
         self.mail_log.drain(..over);
@@ -992,7 +1012,7 @@ impl App {
         // alone said "taken" for a continuation the agent wrote itself.
         // Codex does that through its hooks too.
         if pane.says_prompts() || entered.speaks {
-            return prompt_took(&pane.submitted, entered.prompts, &entered.text);
+            return prompt_taking(&pane.submitted, entered.prompts, &entered.text).is_some();
         }
         if pane.takes_mail {
             return pane.prompts > entered.prompts;
@@ -1079,9 +1099,10 @@ impl App {
             // agent shows it survived the hand-over.
             p.handed.extend(taken.iter().cloned());
         }
+        let turns = self.panes.get(&pane).map(|p| p.turns);
         for mail in &taken {
             self.mail_held.remove(&mail.seq);
-            self.note_became(pane, protocol::MailWhat::Taken, None, mail.seq);
+            self.note_arrived(pane, protocol::MailWhat::Taken, mail.seq, turns);
         }
         if !taken.is_empty() {
             self.flash = Some(format!(
@@ -1529,13 +1550,14 @@ mod tests {
     use std::time::Duration;
 
     use crate::agent::AgentState;
+    use crate::pane::Submitted;
     use crate::protocol;
 
     use super::super::{KeeperTold, Waiting};
     use super::{
         ENTER_AGAIN, HOOK_WITHIN, MAIL_OVERDUE, WORK_COUNTS, board_ping, digest_line,
         drafting_seen, enter_again, enter_tries, enter_wait, fetches_mail, keeper_note,
-        long_wait_note, mail_hold, no_turn, prompt_took, sender_place, shell_hold, stop_word,
+        long_wait_note, mail_hold, no_turn, prompt_taking, sender_place, shell_hold, stop_word,
         tells_keeper, waits_for_hook,
     };
 
@@ -1613,7 +1635,17 @@ mod tests {
     /// the agent took has to carry the message.
     #[test]
     fn a_prompt_that_carries_none_of_the_message_is_no_proof_it_went_off() {
-        let took = prompt_took;
+        let took = |said: &[(u64, String)], since, typed: &str| {
+            let said: Vec<_> = said
+                .iter()
+                .map(|(count, text)| Submitted {
+                    count: *count,
+                    turns: 0,
+                    text: text.clone(),
+                })
+                .collect();
+            prompt_taking(&said, since, typed).is_some()
+        };
         let msg = "ENTSCHEIDUNG von Alice: die Weiche (a)/(b) ist beantwortet, nimm (b).";
         // The real case: the resume prompt after the restart. The count went
         // up — 2 against the 1 it had when the message was typed in — and

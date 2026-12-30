@@ -25,6 +25,13 @@
 - The first message to a fresh agent is never dropped in silence (#2055): a long one, shown as
   `[Pasted text #1 +N lines]`, whose Enter was lost was taken for sent. It is now said to be overdue
   like any other.
+- `imkr msg --wait` waits for the turn that worked on the message and prints its answer from the
+  agent's conversation, whole (#763). The exit code says how it ended: 0 answered, 1 failed or not
+  arrived, 2 the agent asks something, with the question on stdout. **Changed:** stdout used to be
+  the receipt and the agent's screen; now it is the answer alone, and the receipt goes to stderr.
+  Where no answer can be waited for (outbox, a contact, a keeper's board) it exits with 1.
+- `imkr spawn --request-id ID`: called again with the same ID, because the answer got lost, it
+  gives back the bee it started instead of starting a second one, also with `--host` (#763).
 
 ## 0.21.227 — 2026-12-30
 

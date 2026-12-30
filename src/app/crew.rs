@@ -905,6 +905,7 @@ mod tests {
             what,
             about: None,
             why: None,
+            turns: None,
         };
         assert!(exchanged(&note("laptop:imker/0", MailWhat::Message)));
         assert!(!exchanged(&note("alice", MailWhat::Message)));

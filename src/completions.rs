@@ -410,6 +410,7 @@ const COMMANDS: &[Command] = &[
             "--commits",
             "--level",
             "--print",
+            "--request-id",
         ],
         Nothing,
     ),

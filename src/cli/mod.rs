@@ -10,6 +10,7 @@ mod hooks;
 mod hosts;
 mod mail;
 mod msg;
+mod msg_wait;
 mod new;
 mod operator;
 mod pane;
@@ -37,6 +38,7 @@ pub use mail::mail;
 pub(crate) use mail::mail_line;
 pub(crate) use msg::note_sent;
 pub use msg::{cp, msg, outbox, overdue};
+pub(crate) use msg_wait::ASKS;
 pub use new::{Start, attach_pane, hosted, new, new_hosted, start, start_here};
 pub use operator::{explain, fleet, operator};
 pub use pane::{

@@ -598,6 +598,7 @@ mod tests {
             what,
             about: Some(about),
             why: None,
+            turns: None,
         };
         let mut notes = vec![note(0, 7, MailWhat::Overdue)];
         assert!(!delivery_warning_is_new(&notes, 0, 7));

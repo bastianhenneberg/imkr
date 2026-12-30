@@ -294,6 +294,7 @@ fn send_note(done: &SendDone, from: &str, text: &str, enter: bool) -> Option<pro
         what,
         about: None,
         why,
+        turns: None,
     })
 }
 
@@ -334,6 +335,10 @@ const PROMPT_EVENT: &str = "UserPromptSubmit";
 /// also after `/clear` and on resume), with no turn behind it yet
 /// (`Pane::fresh_start`).
 const START_EVENT: &str = "SessionStart";
+
+/// The hook events with which an agent says its turn is over
+/// (`Pane::turns`).
+const END_EVENTS: &[&str] = &["Stop", "StopFailure"];
 
 /// The account `tool:name` of this machine's store with the store, if
 /// it is logged in.
@@ -407,6 +412,9 @@ impl App {
                 }
                 if event.as_deref() == Some(PROMPT_EVENT) {
                     p.note_prompt(prompt);
+                }
+                if event.is_some_and(|event| END_EVENTS.contains(&event.as_str())) {
+                    p.turns += 1;
                 }
                 if session.is_some() {
                     p.session = session;
@@ -566,6 +574,9 @@ impl App {
                 let mut reply = serde_json::json!({
                     "pane": pane,
                     "input": p.input_line(),
+                    // The words of an agent whose conversation imkr cannot
+                    // read.
+                    "said": crate::pane::last_said(p.screen().screen()),
                 });
                 if styled || as_shown {
                     let read = crate::styled::read(&p.screen(), lines, as_shown);
@@ -898,7 +909,8 @@ impl App {
         } else {
             text.clone()
         };
-        self.post_mail(pane, from, &text, &format!("{header} {body}"));
+        let delivered = format!("{header} {body}");
+        self.post_mail(pane, from, &text, &delivered);
         let seq = self.mail_seq;
         self.deliver_mail();
         // Before the receipt: accepted means it outlives this server.
@@ -917,6 +929,9 @@ impl App {
             "seq": seq,
             "agent": agent,
             "unkept": unkept,
+            // As its agent reads it: what `imkr msg --wait` finds the
+            // answer by.
+            "delivered": delivered,
         }))
     }
 
@@ -995,6 +1010,13 @@ impl App {
                     // gone off, also from an agent whose turn is over before
                     // anybody looks.
                     "prompts": pane.prompts,
+                    // `imkr msg --wait`: the turns it said it ended, its
+                    // conversation to read the answer in, and why it failed.
+                    "turns": pane.turns,
+                    "transcript": pane.transcript,
+                    "failure": (self.shown_state(id) == Some(AgentState::Failed)
+                        || pane.reported == Some(AgentState::Failed))
+                    .then(|| pane.failure_reason()),
                     // A command line waits for its shell's prompt
                     // (`type_when_ready`): `imkr spawn` says the shell
                     // asks something instead of waiting for the agent.

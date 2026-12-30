@@ -640,13 +640,46 @@ accounts share the conversations; cache reads are left out. A local Ollama has n
 <p>Agents in imkr can find, read and message each other, on this machine and on the others:</p>
 <pre><code class="language-bash">imkr agents --all                                  # every agent with its address
 imkr msg server:api/claude &quot;The API returns 409 on duplicates now, please update the client.&quot;
-imkr msg --wait api/3 &quot;Which port does the dev server use?&quot;   # waits, prints its screen
+imkr msg --wait api/3 &quot;Which port does the dev server use?&quot;   # waits, prints its answer
 imkr msg server:api/claude &lt; handover.md                       # a long text from stdin
 </code></pre>
 <p>An address is <code>machine:session/pane</code>; in the own session a pane number, name or program is
 enough. Each message says who sent it and how to answer. <code>imkr skill</code> prints the guide for
 agents, <code>imkr skill --install</code> puts it into Claude Code's skills, so the agents use it on their
 own. <code>imkr read server:api/3</code> shows another agent's screen, on any machine.</p>
+<p><strong><code>--wait</code> waits for the answer.</strong> It is over when the agent has ended the turn it worked on the
+message in, and jobs it left running in the background are waited for too. stdout is the answer
+alone, whole, as it stands in the agent's conversation (Claude Code and Codex); of any other agent
+it is what the screen shows. Everything else goes to stderr, so a script can use it:</p>
+<table>
+<thead>
+<tr>
+<th>Exit code</th>
+<th>What happened</th>
+<th>stdout</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0</td>
+<td>the agent is done</td>
+<td>its answer</td>
+</tr>
+<tr>
+<td>1</td>
+<td>it failed or ended, the message did not arrive, or 30 minutes passed</td>
+<td>nothing</td>
+</tr>
+<tr>
+<td>2</td>
+<td>it asks something and waits for you</td>
+<td>the question</td>
+</tr>
+</tbody>
+</table>
+<p>On another machine it is the same, over ssh. If that connection breaks while waiting, <code>imkr msg</code>
+says that the message is there and does not send it again. A message that went into the outbox, to
+a contact or onto a keeper's board has no answer to wait for: exit 1, and the reason on stderr.</p>
 <h3 id="how-a-message-reaches-an-agent">How a message reaches an agent</h3>
 <p><strong>Claude Code and Codex with imkr's hooks get it without anything being typed.</strong> The hooks
 <code>imkr hooks --install</code> puts in fetch the waiting messages: at the end of a turn (<code>Stop</code>) they go
@@ -915,6 +948,10 @@ carried it, or it says it works (an agent without hooks: its input line emptied)
 that stays in the input line for 40 seconds, Enter sent again included, ends spawn with exit 1
 and <code>has not begun</code>, where to look and the Enter to send; the session runs on (#1814). <code>--account NAME</code> starts the bee in that account — a used-up default
 account does not stop the keeper from starting the next bee.</p>
+<p>A script that starts bees gives each call an ID of its own: <code>--request-id nightly-42</code>. When the
+answer got lost, on a broken ssh connection for example, the same call made again prints the bee
+that ID started instead of starting a second one or failing on the name. Two such calls at once
+start one bee, too. An ID is remembered for a week, and stands for one name.</p>
 <p>Keeper and bee are pane 0 of window 1: the agent is typed into the session's first shell, which
 waits under it. So its address is <code>machine:NAME/0</code>, and it can move to another account like any
 agent started by hand (<code>Ctrl+B s c</code>, or when its account is used up). The same holds for

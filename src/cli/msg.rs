@@ -1,6 +1,6 @@
 //! `imkr msg`, `cp`, `overdue` and `outbox`: messages between agents.
 
-use std::io::{IsTerminal, Read};
+use std::io::{IsTerminal, Read, Write};
 
 use anyhow::{Context, Result, bail};
 
@@ -8,6 +8,7 @@ use crate::client;
 use crate::layout::PaneId;
 use crate::protocol::{self, Request};
 
+use super::msg_wait::{self, Outcome};
 use super::{
     own_address, parse_address, refuse_unknown_options, split_text, take_flag, take_value,
     wants_help,
@@ -101,6 +102,11 @@ pub fn cp(args: &[String]) -> Result<()> {
 /// types it in once the agent is idle, never into a question, with this
 /// pane's address to answer to. `--stdin` reads the text, `--from` keeps
 /// the sender when the message is passed on over ssh.
+///
+/// With `--wait` stdout is the answer alone, and the exit code says how it
+/// ended: 0 answered, 1 failed or never arrived, `msg_wait::ASKS` when the
+/// agent asks something, the question on stdout. Everything else goes to
+/// stderr.
 pub fn msg(args: &[String]) -> Result<()> {
     const USAGE: &str =
         "usage: imkr msg [--wait] [--confirm] <to> [--] <text>... (or the text on stdin)";
@@ -140,14 +146,11 @@ pub fn msg(args: &[String]) -> Result<()> {
             Some(session) => format!("{session}/{who}"),
             None => who.clone(),
         };
-        println!("{}", crate::contacts::send(&contact, &to, &text, &from)?);
+        tell(wait, &crate::contacts::send(&contact, &to, &text, &from)?);
         if mine {
             note_sent(&rest[0], &text);
         }
-        if wait {
-            println!("not waiting for an answer: it comes as a message of its own");
-        }
-        return Ok(());
+        return no_waiting(wait);
     }
     if let Some(machine) = machine {
         if mine {
@@ -162,6 +165,7 @@ pub fn msg(args: &[String]) -> Result<()> {
     if mine {
         note_sent(to, &text);
     }
+    let since = crate::persist::now() * 1000;
     let reply = client::request_at(
         &socket,
         Request::Message {
@@ -170,43 +174,106 @@ pub fn msg(args: &[String]) -> Result<()> {
             from,
         },
     )?;
-    let pane = PaneId::try_from(reply["pane"].as_u64().unwrap_or_default()).unwrap_or_default();
-    let seq = reply["seq"].as_u64().unwrap_or_default();
-    // Never say "delivered" for something that has only been written: a
-    // receipt that promised a delivery which never happened is what made
-    // two of the user's decisions vanish once.
-    if reply["board"].as_bool() == Some(true) {
-        // A bee's done: the keeper's message pane shows it, its
-        // conversation gets one line for all of them later.
-        println!("noted on the board of pane {pane}, not put into its conversation");
-        return Ok(());
-    }
-    if reply["queued"].as_bool() == Some(true) {
-        let why = reply["why"]
-            .as_str()
-            .unwrap_or("it is busy or asking something");
-        println!(
-            "waiting for pane {pane}: {why} — not arrived yet. `imkr mail --follow` shows what \
-             becomes of it, and you are told if it has not arrived in ten minutes."
-        );
-    } else if reply["agent"].as_bool() == Some(true) {
-        println!(
-            "typed into pane {pane}, not confirmed yet: its agent has to take the line. \
-             `imkr msg --confirm` waits for its own word."
-        );
-    } else {
-        println!("delivered to pane {pane}");
-    }
+    tell(wait, &receipt(&reply));
     if let Some(why) = reply["unkept"].as_str() {
         eprintln!("it would be lost should imkr's server there crash now: {why}");
     }
+    if reply["board"].as_bool() == Some(true) {
+        return no_waiting(wait);
+    }
+    let pane = PaneId::try_from(reply["pane"].as_u64().unwrap_or_default()).unwrap_or_default();
     if confirm {
-        confirm_arrival(&socket, pane, seq)?;
+        confirm_arrival(
+            &socket,
+            pane,
+            reply["seq"].as_u64().unwrap_or_default(),
+            wait,
+        )?;
     }
     if wait {
-        wait_for_answer(&socket, pane)?;
+        return end_with(&msg_wait::answer(&socket, pane, &reply, since)?);
     }
     Ok(())
+}
+
+/// Says `line` about the message on its way: on stderr when stdout is for
+/// the answer.
+fn tell(wait: bool, line: &str) {
+    if wait {
+        eprintln!("{line}");
+    } else {
+        println!("{line}");
+    }
+}
+
+/// The end of an `imkr msg` that sent its message where no answer can be
+/// waited for: a failure for whoever asked for one.
+fn no_waiting(wait: bool) -> Result<()> {
+    if wait {
+        bail!("sent, but there is no waiting for an answer: it comes as a message of its own");
+    }
+    Ok(())
+}
+
+/// Prints what waiting brought and ends with the exit code that says so.
+fn end_with(outcome: &Outcome) -> Result<()> {
+    match outcome {
+        Outcome::Answered(text) => println!("{text}"),
+        Outcome::Asks(question) => {
+            println!("{question}");
+            eprintln!("it asks something: exit code {}", msg_wait::ASKS);
+            std::io::stdout().flush()?;
+            std::process::exit(msg_wait::ASKS);
+        }
+    }
+    Ok(())
+}
+
+/// How the line begins that says what became of a message a server took.
+const RECEIPTS: [&str; 4] = [
+    "noted on the board of pane",
+    "waiting for pane",
+    "typed into pane",
+    "delivered to pane",
+];
+
+/// The line that says what became of a message, by the server's `reply`.
+///
+/// Never "delivered" for something that has only been written: a receipt
+/// that promised a delivery which never happened is what made two of the
+/// user's decisions vanish once.
+fn receipt(reply: &serde_json::Value) -> String {
+    let pane = reply["pane"].as_u64().unwrap_or_default();
+    let is = |what: &str| reply[what].as_bool() == Some(true);
+    let [board, waiting, typed, delivered] = RECEIPTS;
+    if is("board") {
+        // A bee's done: the keeper's message pane shows it, its
+        // conversation gets one line for all of them later.
+        format!("{board} {pane}, not put into its conversation")
+    } else if is("queued") {
+        let why = reply["why"]
+            .as_str()
+            .unwrap_or("it is busy or asking something");
+        format!(
+            "{waiting} {pane}: {why} — not arrived yet. `imkr mail --follow` shows what \
+             becomes of it, and you are told if it has not arrived in ten minutes."
+        )
+    } else if is("agent") {
+        format!(
+            "{typed} {pane}, not confirmed yet: its agent has to take the line. \
+             `imkr msg --confirm` waits for its own word."
+        )
+    } else {
+        format!("{delivered} {pane}")
+    }
+}
+
+/// Whether what `imkr msg` printed on another machine shows that a server
+/// there took the message.
+fn has_receipt(printed: &str) -> bool {
+    printed
+        .lines()
+        .any(|line| RECEIPTS.iter().any(|receipt| line.starts_with(receipt)))
 }
 
 /// `imkr msg` to an agent on another machine: over ssh, or into the outbox
@@ -226,8 +293,13 @@ fn msg_elsewhere(
         args.push("--wait");
     }
     args.push(who);
-    match client::remote_output(machine, &args, &text) {
-        Ok(out) => print!("{out}"),
+    let sent = if wait {
+        answer_elsewhere(machine, &args, to, &text)
+    } else {
+        client::remote_output(machine, &args, &text).map(|out| print!("{out}"))
+    };
+    match sent {
+        Ok(()) => {}
         Err(e) if e.downcast_ref::<client::RemoteRejected>().is_some() => return Err(e),
         // Out of reach from here, e.g. a laptop seen from a server: it
         // picks the message up when it next asks this machine.
@@ -242,17 +314,55 @@ fn msg_elsewhere(
             })?;
             // Said as the success it is: agents read "failed" in an ssh
             // error first and gave up on a message that did arrive.
-            println!(
+            let queued = format!(
                 "queued for {to}: {machine} picks it up from here within a minute while its \
                  imkr runs, nothing more to do (no direct way there: {})",
                 e.to_string().lines().last().unwrap_or("").trim()
             );
-            if wait {
-                println!("not waiting for an answer: it comes as a message of its own");
-            }
+            tell(wait, &queued);
+            return no_waiting(wait);
         }
     }
     Ok(())
+}
+
+/// Runs `imkr msg --wait` (`args`) on `machine` and ends as it does there:
+/// what it printed, and its exit code.
+///
+/// An error other than `RemoteRejected` means the message never got there
+/// and can go another way. One that did must not: when the connection
+/// breaks while waiting, the message has arrived and would come twice.
+fn answer_elsewhere(machine: &str, args: &[&str], to: &str, text: &str) -> Result<()> {
+    let taken = |why: &str| {
+        client::RemoteRejected(format!(
+            "{machine} has the message, it is not sent again, but its answer did not come back: \
+             {why}. `imkr read {to}` shows the agent"
+        ))
+    };
+    let Some(output) = client::remote_ended(machine, args, text, Some(msg_wait::ELSEWHERE_WITHIN))?
+    else {
+        return Err(taken("nothing came for too long").into());
+    };
+    let printed = String::from_utf8_lossy(&output.stdout);
+    let said = String::from_utf8_lossy(&output.stderr);
+    match output.status.code() {
+        Some(0) => {
+            eprint!("{said}");
+            print!("{printed}");
+            Ok(())
+        }
+        Some(code) if code != client::SSH_FAILED => {
+            eprint!("{said}");
+            print!("{printed}");
+            std::io::stdout().flush()?;
+            std::process::exit(code);
+        }
+        // An older imkr there gives its receipt on stdout.
+        _ if has_receipt(&said) || has_receipt(&printed) => {
+            Err(taken(said.lines().last().unwrap_or("the connection broke")).into())
+        }
+        _ => bail!("{machine}: {}", said.trim()),
+    }
 }
 
 /// `imkr overdue <pane> --to ADDRESS --why TEXT` (message text on stdin)
@@ -314,7 +424,7 @@ const CONFIRM_WITHIN: u64 = 630;
 /// (`confirmed`). Anything else — still waiting, typed in and never taken —
 /// is not an arrival, and a caller that asked to be sure gets a non-zero
 /// exit instead of a promise.
-fn confirm_arrival(socket: &std::path::Path, pane: PaneId, seq: u64) -> Result<()> {
+fn confirm_arrival(socket: &std::path::Path, pane: PaneId, seq: u64, wait: bool) -> Result<()> {
     let start = std::time::Instant::now();
     loop {
         let state = client::request_at(socket, Request::Mail { who: None })?;
@@ -326,11 +436,17 @@ fn confirm_arrival(socket: &std::path::Path, pane: PaneId, seq: u64) -> Result<(
                 .any(|n| n["about"].as_u64() == Some(seq) && n["what"].as_str() == Some(what))
         };
         if about("taken") {
-            println!("confirmed: pane {pane} fetched it through its own hook");
+            tell(
+                wait,
+                &format!("confirmed: pane {pane} fetched it through its own hook"),
+            );
             return Ok(());
         }
         if about("confirmed") {
-            println!("confirmed: pane {pane} took it, by its own word");
+            tell(
+                wait,
+                &format!("confirmed: pane {pane} took it, by its own word"),
+            );
             return Ok(());
         }
         if let Some(note) = notes
@@ -347,55 +463,6 @@ fn confirm_arrival(socket: &std::path::Path, pane: PaneId, seq: u64) -> Result<(
         }
         std::thread::sleep(std::time::Duration::from_secs(2));
     }
-}
-
-/// Waits until the agent in `pane` has taken up a message and finished,
-/// then prints the end of its screen.
-fn wait_for_answer(socket: &std::path::Path, pane: PaneId) -> Result<()> {
-    let state = |socket: &std::path::Path| -> Result<Option<String>> {
-        let panes = client::request_at(socket, Request::List)?;
-        let entry = panes
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|p| p["pane"].as_u64() == Some(pane as u64))
-            .with_context(|| format!("pane {pane} is gone"))?;
-        Ok(entry["state"].as_str().map(str::to_owned))
-    };
-    let start = std::time::Instant::now();
-    let mut started = false;
-    loop {
-        let now = state(socket)?;
-        match now.as_deref() {
-            Some("working") => started = true,
-            Some("blocked") if started => {
-                println!("pane {pane} is asking something, see it with `imkr read --pane {pane}`");
-                break;
-            }
-            Some("failed") if started => {
-                bail!("pane {pane} stopped with an error, see it with `imkr read --pane {pane}`")
-            }
-            // Never an agent, or done with it.
-            None if start.elapsed() > std::time::Duration::from_secs(5) => break,
-            Some("idle" | "done") if started => break,
-            _ => {}
-        }
-        if start.elapsed() > std::time::Duration::from_mins(30) {
-            bail!("pane {pane} did not finish in 30 minutes");
-        }
-        std::thread::sleep(std::time::Duration::from_millis(500));
-    }
-    let screen = client::request_at(
-        socket,
-        Request::Read {
-            pane,
-            lines: Some(40),
-            styled: false,
-            as_shown: false,
-        },
-    )?;
-    println!("{}", screen["text"].as_str().unwrap_or_default());
-    Ok(())
 }
 
 /// `imkr outbox`: the messages waiting here for machines out of reach;
@@ -432,5 +499,31 @@ pub fn outbox(args: &[String]) -> Result<()> {
             Ok(())
         }
         _ => bail!("usage: imkr outbox [take MACHINE]"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{has_receipt, receipt};
+
+    /// What is not recognised goes into the outbox when the connection
+    /// breaks, and arrives twice.
+    #[test]
+    fn every_receipt_is_known_as_one() {
+        for reply in [
+            json!({"pane": 3, "board": true}),
+            json!({"pane": 3, "queued": true, "why": "you are typing", "agent": true}),
+            json!({"pane": 3, "queued": false, "agent": true}),
+            json!({"pane": 3, "queued": false, "agent": false}),
+        ] {
+            let line = receipt(&reply);
+            assert!(line.contains("pane 3"), "{line}");
+            assert!(has_receipt(&format!("motd\n{line}\n")), "{line}");
+        }
+        assert!(!has_receipt(
+            "ssh: connect to host box port 22: No route to host"
+        ));
     }
 }

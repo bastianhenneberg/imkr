@@ -1900,6 +1900,26 @@ pub fn remote_output(host: &str, args: &[&str], input: &str) -> Result<String> {
     remote_output_within(host, args, input, None)
 }
 
+/// The exit code with which ssh says that it failed itself, not the command
+/// it ran.
+pub const SSH_FAILED: i32 = 255;
+
+/// Runs `imkr args…` on `host` over ssh with `input` on its stdin: how it
+/// ended and what it printed, `None` if `within` passed first.
+pub fn remote_ended(
+    host: &str,
+    args: &[&str],
+    input: &str,
+    within: Option<std::time::Duration>,
+) -> Result<Option<std::process::Output>> {
+    let mut command = Command::new("ssh");
+    command
+        .args(["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5"])
+        .args(crate::machines::ssh_to(host))
+        .arg(remote_command(args));
+    output_within(command, input, within).context("could not run ssh")
+}
+
 /// `remote_output`, ended after `within` if it has not by then: for a
 /// caller that must not wait on a machine whose imkr hangs (`imkr remote`
 /// answering a phone).
@@ -1909,23 +1929,16 @@ pub fn remote_output_within(
     input: &str,
     within: Option<std::time::Duration>,
 ) -> Result<String> {
-    let mut command = Command::new("ssh");
-    command
-        .args(["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5"])
-        .args(crate::machines::ssh_to(host))
-        .arg(remote_command(args));
-    let output = output_within(command, input, within)
-        .context("could not run ssh")?
-        .with_context(|| {
-            format!(
-                "{host}: no answer within {} s",
-                within.unwrap_or_default().as_secs()
-            )
-        })?;
+    let output = remote_ended(host, args, input, within)?.with_context(|| {
+        format!(
+            "{host}: no answer within {} s",
+            within.unwrap_or_default().as_secs()
+        )
+    })?;
     if !output.status.success() {
         let why = String::from_utf8_lossy(&output.stderr);
         let message = format!("{host}: {}", why.trim());
-        if output.status.code().is_some_and(|code| code != 255) {
+        if output.status.code().is_some_and(|code| code != SSH_FAILED) {
             return Err(RemoteRejected(message).into());
         }
         bail!(message);
