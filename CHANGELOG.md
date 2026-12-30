@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.227 — 2026-12-30
 
 - What another session or the machine's watcher wrote is always taken up (#2051): two changes right after
   each other could leave the same time of change on the file, before Linux 6.13 most of the time, and
