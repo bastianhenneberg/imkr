@@ -17,6 +17,9 @@ The session runs a stand-in for an agent that writes all the time and shows the 
   ended     the session ended meanwhile: the client says why it ends, and starts none
   greeted   the line back breaks before the session was told anything: the client tries again
   replaced  the server has not noticed the broken connection: the new one takes its place
+  updated   `imkr update` while a program reads no answers, so that the old server takes a second
+            to go: terminals that come in that second, by themselves (their binary was replaced
+            too) or just started, show the session and do not end
 
 Each case has its own worlds, and they run at the same time.
 
@@ -127,7 +130,7 @@ class Client:
             [env['HOME'] + '/bin/imkr', *args], env=env, stdin=there, stdout=there, stderr=there,
             start_new_session=True, preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
         os.close(there)
-        self.tty, self.got = here, []
+        self.tty, self.got, self.born = here, [], time.monotonic()
         threading.Thread(target=self.read, daemon=True).start()
 
     def read(self):
@@ -267,8 +270,8 @@ def silent(w, check):
     check('imkr list answers', w.lists())
 
 
-def unread(w, check):
-    w.start()
+def asks_and_never_reads(w):
+    """A connection to the session with more answers waiting than its socket holds."""
     asking = socket.socket(socket.AF_UNIX)
     asking.connect(str(w.root / 'box/run/imkr/work.sock'))
     asking.settimeout(2)
@@ -279,6 +282,12 @@ def unread(w, check):
             asking.sendall(b'\x04' + struct.pack('>I', len(question)) + question)
     except OSError:
         pass  # the server takes no more of them, or hung up
+    return asking
+
+
+def unread(w, check):
+    w.start()
+    _asking = asks_and_never_reads(w)
     check('imkr list answers', w.lists())
 
 
@@ -375,7 +384,38 @@ def replaced(w, check):
     check('and the server shows the session to it alone', w.proxies() == 1, w.proxies())
 
 
-CASES = {case.__name__: case for case in (silent, unread, back, leave, ended, greeted, replaced)}
+def updated(w, check):
+    w.start()
+    # Each looks every 3 s whether its binary was replaced: whenever the
+    # second is, it is the turn of some of them.
+    near = []
+    for _ in range(6):
+        near.append(w.attach(w.box, '-s', 'work'))
+        time.sleep(max(0, near[-1].born + .5 - time.monotonic()))
+    _asking = asks_and_never_reads(w)
+    there = w.root / 'box/bin'
+    shutil.copy(there / 'imkr', there / 'imkr.new')
+    (there / 'imkr.new').replace(there / 'imkr')
+    start = time.monotonic()
+    with concurrent.futures.ThreadPoolExecutor(1) as pool:
+        update = pool.submit(w.imkr, w.box, 'update')
+        while not update.done():
+            near.append(Client(w.box, '-s', 'work'))
+            time.sleep(.3)
+        done, took = update.result(), time.monotonic() - start
+    check('the update went through', done.returncode == 0, done.stdout + done.stderr)
+    check('the old server took its second', took > .9, took)
+    time.sleep(3.5)  # by then each has started itself again
+    ended = [f'{n}: {c.since(start)[-40:]!r}' for n, c in enumerate(near) if c.proc.poll() is not None]
+    check('no terminal ended', not ended, ended)
+    typed = time.monotonic()
+    near[-1].type('Q')
+    time.sleep(2)
+    blind = [n for n, c in enumerate(near) if 'Q' not in c.since(typed)]
+    check('each shows the session', not blind, blind)
+
+
+CASES = {case.__name__: case for case in (silent, unread, back, leave, ended, greeted, replaced, updated)}
 
 
 def run(name, binary, on_box):

@@ -7,7 +7,7 @@ use std::io::{self, Read, Write, stdout};
 use std::os::fd::FromRawFd;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStderr, ChildStdout, Command, Stdio};
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::thread;
@@ -75,11 +75,16 @@ pub struct Conn {
     pub writer: Box<dyn Write + Send>,
     /// The ssh process, ended with the connection.
     ssh: Option<Child>,
+    /// The server's socket, when it is on this machine.
+    socket: Option<PathBuf>,
 }
 
 impl Conn {
     pub fn local(stream: UnixStream) -> Result<Self> {
+        // Unknown when it hung up already (macOS).
+        let server = stream.peer_addr().ok();
         Ok(Conn {
+            socket: server.and_then(|server| server.as_pathname().map(Path::to_owned)),
             writer: Box::new(stream.try_clone()?),
             reader: Box::new(stream),
             ssh: None,
@@ -145,7 +150,44 @@ impl Conn {
             reader: Box::new(reader),
             writer: Box::new(writer),
             ssh: Some(ssh),
+            socket: None,
         })
+    }
+}
+
+/// How long a server that hangs up without a word is tried again.
+const UNHEARD_FOR: Duration = Duration::from_secs(5);
+
+/// The pause before each of these tries but the first.
+const UNHEARD_PAUSE: Duration = Duration::from_millis(100);
+
+/// A server on this machine that has not said anything yet. One that becomes
+/// another binary (`imkr update`) hands over the clients it knows; who came
+/// while it waited for the others to be written out is hung up on, and the
+/// binary after it answers on the same socket.
+struct Unheard {
+    socket: PathBuf,
+    /// When to give up, once it hung up for the first time.
+    until: Option<Instant>,
+}
+
+impl Unheard {
+    fn new(socket: PathBuf) -> Self {
+        Self {
+            socket,
+            until: None,
+        }
+    }
+
+    /// Another connection after it hung up, `None` when it is gone or did so
+    /// for too long. Starts no server.
+    fn again(&mut self) -> Option<Conn> {
+        match self.until {
+            None => self.until = Some(Instant::now() + UNHEARD_FOR),
+            Some(until) if Instant::now() >= until => return None,
+            Some(_) => thread::sleep(UNHEARD_PAUSE),
+        }
+        Conn::local(UnixStream::connect(&self.socket).ok()?).ok()
     }
 }
 
@@ -1470,8 +1512,6 @@ fn session(
     window: bool,
     banner: Option<(String, crate::config::BannerAt)>,
 ) -> Result<Outcome> {
-    let mut to_server = std::mem::replace(&mut conn.writer, Box::new(io::sink()));
-    let stream = &mut conn.reader;
     let caps = match banner {
         Some((text, at)) => Caps {
             banner: Some(text),
@@ -1483,12 +1523,7 @@ fn session(
     // Locked until the input goes to the session, so that every key typed
     // either counts for the note or arrives, and no new size is missed.
     let mut line = writer.lock_ok();
-    let (cols, rows) = terminal::size()?;
-    let mut first = vec![
-        ClientMsg::Attach { alone },
-        ClientMsg::Event(Event::Resize(cols, rows)),
-        ClientMsg::Caps(caps),
-    ];
+    let mut first = vec![ClientMsg::Caps(caps)];
     first.extend(reveal.map(|pane| ClientMsg::Request(Request::Reveal { pane })));
     first.extend(window.then_some(ClientMsg::Request(Request::NewWindow)));
     let (flash, mut untold) = match hello {
@@ -1505,22 +1540,22 @@ fn session(
         })
     };
     first.extend(flash.map(|text| ClientMsg::Request(Request::Flash { text })));
-    if first
-        .iter()
-        .any(|msg| msg.write_to(&mut to_server).is_err())
-    {
-        return Ok(lost(untold));
-    }
-    *line = Line::Up(to_server);
+    let mut unheard = conn.socket.clone().map(Unheard::new);
+    let mut greeted = greet(&mut conn, &mut line, alone, &first)?;
     drop(line);
 
     let mut out = stdout().lock();
     loop {
-        let msg = ServerMsg::read_from(stream);
+        let msg = if greeted {
+            ServerMsg::read_from(&mut conn.reader)
+        } else {
+            Ok(None)
+        };
         // What was written only proves the way to ssh. The session has it
         // once it answers.
         if matches!(msg, Ok(Some(_))) {
             untold = None;
+            unheard = None;
         }
         match msg {
             Ok(Some(ServerMsg::Output(bytes))) => {
@@ -1532,9 +1567,32 @@ fn session(
             Ok(Some(ServerMsg::Reply(_))) => {}
             Ok(Some(ServerMsg::Switch(name))) => return Ok(Outcome::Switch(name)),
             Ok(Some(ServerMsg::Open(url))) => open_url(&url),
-            Ok(None) | Err(_) => return Ok(lost(untold)),
+            Ok(None) | Err(_) => {
+                let Some(next) = unheard.as_mut().and_then(Unheard::again) else {
+                    return Ok(lost(untold));
+                };
+                conn = next;
+                greeted = greet(&mut conn, &mut writer.lock_ok(), alone, &first)?;
+            }
         }
     }
+}
+
+/// Attaches to the session behind `conn` at the terminal's size, tells it
+/// `first` and turns the input over to it. False if it hung up meanwhile.
+fn greet(conn: &mut Conn, line: &mut Line, alone: bool, first: &[ClientMsg]) -> Result<bool> {
+    let mut to_server = std::mem::replace(&mut conn.writer, Box::new(io::sink()));
+    let (cols, rows) = terminal::size()?;
+    let attach = [
+        ClientMsg::Attach { alone },
+        ClientMsg::Event(Event::Resize(cols, rows)),
+    ];
+    let mut all = attach.iter().chain(first);
+    let greeted = all.all(|msg| msg.write_to(&mut to_server).is_ok());
+    if greeted {
+        *line = Line::Up(to_server);
+    }
+    Ok(greeted)
 }
 
 /// The layouts of every running session, for a hive.
@@ -2600,6 +2658,23 @@ mod tests {
         assert!(!again(Some(255), refused));
         assert!(!again(Some(1), "no imkr server running"));
         assert!(!again(Some(127), "imkr: command not found"));
+    }
+
+    /// `imkr update` hangs up on who just came: the server is there again at
+    /// once. One that is gone, or never takes anyone, is given up.
+    #[test]
+    fn a_server_that_hung_up_without_a_word_is_tried_again_for_a_while() {
+        let socket = crate::testdir::root().join("unheard.sock");
+        let _ = std::fs::remove_file(&socket);
+        let server = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let first = Conn::local(UnixStream::connect(&socket).unwrap()).unwrap();
+        let mut unheard = Unheard::new(first.socket.clone().unwrap());
+        assert!(unheard.again().is_some());
+        assert!(unheard.again().is_some());
+        unheard.until = Some(Instant::now());
+        assert!(unheard.again().is_none());
+        drop(server);
+        assert!(Unheard::new(socket).again().is_none());
     }
 
     /// Cut off, an event counts as typed for `reconnect`; else it reaches
