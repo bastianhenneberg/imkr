@@ -4,7 +4,8 @@
 Two worlds, `lap` where the user sits and `box` with the session, and a fake ssh between
 them that passes the bytes of `imkr proxy` on and can misbehave: `silent` keeps standing
 but passes nothing on, as when a laptop sleeps; `cut` ends it; `orphan` ends it here and
-leaves the proxy there running, as sshd does until it notices; `down` refuses new ones.
+leaves the proxy there running, as sshd does until it notices; `down` refuses new ones;
+`short` ends the next one as soon as the proxy there says it is ready.
 The session runs a stand-in for an agent that writes all the time and shows the last key.
 
   silent    the far line goes silent while the agent writes: a client on the box itself
@@ -14,6 +15,7 @@ The session runs a stand-in for an agent that writes all the time and shows the 
             trying; once it answers, the session is back, without what was typed meanwhile
   leave     cut off, Ctrl+C ends the client and not the session
   ended     the session ended meanwhile: the client says why it ends, and starts none
+  greeted   the line back breaks before the session was told anything: the client tries again
   replaced  the server has not noticed the broken connection: the new one takes its place
 
 Each case has its own worlds, and they run at the same time.
@@ -100,6 +102,12 @@ while True:
         if end == there:
             if not data:
                 sys.exit(child.wait())
+            if flag('short'):
+                os.unlink(os.path.join(root, 'short'))
+                child.kill()
+                os.close(0)  # first, so that the greeting cannot be written
+                os.write(1, data[:1])
+                os._exit(255)
             os.write(1, data)
         elif data:
             os.write(child.stdin.fileno(), data)
@@ -340,6 +348,20 @@ def ended(w, check):
     check('no session was started', w.imkr(w.box, '-s', 'work', 'list').returncode != 0)
 
 
+def greeted(w, check):
+    far, start, said = cut_off(w)
+    check('the client says the connection is lost', said is not None, far.since(start)[-200:])
+    w.flag('short')
+    w.flag('cut', False)
+    w.flag('down', False)
+    far.type('\r')
+    check('the client is back', far.shows('back on box', start, 20) is not None, far.since(start)[-200:])
+    check('after a line that broke again', not (w.root / 'short').exists())
+    typed = time.monotonic()
+    far.type('Y')
+    check('a key typed now arrives', far.shows('Y', typed) is not None)
+
+
 def replaced(w, check):
     w.start()
     far = w.far()
@@ -350,7 +372,7 @@ def replaced(w, check):
     check('and the server shows the session to it alone', w.proxies() == 1, w.proxies())
 
 
-CASES = {case.__name__: case for case in (silent, unread, back, leave, ended, replaced)}
+CASES = {case.__name__: case for case in (silent, unread, back, leave, ended, greeted, replaced)}
 
 
 def run(name, binary, on_box):
