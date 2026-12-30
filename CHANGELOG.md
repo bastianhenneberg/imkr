@@ -3,6 +3,8 @@
 ## Unreleased
 
 - `imkr hosts pair` starts while `imkr remote` runs: both wanted port 4658, pairing takes 4659 now (#2056).
+- Plugins and catalogs are fetched over HTTPS, ssh or from a local path only, `http://` and `git://` are
+  refused; `imkr upgrade` and `install.sh` follow no redirect away from HTTPS.
 
 ## 0.21.227 — 2026-12-30
 

@@ -243,6 +243,14 @@ pub fn save_sources(plugins: &Path, sources: &[Source]) -> std::io::Result<()> {
     std::fs::write(dir.join("sources.json"), json)
 }
 
+/// git, for a repository plugins come from: only over what cannot be
+/// changed on the way, redirects and submodules included.
+pub fn git() -> Command {
+    let mut git = Command::new("git");
+    git.env("GIT_ALLOW_PROTOCOL", "https:ssh:file");
+    git
+}
+
 /// What `imkr plugin add` was given: a directory or plugin file here, a
 /// git URL, or `owner/repo` on GitHub; a directory in the repository after
 /// it, as `owner/repo/dir` or `URL#dir`.
@@ -259,6 +267,14 @@ pub fn parse_source(given: &str) -> Result<Source, String> {
             git: false,
             sub: None,
         });
+    }
+    if let Some((scheme, _)) = given.split_once("://")
+        && !["https", "ssh", "file"].contains(&scheme)
+    {
+        return Err(format!(
+            "{given}: a plugin runs on this machine, so it is fetched over https:// or ssh:// \
+             only, not over {scheme}://"
+        ));
     }
     let (url, sub) = if given.contains("://") || given.starts_with("git@") {
         match given.split_once('#') {
@@ -350,7 +366,7 @@ pub fn fetch_catalog(
     }
     let dir = catalogs_dir(plugins).join(&source.name);
     let git = |args: &[&str]| {
-        Command::new("git")
+        self::git()
             .arg("-C")
             .arg(&dir)
             .args(args)
@@ -361,7 +377,7 @@ pub fn fetch_catalog(
     };
     if !dir.join(".git").exists() {
         let _ = std::fs::create_dir_all(catalogs_dir(plugins));
-        let cloned = Command::new("git")
+        let cloned = self::git()
             .args(["clone", "--quiet", "--depth", "1", "--", &source.from])
             .arg(&dir)
             .stdin(Stdio::null())
@@ -690,6 +706,27 @@ mod tests {
                 .contains("\"bar\":true")
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn plugins_come_only_over_what_nobody_can_change_on_the_way() {
+        for open in [
+            "http://example.com/x/p",
+            "git://example.com/p",
+            "ftp://example.com/p",
+        ] {
+            let error = parse_source(open).unwrap_err();
+            assert!(error.contains("https://"), "{error}");
+        }
+        assert!(parse_source("ssh://git@example.com/x/p.git").is_ok());
+        assert!(parse_source("file:///srv/p.git").is_ok());
+        // git itself too: a redirect, a submodule, a source from before.
+        let out = git()
+            .args(["ls-remote", "http://127.0.0.1:9/x"])
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(said.contains("not allowed"), "{said}");
     }
 
     #[test]

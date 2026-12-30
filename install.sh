@@ -25,8 +25,8 @@ note() {
 
 # curl or wget, whichever is there.
 if command -v curl >/dev/null 2>&1; then
-	fetch() { curl -fsSL "$1" -o "$2"; }
-	fetch_stdout() { curl -fsSL "$1"; }
+	fetch() { curl --proto =https -fsSL "$1" -o "$2"; }
+	fetch_stdout() { curl --proto =https -fsSL "$1"; }
 elif command -v wget >/dev/null 2>&1; then
 	fetch() { wget -qO "$2" "$1"; }
 	fetch_stdout() { wget -qO- "$1"; }
