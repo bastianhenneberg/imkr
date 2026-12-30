@@ -226,7 +226,6 @@ fn write_frame(
 #[cfg(test)]
 mod tests {
     use std::io::Read;
-    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
 
@@ -267,18 +266,18 @@ mod tests {
     #[test]
     fn a_client_that_catches_up_is_drawn_for_again() {
         let (mut client, server) = UnixStream::pair().unwrap();
-        let called = Arc::new(AtomicUsize::new(0));
-        let calls = Arc::clone(&called);
-        let outbox = Outbox::new(server, move || {
-            calls.fetch_add(1, Ordering::SeqCst);
-        })
-        .unwrap();
+        let (ready, called) = channel();
+        let outbox = Outbox::new(server, move || ready.send(()).unwrap()).unwrap();
         outbox.push(&large()).unwrap();
         assert!(outbox.behind());
         client.read_exact(&mut vec![0; 2 << 20]).unwrap();
         assert!(outbox.drain(Duration::from_secs(10)));
         assert!(!outbox.behind());
-        assert_eq!(called.load(Ordering::SeqCst), 1);
+        // The writing thread calls only after it said that all is written.
+        assert!(called.recv_timeout(Duration::from_secs(10)).is_ok());
+        // Once: with the outbox its thread ends, and with it the channel.
+        drop(outbox);
+        assert!(called.recv().is_err());
     }
 
     #[test]
