@@ -952,9 +952,37 @@ struct Client {
     /// `SSH_CLIENT` of the client's process, when it came in over ssh: where
     /// the terminal is, for the Wabe.
     ssh_client: Option<String>,
+    /// When a frame was last drawn for it.
+    drawn_at: Option<Instant>,
+    /// Program output waits to be drawn for it, see `frame_due_in`.
+    held: bool,
 }
 
+/// The shortest time between two frames drawn for program output alone for
+/// a client on another machine. Each is a packet of its own on the way
+/// there, and nobody reads 50 pictures a second.
+const FAR_FRAME: Duration = Duration::from_millis(50);
+
+/// How long after a key output is drawn at once for a client on another
+/// machine too: the echo of a key is output of the program.
+const ECHO_WITHIN: Duration = Duration::from_millis(200);
+
 impl Client {
+    /// Whether its terminal is on another machine: it came through `imkr
+    /// --host`, or imkr runs in an ssh login here.
+    fn far(&self) -> bool {
+        self.caps.origin.is_some() || self.ssh_client.is_some()
+    }
+
+    /// How long program output still waits to be drawn for this client.
+    fn frame_due_in(&self) -> Duration {
+        let echo = self.typed_at.is_some_and(|at| at.elapsed() < ECHO_WITHIN);
+        match self.drawn_at {
+            Some(at) if self.far() && !echo => FAR_FRAME.saturating_sub(at.elapsed()),
+            _ => Duration::ZERO,
+        }
+    }
+
     /// A terminal of exactly `screen`'s size. It never asks a tty for its
     /// size, the server has none, the client reports it instead.
     fn terminal_for(

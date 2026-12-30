@@ -237,6 +237,8 @@ late or be lost, as with any ssh connection.</p>
 <p>imkr stops trying when the machine answers and the session no longer runs there, and when ssh would have
 to ask you something (a password, an unknown host key): it ends and says why. Nothing is started on the
 other machine by reconnecting.</p>
+<p>A terminal on another machine gets at most 20 pictures a second while programs write; what you type
+shows at once.</p>
 <h3 id="machines-that-know-of-each-other">Machines that know of each other</h3>
 <p>You add a machine once, by hand, on any of your machines (<code>imkr hosts add NAME [ADDRESS]
 [--user USER]</code>, or <code>imkr --host NAME</code>), and the others learn of it. Every machine keeps a

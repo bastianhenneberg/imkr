@@ -1120,6 +1120,8 @@ impl App {
         let mut last_upkeep: Option<Instant> = None;
         // Program output since the last upkeep.
         let mut busy = false;
+        // Drawn at once for every client, not only for output.
+        let mut at_once = true;
         while !self.quit && !crate::server::stopped() {
             (_, self.body, self.sidebar) = self.areas(self.screen);
             self.sync_sizes();
@@ -1154,27 +1156,35 @@ impl App {
             if self.config.renumber_windows {
                 self.renumber_windows();
             }
-            self.render();
+            self.render(std::mem::take(&mut at_once));
             let rendered = Instant::now();
+            // Until the next look around, or a frame held back is due.
+            let wait = self.held_frame_due_in().map_or(TICK, |due| due.min(TICK));
 
             // Block for the next event, then take everything else that is
             // already queued, so a burst of output costs one redraw.
             let event = match self.mode {
                 Mode::Repeat(until, _) => {
-                    match rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
+                    let left = until.saturating_duration_since(Instant::now());
+                    match rx.recv_timeout(left.min(wait)) {
                         Ok(event) => event,
                         Err(RecvTimeoutError::Timeout) => {
-                            self.mode = Mode::Normal;
+                            if left <= wait {
+                                self.mode = Mode::Normal;
+                                at_once = true;
+                            }
                             continue;
                         }
                         Err(RecvTimeoutError::Disconnected) => break,
                     }
                 }
                 // Wake up now and then to notice agents going quiet.
-                _ => match rx.recv_timeout(TICK) {
+                _ => match rx.recv_timeout(wait) {
                     Ok(event) => event,
                     Err(RecvTimeoutError::Timeout) => {
-                        last_upkeep = None;
+                        if wait == TICK {
+                            last_upkeep = None;
+                        }
                         continue;
                     }
                     Err(RecvTimeoutError::Disconnected) => break,
@@ -1194,6 +1204,7 @@ impl App {
             }
             if input {
                 last_upkeep = None;
+                at_once = true;
             }
             if let Some(exe) = self.upgrade_to.take() {
                 self.upgrade(&exe);
@@ -1228,9 +1239,16 @@ impl App {
         }
     }
 
+    /// How long until a frame held back by `render` is due, if one is.
+    fn held_frame_due_in(&self) -> Option<Duration> {
+        let held = self.clients.iter().filter(|c| c.held);
+        held.map(Client::frame_due_in).min()
+    }
+
     /// Draws the screen for every attached client. A client that cannot be
-    /// written to anymore is dropped.
-    pub(super) fn render(&mut self) {
+    /// written to anymore is dropped. One on another machine is held back
+    /// after program output until its next frame is due, but not `at_once`.
+    pub(super) fn render(&mut self, at_once: bool) {
         if self.clients.is_empty() {
             return;
         }
@@ -1250,6 +1268,11 @@ impl App {
             if client.outbox.behind() {
                 return true;
             }
+            client.held = !at_once && !client.frame_due_in().is_zero();
+            if client.held {
+                return true;
+            }
+            client.drawn_at = Some(Instant::now());
             client.workspace = self.view(client.workspace);
             self.sidebar_tab = client.sidebar_tab;
             if client.terminal.draw(|frame| self.draw(frame)).is_err() {

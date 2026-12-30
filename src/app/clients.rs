@@ -349,6 +349,8 @@ impl App {
             sidebar_tab: self.sidebar_tab,
             typed_at: None,
             ssh_client,
+            drawn_at: None,
+            held: false,
         });
         self.run_hooks("attach", Vec::new());
         if self.clients.len() == 1 && (!self.resume_later.is_empty() || self.resume_note.is_some())
@@ -711,6 +713,9 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use super::super::FAR_FRAME;
     use super::*;
 
     /// An app with a client attached for each of `ids`, and the other ends
@@ -770,5 +775,41 @@ mod tests {
             app.handle(AppEvent::ClientMsg(id, ClientMsg::Caps(caps)));
         }
         assert_eq!(shown_to(&app), [1, 2]);
+    }
+
+    /// The first client's frame, drawn just now, and whether the next one
+    /// for program output waits.
+    fn held_after_a_frame(app: &mut App) -> bool {
+        app.render(true);
+        app.render(false);
+        app.clients[0].held
+    }
+
+    #[test]
+    fn output_for_a_client_on_another_machine_waits_for_its_next_frame() {
+        let (mut app, _far_ends) = attached(&[1]);
+        app.clients[0].caps.origin = Some(protocol::Origin::default());
+        app.clients[0].ssh_client = None;
+        assert!(held_after_a_frame(&mut app));
+        std::thread::sleep(FAR_FRAME);
+        app.render(false);
+        assert!(!app.clients[0].held);
+    }
+
+    #[test]
+    fn the_echo_of_a_key_does_not_wait() {
+        let (mut app, _far_ends) = attached(&[1]);
+        app.clients[0].caps.origin = Some(protocol::Origin::default());
+        app.clients[0].typed_at = Some(Instant::now());
+        assert!(!held_after_a_frame(&mut app));
+        app.clients[0].typed_at = Instant::now().checked_sub(Duration::from_secs(1));
+        assert!(held_after_a_frame(&mut app));
+    }
+
+    #[test]
+    fn output_for_a_client_on_this_machine_does_not_wait() {
+        let (mut app, _far_ends) = attached(&[1]);
+        app.clients[0].ssh_client = None;
+        assert!(!held_after_a_frame(&mut app));
     }
 }

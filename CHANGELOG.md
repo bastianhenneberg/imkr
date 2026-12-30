@@ -9,6 +9,8 @@
   so, tries again with growing pauses and then shows the current picture. What you type meanwhile is not
   sent, not later either. `Enter` tries at once, `Ctrl+C` leaves. A line gone silent is noticed after 15
   to 20 seconds, for hosted windows and the machines in the sidebar too.
+- A terminal on another machine gets at most 20 frames a second while programs write, for less traffic;
+  what you type still shows at once (#12202).
 
 ## 0.21.227 — 2026-12-30
 

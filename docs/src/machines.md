@@ -54,6 +54,9 @@ imkr stops trying when the machine answers and the session no longer runs there,
 to ask you something (a password, an unknown host key): it ends and says why. Nothing is started on the
 other machine by reconnecting.
 
+A terminal on another machine gets at most 20 pictures a second while programs write; what you type
+shows at once.
+
 ### Machines that know of each other
 
 You add a machine once, by hand, on any of your machines (`imkr hosts add NAME [ADDRESS]
