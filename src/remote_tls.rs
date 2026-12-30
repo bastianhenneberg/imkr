@@ -11,13 +11,13 @@
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::SystemTime;
 
 use anyhow::{Context, Result, bail};
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 
 use crate::locks::Recover;
+use crate::seen::Seen;
 
 /// The port the apps reach `imkr remote` on over TLS: the next after `PORT`.
 pub const TLS_PORT: u16 = crate::remote::PORT + 1;
@@ -148,11 +148,11 @@ pub fn server_config(identity: &Identity) -> Result<Arc<rustls::ServerConfig>> {
 /// changes, so `imkr remote rotate-cert` takes effect without a restart.
 pub struct Served {
     dir: PathBuf,
-    cached: Mutex<Option<Cached>>,
+    /// The file as last looked at, and what it held.
+    cached: Mutex<(Seen, Option<Cached>)>,
 }
 
 struct Cached {
-    modified: SystemTime,
     config: Arc<rustls::ServerConfig>,
     fingerprint: String,
 }
@@ -162,7 +162,7 @@ impl Served {
     pub fn new(dir: &Path) -> Result<Self> {
         let served = Self {
             dir: dir.to_owned(),
-            cached: Mutex::new(None),
+            cached: Mutex::default(),
         };
         served.current()?;
         Ok(served)
@@ -170,25 +170,28 @@ impl Served {
 
     /// The configuration to serve with, and the certificate's fingerprint.
     pub fn current(&self) -> Result<(Arc<rustls::ServerConfig>, String)> {
-        let modified = std::fs::metadata(path(&self.dir))
-            .and_then(|m| m.modified())
-            .ok();
-        let mut cached = self.cached.lock_ok();
-        match (&*cached, modified) {
-            (Some(now), Some(modified)) if now.modified == modified => {}
-            (Some(_), None) => bail!(
+        let path = path(&self.dir);
+        let mut held = self.cached.lock_ok();
+        let (seen, cached) = &mut *held;
+        if cached.is_some() && !path.exists() {
+            bail!(
                 "{} is gone: `imkr remote rotate-cert` makes a new one",
-                path(&self.dir).display()
-            ),
-            _ => {
-                let identity = load_or_create(&self.dir)?;
-                let modified = std::fs::metadata(path(&self.dir))?.modified()?;
-                *cached = Some(Cached {
-                    modified,
+                path.display()
+            );
+        }
+        if seen.changed(&path) || cached.is_none() {
+            let read = load_or_create(&self.dir).and_then(|identity| {
+                Ok(Cached {
                     config: server_config(&identity)?,
                     fingerprint: identity.fingerprint(),
-                });
+                })
+            });
+            if read.is_err() {
+                // Tried again at the next connection: the certificate from
+                // before is not served on.
+                *seen = Seen::default();
             }
+            *cached = Some(read?);
         }
         let now = cached.as_ref().expect("set above");
         Ok((now.config.clone(), now.fingerprint.clone()))
@@ -248,18 +251,23 @@ mod tests {
         let served = Served::new(&dir).unwrap();
         let (_, before) = served.current().unwrap();
         assert_eq!(before, load_or_create(&dir).unwrap().fingerprint());
-        // File times can be coarse: wait until the new file's time differs.
+        // Rotated within one tick of the kernel's clock: the same time.
         let old = std::fs::metadata(path(&dir)).unwrap().modified().unwrap();
-        let mut after = rotate(&dir).unwrap().fingerprint();
-        for _ in 0..100 {
-            if std::fs::metadata(path(&dir)).unwrap().modified().unwrap() != old {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(20));
-            after = rotate(&dir).unwrap().fingerprint();
-        }
+        let after = rotate(&dir).unwrap().fingerprint();
+        let file = std::fs::File::options().write(true).open(path(&dir));
+        file.unwrap().set_modified(old).unwrap();
         assert_eq!(served.current().unwrap().1, after);
         assert_ne!(before, after);
+        // Not read again for every connection once the file is at rest.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !Arc::ptr_eq(&served.current().unwrap().0, &served.current().unwrap().0) {
+            assert!(std::time::Instant::now() < deadline, "read every time");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        // Damaged: an error every time, never the one from before.
+        std::fs::write(path(&dir), "not a certificate").unwrap();
+        assert!(served.current().is_err());
+        assert!(served.current().is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

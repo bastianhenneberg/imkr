@@ -1235,8 +1235,8 @@ pub struct App {
     /// The file at `sidebar_width_path` as last read: another session's
     /// change shows up as something else in it.
     sidebar_set_seen: crate::seen::Contents,
-    /// The Omarchy theme in use when the theme was last applied.
-    followed: Option<theme::Stamp>,
+    /// The Omarchy theme as last looked at.
+    followed: theme::Followed,
     /// What was saved last, to write only when something changed.
     last_saved: String,
     last_save_at: Instant,
@@ -1296,7 +1296,7 @@ pub struct App {
     mirror_running: std::sync::Arc<std::sync::atomic::AtomicBool>,
     mirror_checked: Option<Instant>,
     mirror_sent: Option<Instant>,
-    mirror_print: u64,
+    mirror_print: Option<u64>,
     /// Counts the notes in `mail_log` up, so that `imkr mail --follow`
     /// knows what it has shown.
     mail_seq: u64,

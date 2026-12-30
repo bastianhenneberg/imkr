@@ -755,8 +755,7 @@ impl App {
                 if let Some(session) = &p.session {
                     self.wabe_seen.said_end(pane, session);
                 }
-                p.transcript = None;
-                p.meta = None;
+                p.forget_transcript();
                 // Its session ended (`SessionEnd`): whatever starts here
                 // next has to prove its own hook again, else messages
                 // would wait for a hook that never comes.

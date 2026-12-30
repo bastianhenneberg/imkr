@@ -379,28 +379,28 @@ fn watch(files: [PathBuf; 2]) {
         let _ = std::thread::Builder::new()
             .name("remote-live".into())
             .spawn(|| {
-                let look = || {
-                    WATCHED
-                        .lock_ok()
-                        .iter()
-                        .map(|f| {
-                            std::fs::metadata(f)
-                                .ok()
-                                .map(|m| (m.len(), m.modified().ok()))
-                        })
-                        .collect::<Vec<_>>()
-                };
-                let mut was = look();
+                let mut seen = Vec::new();
+                any_changed(&WATCHED.lock_ok(), &mut seen);
                 loop {
                     std::thread::sleep(WATCH_EVERY);
-                    let is = look();
-                    if is != was {
-                        was = is;
+                    if any_changed(&WATCHED.lock_ok(), &mut seen) {
                         CHANGES.bump();
                     }
                 }
             });
     });
+}
+
+/// Whether one of `files` changed since it was last `seen`, by its place in
+/// the list, which only grows; a new one did.
+fn any_changed(files: &[PathBuf], seen: &mut Vec<crate::seen::Seen>) -> bool {
+    seen.resize_with(files.len(), Default::default);
+    let mut any = false;
+    for (file, seen) in files.iter().zip(seen) {
+        // Every one is looked at, also behind the first that changed.
+        any |= seen.changed(file);
+    }
+    any
 }
 
 /// The live connection each device has: a newer one ends the older, which
@@ -530,6 +530,31 @@ mod tests {
         let dir = crate::testdir::root().join(format!("imkr-live-{test}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    /// A watched file written again within one tick of the kernel's clock
+    /// wakes the live connections, whichever of them it is.
+    #[test]
+    fn a_watched_file_written_again_in_the_same_tick_wakes() {
+        let dir = scratch("tick");
+        std::fs::create_dir_all(&dir).unwrap();
+        let files = [dir.join("one"), dir.join("two")];
+        for file in &files {
+            std::fs::write(file, "a").unwrap();
+        }
+        let mut seen = Vec::new();
+        assert!(any_changed(&files, &mut seen), "new ones");
+        // At rest: what follows is not the look after a change.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while any_changed(&files, &mut seen) {
+            assert!(Instant::now() < deadline, "never settles");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        for file in &files {
+            crate::seen::rewrite_unnoticed(file, "b");
+            assert!(any_changed(&files, &mut seen));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

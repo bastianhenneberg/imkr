@@ -147,24 +147,39 @@ pub fn load(name: &str) -> Theme {
 
 /// The name of Omarchy's current theme, e.g. `catppuccin`.
 pub fn omarchy_current() -> Option<String> {
-    let name = fs::read_to_string(omarchy_state().join("theme.name")).ok()?;
+    current_in(&omarchy_state())
+}
+
+fn current_in(state: &Path) -> Option<String> {
+    let name = fs::read_to_string(state.join("theme.name")).ok()?;
     Some(name.trim().to_owned()).filter(|n| !n.is_empty())
 }
 
-/// What changes when Omarchy switches themes: the name and when its
-/// colours were written. The colours can land after the name, so both count.
-pub type Stamp = (Option<String>, Option<std::time::SystemTime>);
+/// Omarchy's current theme as last looked at: its name and its colours.
+/// The colours can land after the name, so both count.
+#[derive(Debug, Default)]
+pub struct Followed {
+    name: Option<String>,
+    colors: crate::seen::Contents,
+}
 
-/// Omarchy's current theme as a [`Stamp`], `None` without Omarchy.
-pub fn omarchy_stamp() -> Option<Stamp> {
-    let state = omarchy_state();
-    if !state.is_dir() {
-        return None;
+impl Followed {
+    /// Whether Omarchy switched themes since the last look. Never without
+    /// Omarchy.
+    pub fn changed(&mut self) -> bool {
+        self.changed_in(&omarchy_state())
     }
-    let written = fs::metadata(state.join("theme/colors.toml"))
-        .and_then(|m| m.modified())
-        .ok();
-    Some((omarchy_current(), written))
+
+    fn changed_in(&mut self, state: &Path) -> bool {
+        let name = current_in(state);
+        let named = name != self.name;
+        self.name = name;
+        // Both looked at, whatever the name says.
+        self.colors
+            .changed(&state.join("theme/colors.toml"))
+            .is_some()
+            || named
+    }
 }
 
 /// The theme to start with: following Omarchy where it is installed, the
@@ -462,6 +477,24 @@ green = "#a6e3a1"
         assert_eq!(theme.subtle, Color::Rgb(0x45, 0x47, 0x5a));
         assert_eq!(theme.danger, Color::Rgb(0xf3, 0x8b, 0xa8));
         assert_eq!(theme.warning, Color::Rgb(0xf9, 0xe2, 0xaf));
+    }
+
+    /// A theme's colours can land after its name, and within the same tick
+    /// of the kernel's clock as the ones before.
+    #[test]
+    fn colours_written_in_the_same_tick_are_followed() {
+        let state = crate::testdir::root().join("theme-followed");
+        let mut followed = Followed::default();
+        assert!(!followed.changed_in(&state), "no Omarchy");
+        fs::create_dir_all(state.join("theme")).unwrap();
+        fs::write(state.join("theme.name"), "nord\n").unwrap();
+        assert!(followed.changed_in(&state), "the name");
+        let colors = state.join("theme/colors.toml");
+        fs::write(&colors, "accent = \"#111111\"").unwrap();
+        assert!(followed.changed_in(&state), "its colours");
+        assert!(!followed.changed_in(&state), "said once");
+        crate::seen::rewrite_unnoticed(&colors, "accent = \"#222222\"");
+        assert!(followed.changed_in(&state), "other colours");
     }
 
     #[test]

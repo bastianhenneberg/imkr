@@ -312,7 +312,7 @@ impl App {
             sidebar_view_set,
             sidebar_machine: None,
             sidebar_set_seen,
-            followed: None,
+            followed: theme::Followed::default(),
             last_saved: String::new(),
             last_save_at: Instant::now(),
             scrollback_at: HashMap::new(),
@@ -346,7 +346,7 @@ impl App {
             mirror_running: std::sync::Arc::default(),
             mirror_checked: None,
             mirror_sent: None,
-            mirror_print: 0,
+            mirror_print: None,
             prompt: None,
             dir_lists: Arc::default(),
             accounts: BTreeMap::new(),
@@ -1298,7 +1298,8 @@ impl App {
         } else {
             None
         });
-        self.followed = theme::omarchy_stamp();
+        // Looked at before it is read: a switch in between shows later.
+        self.followed.changed();
         theme::set(theme::load(&self.config.theme));
     }
 
@@ -1318,7 +1319,7 @@ impl App {
 
     /// Picks up a theme switch on the desktop when following Omarchy.
     fn follow_omarchy(&mut self) {
-        if self.config.theme == theme::FOLLOW && theme::omarchy_stamp() != self.followed {
+        if self.config.theme == theme::FOLLOW && self.followed.changed() {
             self.apply_theme();
         }
     }

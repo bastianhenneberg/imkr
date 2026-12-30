@@ -28,6 +28,7 @@ use serde::Deserialize;
 
 use crate::layout::PaneId;
 use crate::protocol::{self, Request};
+use crate::seen::Stamp;
 
 /// How many ids of ticked-off events are remembered against doubles: the
 /// harness hands one out again until it is confirmed.
@@ -153,12 +154,14 @@ fn imker(args: &[&str], secs: u32) -> Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// A fingerprint of what lies in keeper folder `folder`: names, sizes and
-/// times of change. Equal means nothing to mirror; it costs a walk over the
-/// folder, not a process or the network.
-pub fn folder_fingerprint(folder: &Path) -> u64 {
+/// A fingerprint of what lies in keeper folder `folder`: the names and the
+/// stamp of each file. Equal means nothing to mirror; it costs a walk over
+/// the folder, not a process or the network. `None` while a file changed
+/// so lately that another change could leave the same one (`seen`).
+pub fn folder_fingerprint(folder: &Path) -> Option<u64> {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let now = std::time::SystemTime::now();
     let mut open = vec![folder.to_path_buf()];
     let mut seen = Vec::new();
     while let Some(dir) = open.pop() {
@@ -172,18 +175,17 @@ pub fn folder_fingerprint(folder: &Path) -> u64 {
             if meta.is_dir() {
                 open.push(entry.path());
             } else {
-                let at = meta
-                    .modified()
-                    .ok()
-                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                    .map_or(0, |d| d.as_nanos());
-                seen.push((entry.path(), meta.len(), at));
+                let stamp = Stamp::of(&meta);
+                if !stamp.settled(now) {
+                    return None;
+                }
+                seen.push((entry.path(), stamp));
             }
         }
     }
-    seen.sort();
+    seen.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
     seen.hash(&mut hasher);
-    hasher.finish()
+    Some(hasher.finish())
 }
 
 /// Mirrors keeper `name`'s folder into AI Brain, in the background:
@@ -401,6 +403,46 @@ mod tests {
         // „ä" is two bytes: cutting at 3 must not split it.
         assert_eq!(cut("aäb", 3), "aä");
         assert_eq!(cut("aäb", 2), "a");
+    }
+
+    /// The fingerprint of `folder` once every file in it is at rest.
+    fn settled_fingerprint(folder: &Path) -> u64 {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            if let Some(print) = folder_fingerprint(folder) {
+                return print;
+            }
+            assert!(std::time::Instant::now() < deadline, "never settles");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    /// A file of the keeper's written again with the time and size it had
+    /// is mirrored; a folder at rest is not.
+    #[test]
+    fn a_keepers_file_written_again_in_the_same_tick_is_mirrored() {
+        let folder = crate::testdir::root().join("mirror-tick");
+        std::fs::create_dir_all(folder.join("briefings")).unwrap();
+        let file = folder.join("briefings/bee.md");
+        std::fs::write(&file, "one").unwrap();
+        let before = settled_fingerprint(&folder);
+        assert_eq!(folder_fingerprint(&folder), Some(before));
+        crate::seen::rewrite_unnoticed(&file, "two");
+        assert_ne!(settled_fingerprint(&folder), before);
+    }
+
+    /// While a file is being written there is no fingerprint to go by: the
+    /// next write could leave the same.
+    #[test]
+    fn a_folder_just_written_to_has_no_fingerprint_yet() {
+        let folder = crate::testdir::root().join("mirror-fresh");
+        std::fs::create_dir_all(&folder).unwrap();
+        // The test may be held up between the write and the look.
+        let told = (0..50).any(|round| {
+            std::fs::write(folder.join("stand.md"), format!("{round}")).unwrap();
+            folder_fingerprint(&folder).is_none()
+        });
+        assert!(told);
     }
 
     fn note() -> Note {

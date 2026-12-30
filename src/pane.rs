@@ -19,6 +19,7 @@ use crate::agent::{self, AgentState};
 use crate::app::AppEvent;
 use crate::graphics::{Advance, Chunk, PaneGraphics, Scanner};
 use crate::layout::PaneId;
+use crate::seen::Stamp;
 
 mod input;
 pub use input::NotTaken;
@@ -444,9 +445,10 @@ pub struct Pane {
     /// id as before is still news, e.g. after `claude --resume` (the Wabe).
     pub session_reports: u64,
     /// The agent's transcript, from its hooks, and what it tells (read
-    /// again whenever the file changed, at that time).
+    /// again whenever the file changed).
     pub transcript: Option<PathBuf>,
-    pub meta: Option<(crate::agent::Meta, std::time::SystemTime)>,
+    meta: Option<crate::agent::Meta>,
+    transcript_seen: Option<Stamp>,
     /// A name the user gave the pane, shown instead of the program.
     pub name: Option<String>,
     /// Whether the question on the screen was answered: input came while it
@@ -857,6 +859,7 @@ impl Pane {
             session_reports: 0,
             transcript: None,
             meta: None,
+            transcript_seen: None,
             name: None,
             answered: Cell::new(false),
             prompts: 0,
@@ -1791,18 +1794,29 @@ impl Pane {
     /// tells.
     pub fn refresh_meta(&mut self) -> Option<&crate::agent::Meta> {
         let path = self.transcript.as_ref()?;
-        let modified = std::fs::metadata(path).and_then(|m| m.modified()).ok()?;
-        if self.meta.as_ref().is_none_or(|(_, at)| *at != modified)
-            && let Some(meta) = crate::agent::transcript_meta(path)
-        {
-            self.meta = Some((meta, modified));
+        // The stamp alone: a transcript only grows, so its size tells two
+        // writes within a tick apart, and `Seen` would read the last half
+        // megabyte of it twice per line.
+        let stamp = std::fs::metadata(path).ok().map(|m| Stamp::of(&m));
+        if stamp.is_some() && stamp != self.transcript_seen {
+            self.transcript_seen = stamp;
+            if let Some(meta) = crate::agent::transcript_meta(path) {
+                self.meta = Some(meta);
+            }
         }
-        self.meta.as_ref().map(|(meta, _)| meta)
+        self.meta.as_ref()
+    }
+
+    /// Forgets the transcript and what it told: its session ended.
+    pub fn forget_transcript(&mut self) {
+        self.transcript = None;
+        self.meta = None;
+        self.transcript_seen = None;
     }
 
     /// What the agent's transcript told last.
     pub fn meta(&self) -> Option<&crate::agent::Meta> {
-        self.meta.as_ref().map(|(meta, _)| meta)
+        self.meta.as_ref()
     }
 
     /// When the program last wrote something.
@@ -1970,6 +1984,32 @@ mod tests {
             events,
         )
         .unwrap()
+    }
+
+    /// What the agent's transcript tells is read again when the file grew,
+    /// also with the time it had, and once more for the same session taken
+    /// up again.
+    #[test]
+    fn a_transcript_that_grew_in_the_same_tick_is_read() {
+        let path = crate::testdir::root().join("transcript-tick.jsonl");
+        let line = |context: u32| {
+            format!(
+                r#"{{"message":{{"model":"claude-opus-5-5","usage":{{"input_tokens":{context}}}}}}}"#
+            )
+        };
+        std::fs::write(&path, line(1000)).unwrap();
+        let mut pane = cat_pane();
+        let context = |pane: &mut Pane| pane.refresh_meta().map(|meta| meta.context);
+        assert_eq!(context(&mut pane), None);
+        pane.transcript = Some(path.clone());
+        assert_eq!(context(&mut pane), Some(1000));
+        let grown = format!("{}\n{}", line(1000), line(2000));
+        crate::seen::rewrite_unnoticed(&path, &grown);
+        assert_eq!(context(&mut pane), Some(2000));
+        pane.forget_transcript();
+        assert_eq!(context(&mut pane), None);
+        pane.transcript = Some(path);
+        assert_eq!(context(&mut pane), Some(2000));
     }
 
     /// A pane running `sh -c script`, once it printed `ready`.

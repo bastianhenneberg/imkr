@@ -799,8 +799,7 @@ impl App {
                 pane.session = None;
                 pane.reported = None;
                 pane.failure = None;
-                pane.transcript = None;
-                pane.meta = None;
+                pane.forget_transcript();
                 pane.takes_mail = false;
                 pane.submitted.clear();
                 if let Err(error) = self.type_into(id, &line, true) {

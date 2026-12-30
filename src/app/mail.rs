@@ -1109,7 +1109,12 @@ impl App {
         let due = self
             .mirror_sent
             .is_none_or(|at| at.elapsed() >= MIRROR_ALIVE);
-        if print == self.mirror_print && !due {
+        if !due && print.is_none() {
+            // Written to just now: looked at again at the next upkeep.
+            self.mirror_checked = None;
+            return;
+        }
+        if !due && print == self.mirror_print {
             return;
         }
         if self
