@@ -1015,44 +1015,16 @@ pub fn run(start: bool, alone: bool, remote: Option<Remote>, last: bool) -> Resu
     let input = Arc::clone(&writer);
     thread::Builder::new().name("input".into()).spawn(move || {
         while let Ok(event) = event::read() {
-            if let Line::Down(news) = &*input.lock_ok() {
-                let _ = news.send(News::Typed(event));
-                continue;
-            }
             // Ctrl+V in a session on another machine: an image in this
             // machine's clipboard goes there as a file, since the agent
-            // there reads that machine's clipboard.
-            if is_ctrl_v(&event)
-                && SHOWN_HOST.lock_ok().is_some()
-                && let Some((bytes, ending)) = crate::clipboard::local_image()
-            {
-                let data = crate::clipboard::base64(&bytes);
-                let request = if data.len() > 15 * 1024 * 1024 {
-                    Request::Flash {
-                        text: format!(
-                            "the image in the clipboard is too large to send ({} MB)",
-                            bytes.len() / (1024 * 1024)
-                        ),
-                    }
-                } else {
-                    Request::PasteImage {
-                        data,
-                        ending: ending.to_owned(),
-                    }
-                };
-                if let Some(stream) = input.lock_ok().server() {
-                    let _ = ClientMsg::Request(request).write_to(stream);
-                }
-                continue;
-            }
-            if let Some(stream) = input.lock_ok().server() {
-                let resized = matches!(event, Event::Resize(..));
-                let _ = ClientMsg::Event(event).write_to(stream);
-                // A new size can mean a new cell size, e.g. after zooming.
-                if resized {
-                    let _ = ClientMsg::Caps(caps()).write_to(stream);
-                }
-            }
+            // there reads that machine's clipboard. That can take seconds, so
+            // it is done before the line is locked.
+            let image = if is_ctrl_v(&event) && SHOWN_HOST.lock_ok().is_some() {
+                crate::clipboard::local_image().map(paste_image)
+            } else {
+                None
+            };
+            pass_on_input(&mut input.lock_ok(), event, image);
         }
     })?;
 
@@ -1215,6 +1187,40 @@ pub fn run(start: bool, alone: bool, remote: Option<Remote>, last: bool) -> Resu
         Outcome::Switch(_) => {}
     }
     Ok(())
+}
+
+/// The request that brings the image `bytes`, with a file name ending in
+/// `ending`, to the session's machine.
+fn paste_image((bytes, ending): (Vec<u8>, &str)) -> Request {
+    let data = crate::clipboard::base64(&bytes);
+    if data.len() > 15 * 1024 * 1024 {
+        let size = bytes.len() / (1024 * 1024);
+        let text = format!("the image in the clipboard is too large to send ({size} MB)");
+        return Request::Flash { text };
+    }
+    let ending = ending.to_owned();
+    Request::PasteImage { data, ending }
+}
+
+/// Hands the terminal's `event`, or the `image` pasted with it, to where
+/// `line` goes now. The caller holds the lock over all of it, so an event
+/// never falls between two lines.
+fn pass_on_input(line: &mut Line, event: Event, image: Option<Request>) {
+    match line {
+        Line::None => {}
+        Line::Down(news) => {
+            let _ = news.send(News::Typed(event));
+        }
+        Line::Up(server) => {
+            let resized = matches!(event, Event::Resize(..));
+            let msg = image.map_or(ClientMsg::Event(event), ClientMsg::Request);
+            let _ = msg.write_to(server);
+            // A new size can mean a new cell size, e.g. after zooming.
+            if resized {
+                let _ = ClientMsg::Caps(caps()).write_to(server);
+            }
+        }
+    }
 }
 
 /// Tries to reach session `name` on `host` again, with the terminal's input
@@ -1439,9 +1445,6 @@ fn session(
 ) -> Result<Outcome> {
     let mut to_server = std::mem::replace(&mut conn.writer, Box::new(io::sink()));
     let stream = &mut conn.reader;
-    let (cols, rows) = terminal::size()?;
-    ClientMsg::Attach { alone }.write_to(&mut to_server)?;
-    ClientMsg::Event(Event::Resize(cols, rows)).write_to(&mut to_server)?;
     let caps = match banner {
         Some((text, at)) => Caps {
             banner: Some(text),
@@ -1450,28 +1453,31 @@ fn session(
         },
         None => caps(),
     };
-    ClientMsg::Caps(caps).write_to(&mut to_server)?;
-    if let Some(pane) = reveal {
-        ClientMsg::Request(Request::Reveal { pane }).write_to(&mut to_server)?;
-    }
-    if window {
-        ClientMsg::Request(Request::NewWindow).write_to(&mut to_server)?;
-    }
     // Locked until the input goes to the session, so that every key typed
-    // either counts for the note or arrives.
+    // either counts for the note or arrives, and no new size is missed.
     let mut line = writer.lock_ok();
+    let (cols, rows) = terminal::size()?;
+    let mut first = vec![
+        ClientMsg::Attach { alone },
+        ClientMsg::Event(Event::Resize(cols, rows)),
+        ClientMsg::Caps(caps),
+    ];
+    first.extend(reveal.map(|pane| ClientMsg::Request(Request::Reveal { pane })));
+    first.extend(window.then_some(ClientMsg::Request(Request::NewWindow)));
     let flash = match hello {
         Some(Hello::Started { pick, flash }) => {
-            if pick {
-                ClientMsg::Request(Request::OpenSessions).write_to(&mut to_server)?;
-            }
+            first.extend(pick.then_some(ClientMsg::Request(Request::OpenSessions)));
             flash
         }
         Some(Hello::Back(back)) => Some(back.note()),
         None => None,
     };
-    if let Some(text) = flash {
-        ClientMsg::Request(Request::Flash { text }).write_to(&mut to_server)?;
+    first.extend(flash.map(|text| ClientMsg::Request(Request::Flash { text })));
+    if first
+        .iter()
+        .any(|msg| msg.write_to(&mut to_server).is_err())
+    {
+        return Ok(Outcome::ConnectionLost);
     }
     *line = Line::Up(to_server);
     drop(line);
@@ -2543,6 +2549,42 @@ mod tests {
         assert!(!again(Some(255), refused));
         assert!(!again(Some(1), "no imkr server running"));
         assert!(!again(Some(127), "imkr: command not found"));
+    }
+
+    /// Cut off, an event counts as typed for `reconnect`; else it reaches
+    /// the session, or the image pasted with it does.
+    #[test]
+    fn input_goes_where_the_line_goes() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let (tell, news) = mpsc::channel();
+        let typed = || Event::Paste("x".into());
+        pass_on_input(&mut Line::Down(tell), typed(), None);
+        assert!(matches!(news.try_recv(), Ok(News::Typed(event)) if event == typed()));
+        let mut up = Line::Up(Box::new(Kept(Arc::clone(&sent))));
+        let image = paste_image((b"png".to_vec(), "png"));
+        pass_on_input(&mut up, typed(), None);
+        pass_on_input(&mut up, typed(), Some(image));
+        let bytes = sent.lock_ok().clone();
+        let mut read = bytes.as_slice();
+        let mut next = || ClientMsg::read_from(&mut read).unwrap().unwrap();
+        assert_eq!(next(), ClientMsg::Event(typed()));
+        assert!(matches!(
+            next(),
+            ClientMsg::Request(Request::PasteImage { .. })
+        ));
+    }
+
+    /// Keeps what is written to it.
+    struct Kept(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Kept {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.lock_ok().write(bytes)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
     }
 
     #[test]
