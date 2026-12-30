@@ -82,6 +82,8 @@
   keeps its lines (#2062). A pairing took it for empty and left only imkr's own lines, and the backup was
   empty too. A file that cannot be read is left alone now, imkr says so, and `imkr hosts rm`
   fails instead of claiming the machine is out.
+- **Security:** nobody writes escape sequences into the log of `imkr remote` any more (#2064). Whoever
+  reached its port could, without being paired.
 
 ## 0.21.227 — 2026-12-30
 
