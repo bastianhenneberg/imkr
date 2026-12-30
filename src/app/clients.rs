@@ -146,13 +146,12 @@ impl App {
                 }
                 self.handle_event(event)
             }
-            AppEvent::ClientMsg(..) => Ok(()),
+            // `ClientReady` only asks for the drawing that follows every event.
+            AppEvent::ClientMsg(..) | AppEvent::ClientReady => Ok(()),
             AppEvent::MoveIn(id, window) => {
                 let reply = window.and_then(|(window, fds)| self.move_in(window, fds));
                 self.reply(id, reply)
             }
-            // Drawn after this, as after any event.
-            AppEvent::ClientReady => Ok(()),
             AppEvent::ClientGone(id) => {
                 self.conns.remove(&id);
                 if let Some(inflow) = self.inflows.remove(&id) {
