@@ -1163,38 +1163,26 @@ fn pairing_path(dir: &Path) -> PathBuf {
 }
 
 /// The paired devices, read again only when the file changed: every
-/// request asks, and a live connection asks every second.
+/// request asks, and a live connection asks every second. A change is
+/// never missed (`seen`): a device forgotten must not get in once more.
 fn load_devices(dir: &Path) -> Vec<Device> {
-    use std::os::unix::fs::MetadataExt;
-    /// What tells one devices file from the next: it is only ever replaced
-    /// whole (`write_private`), so a new one has another inode.
-    type Seen = (u64, u64, i64, i64, u64);
-    static READ: std::sync::Mutex<Vec<(PathBuf, Seen, Vec<Device>)>> =
+    static READ: std::sync::Mutex<Vec<(PathBuf, crate::seen::Seen, Vec<Device>)>> =
         std::sync::Mutex::new(Vec::new());
     let path = devices_path(dir);
-    let Ok(meta) = std::fs::metadata(&path) else {
-        return Vec::new();
-    };
-    let seen = (
-        meta.dev(),
-        meta.ino(),
-        meta.mtime(),
-        meta.mtime_nsec(),
-        meta.len(),
-    );
-    if let Some((_, _, devices)) = READ
-        .lock_ok()
-        .iter()
-        .find(|(p, s, _)| *p == path && *s == seen)
-    {
-        return devices.clone();
-    }
-    let devices: Vec<Device> = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default();
+    // Held while reading: nobody gets the devices from before meanwhile.
     let mut read = READ.lock_ok();
-    read.retain(|(p, _, _)| *p != path);
+    let at = read.iter().position(|(p, ..)| *p == path);
+    let (_, mut seen, had) = at.map_or_else(Default::default, |i| read.swap_remove(i));
+    let devices: Vec<Device> = if seen.changed(&path) {
+        // Nobody is paired as long as it cannot be read, tried again at
+        // the next request.
+        let Ok(held) = std::fs::read(&path) else {
+            return Vec::new();
+        };
+        serde_json::from_slice(&held).unwrap_or_default()
+    } else {
+        had
+    };
     // One file in the server; tests have a world each.
     if read.len() >= 8 {
         read.remove(0);
@@ -5152,6 +5140,38 @@ mod tests {
         assert_eq!(device_names(&here.dir), ["cccc"]);
         std::fs::remove_file(devices_path(&here.dir)).unwrap();
         assert_eq!(device_names(&here.dir), Vec::<String>::new());
+        let _ = std::fs::remove_dir_all(&here.dir);
+    }
+
+    /// A device whose token is gone from the file is turned away with its
+    /// next request, also when the file has the time and size it had: the
+    /// change came within one tick of the kernel's clock.
+    #[test]
+    fn a_forgotten_device_is_turned_away_in_the_same_tick() {
+        let here = here("forgotten-same-tick");
+        let device = |name: &str| Device {
+            name: name.into(),
+            token: format!("{name:0>64}"),
+            paired: 1,
+            push: None,
+        };
+        let status = |name: &str| {
+            let bearer = format!("Bearer {}", device(name).token);
+            ask(
+                &here,
+                "GET",
+                "/api/state",
+                &[("authorization", &bearer)],
+                "",
+            )
+            .status
+        };
+        save_devices(&here.dir, &[device("lost")]).unwrap();
+        assert_eq!(status("lost"), "200 OK");
+        let text = serde_json::to_string_pretty(&[device("kept")]).unwrap();
+        crate::seen::rewrite_unnoticed(&devices_path(&here.dir), &text);
+        assert_eq!(status("lost"), "401 Unauthorized", "still let in");
+        assert_eq!(status("kept"), "200 OK");
         let _ = std::fs::remove_dir_all(&here.dir);
     }
 

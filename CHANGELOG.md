@@ -5,6 +5,8 @@
 - What another session or the machine's watcher wrote is always taken up (#2051): two changes right after
   each other could leave the same time of change on the file, before Linux 6.13 most of the time, and
   imkr then went on showing the first one, of the sessions list as of the sidebar's width and view.
+- `imkr remote`: a device whose token is gone from the devices file is turned away with its next request,
+  also when the change left the file's inode, time and size as they were (#2051).
 
 ## 0.21.226 — 2026-12-30
 
