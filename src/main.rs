@@ -13,6 +13,8 @@ mod clipboard;
 mod completions;
 mod config;
 mod contacts;
+#[expect(dead_code, reason = "the server and `imkr conversation` come next")]
+mod conversation;
 mod curl;
 mod desktop;
 mod dialog;

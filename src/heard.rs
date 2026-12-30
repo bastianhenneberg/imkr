@@ -240,7 +240,7 @@ fn event(entry: &Value) -> Option<Event> {
 }
 
 /// The text of a message's content: a string, or its text blocks.
-fn text_of(content: &Value) -> Option<String> {
+pub fn text_of(content: &Value) -> Option<String> {
     let text = match content {
         Value::String(text) => text.trim().to_owned(),
         Value::Array(blocks) => blocks
@@ -269,7 +269,13 @@ fn by_user(text: &str) -> Option<String> {
     {
         return None;
     }
-    // Claude Code marks pasted text with a tag on a line of its own.
+    let text = without_paste_tags(text);
+    (!text.is_empty()).then_some(text)
+}
+
+/// A prompt without the tags Claude Code puts around pasted text, each on a
+/// line of its own.
+pub fn without_paste_tags(text: &str) -> String {
     let kept: Vec<&str> = text
         .lines()
         .filter(|line| {
@@ -278,8 +284,7 @@ fn by_user(text: &str) -> Option<String> {
                 && line.ends_with('>'))
         })
         .collect();
-    let text = kept.join("\n").trim().to_owned();
-    (!text.is_empty()).then_some(text)
+    kept.join("\n").trim().to_owned()
 }
 
 /// The user's own words in a message that came through imkr, which has no
@@ -292,7 +297,7 @@ fn written(text: &str) -> Option<&str> {
 }
 
 /// Seconds since 1970 of `2026-12-24T11:38:53.120Z`.
-fn seconds(stamp: &str) -> Option<u64> {
+pub fn seconds(stamp: &str) -> Option<u64> {
     let number = |from: usize, to: usize| stamp.get(from..to)?.parse::<i64>().ok();
     let (year, month, day) = (number(0, 4)?, number(5, 7)?, number(8, 10)?);
     let (hour, minute, second) = (number(11, 13)?, number(14, 16)?, number(17, 19)?);

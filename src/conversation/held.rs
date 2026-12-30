@@ -1,0 +1,416 @@
+//! The entries of a conversation as far as they are held, and how the lines
+//! of a transcript change them.
+
+use std::collections::VecDeque;
+
+use super::model::{Answer, Call, CallState, Entry, NoteKind, Turn, TurnState, What};
+
+/// How long the texts of an entry may be, in bytes, before they are cut.
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    /// What was asked and said.
+    pub words: usize,
+    /// What a call was given, what came of it, and the change of a file.
+    pub input: usize,
+    pub result: usize,
+    pub patch: usize,
+    /// How many entries are held, and how much text in all of them.
+    pub entries: usize,
+    pub text: usize,
+}
+
+impl Limits {
+    /// For the list: enough to show an entry.
+    pub const LIST: Self = Self {
+        words: 32 * 1024,
+        input: 4 * 1024,
+        result: 2 * 1024,
+        patch: 16 * 1024,
+        entries: 1000,
+        text: 4 * 1024 * 1024,
+    };
+
+    /// To find an answer in: the words as they are, the calls as listed.
+    pub const WORDS: Self = Self {
+        words: 1024 * 1024,
+        entries: usize::MAX,
+        text: 64 * 1024 * 1024,
+        ..Self::LIST
+    };
+
+    /// For a single entry asked for by its id.
+    pub const WHOLE: Self = Self {
+        words: 1024 * 1024,
+        input: 1024 * 1024,
+        result: 1024 * 1024,
+        patch: 1024 * 1024,
+        entries: usize::MAX,
+        text: usize::MAX,
+    };
+}
+
+/// An entry with where in the file it began, to read it again.
+#[derive(Clone, Debug)]
+pub struct Kept {
+    pub entry: Entry,
+    pub row: u64,
+}
+
+/// A line of the transcript, by its id and the id of the one it follows.
+#[derive(Debug)]
+struct Line {
+    id: String,
+    parent: String,
+    start: u64,
+}
+
+/// How many lines are remembered to rewind to.
+const LINES: usize = 10_000;
+
+/// The entries held, in their order, and the latest turn.
+#[derive(Debug)]
+pub struct Held {
+    pub limits: Limits,
+    kept: VecDeque<Kept>,
+    /// How much text `kept` has.
+    text: usize,
+    /// The lines a later prompt may go back to.
+    lines: VecDeque<Line>,
+    turn: Option<Turn>,
+    /// Everything that changed up to here may be missing: before it nothing
+    /// was read, or what was there is not held any more.
+    pub lost: u64,
+    /// The line being taken in.
+    row: (u64, u64),
+    /// How many entries that line has made so far.
+    made: u64,
+}
+
+impl Held {
+    pub fn new(limits: Limits, from: u64) -> Self {
+        Self {
+            limits,
+            kept: VecDeque::new(),
+            text: 0,
+            lines: VecDeque::new(),
+            turn: None,
+            lost: from,
+            row: (from, from),
+            made: 0,
+        }
+    }
+
+    /// The next line is the one from `start` to `end`.
+    pub fn at_row(&mut self, start: u64, end: u64) {
+        self.row = (start, end);
+        self.made = 0;
+    }
+
+    pub fn kept(&self) -> &VecDeque<Kept> {
+        &self.kept
+    }
+
+    pub fn turn(&self) -> Option<&Turn> {
+        self.turn.as_ref()
+    }
+
+    /// An entry's id when its line `id` makes several.
+    pub fn block_id(&self, id: &str) -> String {
+        match self.made {
+            0 => id.to_owned(),
+            n => format!("{id}#{n}"),
+        }
+    }
+
+    /// Adds an entry at the end. One with the same id is replaced: an agent
+    /// writes a line again when it goes on in a copy of its transcript.
+    pub fn add(&mut self, id: String, at: u64, mut what: What) {
+        let cut = cut_texts(&mut what, &self.limits);
+        self.remove(&id);
+        self.text += size(&what);
+        let (row, rev) = self.row;
+        self.kept.push_back(Kept {
+            entry: Entry {
+                id,
+                order: row + self.made,
+                rev,
+                turn: self.turn.as_ref().map_or_default(|t| t.id.clone()),
+                at,
+                gone: false,
+                cut,
+                what,
+            },
+            row,
+        });
+        self.made += 1;
+        self.forget_oldest();
+    }
+
+    /// The agent calls a tool. Told twice, when it writes the call down and
+    /// when it runs it, in either order: `written` says which this is. Its
+    /// place is where it was written down, after the words before it.
+    pub fn call(&mut self, id: &str, at: u64, call: Call, written: bool) {
+        self.goes_on();
+        let Some(index) = self.index_of(id) else {
+            self.add(id.to_owned(), at, What::Call(Box::new(call)));
+            return;
+        };
+        if !written {
+            return;
+        }
+        let Some(mut kept) = self.kept.remove(index) else {
+            return;
+        };
+        kept.entry.order = self.row.0 + self.made;
+        kept.entry.rev = self.row.1;
+        self.made += 1;
+        self.kept.push_back(kept);
+    }
+
+    /// Changes the call `id`. One that is not held began before what was
+    /// read: whoever holds it from an earlier look has to begin anew.
+    pub fn change_call(&mut self, id: &str, change: impl FnOnce(&mut Call)) {
+        let Some(index) = self.index_of(id) else {
+            self.lost = self.row.1;
+            return;
+        };
+        let entry = &mut self.kept[index].entry;
+        let was = size(&entry.what);
+        if let What::Call(call) = &mut entry.what {
+            change(call);
+        }
+        entry.cut += cut_texts(&mut entry.what, &self.limits);
+        entry.rev = self.row.1;
+        self.text = self.text - was + size(&entry.what);
+        self.forget_oldest();
+    }
+
+    fn open_calls(&self) -> impl Iterator<Item = usize> + '_ {
+        let open = |kept: &Kept| matches!(&kept.entry.what, What::Call(c) if c.state == CallState::Running);
+        self.kept
+            .iter()
+            .enumerate()
+            .filter(move |(_, kept)| open(kept))
+            .map(|(index, _)| index)
+    }
+
+    /// A prompt with the id `id` begins a turn.
+    pub fn begin_turn(&mut self, id: &str, at: u64) {
+        self.turn = Some(Turn {
+            id: id.to_owned(),
+            state: TurnState::Working,
+            began: at,
+            ended: None,
+        });
+    }
+
+    /// The turn is over. Calls it leaves open were interrupted, unless it
+    /// just ended: a call may go on in the background.
+    pub fn end_turn(&mut self, state: TurnState, at: u64) {
+        if state == TurnState::Stopped {
+            let open: Vec<usize> = self.open_calls().collect();
+            for index in open {
+                let entry = &mut self.kept[index].entry;
+                if let What::Call(call) = &mut entry.what {
+                    call.state = CallState::Stopped;
+                    call.ended = Some(at);
+                }
+                entry.rev = self.row.1;
+            }
+        }
+        if let Some(turn) = &mut self.turn {
+            turn.state = state;
+            turn.ended = Some(at);
+        }
+    }
+
+    /// The turn is over, however it ended.
+    pub fn settle(&mut self, at: u64) {
+        if self
+            .turn
+            .as_ref()
+            .is_some_and(|t| t.state == TurnState::Working)
+        {
+            self.end_turn(TurnState::Done, at);
+        }
+    }
+
+    /// The agent does something: a turn taken for over is not.
+    fn goes_on(&mut self) {
+        if let Some(turn) = &mut self.turn {
+            turn.state = TurnState::Working;
+            turn.ended = None;
+        }
+    }
+
+    /// The agent's words, `last` when they close the turn.
+    pub fn said(&mut self, id: String, at: u64, text: String, last: bool) {
+        self.add(id, at, What::Said { text, last });
+        if last {
+            self.end_turn(TurnState::Done, at);
+        } else {
+            self.goes_on();
+        }
+    }
+
+    pub fn thought(&mut self, id: String, at: u64, text: String, millis: Option<u64>) {
+        self.goes_on();
+        self.add(id, at, What::Thought { text, millis });
+    }
+
+    pub fn note(&mut self, id: String, at: u64, note: NoteKind, text: String) {
+        self.add(id, at, What::Note { note, text });
+    }
+
+    /// Remembers the line `id`, which a later prompt may go back to.
+    pub fn remember_line(&mut self, id: &str, parent: &str) {
+        self.lines.push_back(Line {
+            id: id.to_owned(),
+            parent: parent.to_owned(),
+            start: self.row.0,
+        });
+        if self.lines.len() > LINES {
+            self.lines.pop_front();
+        }
+    }
+
+    /// A prompt follows the line `parent`. When that lies further back on
+    /// the way to the latest line, the user went back to it: what came
+    /// after is taken back.
+    pub fn follows(&mut self, parent: &str) {
+        let Some(back_to) = self.earlier_line(parent) else {
+            return;
+        };
+        self.lines.retain(|line| line.start <= back_to);
+        for kept in &mut self.kept {
+            if kept.row > back_to && !kept.entry.gone {
+                kept.entry.gone = true;
+                kept.entry.rev = self.row.1;
+            }
+        }
+    }
+
+    /// Where the line `id` begins, when the latest line follows it with
+    /// others between them. Calls that run side by side make branches: a
+    /// line on another one is none of these.
+    fn earlier_line(&self, id: &str) -> Option<u64> {
+        let latest = self.lines.back().filter(|line| line.id != id)?;
+        let mut wanted = latest.parent.as_str();
+        for line in self.lines.iter().rev().skip(1) {
+            if line.id != wanted {
+                continue;
+            }
+            if line.id == id {
+                return Some(line.start);
+            }
+            wanted = &line.parent;
+        }
+        None
+    }
+
+    /// What the agent said in turn `turn`: its closing words, or its latest
+    /// when there are none.
+    pub fn answer_in(&self, turn: &str) -> Option<Answer> {
+        let said: Vec<(&Entry, &str, bool)> = self
+            .kept
+            .iter()
+            .map(|kept| &kept.entry)
+            .filter(|entry| entry.turn == turn && !entry.gone)
+            .filter_map(|entry| match &entry.what {
+                What::Said { text, last } => Some((entry, text.as_str(), *last)),
+                _ => None,
+            })
+            .collect();
+        let (latest, words, closing) = *said.last()?;
+        let text = if closing {
+            let from = said
+                .iter()
+                .rposition(|(_, _, last)| !last)
+                .map_or(0, |i| i + 1);
+            let parts: Vec<&str> = said[from..].iter().map(|(_, text, _)| *text).collect();
+            parts.join("\n\n")
+        } else {
+            words.to_owned()
+        };
+        let goes_on = |t: &Turn| t.id == turn && t.state == TurnState::Working;
+        Some(Answer {
+            entry: latest.id.clone(),
+            turn: turn.to_owned(),
+            at: latest.at,
+            text,
+            done: !self.turn.as_ref().is_some_and(goes_on),
+        })
+    }
+
+    fn index_of(&self, id: &str) -> Option<usize> {
+        self.kept.iter().rposition(|kept| kept.entry.id == id)
+    }
+
+    fn remove(&mut self, id: &str) {
+        if let Some(kept) = self.index_of(id).and_then(|i| self.kept.remove(i)) {
+            self.text -= size(&kept.entry.what);
+        }
+    }
+
+    /// Keeps to the limits: the oldest go first, those of one line together.
+    fn forget_oldest(&mut self) {
+        while self.kept.len() > self.limits.entries || self.text > self.limits.text {
+            // The latest stays, however long.
+            if self.kept.len() < 2 {
+                return;
+            }
+            let Some(oldest) = self.kept.pop_front() else {
+                return;
+            };
+            self.text -= size(&oldest.entry.what);
+            self.lost = self.lost.max(oldest.entry.rev);
+            while self.lines.front().is_some_and(|l| l.start < oldest.row) {
+                self.lines.pop_front();
+            }
+        }
+    }
+}
+
+/// The texts of `what` that can be long, each with its limit.
+fn texts<'a>(what: &'a mut What, limits: &Limits) -> Vec<(&'a mut String, usize)> {
+    match what {
+        What::Prompt { text, .. }
+        | What::Said { text, .. }
+        | What::Thought { text, .. }
+        | What::Note { text, .. } => vec![(text, limits.words)],
+        What::Call(call) => {
+            let mut all = vec![
+                (&mut call.input, limits.input),
+                (&mut call.result, limits.result),
+            ];
+            all.extend(call.files.iter_mut().map(|f| (&mut f.patch, limits.patch)));
+            all
+        }
+    }
+}
+
+/// Cuts the texts of `what` to `limits` and returns how many bytes went.
+fn cut_texts(what: &mut What, limits: &Limits) -> usize {
+    texts(what, limits)
+        .into_iter()
+        .map(|(text, limit)| {
+            let was = text.len();
+            text.truncate(text.floor_char_boundary(limit));
+            was - text.len()
+        })
+        .sum()
+}
+
+/// How much text `what` holds.
+fn size(what: &What) -> usize {
+    match what {
+        What::Prompt { text, .. }
+        | What::Said { text, .. }
+        | What::Thought { text, .. }
+        | What::Note { text, .. } => text.len(),
+        What::Call(call) => {
+            let patches: usize = call.files.iter().map(|f| f.patch.len()).sum();
+            call.input.len() + call.result.len() + patches
+        }
+    }
+}

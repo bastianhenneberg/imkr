@@ -1282,6 +1282,12 @@ fn unsafe_getuid() -> u32 {
     unsafe { libc::getuid() }
 }
 
+/// Whether the file `meta` tells of belongs to this user.
+pub fn is_own(meta: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    meta.uid() == unsafe_getuid()
+}
+
 /// The sockets' directory has to be a real directory of this user. In `/tmp`
 /// anyone can create `/tmp/imkr-<uid>` first — as a link to a directory of
 /// theirs, where they could read and replace the sockets — and

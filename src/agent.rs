@@ -176,6 +176,28 @@ pub struct Meta {
 }
 
 impl Meta {
+    /// What an answer of Claude Code's tells, as its transcript has it.
+    pub fn of_message(message: &serde_json::Value) -> Option<Self> {
+        let usage = message["usage"].as_object()?;
+        let model = message["model"].as_str()?;
+        // Synthetic answers (errors, interruptions) are no model's.
+        if model.starts_with('<') {
+            return None;
+        }
+        let context = [
+            "input_tokens",
+            "cache_creation_input_tokens",
+            "cache_read_input_tokens",
+        ]
+        .iter()
+        .filter_map(|key| usage.get(*key)?.as_u64())
+        .sum();
+        Some(Self {
+            model: model.to_owned(),
+            context,
+        })
+    }
+
     /// Short, for lists: `opus 5.5 · 297k`.
     pub fn label(&self) -> String {
         format!("{} · {}", short_model(&self.model), tokens(self.context))
@@ -198,25 +220,7 @@ pub fn transcript_meta(path: &std::path::Path) -> Option<Meta> {
             return None;
         }
         let entry: serde_json::Value = serde_json::from_str(line).ok()?;
-        let message = &entry["message"];
-        let usage = &message["usage"];
-        let model = message["model"].as_str()?;
-        // Synthetic answers (errors, interruptions) are no model's.
-        if model.starts_with('<') {
-            return None;
-        }
-        let context = [
-            "input_tokens",
-            "cache_creation_input_tokens",
-            "cache_read_input_tokens",
-        ]
-        .iter()
-        .filter_map(|key| usage[key].as_u64())
-        .sum();
-        Some(Meta {
-            model: model.to_owned(),
-            context,
-        })
+        Meta::of_message(&entry["message"])
     })
 }
 
