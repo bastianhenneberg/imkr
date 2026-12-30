@@ -37,8 +37,9 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-/// Where `imkr hosts pair` listens unless told otherwise.
-pub const PORT: u16 = 4658;
+/// Where `imkr hosts pair` listens unless told otherwise: the next after
+/// the two of `imkr remote`, which may serve on the same address (#2056).
+pub const PORT: u16 = crate::remote_tls::TLS_PORT + 1;
 /// How long a pairing code is good for, in seconds.
 const PAIR_FOR: u64 = 600;
 /// Wrong codes before the pairing ends.
@@ -1117,6 +1118,14 @@ mod tests {
         let ids: Vec<&str> = wanted.iter().map(|w| w.id).collect();
         assert_eq!(ids, ["pi"]);
         assert_eq!(removed, ["desktop", "laptop"]);
+    }
+
+    /// #2056: `imkr remote` serves its page and its apps on the same
+    /// address, and pairing did not start while it did.
+    #[test]
+    fn pairing_and_remote_have_ports_of_their_own() {
+        let remote = [crate::remote::PORT, crate::remote_tls::TLS_PORT];
+        assert!(!remote.contains(&PORT), "{PORT}");
     }
 
     #[test]

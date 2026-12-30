@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `imkr hosts pair` starts while `imkr remote` runs: both wanted port 4658, pairing takes 4659 now (#2056).
+
 ## 0.21.227 — 2026-12-30
 
 - What another session or the machine's watcher wrote is always taken up (#2051): two changes right after
