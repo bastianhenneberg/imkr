@@ -450,6 +450,14 @@ const COMMANDS: &[Command] = &[
         Addresses,
     ),
     cmd(
+        "conversation",
+        "what an agent and its user said",
+        &[
+            "--json", "--follow", "--last", "--since", "--before", "--entry",
+        ],
+        Addresses,
+    ),
+    cmd(
         "mail",
         "the messages of a session, live",
         &["--follow", "--json"],

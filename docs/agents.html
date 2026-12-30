@@ -762,6 +762,43 @@ next only once it took that one, however many wait.</p>
 to your laptop. A message for a machine out of reach waits in the sender's outbox (<code>imkr
 outbox</code>), and the machine it is for picks it up when it next asks that one, every 5 seconds
 while its imkr runs, so a laptop that was offline gets it later.</p>
+<h3 id="what-an-agent-and-its-user-said">What an agent and its user said</h3>
+<p><code>imkr conversation</code> reads the conversation from the agent's own transcript (Claude Code and Codex
+name it through their hooks) instead of the screen: what was asked and by whom, what the agent said,
+each tool it used with its state and result, the files it changed, what it waits for, and its
+latest answer whole, however narrow the pane.</p>
+<pre><code class="language-bash">imkr conversation api/claude             # its latest part, as text
+imkr conversation api/claude --follow    # and what comes next
+imkr conversation server:api/3 --json    # for programs, on any machine
+</code></pre>
+<p>With <code>--json</code> the answer is one object:</p>
+<pre><code>{&quot;pane&quot;: 3, &quot;agent&quot;: &quot;claude&quot;, &quot;state&quot;: &quot;working&quot;, &quot;source&quot;: &quot;transcript&quot;,
+ &quot;meta&quot;: {&quot;model&quot;: &quot;claude-opus-5-5&quot;, &quot;context&quot;: 120000}, &quot;asks&quot;: {…},
+ &quot;id&quot;: &quot;…&quot;, &quot;fresh&quot;: true, &quot;cursor&quot;: &quot;…&quot;, &quot;more&quot;: false, &quot;older&quot;: true,
+ &quot;turn&quot;: {…}, &quot;answer&quot;: {&quot;entry&quot;, &quot;turn&quot;, &quot;at&quot;, &quot;text&quot;, &quot;done&quot;}, &quot;entries&quot;: [{…}, …]}
+</code></pre>
+<ul>
+<li><code>entries</code> have an <code>id</code>, their place in the conversation (<code>order</code>), the time (<code>at</code>, milliseconds)
+  and a <code>kind</code>: <code>prompt</code> (<code>by</code> the user, an agent, a job, imkr or the harness), <code>said</code>, <code>thought</code>,
+  <code>call</code> (a tool: <code>title</code>, <code>input</code>, <code>state</code>, <code>result</code>, <code>files</code>) and <code>note</code> (summed up,
+  interrupted, an error).</li>
+<li><code>cursor</code> goes into the next <code>--since</code>: the answer then has only the entries that are new or
+  changed, by their <code>id</code>; one with <code>"gone": true</code> was taken back (the user went back in the
+  conversation). <code>"fresh": true</code> means the cursor is no use any more: what comes replaces what
+  you have. <code>"more": true</code>: ask again at once.</li>
+<li><code>older</code> says there is more before the first entry: <code>--before</code> with its <code>order</code> gives it. Long
+  texts are cut (<code>cut</code>); <code>--entry ORDER</code> gives one entry with its texts whole.</li>
+<li><code>asks</code> is there while the agent waits: for a permission, an answer to its questions with their
+  options, or a word on its plan.</li>
+</ul>
+<p>An agent without hooks, or one that names no transcript (pi), has <code>"source": "screen"</code>, no entries
+and in <code>answer</code> the last words on its screen. The server only looks twice a second whether a
+transcript changed; one thread of its own reads what was added to it.</p>
+<p>A keeper's note about a bee that is done and the inbox (<code>Ctrl+B i</code>) take a finished agent's
+last words from here too.</p>
+<p>A transcript holds whatever the agent read, secrets included. Whoever may read a pane may read
+its conversation: your own account, your <a href="machines.html">paired machines</a> and your
+<a href="phone.html">paired phones</a>. It goes to them through ssh or the apps' TLS port like the pane does.</p>
 <h3 id="who-works-for-whom">Who works for whom</h3>
 <p>When an agent hands work to others with <code>imkr msg</code>, <code>Ctrl+B O</code> shows it: each pane that sent
 messages leads as an orchestrator, its workers below, on any machine, with their state, the last

@@ -14,6 +14,8 @@ pub struct Limits {
     pub input: usize,
     pub result: usize,
     pub patch: usize,
+    /// All texts of an entry together: a call can change many files.
+    pub entry: usize,
     /// How many entries are held, and how much text in all of them.
     pub entries: usize,
     pub text: usize,
@@ -26,6 +28,7 @@ impl Limits {
         input: 4 * 1024,
         result: 2 * 1024,
         patch: 16 * 1024,
+        entry: 256 * 1024,
         entries: 1000,
         text: 4 * 1024 * 1024,
     };
@@ -33,6 +36,7 @@ impl Limits {
     /// To find an answer in: the words as they are, the calls as listed.
     pub const WORDS: Self = Self {
         words: 1024 * 1024,
+        entry: 1024 * 1024,
         entries: usize::MAX,
         text: 64 * 1024 * 1024,
         ..Self::LIST
@@ -44,6 +48,7 @@ impl Limits {
         input: 1024 * 1024,
         result: 1024 * 1024,
         patch: 1024 * 1024,
+        entry: 4 * 1024 * 1024,
         entries: usize::MAX,
         text: usize::MAX,
     };
@@ -127,7 +132,7 @@ impl Held {
     pub fn add(&mut self, id: String, at: u64, mut what: What) {
         let cut = cut_texts(&mut what, &self.limits);
         self.remove(&id);
-        self.text += size(&what);
+        self.text += what.size();
         let (row, rev) = self.row;
         self.kept.push_back(Kept {
             entry: Entry {
@@ -167,31 +172,51 @@ impl Held {
         self.kept.push_back(kept);
     }
 
-    /// Changes the call `id`. One that is not held began before what was
-    /// read: whoever holds it from an earlier look has to begin anew.
+    /// Changes the call `id`, see `miss` for one that began before what was
+    /// read.
     pub fn change_call(&mut self, id: &str, change: impl FnOnce(&mut Call)) {
         let Some(index) = self.index_of(id) else {
-            self.lost = self.row.1;
+            self.miss(id);
             return;
         };
         let entry = &mut self.kept[index].entry;
-        let was = size(&entry.what);
+        let was = entry.what.size();
         if let What::Call(call) = &mut entry.what {
             change(call);
         }
         entry.cut += cut_texts(&mut entry.what, &self.limits);
         entry.rev = self.row.1;
-        self.text = self.text - was + size(&entry.what);
+        self.text = self.text - was + entry.what.size();
         self.forget_oldest();
     }
 
-    fn open_calls(&self) -> impl Iterator<Item = usize> + '_ {
-        let open = |kept: &Kept| matches!(&kept.entry.what, What::Call(c) if c.state == CallState::Running);
-        self.kept
-            .iter()
-            .enumerate()
-            .filter(move |(_, kept)| open(kept))
-            .map(|(index, _)| index)
+    /// Whether the call `id` goes on.
+    pub fn is_open(&self, id: &str) -> bool {
+        self.entry(id).is_some_and(goes_on)
+    }
+
+    /// Whether a call before `order` goes on.
+    pub fn open_before(&self, order: u64) -> bool {
+        let mut calls = self.kept.iter().map(|kept| &kept.entry);
+        calls.any(|entry| entry.order < order && goes_on(entry))
+    }
+
+    pub fn entry(&self, id: &str) -> Option<&Entry> {
+        self.index_of(id).map(|index| &self.kept[index].entry)
+    }
+
+    pub fn id_at(&self, order: u64) -> Option<String> {
+        let mut entries = self.kept.iter().map(|kept| &kept.entry);
+        let found = entries.find(|entry| entry.order == order)?;
+        Some(found.id.clone())
+    }
+
+    /// A line told of `id`, which is not held: whoever holds it from an
+    /// earlier look has to begin anew.
+    pub fn miss(&mut self, id: &str) {
+        if self.index_of(id).is_none() {
+            self.lost = self.row.1;
+        }
     }
 
     /// The entry `id` is told better by others.
@@ -222,9 +247,8 @@ impl Held {
     /// just ended: a call may go on in the background.
     pub fn end_turn(&mut self, state: TurnState, at: u64) {
         if state == TurnState::Stopped {
-            let open: Vec<usize> = self.open_calls().collect();
-            for index in open {
-                let entry = &mut self.kept[index].entry;
+            let kept = self.kept.iter_mut().map(|kept| &mut kept.entry);
+            for entry in kept.filter(|entry| goes_on(entry)) {
                 if let What::Call(call) = &mut entry.what {
                     call.state = CallState::Stopped;
                     call.ended = Some(at);
@@ -322,6 +346,19 @@ impl Held {
         None
     }
 
+    /// What the agent said last.
+    pub fn answer(&self) -> Option<Answer> {
+        let mut entries = self.kept.iter().rev().map(|kept| &kept.entry);
+        let said = entries.find(|e| !e.gone && matches!(e.what, What::Said { .. }))?;
+        self.answer_in(&said.turn)
+    }
+
+    /// The words that closed the latest turn, if it is over.
+    pub fn closing(&self) -> Option<Answer> {
+        let turn = self.turn.as_ref().filter(|t| t.state == TurnState::Done)?;
+        self.answer_in(&turn.id)
+    }
+
     /// What the agent said in turn `turn`: its closing words, or its latest
     /// when there are none.
     pub fn answer_in(&self, turn: &str) -> Option<Answer> {
@@ -346,13 +383,13 @@ impl Held {
         } else {
             words.to_owned()
         };
-        let goes_on = |t: &Turn| t.id == turn && t.state == TurnState::Working;
+        let works = |t: &Turn| t.id == turn && t.state == TurnState::Working;
         Some(Answer {
             entry: latest.id.clone(),
             turn: turn.to_owned(),
             at: latest.at,
             text,
-            done: !self.turn.as_ref().is_some_and(goes_on),
+            done: !self.turn.as_ref().is_some_and(works),
         })
     }
 
@@ -362,7 +399,7 @@ impl Held {
 
     fn remove(&mut self, id: &str) {
         if let Some(kept) = self.index_of(id).and_then(|i| self.kept.remove(i)) {
-            self.text -= size(&kept.entry.what);
+            self.text -= kept.entry.what.size();
         }
     }
 
@@ -376,13 +413,18 @@ impl Held {
             let Some(oldest) = self.kept.pop_front() else {
                 return;
             };
-            self.text -= size(&oldest.entry.what);
+            self.text -= oldest.entry.what.size();
             self.lost = self.lost.max(oldest.entry.rev);
             while self.lines.front().is_some_and(|l| l.start < oldest.row) {
                 self.lines.pop_front();
             }
         }
     }
+}
+
+/// Whether `entry` is a call that has not ended.
+fn goes_on(entry: &Entry) -> bool {
+    matches!(&entry.what, What::Call(call) if call.state == CallState::Running && !entry.gone)
 }
 
 /// The texts of `what` that can be long, each with its limit.
@@ -405,26 +447,13 @@ fn texts<'a>(what: &'a mut What, limits: &Limits) -> Vec<(&'a mut String, usize)
 
 /// Cuts the texts of `what` to `limits` and returns how many bytes went.
 fn cut_texts(what: &mut What, limits: &Limits) -> usize {
-    texts(what, limits)
-        .into_iter()
-        .map(|(text, limit)| {
-            let was = text.len();
-            text.truncate(text.floor_char_boundary(limit));
-            was - text.len()
-        })
-        .sum()
-}
-
-/// How much text `what` holds.
-fn size(what: &What) -> usize {
-    match what {
-        What::Prompt { text, .. }
-        | What::Said { text, .. }
-        | What::Thought { text, .. }
-        | What::Note { text, .. } => text.len(),
-        What::Call(call) => {
-            let patches: usize = call.files.iter().map(|f| f.patch.len()).sum();
-            call.input.len() + call.result.len() + patches
-        }
+    let mut left = limits.entry;
+    let mut cut = 0;
+    for (text, limit) in texts(what, limits) {
+        let was = text.len();
+        text.truncate(text.floor_char_boundary(limit.min(left)));
+        left -= text.len();
+        cut += was - text.len();
     }
+    cut
 }

@@ -3,7 +3,7 @@
 
 use serde_json::json;
 
-use super::model::{Call, CallState, Entry, FileChange, NoteKind, TurnState};
+use super::model::{FileChange, TurnState};
 use super::*;
 
 /// 24.12.2026, 11:00 UTC: the minute 0 of the transcripts here.
@@ -81,6 +81,11 @@ impl Transcript {
 
     fn read(&self) -> Conversation {
         Conversation::open(&self.path).unwrap()
+    }
+
+    fn read_with(&self, limits: Limits) -> Conversation {
+        let file = open(&self.path).unwrap();
+        Conversation::tail(&self.path, &file, u64::MAX, limits).unwrap()
     }
 }
 
@@ -391,8 +396,7 @@ fn only_the_latest_entries_are_held() {
         entries: 2,
         ..Limits::LIST
     };
-    let file = open(&t.path).unwrap();
-    let read = Conversation::read_from(&t.path, &file, 0, limits).unwrap();
+    let read = t.read_with(limits);
     assert_eq!(read.words(), ["prompt 3", "prompt 4"]);
     let first = read.entries()[0];
     assert!(0 < read.held.lost && read.held.lost < first.rev);
@@ -407,8 +411,7 @@ fn a_long_text_is_cut_and_says_by_how_much() {
         words: 1001,
         ..Limits::LIST
     };
-    let file = open(&t.path).unwrap();
-    let read = Conversation::read_from(&t.path, &file, 0, limits).unwrap();
+    let read = t.read_with(limits);
     assert_eq!((read.words()[0].len(), read.entries()[0].cut), (1000, 200));
 }
 
@@ -741,4 +744,169 @@ fn an_answer_of_codex_is_found_however_the_message_came() {
         t.read().answer_to(MESSAGE, START).unwrap().text,
         "All green."
     );
+}
+
+impl Conversation {
+    fn ask(&self, query: &Query) -> Page {
+        self.page(query).unwrap()
+    }
+
+    fn since_cursor(&self, page: &Page) -> Page {
+        self.ask(&Query {
+            since: page.cursor.clone(),
+            ..Query::default()
+        })
+    }
+}
+
+fn ids(page: &Page) -> Vec<&str> {
+    page.entries.iter().map(|entry| entry.id.as_str()).collect()
+}
+
+#[test]
+fn a_cursor_tells_only_what_changed_since() {
+    let mut t = Transcript::new("cursor");
+    t.asked("go");
+    t.calls("c1", "Bash", &json!({"command": "ls"}));
+    let mut read = t.read();
+    let first = read.ask(&Query::default());
+    assert!(first.fresh && !first.older);
+    assert_eq!(ids(&first), ["l0", "c1"]);
+    assert_eq!(ids(&read.since_cursor(&first)), [""; 0]);
+
+    t.result("c1", "src", json!({}));
+    let said = t.said("Done.", "end_turn");
+    let whole = std::fs::metadata(&t.path).unwrap().len();
+    let before = read.read;
+    read.refresh().unwrap();
+    assert!(before < read.read && read.read == whole);
+    let next = read.since_cursor(&first);
+    assert!(!next.fresh);
+    assert_eq!(ids(&next), ["c1", said.as_str()], "the call changed");
+    assert_eq!(next.answer.as_ref().unwrap().text, "Done.");
+
+    // Another reader, as after a restart of the server.
+    assert_eq!(t.read().since_cursor(&first), next);
+}
+
+#[test]
+fn a_cursor_that_is_too_old_or_not_ours_begins_anew() {
+    let mut t = Transcript::new("cursor-old");
+    t.asked("one");
+    let limits = Limits {
+        entries: 2,
+        ..Limits::LIST
+    };
+    let mut read = t.read_with(limits);
+    let first = read.ask(&Query::default());
+    t.asked("two");
+    t.asked("three");
+    read.refresh().unwrap();
+    // "one" is not held any more, but this cursor had seen it.
+    assert_eq!(ids(&read.since_cursor(&first)), ["l1", "l2"]);
+    t.asked("four");
+    read.refresh().unwrap();
+    let anew = read.since_cursor(&first);
+    assert!(anew.fresh && anew.older);
+    assert_eq!(ids(&anew), ["l2", "l3"]);
+
+    // Another file in its place.
+    let other = Transcript::new("cursor-other");
+    other.write(&json!({"type": "user", "uuid": "x", "message": {"content": "new"}}).to_string());
+    std::fs::rename(&other.path, &t.path).unwrap();
+    read.refresh().unwrap();
+    let replaced = read.since_cursor(&anew);
+    assert!(replaced.fresh && replaced.id != anew.id);
+    assert_eq!(ids(&replaced), ["x"]);
+}
+
+#[test]
+fn more_than_a_page_comes_in_several() {
+    let mut t = Transcript::new("pages");
+    t.asked("0");
+    let mut read = t.read();
+    let mut page = read.ask(&Query::default());
+    for n in 1..6 {
+        t.asked(&n.to_string());
+    }
+    read.refresh().unwrap();
+    let mut told = Vec::new();
+    loop {
+        page = read.ask(&Query {
+            since: page.cursor.clone(),
+            limit: Some(2),
+            ..Query::default()
+        });
+        told.push(ids(&page).join(" "));
+        if !page.more {
+            break;
+        }
+    }
+    assert_eq!(told, ["l1 l2", "l3 l4", "l5"]);
+}
+
+#[test]
+fn older_entries_are_read_from_the_file() {
+    let mut t = Transcript::new("older");
+    t.asked("0");
+    t.calls("c1", "Bash", &json!({"command": "sleep 9"}));
+    t.said("Meanwhile.", "end_turn");
+    t.asked("3");
+    // The call ends after what is asked for.
+    t.result("c1", "slept", json!({}));
+    let limits = Limits {
+        entries: 1,
+        ..Limits::LIST
+    };
+    let read = t.read_with(limits);
+    let latest = read.ask(&Query::default());
+    assert!(latest.older);
+    let older = |before: u64, limit: usize| {
+        read.ask(&Query {
+            before: Some(before),
+            limit: Some(limit),
+            ..Query::default()
+        })
+    };
+    let page = older(latest.entries[0].order, 2);
+    assert_eq!(ids(&page), ["c1", "l2"]);
+    assert!(page.older && page.cursor.is_none());
+    let What::Call(call) = &page.entries[0].what else {
+        panic!("not a call");
+    };
+    assert_eq!(
+        (call.state, call.result.as_str()),
+        (CallState::Done, "slept")
+    );
+    let first = older(page.entries[0].order, 2);
+    assert_eq!((ids(&first), first.older), (vec!["l0"], false));
+}
+
+#[test]
+fn a_cut_entry_is_to_be_had_whole() {
+    let mut t = Transcript::new("whole");
+    t.asked("go");
+    t.calls("c1", "Bash", &json!({"command": "ls"}));
+    t.said("Meanwhile.", "tool_use");
+    let long = "x".repeat(5000);
+    t.result("c1", &long, json!({}));
+    let read = t.read_with(Limits::LIST);
+    let listed = &read.ask(&Query::default()).entries[1];
+    assert_eq!(listed.cut, 5000 - Limits::LIST.result);
+    let whole = |order: u64| {
+        read.page(&Query {
+            entry: Some(order),
+            ..Query::default()
+        })
+    };
+    let page = whole(listed.order).unwrap();
+    let What::Call(call) = &page.entries[0].what else {
+        panic!("not a call");
+    };
+    assert_eq!((page.entries.len(), call.result.len()), (1, long.len()));
+    assert_eq!(
+        (page.entries[0].cut, page.entries[0].turn.as_str()),
+        (0, "l0")
+    );
+    assert!(whole(read.read).is_err(), "nothing there");
 }

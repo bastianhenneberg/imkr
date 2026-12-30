@@ -79,6 +79,22 @@ pub enum What {
     },
 }
 
+impl What {
+    /// How much text it holds, in bytes.
+    pub fn size(&self) -> usize {
+        match self {
+            Self::Prompt { text, .. }
+            | Self::Said { text, .. }
+            | Self::Thought { text, .. }
+            | Self::Note { text, .. } => text.len(),
+            Self::Call(call) => {
+                let patches: usize = call.files.iter().map(|f| f.patch.len()).sum();
+                call.input.len() + call.result.len() + patches
+            }
+        }
+    }
+}
+
 /// Who told the agent something.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]

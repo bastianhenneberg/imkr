@@ -169,7 +169,7 @@ pub fn is_shell(argv: &[String]) -> bool {
 
 /// What an agent's transcript tells about it: the model of its last
 /// answer and how many tokens of context that answer was given.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Meta {
     pub model: String,
     pub context: u64,
@@ -202,26 +202,6 @@ impl Meta {
     pub fn label(&self) -> String {
         format!("{} · {}", short_model(&self.model), tokens(self.context))
     }
-}
-
-/// The last answer in a Claude Code transcript (JSON lines), read from its
-/// end only: transcripts grow large.
-pub fn transcript_meta(path: &std::path::Path) -> Option<Meta> {
-    use std::io::{Read, Seek, SeekFrom};
-    let mut file = std::fs::File::open(path).ok()?;
-    let len = file.metadata().ok()?.len();
-    let from = len.saturating_sub(512 * 1024);
-    file.seek(SeekFrom::Start(from)).ok()?;
-    let mut tail = Vec::new();
-    file.read_to_end(&mut tail).ok()?;
-    let tail = String::from_utf8_lossy(&tail);
-    tail.lines().rev().find_map(|line| {
-        if !line.contains("\"usage\"") {
-            return None;
-        }
-        let entry: serde_json::Value = serde_json::from_str(line).ok()?;
-        Meta::of_message(&entry["message"])
-    })
 }
 
 /// `claude-opus-5-5` → `opus 5.5`, `claude-sonnet-4-5-20250929` →
@@ -652,25 +632,24 @@ mod tests {
     }
 
     #[test]
-    fn reads_model_and_context_from_the_transcript_end() {
-        let dir = crate::testdir::root().join(format!("imkr-transcript-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("t.jsonl");
+    fn an_answer_tells_its_model_and_context() {
         let lines = [
             r#"{"type":"user","message":{"content":"hi"}}"#,
             r#"{"type":"assistant","message":{"model":"claude-sonnet-4-5-20250929","usage":{"input_tokens":5,"cache_read_input_tokens":1000,"output_tokens":3}}}"#,
             r#"{"type":"assistant","message":{"model":"claude-opus-5-5","usage":{"input_tokens":2,"cache_creation_input_tokens":2866,"cache_read_input_tokens":296636,"output_tokens":830}}}"#,
             r#"{"type":"assistant","message":{"model":"<synthetic>","usage":{"input_tokens":0}}}"#,
         ];
-        std::fs::write(&path, lines.join("\n")).unwrap();
-        let meta = transcript_meta(&path).unwrap();
+        let mut told = lines.iter().filter_map(|line| {
+            let line: serde_json::Value = serde_json::from_str(line).unwrap();
+            Meta::of_message(&line["message"])
+        });
+        let meta = told.next_back().unwrap();
         assert_eq!(meta.model, "claude-opus-5-5");
         assert_eq!(meta.context, 299_504);
         assert_eq!(meta.label(), "opus 5.5 · 300k");
         assert_eq!(short_model("claude-sonnet-4-5-20250929"), "sonnet 4.5");
         assert_eq!(short_model("gpt-5"), "gpt 5");
         assert_eq!(tokens(1_234_567), "1.2M");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// The pane's own agent must be named with the word its hooks say

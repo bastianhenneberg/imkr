@@ -6,6 +6,7 @@ mod accounts;
 mod agents;
 mod clients;
 mod commands;
+mod conversation;
 mod copy_mode;
 mod crew;
 mod draw;

@@ -10,23 +10,33 @@
 //! Transcripts hold private things. Nothing of them is written anywhere,
 //! and no error says what a line held.
 
+mod asks;
 mod calls;
 mod claude;
 mod codex;
 mod held;
+mod live;
 mod model;
+mod page;
+mod place;
 mod rows;
 mod told;
 
 use std::fs::File;
-use std::os::unix::fs::FileExt;
+use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 
+pub use asks::{AskKind, Asks};
 use held::{Held, Limits};
-use model::{Answer, By, What};
+pub use live::Live;
+pub use model::{Answer, By, Call, CallState, Entry, NoteKind, What};
+pub use page::{Page, Query, Shown, Source};
+pub use place::Place;
+
+use crate::agent::Meta;
 
 /// How much of a transcript's end is read at first, and at most when no
 /// turn begins in there: one can run for hours.
@@ -36,40 +46,76 @@ const TAILS: [u64; 2] = [2 * 1024 * 1024, 32 * 1024 * 1024];
 #[derive(Debug)]
 pub struct Conversation {
     path: PathBuf,
+    /// Tells it from every other one, also from another in the same place.
+    id: String,
     writer: Writer,
     held: Held,
     /// How far the transcript was read.
     read: u64,
+    /// The model and context of the last answer.
+    meta: Option<Meta>,
 }
 
 impl Conversation {
     /// The conversation in the transcript at `path`, its latest part with
     /// the words uncut. Needs no server.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "for `imkr msg --wait`, which comes on top")
+    )]
     pub fn open(path: &Path) -> Result<Self> {
         let file = open(path)?;
-        let length = file.metadata()?.len();
         // An answer is looked for in here: the turn may lie far back.
-        Self::read_from(path, &file, length.saturating_sub(TAILS[1]), Limits::WORDS)
+        Self::tail(path, &file, TAILS[1], Limits::WORDS)
     }
 
-    fn read_from(path: &Path, file: &File, offset: u64, limits: Limits) -> Result<Self> {
-        let from = rows::line_from(file, offset)?;
+    /// The latest part of the conversation at `path`, to be kept up to date.
+    fn latest(path: &Path) -> Result<Self> {
+        let file = open(path)?;
+        let short = Self::tail(path, &file, TAILS[0], Limits::LIST)?;
+        if short.held.turn().is_some() || short.held.lost == 0 {
+            return Ok(short);
+        }
+        Self::tail(path, &file, TAILS[1], Limits::LIST)
+    }
+
+    /// What the last `length` bytes tell.
+    fn tail(path: &Path, file: &File, length: u64, limits: Limits) -> Result<Self> {
+        let meta = file.metadata()?;
+        let from = rows::line_from(file, meta.len().saturating_sub(length))?;
         let mut conversation = Self {
             path: path.to_owned(),
+            id: id_of(path, &meta),
             writer: Writer::of(file)?,
             held: Held::new(limits, from),
             read: from,
+            meta: None,
         };
         conversation.catch_up(file)?;
         Ok(conversation)
     }
 
-    /// Reads what was written since.
+    /// Reads what was written since; anew when another file took its place,
+    /// it became shorter, or more was written than is held.
+    fn refresh(&mut self) -> Result<()> {
+        let file = open(&self.path)?;
+        let meta = file.metadata()?;
+        let grown = meta.len().checked_sub(self.read);
+        if id_of(&self.path, &meta) == self.id && grown.is_some_and(|by| by <= TAILS[1]) {
+            return self.catch_up(&file);
+        }
+        *self = Self::latest(&self.path)?;
+        Ok(())
+    }
+
     fn catch_up(&mut self, file: &File) -> Result<()> {
         let (held, writer) = (&mut self.held, &mut self.writer);
+        let latest = &mut self.meta;
         self.read = rows::read(file, self.read, |row| {
             held.at_row(row.start, row.end);
-            writer.take(held, row.bytes);
+            if let Some(meta) = writer.take(held, row.bytes) {
+                *latest = Some(meta);
+            }
             true
         })
         .with_context(|| format!("could not read {}", self.path.display()))?;
@@ -82,6 +128,10 @@ impl Conversation {
     /// was delivered, imkr's header included; line breaks do not matter. Of
     /// several times the latest counts. `None` when the agent was not given
     /// it, or has said nothing yet.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "for `imkr msg --wait`, which comes on top")
+    )]
     pub fn answer_to(&self, text: &str, since_ms: u64) -> Option<Answer> {
         // The caller may know the second only.
         let since = since_ms / 1000 * 1000;
@@ -122,14 +172,23 @@ impl Writer {
         })
     }
 
-    fn take(&mut self, held: &mut Held, line: &[u8]) {
+    /// Takes in a line, and returns what it tells about the model.
+    fn take(&mut self, held: &mut Held, line: &[u8]) -> Option<Meta> {
         match self {
-            Self::Claude => {
-                claude::take(held, line);
+            Self::Claude => claude::take(held, line),
+            Self::Codex(reader) => {
+                reader.take(held, line);
+                None
             }
-            Self::Codex(reader) => reader.take(held, line),
         }
     }
+}
+
+/// The transcript's name, which the agent made for the session, and the
+/// file's number: one put in its place has another.
+fn id_of(path: &Path, meta: &std::fs::Metadata) -> String {
+    let name = path.file_stem().unwrap_or_default().to_string_lossy();
+    format!("{name}.{:x}", meta.ino())
 }
 
 /// Opens the transcript at `path`: a file of this user's, nothing that

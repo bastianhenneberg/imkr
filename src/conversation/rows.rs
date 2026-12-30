@@ -2,6 +2,7 @@
 
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
+use std::os::unix::fs::FileExt;
 
 /// The longest line read: of the ones that tell something, the longest
 /// seen has 1.4 MB. A longer one is passed over.
@@ -77,6 +78,16 @@ pub fn line_from(file: &File, offset: u64) -> std::io::Result<u64> {
     Ok(rest.map_or(file.metadata()?.len(), |rest| offset - 1 + rest))
 }
 
+/// Where the line that holds `offset` begins, one near its beginning.
+pub fn line_at(file: &File, offset: u64) -> std::io::Result<u64> {
+    let mut before = [0; 1024];
+    let from = offset.saturating_sub(before.len() as u64);
+    let length = usize::try_from(offset - from).unwrap_or(before.len());
+    file.read_exact_at(&mut before[..length], from)?;
+    let begin = before[..length].iter().rposition(|b| *b == b'\n');
+    Ok(from + begin.map_or(0, |at| at as u64 + 1))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -120,5 +131,7 @@ mod tests {
         let begins = |offset| line_from(&file, offset).unwrap();
         assert_eq!([begins(0), begins(1), begins(4), begins(5)], [0, 4, 4, 8]);
         assert_eq!(begins(12), 14, "nothing whole after that");
+        let holds = |offset| line_at(&file, offset).unwrap();
+        assert_eq!([holds(0), holds(2), holds(4), holds(9)], [0, 0, 4, 8]);
     }
 }

@@ -4,6 +4,7 @@
 
 use std::fmt::Write as _;
 use std::io::Read;
+use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 
@@ -256,13 +257,7 @@ pub fn read(args: &[String]) -> Result<()> {
             print!("{}", client::remote_output(&machine, &args, "")?);
             return Ok(());
         }
-        let socket = match &session {
-            Some(name) if protocol::sessions().contains(name) => protocol::session_socket(name)?,
-            Some(name) => bail!("no session {name} here"),
-            None => protocol::socket_path()?,
-        };
-        let panes = client::request_at(&socket, Request::List)?;
-        let pane = find_pane(&panes, &who).with_context(|| format!("no pane {address}"))?;
+        let (socket, pane) = pane_here(address, session.as_deref(), &who)?;
         fitted(&socket, pane);
         let value = client::request_at(
             &socket,
@@ -287,6 +282,25 @@ pub fn read(args: &[String]) -> Result<()> {
     })?;
     print(&value);
     Ok(())
+}
+
+/// The socket and the pane of `address` on this machine, taken apart by
+/// `parse_address`.
+pub(super) fn pane_here(
+    address: &str,
+    session: Option<&str>,
+    who: &str,
+) -> Result<(PathBuf, PaneId)> {
+    let socket = match session {
+        Some(name) if protocol::sessions().iter().any(|s| s == name) => {
+            protocol::session_socket(name)?
+        }
+        Some(name) => bail!("no session {name} here"),
+        None => protocol::socket_path()?,
+    };
+    let panes = client::request_at(&socket, Request::List)?;
+    let pane = find_pane(&panes, who).with_context(|| format!("no pane {address}"))?;
+    Ok((socket, pane))
 }
 
 /// `--fit`'s value: `COLSxROWS` as rows and columns, or `off` for `None`.

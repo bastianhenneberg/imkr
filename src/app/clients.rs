@@ -104,6 +104,9 @@ impl App {
             AppEvent::ClientMsg(id, ClientMsg::Request(Request::Tap { pane, watch, size })) => {
                 self.tap(id, pane, watch, size)
             }
+            AppEvent::ClientMsg(id, ClientMsg::Request(Request::Conversation { pane, query })) => {
+                self.converse(id, pane, query)
+            }
             AppEvent::ClientMsg(id, ClientMsg::Input(bytes)) => {
                 if let Some(pane) = self.taps.get(&id).and_then(|p| self.panes.get_mut(p)) {
                     pane.note_input();

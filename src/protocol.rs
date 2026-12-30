@@ -15,6 +15,7 @@ use crossterm::event::Event;
 use serde::{Deserialize, Serialize};
 
 use crate::agent::AgentState;
+use crate::conversation::{Asks, Query};
 use crate::layout::PaneId;
 
 /// Frames larger than this are treated as a broken stream.
@@ -603,6 +604,18 @@ pub enum Request {
         /// and from an older imkr: taken as before.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         agent: Option<String>,
+        /// What the agent waits for the user to say, from the hook that
+        /// tells of it. An older server drops it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        asks: Option<Asks>,
+    },
+    /// The conversation of the agent in a pane, or what changed of it since
+    /// a cursor: answered with a `conversation::Shown`. An older server does
+    /// not know it.
+    Conversation {
+        pane: PaneId,
+        #[serde(default)]
+        query: Query,
     },
     /// All panes.
     List,
@@ -1809,6 +1822,17 @@ mod tests {
                 event: Some("Notification".into()),
                 prompt: None,
                 agent: Some("codex".into()),
+                asks: Some(Asks {
+                    tool: "Bash".into(),
+                    ..Asks::default()
+                }),
+            }),
+            ClientMsg::Request(Request::Conversation {
+                pane: 4,
+                query: Query {
+                    since: Some("abc.1f:200".into()),
+                    ..Query::default()
+                },
             }),
             ClientMsg::Request(Request::Status {
                 pane: 4,
@@ -1819,6 +1843,7 @@ mod tests {
                 event: None,
                 prompt: Some("do the thing".into()),
                 agent: None,
+                asks: None,
             }),
             ClientMsg::Request(Request::Notify {
                 text: "build finished".into(),

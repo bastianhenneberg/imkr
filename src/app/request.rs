@@ -12,7 +12,8 @@ use crate::pane::Pane;
 use crate::protocol::{self, Reply, Request};
 use crate::workspace::Workspace;
 
-use super::{App, INBOX_LINES, SendDone, Throw, imkrs_line, input_standing, type_keys};
+use super::conversation::last_lines;
+use super::{App, SendDone, Throw, imkrs_line, input_standing, type_keys};
 
 /// Up to how many characters a bee's message goes into its keeper's
 /// conversation in full; a longer one is a report and is filed.
@@ -357,6 +358,7 @@ impl App {
         match request {
             // Needs the connection, see `handle`.
             Request::Tap { .. } => Err("a tap is asked for on its own connection".into()),
+            Request::Conversation { .. } => Err("answered by a thread, see `converse`".into()),
             Request::Status {
                 pane,
                 state,
@@ -366,6 +368,7 @@ impl App {
                 event,
                 prompt,
                 agent,
+                asks,
             } => {
                 // An agent in a pane that moved on still reports here.
                 if let Some((socket, there)) = self.moved.get(&pane).cloned() {
@@ -378,6 +381,7 @@ impl App {
                         event,
                         prompt,
                         agent,
+                        asks,
                     };
                     thread::spawn(move || crate::client::request_at(&socket, request));
                     return Ok(serde_json::json!({ "pane": pane, "moved": true }));
@@ -388,6 +392,11 @@ impl App {
                 let p = self.panes.get_mut(&pane).ok_or(format!("no pane {pane}"))?;
                 p.reported = state;
                 p.failure = reason;
+                // Said once when it begins to ask; another hook while it
+                // waits says only that it is blocked.
+                if asks.is_some() || state != Some(AgentState::Blocked) {
+                    p.asks = asks;
+                }
                 // The agent took an input line: the only proof that what
                 // was typed there really went off. What it took is
                 // kept with it, because the count alone proved to be
@@ -989,7 +998,7 @@ impl App {
                         self.shown_state(id),
                         Some(AgentState::Blocked | AgentState::Done | AgentState::Failed)
                     )
-                    .then(|| agent::tail(pane.screen().screen(), INBOX_LINES)),
+                    .then(|| last_lines(pane, self.shown_state(id))),
                 }));
             }
         }
@@ -1190,6 +1199,7 @@ mod tests {
             event: Some(event.into()),
             prompt: None,
             agent: None,
+            asks: None,
         };
         app.request(status(Some(AgentState::Idle), "SessionStart"))
             .unwrap();

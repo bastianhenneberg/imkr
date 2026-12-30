@@ -690,6 +690,52 @@ to your laptop. A message for a machine out of reach waits in the sender's outbo
 outbox`), and the machine it is for picks it up when it next asks that one, every 5 seconds
 while its imkr runs, so a laptop that was offline gets it later.
 
+### What an agent and its user said
+
+`imkr conversation` reads the conversation from the agent's own transcript (Claude Code and Codex
+name it through their hooks) instead of the screen: what was asked and by whom, what the agent said,
+each tool it used with its state and result, the files it changed, what it waits for, and its
+latest answer whole, however narrow the pane.
+
+```bash
+imkr conversation api/claude             # its latest part, as text
+imkr conversation api/claude --follow    # and what comes next
+imkr conversation server:api/3 --json    # for programs, on any machine
+```
+
+With `--json` the answer is one object:
+
+```
+{"pane": 3, "agent": "claude", "state": "working", "source": "transcript",
+ "meta": {"model": "claude-opus-5-5", "context": 120000}, "asks": {…},
+ "id": "…", "fresh": true, "cursor": "…", "more": false, "older": true,
+ "turn": {…}, "answer": {"entry", "turn", "at", "text", "done"}, "entries": [{…}, …]}
+```
+
+- `entries` have an `id`, their place in the conversation (`order`), the time (`at`, milliseconds)
+  and a `kind`: `prompt` (`by` the user, an agent, a job, imkr or the harness), `said`, `thought`,
+  `call` (a tool: `title`, `input`, `state`, `result`, `files`) and `note` (summed up,
+  interrupted, an error).
+- `cursor` goes into the next `--since`: the answer then has only the entries that are new or
+  changed, by their `id`; one with `"gone": true` was taken back (the user went back in the
+  conversation). `"fresh": true` means the cursor is no use any more: what comes replaces what
+  you have. `"more": true`: ask again at once.
+- `older` says there is more before the first entry: `--before` with its `order` gives it. Long
+  texts are cut (`cut`); `--entry ORDER` gives one entry with its texts whole.
+- `asks` is there while the agent waits: for a permission, an answer to its questions with their
+  options, or a word on its plan.
+
+An agent without hooks, or one that names no transcript (pi), has `"source": "screen"`, no entries
+and in `answer` the last words on its screen. The server only looks twice a second whether a
+transcript changed; one thread of its own reads what was added to it.
+
+A keeper's note about a bee that is done and the inbox (`Ctrl+B i`) take a finished agent's
+last words from here too.
+
+A transcript holds whatever the agent read, secrets included. Whoever may read a pane may read
+its conversation: your own account, your [paired machines](machines.md) and your
+[paired phones](phone.md). It goes to them through ssh or the apps' TLS port like the pane does.
+
 ### Who works for whom
 
 When an agent hands work to others with `imkr msg`, `Ctrl+B O` shows it: each pane that sent

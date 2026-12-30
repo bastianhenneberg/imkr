@@ -173,6 +173,7 @@ impl Reader {
     /// The call `id` is over with `output`.
     fn returned(&mut self, held: &mut Held, id: &str, at: u64, output: &Value) {
         let Some(index) = self.open.iter().position(|(open, _)| open == id) else {
+            held.miss(id);
             return;
         };
         let (_, told) = self.open.remove(index);

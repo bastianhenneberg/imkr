@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- `imkr conversation ADDRESS` (#12203): what an agent and its user said, what the agent did and what
+  it waits for, read from the transcript of Claude Code or Codex instead of the screen. `--follow`
+  goes on with what comes, `--json` is for programs, with a cursor for only what changed; also on
+  your other machines, and for the apps as `GET /api/conversation` and `/api/conversation/live`.
+- A bee that is done reports the end of its answer to its keeper, and the inbox shows it, from the
+  transcript: also when the pane is too narrow for it or shows something else. Without a
+  transcript the screen decides as before.
+
 ## 0.21.227 — 2026-12-30
 
 - What another session or the machine's watcher wrote is always taken up (#2051): two changes right after

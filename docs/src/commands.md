@@ -160,6 +160,14 @@ For scripts and agents:
   layout ls | save NAME | NAME
                 the layouts (presets as in tmux, and saved ones), or save
                 the active window's, or give it one; its programs run on
+  conversation ADDRESS [--json] [--follow] [--last N]
+                what an agent and its user said, what it did and what it
+                waits for, from the agent's own transcript (Claude Code,
+                Codex; else the last words on its screen); --follow goes
+                on with what comes. For programs --json, then --since the
+                `cursor` of the answer before: only what changed;
+                --before or --entry with an entry's `order`: what came
+                before it, or it alone with its texts uncut
   explain [--pane N] [--json]
                 why a pane counts as the agent it is, in its state
   operator [--json] [--here]

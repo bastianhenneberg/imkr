@@ -8,7 +8,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, Padding, Paragraph};
 
-use crate::agent::{self, AgentState};
+use crate::agent::AgentState;
 use crate::bindings;
 use crate::layout::PaneId;
 use crate::locks::Recover;
@@ -17,9 +17,8 @@ use crate::protocol::{self, Request};
 use crate::sidebar;
 use crate::theme;
 
-use super::{
-    AgentAt, App, Boss, CrewRow, INBOX_LINES, InboxAt, InboxId, Mode, Place, sat_u16, with_title,
-};
+use super::conversation::last_lines;
+use super::{AgentAt, App, Boss, CrewRow, InboxAt, InboxId, Mode, Place, sat_u16, with_title};
 
 /// A line of the orchestration view, colored by the agent's state.
 fn crew_item(
@@ -115,9 +114,9 @@ impl App {
             .map(|(_, at, mut item)| {
                 let (tail, id) = match at {
                     AgentAt::Here(id) => (
-                        self.panes.get(&id).map_or_default(|pane| {
-                            agent::tail(pane.screen().screen(), INBOX_LINES)
-                        }),
+                        self.panes
+                            .get(&id)
+                            .map_or_default(|pane| last_lines(pane, self.shown_state(id))),
                         InboxId::Agent(None, protocol::session_name(), id),
                     ),
                     AgentAt::Other(i) => match others.get(i) {
@@ -531,8 +530,8 @@ impl App {
             ),
             &pane.title(),
         );
-        let tail = agent::tail(pane.screen().screen(), INBOX_LINES);
-        (self.shown_state(id), label, tail)
+        let state = self.shown_state(id);
+        (state, label, last_lines(pane, state))
     }
 
     /// The agent `address` (as `imkr msg` takes it) means: a pane here, an

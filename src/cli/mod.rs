@@ -4,6 +4,7 @@
 mod account;
 mod agents;
 mod connect;
+mod conversation;
 mod hive;
 mod hooks;
 mod hosts;
@@ -25,6 +26,7 @@ mod worktree;
 pub use account::account;
 pub use agents::{agents, subscribe};
 pub use connect::connect;
+pub use conversation::conversation;
 pub use hive::{
     archive, forget, hive, rename_session, restore, revive, save, set_parent, template,
 };

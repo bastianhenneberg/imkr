@@ -11,6 +11,7 @@ use crate::layout::PaneId;
 use crate::pane::Pane;
 use crate::protocol::{self, Reply, Request};
 
+use super::conversation::closing_words;
 use super::{
     App, Entered, KeeperTold, Waiting, codex_composer, input_standing, type_keys, unix_now,
 };
@@ -166,6 +167,12 @@ fn digest_line(pings: &[&protocol::Ping]) -> String {
         "[imkr] bees that stopped and have not written to you: {} (what they said: imkr mail)",
         bees.join(", ")
     )
+}
+
+/// The end of an agent's answer, in a line.
+fn last_paragraph(text: &str) -> Option<String> {
+    let last = text.rsplit("\n\n").find(|part| !part.trim().is_empty())?;
+    crate::pane::in_a_line(last)
 }
 
 /// Sends `text` to the keeper at `to` as pane `from`, the way `imkr msg`
@@ -1450,7 +1457,10 @@ impl App {
             let said = match state {
                 _ if jobs.is_some() => jobs,
                 AgentState::Failed => Some(pane.failure_reason().to_owned()),
-                _ => crate::pane::last_said(&screen),
+                _ => match closing_words(pane, state) {
+                    Some(words) => last_paragraph(&words),
+                    None => crate::pane::last_said(&screen),
+                },
             };
             drop(screen);
             let text = keeper_note(&session, &from, word, said.as_deref(), wrote);

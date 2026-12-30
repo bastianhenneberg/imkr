@@ -41,12 +41,16 @@ const UPKEEP: Duration = Duration::from_millis(100);
 /// and looked at (the upkeep) right after. Not program output, and not a
 /// connection that only asks for the pane list: the machine's watcher
 /// (`feed`) does that every second, and as input it ran the whole upkeep
-/// for each of its three events.
+/// for each of its three events. Whoever follows a conversation asks as
+/// often.
 fn is_input(event: &AppEvent, attached: &[Client]) -> bool {
     match event {
         AppEvent::PtyOutput
         | AppEvent::ClientConnected(_)
-        | AppEvent::ClientMsg(_, ClientMsg::Request(Request::List)) => false,
+        | AppEvent::ClientMsg(
+            _,
+            ClientMsg::Request(Request::List | Request::Conversation { .. }),
+        ) => false,
         // An attached client going away changes the screen.
         AppEvent::ClientGone(id) => attached.iter().any(|c| c.id == *id),
         _ => true,
@@ -1377,6 +1381,12 @@ mod tests {
         let (app, _rx) = super::App::for_test();
         let list = AppEvent::ClientMsg(7, ClientMsg::Request(Request::List));
         assert!(!is_input(&list, &app.clients));
+        let conversation = Request::Conversation {
+            pane: 0,
+            query: crate::conversation::Query::default(),
+        };
+        let conversation = AppEvent::ClientMsg(7, ClientMsg::Request(conversation));
+        assert!(!is_input(&conversation, &app.clients));
         let (a, _b) = std::os::unix::net::UnixStream::pair().unwrap();
         assert!(!is_input(&AppEvent::ClientConnected(a), &app.clients));
         assert!(!is_input(&AppEvent::ClientGone(7), &app.clients));

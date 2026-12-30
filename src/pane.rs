@@ -17,9 +17,9 @@ use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system}
 
 use crate::agent::{self, AgentState};
 use crate::app::AppEvent;
+use crate::conversation::{Asks, Live};
 use crate::graphics::{Advance, Chunk, PaneGraphics, Scanner};
 use crate::layout::PaneId;
-use crate::seen::Stamp;
 
 mod input;
 pub use input::NotTaken;
@@ -232,12 +232,12 @@ pub fn last_said(screen: &crate::term::Parser) -> Option<String> {
     let (paragraphs, _) = above_and_below(screen);
     let said = paragraphs.into_iter().find(|p| !status_row(&p[0]))?;
     let tail = &said[said.len().saturating_sub(LAST_SAID_ROWS)..];
-    let line = tail.join(" ");
-    let line = line
-        .trim_start_matches(['●', '⏺'])
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
+    in_a_line(tail.join(" ").trim_start_matches(['●', '⏺']))
+}
+
+/// `text` in one line, as much of it as a note to a keeper has room for.
+pub fn in_a_line(text: &str) -> Option<String> {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if line.is_empty() {
         return None;
     }
@@ -444,11 +444,12 @@ pub struct Pane {
     /// How many hook reports named a session so far: a report of the same
     /// id as before is still news, e.g. after `claude --resume` (the Wabe).
     pub session_reports: u64,
-    /// The agent's transcript, from its hooks, and what it tells (read
-    /// again whenever the file changed).
+    /// The agent's transcript, from its hooks, and what it tells.
     pub transcript: Option<PathBuf>,
+    pub conversation: Live,
     meta: Option<crate::agent::Meta>,
-    transcript_seen: Option<Stamp>,
+    /// What the agent waits for the user to say, from its hooks.
+    pub asks: Option<Asks>,
     /// A name the user gave the pane, shown instead of the program.
     pub name: Option<String>,
     /// Whether the question on the screen was answered: input came while it
@@ -858,8 +859,9 @@ impl Pane {
             session: None,
             session_reports: 0,
             transcript: None,
+            conversation: Live::default(),
             meta: None,
-            transcript_seen: None,
+            asks: None,
             name: None,
             answered: Cell::new(false),
             prompts: 0,
@@ -1790,19 +1792,12 @@ impl Pane {
         crate::links::url_in(&line, usize::from(col))
     }
 
-    /// Reads the transcript again if it changed since, and returns what it
-    /// tells.
+    /// Has the transcript read if it changed, and takes over what it told
+    /// of the model since the last look.
     pub fn refresh_meta(&mut self) -> Option<&crate::agent::Meta> {
-        let path = self.transcript.as_ref()?;
-        // The stamp alone: a transcript only grows, so its size tells two
-        // writes within a tick apart, and `Seen` would read the last half
-        // megabyte of it twice per line.
-        let stamp = std::fs::metadata(path).ok().map(|m| Stamp::of(&m));
-        if stamp.is_some() && stamp != self.transcript_seen {
-            self.transcript_seen = stamp;
-            if let Some(meta) = crate::agent::transcript_meta(path) {
-                self.meta = Some(meta);
-            }
+        self.conversation.look(self.transcript.as_ref()?);
+        if let Some(meta) = self.conversation.meta() {
+            self.meta = Some(meta);
         }
         self.meta.as_ref()
     }
@@ -1810,8 +1805,9 @@ impl Pane {
     /// Forgets the transcript and what it told: its session ended.
     pub fn forget_transcript(&mut self) {
         self.transcript = None;
+        self.conversation = Live::default();
         self.meta = None;
-        self.transcript_seen = None;
+        self.asks = None;
     }
 
     /// What the agent's transcript told last.
@@ -1994,22 +1990,29 @@ mod tests {
         let path = crate::testdir::root().join("transcript-tick.jsonl");
         let line = |context: u32| {
             format!(
-                r#"{{"message":{{"model":"claude-opus-5-5","usage":{{"input_tokens":{context}}}}}}}"#
-            )
+                r#"{{"type":"assistant","message":{{"model":"claude-opus-5-5","usage":{{"input_tokens":{context}}}}}}}"#
+            ) + "\n"
         };
         std::fs::write(&path, line(1000)).unwrap();
         let mut pane = cat_pane();
         let context = |pane: &mut Pane| pane.refresh_meta().map(|meta| meta.context);
+        // Another thread reads it: looked at every tick until it did.
+        let tells = |pane: &mut Pane, expected: u64| {
+            let until = Instant::now() + Duration::from_secs(10);
+            while context(pane) != Some(expected) {
+                assert!(Instant::now() < until, "never told of {expected}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
         assert_eq!(context(&mut pane), None);
         pane.transcript = Some(path.clone());
-        assert_eq!(context(&mut pane), Some(1000));
-        let grown = format!("{}\n{}", line(1000), line(2000));
-        crate::seen::rewrite_unnoticed(&path, &grown);
-        assert_eq!(context(&mut pane), Some(2000));
+        tells(&mut pane, 1000);
+        crate::seen::rewrite_unnoticed(&path, &(line(1000) + &line(2000)));
+        tells(&mut pane, 2000);
         pane.forget_transcript();
         assert_eq!(context(&mut pane), None);
         pane.transcript = Some(path);
-        assert_eq!(context(&mut pane), Some(2000));
+        tells(&mut pane, 2000);
     }
 
     /// A pane running `sh -c script`, once it printed `ready`.

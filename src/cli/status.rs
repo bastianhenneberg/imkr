@@ -57,6 +57,7 @@ pub fn status(args: &[String]) -> Result<()> {
         // gone off instead of merely counted.
         prompt: field("prompt"),
         agent: agent.clone(),
+        asks: hook.as_ref().and_then(crate::conversation::Asks::of_hook),
     });
     // The same call fetches the messages waiting for this pane and puts
     // them in front of the agent itself, so nothing is typed into the line
