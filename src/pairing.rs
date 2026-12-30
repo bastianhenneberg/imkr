@@ -3,8 +3,8 @@
 //!
 //! `imkr hosts pair` on a machine already in opens a listener on its VPN
 //! address (or 127.0.0.1, or with `--listen` a LAN address) for ten minutes
-//! and shows a code; `imkr hosts join ADDRESS CODE` on the new one proves
-//! over TLS that both know the code (`channel`), then sends its machine key
+//! and shows a code; `imkr hosts join ADDRESS` on the new one asks for it and
+//! proves over TLS that both know it (`channel`), then sends its machine key
 //! (`~/.ssh/imkr-<id>`, see `key_file`, made if missing) and its register.
 //! Both take the other's key and register, and each lets the other in. The
 //! keys then travel with the register (`machines::Entry::key`), and every
@@ -30,14 +30,16 @@
 //! programs, which is what imkr is for.
 
 use crate::channel::{self, Code, Purpose};
+use crate::locks::Recover;
 use crate::machines::{self, Entry};
+use crate::remote::Response;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::io::{BufReader, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 /// Where `imkr hosts pair` listens unless told otherwise: the next after
@@ -714,13 +716,18 @@ fn checked(hello: &Hello) -> Result<String, String> {
     Ok(name)
 }
 
+/// Connections a waiting pairing answers at once, and of one address, so
+/// that some which say nothing do not keep the right one out.
+static VISITS: crate::remote::Budget = crate::remote::Budget::new(64, 16);
+
 /// Whether machines pair at `ip`: this one, one in the user's VPN or on the
-/// local network. Not across the internet, where a machine that waits for
+/// local network. No link-local IPv6 address, which means nothing on
+/// another machine without its interface there. Not across the internet, where a machine that waits for
 /// a code is there for everyone to try.
 fn pairs_at(ip: IpAddr) -> bool {
     let local = match ip {
         IpAddr::V4(v4) => v4.is_private() || v4.is_link_local(),
-        IpAddr::V6(v6) => v6.is_unique_local() || v6.is_unicast_link_local(),
+        IpAddr::V6(v6) => v6.is_unique_local(),
     };
     local || ip.is_loopback() || machines::in_vpn(&ip.to_string())
 }
@@ -737,6 +744,13 @@ fn listen_addr(asked: Option<&str>) -> Result<SocketAddr> {
             PORT,
         ),
     };
+    if matches!(addr.ip(), IpAddr::V6(v6) if v6.is_unicast_link_local()) {
+        bail!(
+            "{} is a link-local address, which another machine cannot use as it is shown: give \
+             another one of this machine (`ip addr`)",
+            addr.ip()
+        );
+    }
     if !pairs_at(addr.ip()) {
         bail!(
             "{} is no address in your VPN (100.64.0.0/10) or local network, nor 127.0.0.1",
@@ -762,9 +776,47 @@ enum Visit {
     /// Nothing to do with the code, or half of a pairing.
     Nothing,
     WrongCode,
+    /// The last wrong code it takes.
+    TriesUp,
     /// The right code came unencrypted: whoever listens has it too.
     Leaked,
     Paired,
+}
+
+/// A pairing that waits for a machine to join.
+struct Pairing {
+    code: Code,
+    tls: Arc<rustls::ServerConfig>,
+    /// Wrong codes it still takes; none once it is over.
+    tries_left: Mutex<u32>,
+}
+
+impl Pairing {
+    /// What `judge` makes of a request, counted. One request at a time,
+    /// however many come at once, and none once the pairing is over.
+    fn judged(&self, judge: impl FnOnce() -> (Response, Visit)) -> Option<(Response, Visit)> {
+        let mut left = self.tries_left.lock_ok();
+        if *left == 0 {
+            return None;
+        }
+        let (response, visit) = judge();
+        let visit = match visit {
+            Visit::WrongCode => {
+                *left -= 1;
+                if *left == 0 {
+                    Visit::TriesUp
+                } else {
+                    Visit::WrongCode
+                }
+            }
+            Visit::Leaked | Visit::Paired => {
+                *left = 0;
+                visit
+            }
+            Visit::Nothing | Visit::TriesUp => visit,
+        };
+        Some((response, visit))
+    }
 }
 
 /// `imkr hosts pair [--listen ADDR[:PORT]]`: waits ten minutes for one
@@ -781,51 +833,80 @@ pub fn pair(args: &[String]) -> Result<()> {
     let listener = TcpListener::bind(addr).with_context(|| format!("cannot listen on {addr}"))?;
     listener.set_nonblocking(true)?;
     let code = Code::random()?;
-    let until = crate::remote::now() + PAIR_FOR;
     println!("Pairing code {code}, for 10 minutes. On the new machine:");
     println!();
-    println!("  imkr hosts join {} {code}", shown_address(addr));
+    println!("  imkr hosts join {}", shown_address(addr));
     println!();
-    println!("Ctrl+C ends it.");
-    let mut tries = 0;
+    println!("It asks for the code. Ctrl+C ends this here.");
+    if let Some(hint) = crate::remote::firewall_hint(addr) {
+        println!("{hint}");
+    }
+    wait_for_one(
+        &listener,
+        &Arc::new(Pairing {
+            code,
+            tls,
+            tries_left: Mutex::new(PAIR_TRIES),
+        }),
+    )
+}
+
+/// Answers connections to `listener`, each in a thread of its own, until
+/// `pairing` is over.
+fn wait_for_one(listener: &TcpListener, pairing: &Arc<Pairing>) -> Result<()> {
+    let until = crate::remote::now() + PAIR_FOR;
+    let (came, visits) = mpsc::channel();
     while crate::remote::now() < until {
-        let stream = match listener.accept() {
-            Ok((stream, _)) => stream,
+        match listener.accept() {
+            Ok((stream, peer)) => {
+                // Too many at once: closed unanswered.
+                let Some(place) = VISITS.take(peer.ip()) else {
+                    continue;
+                };
+                let (pairing, came) = (pairing.clone(), came.clone());
+                std::thread::Builder::new()
+                    .name("pairing".into())
+                    .spawn(move || {
+                        let _place = place;
+                        // One that breaks off or talks nonsense: another may
+                        // be right.
+                        let visit = visit(stream, peer.ip(), &pairing).unwrap_or(Visit::Nothing);
+                        let _ = came.send(visit);
+                    })?;
+            }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                std::thread::sleep(Duration::from_millis(200));
-                continue;
+                std::thread::sleep(Duration::from_millis(100));
             }
             Err(e) => return Err(e.into()),
-        };
-        // One that breaks off or talks nonsense: the next one may be right.
-        match visit(stream, &tls, &code).unwrap_or(Visit::Nothing) {
-            Visit::Nothing => {}
-            Visit::WrongCode => tries += 1,
-            Visit::Leaked => bail!(
-                "an older imkr sent the code without encryption, so it is no secret any more: the \
-                 pairing ended, nothing was taken. Run `imkr update` there, then `imkr hosts \
-                 pair` here again"
-            ),
-            Visit::Paired => return Ok(()),
         }
-        if tries >= PAIR_TRIES {
-            bail!("{PAIR_TRIES} wrong codes: the pairing ended, `imkr hosts pair` opens a new one");
+        for visit in visits.try_iter() {
+            match visit {
+                Visit::Nothing | Visit::WrongCode => {}
+                Visit::TriesUp => bail!(
+                    "{PAIR_TRIES} wrong codes: the pairing ended, `imkr hosts pair` opens a new one"
+                ),
+                Visit::Leaked => bail!(
+                    "an older imkr sent the code without encryption, so it is no secret any more: \
+                     the pairing ended, nothing was taken. Run `imkr update` there, then `imkr \
+                     hosts pair` here again"
+                ),
+                Visit::Paired => return Ok(()),
+            }
         }
     }
     bail!("no machine joined in 10 minutes")
 }
 
-/// Answers one connection to the pairing listener.
-fn visit(stream: TcpStream, tls: &Arc<rustls::ServerConfig>, code: &Code) -> Result<Visit> {
+/// Answers one connection to the pairing listener, from `peer`.
+fn visit(stream: TcpStream, peer: IpAddr, pairing: &Pairing) -> Result<Visit> {
     let waits = Some(Duration::from_secs(10));
     stream.set_nonblocking(false)?;
     stream.set_read_timeout(waits)?;
     stream.set_write_timeout(waits)?;
-    let peer = stream.peer_addr()?.ip();
     if channel::speaks_plain(&stream)? {
-        return visit_plain(stream, code);
+        return visit_plain(stream, pairing);
     }
-    let connection = rustls::ServerConnection::new(tls.clone())?;
+    let connection = rustls::ServerConnection::new(pairing.tls.clone())?;
     let mut reader = BufReader::new(rustls::StreamOwned::new(
         connection,
         crate::remote::Timed::new(stream),
@@ -834,8 +915,12 @@ fn visit(stream: TcpStream, tls: &Arc<rustls::ServerConfig>, code: &Code) -> Res
         return Ok(Visit::Nothing);
     };
     let session = channel::Session::of(&reader.get_ref().conn, Purpose::Machines)?;
-    let (response, visit) = answer(&request, code, &session, peer);
-    if visit == Visit::WrongCode {
+    let Some((response, visit)) =
+        pairing.judged(|| answer(&request, &pairing.code, &session, peer))
+    else {
+        return Ok(Visit::Nothing);
+    };
+    if matches!(visit, Visit::WrongCode | Visit::TriesUp) {
         eprintln!("A wrong code came from {peer}.");
     }
     let stream = reader.get_mut();
@@ -851,26 +936,33 @@ fn visit(stream: TcpStream, tls: &Arc<rustls::ServerConfig>, code: &Code) -> Res
 }
 
 /// An imkr from before the encrypted pairing: told so, and nothing taken.
-fn visit_plain(mut stream: TcpStream, code: &Code) -> Result<Visit> {
+fn visit_plain(mut stream: TcpStream, pairing: &Pairing) -> Result<Visit> {
     let mut reader = BufReader::new(crate::remote::Timed::new(stream.try_clone()?));
     let Some(request) = crate::remote::read_request(&mut reader)? else {
         return Ok(Visit::Nothing);
     };
-    let leaked =
-        serde_json::from_slice::<Hello>(&request.body).is_ok_and(|hello| code.is(&hello.code));
-    let refusal = crate::remote::Response::error(
-        crate::remote::PLAIN_REFUSED,
-        "machines pair encrypted now: run `imkr update` on this machine, then `imkr hosts pair` \
-         there and join with the new code",
-    );
+    let judged = pairing.judged(|| {
+        let leaked = serde_json::from_slice::<Hello>(&request.body)
+            .is_ok_and(|hello| pairing.code.is(&hello.code));
+        let refusal = Response::error(
+            crate::remote::PLAIN_REFUSED,
+            "machines pair encrypted now: run `imkr update` on this machine, then `imkr hosts \
+             pair` there and join with the new code",
+        );
+        let visit = if leaked {
+            Visit::Leaked
+        } else {
+            Visit::Nothing
+        };
+        (refusal, visit)
+    });
+    let Some((refusal, visit)) = judged else {
+        return Ok(Visit::Nothing);
+    };
     if let Err(e) = refusal.write_to(&mut stream) {
         eprintln!("an older imkr did not get the answer: {e}");
     }
-    Ok(if leaked {
-        Visit::Leaked
-    } else {
-        Visit::Nothing
-    })
+    Ok(visit)
 }
 
 /// One request to the pairing listener, over TLS: first the proof of the
@@ -880,8 +972,7 @@ fn answer(
     code: &Code,
     session: &channel::Session,
     peer: IpAddr,
-) -> (crate::remote::Response, Visit) {
-    use crate::remote::Response;
+) -> (Response, Visit) {
     let wrong = || {
         (
             Response::error("403 Forbidden", channel::WRONG_CODE),
@@ -933,10 +1024,12 @@ fn answer(
     )
 }
 
-/// `imkr hosts join ADDRESS[:PORT] CODE` on the new machine.
+/// `imkr hosts join ADDRESS[:PORT]` on the new machine; asks for the code.
 pub fn join(args: &[String]) -> Result<()> {
-    let [typed, code] = args else {
-        bail!("usage: imkr hosts join ADDRESS[:PORT] CODE");
+    let typed = match args {
+        [typed] => typed,
+        [_, _] => bail!(channel::CODE_IS_ASKED),
+        _ => bail!("usage: imkr hosts join ADDRESS[:PORT] (it asks for the code)"),
     };
     let address = channel::address(typed, PORT)?;
     let addr: SocketAddr = address
@@ -948,7 +1041,7 @@ pub fn join(args: &[String]) -> Result<()> {
             addr.ip()
         );
     }
-    let code = Code::parse(code)?;
+    let code = Code::ask()?;
     let certificate = channel::meet(&address, Purpose::Machines, &code)?;
     let mine = serde_json::to_value(hello(&code.to_string())?)?;
     let answer = channel::post(&address, &certificate, JOIN_PATH, None, &mine)?;
@@ -1326,6 +1419,8 @@ mod tests {
             "100.128.0.1",
             "::",
             "2001:4860::1",
+            "fe80::1",
+            "[fe80::1%2]:4659",
             "wifi",
         ] {
             assert!(listen_addr(Some(far)).is_err(), "{far}");
@@ -1347,8 +1442,39 @@ mod tests {
         }
     }
 
+    fn waiting() -> Pairing {
+        let identity = crate::remote_tls::for_one_pairing().unwrap();
+        Pairing {
+            code: Code::parse("ABCD-EFGH-JKLM").unwrap(),
+            tls: crate::remote_tls::server_config(&identity).unwrap(),
+            tries_left: Mutex::new(PAIR_TRIES),
+        }
+    }
+
+    /// Requests that came at the same time are judged one by one, and none
+    /// after the one that ended the pairing.
+    #[test]
+    fn nothing_is_judged_once_the_pairing_is_over() {
+        let judge = |pairing: &Pairing, visit| {
+            let said = pairing.judged(|| (Response::error("403 Forbidden", ""), visit));
+            said.map(|(_, visit)| visit)
+        };
+        let pairing = waiting();
+        for _ in 1..PAIR_TRIES {
+            assert_eq!(judge(&pairing, Visit::WrongCode), Some(Visit::WrongCode));
+            assert_eq!(judge(&pairing, Visit::Nothing), Some(Visit::Nothing));
+        }
+        assert_eq!(judge(&pairing, Visit::WrongCode), Some(Visit::TriesUp));
+        assert_eq!(judge(&pairing, Visit::Paired), None);
+        for last in [Visit::Paired, Visit::Leaked] {
+            let pairing = waiting();
+            assert!(judge(&pairing, last).is_some());
+            assert_eq!(judge(&pairing, Visit::Paired), None);
+        }
+    }
+
     /// What `visit` makes of a client that writes `request` in plain HTTP.
-    fn plain_visit(code: &Code, body: &str) -> (Visit, String) {
+    fn plain_visit(pairing: &Pairing, body: &str) -> (Visit, String) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
         let head = format!(
@@ -1357,9 +1483,8 @@ mod tests {
             body.len()
         );
         client.write_all(head.as_bytes()).unwrap();
-        let identity = crate::remote_tls::for_one_pairing().unwrap();
-        let tls = crate::remote_tls::server_config(&identity).unwrap();
-        let visit = visit(listener.accept().unwrap().0, &tls, code).unwrap();
+        let (stream, peer) = listener.accept().unwrap();
+        let visit = visit(stream, peer.ip(), pairing).unwrap();
         let mut answer = String::new();
         std::io::Read::read_to_string(&mut client, &mut answer).unwrap();
         (visit, answer)
@@ -1367,17 +1492,16 @@ mod tests {
 
     #[test]
     fn an_older_imkr_is_refused_and_a_code_it_gave_away_ends_the_pairing() {
-        let code = Code::parse("ABCD-EFGH-JKLM").unwrap();
         let hello = |code: &str| {
             serde_json::json!({ "code": code, "name": "old", "id": "id-old", "key": KEY_A })
                 .to_string()
         };
-        let (came, answer) = plain_visit(&code, &hello("ABCD-EFGH-JKLM"));
+        let (came, answer) = plain_visit(&waiting(), &hello("ABCD-EFGH-JKLM"));
         assert_eq!(came, Visit::Leaked);
         assert!(answer.starts_with("HTTP/1.1 426 "), "{answer}");
         assert!(answer.contains("imkr update"), "{answer}");
         assert!(!answer.contains("ssh-ed25519"), "{answer}");
-        let (came, _) = plain_visit(&code, &hello("ABCD-EFGH"));
+        let (came, _) = plain_visit(&waiting(), &hello("ABCD-EFGH"));
         assert_eq!(came, Visit::Nothing);
     }
 

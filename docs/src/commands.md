@@ -72,8 +72,9 @@ Commands:
                 let a new machine in: shows a code for 10 minutes and waits
                 on the VPN address (or 127.0.0.1) for `hosts join`; ADDR may
                 be this machine's in the local network
-  hosts join ADDRESS CODE
-                on the new machine: pair, encrypted, with the one showing CODE; both
+  hosts join ADDRESS
+                on the new machine: pair, encrypted, with the one showing a
+                code; it asks for the code, or reads it from stdin; both
                 let each other in with their own key ~/.ssh/imkr-ID (made
                 if missing), and the key travels with the register to all
                 your machines; `hosts rm` takes it out everywhere again
@@ -374,13 +375,14 @@ For scripts and agents:
   popup [--name N] [--title T] [-- command args...]
                                         show or hide a popup running the command,
                                         started the first time; Ctrl+B Space too
-  connect [invite [--renew NAME] | join URL CODE [--renew NAME] | brain PERSON
+  connect [invite [--renew NAME] | join URL [--renew NAME] | brain PERSON
           | fetch | inbox | accept ID | decline ID | trust NAME | untrust NAME
           | rm NAME]
                 other people's imkrs: pair once with a code, encrypted (`remote`
-                must be on; `--renew` for a contact from before 0.21.228), or
-                through AI Brain (`brain`, needs ai-brain-harness), then
-                `msg NAME:session/pane` both ways; their messages wait for you
+                must be on; `join` asks for the code; `--renew` for a contact
+                from before 0.21.228), or through AI Brain (`brain`, needs
+                ai-brain-harness), then `msg NAME:session/pane` both ways;
+                their messages wait for you
   outbox        messages waiting here for machines out of reach (they
                 pick them up when they next ask this machine)
   read [ADDRESS|--pane N] [--lines N]   print a pane's screen (here, another session or machine)

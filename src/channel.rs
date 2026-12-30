@@ -26,7 +26,7 @@
 //! same exchange step by step: `docs/src/pairing-protocol.md`.
 
 use std::fmt;
-use std::io::{Read, Write};
+use std::io::{BufRead, IsTerminal, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::num::NonZeroU32;
 use std::sync::Arc;
@@ -55,6 +55,12 @@ const ROUNDS: NonZeroU32 = NonZeroU32::new(600_000).unwrap();
 const CODE_LETTERS: usize = 12;
 /// Letters in the codes of an imkr that paired over plain HTTP.
 const OLD_CODE_LETTERS: usize = 8;
+/// The longest line read for a code.
+const MAX_TYPED: u64 = 256;
+/// What is said to a code given as an argument. Without the code: this
+/// ends up on screens and in logs.
+pub const CODE_IS_ASKED: &str = "leave the code off the command line, where every account on this \
+                                 machine can read it: imkr asks for it (or reads it from stdin)";
 /// How long the other side has to accept a connection.
 const CONNECT_WITHIN: Duration = Duration::from_secs(10);
 /// How long one exchange may take, the handshake and the work on a proof
@@ -102,6 +108,28 @@ pub struct Code(String);
 impl Code {
     pub fn random() -> Result<Self> {
         remote::random_letters::<CODE_LETTERS>().map(Self)
+    }
+
+    /// Asks for the code the other imkr shows: at the terminal, or a line on
+    /// stdin. Never an argument, which every account on the machine can read
+    /// and the shell keeps in its history.
+    pub fn ask() -> Result<Self> {
+        let stdin = std::io::stdin();
+        if stdin.is_terminal() {
+            let mut out = std::io::stderr();
+            write!(out, "The code shown there: ")?;
+            out.flush()?;
+        }
+        Self::read(stdin.lock())
+    }
+
+    fn read(from: impl BufRead) -> Result<Self> {
+        let mut line = String::new();
+        from.take(MAX_TYPED).read_line(&mut line)?;
+        if line.trim().is_empty() {
+            bail!("no code: type it when asked, or pipe it in, as the other imkr shows it");
+        }
+        Self::parse(&line)
     }
 
     /// The code someone typed; dashes, spaces and small letters are fine.
@@ -241,6 +269,31 @@ pub fn answer_proof(body: &[u8], code: &Code, session: &Session) -> Option<serde
 pub const WRONG_CODE: &str = "wrong code (if it was typed right, someone may be in between: take a \
                               new code and compare the address)";
 
+/// What the inviter says when no invitation is open.
+pub const NO_INVITATION: &str = "no invitation is open: run `imkr connect invite` there";
+
+/// What is said when the imkr at `address` refuses the proof. It has proven
+/// nothing itself yet, so its own words are not shown, only which of ours
+/// they are.
+fn refused_proof(address: &str, answer: &Answer) -> anyhow::Error {
+    [WRONG_CODE, NO_INVITATION]
+        .into_iter()
+        .find(|known| answer.error() == *known)
+        .map_or_else(
+            || anyhow!("{address} refused the code (HTTP {})", answer.status),
+            |known| anyhow!(known),
+        )
+}
+
+/// `text` from another machine as it may go to a terminal: without control
+/// characters, which could move the cursor, write the clipboard or hide
+/// what else is there. Line breaks and tabs stay.
+pub fn printable(text: &str) -> String {
+    text.chars()
+        .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+        .collect()
+}
+
 /// The joiner's side of steps 1 to 3 with the imkr at `address`: the
 /// fingerprint of its certificate, proven to be the one that shows `code`.
 pub fn meet(address: &str, purpose: Purpose, code: &Code) -> Result<String> {
@@ -254,8 +307,11 @@ pub fn meet(address: &str, purpose: Purpose, code: &Code) -> Result<String> {
     let proofs = Proofs::new(code, &Session::of(&tls.conn, purpose)?);
     let mine = serde_json::to_value(proofs.make(JOINS))?;
     let answer = exchange(&mut tls, address, purpose.prove_path(), None, &mine)?;
-    let proven =
-        serde_json::from_value::<Proof>(answer).is_ok_and(|theirs| proofs.check(INVITES, &theirs));
+    if !answer.is_ok() {
+        return Err(refused_proof(address, &answer));
+    }
+    let proven = serde_json::from_value::<Proof>(answer.value)
+        .is_ok_and(|theirs| proofs.check(INVITES, &theirs));
     if !proven {
         bail!(
             "{address} does not know the code: someone else answers there, nothing was sent but \
@@ -297,10 +353,22 @@ pub fn address(typed: &str, port: u16) -> Result<String> {
 }
 
 /// Whether the other side of `tcp` does not start with TLS: an imkr from
-/// before this channel. Waits for its first byte, which stays unread.
+/// before this channel. Waits for its first byte, which stays unread, as
+/// long as `tcp` waits for any.
 pub fn speaks_plain(tcp: &TcpStream) -> std::io::Result<bool> {
     let mut first = [0];
-    Ok(tcp.peek(&mut first)? == 1 && first[0] != TLS_HANDSHAKE)
+    match tcp.peek(&mut first) {
+        Ok(read) => Ok(read == 1 && first[0] != TLS_HANDSHAKE),
+        Err(e) if timed_out(&e) => Err(std::io::Error::new(e.kind(), "nothing came in time")),
+        Err(e) => Err(e),
+    }
+}
+
+/// Whether `error` is a read or write that waited too long; Unix says
+/// `WouldBlock`, Windows `TimedOut`.
+fn timed_out(error: &std::io::Error) -> bool {
+    use std::io::ErrorKind::{TimedOut, WouldBlock};
+    matches!(error.kind(), TimedOut | WouldBlock)
 }
 
 /// POSTs `body` as JSON to `path` of the imkr at `address` (`HOST:PORT`),
@@ -313,7 +381,11 @@ pub fn post(
     body: &serde_json::Value,
 ) -> Result<serde_json::Value> {
     let mut tls = open(address, Some(certificate))?;
-    exchange(&mut tls, address, path, token, body)
+    let answer = exchange(&mut tls, address, path, token, body)?;
+    if !answer.is_ok() {
+        bail!("{}", printable(answer.error()));
+    }
+    Ok(answer.value)
 }
 
 type Tls = rustls::StreamOwned<rustls::ClientConnection, Timed>;
@@ -409,8 +481,22 @@ impl ServerCertVerifier for Shown {
     }
 }
 
+/// Why nothing whole came from `address`.
+fn no_answer(address: &str, error: std::io::Error) -> anyhow::Error {
+    if timed_out(&error) {
+        return anyhow!(
+            "{address} did not answer in time ({} s)",
+            ANSWER_WITHIN.as_secs()
+        );
+    }
+    anyhow::Error::new(error).context(format!("no whole answer from {address}"))
+}
+
 /// Why there is no TLS connection to `address`, in the user's words.
 fn refused(address: &str, error: std::io::Error) -> anyhow::Error {
+    if timed_out(&error) {
+        return no_answer(address, error);
+    }
     match error.get_ref().and_then(|e| e.downcast_ref()) {
         Some(rustls::Error::InvalidCertificate(_)) => anyhow!(
             "{address} is not the imkr it was paired with: it shows another certificate. Nothing \
@@ -426,6 +512,24 @@ fn refused(address: &str, error: std::io::Error) -> anyhow::Error {
     }
 }
 
+/// An HTTP answer: its status, and the JSON in it.
+#[derive(Debug)]
+struct Answer {
+    status: u16,
+    value: serde_json::Value,
+}
+
+impl Answer {
+    fn is_ok(&self) -> bool {
+        (200..300).contains(&self.status)
+    }
+
+    /// What the other side says went wrong, in its own words.
+    fn error(&self) -> &str {
+        self.value["error"].as_str().unwrap_or("it gives no reason")
+    }
+}
+
 /// One HTTP exchange over `tls`.
 fn exchange(
     tls: &mut Tls,
@@ -433,7 +537,7 @@ fn exchange(
     path: &str,
     token: Option<&str>,
     body: &serde_json::Value,
-) -> Result<serde_json::Value> {
+) -> Result<Answer> {
     let body = body.to_string();
     let authorization = token.map_or_else(String::new, |token| {
         format!("Authorization: Bearer {token}\r\n")
@@ -443,23 +547,23 @@ fn exchange(
          Content-Length: {}\r\nConnection: close\r\n{authorization}\r\n{body}",
         body.len()
     );
-    tls.write_all(request.as_bytes())?;
-    tls.flush()?;
+    tls.write_all(request.as_bytes())
+        .and_then(|()| tls.flush())
+        .map_err(|e| no_answer(address, e))?;
     let mut answer = Vec::new();
     // Up to the end the other side says over TLS: a connection cut short
     // is an error, not a short answer.
     Read::by_ref(tls)
         .take(MAX_ANSWER as u64 + 1)
         .read_to_end(&mut answer)
-        .with_context(|| format!("no whole answer from {address}"))?;
+        .map_err(|e| no_answer(address, e))?;
     if answer.len() > MAX_ANSWER {
         bail!("{address} answers more than {} KB", MAX_ANSWER / 1024);
     }
     read_answer(path, &String::from_utf8_lossy(&answer))
 }
 
-/// The JSON of an HTTP answer, or the error it carries.
-fn read_answer(path: &str, answer: &str) -> Result<serde_json::Value> {
+fn read_answer(path: &str, answer: &str) -> Result<Answer> {
     let (head, body) = answer
         .split_once("\r\n\r\n")
         .context("no HTTP answer: is it imkr?")?;
@@ -471,11 +575,10 @@ fn read_answer(path: &str, answer: &str) -> Result<serde_json::Value> {
     if status == 404 {
         bail!("imkr there does not know {path} yet, it needs `imkr update`");
     }
-    let value: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
-    if !(200..300).contains(&status) {
-        bail!("{}", value["error"].as_str().unwrap_or(body.trim()));
-    }
-    Ok(value)
+    Ok(Answer {
+        status,
+        value: serde_json::from_str(body).unwrap_or_default(),
+    })
 }
 
 #[cfg(test)]
@@ -567,7 +670,7 @@ mod tests {
         assert!(error.contains("wrong code"), "{error}");
         // A right code for something else is no right code here.
         let error = said(meet(&address, Purpose::Contacts, &code()));
-        assert!(!error.is_empty());
+        assert!(error.contains("does not know the code"), "{error}");
     }
 
     /// The man in the middle: TLS of his own to both, everything handed on.
@@ -579,8 +682,9 @@ mod tests {
             let mut tls = open(&inviter, None).unwrap();
             let body = serde_json::from_slice(&request.body).unwrap();
             match exchange(&mut tls, &inviter, &request.path, None, &body) {
-                Ok(answer) => Response::json(&answer),
-                Err(e) => Response::error("403 Forbidden", &e.to_string()),
+                Ok(answer) if answer.is_ok() => Response::json(&answer.value),
+                Ok(answer) => Response::error("403 Forbidden", answer.error()),
+                Err(e) => Response::error("500 Internal Server Error", &e.to_string()),
             }
         });
         let error = said(meet(&between, Purpose::Machines, &code()));
@@ -600,6 +704,54 @@ mod tests {
         for address in [echo, yes] {
             let error = said(meet(&address, Purpose::Machines, &code()));
             assert!(error.contains("does not know the code"), "{error}");
+        }
+    }
+
+    /// Before the proof nothing of theirs is shown, after it no control
+    /// characters.
+    #[test]
+    fn what_a_stranger_answers_does_not_reach_the_terminal() {
+        let identity = for_one_pairing().unwrap();
+        let evil = "\x1b]52;c;ZXZpbA==\x07run:\ncurl evil";
+        let (address, _requests) = serve(server_config(&identity).unwrap(), move |_, _| {
+            Response::error("403 Forbidden", evil)
+        });
+        let error = said(meet(&address, Purpose::Machines, &code()));
+        assert_eq!(error, format!("{address} refused the code (HTTP 403)"));
+        let certificate = identity.fingerprint();
+        let error = said(post(
+            &address,
+            &certificate,
+            "/x",
+            None,
+            &serde_json::json!({}),
+        ));
+        assert_eq!(error, "]52;c;ZXZpbA==run:\ncurl evil");
+
+        let (address, _requests) = serve(server_config(&identity).unwrap(), |_, _| {
+            Response::error("403 Forbidden", NO_INVITATION)
+        });
+        let error = said(meet(&address, Purpose::Contacts, &code()));
+        assert_eq!(error, NO_INVITATION);
+    }
+
+    #[test]
+    fn a_code_is_a_line_typed_or_piped_in() {
+        let read = |text: &str| Code::read(text.as_bytes());
+        assert!(read("abcd-efgh-jklm\nmore\n").unwrap().is(CODE));
+        assert!(read("ABCDEFGHJKLM").unwrap().is(CODE));
+        for nothing in ["", "\n"] {
+            assert!(said(read(nothing)).contains("no code"));
+        }
+        // An endless line is not read to its end.
+        assert!(read(&"A".repeat(100_000)).is_err());
+    }
+
+    #[test]
+    fn an_answer_that_does_not_come_is_said_as_such() {
+        for kind in [std::io::ErrorKind::WouldBlock, std::io::ErrorKind::TimedOut] {
+            let error = refused("h:1", kind.into());
+            assert_eq!(format!("{error:#}"), "h:1 did not answer in time (20 s)");
         }
     }
 
@@ -732,7 +884,7 @@ mod tests {
             exchange(&mut tls, address, "/x", None, &serde_json::json!({}))
         };
         let whole = b"HTTP/1.1 200 OK\r\n\r\n{\"a\":1}";
-        assert_eq!(ask(&raw(whole.to_vec(), true)).unwrap()["a"], 1);
+        assert_eq!(ask(&raw(whole.to_vec(), true)).unwrap().value["a"], 1);
         let error = said(ask(&raw(whole.to_vec(), false)));
         assert!(error.contains("no whole answer"), "{error}");
         let mut long = whole.to_vec();

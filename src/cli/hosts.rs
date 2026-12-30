@@ -46,7 +46,7 @@ pub fn hosts(args: &[String]) -> Result<()> {
         [cmd] if cmd == "vpn" || cmd == "tailnet" => crate::machines::print_vpn(),
         _ => bail!(
             "usage: imkr hosts [add NAME [ADDRESS] [--user USER] | rm NAME | pair [--listen ADDR] \
-             | join ADDRESS CODE | key | sync | vpn]"
+             | join ADDRESS | key | sync | vpn]"
         ),
     }
 }

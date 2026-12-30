@@ -265,7 +265,7 @@ fn open_invite() -> Result<(Invite, Code), String> {
     read::<Option<Invite>>(INVITE)
         .filter(|invite| invite.until > remote::now())
         .and_then(|invite| Code::parse(&invite.code).ok().map(|code| (invite, code)))
-        .ok_or_else(|| "no invitation is open: run `imkr connect invite` there".to_owned())
+        .ok_or_else(|| channel::NO_INVITATION.to_owned())
 }
 
 fn close_invite() -> Result<(), String> {
@@ -308,11 +308,10 @@ pub enum As<'a> {
     Renewed(&'a str),
 }
 
-/// Joins the invitation `code` of the imkr at `url`; both sides are
-/// contacts of each other afterwards.
-pub fn join(url: &str, code: &str, own_name: &str, called: As) -> Result<Contact> {
+/// Joins the invitation of the imkr at `url`, whose code it asks for; both
+/// sides are contacts of each other afterwards.
+pub fn join(url: &str, own_name: &str, called: As) -> Result<Contact> {
     let address = channel::address(url, crate::remote_tls::TLS_PORT)?;
-    let code = Code::parse(code)?;
     match called {
         As::Renewed(name) => {
             renewable(&mut load(), name)?;
@@ -328,6 +327,7 @@ pub fn join(url: &str, code: &str, own_name: &str, called: As) -> Result<Contact
         As::Alias(_) => {}
     }
     let own = own()?;
+    let code = Code::ask()?;
     let certificate = channel::meet(&address, Purpose::Contacts, &code)?;
     let key = remote::random_token()?;
     let answer = channel::post(
