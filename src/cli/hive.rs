@@ -4,6 +4,7 @@
 use anyhow::{Context, Result, bail};
 
 use crate::client;
+use crate::plain::print_row;
 use crate::protocol::{self, Request};
 
 use super::{ask, take_value};
@@ -15,7 +16,7 @@ pub fn rename_session(args: &[String]) -> Result<()> {
         bail!("usage: imkr rename-session NAME");
     };
     client::request(Request::RenameSession { name: name.clone() })?;
-    println!("renamed to {name}");
+    print_row!("renamed to {name}");
     Ok(())
 }
 
@@ -37,7 +38,7 @@ pub fn set_parent(args: &[String]) -> Result<()> {
     };
     let reply = client::request(Request::SetParent { by })?;
     match reply["by"].as_str() {
-        Some(by) => println!("started for {by}"),
+        Some(by) => print_row!("started for {by}"),
         None => println!("started for nobody"),
     }
     Ok(())
@@ -57,12 +58,12 @@ pub fn save(args: &[String]) -> Result<()> {
         bail!("no session is running");
     }
     let path = crate::persist::write_hive(name, &hive)?;
-    println!("hive {name}: saved to {}", path.display());
+    print_row!("hive {name}: saved to {}", path.display());
     print_hive(&hive);
     if name != crate::persist::LAST {
         let to = client::push_hive(name, &hive);
         if !to.is_empty() {
-            println!("  given to {}", to.join(", "));
+            print_row!("  given to {}", to.join(", "));
         }
         // What is saved under a name is the hive worked in from now on.
         crate::persist::set_active_hive(Some(name))?;
@@ -80,9 +81,9 @@ fn print_hive(hive: &crate::persist::Hive) {
     } else {
         &hive.machine
     };
-    println!("  ⌂ {here}: {}", names(&hive.sessions));
+    print_row!("  ⌂ {here}: {}", names(&hive.sessions));
     for machine in &hive.machines {
-        println!("  ⇄ {}: {}", machine.name, names(&machine.sessions));
+        print_row!("  ⇄ {}: {}", machine.name, names(&machine.sessions));
     }
 }
 
@@ -118,7 +119,7 @@ pub fn restore(args: &[String]) -> Result<()> {
                 } else {
                     name.clone()
                 };
-                println!("{marked:<12} {}", sessions.join(", "));
+                print_row!("{marked:<12} {}", sessions.join(", "));
             }
             let archived = crate::persist::archived();
             if !archived.is_empty() {
@@ -129,7 +130,7 @@ pub fn restore(args: &[String]) -> Result<()> {
                         None => a.name.clone(),
                     })
                     .collect();
-                println!(
+                print_row!(
                     "{:<12} {} · `imkr revive NAME`",
                     "archive",
                     names.join(", ")
@@ -147,7 +148,7 @@ pub fn restore(args: &[String]) -> Result<()> {
                 _ => bail!("usage: imkr restore [NAME] [--from HOST] [--take MACHINE]"),
             };
             for line in client::restore_hive(name, from.as_deref(), take.as_deref())? {
-                println!("{line}");
+                print_row!("{line}");
             }
             println!("switch with Ctrl+B S, or attach with `imkr -s NAME`");
             Ok(())
@@ -169,7 +170,7 @@ pub fn archive(args: &[String]) -> Result<()> {
         [cmd, name, saved_at] if cmd == "drop" => {
             let saved_at: u64 = saved_at.parse().context("SAVED_AT is seconds since 1970")?;
             if crate::persist::drop_archived(name, saved_at)? {
-                println!("{name} left the archive");
+                print_row!("{name} left the archive");
             }
             Ok(())
         }
@@ -179,7 +180,7 @@ pub fn archive(args: &[String]) -> Result<()> {
             let line = |machine: &str, entry: &crate::persist::Archived| {
                 let when = crate::protocol::chrono_like(entry.saved_at).unwrap_or_default();
                 let hive = entry.hive.as_deref().unwrap_or("no hive");
-                println!(
+                print_row!(
                     "{:<14} {:<20} {hive:<14} {when:<12} {}",
                     machine,
                     entry.name,
@@ -244,12 +245,12 @@ pub fn hive(args: &[String]) -> Result<()> {
         [cmd, rest @ ..] if cmd == "restore" => restore(rest),
         [cmd, name] if cmd == "rm" => {
             crate::persist::delete_hive(name)?;
-            println!("hive {name} deleted");
+            print_row!("hive {name} deleted");
             Ok(())
         }
         [cmd, old, name] if cmd == "rename" => {
             crate::persist::rename_hive(old, name)?;
-            println!("hive {old} is now {name}");
+            print_row!("hive {old} is now {name}");
             Ok(())
         }
         // Only this hive's sessions: it comes back, the others end.
@@ -259,13 +260,13 @@ pub fn hive(args: &[String]) -> Result<()> {
             }
             let outsiders = client::hive_outsiders(name)?;
             if outsiders.is_empty() {
-                println!("nothing runs outside hive {name}");
+                print_row!("nothing runs outside hive {name}");
             } else {
-                println!("Switching to hive {name} ends these sessions (they go into `last`):");
+                print_row!("Switching to hive {name} ends these sessions (they go into `last`):");
                 for (host, session) in &outsiders {
                     match host {
-                        Some(host) => println!("  {host}: {session}"),
-                        None => println!("  {session}"),
+                        Some(host) => print_row!("  {host}: {session}"),
+                        None => print_row!("  {session}"),
                     }
                 }
                 if flags.is_empty() && !ask("End them and switch?")? {
@@ -273,7 +274,7 @@ pub fn hive(args: &[String]) -> Result<()> {
                 }
             }
             for line in client::switch_hive(name, &outsiders, None, None)? {
-                println!("{line}");
+                print_row!("{line}");
             }
             Ok(())
         }
@@ -296,17 +297,17 @@ pub fn revive(name: &str) -> Result<()> {
         let as_name = crate::keeper::free_name(&entry.name, taken);
         crate::persist::revive_archived(name, &as_name)?;
         client::start_server(&protocol::session_socket(&as_name)?, Some(&as_name))?;
-        println!("{as_name} is back, attach with `imkr -s {as_name}` or Ctrl+B S");
+        print_row!("{as_name} is back, attach with `imkr -s {as_name}` or Ctrl+B S");
         return Ok(());
     }
     let socket = protocol::session_socket(name)?;
     if std::os::unix::net::UnixStream::connect(&socket).is_ok() {
-        println!("{name} runs already");
+        print_row!("{name} runs already");
         return Ok(());
     }
     crate::persist::revive(name)?;
     client::start_server(&socket, Some(name))?;
-    println!("{name} is back, attach with `imkr -s {name}` or Ctrl+B S");
+    print_row!("{name} is back, attach with `imkr -s {name}` or Ctrl+B S");
     Ok(())
 }
 
@@ -318,10 +319,10 @@ pub fn forget(name: &str) -> Result<()> {
         bail!("{name} runs, end it with Ctrl+B s x or `imkr -s {name} kill-server`");
     }
     if crate::persist::forget(name)? {
-        println!("{name} forgotten");
+        print_row!("{name} forgotten");
         Ok(())
     } else if crate::persist::forget_archived(name)? {
-        println!("{name} forgotten, from the archive");
+        print_row!("{name} forgotten, from the archive");
         Ok(())
     } else {
         bail!("no stopped or closed session {name}, see `imkr ls`")
@@ -336,16 +337,16 @@ pub fn template(args: &[String]) -> Result<()> {
         [ls] if ls == "ls" => {
             let (templates, broken) = crate::template::load();
             if let Some(dir) = crate::template::dir() {
-                println!("templates in {}", dir.display());
+                print_row!("templates in {}", dir.display());
             }
             if templates.is_empty() && broken.is_empty() {
                 println!("none yet, `imkr template save NAME` makes one of this session");
             }
             for template in &templates {
-                println!("  {:<16} {}", template.name, template.summary());
+                print_row!("  {:<16} {}", template.name, template.summary());
             }
             for file in &broken {
-                println!("  {:<16} broken: {}", file.name, file.problem);
+                print_row!("  {:<16} broken: {}", file.name, file.problem);
             }
             Ok(())
         }
@@ -358,7 +359,7 @@ pub fn template(args: &[String]) -> Result<()> {
             let saved: crate::persist::Saved = serde_json::from_value(reply)?;
             let template = crate::template::Template::from_saved(name, &session, &saved);
             let path = crate::template::write(&template)?;
-            println!("{}: {}", path.display(), template.summary());
+            print_row!("{}: {}", path.display(), template.summary());
             Ok(())
         }
         [start, name, rest @ ..] if start == "start" && rest.len() <= 1 => {
@@ -375,9 +376,9 @@ pub fn template(args: &[String]) -> Result<()> {
             let saved = template.to_saved(session, cwd.as_deref());
             let started = client::start_from(session, saved)?;
             if started {
-                println!("started {session} from {name}, attach with `imkr -s {session}`");
+                print_row!("started {session} from {name}, attach with `imkr -s {session}`");
             } else {
-                println!("{session} runs already, attach with `imkr -s {session}`");
+                print_row!("{session} runs already, attach with `imkr -s {session}`");
             }
             Ok(())
         }

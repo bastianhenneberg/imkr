@@ -23,6 +23,23 @@ pub fn line(text: &str) -> String {
     words.join(" ")
 }
 
+/// `text` as one row of a list, its columns as they are.
+pub fn row(text: &str) -> String {
+    text.chars()
+        .map(|c| if matches!(c, '\n' | '\t') { ' ' } else { c })
+        .filter(|c| !c.is_control())
+        .collect()
+}
+
+/// `println!` for a row with names in it that a program, a folder or
+/// another machine gave.
+macro_rules! print_row {
+    ($($row:tt)*) => {
+        println!("{}", crate::plain::row(&format!($($row)*)))
+    };
+}
+pub(crate) use print_row;
+
 /// `text` in a single line with everything written out that a terminal
 /// would act on or not show: `\n`, `\u{1b}`, `\u{202e}`. For what is looked
 /// at before it runs: left out, a line break between two commands would
@@ -58,6 +75,7 @@ mod tests {
         assert_eq!(lines(STEERS), "a[201~    b\n]0;x 2Jc");
         assert_eq!(line(STEERS), "a[201~ b ]0;x 2Jc");
         assert_eq!(line(" \u{1b} \n"), "");
+        assert_eq!(row("a  b\u{1b}[1A\nc\td"), "a  b[1A c d");
         // What begins a new line or page somewhere parts words here.
         assert_eq!(lines("10%\r20%\u{b}a\u{c}b\u{85}c"), "10%\n20%\na\nb\nc");
     }

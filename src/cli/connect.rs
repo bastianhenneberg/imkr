@@ -4,6 +4,8 @@ use anyhow::{Context, Result, bail};
 
 use super::take_value;
 
+use crate::plain::print_row;
+
 /// `imkr connect`: other people's imkrs, paired once, that may send
 /// messages here and get ours.
 pub fn connect(args: &[String]) -> Result<()> {
@@ -23,14 +25,14 @@ pub fn connect(args: &[String]) -> Result<()> {
             println!("Code {code}, good for 10 minutes. On the other machine:");
             println!();
             if let Some(name) = renew {
-                println!("  imkr connect join {url} --renew NAME");
+                print_row!("  imkr connect join {url} --renew NAME");
                 println!();
-                println!(
+                print_row!(
                     "NAME is what they call you. It asks for the code; {name} is reached \
                      encrypted then."
                 );
             } else {
-                println!("  imkr connect join {url}");
+                print_row!("  imkr connect join {url}");
                 println!();
                 println!(
                     "It asks for the code. Both of you are contacts of each other then; messages \
@@ -48,40 +50,42 @@ pub fn connect(args: &[String]) -> Result<()> {
                 (Some(_), Some(_)) => bail!("--name names a new contact, --renew one you have"),
             };
             let contact = contacts::join(url, &own, called)?;
-            println!(
+            print_row!(
                 "{} is a contact now, they know you as {own}: `imkr msg {}:SESSION/PANE TEXT`",
-                contact.name, contact.name
+                contact.name,
+                contact.name
             );
         }
         ["brain", person] => {
             let contact = contacts::add_brain(person, alias.as_deref())?;
-            println!(
+            print_row!(
                 "{} is a contact through AI Brain: `imkr msg {}:SESSION/PANE TEXT`; \
                  their messages come here once they add you too",
-                contact.name, contact.name
+                contact.name,
+                contact.name
             );
         }
         ["fetch"] => {
             let n = contacts::fetch_brain()?;
-            println!("{n} message(s) from AI Brain");
+            print_row!("{n} message(s) from AI Brain");
         }
         ["inbox"] => show_inbox(),
-        ["accept", id] => println!("{}", contacts::accept(message_id(id)?)?),
+        ["accept", id] => print_row!("{}", contacts::accept(message_id(id)?)?),
         ["decline", id] => {
             contacts::decline(message_id(id)?)?;
             println!("thrown away");
         }
         ["trust", name] => {
             contacts::set_trusted(name, true)?;
-            println!("messages from {name} are typed right away now");
+            print_row!("messages from {name} are typed right away now");
         }
         ["untrust", name] => {
             contacts::set_trusted(name, false)?;
-            println!("messages from {name} wait for you again");
+            print_row!("messages from {name} wait for you again");
         }
         ["rm" | "forget", name] => {
             contacts::remove(name)?;
-            println!("{name} can no longer send here");
+            print_row!("{name} can no longer send here");
         }
         _ => bail!(USAGE),
     }
@@ -106,14 +110,14 @@ fn list_contacts() {
             Some(person) => format!("AI Brain ({person})"),
             None => c.url.clone(),
         };
-        println!("{:<16} {:<28} {trust}", c.name, via);
+        print_row!("{:<16} {:<28} {trust}", c.name, via);
     }
     if let Some(how) = contacts.iter().find_map(crate::contacts::Contact::renewal) {
-        println!("{how}.");
+        print_row!("{how}.");
     }
     let waiting = crate::contacts::waiting().len();
     if waiting > 0 {
-        println!("{waiting} message(s) wait: `imkr connect inbox`");
+        print_row!("{waiting} message(s) wait: `imkr connect inbox`");
     }
 }
 
@@ -124,7 +128,7 @@ fn show_inbox() {
         println!("no messages wait");
     }
     for m in waiting {
-        println!(
+        print_row!(
             "#{} from {} to {} ({}):",
             m.id,
             m.from,
@@ -134,7 +138,7 @@ fn show_inbox() {
             ))
         );
         for line in m.text.lines() {
-            println!("    {line}");
+            print_row!("    {line}");
         }
     }
 }

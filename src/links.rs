@@ -96,10 +96,7 @@ impl LinkScanner {
                         .unwrap_or_default()
                         .to_owned()
                 };
-                Piece::Remote {
-                    agent: field("agent"),
-                    state: field("state"),
-                }
+                remote_said(field("agent"), field("state"))
             } else if *kind == b"8;" {
                 let uri = body.split_once(';').map_or("", |(_, uri)| uri);
                 if uri.is_empty() {
@@ -126,6 +123,23 @@ impl LinkScanner {
 pub fn remote_state(agent: Option<(&str, &str)>) -> Vec<u8> {
     let (agent, state) = agent.unwrap_or_default();
     format!("\x1b]7377;agent={agent};state={state}\x07").into_bytes()
+}
+
+/// The agent a pane shown from elsewhere says it runs. Any program can
+/// say it: only what can be an agent's name in a known state counts.
+fn remote_said(agent: String, state: String) -> Piece {
+    let is_name = agent.len() <= 64
+        && agent
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | '+'));
+    if is_name && crate::agent::AgentState::from_name(&state).is_some() {
+        Piece::Remote { agent, state }
+    } else {
+        Piece::Remote {
+            agent: String::new(),
+            state: String::new(),
+        }
+    }
 }
 
 fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
@@ -275,6 +289,28 @@ mod tests {
         assert!(matches!(&pieces[2], Piece::Text(t) if t == b"there"));
         let cleared = scanner.feed(&remote_state(None));
         assert!(matches!(&cleared[0], Piece::Remote { agent, .. } if agent.is_empty()));
+    }
+
+    /// #2064: any program can print the sequence, and the name goes into
+    /// lists, to other machines and to the phone.
+    #[test]
+    fn a_remote_agent_is_a_name_and_a_known_state() {
+        let said = |agent: &str, state: &str| {
+            let mut scanner = LinkScanner::default();
+            match &scanner.feed(&remote_state(Some((agent, state))))[..] {
+                [Piece::Remote { agent, state }] => (agent.clone(), state.clone()),
+                other => panic!("{other:?}"),
+            }
+        };
+        let none = (String::new(), String::new());
+        assert_eq!(
+            said("my-agent_2.0", "done"),
+            ("my-agent_2.0".into(), "done".into())
+        );
+        for agent in ["a b", "x\u{1b}[2Jy", "a\nb", "a\u{202e}b", &"x".repeat(65)] {
+            assert_eq!(said(agent, "idle"), none, "{agent:?}");
+        }
+        assert_eq!(said("claude", "your turn"), none);
     }
 
     #[test]

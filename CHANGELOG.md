@@ -101,6 +101,11 @@
   answer --by`, which pass on your words from a phone. A paired machine speaks only for the user at that
   machine. The list of what you asked and were answered takes a message for yours by its own header
   only, no longer by one quoted in an agent's message.
+- **Security:** names and texts of agents, folders and other machines no longer reach your terminal with
+  escape sequences in them (#2064): the question and answer boards, notes, and the lists of `imkr ls`,
+  `list`, `agents`, `hosts`, `hive`, `archive`, `worktree` and `connect`. They are cleaned when they come
+  in and once more when they are printed. The name of an agent shown from another machine counts only
+  if it can be one.
 
 ## 0.21.227 — 2026-12-30
 

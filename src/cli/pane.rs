@@ -11,6 +11,7 @@ use anyhow::{Context, Result, bail};
 use crate::agent::AgentState;
 use crate::client;
 use crate::layout::PaneId;
+use crate::plain::print_row;
 use crate::protocol::{self, RenameTarget, Request, SplitHow};
 
 use super::run::wait_command;
@@ -72,9 +73,11 @@ pub fn ls(args: &[String]) -> Result<()> {
             } else {
                 format!(" · {}", info.saved)
             };
-            println!(
+            print_row!(
                 "◌ {name:<16} {label}, {} panes in {} windows{saved}{by} · `imkr revive {}` brings it back",
-                info.panes, info.windows, info.name
+                info.panes,
+                info.windows,
+                info.name
             );
             continue;
         }
@@ -100,9 +103,10 @@ pub fn ls(args: &[String]) -> Result<()> {
         if !info.by.is_empty() {
             let _ = write!(agents, " · by {}", info.by);
         }
-        println!(
+        print_row!(
             "{marker} {name:<16} {} panes in {} windows{agents}",
-            info.panes, info.windows
+            info.panes,
+            info.windows
         );
     }
     Ok(())
@@ -115,9 +119,13 @@ pub fn list(args: &[String]) -> Result<()> {
         println!("{}", serde_json::to_string_pretty(&value)?);
         return Ok(());
     }
-    println!(
+    print_row!(
         "{:<5} {:<3} {:<8} {:<26} {:<8} DIRECTORY",
-        "PANE", "WIN", "", "NAME", "STATE"
+        "PANE",
+        "WIN",
+        "",
+        "NAME",
+        "STATE"
     );
     for pane in value.as_array().into_iter().flatten() {
         let text = |key: &str| pane[key].as_str().unwrap_or("-").to_owned();
@@ -128,7 +136,7 @@ pub fn list(args: &[String]) -> Result<()> {
         if pane["floating"].as_bool() == Some(true) {
             flags.push("float");
         }
-        println!(
+        print_row!(
             "{:<5} {:<3} {:<8} {:<26} {:<8} {}",
             pane["pane"].to_string(),
             pane["workspace"].to_string(),
@@ -201,7 +209,8 @@ pub fn read(args: &[String]) -> Result<()> {
             }
             println!("{shown}");
         } else {
-            println!("{}", value["text"].as_str().unwrap_or_default());
+            let text = value["text"].as_str().unwrap_or_default();
+            println!("{}", crate::plain::lines(text));
         }
     };
     let fit = take_value(&mut rest, "--fit")?
@@ -497,7 +506,7 @@ pub fn wait(args: &[String]) -> Result<()> {
         if let Some(state) = entry["state"].as_str()
             && wanted.contains(&state)
         {
-            println!("{state}");
+            print_row!("{state}");
             return Ok(());
         }
         if timeout.is_some_and(|t| start.elapsed() >= t) {
@@ -545,7 +554,7 @@ pub fn note(args: &[String]) -> Result<()> {
             .iter()
             .filter(|n| !n["sent"].as_bool().unwrap_or(false))
             .count();
-        println!("on the notepad of pane {}, {open} open", reply["pane"]);
+        print_row!("on the notepad of pane {}, {open} open", reply["pane"]);
         return Ok(());
     }
     for note in &notes {
@@ -553,11 +562,11 @@ pub fn note(args: &[String]) -> Result<()> {
         println!(
             "{} {}",
             if sent { "✓" } else { "•" },
-            note["text"].as_str().unwrap_or("")
+            crate::plain::lines(note["text"].as_str().unwrap_or(""))
         );
     }
     if notes.is_empty() {
-        println!("the notepad of pane {} is empty (Ctrl+B t)", reply["pane"]);
+        print_row!("the notepad of pane {} is empty (Ctrl+B t)", reply["pane"]);
     }
     Ok(())
 }
@@ -623,10 +632,11 @@ pub fn notepad(args: &[String]) -> Result<()> {
     for (i, note) in notes.iter().enumerate() {
         let sent = note["sent"].as_bool().unwrap_or(false);
         let text = note["text"].as_str().unwrap_or("");
+        let text = crate::plain::lines(text);
         println!("{i} {} {text}", if sent { "✓" } else { "•" });
     }
     if notes.is_empty() {
-        println!("the notepad of pane {} is empty", reply["pane"]);
+        print_row!("the notepad of pane {} is empty", reply["pane"]);
     }
     Ok(())
 }
@@ -645,9 +655,9 @@ pub fn later(args: &[String]) -> Result<()> {
     let reply = client::request(Request::Later { set: !clear, by })?;
     let session = protocol::session_name();
     if reply["later"].is_null() {
-        println!("{session} is not marked for later");
+        print_row!("{session} is not marked for later");
     } else {
-        println!(
+        print_row!(
             "{} {session} is marked: later at the computer",
             protocol::LATER_MARK
         );
@@ -691,7 +701,7 @@ pub fn move_window(args: &[String]) -> Result<()> {
         _ => bail!("usage: imkr move-window [--window N] <session>"),
     };
     let reply = client::request(Request::MoveWindow { workspace, to })?;
-    println!(
+    print_row!(
         "window {} is now window {} of session {}",
         reply["window"],
         reply["as"],
@@ -706,10 +716,10 @@ pub fn layout(args: &[String]) -> Result<()> {
     match args {
         [ls] if ls == "ls" => {
             for (name, what) in crate::shapes::PRESETS {
-                println!("{name:<20} {what}");
+                print_row!("{name:<20} {what}");
             }
             for (name, shape) in crate::shapes::saved() {
-                println!("{name:<20} saved, {} panes", shape.panes());
+                print_row!("{name:<20} saved, {} panes", shape.panes());
             }
             Ok(())
         }
@@ -718,7 +728,7 @@ pub fn layout(args: &[String]) -> Result<()> {
                 name: name.clone(),
                 save: true,
             })?;
-            println!("saved the active window's layout as {name}");
+            print_row!("saved the active window's layout as {name}");
             Ok(())
         }
         [name] => {
@@ -726,7 +736,7 @@ pub fn layout(args: &[String]) -> Result<()> {
                 name: name.clone(),
                 save: false,
             })?;
-            println!("window {} now has layout {name}", reply["window"]);
+            print_row!("window {} now has layout {name}", reply["window"]);
             Ok(())
         }
         _ => bail!("usage: imkr layout ls | save NAME | NAME"),

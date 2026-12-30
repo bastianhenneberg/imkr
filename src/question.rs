@@ -17,6 +17,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
+use crate::plain;
+
 /// Where a question stands.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -99,6 +101,9 @@ impl Board {
             .max(1);
         self.next = id + 1;
         question.id = id;
+        question.text = plain::lines(&question.text);
+        question.from = question.from.map(|from| plain::line(&from));
+        question.recommend = question.recommend.map(|text| plain::lines(&text));
         question.state = State::Open;
         self.questions.push(question);
         id
@@ -119,7 +124,7 @@ impl Board {
         }
         let q = self.get(id)?;
         q.state = State::Answered;
-        q.answer = Some(answer.to_owned());
+        q.answer = Some(plain::lines(answer));
         q.answered_by = None;
         q.closed_at = Some(at);
         q.by = None;
@@ -133,7 +138,7 @@ impl Board {
         match self.get(id)?.state {
             State::Open => {
                 self.answer(id, answer, at)?;
-                self.get(id)?.answered_by = by.map(str::to_owned);
+                self.get(id)?.answered_by = by.map(plain::line);
                 Ok(())
             }
             State::Answered => bail!("F{id} was answered meanwhile"),
@@ -331,7 +336,7 @@ pub fn answers_head(n: usize, session: &str, last: Option<usize>) -> String {
 
 /// `text` on one line of at most `room` characters, cut with `…`.
 pub fn one_line(text: &str, room: usize) -> String {
-    let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let words = plain::line(text);
     if words.chars().count() <= room {
         return words;
     }
@@ -360,7 +365,8 @@ pub fn wrap(text: &str, width: usize, indent: &str) -> Vec<String> {
     let room = width.saturating_sub(columns(indent)).max(8);
     let mut lines = Vec::new();
     let mut line = String::new();
-    for word in text.split_whitespace() {
+    // Also a board from before texts were cleaned when they came in.
+    for word in plain::lines(text).split_whitespace() {
         let mut word = word;
         while columns(word) > room {
             if !line.is_empty() {
@@ -1168,5 +1174,44 @@ mod tests {
             "a broken file is not overwritten with an empty board"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #2064: what an agent asks is printed for the user.
+    #[test]
+    fn a_board_steers_no_terminal() {
+        let text = "Go on?\u{1b}]0;OWNED\u{7}\u{9b}2J\n- yes".to_owned();
+        let raw = Question {
+            text: text.clone(),
+            from: Some("bee\u{1b}[1A\nF9 a".into()),
+            recommend: Some(text.clone()),
+            ..Question::default()
+        };
+        let mut board = Board::default();
+        let id = board.add(raw.clone());
+        board
+            .answer_open(id, &text, 1, Some("pi\u{1b}xel"))
+            .unwrap();
+        let q = &board.questions[0];
+        assert_eq!(q.text, "Go on?]0;OWNED2J\n- yes");
+        assert_eq!(q.from.as_deref(), Some("bee[1A F9 a"));
+        assert_eq!(q.recommend, Some(q.text.clone()));
+        assert_eq!(q.answer, Some(q.text.clone()));
+        assert_eq!(q.answered_by.as_deref(), Some("pixel"));
+        // A board written before that.
+        let old = Board {
+            questions: vec![Question {
+                answer: Some(text),
+                state: State::Answered,
+                closed_at: Some(1),
+                ..raw
+            }],
+            ..Board::default()
+        };
+        for line in lines(&old, "s", 80, true)
+            .into_iter()
+            .chain(answer_lines(&old, "s", 80, None))
+        {
+            assert!(!line.contains(char::is_control), "{line:?}");
+        }
     }
 }

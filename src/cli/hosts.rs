@@ -3,6 +3,7 @@
 use anyhow::{Context, Result, bail};
 
 use crate::client;
+use crate::plain::print_row;
 use crate::protocol::{self, Request};
 
 use super::ask;
@@ -80,12 +81,12 @@ fn list_hosts() {
         format!("{at}{}", lets_in(host))
     };
     for host in &config {
-        println!("{host:<24} settings{}", via(host));
+        print_row!("{host:<24} settings{}", via(host));
     }
     let remembered = client::remembered_hosts();
     for host in &remembered {
         if !config.contains(host) {
-            println!("{host:<24} remembered{}", via(host));
+            print_row!("{host:<24} remembered{}", via(host));
         }
     }
     // The rest of the register: not reached from here yet, or
@@ -125,7 +126,7 @@ fn list_hosts() {
                 crate::pairing::Access::None => "",
             }
         };
-        println!("{:<24} {what}{at}{paired}", entry.name);
+        print_row!("{:<24} {what}{at}{paired}", entry.name);
     }
 }
 
@@ -144,7 +145,7 @@ fn remove_host(name: &str) -> Result<()> {
         );
     }
     if !changes.removed.is_empty() {
-        println!(
+        print_row!(
             "{name} is no longer let in here; the other machines take its key out \
              once the register reaches them."
         );
@@ -204,12 +205,12 @@ fn hosts_sync() -> Result<()> {
         };
         match result {
             Ok(done) => {
-                println!("{host:<20} {done}");
+                print_row!("{host:<20} {done}");
                 current.push(host);
             }
             Err(e) => {
                 failed = true;
-                println!("{host:<20} {e:#}");
+                print_row!("{host:<20} {e:#}");
             }
         }
     }
@@ -217,10 +218,10 @@ fn hosts_sync() -> Result<()> {
     // write the same files here.
     for host in current {
         match sync_settings_with(&host, false) {
-            Ok(done) => println!("{host:<20} {done}"),
+            Ok(done) => print_row!("{host:<20} {done}"),
             Err(e) => {
                 failed = true;
-                println!("{host:<20} settings: {e:#}");
+                print_row!("{host:<20} settings: {e:#}");
             }
         }
     }
@@ -259,17 +260,17 @@ fn known_hosts() -> Result<Vec<String>> {
 fn settings_check() -> Result<()> {
     let path = crate::config::path()?;
     let Ok(text) = std::fs::read_to_string(&path) else {
-        println!("{}: no file, every setting has its default", path.display());
+        print_row!("{}: no file, every setting has its default", path.display());
         return Ok(());
     };
     let (_, problems) = crate::config::tolerant::parse(&text);
     let file = path.display().to_string();
     for problem in &problems {
-        println!("{}", problem.describe(&file));
+        print_row!("{}", problem.describe(&file));
     }
     match problems.len() {
         0 => {
-            println!("{file}: every setting applies as written");
+            print_row!("{file}: every setting applies as written");
             Ok(())
         }
         1 => bail!("1 line needs a look, every other setting applies"),
@@ -292,7 +293,7 @@ pub fn settings(args: &[String]) -> Result<()> {
             let items: Vec<crate::settings::Item> = serde_json::from_reader(std::io::stdin())?;
             let written = crate::settings::apply(&items)?;
             reload_settings();
-            println!("{}", written.join(", "));
+            print_row!("{}", written.join(", "));
             Ok(())
         }
         [cmd, rest @ ..] if cmd == "sync" => {
@@ -310,10 +311,10 @@ pub fn settings(args: &[String]) -> Result<()> {
             let mut failed = false;
             for host in hosts {
                 match sync_settings_with(&host, yes) {
-                    Ok(done) => println!("{host:<20} {done}"),
+                    Ok(done) => print_row!("{host:<20} {done}"),
                     Err(e) => {
                         failed = true;
-                        println!("{host:<20} {e:#}");
+                        print_row!("{host:<20} {e:#}");
                     }
                 }
             }
@@ -338,7 +339,7 @@ fn sync_settings_with(host: &str, yes: bool) -> Result<String> {
     let base = crate::settings::base(host);
     let (steps, undecided) = plan(&local, &remote, base.as_deref());
     for path in &undecided {
-        println!("{host:<20} {path}: unresolved, left alone");
+        print_row!("{host:<20} {path}: unresolved, left alone");
     }
     if steps.is_empty() {
         if undecided.is_empty() {
@@ -349,13 +350,13 @@ fn sync_settings_with(host: &str, yes: bool) -> Result<String> {
             "settings: unresolved differences kept; align them manually and sync again".into(),
         );
     }
-    println!("{host:<20} settings:");
+    print_row!("{host:<20} settings:");
     for step in &steps {
         let arrow = match step.way {
             Way::Pull => "← here ",
             Way::Push => "→ there",
         };
-        println!("  {arrow}  {} ({})", step.path, step.why);
+        print_row!("  {arrow}  {} ({})", step.path, step.why);
     }
     if !yes && !ask(&format!("Copy these between here and {host}?"))? {
         return Ok("settings: left as they were".into());

@@ -4,6 +4,7 @@ use anyhow::{Context, Result, bail};
 
 use crate::client;
 use crate::layout::PaneId;
+use crate::plain::print_row;
 use crate::protocol::{self, Request};
 
 use super::{parse_address, same_address, take_flag, take_value};
@@ -38,7 +39,7 @@ pub fn agents(args: &[String]) -> Result<()> {
             Ok(sessions) => sessions,
             Err(e) => {
                 if !json {
-                    println!("{machine}: offline ({e:#})");
+                    print_row!("{machine}: offline ({e:#})");
                 }
                 continue;
             }
@@ -93,7 +94,7 @@ pub fn agents(args: &[String]) -> Result<()> {
                     } else {
                         String::new()
                     };
-                    println!("{address:<24} {state:<10} {at}{meta}{title}{by}{keeper}");
+                    print_row!("{address:<24} {state:<10} {at}{meta}{title}{by}{keeper}");
                 }
             }
         }

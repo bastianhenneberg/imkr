@@ -6,6 +6,7 @@ use anyhow::{Result, bail};
 
 use crate::client;
 use crate::layout::PaneId;
+use crate::plain::print_row;
 use crate::protocol::{self, Request};
 
 /// `imkr worktree NAME [-- command args...] | ls [--json] | merge NAME |
@@ -37,16 +38,16 @@ pub fn worktree(args: &[String]) -> Result<()> {
                     (0, false) => format!("{} commit(s) to merge", w.ahead),
                     (n, _) => format!("{n} uncommitted"),
                 };
-                println!("{:<24} {:<22} {}", w.name, state, w.dir.display());
+                print_row!("{:<24} {:<22} {}", w.name, state, w.dir.display());
             }
             return Ok(());
         }
         ["merge", name] => {
             let info = crate::worktree::merge(&here, name)?;
-            println!("merged {name}");
+            print_row!("merged {name}");
             let panes = panes_in(&info.dir);
             crate::worktree::remove(&here, name, &setup()?, false)?;
-            println!("removed {name}: worktree, window and branch");
+            print_row!("removed {name}: worktree, window and branch");
             end_panes(panes);
             return Ok(());
         }
@@ -55,7 +56,7 @@ pub fn worktree(args: &[String]) -> Result<()> {
             let panes =
                 crate::worktree::find(&here, name).map_or_default(|info| panes_in(&info.dir));
             crate::worktree::remove(&here, name, &setup()?, force)?;
-            println!("removed {name}: worktree, window and branch");
+            print_row!("removed {name}: worktree, window and branch");
             end_panes(panes);
             return Ok(());
         }
@@ -81,7 +82,7 @@ pub fn worktree(args: &[String]) -> Result<()> {
         base: None,
     })?;
     crate::worktree::warn_of(&reply);
-    println!(
+    print_row!(
         "window {} in {}",
         reply["window"],
         reply["dir"].as_str().unwrap_or_default()

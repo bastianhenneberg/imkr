@@ -16,6 +16,7 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
 use crate::heard::Exchange;
+use crate::plain;
 
 /// One answer of the keeper.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -57,6 +58,8 @@ impl Replies {
             .max(1);
         self.next = id + 1;
         reply.id = id;
+        reply.question = reply.question.map(|text| plain::line(&text));
+        reply.text = plain::lines(&reply.text);
         reply.dropped_at = None;
         self.replies.push(reply);
         id
@@ -325,12 +328,12 @@ pub fn cli(args: &[String]) -> Result<()> {
                         ""
                     };
                     let at = crate::protocol::chrono_like(reply.at).unwrap_or_default();
-                    println!(
+                    plain::print_row!(
                         "A{}{gone} {at} {}",
                         reply.id,
                         reply.question.as_deref().unwrap_or("")
                     );
-                    println!("  → {}", reply.text);
+                    println!("  → {}", plain::lines(&reply.text));
                 }
             } else {
                 for line in lines(&replies, &session, 100) {
@@ -488,5 +491,18 @@ mod tests {
             "keeper answers of s: 12, last 10 · a: all"
         );
         assert_eq!(head(0, "s", Some(10)), "keeper answers of s: none yet");
+    }
+
+    #[test]
+    fn an_answer_steers_no_terminal() {
+        let mut replies = Replies::default();
+        replies.add(Reply {
+            question: Some("why\u{1b}[2J?\nnow".into()),
+            text: "so\u{7}\nthat".into(),
+            ..Reply::default()
+        });
+        let reply = &replies.replies[0];
+        assert_eq!(reply.question.as_deref(), Some("why[2J? now"));
+        assert_eq!(reply.text, "so\nthat");
     }
 }
