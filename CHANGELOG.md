@@ -84,6 +84,12 @@
   fails instead of claiming the machine is out.
 - **Security:** nobody writes escape sequences into the log of `imkr remote` any more (#2064). Whoever
   reached its port could, without being paired.
+- **Security:** a machine taken out with `imkr hosts rm` cannot come back by its own word (#2063). It only
+  had to tell a third machine that it is there before that one heard of the removal, or date its
+  entry in the future, and every machine let it in again. The register now keeps when a
+  machine was let in, by a pairing or `imkr hosts add`, and a removal yields to nothing else; entries
+  dated more than five minutes ahead are refused. **Note:** a machine you add again on one that still
+  runs 0.21.227 or older stays out of the updated ones until that one is updated too.
 
 ## 0.21.227 — 2026-12-30
 

@@ -31,7 +31,7 @@ pub fn hosts(args: &[String]) -> Result<()> {
                     _ => bail!("usage: imkr hosts add NAME [ADDRESS] [--user USER]"),
                 }
             }
-            crate::machines::register_add(name, &route);
+            crate::machines::register_add(name, &route)?;
             if !route.address.is_empty() {
                 crate::machines::remember_route(name, route);
             }

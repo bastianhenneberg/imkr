@@ -80,7 +80,7 @@ and nobody who installs imkr is to see them all.
 
 `imkr hosts rm NAME` takes a machine out everywhere: it leaves a removal with its time in the
 register, which travels like any entry, so the machine does not come back over the others.
-`imkr hosts add NAME`, on any machine, takes it back.
+`imkr hosts add NAME`, on any of your other machines, takes it back; so does pairing it again.
 
 ### Pairing a new machine
 
@@ -143,8 +143,20 @@ own key first and `~/.ssh/imkr` after it, so lines you set up by hand keep worki
 
 **Revoking.** `imkr hosts rm NAME` takes the machine's key out of `authorized_keys` here, and the
 removal travels with the register, so every other machine takes it out too. A machine whose key
-imkr removed cannot bring itself back: `imkr gate` knows which machine logged in, and that one's
-word does not undo its own removal. A key you also put in by hand stays; imkr says so.
+imkr removed cannot bring itself back. Only a later pairing or `imkr hosts add` undoes a removal,
+and that has a time of its own in the register: a machine that merely reports itself, however late,
+stays out, and what it says about having been let in does not count (`imkr gate` knows which machine
+logged in). It cannot run `hosts add` for itself on another machine either. Entries dated more than
+five minutes ahead are refused, so a machine whose clock runs that far ahead is not heard until its
+clock is right. Up to 0.21.227 a machine could undo its removal by telling a third one
+that it is there before that one had heard; if you took out a machine you do not trust, look at
+`imkr hosts` once more after the update. An imkr that old also does not know the time of letting in:
+a machine you add again **there** stays out of the updated ones until that one is updated too. A key
+you also put in by hand stays; imkr says so.
+
+What a machine brought in *before* you took it out stays: a paired machine may introduce new machines
+with their keys, that is how pairing once is enough. After taking out a machine you do not trust any
+more, look through `imkr hosts` and take out what you do not know.
 
 **What a paired machine may say.** Names, ids, accounts, addresses and keys that come with a register
 are checked before they are kept, and once more before a line of `authorized_keys` is written.

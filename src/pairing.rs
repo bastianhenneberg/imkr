@@ -1103,8 +1103,8 @@ fn take(name: &str, hello: &Hello, address: &str) -> Changes {
         address: address.to_owned(),
         user: hello.user.clone(),
         at: crate::persist::now(),
-        removed: false,
         key: hello.key.clone(),
+        ..Entry::default()
     };
     let host_keys: Vec<String> = hello
         .host_keys

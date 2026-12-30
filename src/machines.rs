@@ -320,8 +320,15 @@ pub struct Entry {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub user: String,
     /// When this entry was last true, in seconds since 1970: the newer of
-    /// two entries of one machine wins.
+    /// two entries of one machine wins. Not between one that is in and one
+    /// taken out, see `let_in`.
     pub at: u64,
+    /// When someone last let the machine in, by a pairing or `imkr hosts
+    /// add`; 0 if unknown (up to 0.21.227 there was no such stamp). A
+    /// removal yields only to a later one: `at` moves with every sign of
+    /// life, so the machine itself could undo its removal by it (#2063).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub let_in: u64,
     /// Taken out with `imkr hosts rm`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub removed: bool,
@@ -331,6 +338,48 @@ pub struct Entry {
     /// entry without one: older versions do not know the field.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub key: String,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde calls it with a reference"
+)]
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
+/// How far ahead the clock of another machine may run, in seconds. A later
+/// time is refused: nothing true now would ever be newer.
+const AHEAD: u64 = 5 * 60;
+
+/// Whose word an entry is, which decides what of it counts.
+#[derive(Clone, Copy)]
+enum Word<'a> {
+    /// This machine's own: a command here or a pairing.
+    Here,
+    /// Of the machine with this id, which logged in here. What it says of
+    /// itself does not let it in.
+    Login(&'a str),
+    /// What a machine answered when asked. Which one that is rests on its
+    /// word, so it lets nobody in.
+    Answer,
+}
+
+impl Word<'_> {
+    /// `entry` as far as it counts, `None` if not at all.
+    fn heard(self, entry: &Entry, now: u64) -> Option<Entry> {
+        let mut entry = entry.clone();
+        let own = match self {
+            Word::Here => return Some(entry),
+            Word::Login(id) => entry.id == id,
+            Word::Answer => true,
+        };
+        // Without an id it may be about the speaker as well.
+        if own || entry.id.is_empty() {
+            entry.let_in = 0;
+        }
+        (entry.at.max(entry.let_in) <= now.saturating_add(AHEAD)).then_some(entry)
+    }
 }
 
 impl Entry {
@@ -349,32 +398,62 @@ impl Entry {
         self.at > other.at
             || (self.at == other.at && other.address.is_empty() && !self.address.is_empty())
     }
+
+    /// Takes over what `entry`, of the same machine, knows better.
+    fn join(&mut self, entry: Entry) {
+        let wins = match (self.removed, entry.removed) {
+            (true, false) => entry.let_in > self.at,
+            (false, true) => entry.at >= self.let_in,
+            _ => entry.beats(self),
+        };
+        if wins {
+            let key = std::mem::take(&mut self.key);
+            let let_in = self.let_in.max(entry.let_in);
+            *self = Entry { let_in, ..entry };
+            if self.key.is_empty() {
+                self.key = key;
+            }
+        } else if self.removed == entry.removed && self.key.is_empty() {
+            // Not newer, but a key where there was none: a gap, like an
+            // address (the machine's own entry has it from the start).
+            self.key = entry.key;
+        }
+    }
+
+    /// A time for a decision about this machine: now, and later than
+    /// everything known of it, whatever its clock said.
+    fn next_stamp(&self, now: u64) -> u64 {
+        now.max(self.at.saturating_add(1)).max(self.let_in)
+    }
+
+    fn take_out(&mut self, now: u64) {
+        self.at = self.next_stamp(now);
+        self.removed = true;
+    }
+
+    fn take_in(&mut self, now: u64) {
+        self.at = self.next_stamp(now);
+        self.let_in = self.at;
+        self.removed = false;
+    }
 }
 
-/// Joins `theirs` into `mine`: every machine of both, the newer entry of
-/// each; none that is not sound (#2058). An entry known only by name gives way to one with an id under
-/// that name, after handing it what it says if it is the newer (a removal
-/// by hand before the id was known still removes). True if `mine`
-/// changed.
-pub fn merge(mine: &mut Vec<Entry>, theirs: &[Entry]) -> bool {
+/// Joins `theirs` into `mine`, as far as `word` counts: every machine of
+/// both, the newer entry of each; none that is not sound (#2058). An entry
+/// known only by name gives way to one with an id under that name, after
+/// handing it what it says if it is the newer (a removal by hand before
+/// the id was known still removes). True if `mine` changed.
+fn merge(mine: &mut Vec<Entry>, theirs: &[Entry], word: Word) -> bool {
     let before = mine.clone();
+    let now = crate::persist::now();
     for entry in theirs
         .iter()
         .filter(|e| !e.name.is_empty() && crate::pairing::is_sound(e))
+        .filter_map(|e| word.heard(e, now))
     {
         match mine.iter_mut().find(|m| m.key() == entry.key()) {
-            Some(m) if entry.beats(m) => {
-                let key = std::mem::take(&mut m.key);
-                *m = entry.clone();
-                if m.key.is_empty() {
-                    m.key = key;
-                }
-            }
-            // Not newer, but a key where there was none: a gap, like an
-            // address (the machine's own entry has it from the start).
-            Some(m) if m.key.is_empty() => m.key.clone_from(&entry.key),
-            Some(_) => {}
-            None => mine.push(entry.clone()),
+            Some(m) => m.join(entry),
+            None => mine.push(entry),
         }
     }
     let by_name: Vec<Entry> = mine.iter().filter(|e| e.id.is_empty()).cloned().collect();
@@ -385,34 +464,46 @@ pub fn merge(mine: &mut Vec<Entry>, theirs: &[Entry]) -> bool {
         else {
             continue;
         };
-        if with_id.key.is_empty() {
-            with_id.key.clone_from(&named.key);
-        }
-        if named.at > with_id.at {
-            with_id.removed = named.removed;
-            with_id.at = named.at;
-            if !named.address.is_empty() {
-                with_id.address.clone_from(&named.address);
-            }
-            if !named.user.is_empty() {
-                with_id.user.clone_from(&named.user);
-            }
-        }
-        mine.retain(|e| e.key() != named.key());
+        let key = named.key();
+        let or = |new: String, old: &str| if new.is_empty() { old.to_owned() } else { new };
+        with_id.join(Entry {
+            id: with_id.id.clone(),
+            address: or(named.address, &with_id.address),
+            user: or(named.user, &with_id.user),
+            ..named
+        });
+        mine.retain(|e| e.key() != key);
     }
     mine.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
     *mine != before
+}
+
+/// Brings times that lie ahead back to now: an imkr up to 0.21.227 took
+/// any, and nothing would ever be newer than such an entry (#2063).
+fn heal_times(entries: &mut [Entry], now: u64) {
+    for time in entries.iter_mut().flat_map(|e| [&mut e.at, &mut e.let_in]) {
+        if *time > now.saturating_add(AHEAD) {
+            *time = now;
+        }
+    }
 }
 
 fn register_file() -> Result<PathBuf> {
     Ok(dir()?.join("register.json"))
 }
 
-/// The machines of the register, removed ones included. Only sound
-/// entries: an imkr up to 0.21.227 kept whatever came (#2058).
-pub fn register() -> Vec<Entry> {
+/// The register as it is on disk. Only sound entries: an imkr up to
+/// 0.21.227 kept whatever came (#2058).
+fn stored_register() -> Vec<Entry> {
     let mut entries: Vec<Entry> = read_json(register_file());
     entries.retain(crate::pairing::is_sound);
+    entries
+}
+
+/// The machines of the register, removed ones included.
+pub fn register() -> Vec<Entry> {
+    let mut entries = stored_register();
+    heal_times(&mut entries, crate::persist::now());
     entries
 }
 
@@ -430,8 +521,9 @@ fn change_register_noting(
     let _lock = dir()
         .ok()
         .and_then(|dir| crate::platform::lock_file(&dir.join("register.lock"), true).ok());
-    let mut entries = register();
-    let before = entries.clone();
+    let before = stored_register();
+    let mut entries = before.clone();
+    heal_times(&mut entries, crate::persist::now());
     change(&mut entries);
     // Only a paired machine keeps keys of others and lets them in; one
     // reached by a login set up by hand (a server) never does.
@@ -481,6 +573,7 @@ fn note_self(entries: &mut Vec<Entry>) {
                     at: now,
                     ..Entry::default()
                 }],
+                Word::Here,
             );
         }
     }
@@ -493,7 +586,7 @@ fn note_address(entries: &mut [Entry], id: &str, address: &str) {
     let Some(entry) = entries.iter_mut().find(|e| e.id == id && !id.is_empty()) else {
         return;
     };
-    if address.is_empty() || entry.address == address {
+    if address.is_empty() || entry.address == address || entry.removed {
         return;
     }
     if entry.address.is_empty() || in_vpn(address) {
@@ -509,39 +602,54 @@ pub fn register_to_send() -> String {
 }
 
 /// What `imkr hosts add NAME` does to the register: the machine is in
-/// again, newer than its removal, at `route` if one is given.
-pub fn register_add(name: &str, route: &Route) {
+/// again, newer than its removal, at `route` if one is given. Refused for
+/// a machine taken out when another machine asks for it through the gate:
+/// it could be that very one (#2063).
+pub fn register_add(name: &str, route: &Route) -> Result<()> {
     let id = host_ids().get(name).map_or_default(|h| h.id.clone());
-    change_register(|entries| {
-        let now = crate::persist::now();
-        let mut found = false;
-        for entry in entries
-            .iter_mut()
-            .filter(|e| e.name == name || (!id.is_empty() && e.id == id))
-        {
-            found = true;
-            entry.removed = false;
-            entry.at = now;
-            if !route.address.is_empty() {
-                entry.address.clone_from(&route.address);
-                entry.user.clone_from(&route.user);
-            }
+    let gated = std::env::var_os(crate::pairing::GATED_ENV).is_some();
+    let mut done = Ok(());
+    change_register(|entries| done = add(entries, name, &id, route, gated));
+    done
+}
+
+/// `register_add` to `entries`, for the machine `id` if it is known by
+/// one; `gated`: another machine asks for it.
+fn add(entries: &mut Vec<Entry>, name: &str, id: &str, route: &Route, gated: bool) -> Result<()> {
+    let now = crate::persist::now();
+    let same = |e: &Entry| e.name == name || (!id.is_empty() && e.id == id);
+    if gated && entries.iter().any(|e| same(e) && e.removed) {
+        anyhow::bail!(
+            "{name} was taken out here: `imkr hosts add {name}` lets it in again only when \
+             typed on this machine"
+        );
+    }
+    let mut found = false;
+    for entry in entries.iter_mut().filter(|e| same(e)) {
+        found = true;
+        if gated {
+            entry.at = now.max(entry.at);
+        } else {
+            entry.take_in(now);
         }
-        if !found {
-            merge(
-                entries,
-                &[Entry {
-                    name: name.to_owned(),
-                    id,
-                    address: route.address.clone(),
-                    user: route.user.clone(),
-                    at: now,
-                    removed: false,
-                    key: String::new(),
-                }],
-            );
+        if !route.address.is_empty() {
+            entry.address.clone_from(&route.address);
+            entry.user.clone_from(&route.user);
         }
-    });
+    }
+    if !found {
+        let new = Entry {
+            name: name.to_owned(),
+            id: id.to_owned(),
+            address: route.address.clone(),
+            user: route.user.clone(),
+            at: now,
+            let_in: if gated { 0 } else { now },
+            ..Entry::default()
+        };
+        merge(entries, &[new], Word::Here);
+    }
+    Ok(())
 }
 
 /// What `imkr hosts rm NAME` does to the register: a removal with the
@@ -557,8 +665,7 @@ pub fn register_remove(name: &str) -> (bool, crate::pairing::Changes) {
             .filter(|e| e.name == name || (!id.is_empty() && e.id == id))
         {
             found = true;
-            entry.removed = true;
-            entry.at = now;
+            entry.take_out(now);
         }
         if !found {
             entries.push(Entry {
@@ -631,24 +738,13 @@ pub fn tell_hosts(sessions: &mut Vec<crate::protocol::SessionInfo>) {
     let Some(theirs) = std::env::var_os(HOSTS_ENV) else {
         return;
     };
-    let mut theirs: Vec<Entry> =
-        serde_json::from_str(&theirs.to_string_lossy()).unwrap_or_default();
+    let theirs: Vec<Entry> = serde_json::from_str(&theirs.to_string_lossy()).unwrap_or_default();
     // Keys stay: the caller logged in here. By a key of imkr's, `imkr
-    // gate` says which machine it is, and that one does not take back
-    // its own removal; by a key set by hand it has a shell anyway.
-    let gated = std::env::var(crate::pairing::GATED_ENV).ok();
-    let caller = gated
-        .clone()
-        .or_else(|| std::env::var(CALLER_ENV).ok())
+    // gate` says which machine it is; by a key set by hand it has a shell
+    // anyway, so its own word for that is enough.
+    let caller = std::env::var(crate::pairing::GATED_ENV)
+        .or_else(|_| std::env::var(CALLER_ENV))
         .unwrap_or_default();
-    if let Some(gated) = &gated {
-        let removed: Vec<String> = register()
-            .into_iter()
-            .filter(|e| e.removed && e.id == *gated)
-            .map(|e| e.id)
-            .collect();
-        theirs.retain(|e| !removed.contains(&e.id));
-    }
     let came_from = std::env::var("SSH_CONNECTION")
         .ok()
         .and_then(|c| c.split_whitespace().next().map(str::to_owned))
@@ -656,7 +752,7 @@ pub fn tell_hosts(sessions: &mut Vec<crate::protocol::SessionInfo>) {
         .unwrap_or_default();
     let entries = change_register(|entries| {
         note_self(entries);
-        merge(entries, &theirs);
+        merge(entries, &theirs, Word::Login(&caller));
         note_address(entries, &caller, &came_from);
     });
     if sessions.is_empty() {
@@ -683,15 +779,12 @@ pub fn learn_from(host: &str, sessions: &[crate::protocol::SessionInfo]) {
     // prove they may get in here. Its own key stays — ssh has just checked
     // its host key, so this is that machine speaking for itself, and one
     // that runs no session never asks the others and would hand its key
-    // to nobody. Not for one taken out here: an answer must not
-    // bring it back in.
-    let own_id = first.machine_id.clone();
-    let removed_here = register().iter().any(|e| e.id == own_id && e.removed);
+    // to nobody.
     let theirs: Vec<Entry> = first
         .machines
         .iter()
         .map(|e| Entry {
-            key: if e.id == own_id && !removed_here {
+            key: if e.id == first.machine_id {
                 e.key.clone()
             } else {
                 String::new()
@@ -700,7 +793,7 @@ pub fn learn_from(host: &str, sessions: &[crate::protocol::SessionInfo]) {
         })
         .collect();
     change_register(|entries| {
-        merge(entries, &theirs);
+        merge(entries, &theirs, Word::Answer);
         note_address(entries, &first.machine_id, &address);
     });
 }
@@ -889,7 +982,7 @@ fn take(entry: &Entry, from_register: bool) {
 /// the address it was reached at, its host keys in imkr's `known_hosts`,
 /// and a host here. What `authorized_keys` changed.
 pub fn take_paired(
-    entry: Entry,
+    mut entry: Entry,
     register: &[Entry],
     host_keys: &[String],
 ) -> crate::pairing::Changes {
@@ -902,8 +995,12 @@ pub fn take_paired(
         .cloned()
         .collect();
     let (_, changes) = change_register_noting(|entries| {
-        merge(entries, &theirs);
+        merge(entries, &theirs, Word::Login(&entry.id));
         // Paired on purpose: in again, newer than any removal.
+        if let Some(known) = entries.iter().find(|e| e.id == entry.id) {
+            (entry.at, entry.let_in) = (known.at, known.let_in);
+        }
+        entry.take_in(crate::persist::now());
         entries.retain(|e| e.id != entry.id && !(e.id.is_empty() && e.name == name));
         entries.push(entry.clone());
         entries.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
@@ -1135,12 +1232,12 @@ mod tests {
         let mut with_key = entry("beta", "b1", 10);
         with_key.key = key.into();
         // As old: the key fills the gap.
-        assert!(merge(&mut mine, &[with_key]));
+        assert!(merge(&mut mine, &[with_key], Word::Login("other")));
         assert_eq!(mine[0].key, key);
         // Newer, from a version without keys: the key stays.
         let mut moved = entry("beta", "b1", 20);
         moved.address = "100.64.0.9".into();
-        assert!(merge(&mut mine, &[moved]));
+        assert!(merge(&mut mine, &[moved], Word::Login("other")));
         assert_eq!((mine[0].key.as_str(), mine[0].at), (key, 20));
     }
 
@@ -1149,11 +1246,19 @@ mod tests {
         let mut mine = vec![entry("gamma", "g1", 10), entry("beta", "b1", 10)];
         let mut renamed = entry("gamma2", "g1", 20);
         renamed.address = "100.64.0.3".into();
-        assert!(merge(&mut mine, &[renamed.clone(), entry("beta", "b1", 5)]));
+        assert!(merge(
+            &mut mine,
+            &[renamed.clone(), entry("beta", "b1", 5)],
+            Word::Login("other")
+        ));
         assert_eq!(mine, [entry("beta", "b1", 10), renamed.clone()]);
         // An older word on it changes nothing, and joining twice neither.
-        assert!(!merge(&mut mine, &[entry("gamma", "g1", 15)]));
-        assert!(!merge(&mut mine, &[renamed]));
+        assert!(!merge(
+            &mut mine,
+            &[entry("gamma", "g1", 15)],
+            Word::Login("other")
+        ));
+        assert!(!merge(&mut mine, &[renamed], Word::Login("other")));
     }
 
     #[test]
@@ -1162,16 +1267,25 @@ mod tests {
         let mut there = here.clone();
         let mut removed = entry("gamma", "g1", 20);
         removed.removed = true;
-        merge(&mut here, std::slice::from_ref(&removed));
+        merge(
+            &mut here,
+            std::slice::from_ref(&removed),
+            Word::Login("other"),
+        );
         // Their older entry does not bring it back, the removal goes there.
-        assert!(!merge(&mut here, &there));
+        assert!(!merge(&mut here, &there, Word::Login("other")));
         assert!(here[0].removed);
-        merge(&mut there, &here);
+        merge(&mut there, &here, Word::Login("other"));
         assert!(there[0].removed);
         // Added again by hand: newer than the removal.
-        let again = entry("gamma", "g1", 30);
-        merge(&mut there, std::slice::from_ref(&again));
-        merge(&mut here, &there);
+        let mut again = there[0].clone();
+        again.take_in(30);
+        merge(
+            &mut there,
+            std::slice::from_ref(&again),
+            Word::Login("other"),
+        );
+        merge(&mut here, &there, Word::Login("other"));
         assert_eq!(here, [again]);
     }
 
@@ -1181,13 +1295,13 @@ mod tests {
         let mut added = entry("beta", "", 10);
         added.address = "100.64.0.2".into();
         let mut mine = vec![added];
-        merge(&mut mine, &[entry("beta", "b1", 20)]);
+        merge(&mut mine, &[entry("beta", "b1", 20)], Word::Login("other"));
         assert_eq!(mine.len(), 1);
         assert_eq!(mine[0].id, "b1");
         // A removal by name newer than what the machine said removes it.
         let mut gone = entry("beta", "", 30);
         gone.removed = true;
-        merge(&mut mine, &[gone]);
+        merge(&mut mine, &[gone], Word::Login("other"));
         assert_eq!(mine.len(), 1);
         assert!(mine[0].removed && mine[0].id == "b1" && mine[0].at == 30);
     }
@@ -1204,5 +1318,105 @@ mod tests {
         assert!(entries[0].at > 10);
         note_address(&mut entries, "nobody", "100.64.0.9");
         assert_eq!(entries.len(), 1);
+    }
+
+    /// `bob` as he is known, taken out a while after he was let in.
+    fn bob_out(now: u64) -> Vec<Entry> {
+        let mut bob = entry("bob", "b1", now - 50);
+        bob.let_in = now - 1000;
+        bob.take_out(now - 10);
+        vec![bob]
+    }
+
+    /// #2063: a machine still paired may write any time into its entry.
+    #[test]
+    fn a_time_ahead_does_not_undo_a_removal() {
+        let now = crate::persist::now();
+        for ahead in [now + 10 * 365 * 86_400, u64::MAX] {
+            let mut again = entry("bob", "b1", ahead);
+            again.let_in = ahead;
+            for word in [Word::Login("b1"), Word::Login("other"), Word::Answer] {
+                let mut mine = bob_out(now);
+                assert!(!merge(&mut mine, std::slice::from_ref(&again), word));
+                assert!(mine[0].removed, "back in with a time of {ahead}");
+            }
+        }
+    }
+
+    /// #2063: with a time a cap allows, told to a third machine before it
+    /// heard of the removal, bob was back on both.
+    #[test]
+    fn no_sign_of_life_outlives_a_removal() {
+        let now = crate::persist::now();
+        let removed = bob_out(now);
+        let by_id = entry("bob", "b1", now + 240);
+        let by_name = entry("bob", "", now + 240);
+        for mut alive in [by_id, by_name] {
+            // What he claims about being let in does not count either.
+            alive.let_in = now + 240;
+            for word in [Word::Login("b1"), Word::Answer] {
+                let mut carol = vec![entry("bob", "b1", now - 50)];
+                merge(&mut carol, std::slice::from_ref(&alive), word);
+                assert!(!carol[0].removed && carol[0].let_in == 0);
+                // Whichever hears of the other first.
+                let mut alice = removed.clone();
+                merge(&mut alice, &carol, Word::Login("carol"));
+                assert!(alice[0].removed, "back in on alice");
+                merge(&mut carol, &removed, Word::Login("alice"));
+                assert!(carol[0].removed, "still in on carol");
+            }
+        }
+    }
+
+    #[test]
+    fn letting_in_again_travels_through_a_login_not_through_an_answer() {
+        let now = crate::persist::now();
+        let mut again = bob_out(now);
+        add(&mut again, "bob", "b1", &Route::default(), false).unwrap();
+        assert!(!again[0].removed);
+        let mut carol = bob_out(now);
+        merge(&mut carol, &again, Word::Answer);
+        assert!(carol[0].removed, "an answer lets nobody in");
+        merge(&mut carol, &again, Word::Login("alice"));
+        assert!(!carol[0].removed);
+        // The old removal, from a machine that was off, stays old.
+        merge(&mut carol, &bob_out(now), Word::Login("dave"));
+        assert!(!carol[0].removed);
+    }
+
+    /// The gate lets `hosts add` through for hives: not to come back by.
+    #[test]
+    fn another_machine_adds_none_that_was_taken_out() {
+        let now = crate::persist::now();
+        let mut mine = bob_out(now);
+        let route = Route::default();
+        assert!(add(&mut mine, "bob", "", &route, true).is_err());
+        assert_eq!(mine, bob_out(now));
+        add(&mut mine, "new", "", &route, true).unwrap();
+        assert_eq!(mine.iter().find(|e| e.name == "new").unwrap().let_in, 0);
+    }
+
+    #[test]
+    fn a_removal_is_later_than_what_it_removes() {
+        let now = crate::persist::now();
+        let mut bob = entry("bob", "b1", u64::MAX);
+        bob.let_in = now + 200;
+        bob.take_out(now);
+        assert_eq!(bob.at, u64::MAX);
+        let mut bob = entry("bob", "b1", now + 100);
+        bob.take_out(now);
+        assert_eq!(bob.at, now + 101);
+        bob.take_in(now);
+        assert_eq!((bob.let_in, bob.removed), (now + 102, false));
+    }
+
+    #[test]
+    fn times_ahead_in_the_own_register_are_brought_back() {
+        let now = 10_000_000;
+        let mut entries = vec![entry("bob", "b1", u64::MAX), entry("carol", "c1", now + 60)];
+        entries[0].let_in = now + AHEAD + 1;
+        heal_times(&mut entries, now);
+        assert_eq!((entries[0].at, entries[0].let_in), (now, now));
+        assert_eq!(entries[1].at, now + 60, "a clock a little ahead is left");
     }
 }
