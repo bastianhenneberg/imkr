@@ -220,4 +220,24 @@ mod tests {
         assert!(first.contains("\"screen\""), "{first}");
         assert_eq!(told(&mut stream, Ok(screen()), &mut query), "");
     }
+
+    #[test]
+    fn a_request_that_names_no_pane_or_session_is_refused() {
+        let asked = |fields: &[(&str, &str)]| {
+            let fields = fields
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()));
+            part(&fields.collect()).status
+        };
+        assert_eq!(asked(&[]), "400 Bad Request");
+        assert_eq!(asked(&[("session", "work")]), "400 Bad Request");
+        assert_eq!(
+            asked(&[("session", "work"), ("pane", "-1")]),
+            "400 Bad Request"
+        );
+        for session in ["../work", "/tmp/x", ""] {
+            let status = asked(&[("session", session), ("pane", "1")]);
+            assert_eq!(status, "409 Conflict", "{session:?}");
+        }
+    }
 }

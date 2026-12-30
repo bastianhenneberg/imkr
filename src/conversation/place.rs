@@ -96,4 +96,31 @@ mod tests {
         let same = "-s api conversation claude --json --since abc.1f:20 --last 5";
         assert_eq!(words, same);
     }
+
+    /// The cursor comes from a device: it stays one word on the other machine.
+    #[test]
+    fn a_cursor_cannot_run_a_command_there() {
+        let query = Query {
+            since: Some("a'; touch /tmp/x; '".into()),
+            ..Query::default()
+        };
+        let words = words_there("api", "1", &query);
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        let command = client::remote_command_with(&[], &words);
+        let out = std::process::Command::new("sh")
+            .args([
+                "-c",
+                &command.replacen("exec \"${SHELL:-sh}\" -lc", "printf %s", 1),
+            ])
+            .output()
+            .unwrap();
+        let inner = String::from_utf8(out.stdout).unwrap();
+        let inner = inner.split_once("exec imkr ").unwrap().1.to_owned();
+        let out = std::process::Command::new("sh")
+            .args(["-c", &format!("printf '%s\\n' {inner}")])
+            .output()
+            .unwrap();
+        let seen = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(seen.lines().last(), Some("a'; touch /tmp/x; '"));
+    }
 }

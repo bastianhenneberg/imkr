@@ -972,3 +972,14 @@ fn a_cut_entry_is_to_be_had_whole() {
     );
     assert!(whole(read.read).is_err(), "nothing there");
 }
+
+/// Whoever names another user's file through a hook gets nothing of it.
+#[test]
+fn a_file_of_another_user_is_not_read() {
+    let path = Path::new("/etc/hosts");
+    if crate::protocol::is_own(&std::fs::metadata(path).unwrap()) {
+        return; // run as root, as in a container
+    }
+    let error = Conversation::open(path).unwrap_err().to_string();
+    assert!(error.ends_with("belongs to another user"), "{error}");
+}
