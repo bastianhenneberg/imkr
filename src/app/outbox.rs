@@ -236,6 +236,8 @@ mod tests {
     #[test]
     fn a_client_that_takes_nothing_for_long_is_disconnected() {
         let (mut client, server) = UnixStream::pair().unwrap();
+        // The app keeps the connection too: dropping one end ends nothing.
+        let _kept = server.try_clone().unwrap();
         let outbox = Outbox::giving_up_after(Duration::from_millis(100), server, || {}).unwrap();
         outbox.push(&large()).unwrap();
         assert!(!outbox.drain(Duration::from_secs(10)));

@@ -17,7 +17,8 @@ The session runs a stand-in for an agent that writes all the time and shows the 
 
 Each case has its own worlds, and they run at the same time.
 
-Run: cargo build && python3 tests/far_line.py [--binary PATH] [CASE...]
+Run: cargo build && python3 tests/far_line.py [--binary PATH] [--box PATH] [CASE...]
+`--box` is the imkr of the box when it is another version.
 
 Guard (AGENTS.md): notifications off, notify-send and ssh shims first on PATH, buses pointed
 at sockets that do not exist, no DISPLAY/WAYLAND, own HOME/XDG/runtime, no IMKR_*. Processes
@@ -152,9 +153,9 @@ class Client:
 
 
 class Worlds:
-    def __init__(self, binary):
+    def __init__(self, binary, on_box):
         self.root = Path(tempfile.mkdtemp(prefix='far-', dir='/var/tmp'))
-        self.lap, self.box = self.world('lap', binary, ['box']), self.world('box', binary, [])
+        self.lap, self.box = self.world('lap', binary, ['box']), self.world('box', on_box, [])
         (self.root / 'worlds.json').write_text(json.dumps({'lap': self.lap, 'box': self.box}))
 
     def world(self, name, binary, hosts):
@@ -333,8 +334,8 @@ def replaced(w, check):
 CASES = {case.__name__: case for case in (silent, back, leave, ended, replaced)}
 
 
-def run(name, binary):
-    lines, worlds = [], Worlds(binary)
+def run(name, binary, on_box):
+    lines, worlds = [], Worlds(binary, on_box)
 
     def check(label, ok, detail=''):
         lines.append((bool(ok), f'{name}: {label}' + ('' if ok else f'  [{detail}]')))
@@ -350,11 +351,14 @@ def run(name, binary):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--binary', type=Path, default=REPO / 'target/debug/imkr')
+    parser.add_argument('--box', type=Path)
     parser.add_argument('cases', nargs='*', default=list(CASES))
     options = parser.parse_args()
+    binary = options.binary.resolve()
+    on_box = (options.box or binary).resolve()
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
-        lines = [line for result in pool.map(lambda name: run(name, options.binary.resolve()), options.cases)
-                 for line in result]
+        results = pool.map(lambda name: run(name, binary, on_box), options.cases)
+        lines = [line for result in results for line in result]
     for ok, text in lines:
         print(('ok   ' if ok else 'FAIL ') + text)
     sys.exit(not all(ok for ok, _ in lines))
