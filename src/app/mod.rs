@@ -2388,6 +2388,30 @@ mod tests {
         graphics.handle(b"a=T,f=24,s=10,v=10,i=1;QUJDRA==", (0, 0));
     }
 
+    /// The reply says how much of the output is the picture: it can come in
+    /// several messages, and what the pane writes next in one more.
+    #[test]
+    fn a_tap_is_told_how_long_the_picture_is() {
+        use crate::protocol::{ClientMsg, Request, ServerMsg};
+        let (mut app, _shown_to) = with_images("tap-picture");
+        let (mut far_end, server) = std::os::unix::net::UnixStream::pair().unwrap();
+        app.next_client_id = 2;
+        app.connect(server).unwrap();
+        let tap = Request::Tap {
+            pane: 0,
+            watch: true,
+            size: None,
+        };
+        app.handle(super::AppEvent::ClientMsg(2, ClientMsg::Request(tap)));
+        let Some(ServerMsg::Reply(Ok(reply))) = ServerMsg::read_from(&mut far_end).unwrap() else {
+            panic!("no reply");
+        };
+        let Some(ServerMsg::Output(picture)) = ServerMsg::read_from(&mut far_end).unwrap() else {
+            panic!("no picture");
+        };
+        assert_eq!(reply["screen"].as_u64(), Some(picture.len() as u64));
+    }
+
     /// The instrument: with no frame held back the image goes out.
     #[test]
     fn an_image_reaches_a_client_on_this_machine() {

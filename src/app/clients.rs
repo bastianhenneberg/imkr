@@ -220,11 +220,13 @@ impl App {
             shown.resize(rows, cols)?;
         }
         let (rows, cols) = shown.size();
-        let reply = serde_json::json!({ "pane": pane, "rows": rows, "cols": cols });
-        conn.outbox.push(&ServerMsg::Reply(Ok(reply)))?;
         let (stream, outbox) = (conn.stream.try_clone()?, conn.outbox.clone());
         let (screen, output) = shown.tap(id, watch);
         self.taps.insert(id, pane);
+        let reply = serde_json::json!({
+            "pane": pane, "rows": rows, "cols": cols, "screen": screen.len(),
+        });
+        outbox.push(&ServerMsg::Reply(Ok(reply)))?;
         if watch {
             self.watchers.insert(id);
         }

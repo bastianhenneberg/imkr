@@ -929,7 +929,9 @@ pub enum Request {
     },
     /// Shows pane `pane` on this connection from now on: after the reply,
     /// its history and screen and then its output come as
-    /// `ServerMsg::Output`, `ServerMsg::Exited` when it ends. Input goes
+    /// `ServerMsg::Output`, `ServerMsg::Exited` when it ends. The reply's
+    /// `screen` says how many bytes history and screen are, in one message
+    /// or several (older servers: one, and no `screen`). Input goes
     /// back as `ClientMsg::Input`, the size as a resize event.
     /// With `watch` the pane keeps its size and answers its program
     /// itself: it is still shown here (the web view); the connection is

@@ -16,7 +16,7 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::locks::Recover;
-use crate::protocol::ServerMsg;
+use crate::protocol::{MAX_FRAME, ServerMsg};
 
 /// Bytes waiting from which on a client is behind and not drawn for. The
 /// socket holds a few frames beyond that, so a client that reads never gets
@@ -28,9 +28,9 @@ const BEHIND: usize = 32 << 10;
 const LIMIT: usize = 4 << 20;
 
 /// The most that goes into one `ServerMsg::Output`; more is sent as several.
-/// A client refuses a message above `protocol::MAX_FRAME`, and images can
-/// be larger.
-const OUTPUT_FRAME: usize = 1 << 20;
+/// As much as a client reads, and no less: an `imkr tap` older than
+/// `Request::Tap`'s `screen` takes the first message for the whole picture.
+const OUTPUT_FRAME: usize = MAX_FRAME;
 
 /// How long a client may take nothing at all before it is given up.
 const STALLED: Duration = Duration::from_secs(30);
@@ -249,9 +249,7 @@ mod tests {
         let (mut client, server) = UnixStream::pair().unwrap();
         let outbox = Outbox::new(server, || {}).unwrap();
         // More than a client takes as one message.
-        let sent: Vec<u8> = (0..=crate::protocol::MAX_FRAME)
-            .map(|n| n.to_le_bytes()[1])
-            .collect();
+        let sent: Vec<u8> = (0..=MAX_FRAME).map(|n| n.to_le_bytes()[1]).collect();
         outbox.push(&ServerMsg::Output(sent.clone())).unwrap();
         assert!(outbox.push(&ServerMsg::Detached).is_err());
         outbox.push_control(&ServerMsg::Detached).unwrap();
