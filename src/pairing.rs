@@ -198,16 +198,18 @@ fn authorized_keys() -> Option<PathBuf> {
 }
 
 /// A line of `authorized_keys`, as far as imkr needs it.
-struct Line<'a> {
+struct Line {
     /// `TYPE BASE64`.
     key: String,
     /// The machine id of imkr's own lines.
-    managed: Option<&'a str>,
+    managed: Option<String>,
 }
 
 /// Reads one line: the options (which may hold quoted spaces), the key,
-/// the comment. `None` for empty lines, comments and what is no key.
-fn parse_line(line: &str) -> Option<Line<'_>> {
+/// the comment. `None` for empty lines, comments and what is no key. A
+/// comment may be in any encoding: ssh does not look at it.
+fn parse_line(line: &[u8]) -> Option<Line> {
+    let line = String::from_utf8_lossy(line);
     let line = line.trim();
     if line.is_empty() || line.starts_with('#') {
         return None;
@@ -238,7 +240,8 @@ fn parse_line(line: &str) -> Option<Line<'_>> {
     let blob = words.next()?;
     let managed = words
         .find_map(|w| w.strip_prefix(MARK))
-        .filter(|id| !id.is_empty());
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned);
     Some(Line {
         key: format!("{kind} {blob}"),
         managed,
@@ -301,6 +304,9 @@ pub struct Changes {
     pub removed: Vec<String>,
     /// Machines whose key is in the file by hand already: left alone.
     pub by_hand: Vec<String>,
+    /// The file could not be read or written: nothing changed, said on
+    /// stderr.
+    pub failed: bool,
 }
 
 /// One machine to let in: id, name, key.
@@ -314,23 +320,22 @@ pub struct Wanted<'a> {
 /// for `removed`; every other line stays byte for byte. A key already in
 /// a line of someone else's is not added again: ssh takes the first line
 /// with a key, so imkr's restricted one would change nothing.
-pub fn apply(text: &str, gate: &str, wanted: &[Wanted], removed: &[&str]) -> (String, Changes) {
+pub fn apply(text: &[u8], gate: &str, wanted: &[Wanted], removed: &[&str]) -> (Vec<u8>, Changes) {
     let wanted: Vec<(&Wanted, String)> = wanted
         .iter()
         .filter_map(|w| Some((w, managed_line(gate, w.id, w.key, w.name)?)))
         .collect();
     let mut changes = Changes::default();
-    let mut out: Vec<String> = Vec::new();
+    let mut out: Vec<u8> = Vec::new();
     let mut placed: Vec<&str> = Vec::new();
-    let others: Vec<String> = text
-        .lines()
+    let others: Vec<String> = lines_of(text)
         .filter_map(parse_line)
         .filter(|l| l.managed.is_none())
         .map(|l| l.key)
         .collect();
-    for line in text.split_inclusive('\n') {
-        let Some(id) = parse_line(line).and_then(|l| l.managed.map(str::to_owned)) else {
-            out.push(line.to_owned());
+    for line in lines_of(text) {
+        let Some(id) = parse_line(line).and_then(|l| l.managed) else {
+            out.extend_from_slice(line);
             continue;
         };
         let want = wanted
@@ -340,11 +345,11 @@ pub fn apply(text: &str, gate: &str, wanted: &[Wanted], removed: &[&str]) -> (St
         match want {
             Some((w, new)) if !removed.contains(&w.id) && !placed.contains(&w.id) => {
                 placed.push(w.id);
-                if line.trim_end() == *new {
-                    out.push(line.to_owned());
+                if line.trim_ascii_end() == new.as_bytes() {
+                    out.extend_from_slice(line);
                 } else {
                     changes.added.push(w.name.to_owned());
-                    out.push(format!("{new}\n"));
+                    out.extend_from_slice(format!("{new}\n").as_bytes());
                 }
             }
             // Wanted with a key someone wrote by hand, taken out, or a
@@ -354,7 +359,7 @@ pub fn apply(text: &str, gate: &str, wanted: &[Wanted], removed: &[&str]) -> (St
                 changes.removed.push(id.clone());
             }
             // A machine imkr does not know of now: not imkr's to judge.
-            None => out.push(line.to_owned()),
+            None => out.extend_from_slice(line),
         }
     }
     for (w, line) in wanted {
@@ -365,13 +370,18 @@ pub fn apply(text: &str, gate: &str, wanted: &[Wanted], removed: &[&str]) -> (St
             changes.by_hand.push(w.name.to_owned());
             continue;
         }
-        if out.last().is_some_and(|l| !l.ends_with('\n')) {
-            out.push("\n".to_owned());
+        if out.last().is_some_and(|b| *b != b'\n') {
+            out.push(b'\n');
         }
-        out.push(format!("{line}\n"));
+        out.extend_from_slice(format!("{line}\n").as_bytes());
         changes.added.push(w.name.to_owned());
     }
-    (out.concat(), changes)
+    (out, changes)
+}
+
+/// The lines of a file, each with its line break.
+fn lines_of(text: &[u8]) -> impl Iterator<Item = &[u8]> {
+    text.split_inclusive(|b| *b == b'\n')
 }
 
 /// The command `command=` runs: imkr where the login shell finds it, so
@@ -427,28 +437,56 @@ pub fn sync_keys(entries: &[Entry]) -> Changes {
     let Some(path) = authorized_keys() else {
         return Changes::default();
     };
-    let text = std::fs::read_to_string(&path).unwrap_or_default();
-    if wanted.is_empty() && !text.contains(MARK) {
-        return Changes::default();
-    }
-    let (new, changes) = apply(&text, &gate_program(), &wanted, &removed);
-    if new != text
-        && let Err(e) = write_keys(&path, &text, &new)
-    {
-        eprintln!("imkr: could not change {}: {e:#}", path.display());
-        return Changes::default();
-    }
-    changes
+    change_keys(&path, &gate_program(), &wanted, &removed).unwrap_or_else(|e| {
+        eprintln!(
+            "imkr: {} stays as it is, so who gets in here did not change: {e:#}",
+            path.display()
+        );
+        Changes {
+            failed: true,
+            ..Changes::default()
+        }
+    })
 }
 
-fn write_keys(path: &std::path::Path, old: &str, new: &str) -> Result<()> {
+/// `apply` to the file `path`. One that is there but cannot be read is
+/// left alone: taken for empty, it would lose every line the user wrote
+/// (#2062).
+fn change_keys(
+    path: &std::path::Path,
+    gate: &str,
+    wanted: &[Wanted],
+    removed: &[&str],
+) -> Result<Changes> {
+    let text = read_or_empty(path)?;
+    let ours = |line: &[u8]| parse_line(line).is_some_and(|l| l.managed.is_some());
+    if wanted.is_empty() && !lines_of(&text).any(ours) {
+        return Ok(Changes::default());
+    }
+    let (new, changes) = apply(&text, gate, wanted, removed);
+    if new != text {
+        write_keys(path, &text, &new)?;
+    }
+    Ok(changes)
+}
+
+/// The bytes of `path`, none if there is no such file; any other reason
+/// not to read it is an error.
+pub fn read_or_empty(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
+    match std::fs::read(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        read => read,
+    }
+}
+
+fn write_keys(path: &std::path::Path, old: &[u8], new: &[u8]) -> Result<()> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     let dir = path.parent().context("no directory")?;
     create_ssh_dir(dir)?;
     let backup = dir.join(BACKUP);
     if path.exists() && !backup.exists() {
-        crate::remote::write_private(&backup, old.as_bytes())?;
+        crate::remote::write_private(&backup, old)?;
     }
     let part = dir.join("authorized_keys.imkr-part");
     let mut file = std::fs::OpenOptions::new()
@@ -457,7 +495,7 @@ fn write_keys(path: &std::path::Path, old: &str, new: &str) -> Result<()> {
         .truncate(true)
         .mode(0o600)
         .open(&part)?;
-    file.write_all(new.as_bytes())?;
+    file.write_all(new)?;
     file.sync_all()?;
     std::fs::rename(part, path)?;
     Ok(())
@@ -476,12 +514,11 @@ pub enum Access {
 /// lines, read once for `imkr hosts`.
 pub fn access() -> impl Fn(&str, &str) -> Access {
     let text = authorized_keys()
-        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|p| std::fs::read(p).ok())
         .unwrap_or_default();
-    let lines: Vec<(String, Option<String>)> = text
-        .lines()
+    let lines: Vec<(String, Option<String>)> = lines_of(&text)
         .filter_map(parse_line)
-        .map(|l| (l.key, l.managed.map(str::to_owned)))
+        .map(|l| (l.key, l.managed))
         .collect();
     move |id: &str, key: &str| {
         if !id.is_empty() && lines.iter().any(|(_, m)| m.as_deref() == Some(id)) {
@@ -1100,11 +1137,62 @@ mod tests {
         Wanted { id, name, key }
     }
 
+    /// `apply` to a file that is plain text.
+    fn applied(text: &str, gate: &str, wanted: &[Wanted], removed: &[&str]) -> (String, Changes) {
+        let (out, changes) = apply(text.as_bytes(), gate, wanted, removed);
+        (String::from_utf8(out).unwrap(), changes)
+    }
+
+    /// A directory of its own for a test that changes `authorized_keys`.
+    fn ssh_dir_of(test: &str) -> PathBuf {
+        let dir = crate::testdir::root().join(test);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// #2062: a comment in Latin-1 made the whole file count as empty.
+    #[test]
+    fn a_file_that_is_no_utf8_keeps_every_line() {
+        let dir = ssh_dir_of("keys-latin");
+        let path = dir.join("authorized_keys");
+        let by_hand = [KEY_B.as_bytes(), b" B\xfcro\n# \xe4\n"].concat();
+        std::fs::write(&path, &by_hand).unwrap();
+        let laptop = want("aa11", "laptop", KEY_A);
+        let changes = change_keys(&path, "/bin/imkr", &[laptop], &[]).unwrap();
+        assert_eq!(changes.added, ["laptop"]);
+        let now = std::fs::read(&path).unwrap();
+        assert!(now.starts_with(&by_hand), "{}", now.escape_ascii());
+        assert!(now.ends_with(b" imkr:aa11 laptop\n"));
+        let backup = std::fs::read(dir.join(BACKUP)).unwrap();
+        assert_eq!(backup, by_hand, "the backup is the file as it was");
+        // Its key still counts: nobody gets a second line for it.
+        let desk = want("bb22", "desk", KEY_B);
+        let changes = change_keys(&path, "/bin/imkr", &[desk], &["aa11"]).unwrap();
+        assert_eq!(changes.by_hand, ["desk"]);
+        assert_eq!(std::fs::read(&path).unwrap(), by_hand);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_left_alone() {
+        let dir = ssh_dir_of("keys-unread");
+        // Reading a directory fails for root as well.
+        let path = dir.join("authorized_keys");
+        std::fs::create_dir_all(&path).unwrap();
+        let laptop = || [want("aa11", "laptop", KEY_A)];
+        assert!(change_keys(&path, "/bin/imkr", &laptop(), &[]).is_err());
+        assert!(path.is_dir() && !dir.join(BACKUP).exists());
+        assert!(!dir.join("authorized_keys.imkr-part").exists());
+        // One that is not there is no error: it begins empty.
+        let new = dir.join("none-yet");
+        change_keys(&new, "/bin/imkr", &laptop(), &[]).unwrap();
+        assert!(std::fs::read_to_string(new).unwrap().contains(KEY_A));
+    }
+
     #[test]
     fn lines_of_others_stay_byte_for_byte() {
         let text = "# mine\r\nssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAAB alice@desk\n\n\
                     from=\"10.0.0.1\",command=\"echo a b\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5XYZ x";
-        let (out, changes) = apply(text, "/bin/imkr", &[want("aa11", "laptop", KEY_A)], &[]);
+        let (out, changes) = applied(text, "/bin/imkr", &[want("aa11", "laptop", KEY_A)], &[]);
         assert!(out.starts_with(text), "{out:?}");
         assert_eq!(
             &out[text.len()..],
@@ -1112,7 +1200,7 @@ mod tests {
         );
         assert_eq!(changes.added, ["laptop"]);
         // Again: nothing changes.
-        let (again, changes) = apply(&out, "/bin/imkr", &[want("aa11", "laptop", KEY_A)], &[]);
+        let (again, changes) = applied(&out, "/bin/imkr", &[want("aa11", "laptop", KEY_A)], &[]);
         assert_eq!(again, out);
         assert_eq!(changes, Changes::default());
     }
@@ -1131,7 +1219,7 @@ mod tests {
             (ends_the_command.as_str(), KEY_B),
             ("", KEY_B),
         ] {
-            let (out, changes) = apply(&text, "/bin/imkr", &[want(id, "x", key)], &[]);
+            let (out, changes) = applied(&text, "/bin/imkr", &[want(id, "x", key)], &[]);
             assert_eq!(out, text, "{id:?} {key:?}");
             assert_eq!(changes, Changes::default());
         }
@@ -1178,7 +1266,7 @@ mod tests {
         let hand = format!("{KEY_A} imkr@laptop\n");
         let text =
             format!("{hand}restrict,pty,command=\"/bin/imkr gate bb22\" {KEY_B} imkr:bb22 pi\n");
-        let (out, changes) = apply(&text, "/bin/imkr", &[], &["bb22", "aa11"]);
+        let (out, changes) = applied(&text, "/bin/imkr", &[], &["bb22", "aa11"]);
         assert_eq!(out, hand);
         assert_eq!(changes.removed, ["bb22"]);
     }
@@ -1186,7 +1274,7 @@ mod tests {
     #[test]
     fn a_key_written_by_hand_is_not_added_again() {
         let text = format!("{KEY_A} imkr@laptop\n");
-        let (out, changes) = apply(&text, "/bin/imkr", &[want("aa11", "laptop", KEY_A)], &[]);
+        let (out, changes) = applied(&text, "/bin/imkr", &[want("aa11", "laptop", KEY_A)], &[]);
         assert_eq!(out, text);
         assert_eq!(changes.by_hand, ["laptop"]);
     }
@@ -1195,7 +1283,7 @@ mod tests {
     fn a_new_key_of_a_machine_replaces_its_line() {
         let text =
             format!("restrict,pty,command=\"/bin/imkr gate aa11\" {KEY_A} imkr:aa11 laptop\n");
-        let (out, _) = apply(&text, "/bin/imkr", &[want("aa11", "laptop", KEY_B)], &[]);
+        let (out, _) = applied(&text, "/bin/imkr", &[want("aa11", "laptop", KEY_B)], &[]);
         assert_eq!(
             out,
             format!("restrict,pty,command=\"/bin/imkr gate aa11\" {KEY_B} imkr:aa11 laptop\n")

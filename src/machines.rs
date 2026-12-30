@@ -925,16 +925,19 @@ fn note_host_keys(address: &str, keys: &[String]) {
         return;
     };
     let file = dir.join("known_hosts");
-    let mut text = std::fs::read_to_string(&file).unwrap_or_default();
+    let Ok(mut text) = crate::pairing::read_or_empty(&file) else {
+        return;
+    };
     let before = text.len();
     for key in keys {
         let line = format!("{address} {key}");
-        if !text.lines().any(|l| l.trim() == line) {
-            if !text.is_empty() && !text.ends_with('\n') {
-                text.push('\n');
+        let known = |l: &[u8]| l.trim_ascii() == line.as_bytes();
+        if !text.split(|b| *b == b'\n').any(known) {
+            if text.last().is_some_and(|b| *b != b'\n') {
+                text.push(b'\n');
             }
-            text.push_str(&line);
-            text.push('\n');
+            text.extend_from_slice(line.as_bytes());
+            text.push(b'\n');
         }
     }
     if text.len() != before {

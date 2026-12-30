@@ -322,7 +322,8 @@ did not write; imkr's own all start with <code>restrict,pty,command=</code>.</p>
 <p><strong>Only its own lines.</strong> imkr writes and removes only lines that end in <code>imkr:&lt;machine id&gt; NAME</code>.
 Every other line of <code>authorized_keys</code> stays byte for byte. Before the first change the file is
 copied to <code>~/.ssh/authorized_keys.imkr-backup</code>; it is written whole through a file beside it, mode
-0600. If a machine's key is already in a line of yours, imkr adds none (ssh takes the first line
+0600. A file that is there but cannot be read is left alone, and imkr says so: who gets in did not
+change then, also not by <code>hosts rm</code>. If a machine's key is already in a line of yours, imkr adds none (ssh takes the first line
 with a key, so a second, restricted one would change nothing).</p>
 <p><strong>What the restriction protects, and what not.</strong> imkr's lines look like</p>
 <pre><code>restrict,pty,command=&quot;/home/you/.local/bin/imkr gate MACHINE-ID&quot; ssh-ed25519 AAAA… imkr:MACHINE-ID laptop

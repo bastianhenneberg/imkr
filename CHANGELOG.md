@@ -78,6 +78,10 @@
   images on and a terminal that shows them (kitty, Ghostty, WezTerm), imkr answered a question about an
   image with the program's own words, typed into the pane, Enter included. The answer holds
   numbers only now, and what an image sends on to your terminal holds nothing but the image.
+- **Security:** an `authorized_keys` with a comment in another encoding than UTF-8 (`Büro` in Latin-1)
+  keeps its lines (#2062). A pairing took it for empty and left only imkr's own lines, and the backup was
+  empty too. A file that cannot be read is left alone now, imkr says so, and `imkr hosts rm`
+  fails instead of claiming the machine is out.
 
 ## 0.21.227 — 2026-12-30
 

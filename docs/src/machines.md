@@ -156,7 +156,8 @@ did not write; imkr's own all start with `restrict,pty,command=`.
 **Only its own lines.** imkr writes and removes only lines that end in `imkr:<machine id> NAME`.
 Every other line of `authorized_keys` stays byte for byte. Before the first change the file is
 copied to `~/.ssh/authorized_keys.imkr-backup`; it is written whole through a file beside it, mode
-0600. If a machine's key is already in a line of yours, imkr adds none (ssh takes the first line
+0600. A file that is there but cannot be read is left alone, and imkr says so: who gets in did not
+change then, also not by `hosts rm`. If a machine's key is already in a line of yours, imkr adds none (ssh takes the first line
 with a key, so a second, restricted one would change nothing).
 
 **What the restriction protects, and what not.** imkr's lines look like

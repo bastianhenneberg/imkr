@@ -137,6 +137,12 @@ fn remove_host(name: &str) -> Result<()> {
     if !client::forget_host(name) && !registered {
         bail!("{name} is not remembered; hosts from the settings go there");
     }
+    if changes.failed {
+        bail!(
+            "{name} is out of the register, but its key may still be let in here: mend that and \
+             run `imkr hosts rm {name}` again"
+        );
+    }
     if !changes.removed.is_empty() {
         println!(
             "{name} is no longer let in here; the other machines take its key out \
