@@ -136,6 +136,14 @@ pub fn msg(args: &[String]) -> Result<()> {
     let (machine, session, who) = parse_address(to)?;
     // Another person's imkr: through its remote server (`imkr remote`), never ssh.
     if let Some(contact) = machine.as_deref().and_then(crate::contacts::find) {
+        if crate::machines::is_machine(&contact.name) {
+            bail!(
+                "{0} is both a contact and one of your machines, so nothing was sent: end the \
+                 contact (`imkr connect rm {0}`) and pair again, with `--name` for another name, \
+                 or give the machine another `name` in its config",
+                contact.name
+            );
+        }
         let to = match &session {
             Some(session) => format!("{session}/{who}"),
             None => who.clone(),

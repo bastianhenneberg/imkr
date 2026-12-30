@@ -566,6 +566,16 @@ pub fn register_remove(name: &str) -> (bool, crate::pairing::Changes) {
     (found, changes)
 }
 
+/// Whether `name` is what one of the user's machines is called: this one, a
+/// host here, or one the register brought. An address starts with it, so
+/// capitals make no other name.
+pub fn is_machine(name: &str) -> bool {
+    let same = |known: &str| known.eq_ignore_ascii_case(name);
+    same(&crate::protocol::machine_name())
+        || crate::client::known_hosts().iter().any(|h| same(h))
+        || register().iter().any(|e| !e.removed && same(&e.name))
+}
+
 /// What a host name here stands for.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HostId {

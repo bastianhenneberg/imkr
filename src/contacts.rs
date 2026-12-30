@@ -166,15 +166,13 @@ fn clean_name(name: &str) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
-/// `name`, or `name-2`, … when a contact has it already.
-fn free_name(contacts: &[Contact], name: &str) -> String {
-    let mut free = name.to_owned();
-    let mut n = 2;
-    while contacts.iter().any(|c| c.name == free) {
-        free = format!("{name}-{n}");
-        n += 1;
-    }
-    free
+/// `name`, or `name-2`, … when a contact has it already, or a machine of
+/// the user's: a message for that machine must not reach someone else who
+/// took its name.
+fn free_name(contacts: &[Contact], name: &str, is_machine: impl Fn(&str) -> bool) -> String {
+    crate::keeper::free_name(name, |name| {
+        contacts.iter().any(|c| c.name.eq_ignore_ascii_case(name)) || is_machine(name)
+    })
 }
 
 /// Keeps `new` among `contacts`: as another one, or with `renew` in place
@@ -358,7 +356,7 @@ pub fn join(url: &str, own_name: &str, called: As) -> Result<Contact> {
     locked(|| {
         let mut contacts = load();
         let contact = Contact {
-            name: free_name(&contacts, &wanted),
+            name: free_name(&contacts, &wanted, crate::machines::is_machine),
             url: format!("https://{address}"),
             certificate: Some(certificate),
             token: token.to_owned(),
@@ -427,7 +425,7 @@ pub fn accept_join(body: &[u8]) -> Result<serde_json::Value, String> {
         let mut contacts = load();
         let wanted = clean_name(&join.name).unwrap_or_else(|| "contact".into());
         let new = Contact {
-            name: free_name(&contacts, &wanted),
+            name: free_name(&contacts, &wanted, crate::machines::is_machine),
             url: format!("https://{address}"),
             certificate: Some(join.certificate.clone()),
             token: join.token.clone(),
@@ -549,7 +547,8 @@ pub fn receive(token: Option<&str>, body: &[u8]) -> Result<serde_json::Value, St
 /// A message from `contact` for a pane here: typed in if `trusted`, else
 /// waiting for the user. With `check`, a session that does not run is said
 /// right away; a message fetched from AI Brain waits anyway, it is not
-/// there any more to say it to.
+/// there any more to say it to. What they wrote ends up on terminals, in a
+/// pane or before it is accepted, so it brings no control characters.
 fn take_in(
     contact: &str,
     trusted: bool,
@@ -576,9 +575,9 @@ fn take_in(
     let incoming = Incoming {
         id: 0,
         contact: contact.to_owned(),
-        from: answer_address(contact, &message.from),
-        to: to.to_owned(),
-        text: message.text,
+        from: channel::printable(&answer_address(contact, &message.from)),
+        to: channel::printable(to),
+        text: channel::printable(&message.text),
         at: remote::now(),
     };
     if trusted && runs {
@@ -819,7 +818,7 @@ pub fn add_brain(person: &str, alias: Option<&str>) -> Result<Contact> {
             bail!("{person} is a contact already, as {}", c.name);
         }
         let contact = Contact {
-            name: free_name(&contacts, &wanted),
+            name: free_name(&contacts, &wanted, crate::machines::is_machine),
             url: String::new(),
             certificate: None,
             token: String::new(),
@@ -1073,6 +1072,10 @@ mod tests {
         assert_eq!(clean_name(" B ob!"), Some("Bob".into()));
         assert_eq!(clean_name("!!"), None);
         let taken = contact("bob", "", None);
-        assert_eq!(free_name(&[taken], "bob"), "bob-2");
+        let free = |name| free_name(std::slice::from_ref(&taken), name, |n| n == "desktop");
+        assert_eq!(free("bob"), "bob-2");
+        assert_eq!(free("BOB"), "BOB-2");
+        assert_eq!(free("desktop"), "desktop-2", "a machine is called that");
+        assert_eq!(free("ann"), "ann");
     }
 }
