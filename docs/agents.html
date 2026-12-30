@@ -766,7 +766,7 @@ while its imkr runs, so a laptop that was offline gets it later.</p>
 <p><code>imkr conversation</code> reads the conversation from the agent's own transcript (Claude Code and Codex
 name it through their hooks) instead of the screen: what was asked and by whom, what the agent said,
 each tool it used with its state and result, the files it changed, what it waits for, and its
-latest answer whole, however narrow the pane.</p>
+latest answer, however narrow the pane.</p>
 <pre><code class="language-bash">imkr conversation api/claude             # its latest part, as text
 imkr conversation api/claude --follow    # and what comes next
 imkr conversation server:api/3 --json    # for programs, on any machine
@@ -775,7 +775,7 @@ imkr conversation server:api/3 --json    # for programs, on any machine
 <pre><code>{&quot;pane&quot;: 3, &quot;agent&quot;: &quot;claude&quot;, &quot;state&quot;: &quot;working&quot;, &quot;source&quot;: &quot;transcript&quot;,
  &quot;meta&quot;: {&quot;model&quot;: &quot;claude-opus-5-5&quot;, &quot;context&quot;: 120000}, &quot;asks&quot;: {…},
  &quot;id&quot;: &quot;…&quot;, &quot;fresh&quot;: true, &quot;cursor&quot;: &quot;…&quot;, &quot;more&quot;: false, &quot;older&quot;: true,
- &quot;turn&quot;: {…}, &quot;answer&quot;: {&quot;entry&quot;, &quot;turn&quot;, &quot;at&quot;, &quot;text&quot;, &quot;done&quot;}, &quot;entries&quot;: [{…}, …]}
+ &quot;turn&quot;: {…}, &quot;answer&quot;: {&quot;entry&quot;, &quot;turn&quot;, &quot;at&quot;, &quot;text&quot;, &quot;cut&quot;, &quot;done&quot;}, &quot;entries&quot;: [{…}, …]}
 </code></pre>
 <ul>
 <li><code>entries</code> have an <code>id</code>, their place in the conversation (<code>order</code>), the time (<code>at</code>, milliseconds)
@@ -787,9 +787,11 @@ imkr conversation server:api/3 --json    # for programs, on any machine
   conversation). <code>"fresh": true</code> means the cursor is no use any more: what comes replaces what
   you have. <code>"more": true</code>: ask again at once.</li>
 <li><code>older</code> says there is more before the first entry: <code>--before</code> with its <code>order</code> gives it. Long
-  texts are cut (<code>cut</code>); <code>--entry ORDER</code> gives one entry with its texts whole.</li>
+  texts are cut, a tool's early, words only past 256 KB; <code>cut</code> then says how many bytes are left
+  out, also of the <code>answer</code>. <code>--entry ORDER</code> gives one entry with its texts whole.</li>
 <li><code>asks</code> is there while the agent waits: for a permission, an answer to its questions with their
   options, or a word on its plan.</li>
+<li>What only a newer imkr on another machine knows reads <code>unknown</code>: a <code>kind</code>, a <code>state</code>, a <code>by</code>.</li>
 </ul>
 <p>An agent without hooks, or one that names no transcript (pi), has <code>"source": "screen"</code>, no entries
 and in <code>answer</code> the last words on its screen. The server only looks twice a second whether a

@@ -1034,6 +1034,18 @@ fn going_back_to_before_what_was_read_takes_all_of_it_back() {
     assert_eq!(ids(&next), ["l4"]);
 }
 
+/// Read from its beginning on, a line that is not known is of a kind passed
+/// over: the prompt after it goes on.
+#[test]
+fn a_prompt_after_a_line_of_an_unread_kind_takes_nothing_back() {
+    let mut t = Transcript::new("unread-kind");
+    t.asked("first");
+    t.line(json!({"type": "assistant", "message": {"content": []}}));
+    t.latest = "of-a-new-kind".into();
+    t.asked("second");
+    assert_eq!(t.read().words(), ["first", "second"]);
+}
+
 /// Claude Code sums up in between: that line follows none, and is no prompt.
 #[test]
 fn a_summary_takes_nothing_back_but_can_be_gone_back_over() {
@@ -1146,6 +1158,14 @@ fn a_page_fits_a_frame_however_many_files_a_call_changed() {
     let page = t.read_with(Limits::LIST).ask(&Query::default());
     let size = serde_json::to_vec(&page).unwrap().len();
     assert!(size < 16 * 1024 * 1024, "{size}");
+    // What is left out is counted, and a path has an end too.
+    assert!(page.entries[1].cut > 1024 * 1024);
+    let patch = json!([{"lines": ["+"]}]);
+    t.calls("far", "Edit", &json!({}));
+    let known = json!({"filePath": "d/".repeat(10_000), "structuredPatch": patch});
+    t.result("far", "ok", json!({"toolUseResult": known}));
+    let read = t.read_with(Limits::LIST);
+    assert_eq!(read.calls()[4].files[0].path.len(), 4096);
 }
 
 #[test]
