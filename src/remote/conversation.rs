@@ -11,15 +11,17 @@ use super::{
     same_secret, session_path,
 };
 use crate::conversation::{Place, Query, Shown};
+use crate::layout::PaneId;
 
 /// `GET /api/conversation?session=S&pane=N[&host=H]` and of
 /// `conversation::Query` what is asked for: a `conversation::Shown`.
 pub(super) fn part(asked: &HashMap<String, String>) -> Response {
-    let Some((place, query)) = wanted(asked) else {
-        return Response::error("400 Bad Request", "expected session, pane");
+    let (place, query) = match wanted(asked) {
+        Ok(wanted) => wanted,
+        Err(refused) => return refused,
     };
     let shown = place
-        .and_then(|place| place.ask(&query))
+        .ask(&query)
         .and_then(|shown| Ok(serde_json::to_value(shown)?));
     match shown {
         Ok(shown) => Response::json(&shown),
@@ -42,12 +44,9 @@ pub(super) fn live(
     let Some(device) = request.device(&here.dir) else {
         return Response::error("401 Unauthorized", "not paired").write_to(out);
     };
-    let Some((place, mut query)) = wanted(&request.query) else {
-        return Response::error("400 Bad Request", "expected session, pane").write_to(out);
-    };
-    let place = match place {
-        Ok(place) => place,
-        Err(e) => return Response::error("409 Conflict", &format!("{e:#}")).write_to(out),
+    let (place, mut query) = match wanted(&request.query) {
+        Ok(wanted) => wanted,
+        Err(refused) => return refused.write_to(out),
     };
     (query.before, query.entry) = (None, None);
     out.write_all(EVENT_STREAM)?;
@@ -108,9 +107,10 @@ impl Told {
         let mut more = false;
         match answer {
             Ok(shown) => {
-                self.problem = None;
+                let over = self.problem.take().is_some();
                 query.since.clone_from(&shown.page.cursor);
-                if shown.is_news(self.shown.as_ref()) {
+                // Without news it still says that the problem is over.
+                if over || shown.is_news(self.shown.as_ref()) {
                     let data = serde_json::to_string(&shown).map_err(std::io::Error::other)?;
                     write!(out, "event: conversation\ndata: {data}\n\n")?;
                     self.at = Instant::now();
@@ -136,18 +136,17 @@ impl Told {
     }
 }
 
-/// The pane and the part of its conversation a request names; `None` when
-/// it names none, an error for one that is not there.
-fn wanted(asked: &HashMap<String, String>) -> Option<(Result<Place>, Query)> {
-    fn number<T: std::str::FromStr>(asked: &HashMap<String, String>, name: &str) -> Option<T> {
-        asked.get(name)?.parse().ok()
-    }
-    let (session, pane) = (asked.get("session")?, number(asked, "pane")?);
+/// The pane and the part of its conversation a request names, or what it is
+/// refused with.
+fn wanted(asked: &HashMap<String, String>) -> Result<(Place, Query), Response> {
+    let missing = || Response::error("400 Bad Request", "expected session, pane");
+    let session = asked.get("session").ok_or_else(missing)?;
+    let pane: PaneId = number(asked, "pane")?.ok_or_else(missing)?;
     let query = Query {
         since: asked.get("since").cloned(),
-        before: number(asked, "before"),
-        entry: number(asked, "entry"),
-        limit: number(asked, "limit"),
+        before: number(asked, "before")?,
+        entry: number(asked, "entry")?,
+        limit: number(asked, "limit")?,
     };
     let host = asked.get("host").filter(|host| !host.is_empty());
     let place = match host {
@@ -160,7 +159,19 @@ fn wanted(asked: &HashMap<String, String>) -> Option<(Result<Place>, Query)> {
             .map(|path| Place::Here(path, pane))
             .context("no such session"),
     };
-    Some((place, query))
+    match place {
+        Ok(place) => Ok((place, query)),
+        Err(e) => Err(Response::error("409 Conflict", &format!("{e:#}"))),
+    }
+}
+
+/// The number a request gives as `name`, if it does.
+fn number<T: std::str::FromStr>(
+    asked: &HashMap<String, String>,
+    name: &str,
+) -> Result<Option<T>, Response> {
+    let number = asked.get(name).map(|given| given.parse()).transpose();
+    number.map_err(|_| Response::error("400 Bad Request", &format!("{name} is no such number")))
 }
 
 #[cfg(test)]
@@ -219,6 +230,39 @@ mod tests {
         let first = told(&mut stream, Ok(screen()), &mut query);
         assert!(first.contains("\"screen\""), "{first}");
         assert_eq!(told(&mut stream, Ok(screen()), &mut query), "");
+    }
+
+    #[test]
+    fn a_problem_that_is_over_is_told() {
+        let shown = || Shown {
+            source: Source::Transcript,
+            page: Page {
+                cursor: Some("a:1".into()),
+                ..Page::default()
+            },
+            ..Shown::default()
+        };
+        let (mut stream, mut query) = (Told::default(), Query::default());
+        told(&mut stream, Ok(shown()), &mut query);
+        assert!(
+            told(&mut stream, Err(anyhow::anyhow!("no answer")), &mut query).contains("problem")
+        );
+        assert_ne!(
+            told(&mut stream, Ok(shown()), &mut query),
+            "",
+            "the device still shows the problem"
+        );
+    }
+
+    #[test]
+    fn a_part_that_is_no_number_is_refused() {
+        let asked = |name: &str, value: &str| {
+            let asked = [("session", "work"), ("pane", "1"), (name, value)];
+            part(&asked.map(|(k, v)| (k.to_owned(), v.to_owned())).into()).status
+        };
+        assert_eq!(asked("pane", "x"), "400 Bad Request");
+        assert_eq!(asked("entry", "x"), "400 Bad Request");
+        assert_eq!(asked("before", "-1"), "400 Bad Request");
     }
 
     #[test]
