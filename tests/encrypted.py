@@ -10,7 +10,7 @@ Each scenario runs by itself in a network namespace of its own, where
 nothing reaches a real machine, and every byte is captured. The worlds have
 their own HOME, state, runtime directory, config and authorized_keys, a fake
 notify-send and no D-Bus. An imkr up to 0.21.227 as BINARY fails `machines`,
-`between`, `contacts`, `page` and `port`; five tries per code it had already.
+`between`, `second`, `contacts`, `tries`, `page` and `port`; five tries per code it had already.
 With `--old` such an imkr meets the new one, in `older`.
 """
 import glob
@@ -266,6 +266,29 @@ class Between(threading.Thread):
         return head + b"\r\n\r\n" + body
 
 
+class SecondOnly(Between):
+    """Hands the first connection on as it is, so the proof is right, and
+    answers every later one itself."""
+
+    def answer(self, client):
+        if self.came > 1:
+            return super().answer(client)
+        with socket.create_connection(self.target) as server:
+            back = threading.Thread(target=self.pass_on, args=(server, client))
+            back.start()
+            self.pass_on(client, server)
+            back.join()
+
+    @staticmethod
+    def pass_on(source, to):
+        try:
+            while data := source.recv(65536):
+                to.sendall(data)
+            to.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass  # closed on the other side first
+
+
 def post(addr, port, path, body, token=None, tls=False):
     headers = {"Content-Type": "application/json"}
     if token:
@@ -329,6 +352,28 @@ def between(new, _old):
     check(code.encode() not in man.seen and b"ssh-ed25519" not in man.seen,
           "they saw neither the code nor a key")
     p.kill()
+
+
+def second(new, _old):
+    """Someone in between who takes over only after the proof."""
+    a = world(new, "alice", A, f'remote = true\nremote_listen = "{A}:4657"\n')
+    b = world(new, "bob", B, f'remote = true\nremote_listen = "{B}:4657"\n')
+    serve_remote(a, b)
+    p, (_, code) = pairing(a, "--listen", f"{A}:4700")
+    man = SecondOnly(4700, (A, 4700))
+    done = imkr(b, "hosts", "join", f"{M}:4700", code)
+    check(man.came == 2, "hosts: the proof went through, the second connection to them")
+    check(done.returncode != 0 and "another certificate" in done.said, f"refused: {done.said}")
+    check(not man.seen and not lets_in(a) and not lets_in(b), "they got nothing, nobody was let in")
+    p.kill()
+    said = imkr(a, "connect", "invite").said
+    code = re.search(r"Code (\S+),", said)[1]
+    man = SecondOnly(4658, (A, 4658))
+    done = imkr(b, "connect", "join", f"https://{M}:4658", code)
+    check(man.came == 2, "contacts: the proof went through, the second connection to them")
+    check(done.returncode != 0 and "another certificate" in done.said, f"refused: {done.said}")
+    check(not man.seen and not state(a, "contacts.json") and not state(b, "contacts.json"),
+          "they got nothing, no contact came of it")
 
 
 def contacts(new, _old):
@@ -431,6 +476,38 @@ def guesses(new, _old):
     check("no invitation is open" in done.said, f"and that of the invitation: {done.said}")
 
 
+def tries(new, _old):
+    """Wrong proofs, garbage and wrong codes are one count, also all at once."""
+    a = world(new, "alice", A, f'remote = true\nremote_listen = "{A}:4657"\n')
+    serve_remote(a)
+    p, _ = pairing(a, "--listen", f"{A}:4700")
+    proof = {"proof": "0" * 64}
+    join = {"code": "ZZZZ-ZZZZ-ZZZZ", "name": "x", "id": "x", "key": "x"}
+    for path, body in (("prove", proof), ("join", join), ("prove", "garbage"), ("join", join)):
+        status, _said = post(A, 4700, f"/machine/{path}", body, tls=True)
+        check(status == 403, f"wrong at {path}: {status}")
+    check(p.poll() is None, "open after four")
+    post(A, 4700, "/machine/prove", proof, tls=True)
+    p.wait(10)
+    check(p.returncode != 0, "the fifth ends it")
+    imkr(a, "connect", "invite")
+    said = []
+
+    def guess():
+        try:
+            said.append(post(A, 4658, "/contact/prove", proof, tls=True)[1])
+        except OSError:
+            pass  # more connections at once than one address may have
+
+    threads = [threading.Thread(target=guess) for _ in range(12)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    counted = sum("wrong code" in s for s in said)
+    check(counted == 5 and len(said) > 5, f"of {len(said)} at once {counted} are looked at")
+
+
 def page(new, _old):
     """Where the plain page is served."""
     a = world(new, "alice", LAN, f'remote = true\nremote_listen = "{LAN}:4657"\n')
@@ -480,7 +557,8 @@ def older(new, old):
     p.kill()
 
 
-SCENARIOS = {f.__name__: f for f in (machines, between, contacts, guesses, page, port, older)}
+SCENARIOS = {f.__name__: f for f in (machines, between, second, contacts, guesses, tries, page,
+                                     port, older)}
 
 
 def inside(name, new, old):
