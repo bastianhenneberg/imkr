@@ -318,12 +318,16 @@ logged in). It cannot run <code>hosts add</code> for itself on another machine e
 five minutes ahead are refused, so a machine whose clock runs that far ahead is not heard until its
 clock is right. Up to 0.21.227 a machine could undo its removal by telling a third one
 that it is there before that one had heard; if you took out a machine you do not trust, look at
-<code>imkr hosts</code> once more after the update. An imkr that old also does not know the time of letting in:
-a machine you add again <strong>there</strong> stays out of the updated ones until that one is updated too. A key
+<code>imkr hosts</code> once more after the update. An imkr that old also does not note the time of letting in:
+a machine you took out and added again <strong>with it</strong> can be taken out once more after the update, as soon
+as one of your machines still knows the old removal, and it stays out even when all of them are updated.
+<code>imkr hosts add NAME</code> on an updated machine lets it in again everywhere. A key
 you also put in by hand stays; imkr says so.</p>
-<p>What a machine brought in <em>before</em> you took it out stays: a paired machine may introduce new machines
-with their keys, that is how pairing once is enough. After taking out a machine you do not trust any
-more, look through <code>imkr hosts</code> and take out what you do not know.</p>
+<p>What a machine brings in before <strong>all</strong> your machines have heard of its removal stays: a paired machine
+may introduce new machines with their keys, that is how pairing once is enough, and one that has not
+heard yet still takes them and passes them on. After taking out a machine you do not trust any more,
+look through <code>imkr hosts</code> and take out what you do not know, and look again some minutes later. A
+machine that was off hears of the removal only when it is back: look once more then.</p>
 <p><strong>What a paired machine may say.</strong> Names, ids, accounts, addresses and keys that come with a register
 are checked before they are kept, and once more before a line of <code>authorized_keys</code> is written.
 A key that is known here changes only when that machine itself logs in with another one, or when you

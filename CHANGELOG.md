@@ -90,8 +90,9 @@
   had to tell a third machine that it is there before that one heard of the removal, or date its
   entry in the future, and every machine let it in again. The register now keeps when a
   machine was let in, by a pairing or `imkr hosts add`, and a removal yields to nothing else; entries
-  dated more than five minutes ahead are refused. **Note:** a machine you add again on one that still
-  runs 0.21.227 or older stays out of the updated ones until that one is updated too.
+  dated more than five minutes ahead are refused. **Note:** a machine you took out and added
+  again with 0.21.227 or older can be taken out once more after the update, and stays out even when
+  all are updated. `imkr hosts add NAME` on an updated machine lets it in again everywhere.
 - **Security:** a paired machine can no longer put a key of its own under the name of another one, which
   let it in even after `imkr hosts rm` (#2063). A known key changes only by the word of the machine it
   belongs to, or when you pair that machine again after taking it out.

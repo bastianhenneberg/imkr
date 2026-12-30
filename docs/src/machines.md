@@ -150,13 +150,17 @@ logged in). It cannot run `hosts add` for itself on another machine either. Entr
 five minutes ahead are refused, so a machine whose clock runs that far ahead is not heard until its
 clock is right. Up to 0.21.227 a machine could undo its removal by telling a third one
 that it is there before that one had heard; if you took out a machine you do not trust, look at
-`imkr hosts` once more after the update. An imkr that old also does not know the time of letting in:
-a machine you add again **there** stays out of the updated ones until that one is updated too. A key
+`imkr hosts` once more after the update. An imkr that old also does not note the time of letting in:
+a machine you took out and added again **with it** can be taken out once more after the update, as soon
+as one of your machines still knows the old removal, and it stays out even when all of them are updated.
+`imkr hosts add NAME` on an updated machine lets it in again everywhere. A key
 you also put in by hand stays; imkr says so.
 
-What a machine brought in *before* you took it out stays: a paired machine may introduce new machines
-with their keys, that is how pairing once is enough. After taking out a machine you do not trust any
-more, look through `imkr hosts` and take out what you do not know.
+What a machine brings in before **all** your machines have heard of its removal stays: a paired machine
+may introduce new machines with their keys, that is how pairing once is enough, and one that has not
+heard yet still takes them and passes them on. After taking out a machine you do not trust any more,
+look through `imkr hosts` and take out what you do not know, and look again some minutes later. A
+machine that was off hears of the removal only when it is back: look once more then.
 
 **What a paired machine may say.** Names, ids, accounts, addresses and keys that come with a register
 are checked before they are kept, and once more before a line of `authorized_keys` is written.
