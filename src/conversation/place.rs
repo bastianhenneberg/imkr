@@ -39,6 +39,15 @@ impl Place {
         }
     }
 
+    /// Whether `e` says that the question got no answer, but may get one
+    /// when it is asked again.
+    pub fn may_answer_yet(&self, e: &anyhow::Error) -> bool {
+        match self {
+            Self::Here(..) => client::cut_off(e),
+            Self::There { .. } => e.downcast_ref::<client::RemoteRejected>().is_none(),
+        }
+    }
+
     pub fn ask(&self, query: &Query) -> Result<Shown> {
         match self {
             Self::Here(socket, pane) => {

@@ -16,8 +16,8 @@ use crate::protocol;
 const USAGE: &str = "usage: imkr conversation ADDRESS [--json] [--follow] [--last N] \
                      [--since CURSOR | --before ORDER | --entry ORDER]";
 
-/// How long a follower goes on asking a session that does not answer: one
-/// that is updated drops the question it was just asked.
+/// How long a follower goes on asking when its question got no answer: a
+/// session that is updated drops the one it was just asked.
 const PATIENCE: Duration = Duration::from_secs(15);
 
 /// How many lines of a text are printed; `--entry` and `--json` have all.
@@ -82,13 +82,16 @@ pub fn conversation(args: &[String]) -> Result<()> {
     }
 }
 
-/// Asks a place that answered before, again when it does not: a follower
-/// outlasts an update of the server.
+/// Asks a place that answered before, again when the connection failed: a
+/// follower outlasts an update of the server. What it is told, that the
+/// pane is gone, holds at once.
 fn ask_on(place: &Place, query: &Query) -> Result<Shown> {
     let began = Instant::now();
     loop {
         match place.ask(query) {
-            Err(_) if began.elapsed() < PATIENCE => std::thread::sleep(place.pause()),
+            Err(e) if place.may_answer_yet(&e) && began.elapsed() < PATIENCE => {
+                std::thread::sleep(place.pause());
+            }
             answer => return answer,
         }
     }
@@ -302,6 +305,39 @@ mod tests {
     fn a_transcript_cannot_steer_the_terminal() {
         let said = json!({"kind": "said", "text": "\u{1b}]52;c;eA==\u{7}red\u{9b}2J"});
         assert_eq!(printed(&said), ["●", "  ]52;c;eA==red2J"]);
+    }
+
+    #[test]
+    fn a_follower_ends_at_once_when_it_is_told_why() {
+        use crate::protocol::{ClientMsg, ServerMsg};
+        let socket = crate::testdir::root().join("refused.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut asked, _) = listener.accept().unwrap();
+            ClientMsg::read_from(&mut asked).unwrap();
+            let gone = ServerMsg::Reply(Err("no pane 3".into()));
+            gone.write_to(&mut asked).unwrap();
+        });
+        let place = Place::Here(socket, 3);
+        let ask = || format!("{:#}", ask_on(&place, &Query::default()).unwrap_err());
+        let began = Instant::now();
+        assert_eq!(ask(), "no pane 3");
+        server.join().unwrap();
+        // Nobody listens any more: the session has ended.
+        assert!(ask().contains("is not running"));
+        assert!(began.elapsed() < PATIENCE / 2);
+    }
+
+    #[test]
+    fn what_another_machine_refuses_is_not_asked_again() {
+        let place = Place::There {
+            machine: "box".into(),
+            session: "api".into(),
+            who: "3".into(),
+        };
+        let refused = crate::client::RemoteRejected("box: no pane 3".into()).into();
+        assert!(!place.may_answer_yet(&refused));
+        assert!(place.may_answer_yet(&anyhow::anyhow!("box: no route to host")));
     }
 
     #[test]

@@ -1191,6 +1191,20 @@ pub fn hung_up(e: &anyhow::Error) -> bool {
     format!("{e:#}") == HUNG_UP
 }
 
+/// Whether `e` is a connection that ended in the middle of a question: a
+/// server that is updated drops it, and the new one answers. No connection
+/// at all is something else, the session is gone.
+pub fn cut_off(e: &anyhow::Error) -> bool {
+    use std::io::ErrorKind::{BrokenPipe, ConnectionAborted, ConnectionReset, UnexpectedEof};
+    let ended = |e: &std::io::Error| {
+        matches!(
+            e.kind(),
+            BrokenPipe | ConnectionAborted | ConnectionReset | UnexpectedEof
+        )
+    };
+    hung_up(e) || e.chain().filter_map(|e| e.downcast_ref()).any(ended)
+}
+
 /// The session `name` on `host` (`None`: this machine), started if needed.
 fn connect(host: Option<&str>, name: &str) -> Result<Conn> {
     if let Some(host) = host {
@@ -1872,7 +1886,7 @@ pub fn start_from_on(host: &str, name: &str, layout: crate::persist::Saved) -> R
 }
 
 #[derive(Debug)]
-pub struct RemoteRejected(String);
+pub struct RemoteRejected(pub String);
 impl std::fmt::Display for RemoteRejected {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0)
