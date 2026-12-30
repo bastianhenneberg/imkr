@@ -9,6 +9,7 @@ The session runs a stand-in for an agent that writes all the time and shows the 
 
   silent    the far line goes silent while the agent writes: a client on the box itself
             still sees its keys and `imkr list` answers
+  unread    a program on the box asks and never reads the answers: `imkr list` still answers
   back      the line is cut and the machine out of reach: the far client says so and goes on
             trying; once it answers, the session is back, without what was typed meanwhile
   leave     cut off, Ctrl+C ends the client and not the session
@@ -24,8 +25,8 @@ Guard (AGENTS.md): notifications off, notify-send and ssh shims first on PATH, b
 at sockets that do not exist, no DISPLAY/WAYLAND, own HOME/XDG/runtime, no IMKR_*. Processes
 are ended by the world's folder in their environment: nothing outside is touched.
 """
-import argparse, concurrent.futures, fcntl, json, os, pty, shutil, signal, struct, subprocess
-import sys, tempfile, termios, threading, time, tomllib, traceback
+import argparse, concurrent.futures, fcntl, json, os, pty, shutil, signal, socket, struct
+import subprocess, sys, tempfile, termios, threading, time, tomllib, traceback
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -213,6 +214,13 @@ class Worlds:
         else:
             (self.root / name).unlink(missing_ok=True)
 
+    def lists(self):
+        """Whether the session on the box answers `imkr list` in time."""
+        try:
+            return self.imkr(self.box, '-s', 'work', 'list', within=5).returncode == 0
+        except subprocess.TimeoutExpired:
+            return False
+
     def proxies(self):
         """How many `imkr proxy` run on the box."""
         found = 0
@@ -248,11 +256,22 @@ def silent(w, check):
     local.type('Q')
     # The agent writes only small letters of its own.
     check('a key typed on the box shows there', local.shows('Q', start, 5) is not None)
+    check('imkr list answers', w.lists())
+
+
+def unread(w, check):
+    w.start()
+    asking = socket.socket(socket.AF_UNIX)
+    asking.connect(str(w.root / 'box/run/imkr/work.sock'))
+    asking.settimeout(2)
+    question = b'{"cmd":"list"}'
     try:
-        listed = w.imkr(w.box, '-s', 'work', 'list', within=5).returncode
-    except subprocess.TimeoutExpired:
-        listed = 'no answer in 5 s'
-    check('imkr list answers', listed == 0, listed)
+        # Answers of some 770 bytes each: several times what the socket holds.
+        for _ in range(1000):
+            asking.sendall(b'\x04' + struct.pack('>I', len(question)) + question)
+    except OSError:
+        pass  # the server takes no more of them, or hung up
+    check('imkr list answers', w.lists())
 
 
 def cut_off(w):
@@ -331,7 +350,7 @@ def replaced(w, check):
     check('and the server shows the session to it alone', w.proxies() == 1, w.proxies())
 
 
-CASES = {case.__name__: case for case in (silent, back, leave, ended, replaced)}
+CASES = {case.__name__: case for case in (silent, unread, back, leave, ended, replaced)}
 
 
 def run(name, binary, on_box):

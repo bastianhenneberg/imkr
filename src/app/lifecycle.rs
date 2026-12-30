@@ -917,8 +917,9 @@ impl App {
         ));
     }
 
-    /// Waits until every client has what it was sent, `LAST_WRITE` at most
-    /// for all. One still behind is let go: the next binary, or the end,
+    /// Waits until every connection has what it was sent, `LAST_WRITE` at
+    /// most for all: the clients, then those that only asked something. One
+    /// that shows a pane connects again. A client still behind is let go: the next binary, or the end,
     /// would cut a message in two.
     fn write_clients_out(&mut self) {
         let start = Instant::now();
@@ -930,6 +931,12 @@ impl App {
             }
             written
         });
+        for (id, conn) in &self.conns {
+            if !self.taps.contains_key(id) {
+                conn.outbox
+                    .drain(LAST_WRITE.saturating_sub(start.elapsed()));
+            }
+        }
     }
 
     /// Becomes the binary at `exe` with the session kept, see `upgrade`.
@@ -1403,7 +1410,8 @@ mod tests {
         let (_stuck, first) = UnixStream::pair().unwrap();
         let (_reads, second) = UnixStream::pair().unwrap();
         for (id, stream) in [(1, first), (2, second)] {
-            app.conns.insert(id, stream);
+            app.next_client_id = id;
+            app.connect(stream).unwrap();
             app.attach(id, false).unwrap();
         }
         // More than a socket holds.

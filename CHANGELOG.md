@@ -5,6 +5,7 @@
 - A client on another machine whose line goes silent (a laptop asleep, a network gone without a word)
   no longer freezes the session for everybody else (#2054): the server waits for no client any more. A
   client that is slow to read gets fewer frames, one that takes nothing for 30 seconds is disconnected.
+  The same goes for a program that asks imkr something and never reads the answer.
 - A session on another machine comes back by itself when the connection breaks (#12202): the terminal says
   so, tries again with growing pauses and then shows the current picture. What you type meanwhile is not
   sent, not later either. `Enter` tries at once, `Ctrl+C` leaves. A line gone silent is noticed after 15

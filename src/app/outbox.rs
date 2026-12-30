@@ -1,12 +1,12 @@
-//! What the server still has to send to one attached client.
+//! What the server still has to send on one connection.
 //!
 //! The main loop used to write to a client's socket itself. A client that
 //! stops reading (a laptop asleep behind an ssh that still stands) fills the
 //! socket, the write blocks, and with it the whole session, for every client
-//! (#2054). Now a thread of the client's own writes, and the main loop only
-//! queues. It looks at `behind` before it draws, so a slow client gets fewer
-//! frames rather than old ones; one that takes nothing for `STALLED` is
-//! disconnected.
+//! (#2054). Now a thread of the connection's own writes, and the main loop
+//! only queues. It looks at `behind` before it draws, so a slow client gets
+//! fewer frames rather than old ones; one that takes nothing for `STALLED`
+//! is disconnected.
 
 use std::io::{self, Write};
 use std::net::Shutdown;
@@ -109,6 +109,20 @@ impl Outbox {
         self.frames
             .send(frame)
             .map_err(|_| io::ErrorKind::BrokenPipe.into())
+    }
+
+    /// Queues `msg` and waits until it is written, for a thread that may:
+    /// it is slowed down to what the other side takes.
+    pub(super) fn send(&self, msg: &ServerMsg) -> io::Result<()> {
+        self.push(msg)?;
+        // The other side is given up after `STALLED` without a byte taken,
+        // so this ends.
+        while !self.drain(WRITE_WITHIN) {
+            if self.flow.waiting.lock_ok().broken {
+                return Err(io::ErrorKind::BrokenPipe.into());
+            }
+        }
+        Ok(())
     }
 
     /// Whether the client has not taken what it was sent before: a frame

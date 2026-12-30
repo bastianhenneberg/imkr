@@ -20,7 +20,9 @@ use crate::upgrade;
 
 use super::inflow::{Counted, Inflow};
 use super::outbox::Outbox;
-use super::{App, AppEvent, Client, ClientId, HookPanes, Mode, list_key_char, outside, unix_now};
+use super::{
+    App, AppEvent, Client, ClientId, Connection, HookPanes, Mode, list_key_char, outside, unix_now,
+};
 
 /// Reads a moved window and the descriptors of its ptys that follow it on
 /// `stream`.
@@ -209,21 +211,19 @@ impl App {
         watch: bool,
         size: Option<(u16, u16)>,
     ) -> Result<()> {
-        let Some(stream) = self.conns.get_mut(&id) else {
+        let Some(conn) = self.conns.get(&id) else {
             return Ok(());
         };
         let Some(shown) = self.panes.get_mut(&pane) else {
-            return ServerMsg::Reply(Err(format!("no pane {pane}")))
-                .write_to(stream)
-                .map_err(Into::into);
+            return self.reply(id, Err(format!("no pane {pane}")));
         };
         if let Some((rows, cols)) = size.filter(|_| !watch) {
             shown.resize(rows, cols)?;
         }
         let (rows, cols) = shown.size();
         let reply = serde_json::json!({ "pane": pane, "rows": rows, "cols": cols });
-        ServerMsg::Reply(Ok(reply)).write_to(stream)?;
-        let mut stream = stream.try_clone()?;
+        conn.outbox.push(&ServerMsg::Reply(Ok(reply)))?;
+        let (stream, outbox) = (conn.stream.try_clone()?, conn.outbox.clone());
         let (screen, output) = shown.tap(id, watch);
         self.taps.insert(id, pane);
         if watch {
@@ -234,14 +234,14 @@ impl App {
         thread::Builder::new()
             .name(format!("tap-{id}"))
             .spawn(move || {
-                let mut send = |bytes| ServerMsg::Output(bytes).write_to(&mut stream);
+                let send = |bytes| outbox.send(&ServerMsg::Output(bytes));
                 if send(screen).is_err() {
                     return;
                 }
                 for bytes in output {
                     if bytes.is_empty() {
                         // The pane ended: so does the window showing it.
-                        let _ = ServerMsg::Exited.write_to(&mut stream);
+                        let _ = outbox.send(&ServerMsg::Exited);
                         break;
                     }
                     if send(bytes).is_err() {
@@ -293,18 +293,22 @@ impl App {
                 }
                 let _ = events.send(AppEvent::ClientGone(id));
             })?;
-        self.conns.insert(id, stream);
+        let events = self.events.clone();
+        let outbox = Outbox::new(stream.try_clone()?, move || {
+            let _ = events.send(AppEvent::ClientReady);
+        })?;
+        self.conns.insert(id, Connection { stream, outbox });
         Ok(())
     }
 
-    /// Answers a request of connection `id`. An attached client gets it
-    /// through its outbox, between two frames and not within one.
+    /// Answers a request of connection `id`, which is closed if too many
+    /// answers wait for it unread.
     fn reply(&mut self, id: ClientId, reply: protocol::Reply) -> Result<()> {
-        let reply = ServerMsg::Reply(reply);
-        if let Some(client) = self.client_mut(id) {
-            client.send(&reply)?;
-        } else if let Some(stream) = self.conns.get_mut(&id) {
-            reply.write_to(stream)?;
+        if let Some(conn) = self.conns.get(&id)
+            && let Err(e) = conn.outbox.push(&ServerMsg::Reply(reply))
+        {
+            let _ = conn.stream.shutdown(std::net::Shutdown::Both);
+            return Err(e.into());
         }
         Ok(())
     }
@@ -315,10 +319,10 @@ impl App {
         if self.client_mut(id).is_some() {
             return Ok(());
         }
-        let Some(stream) = self.conns.get(&id) else {
+        let Some(conn) = self.conns.get(&id) else {
             return Ok(());
         };
-        let stream = stream.try_clone()?;
+        let (stream, outbox) = (conn.stream.try_clone()?, conn.outbox.clone());
         if alone {
             let others: Vec<ClientId> = self.clients.iter().map(|c| c.id).collect();
             for other in others {
@@ -329,10 +333,6 @@ impl App {
         if self.clients.is_empty() && self.agent_start.is_none() {
             self.mode = Mode::Normal;
         }
-        let events = self.events.clone();
-        let outbox = Outbox::new(stream.try_clone()?, move || {
-            let _ = events.send(AppEvent::ClientReady);
-        })?;
         let terminal = Client::terminal_for(&outbox, self.screen)?;
         let ssh_client = ssh_client_of(&stream);
         self.clients.push(Client {
@@ -727,7 +727,8 @@ mod tests {
         let mut far_ends = Vec::new();
         for &id in ids {
             let (far_end, stream) = UnixStream::pair().unwrap();
-            app.conns.insert(id, stream);
+            app.next_client_id = id;
+            app.connect(stream).unwrap();
             app.attach(id, false).unwrap();
             far_ends.push(far_end);
         }
@@ -754,6 +755,25 @@ mod tests {
         says_it_is(&mut app, 2, Some("a"));
         assert_eq!(shown_to(&app), [2]);
         assert_eq!(app.client_mut(2).unwrap().workspace, 7);
+    }
+
+    /// A program that asks and never reads the answers.
+    #[test]
+    fn answers_nobody_reads_do_not_hold_the_server_up() {
+        let (mut app, _rx) = App::for_test();
+        let (_far_end, mut stream) = UnixStream::pair().unwrap();
+        // As full as answers left unread make it.
+        stream.set_nonblocking(true).unwrap();
+        while std::io::Write::write(&mut stream, &[0; 4096]).is_ok() {}
+        stream.set_nonblocking(false).unwrap();
+        // Written to directly, it would hold the server up this long.
+        let direct = Some(Duration::from_secs(3));
+        stream.set_write_timeout(direct).unwrap();
+        let id = app.next_client_id;
+        app.connect(stream).unwrap();
+        let start = Instant::now();
+        app.handle(AppEvent::ClientMsg(id, ClientMsg::Request(Request::List)));
+        assert!(start.elapsed() < Duration::from_millis(500));
     }
 
     #[test]

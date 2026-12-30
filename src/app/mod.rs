@@ -1006,6 +1006,14 @@ impl Client {
     }
 }
 
+/// A connection to the server, attached or not. Written to only through its
+/// outbox: a program that asks and never reads the answer must not hold the
+/// server up either.
+struct Connection {
+    stream: UnixStream,
+    outbox: Outbox,
+}
+
 /// Collects what ratatui writes and sends it to the client as one
 /// `ServerMsg::Output` frame per flush.
 struct FrameSink {
@@ -1088,7 +1096,7 @@ pub struct App {
     /// `Ctrl+B d`, sent on by a session switch and given the clipboard.
     active: Option<ClientId>,
     /// Every open connection, attached or not, to answer requests on.
-    conns: HashMap<ClientId, UnixStream>,
+    conns: HashMap<ClientId, Connection>,
     /// How much of each connection waits in the queue, see `inflow`.
     inflows: HashMap<ClientId, std::sync::Arc<inflow::Inflow>>,
     /// Connections showing a pane elsewhere, see `Request::Tap`.
