@@ -366,6 +366,16 @@ enum Word<'a> {
 }
 
 impl Word<'_> {
+    /// Whether this is the machine `id` speaking for itself, or a decision
+    /// made here.
+    fn is_own(self, id: &str) -> bool {
+        match self {
+            Word::Here => true,
+            Word::Login(speaker) => speaker == id,
+            Word::Answer => false,
+        }
+    }
+
     /// `entry` as far as it counts, `None` if not at all.
     fn heard(self, entry: &Entry, now: u64) -> Option<Entry> {
         let mut entry = entry.clone();
@@ -399,20 +409,27 @@ impl Entry {
             || (self.at == other.at && other.address.is_empty() && !self.address.is_empty())
     }
 
-    /// Takes over what `entry`, of the same machine, knows better.
-    fn join(&mut self, entry: Entry) {
+    /// Takes over what `entry`, of the same machine, knows better. A key
+    /// known here gives way to another only if the machine says so itself
+    /// (`own`) or comes back in: with a key of its own under another one's
+    /// id, a machine taken out was still let in (#2063).
+    fn join(&mut self, entry: Entry, own: bool) {
         let wins = match (self.removed, entry.removed) {
             (true, false) => entry.let_in > self.at,
             (false, true) => entry.at >= self.let_in,
             _ => entry.beats(self),
         };
         if wins {
-            let key = std::mem::take(&mut self.key);
+            let known = std::mem::take(&mut self.key);
+            let may_change = own || (self.removed && !entry.removed);
+            let keep = !known.is_empty() && (!may_change || entry.key.is_empty());
+            let key = if keep { known } else { entry.key };
             let let_in = self.let_in.max(entry.let_in);
-            *self = Entry { let_in, ..entry };
-            if self.key.is_empty() {
-                self.key = key;
-            }
+            *self = Entry {
+                let_in,
+                key,
+                ..entry
+            };
         } else if self.removed == entry.removed && self.key.is_empty() {
             // Not newer, but a key where there was none: a gap, like an
             // address (the machine's own entry has it from the start).
@@ -452,7 +469,10 @@ fn merge(mine: &mut Vec<Entry>, theirs: &[Entry], word: Word) -> bool {
         .filter_map(|e| word.heard(e, now))
     {
         match mine.iter_mut().find(|m| m.key() == entry.key()) {
-            Some(m) => m.join(entry),
+            Some(m) => {
+                let own = word.is_own(&entry.id);
+                m.join(entry, own);
+            }
             None => mine.push(entry),
         }
     }
@@ -466,12 +486,13 @@ fn merge(mine: &mut Vec<Entry>, theirs: &[Entry], word: Word) -> bool {
         };
         let key = named.key();
         let or = |new: String, old: &str| if new.is_empty() { old.to_owned() } else { new };
-        with_id.join(Entry {
+        let named = Entry {
             id: with_id.id.clone(),
             address: or(named.address, &with_id.address),
             user: or(named.user, &with_id.user),
             ..named
-        });
+        };
+        with_id.join(named, false);
         mine.retain(|e| e.key() != key);
     }
     mine.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
@@ -1418,5 +1439,40 @@ mod tests {
         heal_times(&mut entries, now);
         assert_eq!((entries[0].at, entries[0].let_in), (now, now));
         assert_eq!(entries[1].at, now + 60, "a clock a little ahead is left");
+    }
+
+    /// #2063: under carol's id bob's own key outlived his removal.
+    #[test]
+    fn a_known_key_changes_only_by_the_machines_own_word() {
+        let now = crate::persist::now();
+        let (old, new) = (
+            "ssh-ed25519 AAAAC3NzaC1lZDI1",
+            "ssh-ed25519 AAAAC3NzaC1lZDI2",
+        );
+        let carol = |key: &str, at| Entry {
+            key: key.into(),
+            let_in: at,
+            ..entry("carol", "c1", at)
+        };
+        let after = |mine: Entry, word| {
+            let mut mine = vec![mine];
+            merge(&mut mine, &[carol(new, now)], word);
+            mine.remove(0).key
+        };
+        let known = carol(old, now - 100);
+        assert_eq!(after(known.clone(), Word::Login("bob")), old);
+        assert_eq!(after(known.clone(), Word::Answer), old);
+        assert_eq!(after(known.clone(), Word::Login("c1")), new);
+        // Not known yet, or paired again after a removal.
+        assert_eq!(after(carol("", now - 100), Word::Login("bob")), new);
+        let mut out = known;
+        out.take_out(now - 50);
+        assert_eq!(after(out, Word::Login("bob")), new);
+        // By name only, it is still not carol who speaks.
+        let mut mine = vec![carol(old, now - 100)];
+        let mut named = carol(new, now);
+        named.id.clear();
+        merge(&mut mine, &[named], Word::Login("bob"));
+        assert_eq!((mine.len(), mine[0].key.as_str()), (1, old));
     }
 }

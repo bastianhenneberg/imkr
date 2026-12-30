@@ -326,6 +326,8 @@ with their keys, that is how pairing once is enough. After taking out a machine 
 more, look through <code>imkr hosts</code> and take out what you do not know.</p>
 <p><strong>What a paired machine may say.</strong> Names, ids, accounts, addresses and keys that come with a register
 are checked before they are kept, and once more before a line of <code>authorized_keys</code> is written.
+A key that is known here changes only when that machine itself logs in with another one, or when you
+take it out and pair it again; no other machine can put a key of its own under its name.
 Versions up to 0.21.227 did not: a paired machine could send a key with line breaks in it and so
 get a line without <code>restrict</code> and <code>command=</code>, a login of its own, which <code>hosts rm</code> did not take out.
 If a machine you do not trust was ever paired, look through <code>~/.ssh/authorized_keys</code> for lines you

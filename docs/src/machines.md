@@ -160,6 +160,8 @@ more, look through `imkr hosts` and take out what you do not know.
 
 **What a paired machine may say.** Names, ids, accounts, addresses and keys that come with a register
 are checked before they are kept, and once more before a line of `authorized_keys` is written.
+A key that is known here changes only when that machine itself logs in with another one, or when you
+take it out and pair it again; no other machine can put a key of its own under its name.
 Versions up to 0.21.227 did not: a paired machine could send a key with line breaks in it and so
 get a line without `restrict` and `command=`, a login of its own, which `hosts rm` did not take out.
 If a machine you do not trust was ever paired, look through `~/.ssh/authorized_keys` for lines you

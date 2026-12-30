@@ -90,6 +90,9 @@
   machine was let in, by a pairing or `imkr hosts add`, and a removal yields to nothing else; entries
   dated more than five minutes ahead are refused. **Note:** a machine you add again on one that still
   runs 0.21.227 or older stays out of the updated ones until that one is updated too.
+- **Security:** a paired machine can no longer put a key of its own under the name of another one, which
+  let it in even after `imkr hosts rm` (#2063). A known key changes only by the word of the machine it
+  belongs to, or when you pair that machine again after taking it out.
 
 ## 0.21.227 — 2026-12-30
 
