@@ -107,8 +107,9 @@ impl Outbox {
         self.queue(msg, LIMIT)
     }
 
-    /// Queues `msg` however much waits: for what is small and what the
-    /// client must not miss. Fails only when the client is gone.
+    /// Queues `msg` however much waits. Only for what is small, must not be
+    /// missed and is sent once, or once per frame: nothing else bounds it.
+    /// Fails only when the client is gone.
     pub(super) fn push_control(&self, msg: &ServerMsg) -> io::Result<()> {
         self.queue(msg, usize::MAX)
     }

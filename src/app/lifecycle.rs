@@ -26,7 +26,7 @@ use crate::workspace::Workspace;
 use super::images::ImagesNow;
 use super::{
     AgentStart, App, AppEvent, Client, ClientId, Mark, Mode, Popup, hosted_command, imkr_path,
-    marks_path, pane_inner, screen_layout, unix_now, view_command,
+    marks_path, outside, pane_inner, screen_layout, unix_now, view_command,
 };
 
 /// How often the server looks at agent states without other events.
@@ -1305,6 +1305,11 @@ impl App {
         client.drawn_at = Some(Instant::now());
         client.workspace = self.view(client.workspace);
         self.sidebar_tab = client.sidebar_tab;
+        if !std::mem::replace(&mut client.cleared, true) {
+            let mut clear = b"\x1b[H\x1b[2J".to_vec();
+            clear.extend(outside(client.size, self.screen));
+            client.send(&ServerMsg::Output(clear))?;
+        }
         client.terminal.draw(|frame| self.draw(frame))?;
         // The terminal window's title names the workspace and the pane.
         let title = self.window_title_text();

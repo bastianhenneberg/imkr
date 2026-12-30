@@ -21,7 +21,7 @@ use crate::upgrade;
 use super::inflow::{Counted, Inflow};
 use super::outbox::Outbox;
 use super::{
-    App, AppEvent, Client, ClientId, Connection, HookPanes, Mode, list_key_char, outside, unix_now,
+    App, AppEvent, Client, ClientId, Connection, HookPanes, Mode, list_key_char, unix_now,
 };
 
 /// Reads a moved window and the descriptors of its ptys that follow it on
@@ -346,6 +346,7 @@ impl App {
             window_title: String::new(),
             shown_images: HashMap::new(),
             resend_images: true,
+            cleared: true,
             images: Vec::new(),
             workspace: self.workspace,
             sidebar_tab: self.sidebar_tab,
@@ -690,17 +691,12 @@ impl App {
             if !all && !changed && client.terminal.get_frame().area() == screen {
                 continue;
             }
-            let mut out = b"\x1b[H\x1b[2J".to_vec();
-            out.extend_from_slice(&outside(client.size, screen));
             // Rebuilt rather than resized: resizing makes ratatui ask the tty
             // for its size. A new terminal draws everything again.
-            let rebuilt = client
-                .outbox
-                .push_control(&ServerMsg::Output(out))
-                .and_then(|()| Client::terminal_for(&client.outbox, screen));
-            match rebuilt {
+            match Client::terminal_for(&client.outbox, screen) {
                 Ok(terminal) => {
                     client.terminal = terminal;
+                    client.cleared = false;
                     client.shown_images.clear();
                     client.resend_images = true;
                 }
@@ -724,7 +720,7 @@ impl App {
 mod tests {
     use std::time::Duration;
 
-    use super::super::FAR_FRAME;
+    use super::super::{FAR_FRAME, outside};
     use super::*;
 
     /// An app with a client attached for each of `ids`, and the other ends
@@ -906,6 +902,38 @@ mod tests {
         let wait = Some(Duration::from_secs(5));
         far_ends[0].set_read_timeout(wait).unwrap();
         while ServerMsg::read_from(&mut far_ends[0]).unwrap().is_some() {}
+    }
+
+    /// What a new size has cleared goes with the next frame: a client that
+    /// reads nothing is not sent it for every size another terminal takes.
+    #[test]
+    fn a_client_behind_is_cleared_once_however_often_the_screen_changes() {
+        let (mut app, mut far_ends) = attached(&[1, 2]);
+        let size = |app: &mut App, id, cols, rows| {
+            let event = ClientMsg::Event(Event::Resize(cols, rows));
+            app.handle(AppEvent::ClientMsg(id, event));
+            app.render(true);
+        };
+        size(&mut app, 1, 380, 100);
+        for n in 0..200 {
+            size(&mut app, 2, 120 + n % 80, 40);
+        }
+        let wait = Some(Duration::from_millis(300));
+        far_ends[0].set_read_timeout(wait).unwrap();
+        let mut read = |app: &mut App| {
+            let mut all = Vec::new();
+            while let Ok(Some(ServerMsg::Output(bytes))) = ServerMsg::read_from(&mut far_ends[0]) {
+                all.extend(bytes);
+            }
+            app.render(true);
+            String::from_utf8(all).unwrap()
+        };
+        assert!(read(&mut app).len() < 1 << 20);
+        // The frame it gets now is for the size of today, on a clean screen.
+        let frame = read(&mut app);
+        assert_eq!(frame.matches("\x1b[H\x1b[2J").count(), 1);
+        let dots = String::from_utf8(outside(Rect::new(0, 0, 380, 100), app.screen)).unwrap();
+        assert!(frame.contains(&dots));
     }
 
     /// Its size made it the active client, with the sidebar tab shown now.

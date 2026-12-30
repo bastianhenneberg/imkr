@@ -938,6 +938,9 @@ struct Client {
     window_title: String,
     /// Images shown on the client now, by (image, placement), with where.
     shown_images: Placements,
+    /// Whether its terminal shows this screen only. If not, its next frame
+    /// clears it first: set by a new size of the screen, for however many.
+    cleared: bool,
     /// Send every image again: the client has none of them, or missed some.
     resend_images: bool,
     /// Image data that waits for the client's next frame.
