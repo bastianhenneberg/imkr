@@ -11,7 +11,7 @@
   transcript the screen decides as before. The inbox breaks long lines instead of cutting them off.
 - What `imkr msg`, a bee's report, a review or a note brings into an agent's terminal has no control
   characters any more: until now one in the text could end the paste or press a key there. The same
-  for what a contact sent (`imkr connect inbox`) and for the message log (`imkr mail`).
+  for the message log (`imkr mail`).
 - The inbox and the questions break lines by the columns they take: the end of a line in Chinese or
   with emoji was cut off.
 
