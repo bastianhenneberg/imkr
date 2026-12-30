@@ -256,4 +256,24 @@ mod tests {
         assert!(end.starts_with("…ä") && end.ends_with("THE-END"), "{end}");
         assert_eq!(end_of("one\n\n  two  \n"), "one\n  two  ");
     }
+
+    #[test]
+    fn a_wide_paragraph_is_seen_to_its_end_in_the_inbox() {
+        use ratatui::{Terminal, backend::TestBackend};
+        let mut app = app_with_closed_turn("wide");
+        let words = format!("{} THE-END", "世界和平".repeat(20));
+        let pane = app.panes.get_mut(&7).unwrap();
+        let path = pane.transcript.clone().unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, text.replace("All of it.", &words)).unwrap();
+        wait_until_read(pane);
+        app.agents.insert(7, (AgentState::Done, Instant::now()));
+        app.ws = crate::workspace::Workspace::new(7);
+        let mut terminal = Terminal::new(TestBackend::new(110, 40)).unwrap();
+        terminal
+            .draw(|frame| app.draw_inbox(frame, frame.area(), 0))
+            .unwrap();
+        let drawn = terminal.backend().to_string();
+        assert!(drawn.contains("THE-END"));
+    }
 }

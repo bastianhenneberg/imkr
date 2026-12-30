@@ -24,7 +24,7 @@ use super::{AgentAt, App, Boss, CrewRow, InboxAt, InboxId, Mode, Place, sat_u16,
 /// as it is: on a screen its spaces have a meaning.
 fn fitted(text: &str, width: usize) -> Vec<String> {
     let fit = |line: &str| {
-        if line.chars().count() <= width {
+        if crate::question::columns(line) <= width {
             vec![line.to_owned()]
         } else {
             crate::question::wrap(line, width, "")

@@ -339,30 +339,45 @@ pub fn one_line(text: &str, room: usize) -> String {
     format!("{}…", cut.trim_end())
 }
 
-/// `text` broken into lines of at most `width` characters, each starting
+/// How many columns of a terminal `text` takes.
+pub fn columns(text: &str) -> usize {
+    ratatui::text::Span::raw(text).width()
+}
+
+/// Where in `word` the part ends that fits `room` columns.
+fn fits_until(word: &str, room: usize) -> usize {
+    let mut used = 0;
+    let past = word.char_indices().find(|(at, c)| {
+        used += columns(&word[*at..*at + c.len_utf8()]);
+        used > room
+    });
+    past.map_or(word.len(), |(at, _)| at)
+}
+
+/// `text` broken into lines of at most `width` columns, each starting
 /// with `indent`; a word longer than a line is cut.
 pub fn wrap(text: &str, width: usize, indent: &str) -> Vec<String> {
-    let room = width.saturating_sub(indent.chars().count()).max(8);
+    let room = width.saturating_sub(columns(indent)).max(8);
     let mut lines = Vec::new();
     let mut line = String::new();
     for word in text.split_whitespace() {
-        let mut word: String = word.to_owned();
-        while word.chars().count() > room {
+        let mut word = word;
+        while columns(word) > room {
             if !line.is_empty() {
                 lines.push(std::mem::take(&mut line));
             }
-            let head: String = word.chars().take(room).collect();
-            word = word.chars().skip(room).collect();
-            lines.push(head);
+            let (head, rest) = word.split_at(fits_until(word, room));
+            lines.push(head.to_owned());
+            word = rest;
         }
-        let len = line.chars().count();
-        if len > 0 && len + 1 + word.chars().count() > room {
+        let len = columns(&line);
+        if len > 0 && len + 1 + columns(word) > room {
             lines.push(std::mem::take(&mut line));
         }
         if !line.is_empty() {
             line.push(' ');
         }
-        line.push_str(&word);
+        line.push_str(word);
     }
     if !line.is_empty() || lines.is_empty() {
         lines.push(line);
