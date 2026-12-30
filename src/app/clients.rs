@@ -868,4 +868,48 @@ mod tests {
         says_it_is(&mut app, 2, Some("a"));
         assert_eq!(app.client_mut(2).unwrap().workspace, 7);
     }
+
+    /// What client 1 is told when it is sent on to session `other`, with
+    /// `waiting` bytes it has not read yet.
+    fn told_when_sent_on(waiting: usize) -> Vec<ServerMsg> {
+        let (mut app, mut far_ends) = attached(&[1, 2]);
+        let large = ServerMsg::Output(vec![b'x'; waiting]);
+        app.clients[0].send(&large).unwrap();
+        app.active = Some(1);
+        app.switch_session("other".into());
+        assert_eq!(shown_to(&app), [2]);
+        let wait = Some(Duration::from_millis(500));
+        far_ends[0].set_read_timeout(wait).unwrap();
+        std::iter::from_fn(|| ServerMsg::read_from(&mut far_ends[0]).ok().flatten()).collect()
+    }
+
+    #[test]
+    fn a_client_sent_on_is_told_the_session() {
+        let told = told_when_sent_on(1 << 20);
+        assert!(matches!(told.last(), Some(ServerMsg::Switch(name)) if name == "other"));
+    }
+
+    /// One that cannot be told is cut off, not left on its last picture.
+    #[test]
+    fn a_client_too_far_behind_to_be_sent_on_is_disconnected() {
+        let start = Instant::now();
+        assert!(told_when_sent_on(5 << 20).is_empty());
+        // Its connection ended: nothing was waited for.
+        assert!(start.elapsed() < Duration::from_millis(400));
+    }
+
+    /// Its size made it the active client, with the sidebar tab shown now.
+    #[test]
+    fn a_client_that_comes_back_shows_its_sidebar_tab_again() {
+        let (mut app, _far_ends) = attached(&[1, 2]);
+        says_it_is(&mut app, 1, Some("a"));
+        let (before, other) = (app.sidebar_tab, crate::sidebar::Tab::Git);
+        assert_ne!(before, other);
+        app.client_mut(1).unwrap().sidebar_tab = other;
+        let size = Event::Resize(80, 24);
+        app.handle(AppEvent::ClientMsg(2, ClientMsg::Event(size)));
+        says_it_is(&mut app, 2, Some("a"));
+        assert_eq!(app.client_mut(2).unwrap().sidebar_tab, other);
+        assert_eq!(app.sidebar_tab, other);
+    }
 }
