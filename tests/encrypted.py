@@ -3,15 +3,15 @@
 someone in between gets.
 
 Run: cargo build && python3 tests/encrypted.py [--old IMKR] [BINARY]
-(about a minute). Needs Linux, `unshare`, `ip` and `openssl`.
+(about half a minute). Needs Linux, `unshare`, `ip` and `openssl`.
 
 Each scenario runs by itself in a network namespace of its own, where
 100.64.9.x (as in a VPN) and 192.168.77.x (as in a LAN) are on `lo`:
 nothing reaches a real machine, and every byte is captured. The worlds have
 their own HOME, state, runtime directory, config and authorized_keys, a fake
 notify-send and no D-Bus. An imkr up to 0.21.227 as BINARY fails `machines`,
-`between`, `contacts`, `page` and `port`. With `--old` such an imkr meets
-the new one, in `older`.
+`between`, `contacts`, `page` and `port`; five tries per code it had already.
+With `--old` such an imkr meets the new one, in `older`.
 """
 import glob
 import http.client
@@ -412,6 +412,25 @@ def contacts(new, _old):
     check(len(state(a, "contacts.json")) == 1, "and no contact came of it")
 
 
+def guesses(new, _old):
+    """Five wrong codes end a pairing and an invitation."""
+    a = world(new, "alice", A, f'remote = true\nremote_listen = "{A}:4657"\n')
+    b = world(new, "bob", B, f'remote = true\nremote_listen = "{B}:4657"\n')
+    serve_remote(a, b)
+    p, (address, code) = pairing(a, "--listen", f"{A}:4700")
+    said = imkr(a, "connect", "invite").said
+    url, invited = next(li.split()[-2:] for li in said.splitlines() if "connect join" in li)
+    for i in range(5):
+        check(p.poll() is None and state(a, "contact-invite.json"), f"open after {i} wrong codes")
+        imkr(b, "hosts", "join", address, "ZZZZ-ZZZZ-ZZZZ"[:len(code)])
+        imkr(b, "connect", "join", url, "ZZZZ-ZZZZ-ZZZZ"[:len(invited)])
+    p.wait(10)
+    check(p.returncode != 0 and not lets_in(a), "the pairing ended")
+    check(imkr(b, "hosts", "join", address, code).returncode != 0, "its right code is too late")
+    done = imkr(b, "connect", "join", url, invited)
+    check("no invitation is open" in done.said, f"and that of the invitation: {done.said}")
+
+
 def page(new, _old):
     """Where the plain page is served."""
     a = world(new, "alice", LAN, f'remote = true\nremote_listen = "{LAN}:4657"\n')
@@ -461,7 +480,7 @@ def older(new, old):
     p.kill()
 
 
-SCENARIOS = {f.__name__: f for f in (machines, between, contacts, page, port, older)}
+SCENARIOS = {f.__name__: f for f in (machines, between, contacts, guesses, page, port, older)}
 
 
 def inside(name, new, old):
