@@ -345,13 +345,16 @@ impl Entry {
 }
 
 /// Joins `theirs` into `mine`: every machine of both, the newer entry of
-/// each. An entry known only by name gives way to one with an id under
+/// each; none that is not sound (#2058). An entry known only by name gives way to one with an id under
 /// that name, after handing it what it says if it is the newer (a removal
 /// by hand before the id was known still removes). True if `mine`
 /// changed.
 pub fn merge(mine: &mut Vec<Entry>, theirs: &[Entry]) -> bool {
     let before = mine.clone();
-    for entry in theirs.iter().filter(|e| !e.name.is_empty()) {
+    for entry in theirs
+        .iter()
+        .filter(|e| !e.name.is_empty() && crate::pairing::is_sound(e))
+    {
         match mine.iter_mut().find(|m| m.key() == entry.key()) {
             Some(m) if entry.beats(m) => {
                 let key = std::mem::take(&mut m.key);
@@ -398,9 +401,12 @@ fn register_file() -> Result<PathBuf> {
     Ok(dir()?.join("register.json"))
 }
 
-/// The machines of the register, removed ones included.
+/// The machines of the register, removed ones included. Only sound
+/// entries: an imkr up to 0.21.227 kept whatever came (#2058).
 pub fn register() -> Vec<Entry> {
-    read_json(register_file())
+    let mut entries: Vec<Entry> = read_json(register_file());
+    entries.retain(crate::pairing::is_sound);
+    entries
 }
 
 /// Changes the register under a lock: servers and `imkr ls --json` started

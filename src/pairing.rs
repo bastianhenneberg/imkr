@@ -243,16 +243,53 @@ fn parse_line(line: &str) -> Option<Line<'_>> {
     })
 }
 
-/// The line imkr writes for the machine `id` with `key`.
-fn managed_line(gate: &str, id: &str, key: &str, name: &str) -> String {
+/// Whether `text` holds nothing but letters, digits, `-`, `_` and `.`.
+fn plain(text: &str) -> bool {
+    text.chars()
+        .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+}
+
+/// Whether `id` may name a machine: it stands in a command line.
+fn is_machine_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && plain(id)
+}
+
+/// Whether `key` is a public key and nothing else, `TYPE BASE64`.
+fn is_public_key(key: &str) -> bool {
+    public_key(key).as_deref() == Some(key)
+}
+
+/// Whether `entry` may be in the register. What it says ends up in
+/// `authorized_keys`, in the list of hosts (a line each) and among ssh's
+/// arguments, so a line break or a leading `-` in it could let someone in
+/// or run something here (#2058). Entries come from other machines, also
+/// from one that may do no more than `imkr gate` lets it.
+pub fn is_sound(entry: &Entry) -> bool {
+    let argument = |text: &str| {
+        text.len() <= 255 && !text.starts_with('-') && !text.chars().any(char::is_control)
+    };
+    let word = |text: &str| argument(text) && !text.contains(char::is_whitespace);
+    argument(&entry.name)
+        && (entry.id.is_empty() || is_machine_id(&entry.id))
+        && word(&entry.address)
+        && word(&entry.user)
+        && (entry.key.is_empty() || is_public_key(&entry.key))
+}
+
+/// The line imkr writes for the machine `id` with `key`; none unless both
+/// are what they should be, wherever they came from: anything else could
+/// end the line, and with it what restricts the key.
+fn managed_line(gate: &str, id: &str, key: &str, name: &str) -> Option<String> {
+    if !is_machine_id(id) || !is_public_key(key) {
+        return None;
+    }
     let gate = gate.replace('\\', "\\\\").replace('"', "\\\"");
     let name: String = name
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || "-_.".contains(*c))
         .collect();
-    format!("restrict,pty,command=\"{gate} gate {id}\" {key} {MARK}{id} {name}")
-        .trim_end()
-        .to_owned()
+    let line = format!("restrict,pty,command=\"{gate} gate {id}\" {key} {MARK}{id} {name}");
+    Some(line.trim_end().to_owned())
 }
 
 /// What `apply` did.
@@ -276,6 +313,10 @@ pub struct Wanted<'a> {
 /// a line of someone else's is not added again: ssh takes the first line
 /// with a key, so imkr's restricted one would change nothing.
 pub fn apply(text: &str, gate: &str, wanted: &[Wanted], removed: &[&str]) -> (String, Changes) {
+    let wanted: Vec<(&Wanted, String)> = wanted
+        .iter()
+        .filter_map(|w| Some((w, managed_line(gate, w.id, w.key, w.name)?)))
+        .collect();
     let mut changes = Changes::default();
     let mut out: Vec<String> = Vec::new();
     let mut placed: Vec<&str> = Vec::new();
@@ -292,13 +333,12 @@ pub fn apply(text: &str, gate: &str, wanted: &[Wanted], removed: &[&str]) -> (St
         };
         let want = wanted
             .iter()
-            .find(|w| w.id == id)
-            .filter(|w| !others.contains(&w.key.to_owned()));
+            .find(|(w, _)| w.id == id)
+            .filter(|(w, _)| !others.contains(&w.key.to_owned()));
         match want {
-            Some(w) if !removed.contains(&w.id) && !placed.contains(&w.id) => {
+            Some((w, new)) if !removed.contains(&w.id) && !placed.contains(&w.id) => {
                 placed.push(w.id);
-                let new = managed_line(gate, w.id, w.key, w.name);
-                if line.trim_end() == new {
+                if line.trim_end() == *new {
                     out.push(line.to_owned());
                 } else {
                     changes.added.push(w.name.to_owned());
@@ -307,15 +347,15 @@ pub fn apply(text: &str, gate: &str, wanted: &[Wanted], removed: &[&str]) -> (St
             }
             // Wanted with a key someone wrote by hand, taken out, or a
             // second line of the same machine.
-            Some(w) => changes.removed.push(w.name.to_owned()),
-            None if removed.contains(&id.as_str()) || wanted.iter().any(|w| w.id == id) => {
+            Some((w, _)) => changes.removed.push(w.name.to_owned()),
+            None if removed.contains(&id.as_str()) || wanted.iter().any(|(w, _)| w.id == id) => {
                 changes.removed.push(id.clone());
             }
             // A machine imkr does not know of now: not imkr's to judge.
             None => out.push(line.to_owned()),
         }
     }
-    for w in wanted {
+    for (w, line) in wanted {
         if placed.contains(&w.id) || removed.contains(&w.id) {
             continue;
         }
@@ -326,7 +366,7 @@ pub fn apply(text: &str, gate: &str, wanted: &[Wanted], removed: &[&str]) -> (St
         if out.last().is_some_and(|l| !l.ends_with('\n')) {
             out.push("\n".to_owned());
         }
-        out.push(format!("{}\n", managed_line(gate, w.id, w.key, w.name)));
+        out.push(format!("{line}\n"));
         changes.added.push(w.name.to_owned());
     }
     (out.concat(), changes)
@@ -646,27 +686,19 @@ fn host_keys() -> Vec<String> {
 /// Checks what the other side sent before any of it is taken.
 fn checked(hello: &Hello) -> Result<String, String> {
     let name: String = hello.name.trim().to_owned();
-    let plain = |s: &str| {
-        s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
-    };
-    if name.is_empty() || name.len() > 64 || !plain(&name) {
+    if name.is_empty() || name.len() > 64 || name.starts_with('-') || !plain(&name) {
         return Err("bad name".into());
     }
-    if hello.id.is_empty() || hello.id.len() > 64 || !plain(&hello.id) {
+    if !is_machine_id(&hello.id) {
         return Err("bad machine id".into());
     }
     if hello.id == crate::protocol::machine_id() {
         return Err("that is this machine".into());
     }
-    if !hello
-        .user
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
-    {
+    if !plain(&hello.user) || hello.user.starts_with('-') {
         return Err("bad user".into());
     }
-    if public_key(&hello.key).as_deref() != Some(hello.key.as_str()) {
+    if !is_public_key(&hello.key) {
         return Err("bad key".into());
     }
     // Two machines may call themselves the same (two `omarchy`s).
@@ -990,6 +1022,62 @@ mod tests {
         let (again, changes) = apply(&out, "/bin/imkr", &[want("aa11", "laptop", KEY_A)], &[]);
         assert_eq!(again, out);
         assert_eq!(changes, Changes::default());
+    }
+
+    /// #2058: each of these once wrote a line that lets in without the gate.
+    #[test]
+    fn a_line_is_written_only_for_a_plain_id_and_a_plain_key() {
+        let ends_the_line = format!("{KEY_A} a\n{KEY_B} evil\n{KEY_A}");
+        let ends_the_command = format!("x\" {KEY_B} ");
+        let text = format!("{KEY_A} imkr@laptop\n");
+        for (id, key) in [
+            ("aa11", ends_the_line.as_str()),
+            ("aa11", "ssh-ed25519"),
+            ("aa11", ""),
+            ("aa\n11", KEY_B),
+            (ends_the_command.as_str(), KEY_B),
+            ("", KEY_B),
+        ] {
+            let (out, changes) = apply(&text, "/bin/imkr", &[want(id, "x", key)], &[]);
+            assert_eq!(out, text, "{id:?} {key:?}");
+            assert_eq!(changes, Changes::default());
+        }
+    }
+
+    #[test]
+    fn a_register_entry_holds_no_line_break_and_no_option() {
+        let entry = || Entry {
+            name: "Bastians Büro".into(),
+            id: "aa11".into(),
+            address: "fd00::1%eth0".into(),
+            user: "CORP\\bob".into(),
+            key: KEY_A.into(),
+            ..Entry::default()
+        };
+        assert!(is_sound(&entry()));
+        let named = Entry {
+            name: "nas".into(),
+            ..Entry::default()
+        };
+        assert!(is_sound(&named), "known only by name yet");
+        type Change = fn(&mut Entry);
+        let bad: [(&str, Change); 10] = [
+            ("two lines of name", |e| e.name = "a\nb".into()),
+            ("an option as name", |e| e.name = "-oProxyCommand=x".into()),
+            ("an endless name", |e| e.name = "x".repeat(256)),
+            ("two lines of id", |e| e.id = "a\nb".into()),
+            ("a quote in the id", |e| e.id = "a\" ssh-rsa".into()),
+            ("two words of address", |e| e.address = "a b".into()),
+            ("an option as address", |e| e.address = "-oX=y".into()),
+            ("an option as account", |e| e.user = "-oX=y".into()),
+            ("two lines of key", |e| e.key = format!("{KEY_A}\n{KEY_B}")),
+            ("a key with a comment", |e| e.key = format!("{KEY_A} me")),
+        ];
+        for (what, change) in bad {
+            let mut entry = entry();
+            change(&mut entry);
+            assert!(!is_sound(&entry), "{what}");
+        }
     }
 
     #[test]
