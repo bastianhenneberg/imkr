@@ -85,8 +85,8 @@ pub(super) fn watch_places(places: Arc<Mutex<Places>>, hosts: Arc<Mutex<Vec<Stri
 /// A server's look at the feed, kept between rounds.
 #[derive(Default)]
 struct Reader {
-    /// The file's time and size when last read, and what it held.
-    seen: Option<(std::time::SystemTime, u64)>,
+    /// The file as last looked at, and what the feed was then.
+    seen: crate::seen::Contents,
     last: Option<Found>,
     /// What changes what counts of `last`: whether the one asking keeps
     /// up with the sessions here, whether the hosts are old.

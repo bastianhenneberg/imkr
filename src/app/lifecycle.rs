@@ -214,12 +214,13 @@ impl App {
     ) -> App {
         let body = screen_layout(DEFAULT_SCREEN, &config.bars, &config.spacing).body;
         let sidebar_width_path = persist::sidebar_width_path().ok();
-        let (sidebar_set, sidebar_set_seen) = sidebar_width_path
+        let mut sidebar_set_seen = crate::seen::Contents::default();
+        let sidebar_held = sidebar_width_path
             .as_deref()
-            .map_or((None, None), super::sidebar_view::read_sidebar_width);
-        let sidebar_view_set = sidebar_width_path
-            .as_deref()
-            .and_then(persist::SidebarSessions::load);
+            .and_then(|path| sidebar_set_seen.changed(path))
+            .unwrap_or_default();
+        let sidebar_set = persist::SidebarWidth::parse(&sidebar_held);
+        let sidebar_view_set = persist::SidebarSessions::parse(&sidebar_held);
 
         App {
             desktop: crate::desktop::Queue::default(),
@@ -389,7 +390,7 @@ impl App {
         app.sidebar_width_path = None;
         app.sidebar_set = None;
         app.sidebar_view_set = None;
-        app.sidebar_set_seen = None;
+        app.sidebar_set_seen = crate::seen::Contents::default();
         (app, rx)
     }
 

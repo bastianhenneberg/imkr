@@ -956,8 +956,23 @@ mod sidebar_width_tests {
         assert_eq!(other.sidebar_width(), sidebar::DEFAULT_WIDTH);
         other.follow_sidebar_file();
         assert_eq!(other.sidebar_width(), 42);
-        let (set, _) = super::super::sidebar_view::read_sidebar_width(&path);
-        assert_eq!(set.map(|s| s.width), Some(42));
+        assert_eq!(SidebarWidth::load(&path).map(|s| s.width), Some(42));
+    }
+
+    /// Two widths kept within one tick of the kernel's clock, as long as
+    /// each other in the file: the second one is taken up as well.
+    #[test]
+    fn a_width_set_again_in_the_same_tick_is_taken_up() {
+        let path = kept_in("tick");
+        let mut one = app_on(Side::Right, &path);
+        let mut other = app_on(Side::Right, &path);
+        one.set_sidebar_width(42, true);
+        other.follow_sidebar_file();
+        assert_eq!(other.sidebar_width(), 42);
+        let text = std::fs::read_to_string(&path).unwrap();
+        crate::seen::rewrite_unnoticed(&path, &text.replace("42", "46"));
+        other.follow_sidebar_file();
+        assert_eq!(other.sidebar_width(), 46);
     }
 
     /// `a` in the sidebar and a click on the session tree's heading switch

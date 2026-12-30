@@ -1,7 +1,7 @@
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -16,13 +16,6 @@ use crate::sidebar;
 
 use super::places::KnownHosts;
 use super::{Action, App, Boss, Mode, Place, hosted_command, root_hosts, tilde, tree_order};
-
-/// The sidebar's width set by hand as kept at `path`, and when that file
-/// last changed.
-pub(super) fn read_sidebar_width(path: &Path) -> (Option<SidebarWidth>, Option<SystemTime>) {
-    let changed = std::fs::metadata(path).and_then(|m| m.modified()).ok();
-    (SidebarWidth::load(path), changed)
-}
 
 /// The sessions on the client's machine, with their agents if the client
 /// sent them, else just by name, as clients from before do.
@@ -272,9 +265,10 @@ impl App {
         let Some(path) = self.sidebar_width_path.clone() else {
             return;
         };
-        match set.save(&path) {
-            Ok(()) => self.sidebar_set_seen = read_sidebar_width(&path).1,
-            Err(e) => self.flash = Some(format!("sidebar view not kept: {e:#}")),
+        // Read back at the next upkeep like another session's change, with
+        // whatever one wrote meanwhile.
+        if let Err(e) = set.save(&path) {
+            self.flash = Some(format!("sidebar view not kept: {e:#}"));
         }
     }
 
@@ -343,9 +337,8 @@ impl App {
         if SidebarWidth::load(&path) == Some(set) {
             return;
         }
-        match set.save(&path) {
-            Ok(()) => self.sidebar_set_seen = read_sidebar_width(&path).1,
-            Err(e) => self.flash = Some(format!("sidebar width not kept: {e:#}")),
+        if let Err(e) = set.save(&path) {
+            self.flash = Some(format!("sidebar width not kept: {e:#}"));
         }
     }
 
@@ -358,11 +351,9 @@ impl App {
         let Some(path) = &self.sidebar_width_path else {
             return;
         };
-        let (set, changed) = read_sidebar_width(path);
-        if changed != self.sidebar_set_seen {
-            self.sidebar_set = set;
-            self.sidebar_view_set = SidebarSessions::load(path);
-            self.sidebar_set_seen = changed;
+        if let Some(held) = self.sidebar_set_seen.changed(path) {
+            self.sidebar_set = SidebarWidth::parse(&held);
+            self.sidebar_view_set = SidebarSessions::parse(&held);
         }
     }
 

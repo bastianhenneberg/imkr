@@ -51,6 +51,7 @@ mod review;
 mod reviewer;
 mod roles;
 mod screen;
+mod seen;
 mod server;
 mod settings;
 mod shapes;

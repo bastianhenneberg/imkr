@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::persist;
 use crate::protocol;
+use crate::seen::Contents;
 
 /// Every other machine with its sessions, or why they could not be listed.
 pub type HostSessions = Vec<(
@@ -156,22 +157,14 @@ impl Feed {
             return None;
         }
         Some(
-            self.changed(&mut None)?
+            self.changed(&mut Contents::default())?
                 .counting(self.local_fresh(), unix_now()),
         )
     }
 
-    /// What the file holds, if it changed since `seen` (its time and size
-    /// when last read).
-    pub fn changed(&self, seen: &mut Option<(SystemTime, u64)>) -> Option<Found> {
-        let meta = std::fs::metadata(&self.file).ok()?;
-        let stamp = (meta.modified().ok()?, meta.len());
-        if *seen == Some(stamp) {
-            return None;
-        }
-        let found = serde_json::from_slice(&std::fs::read(&self.file).ok()?).ok()?;
-        *seen = Some(stamp);
-        Some(found)
+    /// What the file holds, if that changed since it was last `seen`.
+    pub fn changed(&self, seen: &mut Contents) -> Option<Found> {
+        serde_json::from_slice(&seen.changed(&self.file)?).ok()
     }
 }
 
@@ -192,7 +185,7 @@ pub fn latest() -> Option<Found> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Feed, Found};
+    use super::{Contents, Feed, Found};
     use crate::protocol::SessionInfo;
     use std::io::Read;
     use std::os::fd::AsRawFd;
@@ -285,7 +278,7 @@ mod tests {
     #[test]
     fn the_feed_is_read_once_per_change() {
         let feed = Feed::at(&world("feed-read"));
-        let (mut last, mut seen) = (String::new(), None);
+        let (mut last, mut seen) = (String::new(), Contents::default());
         assert!(feed.changed(&mut seen).is_none());
         let mut found = Found {
             local: Some(vec![SessionInfo {
@@ -302,6 +295,23 @@ mod tests {
         found.tailnet = Some(vec!["laptop".into()]);
         feed.publish(&found, &mut last);
         assert!(feed.changed(&mut seen) == Some(found));
+    }
+
+    /// Written twice within one tick of the kernel's clock, the second time
+    /// as long as the first: read again all the same.
+    #[test]
+    fn a_feed_written_again_in_the_same_tick_is_read() {
+        let feed = Feed::at(&world("feed-tick"));
+        let found = |name: &str| Found {
+            tailnet: Some(vec![name.into()]),
+            ..Found::default()
+        };
+        feed.publish(&found("laptop"), &mut String::new());
+        let mut seen = Contents::default();
+        assert!(feed.changed(&mut seen) == Some(found("laptop")));
+        let text = serde_json::to_string(&found("tablet")).unwrap();
+        crate::seen::rewrite_unnoticed(&feed.file, &text);
+        assert!(feed.changed(&mut seen) == Some(found("tablet")));
     }
 
     /// A watcher that hangs: the sessions here stop counting once it has

@@ -225,7 +225,12 @@ impl SidebarWidth {
 
     /// Reads it from `path`; `None` when it was never set or cannot be read.
     pub fn load(path: &Path) -> Option<Self> {
-        toml::from_str(&fs::read_to_string(path).ok()?).ok()
+        Self::parse(&fs::read(path).ok()?)
+    }
+
+    /// Reads it from what the file holds.
+    pub fn parse(held: &[u8]) -> Option<Self> {
+        toml::from_slice(held).ok()
     }
 
     /// Writes it to `path`, keeping what else the file holds, see
@@ -258,8 +263,14 @@ impl SidebarSessions {
     }
 
     /// Reads it from `path`; `None` when it was never set or cannot be read.
+    #[cfg(test)]
     pub fn load(path: &Path) -> Option<Self> {
-        toml::from_str(&fs::read_to_string(path).ok()?).ok()
+        Self::parse(&fs::read(path).ok()?)
+    }
+
+    /// Reads it from what the file holds.
+    pub fn parse(held: &[u8]) -> Option<Self> {
+        toml::from_slice(held).ok()
     }
 
     /// Writes it to `path`, keeping what else the file holds, see

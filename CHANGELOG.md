@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- What another session or the machine's watcher wrote is always taken up (#2051): two changes right after
+  each other could leave the same time of change on the file, before Linux 6.13 most of the time, and
+  imkr then went on showing the first one, of the sessions list as of the sidebar's width and view.
+
 ## 0.21.226 — 2026-12-30
 
 - What builds where (#12153): `imkr builds` shows the heavy runs of a build tool per machine and

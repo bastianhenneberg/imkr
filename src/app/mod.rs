@@ -39,7 +39,7 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use ratatui::backend::CrosstermBackend;
@@ -1232,9 +1232,9 @@ pub struct App {
     /// The machine the session tree's view "machine" shows, by its label
     /// there; `None` for this session's.
     sidebar_machine: Option<String>,
-    /// When the file at `sidebar_width_path` changed as last read or
-    /// written: another session's change shows up as a newer one.
-    sidebar_set_seen: Option<SystemTime>,
+    /// The file at `sidebar_width_path` as last read: another session's
+    /// change shows up as something else in it.
+    sidebar_set_seen: crate::seen::Contents,
     /// The Omarchy theme in use when the theme was last applied.
     followed: Option<theme::Stamp>,
     /// What was saved last, to write only when something changed.

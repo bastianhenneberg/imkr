@@ -28,6 +28,8 @@ sidebar, a server/client split over a Unix socket, and an optional phone view (`
   (code, save files, protocol, CLI JSON) it stays `workspace` for compatibility.
 - Locks: use `crate::locks::{Recover, RecoverRw}` (`lock_ok()`, `read_ok()`,
   `write_ok()`), never `lock().unwrap()` — a poisoned lock must not take the server down.
+- Whether a file changed since the last look is asked through `src/seen.rs`, never by comparing
+  its modification time: two writes within one tick of the kernel's clock leave the same one.
 - Every `unsafe` block carries a `// SAFETY:` comment; clippy denies undocumented ones.
 - Nothing secret on a command line: argv is readable by every account on the machine.
   Pass message text and webhook addresses on stdin.
