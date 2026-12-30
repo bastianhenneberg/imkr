@@ -1392,3 +1392,38 @@ fn a_page_fits_a_frame_however_long_its_answer() {
     let all = 15 * (1 + 255 * 1024) + 14 * "\n\n".len();
     assert_eq!(answer.text.len() + answer.cut, all);
 }
+
+/// More lines were gone back over than are remembered. The line gone back to
+/// is the very last before the first page, and comes after the second one.
+#[test]
+fn older_pages_end_when_more_was_taken_back_than_is_remembered() {
+    let mut t = Transcript::new("far-back-lines");
+    t.asked("first");
+    let early = t.said("early answer", "end_turn");
+    for n in 0..10_050 {
+        t.said(&format!("later {n}"), "end_turn");
+    }
+    let back = t.line(
+        json!({"type": "user", "origin": {"kind": "human"}, "parentUuid": early,
+        "message": {"content": "back"}}),
+    );
+    let read = Conversation::latest(&t.path).unwrap();
+    let order = read.held.entry(&back).unwrap().order;
+    let (told, pages) = std::sync::mpsc::channel();
+    // On a thread of its own: it once read on for ever.
+    std::thread::spawn(move || {
+        let page = |before: u64| {
+            read.ask(&Query {
+                before: Some(before),
+                ..Query::default()
+            })
+        };
+        let first = page(order);
+        let second = first.entries.last().map(|entry| page(entry.order));
+        told.send([first.entries, second.unwrap_or_default().entries])
+    });
+    let pages = pages
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .expect("still reading");
+    assert_eq!(pages.map(|entries| entries.len()), [2, 1]);
+}

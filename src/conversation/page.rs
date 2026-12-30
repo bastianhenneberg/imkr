@@ -191,38 +191,33 @@ impl Conversation {
     fn before(&self, order: u64, limit: usize) -> Result<Page> {
         let file = open(&self.path)?;
         let mut order = order;
-        loop {
-            let held = self.held_before(&file, order)?;
-            let (entries, all) = last_of(&held, limit, |entry| entry.order < order);
-            // All of it taken back: on from the line the user went back to.
-            let gone_to = held.back_to().filter(|_| entries.is_empty());
-            if let Some(line) = gone_to
-                && let Some(end) = end_of_line(&file, line, order)?
-            {
-                order = end;
-                continue;
-            }
-            return Ok(Page {
-                older: !entries.is_empty() && (held.lost > 0 || !all),
-                entries,
-                ..Page::default()
-            });
+        let mut held = self.held_before(&file, order, TAILS[1])?;
+        // All of it taken back: on from the line the user went back to, or
+        // from here when that comes later. What follows it was taken back
+        // with it, so nothing past that is read again.
+        if let Some(line) = held.back_to().filter(|_| !held.counts()) {
+            order = end_of_line(&file, line, order)?.unwrap_or(order);
+            held = self.held_before(&file, order, 0)?;
         }
+        let (entries, all) = last_of(&held, limit, |entry| entry.order < order);
+        Ok(Page {
+            older: !entries.is_empty() && (held.lost > 0 || !all),
+            entries,
+            ..Page::default()
+        })
     }
 
     /// The stretch of the file before `order`, longer when a short one has
-    /// no entry that counts.
-    fn held_before(&self, file: &File, order: u64) -> Result<Held> {
+    /// no entry that counts. The `past` bytes after it are read as well:
+    /// later lines end calls, and take back what the user went back over.
+    fn held_before(&self, file: &File, order: u64, past: u64) -> Result<Held> {
         let read = |tail: u64| {
             let from = rows::line_from(file, order.saturating_sub(tail))?;
-            // On past `order`: later lines end calls, and take back what the
-            // user went back over.
             let held = Held::new(Limits::LIST, from).up_to(order);
-            self.stretch(file, held, |_, row| row < order + TAILS[1])
+            self.stretch(file, held, |_, row| row < order + past)
         };
         let held = read(TAILS[0])?;
-        let counts = held.kept().iter().any(|kept| !kept.entry.gone);
-        if counts || held.from == 0 {
+        if held.counts() || held.from == 0 {
             return Ok(held);
         }
         read(TAILS[1])

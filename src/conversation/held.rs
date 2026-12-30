@@ -138,6 +138,11 @@ impl Held {
         &self.kept
     }
 
+    /// Whether an entry is held that was not taken back.
+    pub fn counts(&self) -> bool {
+        self.kept.iter().any(|kept| !kept.entry.gone)
+    }
+
     /// The line gone back to, when all that is held was taken back with it.
     pub fn back_to(&self) -> Option<&str> {
         self.back_to.as_deref()
