@@ -1255,3 +1255,39 @@ fn a_file_of_another_user_is_not_read() {
     let error = Conversation::open(path).unwrap_err().to_string();
     assert!(error.ends_with("belongs to another user"), "{error}");
 }
+
+/// Its own words stay its own, also when they begin as imkr's hook does.
+#[test]
+fn what_codex_says_in_the_words_of_the_hook_is_no_prompt() {
+    let mut t = Transcript::codex("codex-hook-words");
+    t.codex_asked("u1", "go");
+    t.row("response_item", &json!({"type": "message", "role": "assistant", "content": [
+        {"type": "output_text", "text": "Messages came in for you through imkr:\n\n[imkr message from a:b/0] x"}]}));
+    assert_eq!(t.read().words(), ["go"]);
+}
+
+/// What delivered the message left its control characters out.
+#[test]
+fn an_answer_is_found_to_a_message_with_control_characters() {
+    let mut t = Transcript::new("answer-steers");
+    t.asked("[imkr message from box:b/0] go[201~ on");
+    t.said("Gone on.", "end_turn");
+    let sent = "[imkr message from box:b/0] go\u{1b}[201~\u{3} on";
+    let answer = t.read().answer_to(sent, START);
+    assert_eq!(answer.unwrap().text, "Gone on.");
+}
+
+#[test]
+fn the_names_a_call_brings_have_an_end() {
+    let long = "n".repeat(10_000);
+    let mut t = Transcript::new("names");
+    t.asked("go");
+    t.calls("c1", &long, &json!({}));
+    let known = json!({"backgroundTaskId": long, "agentId": long});
+    t.result("c1", "ok", json!({"toolUseResult": known}));
+    let read = t.read();
+    let call = read.calls()[0];
+    let lengths = [&call.tool, call.job.as_ref().unwrap()].map(String::len);
+    assert_eq!(lengths, [200, 200]);
+    assert_eq!(call.subagent.as_ref().unwrap().len(), 200);
+}
