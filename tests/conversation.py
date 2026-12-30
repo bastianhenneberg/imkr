@@ -106,7 +106,7 @@ results = []
 
 
 def check(label, ok, detail=''):
-    results.append(ok)
+    results.append(bool(ok))
     print(('PASS ' if ok else 'FAIL ') + label + ('' if ok else f'\n     {detail}'), flush=True)
 
 
