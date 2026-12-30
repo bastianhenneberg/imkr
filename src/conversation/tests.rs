@@ -1103,6 +1103,7 @@ fn a_transcript_rewritten_in_place_is_read_anew() {
     let mut t = Transcript::new("in-place");
     t.asked("old");
     let mut read = Conversation::latest(&t.path).unwrap();
+    let seen = read.ask(&Query::default()).cursor;
     std::fs::write(&t.path, "").unwrap();
     t.lines = 10;
     t.latest.clear();
@@ -1114,19 +1115,26 @@ fn a_transcript_rewritten_in_place_is_read_anew() {
         words,
         ["new one, and longer than the old one was", "new two"]
     );
+    let next = read.ask(&Query {
+        since: seen,
+        ..Query::default()
+    });
+    assert!(next.fresh, "a cursor of what stood there before");
 }
 
 #[test]
 fn the_users_own_words_about_imkr_stay_the_users() {
-    let mut t = Transcript::new("quote");
-    let words =
-        "Where does this come from: \"Messages came in for you through imkr\"?\n\nLook it up.";
-    t.asked(words);
-    let read = t.read();
-    let What::Prompt { by, text, .. } = &read.entries()[0].what else {
-        panic!("not a prompt");
-    };
-    assert_eq!((*by, text.as_str()), (By::User, words));
+    let asks = "Where does this come from: \"Messages came in for you through imkr\"?\n\nLook.";
+    let pastes = "Messages came in for you through imkr\n\n[imkr message from a:b/0] is what I saw";
+    for (n, words) in [asks, pastes].into_iter().enumerate() {
+        let mut t = Transcript::new(&format!("quote-{n}"));
+        t.asked(words);
+        let read = t.read();
+        let What::Prompt { by, text, .. } = &read.entries()[0].what else {
+            panic!("not a prompt");
+        };
+        assert_eq!((*by, text.as_str()), (By::User, words));
+    }
 }
 
 #[test]
@@ -1165,7 +1173,9 @@ fn a_page_fits_a_frame_however_many_files_a_call_changed() {
     let known = json!({"filePath": "d/".repeat(10_000), "structuredPatch": patch});
     t.result("far", "ok", json!({"toolUseResult": known}));
     let read = t.read_with(Limits::LIST);
-    assert_eq!(read.calls()[4].files[0].path.len(), 4096);
+    let calls = read.calls();
+    assert_eq!(calls[0].files.len(), Limits::LIST.files);
+    assert_eq!(calls[4].files[0].path.len(), 4096);
 }
 
 #[test]
