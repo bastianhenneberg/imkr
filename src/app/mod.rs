@@ -2493,6 +2493,25 @@ mod tests {
         assert!((0..6).all(|n| sent.contains(&format!("IMG{n:02}"))));
     }
 
+    /// The image that would be one too many to keep comes with the very
+    /// frame that sends them.
+    #[test]
+    fn images_kept_and_a_new_one_go_with_the_same_frame() {
+        let (mut app, mut far_end) = with_images("image-due");
+        app.render(true);
+        sent_to(&mut far_end);
+        let large = crate::protocol::ServerMsg::Output(vec![b'x'; 1 << 20]);
+        app.clients[0].send(&large).unwrap();
+        shows_large_image(&app, 0, 3 << 20);
+        app.render(true);
+        assert!(app.clients[0].images.len() > 3 << 20);
+        sent_to(&mut far_end);
+        shows_large_image(&app, 1, 3 << 20);
+        app.render(true);
+        let sent = sent_to(&mut far_end);
+        assert!(sent.contains("IMG00") && sent.contains("IMG01"));
+    }
+
     /// The first picture of a client: its images and its title in one go.
     #[test]
     fn a_client_with_large_images_gets_its_title_and_stays() {
