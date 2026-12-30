@@ -15,7 +15,9 @@ only the latest release is supported.
 - **Other machines (`imkr hosts`).** A paired machine reaches this one over ssh with a key
   that is pinned in `authorized_keys` to `imkr gate`. The gate rebuilds the command it was
   asked to run and runs it only if imkr itself would have written exactly that line, and it
-  refuses commands that change who gets in.
+  refuses commands that change who gets in. What it says about other machines (the register) is
+  checked when it is merged and again before a line of `authorized_keys` is written; up to
+  0.21.227 it was not, and a key with line breaks could add a line without the gate.
 - **Pairing machines and people (`imkr hosts pair`, `imkr connect invite`).** Always TLS 1.3; there
   is no plain-text way left and none to fall back to. The certificate is self-signed, and the
   12-character code (60 bits, ten minutes, five tries) proves it: both sides show
@@ -33,12 +35,12 @@ only the latest release is supported.
   signature, so whoever answers in the machine's place gets neither token nor keystroke. Plain HTTP
   from the app goes only to loopback and 100.64.0.0/10, for phones paired before TLS. A phone is
   paired once with a short code; the token is compared in constant time, at most 64 connections are
-  served and a request head has 20 s to arrive.
+  served and a request has 20 s to arrive, from the connection to the end of its head.
 - **What rests on the VPN.** 100.64.0.0/10 is taken for Tailscale or NetBird. Providers use the same
   range for carrier-grade NAT; imkr cannot tell them apart. In that range ssh takes a new machine's
   host key at the first connection (`accept-new`) unless a pairing brought it.
 - **Secrets on the command line.** None: message text and webhook addresses go to child
-  processes on stdin, because argv is readable by every account on the machine.
+  processes on stdin, a pairing code is typed when asked for, because argv is readable by every account on the machine.
 - **Releases.** `imkr upgrade` and `install.sh` refuse an archive without its `.sha256`
   or without a tool to check it, and curl follows no redirect away from HTTPS (`wget`, used
   where curl is missing, has no such option; the checksum comes from the same place). Plugins and

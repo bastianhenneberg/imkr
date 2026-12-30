@@ -199,7 +199,9 @@ encrypted connection to the right one. <code>imkr hosts pair</code> / <code>join
 <a href="machines.html">machines</a>) and <code>imkr connect invite</code> / <code>join</code> (other people,
 <a href="agents.html#other-peoples-imkrs">agents</a>) use the same one. The code is in <code>src/channel.rs</code>; this page
 says what goes over the wire, in the order it does, so that it can be checked without reading it.</p>
-<p>The one who shows the code is the <em>inviter</em>, the one who types it the <em>joiner</em>.</p>
+<p>The one who shows the code is the <em>inviter</em>, the one who types it the <em>joiner</em>. The code is typed when
+<code>join</code> asks for it or read from stdin, never an argument: command lines are readable by every account
+on the machine and stay in the shell's history.</p>
 <h2 id="the-parts">The parts</h2>
 <p>Nothing here is imkr's own cryptography, only standard parts from
 <a href="https://github.com/rustls/rustls">rustls</a> and
@@ -258,7 +260,8 @@ says what goes over the wire, in the order it does, so that it can be checked wi
    inviter compares. Wrong: <code>403</code>, and one of five tries is gone. A body that is no proof counts as
    a wrong one.</li>
 <li><strong>The inviter proves.</strong> Right: the answer is <code>{"proof": "…"}</code> with the inviter's own. The joiner
-   compares, and stops if it is wrong. The certificate from step 1 is now known to be the
+   compares, and stops if it is wrong. Until here nothing the other side says is shown, only imkr's
+   own words. The certificate from step 1 is now known to be the
    inviter's.</li>
 <li><strong>Exchange.</strong> The joiner opens a <em>second</em> connection, which it only takes with exactly that
    certificate, signature checked again. <code>POST /machine/join</code> carries the code, the machine's name, id,
@@ -283,7 +286,9 @@ says what goes over the wire, in the order it does, so that it can be checked wi
   helps against that; <code>imkr hosts</code> and <code>imkr connect</code> show who is paired.</li>
 </ul>
 <p>The rounds take 0.12 s on a desktop processor with SHA instructions and 0.4 s on the same one without
-them (AMD Ryzen 7 5700G); both sides do them once per try. One exchange may take 20 s.</p>
+them (AMD Ryzen 7 5700G); both sides do them once per try. One exchange may take 20 s.
+A waiting <code>hosts pair</code> answers up to 64 connections at once, 16 of one address, so one that stays
+silent keeps nobody out; the codes in them are judged one after the other, as one count.</p>
 <h2 id="older-versions">Older versions</h2>
 <p>An imkr up to 0.21.227 paired over plain HTTP. There is no way back to that, on either side:</p>
 <ul>

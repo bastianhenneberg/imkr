@@ -80,7 +80,9 @@ included. A key or file that already exists under the new name wins; the old one
 only where nobody on the way can read it: on 127.0.0.1 and on a VPN address (100.64.0.0/10, inside
 WireGuard). If `remote_listen` or `--listen` names another address, the page stays on the VPN address
 (for `0.0.0.0`) or on 127.0.0.1, and imkr says so in the terminal, in `remote.log` and in `imkr remote
-pair`. The apps are not affected, they speak TLS. For the page elsewhere:
+pair`. The apps are not affected, they speak TLS. When the VPN comes up or goes, or the settings name
+other addresses, `imkr remote` moves there by itself within about ten seconds, and phones and pages
+connect again. For the page elsewhere:
 
 - `tailscale serve 4657`, or a reverse proxy with HTTPS of your own, in front of that address. That
   also lets a browser install the page as an app, which it does not do without HTTPS.
@@ -817,7 +819,7 @@ What it shows: a notification in the **ntfy app**, not in imkr's. It names machi
 agent (`workstation · php: claude needs you`), what the agent works on and, for a question or an
 error, the bottom of its screen; the kinds are the ones `[push] on` names (see
 [Push to the phone](#push-to-the-phone)). A tap opens the address in `link` (or `imkr remote`'s
-page) in the browser, not the pane in the imkr app.
+page, where it is served in the VPN) in the browser, not the pane in the imkr app.
 
 **Where it goes:** with `https://ntfy.sh/…` the whole text — names, what the agent works on, the
 bottom of its screen — goes through ntfy.sh, readable to its operator. With an ntfy server of

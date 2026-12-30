@@ -1558,8 +1558,8 @@ commands the same way, each once its new shell is at its prompt.</p>
 <p>Colleagues with their own imkr (their machine, their Claude account) can message your agents,
 and you theirs, without ssh to each other's machines. Both sides turn on <code>imkr remote</code>
 (<code>remote = true</code>) and pair once:</p>
-<pre><code class="language-bash">imkr connect invite                                           # you: prints a code, good for 10 minutes
-imkr connect join https://100.64.1.2:4658 ABCD-EFGH-JKLM      # they: what invite printed
+<pre><code class="language-bash">imkr connect invite                            # you: prints an address and a code, good for 10 minutes
+imkr connect join https://100.64.1.2:4658      # they: the address; it asks for the code
 imkr msg bob:api/claude &quot;Can you look at the login bug?&quot;
 </code></pre>
 <p>Messages go over TLS 1.3 to the port of the apps (4658), and each side talks only to the certificate
@@ -1570,8 +1570,8 @@ there (<a href="phone.html#for-the-apps-tls-with-the-machines-own-certificate">p
 <p><strong>Contacts from 0.21.227 and before</strong> were made and reached over plain HTTP. Nothing goes to them or
 comes from them any more until the two of you renew the contact once; a switch by itself would have
 to believe what an unprotected connection says. Name, trust and age stay:</p>
-<pre><code class="language-bash">imkr connect invite --renew bob                                   # you: bob is what you call them
-imkr connect join https://100.64.1.2:4658 ABCD-EFGH-JKLM --renew alice   # they: what they call you
+<pre><code class="language-bash">imkr connect invite --renew bob                                # you: bob is what you call them
+imkr connect join https://100.64.1.2:4658 --renew alice        # they: what they call you
 </code></pre>
 <p><code>imkr connect</code> marks the contacts that need it. After <code>imkr remote rotate-cert</code> the contacts refuse
 this machine as they should, and are renewed the same way. Contacts through AI Brain are not
@@ -1584,7 +1584,9 @@ imkr msg bob:api/claude &quot;Can you look at the login bug?&quot;
 </code></pre>
 <p>Every imkr with such a contact asks AI Brain every 30 seconds while it runs (<code>imkr connect fetch</code>
 does it now).</p>
-<p>A contact's name is the machine part of an address. Their messages wait until you accept them:
+<p>A contact's name is the machine part of an address, so nobody becomes a contact under the name of one
+of your machines: they get a number (<code>desktop-2</code>) or the name you give with <code>--name</code>. If a contact and
+a machine have the same name all the same, <code>imkr msg</code> refuses it until one of them has another. Their messages wait until you accept them:
 <code>imkr connect inbox</code>, <code>accept ID</code>, <code>decline ID</code>, or <code>Ctrl+B i</code>. <code>imkr connect trust NAME</code> types
 them in right away like your own, <code>untrust</code> asks again, <code>rm NAME</code> ends it. A contact can only
 send messages: no screens, no keys, no shell. Answers go back the same way, the message says

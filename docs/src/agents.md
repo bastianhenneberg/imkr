@@ -1272,8 +1272,8 @@ and you theirs, without ssh to each other's machines. Both sides turn on `imkr r
 (`remote = true`) and pair once:
 
 ```bash
-imkr connect invite                                           # you: prints a code, good for 10 minutes
-imkr connect join https://100.64.1.2:4658 ABCD-EFGH-JKLM      # they: what invite printed
+imkr connect invite                            # you: prints an address and a code, good for 10 minutes
+imkr connect join https://100.64.1.2:4658      # they: the address; it asks for the code
 imkr msg bob:api/claude "Can you look at the login bug?"
 ```
 
@@ -1288,8 +1288,8 @@ comes from them any more until the two of you renew the contact once; a switch b
 to believe what an unprotected connection says. Name, trust and age stay:
 
 ```bash
-imkr connect invite --renew bob                                   # you: bob is what you call them
-imkr connect join https://100.64.1.2:4658 ABCD-EFGH-JKLM --renew alice   # they: what they call you
+imkr connect invite --renew bob                                # you: bob is what you call them
+imkr connect join https://100.64.1.2:4658 --renew alice        # they: what they call you
 ```
 
 `imkr connect` marks the contacts that need it. After `imkr remote rotate-cert` the contacts refuse
@@ -1308,7 +1308,9 @@ imkr msg bob:api/claude "Can you look at the login bug?"
 Every imkr with such a contact asks AI Brain every 30 seconds while it runs (`imkr connect fetch`
 does it now).
 
-A contact's name is the machine part of an address. Their messages wait until you accept them:
+A contact's name is the machine part of an address, so nobody becomes a contact under the name of one
+of your machines: they get a number (`desktop-2`) or the name you give with `--name`. If a contact and
+a machine have the same name all the same, `imkr msg` refuses it until one of them has another. Their messages wait until you accept them:
 `imkr connect inbox`, `accept ID`, `decline ID`, or `Ctrl+B i`. `imkr connect trust NAME` types
 them in right away like your own, `untrust` asks again, `rm NAME` ends it. A contact can only
 send messages: no screens, no keys, no shell. Answers go back the same way, the message says

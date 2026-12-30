@@ -334,8 +334,8 @@ pane's directory or one above it; its tasks come from <code>ai-brain-harness auf
 imkr msg bob:api/claude &quot;Can you look at the login bug?&quot;
 </code></pre>
 <p>Where both can reach each other, encrypted from one imkr to the other:</p>
-<pre><code class="language-bash">imkr connect invite                                      # you: a code, ten minutes
-imkr connect join https://100.64.1.2:4658 ABCD-EFGH-JKLM # they
+<pre><code class="language-bash">imkr connect invite                         # you: an address and a code, ten minutes
+imkr connect join https://100.64.1.2:4658   # they; it asks for the code
 </code></pre>
 <p>Messages from a contact wait until accepted, in <code>Ctrl+B i</code> or <code>imkr connect inbox</code>.
 <code>imkr connect trust bob</code> types them in right away. A contact sends text only: no screens, no

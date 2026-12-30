@@ -6,7 +6,9 @@ encrypted connection to the right one. `imkr hosts pair` / `join` (your own mach
 [agents](agents.md#other-peoples-imkrs)) use the same one. The code is in `src/channel.rs`; this page
 says what goes over the wire, in the order it does, so that it can be checked without reading it.
 
-The one who shows the code is the *inviter*, the one who types it the *joiner*.
+The one who shows the code is the *inviter*, the one who types it the *joiner*. The code is typed when
+`join` asks for it or read from stdin, never an argument: command lines are readable by every account
+on the machine and stay in the shell's history.
 
 ## The parts
 
@@ -38,7 +40,8 @@ Proofs and codes are compared in constant time.
    inviter compares. Wrong: `403`, and one of five tries is gone. A body that is no proof counts as
    a wrong one.
 4. **The inviter proves.** Right: the answer is `{"proof": "…"}` with the inviter's own. The joiner
-   compares, and stops if it is wrong. The certificate from step 1 is now known to be the
+   compares, and stops if it is wrong. Until here nothing the other side says is shown, only imkr's
+   own words. The certificate from step 1 is now known to be the
    inviter's.
 5. **Exchange.** The joiner opens a *second* connection, which it only takes with exactly that
    certificate, signature checked again. `POST /machine/join` carries the code, the machine's name, id,
@@ -65,6 +68,8 @@ Afterwards machines talk over ssh, with the host keys from step 5. Contacts send
 
 The rounds take 0.12 s on a desktop processor with SHA instructions and 0.4 s on the same one without
 them (AMD Ryzen 7 5700G); both sides do them once per try. One exchange may take 20 s.
+A waiting `hosts pair` answers up to 64 connections at once, 16 of one address, so one that stays
+silent keeps nobody out; the codes in them are judged one after the other, as one count.
 
 ## Older versions
 

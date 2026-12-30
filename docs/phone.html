@@ -261,7 +261,9 @@ included. A key or file that already exists under the new name wins; the old one
 only where nobody on the way can read it: on 127.0.0.1 and on a VPN address (100.64.0.0/10, inside
 WireGuard). If <code>remote_listen</code> or <code>--listen</code> names another address, the page stays on the VPN address
 (for <code>0.0.0.0</code>) or on 127.0.0.1, and imkr says so in the terminal, in <code>remote.log</code> and in <code>imkr remote
-pair</code>. The apps are not affected, they speak TLS. For the page elsewhere:</p>
+pair</code>. The apps are not affected, they speak TLS. When the VPN comes up or goes, or the settings name
+other addresses, <code>imkr remote</code> moves there by itself within about ten seconds, and phones and pages
+connect again. For the page elsewhere:</p>
 <ul>
 <li><code>tailscale serve 4657</code>, or a reverse proxy with HTTPS of your own, in front of that address. That
   also lets a browser install the page as an app, which it does not do without HTTPS.</li>
@@ -924,7 +926,7 @@ app for iPhone (from the App Store), without the imkr app:</p>
 agent (<code>workstation · php: claude needs you</code>), what the agent works on and, for a question or an
 error, the bottom of its screen; the kinds are the ones <code>[push] on</code> names (see
 <a href="#push-to-the-phone">Push to the phone</a>). A tap opens the address in <code>link</code> (or <code>imkr remote</code>'s
-page) in the browser, not the pane in the imkr app.</p>
+page, where it is served in the VPN) in the browser, not the pane in the imkr app.</p>
 <p><strong>Where it goes:</strong> with <code>https://ntfy.sh/…</code> the whole text — names, what the agent works on, the
 bottom of its screen — goes through ntfy.sh, readable to its operator. With an ntfy server of
 your own (<code>ntfy = "https://ntfy.example.org/topic"</code>, its <code>upstream-base-url</code> set to
