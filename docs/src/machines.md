@@ -50,8 +50,9 @@ What you type meanwhile is **not** sent, not later either; once connected again 
 goes silent without an end is noticed after 15 to 20 seconds. What you type in that time may arrive
 late or be lost, as with any ssh connection.
 
-imkr stops trying when the machine answers and the session no longer runs there, and when ssh would have
-to ask you something (a password, an unknown host key): it ends and says why. Nothing is started on the
+imkr stops trying when the machine answers and the session no longer runs there, when it refuses the
+login, and when ssh would have to ask you something (a password, an unknown host key): it ends and says
+why. Nothing is started on the
 other machine by reconnecting.
 
 A terminal on another machine gets at most 20 pictures a second while programs write; what you type

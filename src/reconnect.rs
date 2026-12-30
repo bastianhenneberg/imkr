@@ -31,12 +31,40 @@ pub enum News {
 
 /// How being cut off ended.
 pub enum Ending {
-    /// Connected again, with what to tell the user.
-    Back(Conn, String),
+    /// Connected again.
+    Back(Conn, Back),
     /// The user left.
     Left,
     /// Trying again would not help: the machine's or ssh's answer.
     Refused(String),
+}
+
+/// What there is to tell the user once connected again.
+pub struct Back {
+    host: String,
+    away: Duration,
+    typed: bool,
+    /// The terminal's input still comes here until the session gets it.
+    news: Receiver<News>,
+}
+
+impl Back {
+    /// The flash for the session, to be asked for once the terminal's input
+    /// can no longer come here.
+    pub fn note(&self) -> String {
+        let lost = |news| match news {
+            News::Typed(event) => matches!(wish(&event), Wish::Lost | Wish::Leave),
+            News::Tried(_) => false,
+        };
+        let typed = self.typed || self.news.try_iter().any(lost);
+        let not_sent = if typed {
+            ", what you typed meanwhile was not sent"
+        } else {
+            ""
+        };
+        let away = self.away.as_secs();
+        format!("back on {} after {away} s{not_sent}", self.host)
+    }
 }
 
 /// How often the connection was tried since it last held.
@@ -94,7 +122,7 @@ fn wish(event: &Event) -> Wish {
 pub fn reconnect(
     host: &str,
     tries: &mut Tries,
-    (tell, news): (&Sender<News>, &Receiver<News>),
+    (tell, news): (&Sender<News>, Receiver<News>),
     connect: impl Fn() -> Result<Conn, Unreached> + Clone + Send + 'static,
 ) -> io::Result<Ending> {
     let since = Instant::now();
@@ -120,7 +148,13 @@ pub fn reconnect(
                 Wish::Nothing => {}
             },
             Ok(News::Tried(Ok(conn))) => {
-                return Ok(Ending::Back(conn, back(host, since.elapsed(), typed)));
+                let back = Back {
+                    host: host.to_owned(),
+                    away: since.elapsed(),
+                    typed,
+                    news,
+                };
+                return Ok(Ending::Back(conn, back));
             }
             Ok(News::Tried(Err(e))) if e.worth_another_try() => {
                 let said = one_line(&e.to_string());
@@ -144,17 +178,6 @@ fn until_redraw(due: Option<Instant>) -> Duration {
     due.map_or(second, |at| {
         at.saturating_duration_since(Instant::now()).min(second)
     })
-}
-
-/// The flash once connected again.
-fn back(host: &str, away: Duration, typed: bool) -> String {
-    let away = away.as_secs();
-    let lost = if typed {
-        ", what you typed meanwhile was not sent"
-    } else {
-        ""
-    };
-    format!("back on {host} after {away} s{lost}")
 }
 
 /// The last line of what ssh or the other machine said, fit for the screen:
@@ -257,6 +280,24 @@ mod tests {
         assert_eq!(wish(&Event::Paste("ls".into())), Wish::Lost);
         assert_eq!(wish(&key(KeyCode::Esc, KeyModifiers::NONE)), Wish::Lost);
         assert_eq!(wish(&Event::FocusGained), Wish::Nothing);
+    }
+
+    #[test]
+    fn a_key_typed_after_the_machine_was_reached_counts_as_lost_too() {
+        let (typing, news) = std::sync::mpsc::channel();
+        let back = Back {
+            host: "box".into(),
+            away: Duration::from_secs(3),
+            typed: false,
+            news,
+        };
+        assert_eq!(back.note(), "back on box after 3 s");
+        let typed = News::Typed(key(KeyCode::Char('x'), KeyModifiers::NONE));
+        assert!(typing.send(typed).is_ok());
+        assert!(
+            back.note()
+                .ends_with("what you typed meanwhile was not sent")
+        );
     }
 
     #[test]

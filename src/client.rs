@@ -28,7 +28,7 @@ use crossterm::terminal::{
 use crate::protocol::{
     Caps, ClientMsg, Origin, Request, ServerMsg, SessionInfo, session_socket, socket_path,
 };
-use crate::reconnect::{Ending, News, Tries, reconnect};
+use crate::reconnect::{Back, Ending, News, Tries, reconnect};
 
 /// How a client session ended.
 enum Outcome {
@@ -246,6 +246,15 @@ pub enum Unreached {
     Silent,
 }
 
+/// What ssh says when the machine was reached and the login refused. Tried
+/// again, it would be refused again, and a machine that counts refused
+/// logins (fail2ban) shuts this one out.
+const REFUSALS: [&str; 3] = [
+    "Permission denied",
+    "Too many authentication failures",
+    "Host key verification failed",
+];
+
 impl Unreached {
     /// Whether the machine may just be out of reach for now. Not when it
     /// answered (255 is ssh's own code), and not when ssh needs the user.
@@ -254,9 +263,7 @@ impl Unreached {
             Unreached::NoSsh(_) => false,
             Unreached::Silent => true,
             Unreached::Ended { code, said } => {
-                matches!(code, Some(255) | None)
-                    && !said.contains("Permission denied")
-                    && !said.contains("Host key verification failed")
+                matches!(code, Some(255) | None) && !REFUSALS.iter().any(|r| said.contains(r))
             }
         }
     }
@@ -1077,7 +1084,7 @@ pub fn run(start: bool, alone: bool, remote: Option<Remote>, last: bool) -> Resu
     let mut conn = conn;
     // The setting of this machine, wherever the session is.
     let pick = chose || (last && crate::config::Config::load().0.sessions_on_start);
-    let mut hello = (last || chose).then_some((pick, flash));
+    let mut hello = (last || chose).then_some(Hello::Started { pick, flash });
     let mut reveal = None;
     let mut window = false;
     let mut banner = None;
@@ -1163,7 +1170,10 @@ pub fn run(start: bool, alone: bool, remote: Option<Remote>, last: bool) -> Resu
                 next_host.clone_into(&mut *SHOWN_HOST.lock_ok());
                 name.clone_into(&mut *SHOWN_SESSION.lock_ok());
                 remember_place(next_host.as_deref(), &name);
-                hello = Some((true, Some(format!("session {ended} ended"))));
+                hello = Some(Hello::Started {
+                    pick: true,
+                    flash: Some(format!("session {ended} ended")),
+                });
                 conn = next_conn;
                 execute!(stdout(), Clear(ClearType::All))?;
             }
@@ -1171,9 +1181,9 @@ pub fn run(start: bool, alone: bool, remote: Option<Remote>, last: bool) -> Resu
             Ok(Outcome::ConnectionLost) if let Some(there) = &host => {
                 tries.broke_after(started.elapsed());
                 match reach_again(there, &name, &writer, &mut tries) {
-                    Ok(Ending::Back(back, said)) => {
-                        conn = back;
-                        hello = Some((false, Some(said)));
+                    Ok(Ending::Back(again, back)) => {
+                        conn = again;
+                        hello = Some(Hello::Back(back));
                         // Who attached meanwhile stays.
                         alone = false;
                     }
@@ -1208,16 +1218,15 @@ pub fn run(start: bool, alone: bool, remote: Option<Remote>, last: bool) -> Resu
 }
 
 /// Tries to reach session `name` on `host` again, with the terminal's input
-/// going to `reconnect` meanwhile rather than to the session.
+/// going to `reconnect` meanwhile rather than to the session. Once it is
+/// reached, `session` turns the input over.
 fn reach_again(host: &str, name: &str, writer: &Writer, tries: &mut Tries) -> io::Result<Ending> {
     let (tell, news) = mpsc::channel();
     *writer.lock_ok() = Line::Down(tell.clone());
     let there = (host.to_owned(), name.to_owned());
-    let ending = reconnect(host, tries, (&tell, &news), move || {
+    reconnect(host, tries, (&tell, news), move || {
         Conn::remote_again(&there.0, &there.1)
-    });
-    *writer.lock_ok() = Line::None;
-    ending
+    })
 }
 
 /// What this terminal can do. Images only where the kitty graphics protocol
@@ -1405,17 +1414,25 @@ fn connect(host: Option<&str>, name: &str) -> Result<Conn> {
     }
 }
 
+/// What a session is told once it is shown.
+enum Hello {
+    /// imkr just started, or came here from a session that ended: whether
+    /// the session list should open, and why it is not where it was.
+    Started { pick: bool, flash: Option<String> },
+    /// The connection to it broke and is back.
+    Back(Back),
+}
+
 /// Shows the session behind `conn` until it ends. Dropping `conn` at the
 /// end also ends its ssh, if any.
-/// With `hello`, imkr just started: whether the session list should open,
-/// and why it is not where it was last, if that is the case.
+/// With `hello`, the session is greeted with more than its first picture.
 /// With `reveal`, that pane is shown and focused there.
 /// With `banner`, the server shows it for a moment, where it says.
 fn session(
     mut conn: Conn,
     writer: &Writer,
     alone: bool,
-    hello: Option<(bool, Option<String>)>,
+    hello: Option<Hello>,
     reveal: Option<crate::layout::PaneId>,
     window: bool,
     banner: Option<(String, crate::config::BannerAt)>,
@@ -1440,15 +1457,24 @@ fn session(
     if window {
         ClientMsg::Request(Request::NewWindow).write_to(&mut to_server)?;
     }
-    if let Some((pick, flash)) = hello {
-        if pick {
-            ClientMsg::Request(Request::OpenSessions).write_to(&mut to_server)?;
+    // Locked until the input goes to the session, so that every key typed
+    // either counts for the note or arrives.
+    let mut line = writer.lock_ok();
+    let flash = match hello {
+        Some(Hello::Started { pick, flash }) => {
+            if pick {
+                ClientMsg::Request(Request::OpenSessions).write_to(&mut to_server)?;
+            }
+            flash
         }
-        if let Some(text) = flash {
-            ClientMsg::Request(Request::Flash { text }).write_to(&mut to_server)?;
-        }
+        Some(Hello::Back(back)) => Some(back.note()),
+        None => None,
+    };
+    if let Some(text) = flash {
+        ClientMsg::Request(Request::Flash { text }).write_to(&mut to_server)?;
     }
-    *writer.lock_ok() = Line::Up(to_server);
+    *line = Line::Up(to_server);
+    drop(line);
 
     let mut out = stdout().lock();
     loop {
@@ -2511,6 +2537,10 @@ mod tests {
         assert!(again(Some(255), "connect to host box: No route to host"));
         assert!(!again(Some(255), "me@box: Permission denied (publickey)."));
         assert!(!again(Some(255), "Host key verification failed."));
+        let refused = "Received disconnect from 192.0.2.1 port 22:2: \
+                       Too many authentication failures\n\
+                       Disconnected from 192.0.2.1 port 22";
+        assert!(!again(Some(255), refused));
         assert!(!again(Some(1), "no imkr server running"));
         assert!(!again(Some(127), "imkr: command not found"));
     }
