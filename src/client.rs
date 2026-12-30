@@ -28,13 +28,15 @@ use crossterm::terminal::{
 use crate::protocol::{
     Caps, ClientMsg, Origin, Request, ServerMsg, SessionInfo, session_socket, socket_path,
 };
-use crate::reconnect::{Back, Ending, News, Tries, reconnect};
+use crate::reconnect::{Away, Back, Ending, News, Tries, reconnect};
 
 /// How a client session ended.
 enum Outcome {
     Detached,
     Exited,
     ConnectionLost,
+    /// It broke again before the session was told how long it was away.
+    LostUntold(Away),
     /// The user left while the machine was out of reach.
     Left,
     /// The machine cannot be reached again, and why.
@@ -1064,7 +1066,7 @@ pub fn run(start: bool, alone: bool, remote: Option<Remote>, last: bool) -> Resu
     let mut tries = Tries::default();
     let outcome = loop {
         let started = Instant::now();
-        match session(
+        let shown = session(
             conn,
             &writer,
             alone,
@@ -1072,7 +1074,13 @@ pub fn run(start: bool, alone: bool, remote: Option<Remote>, last: bool) -> Resu
             reveal.take(),
             std::mem::take(&mut window),
             banner.take(),
-        ) {
+        );
+        // Only the line to the other machine broke, the session runs on.
+        let (shown, away) = match shown {
+            Ok(Outcome::LostUntold(away)) => (Ok(Outcome::ConnectionLost), away),
+            shown => (shown, Away::from_now()),
+        };
+        match shown {
             // Another session, on this machine, the one shown or another.
             Ok(Outcome::Switch(target)) => {
                 reveal = crate::protocol::target_pane(&target);
@@ -1149,10 +1157,9 @@ pub fn run(start: bool, alone: bool, remote: Option<Remote>, last: bool) -> Resu
                 conn = next_conn;
                 execute!(stdout(), Clear(ClearType::All))?;
             }
-            // Only the line to the other machine broke, the session runs on.
             Ok(Outcome::ConnectionLost) if let Some(there) = &host => {
                 tries.broke_after(started.elapsed());
-                match reach_again(there, &name, &writer, &mut tries) {
+                match reach_again(there, &name, &writer, &mut tries, away) {
                     Ok(Ending::Back(again, back)) => {
                         conn = again;
                         hello = Some(Hello::Back(back));
@@ -1181,7 +1188,7 @@ pub fn run(start: bool, alone: bool, remote: Option<Remote>, last: bool) -> Resu
     match outcome? {
         Outcome::Detached => println!("[detached]"),
         Outcome::Exited => println!("[exited]"),
-        Outcome::ConnectionLost => println!("[lost connection to server]"),
+        Outcome::ConnectionLost | Outcome::LostUntold(_) => println!("[lost connection to server]"),
         Outcome::Left => println!("[left, the session runs on]"),
         Outcome::Refused(why) => println!("[lost connection to server: {why}]"),
         Outcome::Switch(_) => {}
@@ -1226,11 +1233,17 @@ fn pass_on_input(line: &mut Line, event: Event, image: Option<Request>) {
 /// Tries to reach session `name` on `host` again, with the terminal's input
 /// going to `reconnect` meanwhile rather than to the session. Once it is
 /// reached, `session` turns the input over.
-fn reach_again(host: &str, name: &str, writer: &Writer, tries: &mut Tries) -> io::Result<Ending> {
+fn reach_again(
+    host: &str,
+    name: &str,
+    writer: &Writer,
+    tries: &mut Tries,
+    away: Away,
+) -> io::Result<Ending> {
     let (tell, news) = mpsc::channel();
     *writer.lock_ok() = Line::Down(tell.clone());
     let there = (host.to_owned(), name.to_owned());
-    reconnect(host, tries, (&tell, news), move || {
+    reconnect(host, tries, away, (&tell, news), move || {
         Conn::remote_again(&there.0, &there.1)
     })
 }
@@ -1464,27 +1477,38 @@ fn session(
     ];
     first.extend(reveal.map(|pane| ClientMsg::Request(Request::Reveal { pane })));
     first.extend(window.then_some(ClientMsg::Request(Request::NewWindow)));
-    let flash = match hello {
+    let (flash, mut untold) = match hello {
         Some(Hello::Started { pick, flash }) => {
             first.extend(pick.then_some(ClientMsg::Request(Request::OpenSessions)));
-            flash
+            (flash, None)
         }
-        Some(Hello::Back(back)) => Some(back.note()),
-        None => None,
+        Some(Hello::Back(mut back)) => (Some(back.note()), Some(back)),
+        None => (None, None),
+    };
+    let lost = |untold: Option<Back>| {
+        untold.map_or(Outcome::ConnectionLost, |back| {
+            Outcome::LostUntold(back.untold())
+        })
     };
     first.extend(flash.map(|text| ClientMsg::Request(Request::Flash { text })));
     if first
         .iter()
         .any(|msg| msg.write_to(&mut to_server).is_err())
     {
-        return Ok(Outcome::ConnectionLost);
+        return Ok(lost(untold));
     }
     *line = Line::Up(to_server);
     drop(line);
 
     let mut out = stdout().lock();
     loop {
-        match ServerMsg::read_from(stream) {
+        let msg = ServerMsg::read_from(stream);
+        // What was written only proves the way to ssh. The session has it
+        // once it answers.
+        if matches!(msg, Ok(Some(_))) {
+            untold = None;
+        }
+        match msg {
             Ok(Some(ServerMsg::Output(bytes))) => {
                 out.write_all(&bytes)?;
                 out.flush()?;
@@ -1494,7 +1518,7 @@ fn session(
             Ok(Some(ServerMsg::Reply(_))) => {}
             Ok(Some(ServerMsg::Switch(name))) => return Ok(Outcome::Switch(name)),
             Ok(Some(ServerMsg::Open(url))) => open_url(&url),
-            Ok(None) | Err(_) => return Ok(Outcome::ConnectionLost),
+            Ok(None) | Err(_) => return Ok(lost(untold)),
         }
     }
 }

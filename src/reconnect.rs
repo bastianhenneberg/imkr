@@ -39,11 +39,28 @@ pub enum Ending {
     Refused(String),
 }
 
+/// Being cut off, until a session took over again: more than one connection
+/// may break before that.
+#[derive(Clone, Copy)]
+pub struct Away {
+    since: Instant,
+    /// Something was typed for the session, which did not get it.
+    typed: bool,
+}
+
+impl Away {
+    pub fn from_now() -> Self {
+        Self {
+            since: Instant::now(),
+            typed: false,
+        }
+    }
+}
+
 /// What there is to tell the user once connected again.
 pub struct Back {
     host: String,
-    away: Duration,
-    typed: bool,
+    away: Away,
     /// The terminal's input still comes here until the session gets it.
     news: Receiver<News>,
 }
@@ -51,19 +68,24 @@ pub struct Back {
 impl Back {
     /// The flash for the session, to be asked for once the terminal's input
     /// can no longer come here.
-    pub fn note(&self) -> String {
+    pub fn note(&mut self) -> String {
         let lost = |news| match news {
             News::Typed(event) => matches!(wish(&event), Wish::Lost | Wish::Leave),
             News::Tried(_) => false,
         };
-        let typed = self.typed || self.news.try_iter().any(lost);
-        let not_sent = if typed {
+        self.away.typed |= self.news.try_iter().any(lost);
+        let not_sent = if self.away.typed {
             ", what you typed meanwhile was not sent"
         } else {
             ""
         };
-        let away = self.away.as_secs();
+        let away = self.away.since.elapsed().as_secs();
         format!("back on {} after {away} s{not_sent}", self.host)
+    }
+
+    /// The session never got the note: still away, with what it had to say.
+    pub fn untold(self) -> Away {
+        self.away
     }
 }
 
@@ -117,19 +139,19 @@ fn wish(event: &Event) -> Wish {
 }
 
 /// Tries to reach `host` with `connect` until it answers, the user leaves
-/// or the answer is no. `news` brings the terminal's events, and through
+/// or the answer is no. `away` goes on from before if the session was not
+/// told since. `news` brings the terminal's events, and through
 /// `tell` the results of the tries.
 pub fn reconnect(
     host: &str,
     tries: &mut Tries,
+    mut away: Away,
     (tell, news): (&Sender<News>, Receiver<News>),
     connect: impl Fn() -> Result<Conn, Unreached> + Clone + Send + 'static,
 ) -> io::Result<Ending> {
-    let since = Instant::now();
     let mut why = String::new();
-    let mut typed = false;
     // When the next try is due, `None` while one runs.
-    let mut due = Some(since + tries.next_pause());
+    let mut due = Some(Instant::now() + tries.next_pause());
     loop {
         if due.is_some_and(|at| at <= Instant::now()) {
             let (tell, connect) = (tell.clone(), connect.clone());
@@ -144,14 +166,13 @@ pub fn reconnect(
                 Wish::Leave => return Ok(Ending::Left),
                 Wish::TryNow => due = due.map(|_| Instant::now()),
                 Wish::Redraw => clear()?,
-                Wish::Lost => typed = true,
+                Wish::Lost => away.typed = true,
                 Wish::Nothing => {}
             },
             Ok(News::Tried(Ok(conn))) => {
                 let back = Back {
                     host: host.to_owned(),
-                    away: since.elapsed(),
-                    typed,
+                    away,
                     news,
                 };
                 return Ok(Ending::Back(conn, back));
@@ -285,10 +306,12 @@ mod tests {
     #[test]
     fn a_key_typed_after_the_machine_was_reached_counts_as_lost_too() {
         let (typing, news) = std::sync::mpsc::channel();
-        let back = Back {
+        let mut back = Back {
             host: "box".into(),
-            away: Duration::from_secs(3),
-            typed: false,
+            away: Away {
+                since: Instant::now().checked_sub(Duration::from_secs(3)).unwrap(),
+                typed: false,
+            },
             news,
         };
         assert_eq!(back.note(), "back on box after 3 s");
@@ -298,6 +321,9 @@ mod tests {
             back.note()
                 .ends_with("what you typed meanwhile was not sent")
         );
+        // The line broke again before the session was told.
+        let away = back.untold();
+        assert!(away.typed && away.since.elapsed() >= Duration::from_secs(3));
     }
 
     #[test]
