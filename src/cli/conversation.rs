@@ -346,8 +346,12 @@ mod tests {
         let socket = crate::testdir::root().join("follow.sock");
         let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
         let server = std::thread::spawn(move || {
-            // What a server does that is replaced, then the new one.
+            // What a server does that is replaced, before and after it read
+            // the question, then the new one.
             drop(listener.accept().unwrap());
+            let (mut read, _) = listener.accept().unwrap();
+            ClientMsg::read_from(&mut read).unwrap();
+            drop(read);
             let (mut asked, _) = listener.accept().unwrap();
             ClientMsg::read_from(&mut asked).unwrap();
             let shown = serde_json::to_value(Shown::default()).unwrap();
