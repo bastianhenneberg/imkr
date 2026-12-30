@@ -83,7 +83,9 @@ def turn(text):
     time.sleep(1)
     row('user', toolUseResult={'stdout': 'built ' + word},
         message={'content': [{'type': 'tool_result', 'tool_use_id': call, 'content': 'built ' + word}]})
-    block('end_turn', type='text', text=f'First {word}.\n\nCLOSING-{word} said\nin two lines.')
+    # The end of a paste, Ctrl+C and a title: whoever is told this must not be steered.
+    steers = '\x1b[201~\x03\x1b]0;owned\x07' if 'STEER' in text else ''
+    block('end_turn', type='text', text=f'First {word}.\n\nCLOSING-{word} said\nin two lines.{steers}')
     screen.append('● something else on the screen')
     draw()
     hook('idle', 'Stop')
@@ -91,7 +93,10 @@ draw()
 (root / 'ready').touch()
 while True:
     if select.select([0], [], [], 0.05)[0]:
-        data = re.sub(r'\x1b\[[0-9;?]*[A-Za-z~]', '', os.read(0, 65536).decode(errors='replace'))
+        raw = os.read(0, 65536)
+        with (root / 'raw').open('ab') as file:
+            file.write(raw)
+        data = re.sub(r'\x1b\[[0-9;?]*[A-Za-z~]', '', raw.decode(errors='replace'))
         for ch in data:
             if ch == '\r' and buf:
                 text, buf = buf, ''
@@ -186,11 +191,13 @@ def run(binary):
             keeper = start('keeper')
             bee = start('bee', '--by', f'{MACHINE}:{keeper}')
             start_mute = start('mute')
+            steering = start('steering', '--by', f'{MACHINE}:{keeper}')
+            tell(steering, 'STEER: please build six')
 
             follow = root / 'followed'
             followers.append(subprocess.Popen(
                 [binary, 'conversation', bee, '--json', '--follow'], env=env,
-                stdout=follow.open('w'), stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL))
+                stdout=follow.open('w'), stderr=(root / 'follow-error').open('w'), stdin=subprocess.DEVNULL))
 
             tell(bee, 'please build one')
             one = closed(bee, 'one')
@@ -210,10 +217,18 @@ def run(binary):
 
             def note():
                 notes = json.loads(cli('mail', '--json', keeper).stdout or '{}').get('notes', [])
-                return next((n['text'] for n in notes if '[imkr] bee ' in n.get('text', '')), None)
+                return next((n['text'] for n in notes if '[imkr] bee bee ' in n.get('text', '')), None)
             told = until(note, 40) or ''
             check('the keeper is told the end of the answer, whatever the screen shows',
                   'CLOSING-one said in two lines.' in told and 'rest of the status' not in told, told)
+
+            def typed():
+                raw = root / 'keeper' / 'raw'
+                raw = raw.read_bytes() if raw.exists() else b''
+                return raw if b'CLOSING-six' in raw else None
+            typed = until(typed, 40) or b''
+            check('no control characters of the bee reach the keeper\'s terminal',
+                  typed and not any(c in typed for c in (b'\x03', b'\x07', b'\x1b')), typed[-300:])
 
             tell(bee, 'please build two')
             two = closed(bee, 'two', '--since', one.get('cursor', ''))
@@ -241,6 +256,11 @@ def run(binary):
             check('an open question is told while it is open', asks == {
                 'kind': 'permission', 'tool': 'Bash', 'title': 'Clean up', 'input': 'rm -r build'}, asks)
 
+            updated = cli('-s', 'bee', 'update')
+            asks = until(lambda: talk(bee).get('asks'), 5)
+            check('and still after an update of the server', updated.returncode == 0
+                  and asks and asks['tool'] == 'Bash', (updated.stderr, talk(bee)))
+
             text = cli('conversation', bee, '--last', '40').stdout
             check('for people it is printed as text', '▸ the user:' in text and '✓ Bash Build one' in text
                   and '? may it use Bash Clean up' in text, text)
@@ -255,13 +275,29 @@ def run(binary):
             check('a follower got each prompt once, in order, across the update',
                   len(prompts()) == 4 and prompts() == sorted(prompts())
                   and [shown['fresh'] for shown in followed()].count(True) == 1,
-                  (prompts(), [shown['fresh'] for shown in followed()]))
+                  (prompts(), [shown['fresh'] for shown in followed()],
+                   followers[0].poll(), (root / 'follow-error').read_text()))
 
             tell(start_mute, 'please build five')
             mute = until(lambda: (talk(start_mute).get('answer') or {}).get('text'), 10)
             shown = talk(start_mute)
             check('without a transcript there is what the screen shows',
                   mute and shown['source'] == 'screen' and shown['entries'] == [], shown)
+
+            # Codex: its hook names the file before anything stands in it.
+            rollout = root / 'rollout.jsonl'
+            rollout.touch()
+            session, pane = start_mute.split('/')
+            cli('-s', session, 'status', 'working', '--pane', pane, stdin=json.dumps({
+                'hook_event_name': 'SessionStart', 'session_id': 'x', 'transcript_path': str(rollout)}))
+            until(lambda: talk(start_mute).get('source') == 'transcript', 5)
+            prompt = {'type': 'UserMessage', 'id': 'u', 'content': [{'type': 'text', 'text': 'go'}]}
+            rows = [('session_meta', {'id': 'x'}), ('event_msg', {'type': 'task_started'}),
+                    ('event_msg', {'type': 'item_completed', 'item': prompt})]
+            rollout.write_text(''.join(json.dumps({'timestamp': '2026-12-24T11:00:00.000Z', 'type': kind,
+                                                   'payload': payload}) + '\n' for kind, payload in rows))
+            codex = until(lambda: said(talk(start_mute), 'prompt'), 5)
+            check('a transcript of Codex that was empty at first is read', codex == ['go'], talk(start_mute))
 
             missing = cli('conversation', 'bee/99', '--json')
             check('a pane that is not there is an error', missing.returncode != 0
@@ -270,7 +306,7 @@ def run(binary):
             for follower in followers:
                 follower.kill()
                 follower.wait()
-            for session in ('mute', 'bee', 'keeper'):
+            for session in ('mute', 'steering', 'bee', 'keeper'):
                 cli('-s', session, 'kill-server')
             assert not (root / 'notified').exists(), 'a notification reached the shim'
     print(f'{results.count(True)} passed, {results.count(False)} failed')

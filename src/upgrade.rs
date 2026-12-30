@@ -127,6 +127,10 @@ pub struct HandoverPane {
     /// Why the agent failed, see `Pane::failure`.
     #[serde(default)]
     pub failure: Option<String>,
+    /// What the agent waits for the user to say, see `Pane::asks`: no hook
+    /// says it again while it waits.
+    #[serde(default)]
+    pub asks: Option<crate::conversation::Asks>,
     /// The agent's transcript, see `Pane::transcript`.
     #[serde(default)]
     pub transcript: Option<PathBuf>,

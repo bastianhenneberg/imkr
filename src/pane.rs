@@ -772,6 +772,7 @@ impl Pane {
         let mut pane = Self::start(id, size, Box::new(master), child, &before, events)?;
         pane.reported = from.reported;
         pane.failure.clone_from(&from.failure);
+        pane.asks.clone_from(&from.asks);
         pane.transcript.clone_from(&from.transcript);
         // Mail its agent has not shown it acted on travels, unlike
         // `takes_mail`: dropping it would drop a message.
@@ -822,6 +823,7 @@ impl Pane {
             screen,
             reported: self.reported,
             failure: self.failure.clone(),
+            asks: self.asks.clone(),
             transcript: self.transcript.clone(),
             title: parser.screen().title(),
             remote: self.remote_agent(),
@@ -2196,6 +2198,27 @@ mod tests {
         let handed = pane.handover().unwrap();
         assert_eq!(handed.fd, fd);
         assert_eq!(flags() & libc::O_NONBLOCK, 0, "handed over non-blocking");
+    }
+
+    /// No hook tells of an open question again while the agent waits.
+    #[test]
+    fn an_open_question_goes_on_to_the_next_server() {
+        let mut pane = ready_pane("printf ready; exec sleep 60");
+        let asks = Asks {
+            tool: "Bash".into(),
+            ..Asks::default()
+        };
+        pane.asks = Some(asks.clone());
+        pane.stop_reading();
+        let handed = serde_json::to_value(pane.handover().unwrap()).unwrap();
+        // A server from before says nothing of it.
+        let mut before = handed.clone();
+        before.as_object_mut().unwrap().remove("asks");
+        let taken = |handed| {
+            let handed: crate::upgrade::HandoverPane = serde_json::from_value(handed).unwrap();
+            handed.asks
+        };
+        assert_eq!((taken(handed), taken(before)), (Some(asks), None));
     }
 
     /// A phone's size holds the pane while its lease lasts; two phones
