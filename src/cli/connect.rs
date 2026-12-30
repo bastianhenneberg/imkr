@@ -8,26 +8,46 @@ use super::take_value;
 /// messages here and get ours.
 pub fn connect(args: &[String]) -> Result<()> {
     use crate::contacts;
-    const USAGE: &str = "usage: imkr connect [invite | join URL CODE [--as YOU] [--name THEM] \
-                         | brain PERSON [--name THEM] | fetch | inbox | accept ID | decline ID \
+    const USAGE: &str = "usage: imkr connect [invite [--renew NAME] \
+                         | join URL [--as YOU] [--name THEM | --renew NAME] | brain PERSON [--name THEM] | fetch | inbox | accept ID | decline ID \
                          | trust NAME | untrust NAME | rm NAME]";
     let mut rest = args.to_vec();
     let own = take_value(&mut rest, "--as")?;
     let alias = take_value(&mut rest, "--name")?;
+    let renew = take_value(&mut rest, "--renew")?;
     let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
     match rest.as_slice() {
         [] | ["ls" | "list"] => list_contacts(),
         ["invite"] => {
-            let (code, url) = contacts::invite()?;
+            let (code, url) = contacts::invite(renew.as_deref())?;
             println!("Code {code}, good for 10 minutes. On the other machine:");
             println!();
-            println!("  imkr connect join {url} {code}");
-            println!();
-            println!("Both of you are contacts of each other then; messages ask first.");
+            if let Some(name) = renew {
+                println!("  imkr connect join {url} --renew NAME");
+                println!();
+                println!(
+                    "NAME is what they call you. It asks for the code; {name} is reached \
+                     encrypted then."
+                );
+            } else {
+                println!("  imkr connect join {url}");
+                println!();
+                println!(
+                    "It asks for the code. Both of you are contacts of each other then; messages \
+                     ask first."
+                );
+            }
         }
-        ["join", url, code] => {
+        ["join", _, _] => bail!(crate::channel::CODE_IS_ASKED),
+        ["join", url] => {
             let own = own.unwrap_or_else(contacts::own_name);
-            let contact = contacts::join(url, code, &own, alias.as_deref())?;
+            let called = match (&alias, &renew) {
+                (None, None) => contacts::As::TheirName,
+                (Some(alias), None) => contacts::As::Alias(alias),
+                (None, Some(name)) => contacts::As::Renewed(name),
+                (Some(_), Some(_)) => bail!("--name names a new contact, --renew one you have"),
+            };
+            let contact = contacts::join(url, &own, called)?;
             println!(
                 "{} is a contact now, they know you as {own}: `imkr msg {}:SESSION/PANE TEXT`",
                 contact.name, contact.name
@@ -75,7 +95,9 @@ fn list_contacts() {
         println!("no contacts yet: `imkr connect invite` here, then `imkr connect join` there");
     }
     for c in &contacts {
-        let trust = if c.trusted {
+        let trust = if c.renewal().is_some() {
+            "from before encryption, nothing goes through: renew it"
+        } else if c.trusted {
             "trusted, typed right away"
         } else {
             "asks first"
@@ -85,6 +107,9 @@ fn list_contacts() {
             None => c.url.clone(),
         };
         println!("{:<16} {:<28} {trust}", c.name, via);
+    }
+    if let Some(how) = contacts.iter().find_map(crate::contacts::Contact::renewal) {
+        println!("{how}.");
     }
     let waiting = crate::contacts::waiting().len();
     if waiting > 0 {

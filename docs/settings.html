@@ -191,7 +191,7 @@ main { min-width: 0; }
 </head>
 <body>
 <div class="shell">
-<nav class="toc" aria-label="Chapters"><a class="brand" href="index.html">imkr 🐝</a><details open><summary>Chapters</summary><div class="groups"><div class="grp"><span class="eyebrow">Start</span><a class="item" href="index.html">Overview</a><a class="item" href="getting-started.html">Getting started</a><a class="item" href="architecture.html">How imkr works</a></div><div class="grp"><span class="eyebrow">Guides</span><a class="item" href="install.html">Install and update</a><a class="item" href="sessions.html">Sessions, windows and panes</a><a class="item" href="screen.html">Sidebar, popups, mouse and clipboard</a><a class="item" href="agents.html">Agents</a><a class="item" href="computer-use.html">Seeing and driving the screen</a><a class="item" href="ai-brain.html">imkr and AI Brain</a><a class="item" href="machines.html">Other machines</a><a class="item" href="hives.html">Hives and templates</a><a class="item" href="phone.html">On the phone</a><a class="item" href="plugins.html">Plugins</a><a class="item" href="settings.html" aria-current="page">Settings</a></div><div class="grp"><span class="eyebrow">Reference</span><a class="item" href="keys.html">Keys</a><a class="item" href="commands.html">Commands</a><a class="item" href="comparison.html">Compared with herdr and TUIOS</a></div></div></details></nav>
+<nav class="toc" aria-label="Chapters"><a class="brand" href="index.html">imkr 🐝</a><details open><summary>Chapters</summary><div class="groups"><div class="grp"><span class="eyebrow">Start</span><a class="item" href="index.html">Overview</a><a class="item" href="getting-started.html">Getting started</a><a class="item" href="architecture.html">How imkr works</a></div><div class="grp"><span class="eyebrow">Guides</span><a class="item" href="install.html">Install and update</a><a class="item" href="sessions.html">Sessions, windows and panes</a><a class="item" href="screen.html">Sidebar, popups, mouse and clipboard</a><a class="item" href="agents.html">Agents</a><a class="item" href="computer-use.html">Seeing and driving the screen</a><a class="item" href="ai-brain.html">imkr and AI Brain</a><a class="item" href="machines.html">Other machines</a><a class="item" href="hives.html">Hives and templates</a><a class="item" href="phone.html">On the phone</a><a class="item" href="plugins.html">Plugins</a><a class="item" href="settings.html" aria-current="page">Settings</a></div><div class="grp"><span class="eyebrow">Reference</span><a class="item" href="keys.html">Keys</a><a class="item" href="commands.html">Commands</a><a class="item" href="pairing-protocol.html">The pairing protocol</a><a class="item" href="comparison.html">Compared with herdr and TUIOS</a></div></div></details></nav>
 <main class="">
 <article class="doc"><h1 id="settings">Settings</h1>
 <p><code>Ctrl+B</code> <code>,</code> opens the settings. Changes apply right away and are saved to
@@ -345,6 +345,10 @@ about <em>this</em> machine and would be wrong anywhere else, so they never go e
 <tr>
 <td><code>remote_tls_listen</code></td>
 <td>where <code>imkr remote</code> serves the apps over TLS; a LAN address opts in to the home Wi-Fi (default: <code>remote_listen</code>'s address, port 4658)</td>
+</tr>
+<tr>
+<td><code>remote_plain_page</code></td>
+<td>serves the page of <code>imkr remote</code> over plain HTTP outside this machine and a VPN too, where others can read the login (default: <code>false</code>) — see <a href="phone.html#on-the-phone">where the page is served</a></td>
 </tr>
 <tr>
 <td><code>transcribe</code></td>

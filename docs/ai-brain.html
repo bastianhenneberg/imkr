@@ -191,7 +191,7 @@ main { min-width: 0; }
 </head>
 <body>
 <div class="shell">
-<nav class="toc" aria-label="Chapters"><a class="brand" href="index.html">imkr 🐝</a><details open><summary>Chapters</summary><div class="groups"><div class="grp"><span class="eyebrow">Start</span><a class="item" href="index.html">Overview</a><a class="item" href="getting-started.html">Getting started</a><a class="item" href="architecture.html">How imkr works</a></div><div class="grp"><span class="eyebrow">Guides</span><a class="item" href="install.html">Install and update</a><a class="item" href="sessions.html">Sessions, windows and panes</a><a class="item" href="screen.html">Sidebar, popups, mouse and clipboard</a><a class="item" href="agents.html">Agents</a><a class="item" href="computer-use.html">Seeing and driving the screen</a><a class="item" href="ai-brain.html" aria-current="page">imkr and AI Brain</a><a class="item" href="machines.html">Other machines</a><a class="item" href="hives.html">Hives and templates</a><a class="item" href="phone.html">On the phone</a><a class="item" href="plugins.html">Plugins</a><a class="item" href="settings.html">Settings</a></div><div class="grp"><span class="eyebrow">Reference</span><a class="item" href="keys.html">Keys</a><a class="item" href="commands.html">Commands</a><a class="item" href="comparison.html">Compared with herdr and TUIOS</a></div></div></details></nav>
+<nav class="toc" aria-label="Chapters"><a class="brand" href="index.html">imkr 🐝</a><details open><summary>Chapters</summary><div class="groups"><div class="grp"><span class="eyebrow">Start</span><a class="item" href="index.html">Overview</a><a class="item" href="getting-started.html">Getting started</a><a class="item" href="architecture.html">How imkr works</a></div><div class="grp"><span class="eyebrow">Guides</span><a class="item" href="install.html">Install and update</a><a class="item" href="sessions.html">Sessions, windows and panes</a><a class="item" href="screen.html">Sidebar, popups, mouse and clipboard</a><a class="item" href="agents.html">Agents</a><a class="item" href="computer-use.html">Seeing and driving the screen</a><a class="item" href="ai-brain.html" aria-current="page">imkr and AI Brain</a><a class="item" href="machines.html">Other machines</a><a class="item" href="hives.html">Hives and templates</a><a class="item" href="phone.html">On the phone</a><a class="item" href="plugins.html">Plugins</a><a class="item" href="settings.html">Settings</a></div><div class="grp"><span class="eyebrow">Reference</span><a class="item" href="keys.html">Keys</a><a class="item" href="commands.html">Commands</a><a class="item" href="pairing-protocol.html">The pairing protocol</a><a class="item" href="comparison.html">Compared with herdr and TUIOS</a></div></div></details></nav>
 <main class="">
 <article class="doc"><h1 id="imkr-and-ai-brain">imkr and AI Brain</h1>
 <p><a href="https://brain.example.com">AI Brain</a> keeps tasks, knowledge and people.
@@ -333,9 +333,9 @@ pane's directory or one above it; its tasks come from <code>ai-brain-harness auf
 <pre><code class="language-bash">imkr connect brain bob                         # both sides, each with the other's name
 imkr msg bob:api/claude &quot;Can you look at the login bug?&quot;
 </code></pre>
-<p>Over a VPN, where both can reach each other:</p>
-<pre><code class="language-bash">imkr connect invite                                 # you: a code, ten minutes
-imkr connect join http://100.64.1.2:4657/ ABCD-EFGH # they
+<p>Where both can reach each other, encrypted from one imkr to the other:</p>
+<pre><code class="language-bash">imkr connect invite                         # you: an address and a code, ten minutes
+imkr connect join https://100.64.1.2:4658   # they; it asks for the code
 </code></pre>
 <p>Messages from a contact wait until accepted, in <code>Ctrl+B i</code> or <code>imkr connect inbox</code>.
 <code>imkr connect trust bob</code> types them in right away. A contact sends text only: no screens, no

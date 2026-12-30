@@ -191,7 +191,7 @@ main { min-width: 0; }
 </head>
 <body>
 <div class="shell">
-<nav class="toc" aria-label="Chapters"><a class="brand" href="index.html">imkr 🐝</a><details open><summary>Chapters</summary><div class="groups"><div class="grp"><span class="eyebrow">Start</span><a class="item" href="index.html">Overview</a><a class="item" href="getting-started.html">Getting started</a><a class="item" href="architecture.html">How imkr works</a></div><div class="grp"><span class="eyebrow">Guides</span><a class="item" href="install.html">Install and update</a><a class="item" href="sessions.html">Sessions, windows and panes</a><a class="item" href="screen.html">Sidebar, popups, mouse and clipboard</a><a class="item" href="agents.html">Agents</a><a class="item" href="computer-use.html">Seeing and driving the screen</a><a class="item" href="ai-brain.html">imkr and AI Brain</a><a class="item" href="machines.html" aria-current="page">Other machines</a><a class="item" href="hives.html">Hives and templates</a><a class="item" href="phone.html">On the phone</a><a class="item" href="plugins.html">Plugins</a><a class="item" href="settings.html">Settings</a></div><div class="grp"><span class="eyebrow">Reference</span><a class="item" href="keys.html">Keys</a><a class="item" href="commands.html">Commands</a><a class="item" href="comparison.html">Compared with herdr and TUIOS</a></div></div></details></nav>
+<nav class="toc" aria-label="Chapters"><a class="brand" href="index.html">imkr 🐝</a><details open><summary>Chapters</summary><div class="groups"><div class="grp"><span class="eyebrow">Start</span><a class="item" href="index.html">Overview</a><a class="item" href="getting-started.html">Getting started</a><a class="item" href="architecture.html">How imkr works</a></div><div class="grp"><span class="eyebrow">Guides</span><a class="item" href="install.html">Install and update</a><a class="item" href="sessions.html">Sessions, windows and panes</a><a class="item" href="screen.html">Sidebar, popups, mouse and clipboard</a><a class="item" href="agents.html">Agents</a><a class="item" href="computer-use.html">Seeing and driving the screen</a><a class="item" href="ai-brain.html">imkr and AI Brain</a><a class="item" href="machines.html" aria-current="page">Other machines</a><a class="item" href="hives.html">Hives and templates</a><a class="item" href="phone.html">On the phone</a><a class="item" href="plugins.html">Plugins</a><a class="item" href="settings.html">Settings</a></div><div class="grp"><span class="eyebrow">Reference</span><a class="item" href="keys.html">Keys</a><a class="item" href="commands.html">Commands</a><a class="item" href="pairing-protocol.html">The pairing protocol</a><a class="item" href="comparison.html">Compared with herdr and TUIOS</a></div></div></details></nav>
 <main class="">
 <article class="doc"><h1 id="other-machines">Other machines</h1>
 <p>The machine you sit at is the <strong>operator</strong>, the beekeeper if you like (the <em>Imker</em> imkr is named
@@ -265,14 +265,27 @@ register, which travels like any entry, so the machine does not come back over t
 <code>authorized_keys</code> by hand, pair the new machine with <strong>one</strong> of yours, with a code:</p>
 <pre><code class="language-bash"># on a machine you already have (it shows the code and waits 10 minutes)
 imkr hosts pair
-# on the new machine, with what the first one showed
-imkr hosts join 100.96.1.2 ABCD-EFGH
+# on the new machine, with the address the first one showed; it asks for the code
+imkr hosts join https://100.96.1.2
 </code></pre>
+<p>The code is typed when <code>join</code> asks for it, or piped in for a script; it is not taken as an argument,
+because every account on a machine can read the command lines on it and the shell keeps them in its
+history.</p>
 <p><code>hosts pair</code> listens on this machine's VPN address (100.64.0.0/10, Tailscale or NetBird), or on
-127.0.0.1 without one, on port 4658 (<code>--listen ADDR[:PORT]</code> for another); it never listens
-anywhere else, so no one outside your own network sees it. The code is good for ten minutes and
-five wrong tries. Typing it on the new machine is the confirmation: whoever knows it sits at both.
-Both sides then let each other in with their own machine key <code>~/.ssh/imkr-&lt;machine id&gt;</code> (ed25519,
+127.0.0.1 without one, on port 4659. Without a VPN name this machine's address in the local network:
+<code>imkr hosts pair --listen 192.168.1.20</code> (<code>ADDR[:PORT]</code>); it never listens on a public address, on
+all of them, or on an IPv6 link-local one (<code>fe80::…</code>), which other machines cannot use as shown.
+A firewall must let the port in; with ufw on, <code>hosts pair</code> prints the line for it, such as
+<code>sudo ufw allow in on wt0 to any port 4659 proto tcp</code>. The code is good for ten minutes and five wrong tries. Typing it on the new machine is
+the confirmation: whoever knows it sits at both.</p>
+<p>Everything goes over TLS 1.3, and the code proves to each machine that the other end is the one
+with the code on its screen, not someone in between (<a href="pairing-protocol.html">the pairing protocol</a>).
+Up to 0.21.227 this went in plain HTTP, protected by the VPN alone. Both machines need a newer
+imkr now: an older one is told to run <code>imkr update</code> and nothing is taken from it. Machines paired
+before stay paired, they have talked over ssh all along. Whether someone sat in between back then
+cannot be told afterwards; to be sure, compare what <code>imkr hosts key</code> prints on one machine with its
+line in <code>~/.ssh/authorized_keys</code> on the others.</p>
+<p>Both sides then let each other in with their own machine key <code>~/.ssh/imkr-&lt;machine id&gt;</code> (ed25519,
 comment <code>imkr@NAME</code>, made by imkr on that machine where it is missing, so it was never anywhere
 else), take each other's register and ssh host keys (into
 <code>~/.local/state/imkr/machines/known_hosts</code>, so the first ssh does not take a key unseen), and
@@ -300,6 +313,12 @@ own key first and <code>~/.ssh/imkr</code> after it, so lines you set up by hand
 removal travels with the register, so every other machine takes it out too. A machine whose key
 imkr removed cannot bring itself back: <code>imkr gate</code> knows which machine logged in, and that one's
 word does not undo its own removal. A key you also put in by hand stays; imkr says so.</p>
+<p><strong>What a paired machine may say.</strong> Names, ids, accounts, addresses and keys that come with a register
+are checked before they are kept, and once more before a line of <code>authorized_keys</code> is written.
+Versions up to 0.21.227 did not: a paired machine could send a key with line breaks in it and so
+get a line without <code>restrict</code> and <code>command=</code>, a login of its own, which <code>hosts rm</code> did not take out.
+If a machine you do not trust was ever paired, look through <code>~/.ssh/authorized_keys</code> for lines you
+did not write; imkr's own all start with <code>restrict,pty,command=</code>.</p>
 <p><strong>Only its own lines.</strong> imkr writes and removes only lines that end in <code>imkr:&lt;machine id&gt; NAME</code>.
 Every other line of <code>authorized_keys</code> stays byte for byte. Before the first change the file is
 copied to <code>~/.ssh/authorized_keys.imkr-backup</code>; it is written whole through a file beside it, mode

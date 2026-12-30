@@ -375,7 +375,7 @@ fn offer_install(host: &str, error: anyhow::Error) -> Result<()> {
 
 /// The install script of the releases, run by a shell on another machine.
 const INSTALL: &str = "u=https://raw.githubusercontent.com/bastianhenneberg/imkr/main/install.sh; \
-     (curl -fsSL $u 2>/dev/null || wget -qO- $u) | sh";
+     (curl --proto =https -fsSL $u 2>/dev/null || wget -qO- $u) | sh";
 
 /// Installs the latest release on `host` through ssh (into `~/.local/bin`),
 /// its output shown if `show`, else only in the error. Gives back the

@@ -191,7 +191,7 @@ main { min-width: 0; }
 </head>
 <body>
 <div class="shell">
-<nav class="toc" aria-label="Chapters"><a class="brand" href="index.html">imkr 🐝</a><details open><summary>Chapters</summary><div class="groups"><div class="grp"><span class="eyebrow">Start</span><a class="item" href="index.html">Overview</a><a class="item" href="getting-started.html">Getting started</a><a class="item" href="architecture.html">How imkr works</a></div><div class="grp"><span class="eyebrow">Guides</span><a class="item" href="install.html">Install and update</a><a class="item" href="sessions.html">Sessions, windows and panes</a><a class="item" href="screen.html">Sidebar, popups, mouse and clipboard</a><a class="item" href="agents.html">Agents</a><a class="item" href="computer-use.html">Seeing and driving the screen</a><a class="item" href="ai-brain.html">imkr and AI Brain</a><a class="item" href="machines.html">Other machines</a><a class="item" href="hives.html">Hives and templates</a><a class="item" href="phone.html">On the phone</a><a class="item" href="plugins.html" aria-current="page">Plugins</a><a class="item" href="settings.html">Settings</a></div><div class="grp"><span class="eyebrow">Reference</span><a class="item" href="keys.html">Keys</a><a class="item" href="commands.html">Commands</a><a class="item" href="comparison.html">Compared with herdr and TUIOS</a></div></div></details></nav>
+<nav class="toc" aria-label="Chapters"><a class="brand" href="index.html">imkr 🐝</a><details open><summary>Chapters</summary><div class="groups"><div class="grp"><span class="eyebrow">Start</span><a class="item" href="index.html">Overview</a><a class="item" href="getting-started.html">Getting started</a><a class="item" href="architecture.html">How imkr works</a></div><div class="grp"><span class="eyebrow">Guides</span><a class="item" href="install.html">Install and update</a><a class="item" href="sessions.html">Sessions, windows and panes</a><a class="item" href="screen.html">Sidebar, popups, mouse and clipboard</a><a class="item" href="agents.html">Agents</a><a class="item" href="computer-use.html">Seeing and driving the screen</a><a class="item" href="ai-brain.html">imkr and AI Brain</a><a class="item" href="machines.html">Other machines</a><a class="item" href="hives.html">Hives and templates</a><a class="item" href="phone.html">On the phone</a><a class="item" href="plugins.html" aria-current="page">Plugins</a><a class="item" href="settings.html">Settings</a></div><div class="grp"><span class="eyebrow">Reference</span><a class="item" href="keys.html">Keys</a><a class="item" href="commands.html">Commands</a><a class="item" href="pairing-protocol.html">The pairing protocol</a><a class="item" href="comparison.html">Compared with herdr and TUIOS</a></div></div></details></nav>
 <main class="">
 <article class="doc"><h1 id="plugins">Plugins</h1>
 <p>A plugin is a program of yours at hand in the sidebar and on a key, without a pane or window
@@ -274,11 +274,13 @@ run that was killed, and is only looked up on the machine the run was started on
 anyway, carries it. For that an imkr session has to run on both, and both need this version; an
 older one shows no builds, and nothing else changes for it.</p>
 <h3 id="plugins-from-a-repository">Plugins from a repository</h3>
-<pre><code class="language-bash">imkr plugin add someone/imkr-plugins        # GitHub owner/repo, any git URL, or a directory
+<pre><code class="language-bash">imkr plugin add someone/imkr-plugins        # GitHub owner/repo, an https:// or ssh git URL, or a directory
 imkr plugin                                 # the plugins, and where each came from
 imkr plugin update [NAME]                   # fetch new versions
 imkr plugin rm NAME
 </code></pre>
+<p>A plugin runs on your machine, so it is fetched only over what nobody can change on the way: HTTPS,
+ssh or a local path. <code>http://</code> and <code>git://</code> are refused, also as a redirect or a submodule.</p>
 <p>A repository brings the plugin files in its <code>plugins/</code> directory (or at its top, without one),
 and anything they need besides: <code>{dir}</code> in a command is the directory the plugin's file is in, e.g.
 <code>command = "{dir}/../bin/deploy"</code>. Before adding, and before taking a new version, imkr shows

@@ -1,22 +1,25 @@
 //! Contacts: other people's imkrs that may send messages here. Paired once
-//! with a code, both ways at the same time, over the remote server
-//! (`imkr remote`) in a VPN such as `NetBird`; no ssh between people. A message
-//! from a contact waits here until it is accepted, unless the contact is
-//! trusted.
+//! with a code, both ways at the same time, over the TLS port of the remote
+//! server (`imkr remote`); no ssh between people. Each side keeps the
+//! fingerprint of the other's certificate, proven by the code (`channel`),
+//! and talks to nothing else. A message from a contact waits here until it
+//! is accepted, unless the contact is trusted.
+//!
+//! Contacts from before that have no fingerprint: nothing goes to them or
+//! comes from them until both people renew it with a new code. What an
+//! unencrypted connection says about a certificate proves nothing.
 //!
 //! The other way needs no common network: through AI Brain, which knows the
 //! people and who may write to whom. imkr does not sign in there itself, it
 //! goes through `ai-brain-harness message` (contacts, send, fetch).
 
-use std::fmt::Write as _;
-use std::io::{Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::io::Write;
 use std::path::PathBuf;
-use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
+use crate::channel::{self, Code, Purpose, Session};
 use crate::protocol::{self, Request};
 use crate::remote;
 
@@ -24,6 +27,8 @@ use crate::remote;
 const INVITE_FOR: u64 = 600;
 /// Wrong codes before an invitation is gone.
 const INVITE_TRIES: u32 = 5;
+/// The open invitation, in the state folder.
+const INVITE: &str = "contact-invite.json";
 /// The longest message taken, in bytes.
 pub const MAX_TEXT: usize = 64 * 1024;
 /// The longest message AI Brain carries, in bytes.
@@ -33,16 +38,19 @@ const MAX_BRAIN_TEXT: usize = 8 * 1024;
 const BRAIN_SEEN: usize = 500;
 /// Messages kept waiting at most, the oldest go first.
 const MAX_WAITING: usize = 200;
-const TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Contact {
     /// What this side calls them, the machine part of an address.
     pub name: String,
-    /// Their `imkr remote` server, `http://100.64.1.2:4657/`; empty through AI
-    /// Brain.
+    /// The TLS port of their `imkr remote`, `https://100.64.1.2:4658`; empty
+    /// through AI Brain.
     #[serde(default)]
     pub url: String,
+    /// The fingerprint of their certificate, the only one we talk to. None
+    /// through AI Brain, and on a contact from before TLS (`renewal`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    certificate: Option<String>,
     /// What we show them when sending.
     #[serde(default)]
     token: String,
@@ -57,6 +65,21 @@ pub struct Contact {
     pub trusted: bool,
     /// Seconds since 1970.
     pub since: u64,
+}
+
+impl Contact {
+    /// Why nothing goes to this contact any more nor comes from it, with
+    /// the way out, if it is from before imkr encrypted messages.
+    pub fn renewal(&self) -> Option<String> {
+        (self.brain.is_none() && self.certificate.is_none()).then(|| {
+            format!(
+                "{0} is a contact from before imkr encrypted messages between people. Renew it \
+                 once: `imkr connect invite --renew {0}` here, and they join with the new code; \
+                 or the other way round",
+                self.name
+            )
+        })
+    }
 }
 
 /// A message from a contact, waiting to be accepted.
@@ -78,6 +101,9 @@ struct Invite {
     code: String,
     until: u64,
     tries: u32,
+    /// The contact here that the code renews, instead of adding one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    renew: Option<String>,
 }
 
 fn path(name: &str) -> Result<PathBuf> {
@@ -140,20 +166,53 @@ fn clean_name(name: &str) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
-/// `name`, or `name-2`, … when a contact has it already.
-fn free_name(contacts: &[Contact], name: &str) -> String {
-    let mut free = name.to_owned();
-    let mut n = 2;
-    while contacts.iter().any(|c| c.name == free) {
-        free = format!("{name}-{n}");
-        n += 1;
+/// `name`, or `name-2`, … when a contact has it already, or a machine of
+/// the user's: a message for that machine must not reach someone else who
+/// took its name.
+fn free_name(contacts: &[Contact], name: &str, is_machine: impl Fn(&str) -> bool) -> String {
+    crate::keeper::free_name(name, |name| {
+        contacts.iter().any(|c| c.name.eq_ignore_ascii_case(name)) || is_machine(name)
+    })
+}
+
+/// Keeps `new` among `contacts`: as another one, or with `renew` in place
+/// of the contact of that name, which stays as trusted as it was.
+fn keep(contacts: &mut Vec<Contact>, new: Contact, renew: Option<&str>) -> Result<Contact> {
+    let Some(name) = renew else {
+        contacts.push(new.clone());
+        return Ok(new);
+    };
+    let old = renewable(contacts, name)?;
+    *old = Contact {
+        name: old.name.clone(),
+        trusted: old.trusted,
+        since: old.since,
+        ..new
+    };
+    Ok(old.clone())
+}
+
+/// The contact `name`, if a code can renew it.
+fn renewable<'a>(contacts: &'a mut [Contact], name: &str) -> Result<&'a mut Contact> {
+    let contact = contacts
+        .iter_mut()
+        .find(|c| c.name == name)
+        .with_context(|| format!("no contact {name}"))?;
+    if contact.brain.is_some() {
+        bail!("{name} is a contact through AI Brain: there is nothing to renew");
     }
-    free
+    Ok(contact)
+}
+
+/// Where contacts reach this machine, and what they know it by.
+struct Own {
+    url: String,
+    certificate: String,
 }
 
 /// This machine's remote server, as contacts reach it; it must run, and on an
 /// address others can reach.
-fn own_url() -> Result<String> {
+fn own() -> Result<Own> {
     let config = crate::config::Config::load().0;
     if !config.remote {
         bail!(
@@ -161,35 +220,67 @@ fn own_url() -> Result<String> {
              for phones\" in the settings or set `remote = true` in the config"
         );
     }
-    let addr = remote::listen_addr(None)?;
+    let addr = remote::contact_address()?;
     if addr.ip().is_loopback() {
         bail!(
             "imkr's remote server only listens on {addr}, others cannot reach it: join a VPN such \
-             as NetBird or Tailscale, or set `remote_listen`"
+             as NetBird or Tailscale, or set `remote_tls_listen` to this machine's address in \
+             the network you share"
         );
     }
-    if addr.ip().is_unspecified() {
-        bail!("set `remote_listen` to the address others reach you at, not {addr}");
-    }
     remote::keep_running();
-    Ok(remote::url(addr))
+    let identity = crate::remote_tls::load_or_create(&crate::persist::state_dir()?)?;
+    Ok(Own {
+        url: format!("https://{addr}"),
+        certificate: identity.fingerprint(),
+    })
 }
 
-/// Opens an invitation: the code the other side joins with.
-pub fn invite() -> Result<(String, String)> {
-    let url = own_url()?;
-    let code = remote::random_code()?;
+/// Opens an invitation: the code the other side joins with, and where.
+/// With `renew` it gives that contact its encrypted connection.
+pub fn invite(renew: Option<&str>) -> Result<(Code, String)> {
+    let url = own()?.url;
+    let code = Code::random()?;
     locked(|| {
+        if let Some(name) = renew {
+            renewable(&mut load(), name)?;
+        }
         write(
-            "contact-invite.json",
+            INVITE,
             &Invite {
-                code: code.clone(),
+                code: code.to_string(),
                 until: remote::now() + INVITE_FOR,
                 tries: 0,
+                renew: renew.map(str::to_owned),
             },
         )
     })??;
     Ok((code, url))
+}
+
+/// The open invitation and its code.
+fn open_invite() -> Result<(Invite, Code), String> {
+    read::<Option<Invite>>(INVITE)
+        .filter(|invite| invite.until > remote::now())
+        .and_then(|invite| Code::parse(&invite.code).ok().map(|code| (invite, code)))
+        .ok_or_else(|| channel::NO_INVITATION.to_owned())
+}
+
+fn close_invite() -> Result<(), String> {
+    path(INVITE)
+        .and_then(|path| Ok(std::fs::remove_file(path)?))
+        .map_err(|e| format!("cannot close the invitation: {e:#}"))
+}
+
+/// Counts a wrong code against `invite`; the last one closes it.
+fn wrong_code(mut invite: Invite) -> String {
+    invite.tries += 1;
+    let counted = if invite.tries >= INVITE_TRIES {
+        close_invite()
+    } else {
+        write(INVITE, &invite).map_err(|e| format!("{e:#}"))
+    };
+    counted.err().unwrap_or_else(|| channel::WRONG_CODE.into())
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -198,28 +289,65 @@ struct Join {
     /// What the joining side is called.
     name: String,
     url: String,
+    /// The fingerprint of its certificate.
+    certificate: String,
     /// What we show them when sending there.
     token: String,
 }
 
-/// Joins the invitation `code` of the imkr at `url`; both sides are
-/// contacts of each other afterwards. `alias` names them here.
-pub fn join(url: &str, code: &str, own: &str, alias: Option<&str>) -> Result<Contact> {
-    let url = normal_url(url)?;
+/// What the joining side is called here.
+#[derive(Debug, Clone, Copy)]
+pub enum As<'a> {
+    /// What they call themselves.
+    TheirName,
+    /// A name for them here.
+    Alias(&'a str),
+    /// The contact of this name, renewed.
+    Renewed(&'a str),
+}
+
+/// Joins the invitation of the imkr at `url`, whose code it asks for; both
+/// sides are contacts of each other afterwards.
+pub fn join(url: &str, own_name: &str, called: As) -> Result<Contact> {
+    let address = channel::address(url, crate::remote_tls::TLS_PORT)?;
+    match called {
+        As::Renewed(name) => {
+            renewable(&mut load(), name)?;
+        }
+        As::TheirName => {
+            if let Some(old) = from_before(&load(), &address) {
+                bail!(
+                    "{old} is a contact at that address already, from before imkr encrypted \
+                     messages: add `--renew {old}` if it is them, or `--name NAME` if not"
+                );
+            }
+        }
+        As::Alias(_) => {}
+    }
+    let own = own()?;
+    let code = Code::ask()?;
+    let certificate = channel::meet(&address, Purpose::Contacts, &code)?;
     let key = remote::random_token()?;
-    let answer = post(
-        &url,
+    let answer = channel::post(
+        &address,
+        &certificate,
         "/contact/join",
         None,
         &serde_json::to_value(Join {
-            code: code.to_owned(),
-            name: own.to_owned(),
-            url: own_url()?,
+            code: code.to_string(),
+            name: own_name.to_owned(),
+            url: own.url,
+            certificate: own.certificate,
             token: key.clone(),
         })?,
     )?;
     let (Some(name), Some(token)) = (answer["name"].as_str(), answer["token"].as_str()) else {
         bail!("{url} answered without a name and token");
+    };
+    let (alias, renew) = match called {
+        As::TheirName => (None, None),
+        As::Alias(alias) => (Some(alias), None),
+        As::Renewed(name) => (None, Some(name)),
     };
     let wanted = alias
         .and_then(clean_name)
@@ -228,78 +356,117 @@ pub fn join(url: &str, code: &str, own: &str, alias: Option<&str>) -> Result<Con
     locked(|| {
         let mut contacts = load();
         let contact = Contact {
-            name: free_name(&contacts, &wanted),
-            url,
+            name: free_name(&contacts, &wanted, crate::machines::is_machine),
+            url: format!("https://{address}"),
+            certificate: Some(certificate),
             token: token.to_owned(),
             key,
             brain: None,
             trusted: false,
             since: remote::now(),
         };
-        contacts.push(contact.clone());
-        save(&contacts).map(|()| contact)
+        let kept = keep(&mut contacts, contact, renew)?;
+        save(&contacts).map(|()| kept)
     })?
 }
 
-/// `http://host:port/` from what someone typed, `host:port` included.
-fn normal_url(url: &str) -> Result<String> {
-    let url = url.trim().trim_end_matches('/');
-    let rest = url.strip_prefix("http://").unwrap_or(url);
-    if rest.is_empty() || rest.contains('/') || rest.contains("://") {
-        bail!("{url}: say the address as http://HOST:PORT, as `imkr connect invite` printed it");
-    }
-    let rest = if rest.contains(':') {
-        rest.to_owned()
-    } else {
-        format!("{rest}:{}", remote::PORT)
-    };
-    Ok(format!("http://{rest}/"))
+/// The contacts that know this machine by its certificate.
+pub fn reached_directly() -> Vec<String> {
+    load()
+        .into_iter()
+        .filter(|c| c.brain.is_none())
+        .map(|c| c.name)
+        .collect()
+}
+
+/// The contact from before TLS on the host of `address`, if there is one.
+fn from_before(contacts: &[Contact], address: &str) -> Option<String> {
+    let host = |address: &str| address.rsplit_once(':').map(|(host, _)| host.to_owned());
+    let wanted = host(address)?;
+    contacts
+        .iter()
+        .filter(|c| c.renewal().is_some())
+        .find(|c| {
+            let old = c.url.trim_start_matches("http://").trim_end_matches('/');
+            host(old).as_ref() == Some(&wanted)
+        })
+        .map(|c| c.name.clone())
+}
+
+/// The remote server's side of the proof that both know the code: its
+/// answer to the one in `body`, made on the connection `session`.
+pub fn accept_proof(body: &[u8], session: &Session) -> Result<serde_json::Value, String> {
+    // Under the lock, so tries at the same time count one by one.
+    locked(|| {
+        let (invite, code) = open_invite()?;
+        channel::answer_proof(body, &code, session).ok_or_else(|| wrong_code(invite))
+    })
+    .map_err(|e| e.to_string())?
 }
 
 /// The remote server's side of `join`: a new contact if the code is right.
 pub fn accept_join(body: &[u8]) -> Result<serde_json::Value, String> {
     let join: Join = serde_json::from_slice(body).map_err(|e| format!("bad request: {e}"))?;
-    let url = normal_url(&join.url).map_err(|e| e.to_string())?;
+    let address = channel::address(&join.url, crate::remote_tls::TLS_PORT)
+        .map_err(|e| format!("bad request: {e}"))?;
     if join.token.len() < 32 {
         return Err("bad request: token".into());
     }
+    if !crate::remote_tls::is_fingerprint(&join.certificate) {
+        return Err("bad request: certificate".into());
+    }
     let inner = || -> Result<serde_json::Value, String> {
-        let mut invite: Invite = read::<Option<Invite>>("contact-invite.json")
-            .filter(|i| i.until > remote::now())
-            .ok_or("no invitation is open: run `imkr connect invite` there")?;
-        let invite_path = path("contact-invite.json").map_err(|e| e.to_string())?;
-        if !remote::same_code(&invite.code, &join.code) {
-            invite.tries += 1;
-            if invite.tries >= INVITE_TRIES {
-                let _ = std::fs::remove_file(&invite_path);
-            } else {
-                let _ = write("contact-invite.json", &invite);
-            }
-            return Err("wrong code".into());
+        let (invite, code) = open_invite()?;
+        if !code.is(&join.code) {
+            return Err(wrong_code(invite));
         }
-        let _ = std::fs::remove_file(&invite_path);
+        close_invite()?;
         let key = remote::random_token().map_err(|e| e.to_string())?;
         let mut contacts = load();
-        let name = free_name(
-            &contacts,
-            &clean_name(&join.name).unwrap_or_else(|| "contact".into()),
-        );
-        contacts.push(Contact {
-            name: name.clone(),
-            url,
+        let wanted = clean_name(&join.name).unwrap_or_else(|| "contact".into());
+        let new = Contact {
+            name: free_name(&contacts, &wanted, crate::machines::is_machine),
+            url: format!("https://{address}"),
+            certificate: Some(join.certificate.clone()),
             token: join.token.clone(),
             key: key.clone(),
             brain: None,
             trusted: false,
             since: remote::now(),
-        });
+        };
+        let kept = keep(&mut contacts, new, invite.renew.as_deref()).map_err(|e| e.to_string())?;
         save(&contacts).map_err(|e| e.to_string())?;
         notify(&format!(
-            "{name} is a contact now: `imkr connect` lists them"
+            "{} is a contact now: `imkr connect` lists them",
+            kept.name
         ));
-        Ok(serde_json::json!({ "name": own_name(), "token": key, "as": name }))
+        Ok(serde_json::json!({ "name": own_name(), "token": key, "as": kept.name }))
     };
     locked(inner).map_err(|e| e.to_string())?
+}
+
+/// What an imkr from before TLS is told instead of an answer. Its request
+/// was readable on the way: a right code in it opens nothing any more.
+pub fn refuse_plain(body: &[u8]) -> String {
+    #[derive(Deserialize)]
+    struct Leaked {
+        code: String,
+    }
+    let leaked = serde_json::from_slice::<Leaked>(body).ok();
+    let closed = leaked.map(|leaked| {
+        locked(|| match open_invite() {
+            Ok((_, code)) if code.is(&leaked.code) => close_invite(),
+            _ => Ok(()),
+        })
+        .map_err(|e| e.to_string())
+        .and_then(|closed| closed)
+    });
+    if let Some(Err(e)) = closed {
+        remote::log("-", &e);
+    }
+    "messages between people are encrypted now: run `imkr update`, then pair again with a new \
+     code (`imkr connect invite --renew NAME`)"
+        .to_owned()
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -334,8 +501,12 @@ pub fn send(contact: &Contact, to: &str, text: &str, from: &str) -> Result<Strin
             contact.name
         ));
     }
-    let answer = post(
-        &contact.url,
+    let Some(certificate) = &contact.certificate else {
+        bail!(contact.renewal().unwrap_or_default());
+    };
+    let answer = channel::post(
+        &channel::address(&contact.url, crate::remote_tls::TLS_PORT)?,
+        certificate,
         "/contact/message",
         Some(&contact.token),
         &serde_json::to_value(Message {
@@ -361,6 +532,14 @@ pub fn receive(token: Option<&str>, body: &[u8]) -> Result<serde_json::Value, St
         .into_iter()
         .find(|c| remote::same_secret(&c.key, token))
         .ok_or("not a contact")?;
+    // Its token crossed the network in plain text: anyone may have it.
+    if contact.certificate.is_none() {
+        return Err(
+            "we are contacts from before imkr encrypted messages: renew it with `imkr connect \
+             invite --renew NAME`"
+                .into(),
+        );
+    }
     let message: Message = serde_json::from_slice(body).map_err(|e| format!("bad request: {e}"))?;
     take_in(&contact.name, contact.trusted, message, true)
 }
@@ -368,7 +547,8 @@ pub fn receive(token: Option<&str>, body: &[u8]) -> Result<serde_json::Value, St
 /// A message from `contact` for a pane here: typed in if `trusted`, else
 /// waiting for the user. With `check`, a session that does not run is said
 /// right away; a message fetched from AI Brain waits anyway, it is not
-/// there any more to say it to.
+/// there any more to say it to. What they wrote ends up on terminals, in a
+/// pane or before it is accepted, so it brings no control characters.
 fn take_in(
     contact: &str,
     trusted: bool,
@@ -395,9 +575,9 @@ fn take_in(
     let incoming = Incoming {
         id: 0,
         contact: contact.to_owned(),
-        from: answer_address(contact, &message.from),
-        to: to.to_owned(),
-        text: message.text,
+        from: channel::printable(&answer_address(contact, &message.from)),
+        to: channel::printable(to),
+        text: channel::printable(&message.text),
         at: remote::now(),
     };
     if trusted && runs {
@@ -638,8 +818,9 @@ pub fn add_brain(person: &str, alias: Option<&str>) -> Result<Contact> {
             bail!("{person} is a contact already, as {}", c.name);
         }
         let contact = Contact {
-            name: free_name(&contacts, &wanted),
+            name: free_name(&contacts, &wanted, crate::machines::is_machine),
             url: String::new(),
+            certificate: None,
             token: String::new(),
             key: String::new(),
             brain: Some(person.to_owned()),
@@ -749,60 +930,6 @@ fn notify(text: &str) {
     }
 }
 
-/// POSTs `body` as JSON to `path` of the imkr at `url`; its JSON answer.
-pub(crate) fn post(
-    url: &str,
-    path: &str,
-    token: Option<&str>,
-    body: &serde_json::Value,
-) -> Result<serde_json::Value> {
-    let host = url
-        .strip_prefix("http://")
-        .unwrap_or(url)
-        .trim_end_matches('/');
-    let addr = host
-        .to_socket_addrs()?
-        .next()
-        .with_context(|| format!("no address for {host}"))?;
-    let mut stream = TcpStream::connect_timeout(&addr, TIMEOUT)?;
-    stream.set_read_timeout(Some(TIMEOUT))?;
-    stream.set_write_timeout(Some(TIMEOUT))?;
-    let body = body.to_string();
-    let mut head = format!(
-        "POST {path} HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\n\
-         Content-Length: {}\r\nConnection: close\r\n",
-        body.len()
-    );
-    if let Some(token) = token {
-        let _ = writeln!(head, "Authorization: Bearer {token}\r");
-    }
-    head.push_str("\r\n");
-    stream.write_all(head.as_bytes())?;
-    stream.write_all(body.as_bytes())?;
-    let mut answer = Vec::new();
-    stream
-        .take(remote::MAX_BODY as u64 + 16 * 1024)
-        .read_to_end(&mut answer)?;
-    let answer = String::from_utf8_lossy(&answer);
-    let (head, body) = answer
-        .split_once("\r\n\r\n")
-        .context("no HTTP answer: is it imkr's remote server?")?;
-    let status: u16 = head
-        .split_whitespace()
-        .nth(1)
-        .and_then(|s| s.parse().ok())
-        .context("no HTTP status")?;
-    let value: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
-    if status == 404 {
-        bail!("imkr there does not know {path} yet, it needs `imkr update`");
-    }
-    if !(200..300).contains(&status) {
-        let reason = value["error"].as_str().unwrap_or(body.trim());
-        bail!("{reason}");
-    }
-    Ok(value)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -856,36 +983,99 @@ mod tests {
         assert!(brain[0].url.is_empty(), "{:?}", brain[0].url);
     }
 
+    fn contact(name: &str, url: &str, certificate: Option<&str>) -> Contact {
+        Contact {
+            name: name.into(),
+            url: url.into(),
+            certificate: certificate.map(str::to_owned),
+            token: format!("token-{url}"),
+            key: String::new(),
+            brain: None,
+            trusted: false,
+            since: 1,
+        }
+    }
+
     #[test]
-    fn urls_as_typed() {
+    fn a_contact_from_before_encryption_gets_nothing_until_renewed() {
+        let old = contact("bob", "http://100.64.1.2:4657/", None);
+        let error = send(&old, "api/0", "hi", "me").unwrap_err().to_string();
+        assert!(error.contains("connect invite --renew bob"), "{error}");
+        let new = contact("bob", "https://100.64.1.2:4658", Some("ab"));
+        assert!(new.renewal().is_none());
+        let brain = Contact {
+            brain: Some("Bob".into()),
+            ..contact("bob", "", None)
+        };
+        assert!(brain.renewal().is_none(), "AI Brain has its own way");
+    }
+
+    #[test]
+    fn renewing_keeps_name_and_trust_and_replaces_the_rest() {
+        let old = Contact {
+            trusted: true,
+            ..contact("bob", "http://100.64.1.2:4657/", None)
+        };
+        let new = contact("bob-2", "https://100.64.1.2:4658", Some("ab"));
+        let mut contacts = vec![contact("alice", "a", None), old];
+        let kept = keep(&mut contacts, new.clone(), Some("bob")).unwrap();
         assert_eq!(
-            normal_url("100.64.1.2:4657").unwrap(),
-            "http://100.64.1.2:4657/"
+            (kept.name.as_str(), kept.trusted, kept.since),
+            ("bob", true, 1)
         );
-        assert_eq!(
-            normal_url("http://100.64.1.2:4657/").unwrap(),
-            "http://100.64.1.2:4657/"
-        );
-        assert_eq!(
-            normal_url("100.64.1.2").unwrap(),
-            format!("http://100.64.1.2:{}/", remote::PORT)
-        );
-        assert!(normal_url("https://x/y").is_err());
+        assert_eq!((&kept.url, &kept.token), (&new.url, &new.token));
+        assert_eq!(kept.certificate, new.certificate);
+        assert_eq!(contacts.len(), 2);
+        // Without a name it is another person, and never trusted.
+        let kept = keep(&mut contacts, new.clone(), None).unwrap();
+        assert_eq!((kept.name.as_str(), kept.trusted), ("bob-2", false));
+        assert!(keep(&mut contacts, new.clone(), Some("carol")).is_err());
+        contacts[0].brain = Some("Alice".into());
+        assert!(keep(&mut contacts, new, Some("alice")).is_err());
+    }
+
+    #[test]
+    fn joining_a_contact_from_before_asks_whether_it_is_them() {
+        let contacts = [
+            contact("bob", "http://100.64.1.2:4657/", None),
+            contact("carol", "https://100.64.1.3:4658", Some("ab")),
+        ];
+        let known = |address: &str| from_before(&contacts, address);
+        assert_eq!(known("100.64.1.2:4658").as_deref(), Some("bob"));
+        assert_eq!(known("100.64.1.3:4658"), None, "has its certificate");
+        assert_eq!(known("100.64.1.20:4658"), None);
+    }
+
+    #[test]
+    fn an_older_imkr_is_told_to_update() {
+        // Without a code in it: nothing is looked up.
+        let said = refuse_plain(br#"{"to":"api/0","text":"hi","from":"x"}"#);
+        assert!(said.contains("imkr update"), "{said}");
+    }
+
+    #[test]
+    fn a_join_needs_a_whole_token_and_certificate() {
+        let join = |token: &str, certificate: &str| {
+            let body = serde_json::json!({ "code": "x", "name": "bob", "token": token,
+                "url": "https://100.64.1.2:4658", "certificate": certificate });
+            accept_join(body.to_string().as_bytes()).unwrap_err()
+        };
+        assert_eq!(join("short", &"ab".repeat(32)), "bad request: token");
+        assert_eq!(join(&"cd".repeat(32), "ab"), "bad request: certificate");
+        // As an imkr before TLS joined: no certificate at all.
+        let old = br#"{"code":"x","name":"bob","url":"http://100.64.1.2:4657/","token":"t"}"#;
+        assert!(accept_join(old).unwrap_err().starts_with("bad request"));
     }
 
     #[test]
     fn names_stay_apart() {
         assert_eq!(clean_name(" B ob!"), Some("Bob".into()));
         assert_eq!(clean_name("!!"), None);
-        let taken = Contact {
-            name: "bob".into(),
-            url: String::new(),
-            token: String::new(),
-            key: String::new(),
-            brain: None,
-            trusted: false,
-            since: 0,
-        };
-        assert_eq!(free_name(&[taken], "bob"), "bob-2");
+        let taken = contact("bob", "", None);
+        let free = |name| free_name(std::slice::from_ref(&taken), name, |n| n == "desktop");
+        assert_eq!(free("bob"), "bob-2");
+        assert_eq!(free("BOB"), "BOB-2");
+        assert_eq!(free("desktop"), "desktop-2", "a machine is called that");
+        assert_eq!(free("ann"), "ann");
     }
 }

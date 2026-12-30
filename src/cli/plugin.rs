@@ -3,7 +3,6 @@
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::Path;
-use std::process::Command;
 
 use anyhow::{Context, Result, anyhow, bail};
 
@@ -144,7 +143,7 @@ fn add(dir: &Path, sources: &mut Vec<crate::plugin::Source>, given: &str, yes: b
     let root = source.root(dir);
     let clone_dir = source.clone_dir(dir);
     if git {
-        let clone = Command::new("git")
+        let clone = crate::plugin::git()
             .args(["clone", "--quiet", "--depth", "1", "--", &source.from])
             .arg(&clone_dir)
             .status()
@@ -300,7 +299,7 @@ fn market(dir: &Path) -> Result<()> {
 /// plugins run now and takes it on asking. Whether there is something new.
 fn update_clone(source: &crate::plugin::Source, root: &Path, yes: bool) -> Result<bool> {
     let git = |args: &[&str]| {
-        Command::new("git")
+        crate::plugin::git()
             .arg("-C")
             .arg(root)
             .args(args)

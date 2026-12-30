@@ -64,6 +64,7 @@ pub fn latest_tag_from_json(body: &str) -> Result<String> {
 fn latest_tag() -> Result<String> {
     if downloader()? == "curl"
         && let Ok(out) = Command::new("curl")
+            .args(HTTPS_ONLY)
             .args(["-fsSL", "-o", "/dev/null", "-w", "%{url_effective}"])
             .arg(format!("https://github.com/{REPO}/releases/latest"))
             .output()
@@ -87,6 +88,9 @@ fn tag_from_release_url(url: &str) -> Option<String> {
     (!tag.is_empty() && !tag.contains(['/', '?', '#', ' '])).then(|| tag.to_owned())
 }
 
+/// curl's options that keep a redirect from leaving HTTPS.
+const HTTPS_ONLY: [&str; 2] = ["--proto", "=https"];
+
 fn downloader() -> Result<&'static str> {
     for tool in ["curl", "wget"] {
         if Command::new(tool)
@@ -106,12 +110,12 @@ fn fetch(url: &str, into: Option<&Path>) -> Result<Vec<u8>> {
     let mut cmd = match (downloader()?, into) {
         ("curl", Some(path)) => {
             let mut c = Command::new("curl");
-            c.args(["-fsSL", url, "-o"]).arg(path);
+            c.args(HTTPS_ONLY).args(["-fsSL", url, "-o"]).arg(path);
             c
         }
         ("curl", None) => {
             let mut c = Command::new("curl");
-            c.args(["-fsSL", url]);
+            c.args(HTTPS_ONLY).args(["-fsSL", url]);
             c
         }
         (_, Some(path)) => {
@@ -292,6 +296,22 @@ fn tempdir() -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A redirect to http ends the download as an address does: curl
+    /// takes `--proto` for both.
+    #[test]
+    fn nothing_is_downloaded_without_tls() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = format!("http://{}/x", listener.local_addr().unwrap());
+        let out = Command::new("curl")
+            .args(HTTPS_ONLY)
+            .args(["-fsSL", "--max-time", "5", &url])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "unsupported protocol");
+        assert!(listener.accept().is_err(), "it was asked");
+    }
 
     /// The newest release is read off the redirect, not the rate-limited
     /// API; anything that is not a release page gives no tag.

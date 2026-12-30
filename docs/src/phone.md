@@ -76,8 +76,21 @@ Configs from 0.21.153 and earlier call these keys `web` and `web_listen`, and th
 `web-devices.json` and so on: the first imkr that runs renames them once, paired devices
 included. A key or file that already exists under the new name wins; the old one is left alone.
 
-Without HTTPS a browser will not install the page as an app; it works as a page all the same. For
-HTTPS put it behind `tailscale serve 4657` or the reverse proxy of your NetBird or other server.
+**Where the page is served.** The page is plain HTTP, and its cookie is a login. So it is served
+only where nobody on the way can read it: on 127.0.0.1 and on a VPN address (100.64.0.0/10, inside
+WireGuard). If `remote_listen` or `--listen` names another address, the page stays on the VPN address
+(for `0.0.0.0`) or on 127.0.0.1, and imkr says so in the terminal, in `remote.log` and in `imkr remote
+pair`. The apps are not affected, they speak TLS. When the VPN comes up or goes, or the settings name
+other addresses, `imkr remote` moves there by itself within about ten seconds, and phones and pages
+connect again. For the page elsewhere:
+
+- `tailscale serve 4657`, or a reverse proxy with HTTPS of your own, in front of that address. That
+  also lets a browser install the page as an app, which it does not do without HTTPS.
+- `remote_plain_page = true` serves the page unencrypted at the address you named all the same, for
+  a network you trust. It stays on this machine ([settings](settings.md)).
+
+100.64.0.0/10 is also what some internet providers give their customers (carrier-grade NAT). imkr
+cannot tell the two apart: on such a line without a VPN, set `remote_listen = "127.0.0.1"`.
 
 ### For the apps: TLS with the machine's own certificate
 
@@ -119,8 +132,9 @@ new certificate from its next connection on.
 remote_tls_listen = "192.168.1.20"     # this machine's LAN address (port 4658), or "0.0.0.0"
 ```
 
-Only the apps' API is served there (`/api/…`), never the page or its terminals, and every request
-still needs the device's token. Pair while the phone is on that network, so the link names the LAN
+Only the apps' API (`/api/…`) and the messages of [other people's imkrs](agents.md#other-peoples-imkrs)
+(`/contact/…`) are served there, never the page or its terminals, and every request still needs the
+device's or contact's token. Pair while the phone is on that network, so the link names the LAN
 address (with `0.0.0.0` it names the VPN address if there is one, else a private one). Let the port
 in on the firewall: `sudo ufw allow in on wlan0 to any port 4658 proto tcp`.
 
@@ -817,7 +831,7 @@ What it shows: a notification in the **ntfy app**, not in imkr's. It names machi
 agent (`workstation · php: claude needs you`), what the agent works on and, for a question or an
 error, the bottom of its screen; the kinds are the ones `[push] on` names (see
 [Push to the phone](#push-to-the-phone)). A tap opens the address in `link` (or `imkr remote`'s
-page) in the browser, not the pane in the imkr app.
+page, where it is served in the VPN) in the browser, not the pane in the imkr app.
 
 **Where it goes:** with `https://ntfy.sh/…` the whole text — names, what the agent works on, the
 bottom of its screen — goes through ntfy.sh, readable to its operator. With an ntfy server of

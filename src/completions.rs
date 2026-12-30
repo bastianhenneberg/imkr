@@ -542,7 +542,7 @@ const COMMANDS: &[Command] = &[
     with_subs(
         "connect",
         "other people's imkrs",
-        &["--as", "--name"],
+        &["--as", "--name", "--renew"],
         &[
             sub("invite", Nothing),
             sub("join", Nothing),

@@ -269,10 +269,7 @@ impl App {
         let link = push
             .link
             .clone()
-            .unwrap_or_else(|| match &self.config.remote_listen {
-                Some(listen) if self.config.remote => format!("http://{listen}"),
-                _ => String::new(),
-            });
+            .unwrap_or_else(|| crate::remote::page_link(&self.config));
         let event = crate::push::Event {
             kind: kind.to_owned(),
             machine: protocol::machine_name(),

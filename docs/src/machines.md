@@ -90,14 +90,30 @@ A machine imkr finds in the register still needs ssh to let it in. Instead of co
 ```bash
 # on a machine you already have (it shows the code and waits 10 minutes)
 imkr hosts pair
-# on the new machine, with what the first one showed
-imkr hosts join 100.96.1.2 ABCD-EFGH
+# on the new machine, with the address the first one showed; it asks for the code
+imkr hosts join https://100.96.1.2
 ```
 
+The code is typed when `join` asks for it, or piped in for a script; it is not taken as an argument,
+because every account on a machine can read the command lines on it and the shell keeps them in its
+history.
+
 `hosts pair` listens on this machine's VPN address (100.64.0.0/10, Tailscale or NetBird), or on
-127.0.0.1 without one, on port 4658 (`--listen ADDR[:PORT]` for another); it never listens
-anywhere else, so no one outside your own network sees it. The code is good for ten minutes and
-five wrong tries. Typing it on the new machine is the confirmation: whoever knows it sits at both.
+127.0.0.1 without one, on port 4659. Without a VPN name this machine's address in the local network:
+`imkr hosts pair --listen 192.168.1.20` (`ADDR[:PORT]`); it never listens on a public address, on
+all of them, or on an IPv6 link-local one (`fe80::…`), which other machines cannot use as shown.
+A firewall must let the port in; with ufw on, `hosts pair` prints the line for it, such as
+`sudo ufw allow in on wt0 to any port 4659 proto tcp`. The code is good for ten minutes and five wrong tries. Typing it on the new machine is
+the confirmation: whoever knows it sits at both.
+
+Everything goes over TLS 1.3, and the code proves to each machine that the other end is the one
+with the code on its screen, not someone in between ([the pairing protocol](pairing-protocol.md)).
+Up to 0.21.227 this went in plain HTTP, protected by the VPN alone. Both machines need a newer
+imkr now: an older one is told to run `imkr update` and nothing is taken from it. Machines paired
+before stay paired, they have talked over ssh all along. Whether someone sat in between back then
+cannot be told afterwards; to be sure, compare what `imkr hosts key` prints on one machine with its
+line in `~/.ssh/authorized_keys` on the others.
+
 Both sides then let each other in with their own machine key `~/.ssh/imkr-<machine id>` (ed25519,
 comment `imkr@NAME`, made by imkr on that machine where it is missing, so it was never anywhere
 else), take each other's register and ssh host keys (into
@@ -129,6 +145,13 @@ own key first and `~/.ssh/imkr` after it, so lines you set up by hand keep worki
 removal travels with the register, so every other machine takes it out too. A machine whose key
 imkr removed cannot bring itself back: `imkr gate` knows which machine logged in, and that one's
 word does not undo its own removal. A key you also put in by hand stays; imkr says so.
+
+**What a paired machine may say.** Names, ids, accounts, addresses and keys that come with a register
+are checked before they are kept, and once more before a line of `authorized_keys` is written.
+Versions up to 0.21.227 did not: a paired machine could send a key with line breaks in it and so
+get a line without `restrict` and `command=`, a login of its own, which `hosts rm` did not take out.
+If a machine you do not trust was ever paired, look through `~/.ssh/authorized_keys` for lines you
+did not write; imkr's own all start with `restrict,pty,command=`.
 
 **Only its own lines.** imkr writes and removes only lines that end in `imkr:<machine id> NAME`.
 Every other line of `authorized_keys` stays byte for byte. Before the first change the file is

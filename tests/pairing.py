@@ -178,14 +178,16 @@ def main():
     code = None
     for line in pair.stdout:
         log("alpha pair:", line.rstrip())
+        if line.startswith("Pairing code "):
+            code = line.split()[2].rstrip(",")
         if "hosts join" in line:
-            code = line.split()[-1]
+            assert code not in line, "the code is in the command to type"
             break
     # A wrong code first: counted, nothing taken.
-    bad = run(worlds, "gamma", "imkr", "hosts", "join", f"127.0.0.2:{PORT}", "ZZZZ-ZZZZ", check=False)
+    bad = run(worlds, "gamma", "imkr", "hosts", "join", f"127.0.0.2:{PORT}", check=False, input="ZZZZ-ZZZZ-ZZZZ\n")
     assert bad.returncode != 0 and "wrong code" in bad.stderr, bad.stderr
     log("wrong code refused:", bad.stderr.strip())
-    r = run(worlds, "gamma", "imkr", "hosts", "join", f"127.0.0.2:{PORT}", code)
+    r = run(worlds, "gamma", "imkr", "hosts", "join", f"127.0.0.2:{PORT}", input=code + "\n")
     log("gamma join:", r.stdout.strip().replace("\n", " | "))
     rest, _ = pair.communicate(timeout=20)
     log("alpha pair:", rest.strip().replace("\n", " | "), "exit", pair.returncode)

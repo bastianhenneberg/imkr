@@ -102,11 +102,14 @@ older one shows no builds, and nothing else changes for it.
 ### Plugins from a repository
 
 ```bash
-imkr plugin add someone/imkr-plugins        # GitHub owner/repo, any git URL, or a directory
+imkr plugin add someone/imkr-plugins        # GitHub owner/repo, an https:// or ssh git URL, or a directory
 imkr plugin                                 # the plugins, and where each came from
 imkr plugin update [NAME]                   # fetch new versions
 imkr plugin rm NAME
 ```
+
+A plugin runs on your machine, so it is fetched only over what nobody can change on the way: HTTPS,
+ssh or a local path. `http://` and `git://` are refused, also as a redirect or a submodule.
 
 A repository brings the plugin files in its `plugins/` directory (or at its top, without one),
 and anything they need besides: `{dir}` in a command is the directory the plugin's file is in, e.g.
