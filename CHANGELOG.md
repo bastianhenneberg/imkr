@@ -32,6 +32,18 @@
   Where no answer can be waited for (outbox, a contact, a keeper's board) it exits with 1.
 - `imkr spawn --request-id ID`: called again with the same ID, because the answer got lost, it
   gives back the bee it started instead of starting a second one, also with `--host` (#763).
+- A client on another machine whose line goes silent (a laptop asleep, a network gone without a word)
+  no longer freezes the session for everybody else (#2054): the server waits for no client any more. A
+  client that is slow to read gets fewer frames, one that takes nothing for 30 seconds is disconnected.
+  The same goes for a program that asks imkr something and never reads the answer.
+- A session on another machine comes back by itself when the connection breaks (#12202): the terminal says
+  so, tries again with growing pauses and then shows the current picture. What you type meanwhile is not
+  sent, not later either. `Enter` tries at once, `Ctrl+C` leaves. A line gone silent is noticed after 15
+  to 20 seconds, for hosted windows and the machines in the sidebar too.
+- A terminal on another machine gets at most 20 frames a second while programs write, for less traffic;
+  what you type still shows at once (#12202).
+- A terminal can attach to a session that holds more than 16 MiB of images, where it ended with "lost
+  connection" before (#12202). Over a slow line nothing else is drawn until they are through.
 
 ## 0.21.227 — 2026-12-30
 

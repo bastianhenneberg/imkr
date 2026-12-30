@@ -498,13 +498,7 @@ pub fn hosted(args: &[String]) -> Result<()> {
     words.extend(["attach-pane", pane]);
     loop {
         let status = std::process::Command::new("ssh")
-            .args([
-                "-t",
-                "-o",
-                "ServerAliveInterval=10",
-                "-o",
-                "ServerAliveCountMax=3",
-            ])
+            .arg("-t")
             .args(crate::machines::ssh_to(host))
             .arg(client::remote_command(&words))
             .status()

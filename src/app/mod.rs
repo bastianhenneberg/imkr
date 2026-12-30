@@ -20,6 +20,7 @@ mod mail_kept;
 mod marks;
 mod menus;
 mod notices;
+mod outbox;
 mod overlays;
 mod panes;
 mod picker;
@@ -65,6 +66,8 @@ use crate::theme;
 use crate::upgrade;
 use crate::workspace::Workspace;
 
+use self::outbox::Outbox;
+
 /// Seconds since 1970.
 fn unix_now() -> u64 {
     std::time::SystemTime::now()
@@ -89,6 +92,9 @@ pub enum AppEvent {
         std::result::Result<(upgrade::MovedWindow, Vec<OwnedFd>), String>,
     ),
     ClientGone(ClientId),
+    /// A client that was behind took what it was sent: what it missed can
+    /// be drawn, see `outbox`.
+    ClientReady,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -926,7 +932,10 @@ type Placements = HashMap<(u32, u32), (u16, u16, u16, u16)>;
 /// output is sent to the client instead of being written to a tty.
 struct Client {
     id: ClientId,
+    /// The connection, for handing it over. Written to only through
+    /// `outbox`.
     stream: UnixStream,
+    outbox: Outbox,
     /// Drawn at the shared screen size, `App::screen`, which is never larger
     /// than `size`.
     terminal: Terminal<CrosstermBackend<FrameSink>>,
@@ -938,8 +947,13 @@ struct Client {
     window_title: String,
     /// Images shown on the client now, by (image, placement), with where.
     shown_images: Placements,
-    /// Send every image again: the client has none of them.
+    /// Whether its terminal shows this screen only. If not, its next frame
+    /// clears it first: set by a new size of the screen, for however many.
+    cleared: bool,
+    /// Send every image again: the client has none of them, or missed some.
     resend_images: bool,
+    /// Image data that waits for the client's next frame.
+    images: Vec<u8>,
     /// The window this client shows, with `own_window_per_client`.
     workspace: u8,
     /// The sidebar's open tab on this client, with its sections behind
@@ -952,17 +966,76 @@ struct Client {
     /// `SSH_CLIENT` of the client's process, when it came in over ssh: where
     /// the terminal is, for the Wabe.
     ssh_client: Option<String>,
+    /// When a frame was last drawn for it.
+    drawn_at: Option<Instant>,
+    /// Program output waits to be drawn for it, see `frame_due_in`.
+    held: bool,
 }
 
+/// The shortest time between two frames drawn for program output alone for
+/// a client on another machine. Each is a packet of its own on the way
+/// there, and nobody reads 50 pictures a second.
+const FAR_FRAME: Duration = Duration::from_millis(50);
+
+/// How long after a key output is drawn at once for a client on another
+/// machine too: the echo of a key is output of the program.
+const ECHO_WITHIN: Duration = Duration::from_millis(200);
+
+/// How much image data waits for a client's next frame. With more, a program
+/// showing one image after the other, the client gets those kept to send
+/// again instead.
+const IMAGES_KEPT: usize = 4 << 20;
+
 impl Client {
+    /// Whether its terminal is on another machine: it came through `imkr
+    /// --host`, or imkr runs in an ssh login here.
+    fn far(&self) -> bool {
+        self.caps.origin.is_some() || self.ssh_client.is_some()
+    }
+
+    /// How long program output still waits to be drawn for this client.
+    fn frame_due_in(&self) -> Duration {
+        let echo = self.typed_at.is_some_and(|at| at.elapsed() < ECHO_WITHIN);
+        match self.drawn_at {
+            Some(at) if self.far() && !echo => FAR_FRAME.saturating_sub(at.elapsed()),
+            _ => Duration::ZERO,
+        }
+    }
+
+    /// Whether it gets a frame now. Not while it has not read what came
+    /// before, and after program output only once its next frame is due.
+    fn takes_frame(&mut self, at_once: bool) -> bool {
+        self.held = false;
+        if self.outbox.behind() {
+            return false;
+        }
+        self.held = !at_once && !self.frame_due_in().is_zero();
+        !self.held
+    }
+
+    /// Keeps the new image data `data` for the client's next frame, however
+    /// much if that is `due` now.
+    fn keep_images(&mut self, data: &[u8], due: bool) {
+        if !self.caps.graphics || self.resend_images {
+            return;
+        }
+        let kept = self.images.len();
+        if !due && kept > 0 && kept + data.len() > IMAGES_KEPT {
+            self.images = Vec::new();
+            self.resend_images = true;
+        } else {
+            self.images.extend_from_slice(data);
+        }
+    }
+
     /// A terminal of exactly `screen`'s size. It never asks a tty for its
     /// size, the server has none, the client reports it instead.
     fn terminal_for(
-        stream: &UnixStream,
+        outbox: &Outbox,
         screen: Rect,
     ) -> io::Result<Terminal<CrosstermBackend<FrameSink>>> {
         let sink = FrameSink {
-            stream: stream.try_clone()?,
+            outbox: outbox.clone(),
             buf: Vec::new(),
         };
         Terminal::with_options(
@@ -973,15 +1046,49 @@ impl Client {
         )
     }
 
-    fn send(&mut self, msg: &ServerMsg) -> io::Result<()> {
-        msg.write_to(&mut self.stream)
+    fn send(&self, msg: &ServerMsg) -> io::Result<()> {
+        self.outbox.push(msg)
+    }
+
+    /// Ends the connection. A client that is only forgotten here would stand
+    /// on its last picture for ever.
+    fn cut_off(&self) {
+        let _ = self.stream.shutdown(std::net::Shutdown::Both);
+    }
+}
+
+/// A connection to the server, attached or not. Written to only through its
+/// outbox: a program that asks and never reads the answer must not hold the
+/// server up either.
+struct Connection {
+    stream: UnixStream,
+    outbox: Outbox,
+}
+
+impl Connection {
+    /// The same connection for a thread that answers later.
+    fn try_clone(&self) -> io::Result<Self> {
+        Ok(Self {
+            stream: self.stream.try_clone()?,
+            outbox: self.outbox.clone(),
+        })
+    }
+
+    /// Answers a request. The connection is closed if too many answers wait
+    /// for it unread.
+    fn answer(&self, reply: protocol::Reply) -> io::Result<()> {
+        let sent = self.outbox.push(&ServerMsg::Reply(reply));
+        if sent.is_err() {
+            let _ = self.stream.shutdown(std::net::Shutdown::Both);
+        }
+        sent
     }
 }
 
 /// Collects what ratatui writes and sends it to the client as one
 /// `ServerMsg::Output` frame per flush.
 struct FrameSink {
-    stream: UnixStream,
+    outbox: Outbox,
     buf: Vec<u8>,
 }
 
@@ -995,7 +1102,8 @@ impl Write for FrameSink {
         if self.buf.is_empty() {
             return Ok(());
         }
-        ServerMsg::Output(std::mem::take(&mut self.buf)).write_to(&mut self.stream)
+        self.outbox
+            .push(&ServerMsg::Output(std::mem::take(&mut self.buf)))
     }
 }
 
@@ -1059,7 +1167,7 @@ pub struct App {
     /// `Ctrl+B d`, sent on by a session switch and given the clipboard.
     active: Option<ClientId>,
     /// Every open connection, attached or not, to answer requests on.
-    conns: HashMap<ClientId, UnixStream>,
+    conns: HashMap<ClientId, Connection>,
     /// How much of each connection waits in the queue, see `inflow`.
     inflows: HashMap<ClientId, std::sync::Arc<inflow::Inflow>>,
     /// Connections showing a pane elsewhere, see `Request::Tap`.
@@ -2276,6 +2384,248 @@ mod tests {
             "{:?}",
             start.elapsed()
         );
+    }
+
+    /// All that was sent to the client at the other end of `far_end`, which
+    /// ends on a message it cannot read.
+    fn sent_to(far_end: &mut std::os::unix::net::UnixStream) -> String {
+        use crate::protocol::ServerMsg;
+        far_end
+            .set_read_timeout(Some(std::time::Duration::from_millis(500)))
+            .unwrap();
+        let mut all = Vec::new();
+        loop {
+            match ServerMsg::read_from(far_end) {
+                Ok(Some(ServerMsg::Output(bytes))) => all.extend(bytes),
+                Err(e) if e.kind() != std::io::ErrorKind::WouldBlock => panic!("{e}"),
+                _ => return String::from_utf8_lossy(&all).into_owned(),
+            }
+        }
+    }
+
+    /// An app with one pane and a client that shows images attached.
+    fn with_images(name: &str) -> (App, std::os::unix::net::UnixStream) {
+        let log = log_in(name);
+        let pane = stand_in("❯ ", &log);
+        let (mut app, rx) = App::for_test();
+        std::mem::forget(rx);
+        app.ws = crate::workspace::Workspace::new(0);
+        app.panes.insert(0, pane);
+        app.next_id = 1;
+        app.next_client_id = 1;
+        let (far_end, server) = std::os::unix::net::UnixStream::pair().unwrap();
+        app.connect(server).unwrap();
+        app.attach(1, false).unwrap();
+        app.screen = Rect::new(0, 0, 80, 24);
+        app.fit_screen(true);
+        app.clients[0].caps.graphics = true;
+        app.clients[0].ssh_client = None;
+        app.sync_graphics();
+        (app, far_end)
+    }
+
+    fn shows_an_image(app: &App) {
+        use crate::locks::Recover;
+        let mut graphics = app.panes[&0].graphics.lock_ok();
+        graphics.handle(b"a=T,f=24,s=10,v=10,i=1;QUJDRA==", (0, 0));
+    }
+
+    /// The reply says how much of the output is the picture: it can come in
+    /// several messages, and what the pane writes next in one more.
+    #[test]
+    fn a_tap_is_told_how_long_the_picture_is() {
+        use crate::protocol::{ClientMsg, Request, ServerMsg};
+        let (mut app, _shown_to) = with_images("tap-picture");
+        let (mut far_end, server) = std::os::unix::net::UnixStream::pair().unwrap();
+        app.next_client_id = 2;
+        app.connect(server).unwrap();
+        let tap = Request::Tap {
+            pane: 0,
+            watch: true,
+            size: None,
+        };
+        app.handle(super::AppEvent::ClientMsg(2, ClientMsg::Request(tap)));
+        let Some(ServerMsg::Reply(Ok(reply))) = ServerMsg::read_from(&mut far_end).unwrap() else {
+            panic!("no reply");
+        };
+        let Some(ServerMsg::Output(picture)) = ServerMsg::read_from(&mut far_end).unwrap() else {
+            panic!("no picture");
+        };
+        assert_eq!(reply["screen"].as_u64(), Some(picture.len() as u64));
+    }
+
+    /// The instrument: with no frame held back the image goes out.
+    #[test]
+    fn an_image_reaches_a_client_on_this_machine() {
+        let (mut app, mut far_end) = with_images("image-here");
+        app.render(true);
+        shows_an_image(&app);
+        app.render(false);
+        assert!(sent_to(&mut far_end).contains("QUJDRA=="));
+    }
+
+    /// The frame an image came with is held back for a client on another
+    /// machine: the image has to come with the next one.
+    #[test]
+    fn an_image_reaches_a_client_whose_frame_was_held_back() {
+        let (mut app, mut far_end) = with_images("image-held");
+        app.clients[0].caps.origin = Some(crate::protocol::Origin::default());
+        app.render(true);
+        shows_an_image(&app);
+        app.render(false);
+        assert!(app.clients[0].held);
+        std::thread::sleep(FAR_FRAME);
+        app.render(false);
+        assert!(sent_to(&mut far_end).contains("QUJDRA=="));
+    }
+
+    /// The same for a client that had not read what came before.
+    #[test]
+    fn an_image_reaches_a_client_that_was_behind() {
+        let (mut app, mut far_end) = with_images("image-behind");
+        app.render(true);
+        let large = crate::protocol::ServerMsg::Output(vec![b'x'; 1 << 20]);
+        app.clients[0].send(&large).unwrap();
+        shows_an_image(&app);
+        app.render(false);
+        sent_to(&mut far_end);
+        app.render(false);
+        assert!(sent_to(&mut far_end).contains("QUJDRA=="));
+    }
+
+    /// More image data than is kept for a client: it gets every image again.
+    #[test]
+    fn a_client_that_missed_too_many_images_gets_them_again() {
+        let (mut app, mut far_end) = with_images("image-many");
+        app.render(true);
+        shows_an_image(&app);
+        app.render(true);
+        sent_to(&mut far_end);
+        for _ in 0..2 {
+            app.clients[0].keep_images(&vec![b'x'; IMAGES_KEPT], false);
+        }
+        assert_eq!(app.clients[0].images.len(), 0);
+        app.render(true);
+        let sent = sent_to(&mut far_end);
+        assert!(sent.contains("QUJDRA==") && sent.contains("a=p"), "{sent}");
+    }
+
+    /// A client that reads nothing and still needs the images again must not
+    /// have them sent to the others with every frame.
+    #[test]
+    fn a_client_behind_does_not_have_the_images_sent_to_the_others_again() {
+        let (mut app, mut far_end) = with_images("image-again");
+        shows_an_image(&app);
+        app.render(true);
+        let (_stuck, server) = std::os::unix::net::UnixStream::pair().unwrap();
+        app.connect(server).unwrap();
+        app.attach(2, false).unwrap();
+        let large = crate::protocol::ServerMsg::Output(vec![b'x'; 1 << 20]);
+        let stuck = app.client_mut(2).unwrap();
+        stuck.caps.graphics = true;
+        stuck.send(&large).unwrap();
+        app.render(true);
+        sent_to(&mut far_end);
+        for _ in 0..5 {
+            app.render(true);
+        }
+        assert_eq!(sent_to(&mut far_end).matches("QUJDRA==").count(), 0);
+    }
+
+    fn shows_large_image(app: &App, n: usize, bytes: usize) {
+        use crate::locks::Recover;
+        let mut command = format!("a=T,f=24,s=10,v=10,i={};IMG{n:02}", n + 1).into_bytes();
+        command.resize(command.len() + bytes, b'A');
+        let mut graphics = app.panes[&0].graphics.lock_ok();
+        graphics.handle(&command, (0, 0));
+    }
+
+    /// Images shown while the client does not read, more in all than fits
+    /// one message: what it gets after must be something it can read.
+    #[test]
+    fn images_sent_again_fit_the_protocol() {
+        let (mut app, mut far_end) = with_images("image-frame");
+        app.render(true);
+        sent_to(&mut far_end);
+        let large = crate::protocol::ServerMsg::Output(vec![b'x'; 1 << 20]);
+        app.clients[0].send(&large).unwrap();
+        for n in 0..6 {
+            shows_large_image(&app, n, 3 << 20);
+            app.render(true);
+        }
+        sent_to(&mut far_end);
+        app.render(true);
+        let sent = sent_to(&mut far_end);
+        assert!((0..6).all(|n| sent.contains(&format!("IMG{n:02}"))));
+    }
+
+    /// The image that would be one too many to keep comes with the very
+    /// frame that sends them.
+    #[test]
+    fn images_kept_and_a_new_one_go_with_the_same_frame() {
+        let (mut app, mut far_end) = with_images("image-due");
+        app.render(true);
+        sent_to(&mut far_end);
+        let large = crate::protocol::ServerMsg::Output(vec![b'x'; 1 << 20]);
+        app.clients[0].send(&large).unwrap();
+        shows_large_image(&app, 0, 3 << 20);
+        app.render(true);
+        assert!(app.clients[0].images.len() > 3 << 20);
+        sent_to(&mut far_end);
+        shows_large_image(&app, 1, 3 << 20);
+        app.render(true);
+        let sent = sent_to(&mut far_end);
+        assert!(sent.contains("IMG00") && sent.contains("IMG01"));
+    }
+
+    /// The first picture of a client: its images and its title in one go.
+    #[test]
+    fn a_client_with_large_images_gets_its_title_and_stays() {
+        let (mut app, mut far_end) = with_images("image-title");
+        shows_large_image(&app, 0, 6 << 20);
+        app.render(true);
+        assert_eq!(app.clients.len(), 1);
+        let sent = sent_to(&mut far_end);
+        assert!(sent.contains("IMG00") && sent.contains("\x1b]2;"));
+    }
+
+    /// The pane's reader takes images in while the screen is drawn. None is
+    /// sent a second time after its place, which removes it.
+    #[test]
+    fn an_image_that_comes_while_drawing_keeps_its_place() {
+        const IMAGES: u32 = 500;
+        let (mut app, mut far_end) = with_images("image-race");
+        app.render(true);
+        sent_to(&mut far_end);
+        let graphics = std::sync::Arc::clone(&app.panes[&0].graphics);
+        let writer = std::thread::spawn(move || {
+            use crate::locks::Recover;
+            for n in 1..=IMAGES {
+                let command = format!("a=T,f=24,s=10,v=10,i={n};N{n:04}");
+                graphics.lock_ok().handle(command.as_bytes(), (0, 0));
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        });
+        let reader = std::thread::spawn(move || sent_to(&mut far_end));
+        while !writer.is_finished() {
+            app.clients[0].resend_images = true;
+            app.render(true);
+            for _ in 0..40 {
+                app.render(true);
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+        let sent = reader.join().unwrap();
+        for n in 1..=IMAGES {
+            let Some(at) = sent.rfind(&format!("N{n:04}\x1b\\")) else {
+                continue;
+            };
+            let start = sent[..at].rfind("\x1b_G").unwrap();
+            let id = sent[start..at].split("i=").nth(1).unwrap();
+            let place = format!("a=p,i={},", id.split(',').next().unwrap());
+            let placed_before = sent[..at].contains(&place);
+            assert!(!placed_before || sent[at..].contains(&place), "image {n}");
+        }
     }
 
     /// Mail for a pane whose program has not read what was typed before

@@ -25,6 +25,10 @@ const TAP_EVERY: u64 = 150;
 /// third.
 const TAP_MAX: usize = 64 * 1024;
 
+/// The largest picture of a pane taken from a server, which may be another
+/// machine's: far more than any terminal shows.
+const SCREEN_MAX: usize = 4 * protocol::MAX_FRAME;
+
 /// `imkr tap ADDRESS [--every MS] [--max BYTES]`: shows a pane to a program
 /// rather than a terminal, for ai-brain-harness. Prints JSON lines:
 /// `{"screen", "rows", "cols"}` first (history and screen, base64, more
@@ -372,14 +376,8 @@ impl TapTarget {
             Some(protocol::ServerMsg::Reply(Err(message))) => bail!(message),
             _ => bail!("the server does not show panes elsewhere, update it"),
         };
-        // The tap sends what draws the pane now before anything else.
-        let screen = loop {
-            match protocol::ServerMsg::read_from(&mut conn.reader)? {
-                Some(protocol::ServerMsg::Output(bytes)) => break bytes,
-                Some(protocol::ServerMsg::Exited) | None => bail!("pane {} ended", self.pane),
-                Some(_) => {}
-            }
-        };
+        let screen = read_screen(&mut conn.reader, reply["screen"].as_u64())
+            .with_context(|| format!("pane {}", self.pane))?;
         Ok(OpenTap {
             conn,
             socket,
@@ -387,6 +385,27 @@ impl TapTarget {
             cols: reply["cols"].as_u64().unwrap_or_default(),
             screen,
         })
+    }
+}
+
+/// Reads what draws the pane now, which a tap sends before anything else:
+/// `len` bytes, however many messages they come in, or one message from a
+/// server that does not say.
+fn read_screen(reader: &mut impl Read, len: Option<u64>) -> Result<Vec<u8>> {
+    let len = usize::try_from(len.unwrap_or_default())?;
+    if len > SCREEN_MAX {
+        bail!("its picture is too large ({} MiB)", len >> 20);
+    }
+    let mut screen = Vec::new();
+    loop {
+        match protocol::ServerMsg::read_from(reader)? {
+            Some(protocol::ServerMsg::Output(bytes)) => screen.extend(bytes),
+            Some(protocol::ServerMsg::Exited) | None => bail!("it ended"),
+            Some(_) => continue,
+        }
+        if screen.len() >= len {
+            return Ok(screen);
+        }
     }
 }
 
@@ -414,6 +433,22 @@ mod tests {
         assert_eq!(fit_screen(screen, 18), b"\x1b[H\x1b[2Jscreen");
         // The screen itself is never cut.
         assert_eq!(fit_screen(screen, 5), b"\x1b[H\x1b[2Jscreen");
+    }
+
+    #[test]
+    fn a_picture_is_read_whole_and_nothing_after_it() {
+        use protocol::ServerMsg::{Exited, Output};
+        let mut wire = Vec::new();
+        for msg in [Output(b"scr".to_vec()), Output(b"een".to_vec()), Exited] {
+            msg.write_to(&mut wire).unwrap();
+        }
+        let read = |len| read_screen(&mut wire.as_slice(), len);
+        assert_eq!(read(Some(6)).unwrap(), b"screen");
+        assert_eq!(read(Some(3)).unwrap(), b"scr");
+        // An older server sends one message and does not say.
+        assert_eq!(read(None).unwrap(), b"scr");
+        assert!(read(Some(7)).is_err(), "the pane ended before all of it");
+        assert!(read(Some(u64::MAX)).is_err());
     }
 
     #[test]

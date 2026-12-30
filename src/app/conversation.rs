@@ -10,19 +10,17 @@ use crate::conversation::{Answer, Page, Query, Shown, Source};
 use crate::layout::PaneId;
 use crate::pane::Pane;
 use crate::plain;
-use crate::protocol::ServerMsg;
 
 impl App {
     /// Answers connection `id` with the part of the conversation in pane
     /// `pane` that `query` asks for. Its transcript is read on a thread of
     /// its own: a long one would hold up every pane.
     pub(super) fn converse(&self, id: ClientId, pane: PaneId, query: Query) -> Result<()> {
-        let Some(stream) = self.conns.get(&id) else {
+        let Some(conn) = self.conns.get(&id) else {
             return Ok(());
         };
-        let mut stream = stream.try_clone()?;
         let Some(asked) = self.panes.get(&pane) else {
-            ServerMsg::Reply(Err(format!("no pane {pane}"))).write_to(&mut stream)?;
+            conn.answer(Err(format!("no pane {pane}")))?;
             return Ok(());
         };
         let state = self.shown_state(pane);
@@ -42,17 +40,18 @@ impl App {
             shown.source = Source::Screen;
             shown.page.fresh = true;
             shown.page.answer = answer_on_screen(asked, state);
-            ServerMsg::Reply(Ok(serde_json::to_value(shown)?)).write_to(&mut stream)?;
+            conn.answer(Ok(serde_json::to_value(shown)?))?;
             return Ok(());
         };
         let read = asked.conversation.read();
+        let conn = conn.try_clone()?;
         thread::spawn(move || {
             let reply = read
                 .page(&path, &query)
                 .and_then(|page| Ok(serde_json::to_value(Shown { page, ..shown })?))
                 .map_err(|e| format!("{e:#}"));
             // The one who asked may have gone.
-            let _ = ServerMsg::Reply(reply).write_to(&mut stream);
+            let _ = conn.answer(reply);
         });
         Ok(())
     }
@@ -114,7 +113,7 @@ fn end_of(text: &str) -> String {
 mod tests {
     use super::*;
     use crate::conversation::Asks;
-    use crate::protocol::Request;
+    use crate::protocol::{Request, ServerMsg};
     use std::os::unix::net::UnixStream;
     use std::time::{Duration, Instant};
 
@@ -150,7 +149,8 @@ mod tests {
         let (mut here, there) = UnixStream::pair().unwrap();
         here.set_read_timeout(Some(Duration::from_secs(10)))
             .unwrap();
-        app.conns.insert(1, there);
+        app.next_client_id = 1;
+        app.connect(there).unwrap();
         app.converse(1, pane, Query::default()).unwrap();
         match ServerMsg::read_from(&mut here).unwrap().unwrap() {
             ServerMsg::Reply(reply) => reply.map(|shown| serde_json::from_value(shown).unwrap()),
@@ -168,6 +168,25 @@ mod tests {
         let shown = asked(&mut app, 7).unwrap();
         assert_eq!((shown.source, shown.page.cursor), (Source::Screen, None));
         assert_eq!(asked(&mut app, 8), Err("no pane 8".to_owned()));
+    }
+
+    /// Like every other answer (#2054): what is not read waits in the
+    /// outbox. Written by the main loop it would hold that up for a second,
+    /// after which the socket gives up.
+    #[test]
+    fn one_that_asks_and_never_reads_does_not_hold_the_server_up() {
+        let mut app = app_with_closed_turn("unread");
+        app.panes.get_mut(&7).unwrap().forget_transcript();
+        let (_here, there) = UnixStream::pair().unwrap();
+        app.next_client_id = 1;
+        app.connect(there).unwrap();
+        // More than a socket holds.
+        let longest = (0..3000).map(|_| {
+            let asked = Instant::now();
+            app.converse(1, 7, Query::default()).unwrap();
+            asked.elapsed()
+        });
+        assert!(longest.max().unwrap() < Duration::from_millis(900));
     }
 
     #[test]

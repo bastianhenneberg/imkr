@@ -39,6 +39,25 @@ where it is missing, upgraded with all its running sessions everywhere else. Wit
 Tailscale, the machines of your tailnet that are online and not used yet show as suggestions when
 you start a session on another machine (`Ctrl+B s n`), by their MagicDNS name.
 
+### When the connection breaks
+
+A session on another machine runs on when the line to it breaks: Wi-Fi changed, the laptop asleep, a
+VPN gone for a moment. Your terminal says so over the last picture and tries again by itself, at once
+and then after 1, 2, 4, 8 and 15 seconds, from then on every 15 seconds for as long as you leave it
+open. `Enter` tries right away, `Ctrl+C` leaves.
+
+What you type meanwhile is **not** sent, not later either; once connected again imkr says so. A line that
+goes silent without an end is noticed after 15 to 20 seconds. What you type in that time may arrive
+late or be lost, as with any ssh connection.
+
+imkr stops trying when the machine answers and the session no longer runs there, when it refuses the
+login, and when ssh would have to ask you something (a password, an unknown host key): it ends and says
+why. Nothing is started on the
+other machine by reconnecting.
+
+A terminal on another machine gets at most 20 pictures a second while programs write; what you type
+shows at once.
+
 ### Machines that know of each other
 
 You add a machine once, by hand, on any of your machines (`imkr hosts add NAME [ADDRESS]

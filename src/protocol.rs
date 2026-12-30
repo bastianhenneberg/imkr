@@ -78,6 +78,12 @@ pub struct Caps {
     /// its own: servers of v0.21.8 read `banner` as a string.
     #[serde(default)]
     pub banner_at: crate::config::BannerAt,
+    /// Which client this is, the same on every connection it makes: one
+    /// that comes back after its line broke takes the place of the
+    /// connection it had, which the server may not have seen end. Clients
+    /// from before do not say.
+    #[serde(default)]
+    pub client: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -936,7 +942,9 @@ pub enum Request {
     },
     /// Shows pane `pane` on this connection from now on: after the reply,
     /// its history and screen and then its output come as
-    /// `ServerMsg::Output`, `ServerMsg::Exited` when it ends. Input goes
+    /// `ServerMsg::Output`, `ServerMsg::Exited` when it ends. The reply's
+    /// `screen` says how many bytes history and screen are, in one message
+    /// or several (older servers: one, and no `screen`). Input goes
     /// back as `ClientMsg::Input`, the size as a resize event.
     /// With `watch` the pane keeps its size and answers its program
     /// itself: it is still shown here (the web view); the connection is
@@ -1818,6 +1826,7 @@ mod tests {
                 }),
                 banner: Some("work".into()),
                 banner_at: crate::config::BannerAt::Top,
+                client: Some("0123456789ab".into()),
             }),
             ClientMsg::Request(Request::Status {
                 pane: 3,

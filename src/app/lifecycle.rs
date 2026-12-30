@@ -23,9 +23,10 @@ use crate::theme;
 use crate::upgrade::{self, Handover};
 use crate::workspace::Workspace;
 
+use super::images::ImagesNow;
 use super::{
-    AgentStart, App, AppEvent, Client, Mark, Mode, Popup, hosted_command, imkr_path, marks_path,
-    pane_inner, placements, screen_layout, unix_now, view_command,
+    AgentStart, App, AppEvent, Client, ClientId, Mark, Mode, Popup, hosted_command, imkr_path,
+    marks_path, outside, pane_inner, screen_layout, unix_now, view_command,
 };
 
 /// How often the server looks at agent states without other events.
@@ -37,6 +38,10 @@ const FRAME: Duration = Duration::from_millis(8);
 /// How often agents, hooks, git and files are looked at while busy.
 const UPKEEP: Duration = Duration::from_millis(100);
 
+/// How long the clients have to take what they were sent before the server
+/// ends or becomes another binary.
+const LAST_WRITE: Duration = Duration::from_secs(1);
+
 /// Whether `event` comes from the user or a client, to be drawn at once
 /// and looked at (the upkeep) right after. Not program output, and not a
 /// connection that only asks for the pane list: the machine's watcher
@@ -47,6 +52,7 @@ fn is_input(event: &AppEvent, attached: &[Client]) -> bool {
     match event {
         AppEvent::PtyOutput
         | AppEvent::ClientConnected(_)
+        | AppEvent::ClientReady
         | AppEvent::ClientMsg(
             _,
             ClientMsg::Request(Request::List | Request::Conversation { .. }),
@@ -478,9 +484,10 @@ impl App {
         if app.config.notifications == Notifications::System {
             crate::desktop::send_before_exit(app.desktop.finish(Instant::now()));
         }
-        for mut client in app.clients.drain(..) {
-            let _ = client.send(&ServerMsg::Exited);
+        for client in &app.clients {
+            let _ = client.outbox.push_control(&ServerMsg::Exited);
         }
+        app.write_clients_out();
         for link in &app.old_sockets {
             let _ = std::fs::remove_file(link);
         }
@@ -933,6 +940,28 @@ impl App {
         ));
     }
 
+    /// Waits until every connection has what it was sent, `LAST_WRITE` at
+    /// most for all: the clients, then those that only asked something. One
+    /// that shows a pane connects again. A client still behind is let go:
+    /// the next binary, or the end, would cut a message in two.
+    fn write_clients_out(&mut self) {
+        let start = Instant::now();
+        self.clients.retain(|client| {
+            let left = LAST_WRITE.saturating_sub(start.elapsed());
+            let written = client.outbox.drain(left);
+            if !written {
+                client.cut_off();
+            }
+            written
+        });
+        for (id, conn) in &self.conns {
+            if !self.taps.contains_key(id) {
+                conn.outbox
+                    .drain(LAST_WRITE.saturating_sub(start.elapsed()));
+            }
+        }
+    }
+
     /// Becomes the binary at `exe` with the session kept, see `upgrade`.
     /// Returns only if that fails.
     pub(super) fn upgrade(&mut self, exe: &std::path::Path) {
@@ -956,6 +985,7 @@ impl App {
                 eprintln!("update: pane {id} drops {left} bytes of input its program did not read");
             }
         }
+        self.write_clients_out();
         let clients: Vec<_> = self
             .clients
             .iter()
@@ -1132,6 +1162,8 @@ impl App {
         let mut last_upkeep: Option<Instant> = None;
         // Program output since the last upkeep.
         let mut busy = false;
+        // Drawn at once for every client, not only for output.
+        let mut at_once = true;
         while !self.quit && !crate::server::stopped() {
             (_, self.body, self.sidebar) = self.areas(self.screen);
             self.sync_sizes();
@@ -1166,27 +1198,35 @@ impl App {
             if self.config.renumber_windows {
                 self.renumber_windows();
             }
-            self.render();
+            self.render(std::mem::take(&mut at_once));
             let rendered = Instant::now();
+            // Until the next look around, or a frame held back is due.
+            let wait = self.held_frame_due_in().map_or(TICK, |due| due.min(TICK));
 
             // Block for the next event, then take everything else that is
             // already queued, so a burst of output costs one redraw.
             let event = match self.mode {
                 Mode::Repeat(until, _) => {
-                    match rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
+                    let left = until.saturating_duration_since(Instant::now());
+                    match rx.recv_timeout(left.min(wait)) {
                         Ok(event) => event,
                         Err(RecvTimeoutError::Timeout) => {
-                            self.mode = Mode::Normal;
+                            if left <= wait {
+                                self.mode = Mode::Normal;
+                                at_once = true;
+                            }
                             continue;
                         }
                         Err(RecvTimeoutError::Disconnected) => break,
                     }
                 }
                 // Wake up now and then to notice agents going quiet.
-                _ => match rx.recv_timeout(TICK) {
+                _ => match rx.recv_timeout(wait) {
                     Ok(event) => event,
                     Err(RecvTimeoutError::Timeout) => {
-                        last_upkeep = None;
+                        if wait == TICK {
+                            last_upkeep = None;
+                        }
                         continue;
                     }
                     Err(RecvTimeoutError::Disconnected) => break,
@@ -1206,6 +1246,7 @@ impl App {
             }
             if input {
                 last_upkeep = None;
+                at_once = true;
             }
             self.keep_mail_or_log();
             if let Some(exe) = self.upgrade_to.take() {
@@ -1241,9 +1282,16 @@ impl App {
         }
     }
 
+    /// How long until a frame held back by `render` is due, if one is.
+    fn held_frame_due_in(&self) -> Option<Duration> {
+        let held = self.clients.iter().filter(|c| c.held);
+        held.map(Client::frame_due_in).min()
+    }
+
     /// Draws the screen for every attached client. A client that cannot be
-    /// written to anymore is dropped.
-    pub(super) fn render(&mut self) {
+    /// written to anymore is dropped. One on another machine is held back
+    /// after program output until its next frame is due, but not `at_once`.
+    pub(super) fn render(&mut self, at_once: bool) {
         if self.clients.is_empty() {
             return;
         }
@@ -1253,39 +1301,30 @@ impl App {
         self.origin = self.newest_origin();
         self.merge_plugins();
         let mut clients = std::mem::take(&mut self.clients);
-        let resend = clients.iter().any(|c| c.caps.graphics && c.resend_images);
-        let (data, _) = self.image_state(graphics, resend);
+        let due: HashSet<ClientId> = clients
+            .iter_mut()
+            .filter_map(|client| client.takes_frame(at_once).then_some(client.id))
+            .collect();
+        let again = |c: &Client| graphics && c.caps.graphics && c.resend_images;
+        let every = clients.iter().any(|c| due.contains(&c.id) && again(c));
+        let images = self.images_now(every);
+        // Also for those that get no frame now.
+        for client in &mut clients {
+            client.keep_images(&images.fresh, due.contains(&client.id));
+        }
         let before = clients.len();
         // The active client last, so its window is the one shown after.
         let back = self.workspace;
         clients.sort_by_key(|c| Some(c.id) == self.active);
         clients.retain_mut(|client| {
-            client.workspace = self.view(client.workspace);
-            self.sidebar_tab = client.sidebar_tab;
-            if client.terminal.draw(|frame| self.draw(frame)).is_err() {
-                return false;
+            if !due.contains(&client.id) {
+                return true;
             }
-            if graphics && client.caps.graphics {
-                let wanted = self.image_places(graphics);
-                let mut images = data.clone();
-                placements(&mut images, &client.shown_images, &wanted);
-                client.shown_images = wanted;
-                client.resend_images = false;
-                if !images.is_empty() && client.send(&ServerMsg::Output(images)).is_err() {
-                    return false;
-                }
+            let drawn = self.draw_for(client, graphics.then_some(&images));
+            if drawn.is_err() {
+                client.cut_off();
             }
-            // The terminal window's title names the workspace and the pane.
-            let title = self.window_title_text();
-            if title != client.window_title {
-                let clean: String = title.chars().filter(|c| !c.is_control()).collect();
-                let osc = format!("\x1b]2;{clean}\x07").into_bytes();
-                if client.send(&ServerMsg::Output(osc)).is_err() {
-                    return false;
-                }
-                client.window_title = title;
-            }
-            true
+            drawn.is_ok()
         });
         self.view(back);
         let lost = clients.len() < before;
@@ -1293,6 +1332,35 @@ impl App {
         if lost {
             self.fit_screen(false);
         }
+    }
+
+    /// Draws `client` its window. With `images`, images are shown. They come
+    /// last, since they may be more than an outbox takes anything after.
+    fn draw_for(&mut self, client: &mut Client, images: Option<&ImagesNow>) -> std::io::Result<()> {
+        client.drawn_at = Some(Instant::now());
+        client.workspace = self.view(client.workspace);
+        self.sidebar_tab = client.sidebar_tab;
+        if !std::mem::replace(&mut client.cleared, true) {
+            let mut clear = b"\x1b[H\x1b[2J".to_vec();
+            clear.extend(outside(client.size, self.screen));
+            client.send(&ServerMsg::Output(clear))?;
+        }
+        client.terminal.draw(|frame| self.draw(frame))?;
+        // The terminal window's title names the workspace and the pane.
+        let title = self.window_title_text();
+        if title != client.window_title {
+            let clean: String = title.chars().filter(|c| !c.is_control()).collect();
+            let osc = format!("\x1b]2;{clean}\x07").into_bytes();
+            client.outbox.push_control(&ServerMsg::Output(osc))?;
+            client.window_title = title;
+        }
+        if let Some(now) = images.filter(|_| client.caps.graphics) {
+            let images = self.images_for(client, now);
+            if !images.is_empty() {
+                client.send(&ServerMsg::Output(images))?;
+            }
+        }
+        Ok(())
     }
 
     /// Shows window `n` for drawing or handling a client's input, when
@@ -1378,6 +1446,29 @@ impl App {
 #[cfg(test)]
 mod tests {
     use crate::protocol;
+
+    /// An update, or the end, waits a moment for what the clients were
+    /// sent. One that takes nothing is let go, the others stay.
+    #[test]
+    fn a_client_that_takes_nothing_is_let_go_before_an_update() {
+        use std::os::unix::net::UnixStream;
+
+        use crate::protocol::ServerMsg;
+        let (mut app, _rx) = super::App::for_test();
+        let (_stuck, first) = UnixStream::pair().unwrap();
+        let (_reads, second) = UnixStream::pair().unwrap();
+        for (id, stream) in [(1, first), (2, second)] {
+            app.next_client_id = id;
+            app.connect(stream).unwrap();
+            app.attach(id, false).unwrap();
+        }
+        // More than a socket holds.
+        let large = ServerMsg::Output(vec![b'x'; 2 << 20]);
+        app.client_mut(1).unwrap().send(&large).unwrap();
+        app.write_clients_out();
+        let left: Vec<_> = app.clients.iter().map(|c| c.id).collect();
+        assert_eq!(left, [2]);
+    }
 
     /// A queue that never runs dry, as from a client whose input never
     /// ends, still lets the screen be drawn once `FRAME` is over.
@@ -1559,5 +1650,29 @@ mod tests {
         assert_eq!(remote_change(was("failed").as_ref(), "failed"), None);
         assert_eq!(remote_change(was("idle").as_ref(), "working"), None);
         assert_eq!(remote_change(None, "blocked"), None);
+    }
+
+    /// A frame held back for a client that then falls behind: the main loop
+    /// must not wake up for it again and again until the client reads.
+    #[test]
+    fn a_held_frame_does_not_spin_the_loop_while_its_client_is_behind() {
+        use std::os::unix::net::UnixStream;
+        use std::time::Duration;
+
+        let (mut app, _rx) = super::App::for_test();
+        let (_far_end, stream) = UnixStream::pair().unwrap();
+        app.next_client_id = 1;
+        app.connect(stream).unwrap();
+        app.attach(1, false).unwrap();
+        app.clients[0].caps.origin = Some(protocol::Origin::default());
+        app.render(true);
+        app.render(false);
+        assert!(app.clients[0].held);
+        // Something large that is no frame: a copied text, an image.
+        app.active = Some(1);
+        app.send_active(&vec![b'x'; 1 << 20]);
+        std::thread::sleep(super::super::FAR_FRAME);
+        app.render(false);
+        assert_ne!(app.held_frame_due_in(), Some(Duration::ZERO));
     }
 }

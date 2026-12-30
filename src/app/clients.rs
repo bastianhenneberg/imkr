@@ -19,7 +19,10 @@ use crate::sidebar;
 use crate::upgrade;
 
 use super::inflow::{Counted, Inflow};
-use super::{App, AppEvent, Client, ClientId, HookPanes, Mode, list_key_char, outside, unix_now};
+use super::outbox::Outbox;
+use super::{
+    App, AppEvent, Client, ClientId, Connection, HookPanes, Mode, list_key_char, unix_now,
+};
 
 /// Reads a moved window and the descriptors of its ptys that follow it on
 /// `stream`.
@@ -94,6 +97,7 @@ impl App {
                 if let Some(text) = caps.banner.clone() {
                     self.banner = Some((text, caps.banner_at, Instant::now()));
                 }
+                self.replace_earlier(id, caps.client.as_deref());
                 if let Some(client) = self.client_mut(id) {
                     // Images the client does not know yet go out again.
                     client.resend_images |= caps.graphics && !client.caps.graphics;
@@ -127,10 +131,7 @@ impl App {
             }
             AppEvent::ClientMsg(id, ClientMsg::Request(request)) => {
                 let reply = self.request(request);
-                match self.conns.get_mut(&id) {
-                    Some(stream) => ServerMsg::Reply(reply).write_to(stream).map_err(Into::into),
-                    None => Ok(()),
-                }
+                self.reply(id, reply)
             }
             AppEvent::ClientMsg(id, ClientMsg::Event(event)) if self.client_mut(id).is_some() => {
                 self.active = Some(id);
@@ -148,13 +149,11 @@ impl App {
                 }
                 self.handle_event(event)
             }
-            AppEvent::ClientMsg(..) => Ok(()),
+            // `ClientReady` only asks for the drawing that follows every event.
+            AppEvent::ClientMsg(..) | AppEvent::ClientReady => Ok(()),
             AppEvent::MoveIn(id, window) => {
                 let reply = window.and_then(|(window, fds)| self.move_in(window, fds));
-                match self.conns.get_mut(&id) {
-                    Some(stream) => ServerMsg::Reply(reply).write_to(stream).map_err(Into::into),
-                    None => Ok(()),
-                }
+                self.reply(id, reply)
             }
             AppEvent::ClientGone(id) => {
                 self.conns.remove(&id);
@@ -214,23 +213,23 @@ impl App {
         watch: bool,
         size: Option<(u16, u16)>,
     ) -> Result<()> {
-        let Some(stream) = self.conns.get_mut(&id) else {
+        let Some(conn) = self.conns.get(&id) else {
             return Ok(());
         };
         let Some(shown) = self.panes.get_mut(&pane) else {
-            return ServerMsg::Reply(Err(format!("no pane {pane}")))
-                .write_to(stream)
-                .map_err(Into::into);
+            return self.reply(id, Err(format!("no pane {pane}")));
         };
         if let Some((rows, cols)) = size.filter(|_| !watch) {
             shown.resize(rows, cols)?;
         }
         let (rows, cols) = shown.size();
-        let reply = serde_json::json!({ "pane": pane, "rows": rows, "cols": cols });
-        ServerMsg::Reply(Ok(reply)).write_to(stream)?;
-        let mut stream = stream.try_clone()?;
+        let (stream, outbox) = (conn.stream.try_clone()?, conn.outbox.clone());
         let (screen, output) = shown.tap(id, watch);
         self.taps.insert(id, pane);
+        let reply = serde_json::json!({
+            "pane": pane, "rows": rows, "cols": cols, "screen": screen.len(),
+        });
+        outbox.push(&ServerMsg::Reply(Ok(reply)))?;
         if watch {
             self.watchers.insert(id);
         }
@@ -239,14 +238,14 @@ impl App {
         thread::Builder::new()
             .name(format!("tap-{id}"))
             .spawn(move || {
-                let mut send = |bytes| ServerMsg::Output(bytes).write_to(&mut stream);
+                let send = |bytes| outbox.send(&ServerMsg::Output(bytes));
                 if send(screen).is_err() {
                     return;
                 }
                 for bytes in output {
                     if bytes.is_empty() {
                         // The pane ended: so does the window showing it.
-                        let _ = ServerMsg::Exited.write_to(&mut stream);
+                        let _ = outbox.send(&ServerMsg::Exited);
                         break;
                     }
                     if send(bytes).is_err() {
@@ -298,7 +297,19 @@ impl App {
                 }
                 let _ = events.send(AppEvent::ClientGone(id));
             })?;
-        self.conns.insert(id, stream);
+        let events = self.events.clone();
+        let outbox = Outbox::new(stream.try_clone()?, move || {
+            let _ = events.send(AppEvent::ClientReady);
+        })?;
+        self.conns.insert(id, Connection { stream, outbox });
+        Ok(())
+    }
+
+    /// Answers a request of connection `id`.
+    fn reply(&mut self, id: ClientId, reply: protocol::Reply) -> Result<()> {
+        if let Some(conn) = self.conns.get(&id) {
+            conn.answer(reply)?;
+        }
         Ok(())
     }
 
@@ -308,10 +319,10 @@ impl App {
         if self.client_mut(id).is_some() {
             return Ok(());
         }
-        let Some(stream) = self.conns.get(&id) else {
+        let Some(conn) = self.conns.get(&id) else {
             return Ok(());
         };
-        let stream = stream.try_clone()?;
+        let (stream, outbox) = (conn.stream.try_clone()?, conn.outbox.clone());
         if alone {
             let others: Vec<ClientId> = self.clients.iter().map(|c| c.id).collect();
             for other in others {
@@ -322,21 +333,26 @@ impl App {
         if self.clients.is_empty() && self.agent_start.is_none() {
             self.mode = Mode::Normal;
         }
-        let terminal = Client::terminal_for(&stream, self.screen)?;
-        let stream_of_client = stream.try_clone()?;
+        let terminal = Client::terminal_for(&outbox, self.screen)?;
+        let ssh_client = ssh_client_of(&stream);
         self.clients.push(Client {
             id,
             stream,
+            outbox,
             terminal,
             size: self.screen,
             caps: Caps::default(),
             window_title: String::new(),
             shown_images: HashMap::new(),
             resend_images: true,
+            cleared: true,
+            images: Vec::new(),
             workspace: self.workspace,
             sidebar_tab: self.sidebar_tab,
             typed_at: None,
-            ssh_client: ssh_client_of(&stream_of_client),
+            ssh_client,
+            drawn_at: None,
+            held: false,
         });
         self.run_hooks("attach", Vec::new());
         if self.clients.len() == 1 && (!self.resume_later.is_empty() || self.resume_note.is_some())
@@ -356,10 +372,37 @@ impl App {
         Ok(())
     }
 
+    /// Client `id` says it is `client`. If another connection said so
+    /// before, that one broke and the server has not seen it end: `id` takes
+    /// its place, with the window and the sidebar tab it showed. Left there,
+    /// it would hold the screen at its size.
+    fn replace_earlier(&mut self, id: ClientId, client: Option<&str>) {
+        let same =
+            |c: &Client| c.id != id && client.is_some() && c.caps.client.as_deref() == client;
+        let Some(earlier) = self.clients.iter().find(|c| same(c)).map(|c| c.id) else {
+            return;
+        };
+        let Some(earlier) = self.take_client(earlier) else {
+            return;
+        };
+        earlier.cut_off();
+        if let Some(client) = self.client_mut(id) {
+            client.workspace = earlier.workspace;
+            client.sidebar_tab = earlier.sidebar_tab;
+        }
+        // Its size came first and made it the active client, whose window
+        // is the one shown: see `follow_active`.
+        if self.active == Some(id) {
+            self.sidebar_tab = earlier.sidebar_tab;
+            self.view(earlier.workspace);
+        }
+        self.fit_screen(false);
+    }
+
     /// Detaches client `id`; the others stay.
     pub(super) fn detach(&mut self, id: ClientId) {
-        if let Some(mut client) = self.take_client(id) {
-            let _ = client.send(&ServerMsg::Detached);
+        if let Some(client) = self.take_client(id) {
+            let _ = client.outbox.push_control(&ServerMsg::Detached);
             self.fit_screen(false);
             self.run_hooks("detach", Vec::new());
         }
@@ -647,16 +690,12 @@ impl App {
             if !all && !changed && client.terminal.get_frame().area() == screen {
                 continue;
             }
-            let mut out = b"\x1b[H\x1b[2J".to_vec();
-            out.extend_from_slice(&outside(client.size, screen));
             // Rebuilt rather than resized: resizing makes ratatui ask the tty
             // for its size. A new terminal draws everything again.
-            let rebuilt = client
-                .send(&ServerMsg::Output(out))
-                .and_then(|()| Client::terminal_for(&client.stream, screen));
-            match rebuilt {
+            match Client::terminal_for(&client.outbox, screen) {
                 Ok(terminal) => {
                     client.terminal = terminal;
+                    client.cleared = false;
                     client.shown_images.clear();
                     client.resend_images = true;
                 }
@@ -673,5 +712,241 @@ impl App {
             Event::Mouse(event) => self.mouse(event),
             _ => Ok(()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::super::{FAR_FRAME, outside};
+    use super::*;
+
+    /// An app with a client attached for each of `ids`, and the other ends
+    /// of their connections.
+    fn attached(ids: &[ClientId]) -> (App, Vec<UnixStream>) {
+        let (mut app, rx) = App::for_test();
+        // Kept open: the clients' threads tell the app through it.
+        std::mem::forget(rx);
+        let mut far_ends = Vec::new();
+        for &id in ids {
+            let (far_end, stream) = UnixStream::pair().unwrap();
+            app.next_client_id = id;
+            app.connect(stream).unwrap();
+            app.attach(id, false).unwrap();
+            far_ends.push(far_end);
+        }
+        (app, far_ends)
+    }
+
+    fn says_it_is(app: &mut App, id: ClientId, client: Option<&str>) {
+        let caps = Caps {
+            client: client.map(str::to_owned),
+            ..Caps::default()
+        };
+        app.handle(AppEvent::ClientMsg(id, ClientMsg::Caps(caps)));
+    }
+
+    fn shown_to(app: &App) -> Vec<ClientId> {
+        app.clients.iter().map(|c| c.id).collect()
+    }
+
+    #[test]
+    fn a_client_that_comes_back_takes_the_place_of_its_broken_connection() {
+        let (mut app, _far_ends) = attached(&[1, 2]);
+        says_it_is(&mut app, 1, Some("a"));
+        app.client_mut(1).unwrap().workspace = 7;
+        says_it_is(&mut app, 2, Some("a"));
+        assert_eq!(shown_to(&app), [2]);
+        assert_eq!(app.client_mut(2).unwrap().workspace, 7);
+    }
+
+    /// A program that asks and never reads the answers.
+    #[test]
+    fn answers_nobody_reads_do_not_hold_the_server_up() {
+        let (mut app, _rx) = App::for_test();
+        let (_far_end, mut stream) = UnixStream::pair().unwrap();
+        // As full as answers left unread make it.
+        stream.set_nonblocking(true).unwrap();
+        while std::io::Write::write(&mut stream, &[0; 4096]).is_ok() {}
+        stream.set_nonblocking(false).unwrap();
+        // Written to directly, it would hold the server up this long.
+        let direct = Some(Duration::from_secs(3));
+        stream.set_write_timeout(direct).unwrap();
+        let id = app.next_client_id;
+        app.connect(stream).unwrap();
+        let start = Instant::now();
+        app.handle(AppEvent::ClientMsg(id, ClientMsg::Request(Request::List)));
+        assert!(start.elapsed() < Duration::from_millis(500));
+    }
+
+    #[test]
+    fn different_clients_stay_next_to_each_other() {
+        let (mut app, _far_ends) = attached(&[1, 2]);
+        says_it_is(&mut app, 1, Some("a"));
+        says_it_is(&mut app, 2, Some("b"));
+        assert_eq!(shown_to(&app), [1, 2]);
+    }
+
+    /// Clients from before `Caps::client` do not say who they are, which
+    /// does not make them the same one.
+    #[test]
+    fn clients_that_do_not_say_who_they_are_stay() {
+        let (mut app, _far_ends) = attached(&[1, 2]);
+        let old = r#"{"graphics":false,"cell_width":10,"cell_height":20}"#;
+        for id in [1, 2] {
+            let caps = serde_json::from_str(old).unwrap();
+            app.handle(AppEvent::ClientMsg(id, ClientMsg::Caps(caps)));
+        }
+        assert_eq!(shown_to(&app), [1, 2]);
+    }
+
+    /// The first client's frame, drawn just now, and whether the next one
+    /// for program output waits.
+    fn held_after_a_frame(app: &mut App) -> bool {
+        app.render(true);
+        app.render(false);
+        app.clients[0].held
+    }
+
+    #[test]
+    fn output_for_a_client_on_another_machine_waits_for_its_next_frame() {
+        let (mut app, _far_ends) = attached(&[1]);
+        app.clients[0].caps.origin = Some(protocol::Origin::default());
+        app.clients[0].ssh_client = None;
+        assert!(held_after_a_frame(&mut app));
+        std::thread::sleep(FAR_FRAME);
+        app.render(false);
+        assert!(!app.clients[0].held);
+    }
+
+    #[test]
+    fn the_echo_of_a_key_does_not_wait() {
+        let (mut app, _far_ends) = attached(&[1]);
+        app.clients[0].caps.origin = Some(protocol::Origin::default());
+        app.clients[0].typed_at = Some(Instant::now());
+        assert!(!held_after_a_frame(&mut app));
+        app.clients[0].typed_at = Instant::now().checked_sub(Duration::from_secs(1));
+        assert!(held_after_a_frame(&mut app));
+    }
+
+    #[test]
+    fn output_for_a_client_on_this_machine_does_not_wait() {
+        let (mut app, _far_ends) = attached(&[1]);
+        app.clients[0].ssh_client = None;
+        assert!(!held_after_a_frame(&mut app));
+    }
+
+    /// The order in which a client says it: its size comes before its caps,
+    /// and makes it the active one.
+    #[test]
+    fn a_client_that_comes_back_shows_its_window_again() {
+        let (mut app, _far_ends) = attached(&[1, 2]);
+        app.config.own_window_per_client = true;
+        let other = crate::workspace::Workspace::new(9);
+        app.hidden.insert(7, other);
+        says_it_is(&mut app, 1, Some("a"));
+        app.client_mut(1).unwrap().workspace = 7;
+        let size = Event::Resize(80, 24);
+        app.handle(AppEvent::ClientMsg(2, ClientMsg::Event(size)));
+        says_it_is(&mut app, 2, Some("a"));
+        assert_eq!(app.client_mut(2).unwrap().workspace, 7);
+    }
+
+    /// The last thing client 1 is told when it leaves as `leave` has it,
+    /// with `waiting` bytes it has not read yet.
+    fn told_last(waiting: usize, leave: impl Fn(&mut App)) -> Option<ServerMsg> {
+        let (mut app, mut far_ends) = attached(&[1, 2]);
+        let large = ServerMsg::Output(vec![b'x'; waiting]);
+        app.clients[0].send(&large).unwrap();
+        app.active = Some(1);
+        leave(&mut app);
+        assert_eq!(shown_to(&app), [2]);
+        let wait = Some(Duration::from_millis(500));
+        far_ends[0].set_read_timeout(wait).unwrap();
+        std::iter::from_fn(|| ServerMsg::read_from(&mut far_ends[0]).ok().flatten()).last()
+    }
+
+    /// Also one that has more to read than an outbox takes anything after:
+    /// cut off instead, a client on another machine would come back.
+    #[test]
+    fn a_client_sent_on_is_told_the_session() {
+        for waiting in [1 << 20, 5 << 20] {
+            let told = told_last(waiting, |app| app.switch_session("other".into()));
+            assert!(matches!(told, Some(ServerMsg::Switch(name)) if name == "other"));
+        }
+    }
+
+    #[test]
+    fn a_client_detached_is_told_so() {
+        for waiting in [1 << 20, 5 << 20] {
+            let told = told_last(waiting, |app| app.detach(1));
+            assert!(matches!(told, Some(ServerMsg::Detached)));
+        }
+    }
+
+    /// Only forgotten here, it would stand on its last picture for ever.
+    #[test]
+    fn a_client_that_cannot_be_drawn_for_is_disconnected() {
+        let (mut app, mut far_ends) = attached(&[1, 2]);
+        let (_, gone) = UnixStream::pair().unwrap();
+        let gone = Outbox::new(gone, || {}).unwrap();
+        while gone.push_control(&ServerMsg::Detached).is_ok() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let screen = app.screen;
+        app.client_mut(1).unwrap().terminal = Client::terminal_for(&gone, screen).unwrap();
+        app.render(true);
+        assert_eq!(shown_to(&app), [2]);
+        let wait = Some(Duration::from_secs(5));
+        far_ends[0].set_read_timeout(wait).unwrap();
+        while ServerMsg::read_from(&mut far_ends[0]).unwrap().is_some() {}
+    }
+
+    /// What a new size has cleared goes with the next frame: a client that
+    /// reads nothing is not sent it for every size another terminal takes.
+    #[test]
+    fn a_client_behind_is_cleared_once_however_often_the_screen_changes() {
+        let (mut app, mut far_ends) = attached(&[1, 2]);
+        let size = |app: &mut App, id, cols, rows| {
+            let event = ClientMsg::Event(Event::Resize(cols, rows));
+            app.handle(AppEvent::ClientMsg(id, event));
+            app.render(true);
+        };
+        size(&mut app, 1, 380, 100);
+        for n in 0..200 {
+            size(&mut app, 2, 120 + n % 80, 40);
+        }
+        let wait = Some(Duration::from_millis(300));
+        far_ends[0].set_read_timeout(wait).unwrap();
+        let mut read = |app: &mut App| {
+            let mut all = Vec::new();
+            while let Ok(Some(ServerMsg::Output(bytes))) = ServerMsg::read_from(&mut far_ends[0]) {
+                all.extend(bytes);
+            }
+            app.render(true);
+            String::from_utf8(all).unwrap()
+        };
+        assert!(read(&mut app).len() < 1 << 20);
+        // The frame it gets now is for the size of today, on a clean screen.
+        let frame = read(&mut app);
+        assert_eq!(frame.matches("\x1b[H\x1b[2J").count(), 1);
+        let dots = String::from_utf8(outside(Rect::new(0, 0, 380, 100), app.screen)).unwrap();
+        assert!(frame.contains(&dots));
+    }
+
+    /// Its size made it the active client, with the sidebar tab shown now.
+    #[test]
+    fn a_client_that_comes_back_shows_its_sidebar_tab_again() {
+        let (mut app, _far_ends) = attached(&[1, 2]);
+        says_it_is(&mut app, 1, Some("a"));
+        let (before, other) = (app.sidebar_tab, crate::sidebar::Tab::Git);
+        assert_ne!(before, other);
+        app.client_mut(1).unwrap().sidebar_tab = other;
+        let size = Event::Resize(80, 24);
+        app.handle(AppEvent::ClientMsg(2, ClientMsg::Event(size)));
+        says_it_is(&mut app, 2, Some("a"));
+        assert_eq!(app.client_mut(2).unwrap().sidebar_tab, other);
+        assert_eq!(app.sidebar_tab, other);
     }
 }

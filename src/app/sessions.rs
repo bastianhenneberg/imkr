@@ -1586,8 +1586,8 @@ impl App {
         let Some(id) = self.active else {
             return;
         };
-        if let Some(mut client) = self.take_client(id) {
-            let _ = client.send(&ServerMsg::Switch(name));
+        if let Some(client) = self.take_client(id) {
+            let _ = client.outbox.push_control(&ServerMsg::Switch(name));
             self.fit_screen(false);
         }
     }

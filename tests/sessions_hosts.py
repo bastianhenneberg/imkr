@@ -248,13 +248,13 @@ try:
     # A's server asks its hosts through ssh on its own (sessions every 5 s,
     # hive and archive export every minute), so the window may hold its
     # calls: count only what these requests would send, a `start` or `dirs`
-    # or one of the folders.
+    # or one of the folders, whole: the last part of one is only `x`.
     refused = ({'dir': str(a / 'projects') + '/alpha; touch /tmp/x'},
                {'host': 'boxb', 'dir': '~/proj$(touch pwned)'},
                {'host': 'boxb', 'dir': '~/`id`'})
     def from_refused(line):
         return (re.search(r'exec imkr (start|dirs)\b', line) is not None
-                or any(body['dir'].split('/')[-1] in line for body in refused))
+                or any(body['dir'] in line for body in refused))
     before = len(ssh_log.read_text())
     for body in refused:
         status, said = api('/api/start', body, token)

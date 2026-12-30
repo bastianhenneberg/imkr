@@ -8,10 +8,10 @@ use std::os::fd::FromRawFd;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::process::{Child, ChildStderr, ChildStdout, Command, Stdio};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use crossterm::cursor::Show;
@@ -28,19 +28,45 @@ use crossterm::terminal::{
 use crate::protocol::{
     Caps, ClientMsg, Origin, Request, ServerMsg, SessionInfo, session_socket, socket_path,
 };
+use crate::reconnect::{Away, Back, Ending, News, Tries, reconnect};
 
 /// How a client session ended.
 enum Outcome {
     Detached,
     Exited,
     ConnectionLost,
+    /// It broke again before the session was told how long it was away.
+    LostUntold(Away),
+    /// The user left while the machine was out of reach.
+    Left,
+    /// The machine cannot be reached again, and why.
+    Refused(String),
     /// The server sent the client on to another session.
     Switch(String),
 }
 
-/// Where the input thread sends terminal events: the connection of the
-/// session shown now. Swapped when switching sessions.
-type Writer = Arc<Mutex<Option<Box<dyn Write + Send>>>>;
+/// Where the input thread sends terminal events. Swapped when switching
+/// sessions.
+type Writer = Arc<Mutex<Line>>;
+
+enum Line {
+    /// Nowhere yet.
+    None,
+    /// To the session shown now.
+    Up(Box<dyn Write + Send>),
+    /// The machine shown is out of reach: to `reconnect`.
+    Down(mpsc::Sender<News>),
+}
+
+impl Line {
+    /// The way to the session, if there is one now.
+    fn server(&mut self) -> Option<&mut Box<dyn Write + Send>> {
+        match self {
+            Line::Up(server) => Some(server),
+            Line::None | Line::Down(_) => None,
+        }
+    }
+}
 
 /// The way to a server: its socket here, or `imkr proxy` on another
 /// machine, reached through ssh.
@@ -64,58 +90,194 @@ impl Conn {
     /// the default one there, started if needed with `start`. Asks for a
     /// password or host key on the terminal if ssh must.
     pub fn remote(host: &str, session: Option<&str>, start: bool) -> Result<Self> {
-        let mut args = Vec::new();
-        if let Some(name) = session {
-            args.extend(["-s", name]);
-        }
-        args.push("proxy");
-        if start {
-            args.push("--start");
-        }
-        // From a pane: the proxy there tells whether the session asked for
-        // is this pane's own, also when `host` is this machine under
-        // another name or address.
-        let from = crate::protocol::own_server()
-            .map(|own| format!("{} {}", crate::protocol::machine_id(), own.display()));
-        let env: Vec<(&str, &str)> = from.iter().map(|f| (FROM_PANE_OF, f.as_str())).collect();
-        let mut ssh = Command::new("ssh")
-            .args(["-C", "-T", "-o", "ServerAliveInterval=15"])
-            .args(crate::machines::ssh_to(host))
-            .arg(remote_command_with(&env, &args))
+        let conn = Conn::through(proxy_on(host, session, start, &[]), None).map_err(|e| {
+            match &e {
+                // The login shell's "command not found".
+                Unreached::Ended {
+                    code: Some(127), ..
+                } => NotInstalled(host.to_owned()).into(),
+                Unreached::Ended { said, .. } if said.is_empty() => {
+                    anyhow::anyhow!("could not reach imkr on {host}")
+                }
+                _ => anyhow::anyhow!("could not reach imkr on {host}: {e}"),
+            }
+        })?;
+        remember_host(host);
+        Ok(conn)
+    }
+
+    /// Reaches session `session` on `host` again after the connection broke.
+    /// Starts nothing there and asks nothing here: the terminal shows
+    /// the session still.
+    fn remote_again(host: &str, session: &str) -> Result<Self, Unreached> {
+        let ssh = proxy_on(host, Some(session), false, &AGAIN);
+        Conn::through(ssh, Some(ANSWER_WITHIN))
+    }
+
+    /// Runs `ssh`, a `proxy_on`, and waits until the proxy there reached the
+    /// server, at most `within`.
+    fn through(mut ssh: Command, within: Option<Duration>) -> Result<Self, Unreached> {
+        let mut ssh = ssh
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .context("could not run ssh")?;
-        let mut reader = ssh.stdout.take().expect("piped");
+            .map_err(Unreached::NoSsh)?;
+        let reader = ssh.stdout.take().expect("piped");
         let writer = ssh.stdin.take().expect("piped");
-        let mut errors = ssh.stderr.take().expect("piped");
-        // The proxy says it reached the server before the protocol starts,
-        // so a failure comes with ssh's or imkr's own message.
-        let mut ready = [0u8; 1];
-        if reader.read_exact(&mut ready).is_err() || ready[0] != PROXY_READY {
-            // The login shell's "command not found".
-            if ssh.wait().is_ok_and(|status| status.code() == Some(127)) {
-                return Err(NotInstalled(host.to_owned()).into());
+        let errors = collect(ssh.stderr.take().expect("piped"));
+        let reader = match ready(reader, within) {
+            Ready::Yes(reader) => reader,
+            Ready::No => {
+                let code = ssh.wait().ok().and_then(|status| status.code());
+                let said = errors.recv_timeout(SAID_WITHIN).unwrap_or_default();
+                let said = said.trim();
+                let said = said.strip_prefix("Error: ").unwrap_or(said).to_owned();
+                return Err(Unreached::Ended { code, said });
             }
-            let mut message = String::new();
-            let _ = errors.read_to_string(&mut message);
-            let message = message.trim();
-            let message = message.strip_prefix("Error: ").unwrap_or(message);
-            if message.is_empty() {
-                bail!("could not reach imkr on {host}");
+            Ready::Late => {
+                let _ = ssh.kill();
+                let _ = ssh.wait();
+                return Err(Unreached::Silent);
             }
-            bail!("could not reach imkr on {host}: {message}");
-        }
-        remember_host(host);
-        // Read on, or ssh blocks once the pipe is full. Nothing of it is
-        // shown: the terminal belongs to imkr now.
-        thread::spawn(move || io::copy(&mut errors, &mut io::sink()));
+        };
         Ok(Conn {
             reader: Box::new(reader),
             writer: Box::new(writer),
             ssh: Some(ssh),
         })
+    }
+}
+
+/// ssh's options for reaching a machine again. Nobody answers a question,
+/// and the connection is one of its own: a shared one may have died with
+/// the network and would hold the try up. ssh takes the first value it is
+/// given, so these go before `machines::ssh_to`.
+const AGAIN: [&str; 6] = [
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "ConnectTimeout=5",
+    "-o",
+    "ControlPath=none",
+];
+
+/// How long a try to reach a machine again may take in all.
+const ANSWER_WITHIN: Duration = Duration::from_secs(10);
+
+/// The ssh command that runs `imkr proxy` on `host`, with `options` for ssh.
+fn proxy_on(host: &str, session: Option<&str>, start: bool, options: &[&str]) -> Command {
+    let mut args = Vec::new();
+    if let Some(name) = session {
+        args.extend(["-s", name]);
+    }
+    args.push("proxy");
+    if start {
+        args.push("--start");
+    }
+    // From a pane: the proxy there tells whether the session asked for
+    // is this pane's own, also when `host` is this machine under
+    // another name or address.
+    let from = crate::protocol::own_server()
+        .map(|own| format!("{} {}", crate::protocol::machine_id(), own.display()));
+    let env: Vec<(&str, &str)> = from.iter().map(|f| (FROM_PANE_OF, f.as_str())).collect();
+    let mut ssh = Command::new("ssh");
+    ssh.args(["-C", "-T"])
+        .args(options)
+        .args(crate::machines::ssh_to(host))
+        .arg(remote_command_with(&env, &args));
+    ssh
+}
+
+/// How long the end of ssh's messages may take once ssh is gone: something it
+/// started can hold them open for as long as it runs.
+const SAID_WITHIN: Duration = Duration::from_secs(1);
+
+/// How much of ssh's messages is kept, from the start.
+const SAID_KEPT: u64 = 16 * 1024;
+
+/// Reads what ssh says, to be had once it ends. Read on past `SAID_KEPT`, or
+/// ssh blocks once the pipe is full; nothing of it is shown while the
+/// session is, the terminal belongs to imkr then.
+fn collect(mut errors: ChildStderr) -> mpsc::Receiver<String> {
+    let (tell, told) = mpsc::channel();
+    thread::spawn(move || {
+        let mut said = Vec::new();
+        let _ = errors.by_ref().take(SAID_KEPT).read_to_end(&mut said);
+        let _ = io::copy(&mut errors, &mut io::sink());
+        let _ = tell.send(String::from_utf8_lossy(&said).into_owned());
+    });
+    told
+}
+
+/// What came of waiting for `PROXY_READY`.
+enum Ready {
+    /// It came; the protocol follows.
+    Yes(ChildStdout),
+    /// Something else, or the end.
+    No,
+    /// Nothing in the time given.
+    Late,
+}
+
+/// Waits for the proxy to say it reached the server, before the protocol
+/// starts, so a failure comes with ssh's or imkr's own message. On a thread
+/// of its own, since a pipe is read without a time limit; killing ssh ends
+/// it.
+fn ready(mut reader: ChildStdout, within: Option<Duration>) -> Ready {
+    let (tell, told) = mpsc::channel();
+    thread::spawn(move || {
+        let mut byte = [0u8; 1];
+        let came = reader.read_exact(&mut byte).is_ok() && byte[0] == PROXY_READY;
+        let _ = tell.send(if came { Ready::Yes(reader) } else { Ready::No });
+    });
+    match within {
+        Some(within) => told.recv_timeout(within).unwrap_or(Ready::Late),
+        None => told.recv().unwrap_or(Ready::No),
+    }
+}
+
+/// Why `imkr proxy` on another machine was not reached.
+#[derive(Debug)]
+pub enum Unreached {
+    /// ssh did not start.
+    NoSsh(io::Error),
+    /// ssh ended, with what it or imkr there said.
+    Ended { code: Option<i32>, said: String },
+    /// Nothing came in time.
+    Silent,
+}
+
+/// What ssh says when the machine was reached and the login refused. Tried
+/// again, it would be refused again, and a machine that counts refused
+/// logins (fail2ban) shuts this one out.
+const REFUSALS: [&str; 3] = [
+    "Permission denied",
+    "Too many authentication failures",
+    "Host key verification failed",
+];
+
+impl Unreached {
+    /// Whether the machine may just be out of reach for now. Not when it
+    /// answered (255 is ssh's own code), and not when ssh needs the user.
+    pub fn worth_another_try(&self) -> bool {
+        match self {
+            Unreached::NoSsh(_) => false,
+            Unreached::Silent => true,
+            Unreached::Ended { code, said } => {
+                matches!(code, Some(255) | None) && !REFUSALS.iter().any(|r| said.contains(r))
+            }
+        }
+    }
+}
+
+impl std::fmt::Display for Unreached {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Unreached::NoSsh(e) => write!(f, "could not run ssh: {e}"),
+            Unreached::Ended { said, .. } => f.write_str(said),
+            Unreached::Silent => write!(f, "no answer within {} s", ANSWER_WITHIN.as_secs()),
+        }
     }
 }
 
@@ -851,44 +1013,20 @@ pub fn run(start: bool, alone: bool, remote: Option<Remote>, last: bool) -> Resu
     // One input thread for the whole run, writing to whichever session is
     // shown. It stays blocked in `event::read` at the end, which is fine
     // since the process exits right after.
-    let writer: Writer = Arc::new(Mutex::new(None));
+    let writer: Writer = Arc::new(Mutex::new(Line::None));
     let input = Arc::clone(&writer);
     thread::Builder::new().name("input".into()).spawn(move || {
         while let Ok(event) = event::read() {
             // Ctrl+V in a session on another machine: an image in this
             // machine's clipboard goes there as a file, since the agent
-            // there reads that machine's clipboard.
-            if is_ctrl_v(&event)
-                && SHOWN_HOST.lock_ok().is_some()
-                && let Some((bytes, ending)) = crate::clipboard::local_image()
-            {
-                let data = crate::clipboard::base64(&bytes);
-                let request = if data.len() > 15 * 1024 * 1024 {
-                    Request::Flash {
-                        text: format!(
-                            "the image in the clipboard is too large to send ({} MB)",
-                            bytes.len() / (1024 * 1024)
-                        ),
-                    }
-                } else {
-                    Request::PasteImage {
-                        data,
-                        ending: ending.to_owned(),
-                    }
-                };
-                if let Some(stream) = input.lock_ok().as_mut() {
-                    let _ = ClientMsg::Request(request).write_to(stream);
-                }
-                continue;
-            }
-            if let Some(stream) = input.lock_ok().as_mut() {
-                let resized = matches!(event, Event::Resize(..));
-                let _ = ClientMsg::Event(event).write_to(stream);
-                // A new size can mean a new cell size, e.g. after zooming.
-                if resized {
-                    let _ = ClientMsg::Caps(caps()).write_to(stream);
-                }
-            }
+            // there reads that machine's clipboard. That can take seconds, so
+            // it is done before the line is locked.
+            let image = if is_ctrl_v(&event) && SHOWN_HOST.lock_ok().is_some() {
+                crate::clipboard::local_image().map(paste_image)
+            } else {
+                None
+            };
+            pass_on_input(&mut input.lock_ok(), event, image);
         }
     })?;
 
@@ -900,6 +1038,10 @@ pub fn run(start: bool, alone: bool, remote: Option<Remote>, last: bool) -> Resu
         .spawn(move || {
             loop {
                 thread::sleep(Duration::from_secs(3));
+                // The updated client would not get there either, and end.
+                if matches!(&*origin.lock_ok(), Line::Down(_)) {
+                    continue;
+                }
                 if let Some(exe) = &exe {
                     reexec_if_replaced(exe);
                 }
@@ -907,7 +1049,7 @@ pub fn run(start: bool, alone: bool, remote: Option<Remote>, last: bool) -> Resu
                     continue;
                 }
                 let caps = caps();
-                if let Some(stream) = origin.lock_ok().as_mut() {
+                if let Some(stream) = origin.lock_ok().server() {
                     let _ = ClientMsg::Caps(caps).write_to(stream);
                 }
             }
@@ -916,12 +1058,15 @@ pub fn run(start: bool, alone: bool, remote: Option<Remote>, last: bool) -> Resu
     let mut conn = conn;
     // The setting of this machine, wherever the session is.
     let pick = chose || (last && crate::config::Config::load().0.sessions_on_start);
-    let mut hello = (last || chose).then_some((pick, flash));
+    let mut hello = (last || chose).then_some(Hello::Started { pick, flash });
     let mut reveal = None;
     let mut window = false;
     let mut banner = None;
+    let mut alone = alone;
+    let mut tries = Tries::default();
     let outcome = loop {
-        match session(
+        let started = Instant::now();
+        let shown = session(
             conn,
             &writer,
             alone,
@@ -929,7 +1074,13 @@ pub fn run(start: bool, alone: bool, remote: Option<Remote>, last: bool) -> Resu
             reveal.take(),
             std::mem::take(&mut window),
             banner.take(),
-        ) {
+        );
+        // Only the line to the other machine broke, the session runs on.
+        let (shown, away) = match shown {
+            Ok(Outcome::LostUntold(away)) => (Ok(Outcome::ConnectionLost), away),
+            shown => (shown, Away::from_now()),
+        };
+        match shown {
             // Another session, on this machine, the one shown or another.
             Ok(Outcome::Switch(target)) => {
                 reveal = crate::protocol::target_pane(&target);
@@ -999,8 +1150,26 @@ pub fn run(start: bool, alone: bool, remote: Option<Remote>, last: bool) -> Resu
                 next_host.clone_into(&mut *SHOWN_HOST.lock_ok());
                 name.clone_into(&mut *SHOWN_SESSION.lock_ok());
                 remember_place(next_host.as_deref(), &name);
-                hello = Some((true, Some(format!("session {ended} ended"))));
+                hello = Some(Hello::Started {
+                    pick: true,
+                    flash: Some(format!("session {ended} ended")),
+                });
                 conn = next_conn;
+                execute!(stdout(), Clear(ClearType::All))?;
+            }
+            Ok(Outcome::ConnectionLost) if let Some(there) = &host => {
+                tries.broke_after(started.elapsed());
+                match reach_again(there, &name, &writer, &mut tries, away) {
+                    Ok(Ending::Back(again, back)) => {
+                        conn = again;
+                        hello = Some(Hello::Back(back));
+                        // Who attached meanwhile stays.
+                        alone = false;
+                    }
+                    Ok(Ending::Left) => break Ok(Outcome::Left),
+                    Ok(Ending::Refused(why)) => break Ok(Outcome::Refused(why)),
+                    Err(e) => break Err(e.into()),
+                }
                 execute!(stdout(), Clear(ClearType::All))?;
             }
             other => break other,
@@ -1019,10 +1188,64 @@ pub fn run(start: bool, alone: bool, remote: Option<Remote>, last: bool) -> Resu
     match outcome? {
         Outcome::Detached => println!("[detached]"),
         Outcome::Exited => println!("[exited]"),
-        Outcome::ConnectionLost => println!("[lost connection to server]"),
+        Outcome::ConnectionLost | Outcome::LostUntold(_) => println!("[lost connection to server]"),
+        Outcome::Left => println!("[left, the session runs on]"),
+        Outcome::Refused(why) => println!("[lost connection to server: {why}]"),
         Outcome::Switch(_) => {}
     }
     Ok(())
+}
+
+/// The request that brings the image `bytes`, with a file name ending in
+/// `ending`, to the session's machine.
+fn paste_image((bytes, ending): (Vec<u8>, &str)) -> Request {
+    let data = crate::clipboard::base64(&bytes);
+    if data.len() > 15 * 1024 * 1024 {
+        let size = bytes.len() / (1024 * 1024);
+        let text = format!("the image in the clipboard is too large to send ({size} MB)");
+        return Request::Flash { text };
+    }
+    let ending = ending.to_owned();
+    Request::PasteImage { data, ending }
+}
+
+/// Hands the terminal's `event`, or the `image` pasted with it, to where
+/// `line` goes now. The caller holds the lock over all of it, so an event
+/// never falls between two lines.
+fn pass_on_input(line: &mut Line, event: Event, image: Option<Request>) {
+    match line {
+        Line::None => {}
+        Line::Down(news) => {
+            let _ = news.send(News::Typed(event));
+        }
+        Line::Up(server) => {
+            let resized = matches!(event, Event::Resize(..));
+            let msg = image.map_or(ClientMsg::Event(event), ClientMsg::Request);
+            let _ = msg.write_to(server);
+            // A new size can mean a new cell size, e.g. after zooming.
+            if resized {
+                let _ = ClientMsg::Caps(caps()).write_to(server);
+            }
+        }
+    }
+}
+
+/// Tries to reach session `name` on `host` again, with the terminal's input
+/// going to `reconnect` meanwhile rather than to the session. Once it is
+/// reached, `session` turns the input over.
+fn reach_again(
+    host: &str,
+    name: &str,
+    writer: &Writer,
+    tries: &mut Tries,
+    away: Away,
+) -> io::Result<Ending> {
+    let (tell, news) = mpsc::channel();
+    *writer.lock_ok() = Line::Down(tell.clone());
+    let there = (host.to_owned(), name.to_owned());
+    reconnect(host, tries, away, (&tell, news), move || {
+        Conn::remote_again(&there.0, &there.1)
+    })
 }
 
 /// What this terminal can do. Images only where the kitty graphics protocol
@@ -1084,8 +1307,12 @@ fn caps() -> Caps {
         origin,
         banner: None,
         banner_at: crate::config::BannerAt::Middle,
+        client: Some(CLIENT.get_or_init(crate::persist::new_session_id).clone()),
     }
 }
+
+/// Which client this is, see `Caps::client`.
+static CLIENT: OnceLock<String> = OnceLock::new();
 
 /// Opens `url` with the desktop's handler, on this machine, unseen.
 fn open_url(url: &str) {
@@ -1220,26 +1447,31 @@ fn connect(host: Option<&str>, name: &str) -> Result<Conn> {
     }
 }
 
+/// What a session is told once it is shown.
+enum Hello {
+    /// imkr just started, or came here from a session that ended: whether
+    /// the session list should open, and why it is not where it was.
+    Started { pick: bool, flash: Option<String> },
+    /// The connection to it broke and is back.
+    Back(Back),
+}
+
 /// Shows the session behind `conn` until it ends. Dropping `conn` at the
 /// end also ends its ssh, if any.
-/// With `hello`, imkr just started: whether the session list should open,
-/// and why it is not where it was last, if that is the case.
+/// With `hello`, the session is greeted with more than its first picture.
 /// With `reveal`, that pane is shown and focused there.
 /// With `banner`, the server shows it for a moment, where it says.
 fn session(
     mut conn: Conn,
     writer: &Writer,
     alone: bool,
-    hello: Option<(bool, Option<String>)>,
+    hello: Option<Hello>,
     reveal: Option<crate::layout::PaneId>,
     window: bool,
     banner: Option<(String, crate::config::BannerAt)>,
 ) -> Result<Outcome> {
     let mut to_server = std::mem::replace(&mut conn.writer, Box::new(io::sink()));
     let stream = &mut conn.reader;
-    let (cols, rows) = terminal::size()?;
-    ClientMsg::Attach { alone }.write_to(&mut to_server)?;
-    ClientMsg::Event(Event::Resize(cols, rows)).write_to(&mut to_server)?;
     let caps = match banner {
         Some((text, at)) => Caps {
             banner: Some(text),
@@ -1248,26 +1480,49 @@ fn session(
         },
         None => caps(),
     };
-    ClientMsg::Caps(caps).write_to(&mut to_server)?;
-    if let Some(pane) = reveal {
-        ClientMsg::Request(Request::Reveal { pane }).write_to(&mut to_server)?;
-    }
-    if window {
-        ClientMsg::Request(Request::NewWindow).write_to(&mut to_server)?;
-    }
-    if let Some((pick, flash)) = hello {
-        if pick {
-            ClientMsg::Request(Request::OpenSessions).write_to(&mut to_server)?;
+    // Locked until the input goes to the session, so that every key typed
+    // either counts for the note or arrives, and no new size is missed.
+    let mut line = writer.lock_ok();
+    let (cols, rows) = terminal::size()?;
+    let mut first = vec![
+        ClientMsg::Attach { alone },
+        ClientMsg::Event(Event::Resize(cols, rows)),
+        ClientMsg::Caps(caps),
+    ];
+    first.extend(reveal.map(|pane| ClientMsg::Request(Request::Reveal { pane })));
+    first.extend(window.then_some(ClientMsg::Request(Request::NewWindow)));
+    let (flash, mut untold) = match hello {
+        Some(Hello::Started { pick, flash }) => {
+            first.extend(pick.then_some(ClientMsg::Request(Request::OpenSessions)));
+            (flash, None)
         }
-        if let Some(text) = flash {
-            ClientMsg::Request(Request::Flash { text }).write_to(&mut to_server)?;
-        }
+        Some(Hello::Back(mut back)) => (Some(back.note()), Some(back)),
+        None => (None, None),
+    };
+    let lost = |untold: Option<Back>| {
+        untold.map_or(Outcome::ConnectionLost, |back| {
+            Outcome::LostUntold(back.untold())
+        })
+    };
+    first.extend(flash.map(|text| ClientMsg::Request(Request::Flash { text })));
+    if first
+        .iter()
+        .any(|msg| msg.write_to(&mut to_server).is_err())
+    {
+        return Ok(lost(untold));
     }
-    *writer.lock_ok() = Some(to_server);
+    *line = Line::Up(to_server);
+    drop(line);
 
     let mut out = stdout().lock();
     loop {
-        match ServerMsg::read_from(stream) {
+        let msg = ServerMsg::read_from(stream);
+        // What was written only proves the way to ssh. The session has it
+        // once it answers.
+        if matches!(msg, Ok(Some(_))) {
+            untold = None;
+        }
+        match msg {
             Ok(Some(ServerMsg::Output(bytes))) => {
                 out.write_all(&bytes)?;
                 out.flush()?;
@@ -1277,7 +1532,7 @@ fn session(
             Ok(Some(ServerMsg::Reply(_))) => {}
             Ok(Some(ServerMsg::Switch(name))) => return Ok(Outcome::Switch(name)),
             Ok(Some(ServerMsg::Open(url))) => open_url(&url),
-            Ok(None) | Err(_) => return Ok(Outcome::ConnectionLost),
+            Ok(None) | Err(_) => return Ok(lost(untold)),
         }
     }
 }
@@ -2318,6 +2573,70 @@ mod tests {
     }
 
     use super::*;
+
+    /// ssh takes the first value it is given for an option.
+    #[test]
+    fn reaching_a_machine_again_shares_no_connection_and_starts_nothing() {
+        let ssh = proxy_on("some-host", Some("work"), false, &AGAIN);
+        let args: Vec<_> = ssh.get_args().map(|a| a.to_string_lossy()).collect();
+        let path = args.iter().find(|a| a.starts_with("ControlPath="));
+        assert_eq!(path.unwrap(), "ControlPath=none");
+        assert!(!args.last().unwrap().contains("--start"), "{args:?}");
+    }
+
+    #[test]
+    fn only_a_machine_out_of_reach_is_tried_again() {
+        let again = |code, said: &str| {
+            let said = said.to_owned();
+            Unreached::Ended { code, said }.worth_another_try()
+        };
+        assert!(Unreached::Silent.worth_another_try());
+        assert!(again(Some(255), "connect to host box: No route to host"));
+        assert!(!again(Some(255), "me@box: Permission denied (publickey)."));
+        assert!(!again(Some(255), "Host key verification failed."));
+        let refused = "Received disconnect from 192.0.2.1 port 22:2: \
+                       Too many authentication failures\n\
+                       Disconnected from 192.0.2.1 port 22";
+        assert!(!again(Some(255), refused));
+        assert!(!again(Some(1), "no imkr server running"));
+        assert!(!again(Some(127), "imkr: command not found"));
+    }
+
+    /// Cut off, an event counts as typed for `reconnect`; else it reaches
+    /// the session, or the image pasted with it does.
+    #[test]
+    fn input_goes_where_the_line_goes() {
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let (tell, news) = mpsc::channel();
+        let typed = || Event::Paste("x".into());
+        pass_on_input(&mut Line::Down(tell), typed(), None);
+        assert!(matches!(news.try_recv(), Ok(News::Typed(event)) if event == typed()));
+        let mut up = Line::Up(Box::new(Kept(Arc::clone(&sent))));
+        let image = paste_image((b"png".to_vec(), "png"));
+        pass_on_input(&mut up, typed(), None);
+        pass_on_input(&mut up, typed(), Some(image));
+        let bytes = sent.lock_ok().clone();
+        let mut read = bytes.as_slice();
+        let mut next = || ClientMsg::read_from(&mut read).unwrap().unwrap();
+        assert_eq!(next(), ClientMsg::Event(typed()));
+        assert!(matches!(
+            next(),
+            ClientMsg::Request(Request::PasteImage { .. })
+        ));
+    }
+
+    /// Keeps what is written to it.
+    struct Kept(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Kept {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.lock_ok().write(bytes)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
 
     #[test]
     fn a_session_that_did_not_come_back_is_named_once() {
