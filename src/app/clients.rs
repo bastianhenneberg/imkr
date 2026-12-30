@@ -95,6 +95,7 @@ impl App {
                 if let Some(text) = caps.banner.clone() {
                     self.banner = Some((text, caps.banner_at, Instant::now()));
                 }
+                self.replace_earlier(id, caps.client.as_deref());
                 if let Some(client) = self.client_mut(id) {
                     // Images the client does not know yet go out again.
                     client.resend_images |= caps.graphics && !client.caps.graphics;
@@ -365,6 +366,27 @@ impl App {
             }
         }
         Ok(())
+    }
+
+    /// Client `id` says it is `client`. If another connection said so
+    /// before, that one broke and the server has not seen it end: `id` takes
+    /// its place, with the window and the sidebar tab it showed. Left there,
+    /// it would hold the screen at its size.
+    fn replace_earlier(&mut self, id: ClientId, client: Option<&str>) {
+        let same =
+            |c: &Client| c.id != id && client.is_some() && c.caps.client.as_deref() == client;
+        let Some(earlier) = self.clients.iter().find(|c| same(c)).map(|c| c.id) else {
+            return;
+        };
+        let Some(earlier) = self.take_client(earlier) else {
+            return;
+        };
+        let _ = earlier.stream.shutdown(std::net::Shutdown::Both);
+        if let Some(client) = self.client_mut(id) {
+            client.workspace = earlier.workspace;
+            client.sidebar_tab = earlier.sidebar_tab;
+        }
+        self.fit_screen(false);
     }
 
     /// Detaches client `id`; the others stay.
@@ -684,5 +706,69 @@ impl App {
             Event::Mouse(event) => self.mouse(event),
             _ => Ok(()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An app with a client attached for each of `ids`, and the other ends
+    /// of their connections.
+    fn attached(ids: &[ClientId]) -> (App, Vec<UnixStream>) {
+        let (mut app, rx) = App::for_test();
+        // Kept open: the clients' threads tell the app through it.
+        std::mem::forget(rx);
+        let mut far_ends = Vec::new();
+        for &id in ids {
+            let (far_end, stream) = UnixStream::pair().unwrap();
+            app.conns.insert(id, stream);
+            app.attach(id, false).unwrap();
+            far_ends.push(far_end);
+        }
+        (app, far_ends)
+    }
+
+    fn says_it_is(app: &mut App, id: ClientId, client: Option<&str>) {
+        let caps = Caps {
+            client: client.map(str::to_owned),
+            ..Caps::default()
+        };
+        app.handle(AppEvent::ClientMsg(id, ClientMsg::Caps(caps)));
+    }
+
+    fn shown_to(app: &App) -> Vec<ClientId> {
+        app.clients.iter().map(|c| c.id).collect()
+    }
+
+    #[test]
+    fn a_client_that_comes_back_takes_the_place_of_its_broken_connection() {
+        let (mut app, _far_ends) = attached(&[1, 2]);
+        says_it_is(&mut app, 1, Some("a"));
+        app.client_mut(1).unwrap().workspace = 7;
+        says_it_is(&mut app, 2, Some("a"));
+        assert_eq!(shown_to(&app), [2]);
+        assert_eq!(app.client_mut(2).unwrap().workspace, 7);
+    }
+
+    #[test]
+    fn different_clients_stay_next_to_each_other() {
+        let (mut app, _far_ends) = attached(&[1, 2]);
+        says_it_is(&mut app, 1, Some("a"));
+        says_it_is(&mut app, 2, Some("b"));
+        assert_eq!(shown_to(&app), [1, 2]);
+    }
+
+    /// Clients from before `Caps::client` do not say who they are, which
+    /// does not make them the same one.
+    #[test]
+    fn clients_that_do_not_say_who_they_are_stay() {
+        let (mut app, _far_ends) = attached(&[1, 2]);
+        let old = r#"{"graphics":false,"cell_width":10,"cell_height":20}"#;
+        for id in [1, 2] {
+            let caps = serde_json::from_str(old).unwrap();
+            app.handle(AppEvent::ClientMsg(id, ClientMsg::Caps(caps)));
+        }
+        assert_eq!(shown_to(&app), [1, 2]);
     }
 }

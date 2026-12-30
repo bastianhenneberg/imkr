@@ -3,11 +3,17 @@
 
 Two worlds, `lap` where the user sits and `box` with the session, and a fake ssh between
 them that passes the bytes of `imkr proxy` on and can misbehave: `silent` keeps standing
-but passes nothing on, as when a laptop sleeps; `cut` ends it; `down` refuses new ones.
+but passes nothing on, as when a laptop sleeps; `cut` ends it; `orphan` ends it here and
+leaves the proxy there running, as sshd does until it notices; `down` refuses new ones.
 The session runs a stand-in for an agent that writes all the time and shows the last key.
 
   silent    the far line goes silent while the agent writes: a client on the box itself
             still sees its keys and `imkr list` answers
+  back      the line is cut and the machine out of reach: the far client says so and goes on
+            trying; once it answers, the session is back, without what was typed meanwhile
+  leave     cut off, Ctrl+C ends the client and not the session
+  ended     the session ended meanwhile: the client says why it ends, and starts none
+  replaced  the server has not noticed the broken connection: the new one takes its place
 
 Each case has its own worlds, and they run at the same time.
 
@@ -74,6 +80,13 @@ child = subprocess.Popen(['/bin/sh', '-c', command], env=env, stdin=subprocess.P
 there = child.stdout.fileno()
 ends = [0, there]
 while True:
+    if flag('orphan'):
+        os.unlink(os.path.join(root, 'orphan'))
+        if os.fork():
+            os._exit(255)
+        for end in (0, 1, 2):
+            os.close(end)
+        time.sleep(90)
     if flag('cut'):
         child.kill()
         sys.exit(255)
@@ -199,6 +212,18 @@ class Worlds:
         else:
             (self.root / name).unlink(missing_ok=True)
 
+    def proxies(self):
+        """How many `imkr proxy` run on the box."""
+        found = 0
+        for pid in filter(str.isdigit, os.listdir('/proc')):
+            try:
+                args = Path(f'/proc/{pid}/cmdline').read_bytes().split(b'\0')
+                ours = f'HOME={self.root}/box'.encode() in Path(f'/proc/{pid}/environ').read_bytes().split(b'\0')
+                found += ours and args[0] == b'imkr' and b'proxy' in args
+            except OSError:
+                pass
+        return found
+
     def stop(self):
         """Ends every process of these worlds, by their folder in its environment."""
         mark = f'FAR_ROOT={self.root}'.encode()
@@ -229,7 +254,83 @@ def silent(w, check):
     check('imkr list answers', listed == 0, listed)
 
 
-CASES = {case.__name__: case for case in (silent,)}
+def cut_off(w):
+    """A far client whose line was just cut, with the machine out of reach."""
+    w.start()
+    far = w.far()
+    start = time.monotonic()
+    w.flag('down')
+    w.flag('cut')
+    return far, start, far.shows('connection to box lost', start)
+
+
+def back(w, check):
+    far, start, said = cut_off(w)
+    check('the client says the connection is lost', said is not None, far.since(start)[-200:])
+    check('and why', far.shows('No route to host', start))
+    check('and that typing does nothing', far.shows('what you type now is not sent', start))
+    time.sleep(1.5)
+    far.type('X')
+    time.sleep(1)
+    w.flag('cut', False)
+    w.flag('down', False)
+    again = time.monotonic()
+    far.type('\r')
+    shown = far.shows('key[', again)
+    check('Enter tries at once and the session is back', shown is not None and shown < 3, shown)
+    check('it says what was lost', far.shows('what you typed meanwhile was not sent', again))
+    typed = time.monotonic()
+    far.type('Y')
+    check('a key typed now arrives', far.shows('Y', typed) is not None)
+    keys = (w.root / 'box/keys').read_text()
+    check('what was typed while cut off does not', keys == 'Y', keys)
+    # On its own, with the pauses.
+    w.flag('down')
+    w.flag('cut')
+    start = time.monotonic()
+    far.shows('connection to box lost', start)
+    w.flag('cut', False)
+    time.sleep(2)
+    w.flag('down', False)
+    again = time.monotonic()
+    check('without a key it comes back too', far.shows('key[', again, 6) is not None)
+    tries = [json.loads(line)[1] for line in (w.root / 'proxy.log').read_text().splitlines()][1:]
+    check('every try has a connection of its own and asks nothing', tries and all(
+        args.index('ControlPath=none') < min((i for i, a in enumerate(args) if a.startswith('ControlPath=/')),
+                                             default=len(args)) and 'BatchMode=yes' in args
+        for args in tries), tries)
+
+
+def leave(w, check):
+    far, start, said = cut_off(w)
+    check('the client says how to leave', said is not None and far.shows('Ctrl+C: leave', start))
+    far.type('\x03')
+    check('Ctrl+C ends it', far.ends() == 0)
+    check('it says the session runs on', far.shows('the session runs on', start, 5))
+    check('and it does', w.imkr(w.box, '-s', 'work', 'list').returncode == 0)
+
+
+def ended(w, check):
+    far, start, _ = cut_off(w)
+    w.imkr(w.box, '-s', 'work', 'kill-server')
+    w.flag('cut', False)
+    w.flag('down', False)
+    check('the client ends', far.ends() is not None)
+    check('and says why', far.shows('no imkr server running', start, 5), far.since(start)[-200:])
+    check('no session was started', w.imkr(w.box, '-s', 'work', 'list').returncode != 0)
+
+
+def replaced(w, check):
+    w.start()
+    far = w.far()
+    start = time.monotonic()
+    w.flag('orphan')
+    check('the client is back', far.shows('back on box', start) is not None, far.since(start)[-200:])
+    time.sleep(1)
+    check('and the server shows the session to it alone', w.proxies() == 1, w.proxies())
+
+
+CASES = {case.__name__: case for case in (silent, back, leave, ended, replaced)}
 
 
 def run(name, binary):

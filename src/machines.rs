@@ -124,12 +124,19 @@ pub fn forget_route(name: &str) {
 pub fn ssh_to(host: &str) -> Vec<String> {
     let route = routes().remove(host).filter(|_| !ssh_knows(host));
     let mut args = own_master();
+    args.extend(KEEPALIVE.map(str::to_owned));
     args.extend(match route {
         Some(route) => by_address(&route),
         None => by_name(host),
     });
     args
 }
+
+/// ssh asks the other side for a sign of life every 5 seconds and ends
+/// after 3 without one, so a line that went silent is noticed in 15 to 20
+/// seconds. On every call: which of them opens the shared connection is
+/// chance, and that one's options hold for all that use it.
+const KEEPALIVE: [&str; 4] = ["-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3"];
 
 /// How long imkr's own ssh master stays after its last connection.
 const MASTER_PERSISTS: &str = "300";
@@ -1001,6 +1008,14 @@ mod tests {
             .unwrap();
         let end = args.iter().position(|a| a == "--").expect("--");
         assert!(at < end, "options before the destination: {args:?}");
+    }
+
+    #[test]
+    fn every_ssh_call_notices_a_line_gone_silent() {
+        let args = ssh_to("some-host");
+        let options = args.iter().take_while(|a| *a != "--");
+        let alive: Vec<_> = options.filter(|a| a.starts_with("ServerAlive")).collect();
+        assert_eq!(alive, ["ServerAliveInterval=5", "ServerAliveCountMax=3"]);
     }
 
     #[test]

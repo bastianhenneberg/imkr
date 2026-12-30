@@ -226,6 +226,17 @@ missing on a machine, <code>imkr --host</code> offers to install the latest rele
 where it is missing, upgraded with all its running sessions everywhere else. With
 Tailscale, the machines of your tailnet that are online and not used yet show as suggestions when
 you start a session on another machine (<code>Ctrl+B s n</code>), by their MagicDNS name.</p>
+<h3 id="when-the-connection-breaks">When the connection breaks</h3>
+<p>A session on another machine runs on when the line to it breaks: Wi-Fi changed, the laptop asleep, a
+VPN gone for a moment. Your terminal says so over the last picture and tries again by itself, at once
+and then after 1, 2, 4, 8 and 15 seconds, from then on every 15 seconds for as long as you leave it
+open. <code>Enter</code> tries right away, <code>Ctrl+C</code> leaves.</p>
+<p>What you type meanwhile is <strong>not</strong> sent, not later either; once connected again imkr says so. A line that
+goes silent without an end is noticed after 15 to 20 seconds. What you type in that time may arrive
+late or be lost, as with any ssh connection.</p>
+<p>imkr stops trying when the machine answers and the session no longer runs there, and when ssh would have
+to ask you something (a password, an unknown host key): it ends and says why. Nothing is started on the
+other machine by reconnecting.</p>
 <h3 id="machines-that-know-of-each-other">Machines that know of each other</h3>
 <p>You add a machine once, by hand, on any of your machines (<code>imkr hosts add NAME [ADDRESS]
 [--user USER]</code>, or <code>imkr --host NAME</code>), and the others learn of it. Every machine keeps a

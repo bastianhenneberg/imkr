@@ -42,6 +42,7 @@ mod plugin;
 mod protocol;
 mod push;
 mod question;
+mod reconnect;
 mod release;
 mod remote;
 mod remote_tls;
