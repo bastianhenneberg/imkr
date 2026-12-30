@@ -191,7 +191,7 @@ main { min-width: 0; }
 </head>
 <body>
 <div class="shell">
-<nav class="toc" aria-label="Chapters"><a class="brand" href="index.html">imkr 🐝</a><details open><summary>Chapters</summary><div class="groups"><div class="grp"><span class="eyebrow">Start</span><a class="item" href="index.html">Overview</a><a class="item" href="getting-started.html">Getting started</a><a class="item" href="architecture.html">How imkr works</a></div><div class="grp"><span class="eyebrow">Guides</span><a class="item" href="install.html">Install and update</a><a class="item" href="sessions.html">Sessions, windows and panes</a><a class="item" href="screen.html">Sidebar, popups, mouse and clipboard</a><a class="item" href="agents.html">Agents</a><a class="item" href="computer-use.html">Seeing and driving the screen</a><a class="item" href="ai-brain.html">imkr and AI Brain</a><a class="item" href="machines.html">Other machines</a><a class="item" href="hives.html">Hives and templates</a><a class="item" href="phone.html" aria-current="page">On the phone</a><a class="item" href="plugins.html">Plugins</a><a class="item" href="settings.html">Settings</a></div><div class="grp"><span class="eyebrow">Reference</span><a class="item" href="keys.html">Keys</a><a class="item" href="commands.html">Commands</a><a class="item" href="comparison.html">Compared with herdr and TUIOS</a></div></div></details></nav>
+<nav class="toc" aria-label="Chapters"><a class="brand" href="index.html">imkr 🐝</a><details open><summary>Chapters</summary><div class="groups"><div class="grp"><span class="eyebrow">Start</span><a class="item" href="index.html">Overview</a><a class="item" href="getting-started.html">Getting started</a><a class="item" href="architecture.html">How imkr works</a></div><div class="grp"><span class="eyebrow">Guides</span><a class="item" href="install.html">Install and update</a><a class="item" href="sessions.html">Sessions, windows and panes</a><a class="item" href="screen.html">Sidebar, popups, mouse and clipboard</a><a class="item" href="agents.html">Agents</a><a class="item" href="computer-use.html">Seeing and driving the screen</a><a class="item" href="ai-brain.html">imkr and AI Brain</a><a class="item" href="machines.html">Other machines</a><a class="item" href="hives.html">Hives and templates</a><a class="item" href="phone.html" aria-current="page">On the phone</a><a class="item" href="plugins.html">Plugins</a><a class="item" href="settings.html">Settings</a></div><div class="grp"><span class="eyebrow">Reference</span><a class="item" href="keys.html">Keys</a><a class="item" href="commands.html">Commands</a><a class="item" href="pairing-protocol.html">The pairing protocol</a><a class="item" href="comparison.html">Compared with herdr and TUIOS</a></div></div></details></nav>
 <main class="">
 <article class="doc"><h1 id="on-the-phone">On the phone</h1>
 <p><code>imkr remote</code> shows this machine's sessions on a phone, in the Android app (see below; an
@@ -257,8 +257,19 @@ remote_tls_listen = &quot;192.168.1.20&quot;     # optional: the apps from the h
 <p>Configs from 0.21.153 and earlier call these keys <code>web</code> and <code>web_listen</code>, and the state files
 <code>web-devices.json</code> and so on: the first imkr that runs renames them once, paired devices
 included. A key or file that already exists under the new name wins; the old one is left alone.</p>
-<p>Without HTTPS a browser will not install the page as an app; it works as a page all the same. For
-HTTPS put it behind <code>tailscale serve 4657</code> or the reverse proxy of your NetBird or other server.</p>
+<p><strong>Where the page is served.</strong> The page is plain HTTP, and its cookie is a login. So it is served
+only where nobody on the way can read it: on 127.0.0.1 and on a VPN address (100.64.0.0/10, inside
+WireGuard). If <code>remote_listen</code> or <code>--listen</code> names another address, the page stays on the VPN address
+(for <code>0.0.0.0</code>) or on 127.0.0.1, and imkr says so in the terminal, in <code>remote.log</code> and in <code>imkr remote
+pair</code>. The apps are not affected, they speak TLS. For the page elsewhere:</p>
+<ul>
+<li><code>tailscale serve 4657</code>, or a reverse proxy with HTTPS of your own, in front of that address. That
+  also lets a browser install the page as an app, which it does not do without HTTPS.</li>
+<li><code>remote_plain_page = true</code> serves the page unencrypted at the address you named all the same, for
+  a network you trust. It stays on this machine (<a href="settings.html">settings</a>).</li>
+</ul>
+<p>100.64.0.0/10 is also what some internet providers give their customers (carrier-grade NAT). imkr
+cannot tell the two apart: on such a line without a VPN, set <code>remote_listen = "127.0.0.1"</code>.</p>
 <h3 id="for-the-apps-tls-with-the-machines-own-certificate">For the apps: TLS with the machine's own certificate</h3>
 <p>The apps talk to <code>imkr remote</code> over TLS (1.3 only, with post-quantum key exchange) on a port of
 their own: 4658 on the same address as the page, or where <code>remote_tls_listen</code> says. The page stays
@@ -288,8 +299,9 @@ new certificate from its next connection on.</p>
 127.0.0.1. To let the app in from the LAN without a VPN, opt in:</p>
 <pre><code class="language-toml">remote_tls_listen = &quot;192.168.1.20&quot;     # this machine's LAN address (port 4658), or &quot;0.0.0.0&quot;
 </code></pre>
-<p>Only the apps' API is served there (<code>/api/…</code>), never the page or its terminals, and every request
-still needs the device's token. Pair while the phone is on that network, so the link names the LAN
+<p>Only the apps' API (<code>/api/…</code>) and the messages of <a href="agents.html#other-peoples-imkrs">other people's imkrs</a>
+(<code>/contact/…</code>) are served there, never the page or its terminals, and every request still needs the
+device's or contact's token. Pair while the phone is on that network, so the link names the LAN
 address (with <code>0.0.0.0</code> it names the VPN address if there is one, else a private one). Let the port
 in on the firewall: <code>sudo ufw allow in on wlan0 to any port 4658 proto tcp</code>.</p>
 <p><strong>Phones paired before TLS</strong> keep working: their pairing has no fingerprint, so the app speaks

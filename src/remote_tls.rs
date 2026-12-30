@@ -40,17 +40,25 @@ impl Identity {
     pub fn fingerprint(&self) -> String {
         fingerprint(&self.cert)
     }
+
+    #[cfg(test)]
+    pub fn certificate(&self) -> CertificateDer<'static> {
+        self.cert.clone()
+    }
+
+    #[cfg(test)]
+    pub fn key(&self) -> PrivateKeyDer<'static> {
+        self.key.clone_key()
+    }
 }
 
 pub fn fingerprint(cert: &[u8]) -> String {
-    use std::fmt::Write as _;
-    aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, cert)
-        .as_ref()
-        .iter()
-        .fold(String::with_capacity(64), |mut hex, b| {
-            let _ = write!(hex, "{b:02x}");
-            hex
-        })
+    crate::remote::hex(aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, cert).as_ref())
+}
+
+/// Whether `text` is a fingerprint as `fingerprint` writes it.
+pub fn is_fingerprint(text: &str) -> bool {
+    text.len() == 64 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// A fingerprint for people to compare: `AB:CD:…`.
@@ -92,15 +100,25 @@ pub fn rotate(dir: &Path) -> Result<Identity> {
 
 fn load(path: &Path) -> Result<Identity> {
     let pem = std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
-    let damaged = || {
+    from_pem(&pem).with_context(|| {
         format!(
             "{} is damaged: `imkr remote rotate-cert` makes a new one (paired apps pair again)",
             path.display()
         )
-    };
-    let cert = CertificateDer::from_pem_slice(&pem).with_context(damaged)?;
-    let key = PrivateKeyDer::from_pem_slice(&pem).with_context(damaged)?;
-    Ok(Identity { cert, key })
+    })
+}
+
+fn from_pem(pem: &[u8]) -> Result<Identity> {
+    Ok(Identity {
+        cert: CertificateDer::from_pem_slice(pem)?,
+        key: PrivateKeyDer::from_pem_slice(pem)?,
+    })
+}
+
+/// A certificate for one pairing of machines (`pairing::pair`): its key
+/// never leaves this process and is gone with it.
+pub fn for_one_pairing() -> Result<Identity> {
+    from_pem(generate()?.as_bytes())
 }
 
 /// A new self-signed certificate and its key, as PEM.
@@ -288,6 +306,10 @@ mod tests {
     #[test]
     fn fingerprints_show_in_pairs() {
         assert_eq!(shown("ab01ff"), "AB:01:FF");
+        assert!(is_fingerprint(&"0f".repeat(32)));
+        for bad in ["", "0f", &"0F".repeat(32), &"0g".repeat(32)] {
+            assert!(!is_fingerprint(bad), "{bad}");
+        }
         // The SHA-256 of nothing, as everyone computes it.
         assert_eq!(
             fingerprint(b""),

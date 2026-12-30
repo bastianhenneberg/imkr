@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- Pairing machines and people is encrypted, with or without a VPN (#12204): `imkr hosts pair` / `join`
+  and `imkr connect invite` / `join` speak TLS 1.3 only, and the code proves to both sides that nobody
+  sits in between. Codes have 12 characters now. **Both sides need this version**; an older imkr is
+  told to run `imkr update`, and a code it sent in plain text is void. How it works, step by step:
+  *The pairing protocol* in the docs. Machines paired before stay paired.
+- Messages between people go over TLS to the certificate proven when pairing. **Contacts made before
+  this version are cut off until both of you renew them once**: `imkr connect invite --renew NAME`, then
+  `imkr connect join … --renew NAME`; name and trust stay. `imkr connect` marks them. Contacts
+  through AI Brain are not affected.
+- `imkr hosts pair --listen ADDR` also takes an address in the local network, for machines without a VPN.
+- `imkr remote` serves the browser page, which is plain HTTP, only on this machine and in the VPN. With
+  another `remote_listen` it stays on 127.0.0.1 (or the VPN address for `0.0.0.0`) and says so;
+  `tailscale serve` or an HTTPS proxy brings it elsewhere, `remote_plain_page = true` serves it
+  unencrypted as before. The apps are not affected.
 - `imkr hosts pair` starts while `imkr remote` runs: both wanted port 4658, pairing takes 4659 now (#2056).
 - Plugins and catalogs are fetched over HTTPS, ssh or from a local path only, `http://` and `git://` are
   refused; `imkr upgrade` and `install.sh` follow no redirect away from HTTPS.

@@ -182,7 +182,7 @@ def main():
             code = line.split()[-1]
             break
     # A wrong code first: counted, nothing taken.
-    bad = run(worlds, "gamma", "imkr", "hosts", "join", f"127.0.0.2:{PORT}", "ZZZZ-ZZZZ", check=False)
+    bad = run(worlds, "gamma", "imkr", "hosts", "join", f"127.0.0.2:{PORT}", "ZZZZ-ZZZZ-ZZZZ", check=False)
     assert bad.returncode != 0 and "wrong code" in bad.stderr, bad.stderr
     log("wrong code refused:", bad.stderr.strip())
     r = run(worlds, "gamma", "imkr", "hosts", "join", f"127.0.0.2:{PORT}", code)

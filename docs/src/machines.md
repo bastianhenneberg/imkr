@@ -72,13 +72,23 @@ A machine imkr finds in the register still needs ssh to let it in. Instead of co
 # on a machine you already have (it shows the code and waits 10 minutes)
 imkr hosts pair
 # on the new machine, with what the first one showed
-imkr hosts join 100.96.1.2 ABCD-EFGH
+imkr hosts join https://100.96.1.2 ABCD-EFGH-JKLM
 ```
 
 `hosts pair` listens on this machine's VPN address (100.64.0.0/10, Tailscale or NetBird), or on
-127.0.0.1 without one, on port 4658 (`--listen ADDR[:PORT]` for another); it never listens
-anywhere else, so no one outside your own network sees it. The code is good for ten minutes and
-five wrong tries. Typing it on the new machine is the confirmation: whoever knows it sits at both.
+127.0.0.1 without one, on port 4659. Without a VPN name this machine's address in the local network:
+`imkr hosts pair --listen 192.168.1.20` (`ADDR[:PORT]`); it never listens on a public address or on
+all of them. The code is good for ten minutes and five wrong tries. Typing it on the new machine is
+the confirmation: whoever knows it sits at both.
+
+Everything goes over TLS 1.3, and the code proves to each machine that the other end is the one
+with the code on its screen, not someone in between ([the pairing protocol](pairing-protocol.md)).
+Up to 0.21.227 this went in plain HTTP, protected by the VPN alone. Both machines need a newer
+imkr now: an older one is told to run `imkr update` and nothing is taken from it. Machines paired
+before stay paired, they have talked over ssh all along. Whether someone sat in between back then
+cannot be told afterwards; to be sure, compare what `imkr hosts key` prints on one machine with its
+line in `~/.ssh/authorized_keys` on the others.
+
 Both sides then let each other in with their own machine key `~/.ssh/imkr-<machine id>` (ed25519,
 comment `imkr@NAME`, made by imkr on that machine where it is missing, so it was never anywhere
 else), take each other's register and ssh host keys (into

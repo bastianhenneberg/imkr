@@ -175,11 +175,11 @@ imkr connect brain bob                         # both sides, each with the other
 imkr msg bob:api/claude "Can you look at the login bug?"
 ```
 
-Over a VPN, where both can reach each other:
+Where both can reach each other, encrypted from one imkr to the other:
 
 ```bash
-imkr connect invite                                 # you: a code, ten minutes
-imkr connect join http://100.64.1.2:4657/ ABCD-EFGH # they
+imkr connect invite                                      # you: a code, ten minutes
+imkr connect join https://100.64.1.2:4658 ABCD-EFGH-JKLM # they
 ```
 
 Messages from a contact wait until accepted, in `Ctrl+B i` or `imkr connect inbox`.

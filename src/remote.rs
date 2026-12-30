@@ -199,8 +199,8 @@ pub fn main(args: &[String]) -> Result<()> {
         ["--background"] => background(),
         ["--background", DETACHED] => serve(None, true),
         ["pair"] => {
-            let addr = listen_addr(None)?;
-            let tls = tls_listen_addr(addr)?;
+            let (wanted, addr) = addresses(None)?;
+            let tls = tls_listen_addr(wanted)?;
             let dir = crate::persist::state_dir()?;
             let fingerprint = crate::remote_tls::load_or_create(&dir)?.fingerprint();
             let code = new_code(&dir)?;
@@ -208,6 +208,9 @@ pub fn main(args: &[String]) -> Result<()> {
             print_qr(&url);
             println!("Pairing code: {code} (good for {} minutes)", PAIR_FOR / 60);
             println!("Open on the device: {url}");
+            if let Some(moved) = page_moved(wanted, addr) {
+                println!("{moved}");
+            }
             println!(
                 "The app checks this machine's certificate: SHA-256 {}",
                 crate::remote_tls::shown(&fingerprint)
@@ -232,6 +235,14 @@ pub fn main(args: &[String]) -> Result<()> {
                  `imkr remote forget NAME` the old entries. A running imkr remote serves the \
                  new certificate from its next connection on."
             );
+            let people = crate::contacts::reached_directly();
+            if !people.is_empty() {
+                println!(
+                    "So do your contacts {}: renew each once with `imkr connect invite --renew \
+                     NAME`.",
+                    people.join(", ")
+                );
+            }
             Ok(())
         }
         ["devices"] => {
@@ -293,6 +304,46 @@ pub fn listen_addr(asked: Option<&str>) -> Result<SocketAddr> {
         .parse()
         .with_context(|| format!("{wanted} is no address to listen on, e.g. 100.64.1.2:{PORT}"))?;
     Ok(SocketAddr::new(ip, PORT))
+}
+
+/// Where the page is served over plain HTTP when `imkr remote` is to listen
+/// on `wanted`: there only if nobody on the way can read it (`stays_private`)
+/// or the user said so (`remote_plain_page`). Else on the VPN address, if
+/// `wanted` is every address, or on this machine alone.
+fn page_addr(wanted: SocketAddr, plain_anywhere: bool) -> SocketAddr {
+    if plain_anywhere || stays_private(wanted.ip()) {
+        return wanted;
+    }
+    let ip = vpn_address()
+        .filter(|_| wanted.ip().is_unspecified())
+        .unwrap_or(IpAddr::from([127, 0, 0, 1]));
+    SocketAddr::new(ip, wanted.port())
+}
+
+/// Where `imkr remote` is to listen, and where its page is served.
+fn addresses(asked: Option<&str>) -> Result<(SocketAddr, SocketAddr)> {
+    let wanted = listen_addr(asked)?;
+    let plain_anywhere = crate::config::Config::load().0.remote_plain_page;
+    Ok((wanted, page_addr(wanted, plain_anywhere)))
+}
+
+/// What is said when the page is not served where it was asked for.
+fn page_moved(wanted: SocketAddr, page: SocketAddr) -> Option<String> {
+    (wanted != page).then(|| {
+        format!(
+            "The page is served on {page}, not on {wanted}: it is plain HTTP, and outside this \
+             machine and a VPN anyone on the way could read the login. The apps are not \
+             affected, they speak TLS. For the page elsewhere use `tailscale serve {}` or a TLS \
+             proxy of your own in front of {page}, or set `remote_plain_page = true` to serve \
+             it unencrypted all the same.",
+            page.port()
+        )
+    })
+}
+
+/// Where another person's imkr reaches this one: the apps' TLS port.
+pub(crate) fn contact_address() -> Result<SocketAddr> {
+    Ok(app_address(tls_listen_addr(listen_addr(None)?)?))
 }
 
 /// Where the apps' TLS port listens: the setting `remote_tls_listen`, else
@@ -456,7 +507,7 @@ fn qr_lines(text: &str) -> Option<Vec<String>> {
     Some(lines)
 }
 
-pub(crate) fn url(addr: SocketAddr) -> String {
+fn url(addr: SocketAddr) -> String {
     format!("http://{addr}/")
 }
 
@@ -477,27 +528,29 @@ fn pair_url(addr: SocketAddr, code: &str, tls: Option<(SocketAddr, &str)>) -> St
 /// anyone on the way can read it. Loopback stays on the machine, and a
 /// Tailscale or `NetBird` address (100.64.0.0/10) is inside `WireGuard`.
 fn cleartext_warning(addr: SocketAddr) -> Option<String> {
-    let inside = match addr.ip() {
-        IpAddr::V4(v4) => {
-            let [a, b, ..] = v4.octets();
-            v4.is_loopback() || (a == 100 && (64..128).contains(&b))
-        }
-        IpAddr::V6(v6) => v6.is_loopback(),
-    };
-    (!inside).then(|| {
+    (!stays_private(addr.ip())).then(|| {
         format!(
-            "warning: {addr} is outside loopback and a VPN. imkr remote speaks plain HTTP, so the \
-             device cookie that logs in a phone crosses this network unencrypted. Listen on a \
-             Tailscale/NetBird address or 127.0.0.1 behind a TLS proxy."
+            "warning: {addr} is outside loopback and a VPN. The page speaks plain HTTP \
+             (`remote_plain_page`), so the device cookie that logs in a phone crosses this \
+             network unencrypted. Listen on a Tailscale/NetBird address or 127.0.0.1 behind a \
+             TLS proxy."
         )
     })
 }
 
+/// Whether plain HTTP to `ip` is read by nobody on the way.
+fn stays_private(ip: IpAddr) -> bool {
+    ip.is_loopback() || crate::machines::in_vpn(&ip.to_string())
+}
+
 fn serve(asked: Option<&str>, background: bool) -> Result<()> {
-    let addr = listen_addr(asked)?;
-    if let Some(warning) = cleartext_warning(addr) {
-        eprintln!("{warning}");
-        log("-", &warning);
+    let (wanted, addr) = addresses(asked)?;
+    for said in [page_moved(wanted, addr), cleartext_warning(addr)]
+        .into_iter()
+        .flatten()
+    {
+        // The log is stderr: in the terminal, or `remote.log`.
+        log("-", &said);
     }
     let listener = match TcpListener::bind(addr) {
         Ok(listener) => listener,
@@ -516,7 +569,7 @@ fn serve(asked: Option<&str>, background: bool) -> Result<()> {
     note_serving(&dir);
     // Without it the page is still served: an update that finds the port
     // taken must not take the page down with it.
-    let tls = start_tls(addr, &dir)
+    let tls = start_tls(wanted, addr, &dir)
         .inspect_err(|e| {
             log(
                 "-",
@@ -571,8 +624,8 @@ fn serve(asked: Option<&str>, background: bool) -> Result<()> {
         }
         if addr.ip().is_loopback() {
             println!(
-                "Only this machine reaches it: on a phone, use a VPN (Tailscale, NetBird) \
-                 or `imkr remote --listen ADDR`."
+                "Only this machine reaches the page: on a phone, use the app, or a VPN \
+                 (Tailscale, NetBird)."
             );
         } else if addr.ip().is_unspecified() {
             println!("Warning: every network this machine is on reaches it.");
@@ -624,10 +677,11 @@ struct TlsPort {
     offer: TlsOffer,
 }
 
-/// Starts the apps' TLS port next to the page at `addr`, with the
-/// certificate in `dir` (made now if there is none).
-fn start_tls(addr: SocketAddr, dir: &Path) -> Result<TlsPort> {
-    let tls_addr = tls_listen_addr(addr)?;
+/// Starts the apps' TLS port for an `imkr remote` that is to listen on
+/// `wanted` and serves its page at `page`, with the certificate in `dir`
+/// (made now if there is none).
+fn start_tls(wanted: SocketAddr, page: SocketAddr, dir: &Path) -> Result<TlsPort> {
+    let tls_addr = tls_listen_addr(wanted)?;
     let certificate = std::sync::Arc::new(crate::remote_tls::Served::new(dir)?);
     let listener = TcpListener::bind(tls_addr).with_context(|| {
         format!("cannot listen on {tls_addr} for the apps (TLS): see `remote_tls_listen`")
@@ -635,7 +689,7 @@ fn start_tls(addr: SocketAddr, dir: &Path) -> Result<TlsPort> {
     let (_, fingerprint) = certificate.current()?;
     let offer = TlsOffer {
         app_address: app_address(tls_addr),
-        same_ip: tls_addr.ip() == addr.ip() || tls_addr.ip().is_unspecified(),
+        same_ip: tls_addr.ip() == page.ip() || tls_addr.ip().is_unspecified(),
     };
     let serving = certificate.clone();
     std::thread::Builder::new()
@@ -732,7 +786,7 @@ fn answers(addr: SocketAddr) -> bool {
 /// writing `<state>/remote.log`, and returns once it serves; at once when
 /// one serves already.
 fn background() -> Result<()> {
-    let addr = listen_addr(None)?;
+    let (_, addr) = addresses(None)?;
     let dir = crate::persist::state_dir()?;
     if answers(addr) {
         println!(
@@ -865,7 +919,9 @@ pub fn keep_running() {
     if !config.remote {
         return;
     }
-    let Ok(addr) = listen_addr(None) else { return };
+    let Ok((_, addr)) = addresses(None) else {
+        return;
+    };
     if answers(addr) {
         return;
     }
@@ -1302,26 +1358,34 @@ fn write_code(dir: &Path) -> Result<String> {
     Ok(code)
 }
 
-/// A code to type over: `ABCD-EFGH`, without letters that look alike.
-pub(crate) fn random_code() -> Result<String> {
-    const LETTERS: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-    let bytes = random_bytes::<8>()?;
-    let mut code: String = bytes
-        .iter()
-        .map(|b| char::from(LETTERS[usize::from(*b) % LETTERS.len()]))
-        .collect();
+/// A phone's code to type over: `ABCD-EFGH`.
+fn random_code() -> Result<String> {
+    let mut code = random_letters::<8>()?;
     code.insert(4, '-');
     Ok(code)
 }
 
+/// `N` letters and digits by chance, none that look alike.
+pub(crate) fn random_letters<const N: usize>() -> Result<String> {
+    // 32 of them, so every byte's remainder is as likely as any other.
+    const LETTERS: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    Ok(random_bytes::<N>()?
+        .iter()
+        .map(|b| char::from(LETTERS[usize::from(*b) % LETTERS.len()]))
+        .collect())
+}
+
+/// `bytes` as lowercase hex digits.
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    bytes.iter().fold(String::new(), |mut hex, b| {
+        let _ = write!(hex, "{b:02x}");
+        hex
+    })
+}
+
 /// A secret for a device or a contact, as 64 hex digits.
 pub(crate) fn random_token() -> Result<String> {
-    Ok(random_bytes::<32>()?
-        .iter()
-        .fold(String::new(), |mut hex, b| {
-            let _ = write!(hex, "{b:02x}");
-            hex
-        }))
+    random_bytes::<32>().map(|bytes| hex(&bytes))
 }
 
 /// Whether two secrets are the same, in a time that does not tell how much
@@ -1334,7 +1398,7 @@ pub(crate) fn same_secret(a: &str, b: &str) -> bool {
             == 0
 }
 
-pub(crate) fn same_code(a: &str, b: &str) -> bool {
+fn same_code(a: &str, b: &str) -> bool {
     let clean = |s: &str| -> String {
         s.chars()
             .filter(char::is_ascii_alphanumeric)
@@ -1878,8 +1942,9 @@ fn stream_to(
 }
 
 /// Answers one connection on the apps' TLS port: the handshake with this
-/// machine's certificate, then only the apps' API (`/api/…`). The page and
-/// its terminals stay on the plain port.
+/// machine's certificate, then only the apps' API (`/api/…`) and other
+/// people's imkrs (`/contact/…`). The page and its terminals stay on the
+/// plain port.
 fn handle_tls(
     stream: TcpStream,
     config: std::sync::Arc<rustls::ServerConfig>,
@@ -1894,6 +1959,9 @@ fn handle_tls(
         // The handshake runs inside the first read, within `HEAD_WITHIN`.
         stream.set_read_timeout(Some(Duration::from_secs(30)))?;
         stream.set_write_timeout(Some(Duration::from_secs(30)))?;
+        if crate::channel::speaks_plain(&stream)? {
+            return refuse_plain(stream);
+        }
         let connection = rustls::ServerConnection::new(config)?;
         let mut reader = BufReader::new(rustls::StreamOwned::new(connection, Timed::new(stream)));
         let dir = crate::persist::state_dir()?;
@@ -1925,7 +1993,13 @@ fn handle_tls(
             stream.flush()?;
             return Ok(());
         }
-        let response = route_tls(&here, &request);
+        let response = if request.path.starts_with("/contact/") {
+            let purpose = crate::channel::Purpose::Contacts;
+            let session = crate::channel::Session::of(&reader.get_ref().conn, purpose)?;
+            route_contact(&request, &session)
+        } else {
+            route_tls(&here, &request)
+        };
         if let Some(note) = &response.note {
             log(
                 &peer,
@@ -1977,6 +2051,61 @@ fn own_host(host: &str, names: &[String]) -> bool {
                             || ["netbird.cloud", "netbird.selfhosted", "local"].contains(&domain)
                     })
         })
+}
+
+/// What other people's imkrs are answered (`contacts`), over TLS only;
+/// `session` is what a proof of the invitation's code is bound to.
+fn route_contact(request: &HttpRequest, session: &crate::channel::Session) -> Response {
+    use crate::contacts;
+    // Other imkrs, not browsers: those send `Origin`, and `Content-Type:
+    // application/json` takes a preflight we never allow.
+    if request.method != "POST"
+        || request.header("origin").is_some()
+        || request.header("content-type") != Some("application/json")
+    {
+        return Response::error("403 Forbidden", "only for imkr");
+    }
+    let answer = match request.path.as_str() {
+        "/contact/prove" => contacts::accept_proof(&request.body, session),
+        "/contact/join" => contacts::accept_join(&request.body),
+        "/contact/message" => {
+            let token = request
+                .header("authorization")
+                .and_then(|h| h.strip_prefix("Bearer "));
+            contacts::receive(token, &request.body)
+        }
+        _ => return Response::error("404 Not Found", "no such path"),
+    };
+    match answer {
+        Ok(value) => {
+            let new = value["as"].as_str().map(|name| format!("contact {name}"));
+            let response = Response::json(&value);
+            match new {
+                Some(note) => response.noted(note),
+                None => response,
+            }
+        }
+        Err(e) => Response::error("403 Forbidden", &e),
+    }
+}
+
+/// How plain HTTP is answered where only TLS is spoken.
+pub(crate) const PLAIN_REFUSED: &str = "426 Upgrade Required";
+
+/// Tells a client that speaks plain HTTP to the TLS port why it gets
+/// nothing there: an imkr from before `channel`, or a browser.
+fn refuse_plain(mut stream: TcpStream) -> Result<()> {
+    let mut reader = BufReader::new(Timed::new(stream.try_clone()?));
+    let Some(request) = read_request(&mut reader)? else {
+        return Ok(());
+    };
+    let said = if request.path.starts_with("/contact/") {
+        crate::contacts::refuse_plain(&request.body)
+    } else {
+        "this port speaks TLS only".to_owned()
+    };
+    Response::error(PLAIN_REFUSED, &said).write_to(&mut stream)?;
+    bail!("{} {} in plain HTTP refused", request.method, request.path)
 }
 
 /// What the TLS port answers: the apps' API, nothing of the page.
@@ -2032,21 +2161,8 @@ fn route(here: &Here, request: &HttpRequest) -> Response {
         {
             Response::error("403 Forbidden", "only for imkr")
         }
-        ("POST", "/contact/join") => match crate::contacts::accept_join(&request.body) {
-            Ok(value) => Response::json(&value).noted(format!(
-                "new contact {}",
-                value["as"].as_str().unwrap_or("?")
-            )),
-            Err(e) => Response::error("403 Forbidden", &e),
-        },
-        ("POST", "/contact/message") => {
-            let token = request
-                .header("authorization")
-                .and_then(|h| h.strip_prefix("Bearer "));
-            match crate::contacts::receive(token, &request.body) {
-                Ok(value) => Response::json(&value),
-                Err(e) => Response::error("403 Forbidden", &e),
-            }
+        ("POST", "/contact/join" | "/contact/message") => {
+            Response::error(PLAIN_REFUSED, &crate::contacts::refuse_plain(&request.body))
         }
         ("GET", "/pair") => pair_page(request.query.get("code").map_or("", String::as_str), ""),
         ("POST", "/pair") => {
@@ -6336,6 +6452,74 @@ b"}"#,
             );
         }
         let _ = std::fs::remove_dir_all(&here.dir);
+    }
+
+    /// Other people's imkrs are answered over TLS only, never a browser.
+    #[test]
+    fn contacts_come_in_over_tls_only() {
+        let here = here("contact-plain");
+        let json = [("content-type", "application/json")];
+        for path in ["/contact/join", "/contact/message"] {
+            let reply = ask(&here, "POST", path, &json, r#"{"text":"hi"}"#);
+            assert_eq!(reply.status, "426 Upgrade Required", "{path}");
+            assert!(body(&reply)["error"].to_string().contains("imkr update"));
+        }
+        let session = crate::channel::Session::for_test();
+        let request = |path: &str, headers: &[(&str, &str)]| HttpRequest {
+            peer: "192.168.1.30".into(),
+            method: "POST".into(),
+            path: path.into(),
+            query: HashMap::new(),
+            headers: headers
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect(),
+            body: Vec::new(),
+        };
+        let browser = [json[0], ("origin", "https://evil.example")];
+        let reply = route_contact(&request("/contact/message", &browser), &session);
+        assert_eq!(body(&reply)["error"], "only for imkr");
+        // An imkr without a token.
+        let reply = route_contact(&request("/contact/message", &json), &session);
+        assert_eq!(body(&reply)["error"], "no token");
+        let reply = route_contact(&request("/contact/else", &json), &session);
+        assert_eq!(reply.status, "404 Not Found");
+        let _ = std::fs::remove_dir_all(&here.dir);
+    }
+
+    #[test]
+    fn plain_http_on_the_tls_port_is_told_why() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        client
+            .write_all(b"GET /api/state HTTP/1.1\r\n\r\n")
+            .unwrap();
+        let (stream, _) = listener.accept().unwrap();
+        assert!(crate::channel::speaks_plain(&stream).unwrap());
+        assert!(refuse_plain(stream).is_err(), "for the log");
+        let mut answer = String::new();
+        client.read_to_string(&mut answer).unwrap();
+        assert!(answer.starts_with("HTTP/1.1 426 "), "{answer}");
+        assert!(answer.contains("TLS only"), "{answer}");
+    }
+
+    #[test]
+    fn the_plain_page_stays_on_this_machine_and_in_the_vpn() {
+        let at = |ip: &str| SocketAddr::new(ip.parse().unwrap(), PORT);
+        for private in ["127.0.0.1", "::1", "100.64.1.2"] {
+            assert_eq!(page_addr(at(private), false), at(private));
+            assert_eq!(page_moved(at(private), at(private)), None);
+        }
+        for open in ["192.168.1.20", "100.128.0.1", "8.8.8.8", "fd00::1"] {
+            assert_eq!(page_addr(at(open), false), at("127.0.0.1"), "{open}");
+            assert_eq!(page_addr(at(open), true), at(open), "opted in");
+        }
+        let everywhere = page_addr(at("0.0.0.0"), false);
+        assert!(stays_private(everywhere.ip()), "{everywhere}");
+        let said = page_moved(at("192.168.1.20"), at("127.0.0.1")).unwrap();
+        for way_out in ["tailscale serve 4657", "remote_plain_page = true"] {
+            assert!(said.contains(way_out), "{said}");
+        }
     }
 
     #[test]

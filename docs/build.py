@@ -37,7 +37,7 @@ GROUPS = [
     ("Start", ["index", "getting-started", "architecture"]),
     ("Guides", ["install", "sessions", "screen", "agents", "computer-use",
                 "ai-brain", "machines", "hives", "phone", "plugins", "settings"]),
-    ("Reference", ["keys", "commands", "comparison"]),
+    ("Reference", ["keys", "commands", "pairing-protocol", "comparison"]),
 ]
 
 FONT = ("https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;"

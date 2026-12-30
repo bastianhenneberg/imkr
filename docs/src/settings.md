@@ -160,6 +160,7 @@ about *this* machine and would be wrong anywhere else, so they never go either w
 | `hosts` | the machines this one shows |
 | `remote`, `remote_listen` | whether and where `imkr remote` listens (`web`, `web_listen` before; renamed by themselves) |
 | `remote_tls_listen` | where `imkr remote` serves the apps over TLS; a LAN address opts in to the home Wi-Fi (default: `remote_listen`'s address, port 4658) |
+| `remote_plain_page` | serves the page of `imkr remote` over plain HTTP outside this machine and a VPN too, where others can read the login (default: `false`) — see [where the page is served](phone.md#on-the-phone) |
 | `transcribe` | the speech-to-text service for dictation in the app — see [a Whisper service for dictation](phone.md#a-whisper-service-for-dictation) |
 | `computer_use`, `computer_use_monitor` | whether agents may use this screen, and which one — see [seeing and driving the screen](computer-use.md) |
 

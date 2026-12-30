@@ -399,7 +399,12 @@ pub struct Config {
     /// Where `imkr remote` serves the apps over TLS, e.g. `192.168.1.20` to
     /// let them in from the home Wi-Fi; without it on `remote_listen`'s
     /// address, port 4658. The page stays on plain HTTP at `remote_listen`.
+    /// Other people's imkrs (`contacts`) come in there too.
     pub remote_tls_listen: Option<String>,
+    /// Serves the page of `imkr remote` over plain HTTP outside this machine
+    /// and a VPN too, where anyone on the way can read the login. Off, it
+    /// stays on 127.0.0.1 when `remote_listen` is such an address.
+    pub remote_plain_page: bool,
     /// This machine's name for you and your other machines, e.g. how they
     /// reach it by ssh (`laptop`). Without it, its hostname, which machines
     /// set up alike may share.
@@ -840,6 +845,7 @@ impl Default for Config {
             brain_inbox: true,
             remote_listen: None,
             remote_tls_listen: None,
+            remote_plain_page: false,
             name: None,
             hosts: Vec::new(),
             plugin_catalogs: Vec::new(),

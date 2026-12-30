@@ -1268,14 +1268,33 @@ commands the same way, each once its new shell is at its prompt.
 ### Other people's imkrs
 
 Colleagues with their own imkr (their machine, their Claude account) can message your agents,
-and you theirs, without ssh to each other's machines. Pair once, both sides turn on `imkr remote`
-(`remote = true`) in a VPN such as NetBird or Tailscale:
+and you theirs, without ssh to each other's machines. Both sides turn on `imkr remote`
+(`remote = true`) and pair once:
 
 ```bash
-imkr connect invite                                 # you: prints a code, good for 10 minutes
-imkr connect join http://100.64.1.2:4657/ ABCD-EFGH # they: what invite printed
+imkr connect invite                                           # you: prints a code, good for 10 minutes
+imkr connect join https://100.64.1.2:4658 ABCD-EFGH-JKLM      # they: what invite printed
 imkr msg bob:api/claude "Can you look at the login bug?"
 ```
+
+Messages go over TLS 1.3 to the port of the apps (4658), and each side talks only to the certificate
+the code has proven to be the other's ([the pairing protocol](pairing-protocol.md)): someone in
+between gets neither text nor token. By default that port listens on the VPN address (NetBird,
+Tailscale). In a local network without one, set `remote_tls_listen` to this machine's address
+there ([phone](phone.md#for-the-apps-tls-with-the-machines-own-certificate)).
+
+**Contacts from 0.21.227 and before** were made and reached over plain HTTP. Nothing goes to them or
+comes from them any more until the two of you renew the contact once; a switch by itself would have
+to believe what an unprotected connection says. Name, trust and age stay:
+
+```bash
+imkr connect invite --renew bob                                   # you: bob is what you call them
+imkr connect join https://100.64.1.2:4658 ABCD-EFGH-JKLM --renew alice   # they: what they call you
+```
+
+`imkr connect` marks the contacts that need it. After `imkr remote rotate-cert` the contacts refuse
+this machine as they should, and are renewed the same way. Contacts through AI Brain are not
+affected.
 
 Without a common network, AI Brain carries the messages: it knows the people and who may write
 to whom, imkr goes through `ai-brain-harness` (connected with `ai-brain-harness connect`) and signs in

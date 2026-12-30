@@ -188,25 +188,37 @@ fn offered_keys() -> Vec<String> {
         .collect()
 }
 
+/// Whether imkr's own `known_hosts` in `file` has a key of `address`, from
+/// a pairing: on a local network ssh takes no other.
+fn has_host_key(file: &std::path::Path, address: &str) -> bool {
+    std::fs::read_to_string(file).is_ok_and(|text| {
+        text.lines()
+            .any(|line| line.split_whitespace().next() == Some(address))
+    })
+}
+
 /// ssh's arguments for reaching `route`.
 fn by_address(route: &Route) -> Vec<String> {
     let mut args = Vec::new();
-    if in_vpn(&route.address) {
+    let vpn = in_vpn(&route.address);
+    if vpn {
         args.extend([
             "-o".to_owned(),
             "StrictHostKeyChecking=accept-new".to_owned(),
         ]);
-        if let Ok(dir) = dir() {
-            let _ = std::fs::create_dir_all(&dir);
-            // New keys go to the first file; the user's own are read too.
-            args.extend([
-                "-o".to_owned(),
-                format!(
-                    "UserKnownHostsFile={} ~/.ssh/known_hosts",
-                    dir.join("known_hosts").display()
-                ),
-            ]);
-        }
+    }
+    if let Ok(dir) = dir()
+        && (vpn || has_host_key(&dir.join("known_hosts"), &route.address))
+    {
+        let _ = std::fs::create_dir_all(&dir);
+        // New keys go to the first file; the user's own are read too.
+        args.extend([
+            "-o".to_owned(),
+            format!(
+                "UserKnownHostsFile={} ~/.ssh/known_hosts",
+                dir.join("known_hosts").display()
+            ),
+        ]);
     }
     // No ~/.ssh/config entry names a key for a bare address: offer the
     // machine keys too, next to ssh's own defaults.
@@ -873,19 +885,14 @@ pub fn take_paired(
         entries.push(entry.clone());
         entries.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
     });
-    if in_vpn(&entry.address) || is_loopback(&entry.address) {
-        note_host_keys(&entry.address, host_keys);
-    }
+    // It proved the code (`channel`), so these keys are its own.
+    note_host_keys(&entry.address, host_keys);
     take(&entry, false);
     crate::client::remember_host(&name);
     if let Ok(file) = paired_file() {
         let _ = std::fs::write(file, crate::persist::now().to_string());
     }
     changes
-}
-
-fn is_loopback(address: &str) -> bool {
-    address.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
 /// Adds the host keys of `address` to imkr's own `known_hosts`, where ssh
@@ -1045,6 +1052,17 @@ mod tests {
         });
         assert!(lan.ends_with(&["--".into(), "192.168.1.23".into()]));
         assert!(!lan.iter().any(|a| a.starts_with("StrictHostKeyChecking")));
+    }
+
+    #[test]
+    fn a_host_key_from_a_pairing_is_found_by_the_whole_address() {
+        let dir = crate::testdir::root().join("host-keys");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("known_hosts");
+        assert!(!has_host_key(&file, "192.168.1.2"));
+        std::fs::write(&file, "192.168.1.20 ssh-ed25519 AAAA\n").unwrap();
+        assert!(has_host_key(&file, "192.168.1.20"));
+        assert!(!has_host_key(&file, "192.168.1.2"));
     }
 
     fn entry(name: &str, id: &str, at: u64) -> Entry {

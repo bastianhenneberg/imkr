@@ -2,10 +2,11 @@
 //! confirmed pairing, without anyone copying keys into `authorized_keys`.
 //!
 //! `imkr hosts pair` on a machine already in opens a listener on its VPN
-//! address (or 127.0.0.1) for ten minutes and shows a code; `imkr hosts
-//! join ADDRESS CODE` on the new one sends the code with its machine key
-//! (`~/.ssh/imkr-<id>`, see `key_file`, made if missing) and its register. With the right code
-//! both take the other's key and register, and each lets the other in. The
+//! address (or 127.0.0.1, or with `--listen` a LAN address) for ten minutes
+//! and shows a code; `imkr hosts join ADDRESS CODE` on the new one proves
+//! over TLS that both know the code (`channel`), then sends its machine key
+//! (`~/.ssh/imkr-<id>`, see `key_file`, made if missing) and its register.
+//! Both take the other's key and register, and each lets the other in. The
 //! keys then travel with the register (`machines::Entry::key`), and every
 //! machine that gets one lets that machine in too; `imkr hosts rm` leaves a
 //! removal that takes the key out everywhere.
@@ -28,13 +29,15 @@
 //! harmless: `imkr send`, `run` and `new -- CMD` type into panes and start
 //! programs, which is what imkr is for.
 
+use crate::channel::{self, Code, Purpose};
 use crate::machines::{self, Entry};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
-use std::io::BufReader;
-use std::net::{IpAddr, SocketAddr, TcpListener};
+use std::io::{BufReader, Write};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// Where `imkr hosts pair` listens unless told otherwise: the next after
@@ -44,6 +47,8 @@ pub const PORT: u16 = crate::remote_tls::TLS_PORT + 1;
 const PAIR_FOR: u64 = 600;
 /// Wrong codes before the pairing ends.
 const PAIR_TRIES: u32 = 5;
+/// Where the new machine introduces itself once the code is proven.
+const JOIN_PATH: &str = "/machine/join";
 /// The word after the key that marks imkr's own lines.
 const MARK: &str = "imkr:";
 /// Set by `imkr gate` for the command it lets through: the paired machine
@@ -677,8 +682,18 @@ fn checked(hello: &Hello) -> Result<String, String> {
     Ok(name)
 }
 
-/// The address to listen on: asked, the VPN address, or 127.0.0.1; only
-/// those, so no one outside the own network sees the code being asked for.
+/// Whether machines pair at `ip`: this one, one in the user's VPN or on the
+/// local network. Not across the internet, where a machine that waits for
+/// a code is there for everyone to try.
+fn pairs_at(ip: IpAddr) -> bool {
+    let local = match ip {
+        IpAddr::V4(v4) => v4.is_private() || v4.is_link_local(),
+        IpAddr::V6(v6) => v6.is_unique_local() || v6.is_unicast_link_local(),
+    };
+    local || ip.is_loopback() || machines::in_vpn(&ip.to_string())
+}
+
+/// The address to listen on: asked, the VPN address, or 127.0.0.1.
 fn listen_addr(asked: Option<&str>) -> Result<SocketAddr> {
     let addr = match asked {
         Some(text) => text
@@ -690,13 +705,34 @@ fn listen_addr(asked: Option<&str>) -> Result<SocketAddr> {
             PORT,
         ),
     };
-    if !addr.ip().is_loopback() && !machines::in_vpn(&addr.ip().to_string()) {
+    if !pairs_at(addr.ip()) {
         bail!(
-            "{} is not on your VPN (100.64.0.0/10) nor 127.0.0.1",
+            "{} is no address in your VPN (100.64.0.0/10) or local network, nor 127.0.0.1",
             addr.ip()
         );
     }
     Ok(addr)
+}
+
+/// `addr` as `imkr hosts join` takes it. With `https://`, which an imkr
+/// from before the encrypted pairing refuses before it sends anything.
+fn shown_address(addr: SocketAddr) -> String {
+    match addr {
+        SocketAddr::V4(v4) if v4.port() == PORT => format!("https://{}", v4.ip()),
+        SocketAddr::V6(v6) if v6.port() == PORT => format!("https://[{}]", v6.ip()),
+        _ => format!("https://{addr}"),
+    }
+}
+
+/// What a connection to the pairing listener came to.
+#[derive(Debug, PartialEq, Eq)]
+enum Visit {
+    /// Nothing to do with the code, or half of a pairing.
+    Nothing,
+    WrongCode,
+    /// The right code came unencrypted: whoever listens has it too.
+    Leaked,
+    Paired,
 }
 
 /// `imkr hosts pair [--listen ADDR[:PORT]]`: waits ten minutes for one
@@ -709,18 +745,14 @@ pub fn pair(args: &[String]) -> Result<()> {
     };
     let addr = listen_addr(asked)?;
     ensure_key()?;
+    let tls = crate::remote_tls::server_config(&crate::remote_tls::for_one_pairing()?)?;
     let listener = TcpListener::bind(addr).with_context(|| format!("cannot listen on {addr}"))?;
     listener.set_nonblocking(true)?;
-    let code = crate::remote::random_code()?;
+    let code = Code::random()?;
     let until = crate::remote::now() + PAIR_FOR;
-    let shown = if addr.port() == PORT {
-        addr.ip().to_string()
-    } else {
-        addr.to_string()
-    };
     println!("Pairing code {code}, for 10 minutes. On the new machine:");
     println!();
-    println!("  imkr hosts join {shown} {code}");
+    println!("  imkr hosts join {} {code}", shown_address(addr));
     println!();
     println!("Ctrl+C ends it.");
     let mut tries = 0;
@@ -733,18 +765,16 @@ pub fn pair(args: &[String]) -> Result<()> {
             }
             Err(e) => return Err(e.into()),
         };
-        stream.set_nonblocking(false)?;
-        stream.set_read_timeout(Some(Duration::from_secs(10)))?;
-        let peer = stream.peer_addr()?.ip();
-        let mut reader = BufReader::new(crate::remote::Timed::new(stream.try_clone()?));
-        let Ok(Some(request)) = crate::remote::read_request(&mut reader) else {
-            continue;
-        };
-        let mut stream = stream;
-        let (response, done) = answer(&request, &code, peer, &mut tries);
-        let _ = response.write_to(&mut stream);
-        if done {
-            return Ok(());
+        // One that breaks off or talks nonsense: the next one may be right.
+        match visit(stream, &tls, &code).unwrap_or(Visit::Nothing) {
+            Visit::Nothing => {}
+            Visit::WrongCode => tries += 1,
+            Visit::Leaked => bail!(
+                "an older imkr sent the code without encryption, so it is no secret any more: the \
+                 pairing ended, nothing was taken. Run `imkr update` there, then `imkr hosts \
+                 pair` here again"
+            ),
+            Visit::Paired => return Ok(()),
         }
         if tries >= PAIR_TRIES {
             bail!("{PAIR_TRIES} wrong codes: the pairing ended, `imkr hosts pair` opens a new one");
@@ -753,43 +783,112 @@ pub fn pair(args: &[String]) -> Result<()> {
     bail!("no machine joined in 10 minutes")
 }
 
-/// One request to the pairing listener, and whether pairing is done.
+/// Answers one connection to the pairing listener.
+fn visit(stream: TcpStream, tls: &Arc<rustls::ServerConfig>, code: &Code) -> Result<Visit> {
+    let waits = Some(Duration::from_secs(10));
+    stream.set_nonblocking(false)?;
+    stream.set_read_timeout(waits)?;
+    stream.set_write_timeout(waits)?;
+    let peer = stream.peer_addr()?.ip();
+    if channel::speaks_plain(&stream)? {
+        return visit_plain(stream, code);
+    }
+    let connection = rustls::ServerConnection::new(tls.clone())?;
+    let mut reader = BufReader::new(rustls::StreamOwned::new(
+        connection,
+        crate::remote::Timed::new(stream),
+    ));
+    let Some(request) = crate::remote::read_request(&mut reader)? else {
+        return Ok(Visit::Nothing);
+    };
+    let session = channel::Session::of(&reader.get_ref().conn, Purpose::Machines)?;
+    let (response, visit) = answer(&request, code, &session, peer);
+    if visit == Visit::WrongCode {
+        eprintln!("A wrong code came from {peer}.");
+    }
+    let stream = reader.get_mut();
+    // Paired is paired, even if the answer does not get through.
+    let sent = response.write_to(stream).and_then(|()| {
+        stream.conn.send_close_notify();
+        stream.flush()
+    });
+    if let Err(e) = sent {
+        eprintln!("{peer} did not get the answer: {e}");
+    }
+    Ok(visit)
+}
+
+/// An imkr from before the encrypted pairing: told so, and nothing taken.
+fn visit_plain(mut stream: TcpStream, code: &Code) -> Result<Visit> {
+    let mut reader = BufReader::new(crate::remote::Timed::new(stream.try_clone()?));
+    let Some(request) = crate::remote::read_request(&mut reader)? else {
+        return Ok(Visit::Nothing);
+    };
+    let leaked =
+        serde_json::from_slice::<Hello>(&request.body).is_ok_and(|hello| code.is(&hello.code));
+    let refusal = crate::remote::Response::error(
+        crate::remote::PLAIN_REFUSED,
+        "machines pair encrypted now: run `imkr update` on this machine, then `imkr hosts pair` \
+         there and join with the new code",
+    );
+    if let Err(e) = refusal.write_to(&mut stream) {
+        eprintln!("an older imkr did not get the answer: {e}");
+    }
+    Ok(if leaked {
+        Visit::Leaked
+    } else {
+        Visit::Nothing
+    })
+}
+
+/// One request to the pairing listener, over TLS: first the proof of the
+/// code (`channel`), then the other machine itself.
 fn answer(
     request: &crate::remote::HttpRequest,
-    code: &str,
+    code: &Code,
+    session: &channel::Session,
     peer: IpAddr,
-    tries: &mut u32,
-) -> (crate::remote::Response, bool) {
+) -> (crate::remote::Response, Visit) {
     use crate::remote::Response;
+    let wrong = || {
+        (
+            Response::error("403 Forbidden", channel::WRONG_CODE),
+            Visit::WrongCode,
+        )
+    };
     // Other imkrs only: browsers send `Origin`.
-    if request.method != "POST"
-        || request.path != "/machine/join"
-        || request.header("origin").is_some()
-        || request.header("content-type") != Some("application/json")
-    {
+    let from_imkr = request.method == "POST"
+        && request.header("origin").is_none()
+        && request.header("content-type") == Some("application/json");
+    if from_imkr && request.path == Purpose::Machines.prove_path() {
+        return match channel::answer_proof(&request.body, code, session) {
+            Some(proof) => (Response::json(&proof), Visit::Nothing),
+            None => wrong(),
+        };
+    }
+    if !from_imkr || request.path != JOIN_PATH {
         return (
             Response::error("404 Not Found", "only for imkr hosts join"),
-            false,
+            Visit::Nothing,
         );
     }
+    let bad = |why: &str| (Response::error("400 Bad Request", why), Visit::Nothing);
     let Ok(hello) = serde_json::from_slice::<Hello>(&request.body) else {
-        return (Response::error("400 Bad Request", "bad request"), false);
+        return bad("bad request");
     };
-    if !crate::remote::same_code(code, &hello.code) {
-        *tries += 1;
-        eprintln!("A wrong code came from {peer}.");
-        return (Response::error("403 Forbidden", "wrong code"), false);
+    if !code.is(&hello.code) {
+        return wrong();
     }
     let name = match checked(&hello) {
         Ok(name) => name,
-        Err(why) => return (Response::error("400 Bad Request", &why), false),
+        Err(why) => return bad(&why),
     };
     let mine = match self::hello("") {
         Ok(mine) => mine,
         Err(e) => {
             return (
                 Response::error("500 Internal Server Error", &e.to_string()),
-                false,
+                Visit::Nothing,
             );
         }
     };
@@ -798,36 +897,29 @@ fn answer(
     tell(&changes);
     (
         Response::json(&serde_json::to_value(&mine).unwrap_or_default()),
-        true,
+        Visit::Paired,
     )
 }
 
 /// `imkr hosts join ADDRESS[:PORT] CODE` on the new machine.
 pub fn join(args: &[String]) -> Result<()> {
-    let [address, code] = args else {
+    let [typed, code] = args else {
         bail!("usage: imkr hosts join ADDRESS[:PORT] CODE");
     };
-    let addr = address
-        .parse::<SocketAddr>()
-        .or_else(|_| {
-            address
-                .parse::<IpAddr>()
-                .map(|ip| SocketAddr::new(ip, PORT))
-        })
-        .with_context(|| format!("{address}: say the address `imkr hosts pair` showed"))?;
-    if !addr.ip().is_loopback() && !machines::in_vpn(&addr.ip().to_string()) {
+    let address = channel::address(typed, PORT)?;
+    let addr: SocketAddr = address
+        .parse()
+        .with_context(|| format!("{typed}: say the address `imkr hosts pair` showed"))?;
+    if !pairs_at(addr.ip()) {
         bail!(
-            "{} is not on your VPN (100.64.0.0/10): imkr pairs only there",
+            "{} is not in your VPN (100.64.0.0/10) or local network: machines pair only there",
             addr.ip()
         );
     }
-    let mine = hello(code)?;
-    let answer = crate::contacts::post(
-        &format!("http://{addr}/"),
-        "/machine/join",
-        None,
-        &serde_json::to_value(&mine)?,
-    )?;
+    let code = Code::parse(code)?;
+    let certificate = channel::meet(&address, Purpose::Machines, &code)?;
+    let mine = serde_json::to_value(hello(&code.to_string())?)?;
+    let answer = channel::post(&address, &certificate, JOIN_PATH, None, &mine)?;
     let theirs: Hello = serde_json::from_value(answer).context("an answer that is no pairing")?;
     let name = checked(&theirs).map_err(|why| anyhow::anyhow!("{addr} answered: {why}"))?;
     let changes = take(&name, &theirs, &addr.ip().to_string());
@@ -1126,6 +1218,79 @@ mod tests {
     fn pairing_and_remote_have_ports_of_their_own() {
         let remote = [crate::remote::PORT, crate::remote_tls::TLS_PORT];
         assert!(!remote.contains(&PORT), "{PORT}");
+    }
+
+    #[test]
+    fn machines_pair_in_the_vpn_and_on_the_local_network() {
+        for near in [
+            "127.0.0.1",
+            "100.64.1.2",
+            "192.168.1.20",
+            "10.0.0.3",
+            "::1",
+            "fd00::1",
+        ] {
+            assert!(listen_addr(Some(near)).is_ok(), "{near}");
+        }
+        for far in [
+            "0.0.0.0",
+            "8.8.8.8",
+            "100.128.0.1",
+            "::",
+            "2001:4860::1",
+            "wifi",
+        ] {
+            assert!(listen_addr(Some(far)).is_err(), "{far}");
+        }
+    }
+
+    #[test]
+    fn the_address_shown_is_one_join_takes_and_an_older_imkr_does_not() {
+        for (addr, shown) in [
+            ("100.64.1.2:4659", "https://100.64.1.2"),
+            ("192.168.1.20:4700", "https://192.168.1.20:4700"),
+            ("[fd00::1]:4659", "https://[fd00::1]"),
+        ] {
+            let addr: SocketAddr = addr.parse().unwrap();
+            assert_eq!(shown_address(addr), shown);
+            assert_eq!(channel::address(shown, PORT).unwrap(), addr.to_string());
+            // How an imkr before 0.21.228 read it, before it sent anything.
+            assert!(shown.parse::<SocketAddr>().is_err() && shown.parse::<IpAddr>().is_err());
+        }
+    }
+
+    /// What `visit` makes of a client that writes `request` in plain HTTP.
+    fn plain_visit(code: &Code, body: &str) -> (Visit, String) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let head = format!(
+            "POST /machine/join HTTP/1.1\r\nContent-Type: application/json\r\n\
+             Content-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        client.write_all(head.as_bytes()).unwrap();
+        let identity = crate::remote_tls::for_one_pairing().unwrap();
+        let tls = crate::remote_tls::server_config(&identity).unwrap();
+        let visit = visit(listener.accept().unwrap().0, &tls, code).unwrap();
+        let mut answer = String::new();
+        std::io::Read::read_to_string(&mut client, &mut answer).unwrap();
+        (visit, answer)
+    }
+
+    #[test]
+    fn an_older_imkr_is_refused_and_a_code_it_gave_away_ends_the_pairing() {
+        let code = Code::parse("ABCD-EFGH-JKLM").unwrap();
+        let hello = |code: &str| {
+            serde_json::json!({ "code": code, "name": "old", "id": "id-old", "key": KEY_A })
+                .to_string()
+        };
+        let (came, answer) = plain_visit(&code, &hello("ABCD-EFGH-JKLM"));
+        assert_eq!(came, Visit::Leaked);
+        assert!(answer.starts_with("HTTP/1.1 426 "), "{answer}");
+        assert!(answer.contains("imkr update"), "{answer}");
+        assert!(!answer.contains("ssh-ed25519"), "{answer}");
+        let (came, _) = plain_visit(&code, &hello("ABCD-EFGH"));
+        assert_eq!(came, Visit::Nothing);
     }
 
     #[test]

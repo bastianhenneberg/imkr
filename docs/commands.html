@@ -191,7 +191,7 @@ main { min-width: 0; }
 </head>
 <body>
 <div class="shell">
-<nav class="toc" aria-label="Chapters"><a class="brand" href="index.html">imkr 🐝</a><details open><summary>Chapters</summary><div class="groups"><div class="grp"><span class="eyebrow">Start</span><a class="item" href="index.html">Overview</a><a class="item" href="getting-started.html">Getting started</a><a class="item" href="architecture.html">How imkr works</a></div><div class="grp"><span class="eyebrow">Guides</span><a class="item" href="install.html">Install and update</a><a class="item" href="sessions.html">Sessions, windows and panes</a><a class="item" href="screen.html">Sidebar, popups, mouse and clipboard</a><a class="item" href="agents.html">Agents</a><a class="item" href="computer-use.html">Seeing and driving the screen</a><a class="item" href="ai-brain.html">imkr and AI Brain</a><a class="item" href="machines.html">Other machines</a><a class="item" href="hives.html">Hives and templates</a><a class="item" href="phone.html">On the phone</a><a class="item" href="plugins.html">Plugins</a><a class="item" href="settings.html">Settings</a></div><div class="grp"><span class="eyebrow">Reference</span><a class="item" href="keys.html">Keys</a><a class="item" href="commands.html" aria-current="page">Commands</a><a class="item" href="comparison.html">Compared with herdr and TUIOS</a></div></div></details></nav>
+<nav class="toc" aria-label="Chapters"><a class="brand" href="index.html">imkr 🐝</a><details open><summary>Chapters</summary><div class="groups"><div class="grp"><span class="eyebrow">Start</span><a class="item" href="index.html">Overview</a><a class="item" href="getting-started.html">Getting started</a><a class="item" href="architecture.html">How imkr works</a></div><div class="grp"><span class="eyebrow">Guides</span><a class="item" href="install.html">Install and update</a><a class="item" href="sessions.html">Sessions, windows and panes</a><a class="item" href="screen.html">Sidebar, popups, mouse and clipboard</a><a class="item" href="agents.html">Agents</a><a class="item" href="computer-use.html">Seeing and driving the screen</a><a class="item" href="ai-brain.html">imkr and AI Brain</a><a class="item" href="machines.html">Other machines</a><a class="item" href="hives.html">Hives and templates</a><a class="item" href="phone.html">On the phone</a><a class="item" href="plugins.html">Plugins</a><a class="item" href="settings.html">Settings</a></div><div class="grp"><span class="eyebrow">Reference</span><a class="item" href="keys.html">Keys</a><a class="item" href="commands.html" aria-current="page">Commands</a><a class="item" href="pairing-protocol.html">The pairing protocol</a><a class="item" href="comparison.html">Compared with herdr and TUIOS</a></div></div></details></nav>
 <main class="">
 <article class="doc"><h1 id="commands">Commands</h1>
 <p>Every command, as <code>imkr --help</code> prints it. Generated from <code>src/main.rs</code>.</p>
@@ -262,9 +262,10 @@ Commands:
                 does not know by its name; rm takes it out on all of them
   hosts pair [--listen ADDR[:PORT]]
                 let a new machine in: shows a code for 10 minutes and waits
-                on the VPN address (or 127.0.0.1) for `hosts join`
+                on the VPN address (or 127.0.0.1) for `hosts join`; ADDR may
+                be this machine's in the local network
   hosts join ADDRESS CODE
-                on the new machine: pair with the one showing CODE; both
+                on the new machine: pair, encrypted, with the one showing CODE; both
                 let each other in with their own key ~/.ssh/imkr-ID (made
                 if missing), and the key travels with the register to all
                 your machines; `hosts rm` takes it out everywhere again
@@ -565,9 +566,11 @@ For scripts and agents:
   popup [--name N] [--title T] [-- command args...]
                                         show or hide a popup running the command,
                                         started the first time; Ctrl+B Space too
-  connect [invite | join URL CODE | brain PERSON | fetch | inbox | accept ID
-          | decline ID | trust NAME | untrust NAME | rm NAME]
-                other people's imkrs: pair once with a code (`remote` in a VPN) or
+  connect [invite [--renew NAME] | join URL CODE [--renew NAME] | brain PERSON
+          | fetch | inbox | accept ID | decline ID | trust NAME | untrust NAME
+          | rm NAME]
+                other people's imkrs: pair once with a code, encrypted (`remote`
+                must be on; `--renew` for a contact from before 0.21.228), or
                 through AI Brain (`brain`, needs ai-brain-harness), then
                 `msg NAME:session/pane` both ways; their messages wait for you
   outbox        messages waiting here for machines out of reach (they
@@ -588,7 +591,7 @@ For scripts and agents:
 Inside imkr, Ctrl+B then q opens the quit menu: detach, close the pane or end the
 session. Ctrl+B then d detaches right away, the shells keep running.
 </code></pre></article>
-<div class="pager"><a href="keys.html"><span>← Back</span>Keys</a><a href="comparison.html" style="text-align:right"><span>Next →</span>Compared with herdr and TUIOS</a></div><p class="edit">Source: <a href="https://github.com/bastianhenneberg/imkr/blob/main/docs/src/commands.md">docs/src/commands.md</a></p>
+<div class="pager"><a href="keys.html"><span>← Back</span>Keys</a><a href="pairing-protocol.html" style="text-align:right"><span>Next →</span>The pairing protocol</a></div><p class="edit">Source: <a href="https://github.com/bastianhenneberg/imkr/blob/main/docs/src/commands.md">docs/src/commands.md</a></p>
 </main>
 </div>
 </body>

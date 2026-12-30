@@ -6,6 +6,7 @@ mod board;
 mod boot;
 mod brain;
 mod builds;
+mod channel;
 mod checkpoint;
 mod cli;
 mod client;
@@ -186,9 +187,10 @@ Commands:
                 does not know by its name; rm takes it out on all of them
   hosts pair [--listen ADDR[:PORT]]
                 let a new machine in: shows a code for 10 minutes and waits
-                on the VPN address (or 127.0.0.1) for `hosts join`
+                on the VPN address (or 127.0.0.1) for `hosts join`; ADDR may
+                be this machine's in the local network
   hosts join ADDRESS CODE
-                on the new machine: pair with the one showing CODE; both
+                on the new machine: pair, encrypted, with the one showing CODE; both
                 let each other in with their own key ~/.ssh/imkr-ID (made
                 if missing), and the key travels with the register to all
                 your machines; `hosts rm` takes it out everywhere again
@@ -489,9 +491,11 @@ For scripts and agents:
   popup [--name N] [--title T] [-- command args...]
                                         show or hide a popup running the command,
                                         started the first time; Ctrl+B Space too
-  connect [invite | join URL CODE | brain PERSON | fetch | inbox | accept ID
-          | decline ID | trust NAME | untrust NAME | rm NAME]
-                other people's imkrs: pair once with a code (`remote` in a VPN) or
+  connect [invite [--renew NAME] | join URL CODE [--renew NAME] | brain PERSON
+          | fetch | inbox | accept ID | decline ID | trust NAME | untrust NAME
+          | rm NAME]
+                other people's imkrs: pair once with a code, encrypted (`remote`
+                must be on; `--renew` for a contact from before 0.21.228), or
                 through AI Brain (`brain`, needs ai-brain-harness), then
                 `msg NAME:session/pane` both ways; their messages wait for you
   outbox        messages waiting here for machines out of reach (they
