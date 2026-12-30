@@ -20,7 +20,8 @@ pub struct Entry {
     pub turn: String,
     /// Milliseconds since 1970.
     pub at: u64,
-    /// Taken back: the user rewound the conversation to before it.
+    /// Not part of it any more: the user rewound to before it, or finer
+    /// entries tell the same.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub gone: bool,
     /// How many bytes were left out of its texts: `Conversation::whole` has
@@ -142,19 +143,6 @@ pub struct FileChange {
     /// The change as a unified diff without its file header.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub patch: String,
-}
-
-impl FileChange {
-    /// A change by its unified diff.
-    pub fn from_patch(path: String, patch: String) -> Self {
-        let begins = |with: char| patch.lines().filter(|l| l.starts_with(with)).count();
-        Self {
-            path,
-            added: begins('+'),
-            removed: begins('-'),
-            patch,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

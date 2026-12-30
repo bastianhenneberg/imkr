@@ -3,7 +3,7 @@
 
 use serde_json::json;
 
-use super::model::{Call, CallState, Entry, NoteKind, TurnState};
+use super::model::{Call, CallState, Entry, FileChange, NoteKind, TurnState};
 use super::*;
 
 /// 24.12.2026, 11:00 UTC: the minute 0 of the transcripts here.
@@ -478,4 +478,267 @@ fn only_a_file_is_read() {
     let dir = crate::testdir::root();
     let error = Conversation::open(&dir).unwrap_err().to_string();
     assert!(error.ends_with("is not a file"), "{error}");
+}
+
+impl Transcript {
+    /// A transcript of Codex's.
+    fn codex(name: &str) -> Self {
+        let mut t = Self::new(&format!("codex-{name}"));
+        t.row("session_meta", &json!({"cli_version": "0.175.0"}));
+        t
+    }
+
+    fn row(&mut self, kind: &str, payload: &Value) {
+        let at = format!("2026-12-24T11:{:02}:00.000Z", self.lines);
+        self.write(&json!({"timestamp": at, "type": kind, "payload": payload}).to_string());
+        self.lines += 1;
+    }
+
+    fn event(&mut self, kind: &str, mut event: Value) {
+        event["type"] = json!(kind);
+        self.row("event_msg", &event);
+    }
+
+    /// An item that took the minute before its line.
+    fn item(&mut self, kind: &str, mut item: Value) {
+        item["type"] = json!(kind);
+        let ended = START + self.lines * 60_000;
+        self.event(
+            "item_completed",
+            json!({"item": item, "started_at_ms": ended - 60_000, "completed_at_ms": ended}),
+        );
+    }
+
+    fn codex_asked(&mut self, id: &str, text: &str) {
+        self.event("task_started", json!({}));
+        let content = json!([{"type": "text", "text": text}]);
+        self.item("UserMessage", json!({"id": id, "content": content}));
+    }
+
+    fn codex_said(&mut self, id: &str, text: &str, phase: &str) {
+        let content = json!([{"type": "Text", "text": text}]);
+        self.item(
+            "AgentMessage",
+            json!({"id": id, "content": content, "phase": phase}),
+        );
+    }
+}
+
+#[test]
+fn codex_tells_a_turn_by_its_items() {
+    let mut t = Transcript::codex("turn");
+    t.codex_asked("u1", "fix the login");
+    t.item(
+        "Reasoning",
+        json!({"id": "r1", "summary_text": ["Where is it?"]}),
+    );
+    t.codex_said("m1", "Let me look.", "commentary");
+    t.item(
+        "CommandExecution",
+        json!({"id": "e1", "command": ["/bin/zsh", "-lc", "ls src"], "status": "failed",
+            "aggregated_output": "none"}),
+    );
+    t.codex_said("m2", "Fixed.", "final_answer");
+    t.event("task_complete", json!({}));
+
+    let read = t.read();
+    assert_eq!(read.words(), ["fix the login", "Let me look.", "Fixed."]);
+    let thought = What::Thought {
+        text: "Where is it?".into(),
+        millis: Some(60_000),
+    };
+    assert_eq!(read.entries()[1].what, thought);
+    let call = read.calls()[0];
+    assert_eq!(
+        (call.input.as_str(), call.state),
+        ("ls src", CallState::Failed)
+    );
+    assert_eq!(call.result, "none");
+    assert!(read.entries().iter().all(|entry| entry.turn == "u1"));
+    assert_eq!(read.turn_state(), TurnState::Done);
+}
+
+#[test]
+fn a_codex_call_gives_way_to_the_commands_it_ran() {
+    let mut t = Transcript::codex("nested");
+    t.codex_asked("u1", "look");
+    let call = json!({"type": "custom_tool_call", "call_id": "c1", "name": "exec",
+        "input": "run(\"ls\")\nrun(\"pwd\")"});
+    t.row("response_item", &call);
+    let running = t.read();
+    assert_eq!(running.calls()[0].title, "run(\"ls\")");
+    assert_eq!(running.calls()[0].state, CallState::Running);
+
+    t.item(
+        "CommandExecution",
+        json!({"id": "e1", "command": ["ls"], "status": "completed"}),
+    );
+    let output = json!({"type": "custom_tool_call_output", "call_id": "c1", "output": "ok"});
+    t.row("response_item", &output);
+    let read = t.read();
+    let gone: Vec<(&str, bool)> = read
+        .entries()
+        .iter()
+        .map(|entry| (entry.id.as_str(), entry.gone))
+        .collect();
+    assert_eq!(gone, [("u1", false), ("c1", true), ("e1", false)]);
+}
+
+#[test]
+fn a_codex_call_nothing_else_tells_of_has_its_own_result() {
+    let mut t = Transcript::codex("alone");
+    t.codex_asked("u1", "wait");
+    t.row(
+        "response_item",
+        &json!({"type": "function_call", "call_id": "c1", "name": "wait",
+            "arguments": "{\"query\":\"a while\"}"}),
+    );
+    t.row(
+        "response_item",
+        &json!({"type": "function_call_output", "call_id": "c1",
+            "output": [{"type": "output_text", "text": "waited"}]}),
+    );
+    let read = t.read();
+    let call = read.calls()[0];
+    assert_eq!(
+        (call.title.as_str(), call.result.as_str()),
+        ("a while", "waited")
+    );
+    assert_eq!(call.state, CallState::Done);
+    assert!(!read.entries()[1].gone);
+}
+
+#[test]
+fn codex_tells_of_changed_files_and_other_tools() {
+    let mut t = Transcript::codex("tools");
+    t.codex_asked("u1", "change them");
+    let changes = json!({
+        "/w/a.rs": {"type": "update", "unified_diff": "@@ -1 +1 @@\n-x\n+y\n", "move_path": null},
+        "/w/b.rs": {"type": "add", "content": "x\ny\n"},
+        "/w/c.rs": {"type": "delete", "content": "x\n"}});
+    t.item(
+        "FileChange",
+        json!({"id": "f1", "changes": changes, "status": "completed"}),
+    );
+    t.item(
+        "McpToolCall",
+        json!({"id": "m1", "server": "brain", "tool": "find", "arguments": {"query": "imkr"},
+            "status": "completed", "result": {"content": [{"type": "text", "text": "found"}]}}),
+    );
+    t.item(
+        "Extension",
+        json!({"id": "w1", "kind": "web.search", "query": "rust"}),
+    );
+    let read = t.read();
+    let calls = read.calls();
+    let mut files: Vec<_> = calls[0]
+        .files
+        .iter()
+        .map(|f| (f.path.as_str(), f.added, f.removed))
+        .collect();
+    files.sort_unstable();
+    assert_eq!(
+        files,
+        [("/w/a.rs", 1, 1), ("/w/b.rs", 2, 0), ("/w/c.rs", 0, 1)]
+    );
+    let told: Vec<_> = calls[1..]
+        .iter()
+        .map(|c| (c.tool.as_str(), c.title.as_str(), c.result.as_str()))
+        .collect();
+    let expected = [
+        ("mcp__brain__find", "imkr", "found"),
+        ("web.search", "rust", ""),
+    ];
+    assert_eq!(told, expected);
+}
+
+/// The events before 0.156.
+#[test]
+fn an_older_codex_is_read_as_well() {
+    let mut t = Transcript::codex("older");
+    t.event("task_started", json!({}));
+    t.event("user_message", json!({"message": "look", "images": []}));
+    t.row(
+        "response_item",
+        &json!({"type": "function_call", "call_id": "c1", "name": "find", "arguments": "{}"}),
+    );
+    t.event(
+        "mcp_tool_call_end",
+        json!({"call_id": "c1", "invocation": {"server": "brain", "tool": "find",
+            "arguments": {}}, "result": {"Err": "timed out"}}),
+    );
+    t.row(
+        "response_item",
+        &json!({"type": "function_call_output", "call_id": "c1", "output": "err"}),
+    );
+    t.event("web_search_end", json!({"call_id": "s1", "query": "rust"}));
+    t.event(
+        "agent_message",
+        json!({"message": "No.", "phase": "final_answer"}),
+    );
+    let read = t.read();
+    assert_eq!(read.words(), ["look", "No."]);
+    let calls = read.calls();
+    let first = (
+        calls[0].tool.as_str(),
+        calls[0].state,
+        calls[0].result.as_str(),
+    );
+    assert_eq!(first, ("mcp__brain__find", CallState::Failed, "timed out"));
+    assert_eq!((calls.len(), calls[1].title.as_str()), (2, "rust"));
+    assert!(read.entries().iter().all(|entry| !entry.gone));
+}
+
+#[test]
+fn a_word_to_a_working_codex_joins_the_turn_and_an_abort_ends_it() {
+    let mut t = Transcript::codex("abort");
+    t.codex_asked("u1", "go");
+    let content = json!([{"type": "text", "text": "and this"}]);
+    t.item("UserMessage", json!({"id": "u2", "content": content}));
+    t.event("turn_aborted", json!({"reason": "interrupted"}));
+    let read = t.read();
+    assert_eq!(read.entries()[1].turn, "u1");
+    assert_eq!(read.turn_state(), TurnState::Stopped);
+
+    t.codex_asked("u3", "again");
+    let read = t.read();
+    assert_eq!(read.entries().last().unwrap().turn, "u3");
+}
+
+#[test]
+fn an_answer_of_codex_is_found_however_the_message_came() {
+    let handed = format!("Messages came in for you through imkr:\n\n{MESSAGE}");
+    let message = |role: &str, text: &str| {
+        json!({"type": "message", "role": role,
+            "content": [{"type": "input_text", "text": text}]})
+    };
+    let mut t = Transcript::codex("answer-typed");
+    t.codex_asked("u1", MESSAGE);
+    t.codex_said("m1", "All green.", "final_answer");
+    assert_eq!(
+        t.read().answer_to(MESSAGE, START).unwrap().text,
+        "All green."
+    );
+
+    // Beside a prompt.
+    let mut t = Transcript::codex("answer-beside");
+    t.codex_asked("u1", "and now");
+    t.row("response_item", &message("developer", &handed));
+    t.codex_said("m1", "All green.", "final_answer");
+    assert_eq!(
+        t.read().answer_to(MESSAGE, START).unwrap().text,
+        "All green."
+    );
+
+    // At the end of a turn, which goes on with it.
+    let mut t = Transcript::codex("answer-stop");
+    t.codex_asked("u1", "something else");
+    t.codex_said("m1", "Something.", "final_answer");
+    let prompt = format!("<hook_prompt hook_run_id=\"h1\">{handed}</hook_prompt>");
+    t.row("response_item", &message("user", &prompt));
+    t.codex_said("m2", "All green.", "final_answer");
+    assert_eq!(
+        t.read().answer_to(MESSAGE, START).unwrap().text,
+        "All green."
+    );
 }

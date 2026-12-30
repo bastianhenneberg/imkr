@@ -10,20 +10,23 @@
 //! Transcripts hold private things. Nothing of them is written anywhere,
 //! and no error says what a line held.
 
+mod calls;
 mod claude;
+mod codex;
 mod held;
 mod model;
 mod rows;
 mod told;
 
 use std::fs::File;
+use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 
 use held::{Held, Limits};
-use model::{Answer, By, FileChange, What};
+use model::{Answer, By, What};
 
 /// How much of a transcript's end is read at first, and at most when no
 /// turn begins in there: one can run for hours.
@@ -33,6 +36,7 @@ const TAILS: [u64; 2] = [2 * 1024 * 1024, 32 * 1024 * 1024];
 #[derive(Debug)]
 pub struct Conversation {
     path: PathBuf,
+    writer: Writer,
     held: Held,
     /// How far the transcript was read.
     read: u64,
@@ -52,6 +56,7 @@ impl Conversation {
         let from = rows::line_from(file, offset)?;
         let mut conversation = Self {
             path: path.to_owned(),
+            writer: Writer::of(file)?,
             held: Held::new(limits, from),
             read: from,
         };
@@ -61,10 +66,10 @@ impl Conversation {
 
     /// Reads what was written since.
     fn catch_up(&mut self, file: &File) -> Result<()> {
-        let held = &mut self.held;
+        let (held, writer) = (&mut self.held, &mut self.writer);
         self.read = rows::read(file, self.read, |row| {
             held.at_row(row.start, row.end);
-            claude::take(held, row.bytes);
+            writer.take(held, row.bytes);
             true
         })
         .with_context(|| format!("could not read {}", self.path.display()))?;
@@ -95,6 +100,38 @@ impl Conversation {
     }
 }
 
+/// The agent that wrote a transcript, with what has to be known of the
+/// lines before to read the next.
+#[derive(Debug)]
+enum Writer {
+    Claude,
+    Codex(codex::Reader),
+}
+
+impl Writer {
+    /// Told by how the first line begins: Codex's describes the session.
+    fn of(file: &File) -> Result<Self> {
+        let mut begin = [0; 256];
+        let length = file.read_at(&mut begin, 0)?;
+        let codex = b"\"session_meta\"";
+        let found = begin[..length].windows(codex.len()).any(|w| w == codex);
+        Ok(if found {
+            Self::Codex(codex::Reader::default())
+        } else {
+            Self::Claude
+        })
+    }
+
+    fn take(&mut self, held: &mut Held, line: &[u8]) {
+        match self {
+            Self::Claude => {
+                claude::take(held, line);
+            }
+            Self::Codex(reader) => reader.take(held, line),
+        }
+    }
+}
+
 /// Opens the transcript at `path`: a file of this user's, nothing that
 /// could block or belong to someone else.
 fn open(path: &Path) -> Result<File> {
@@ -118,26 +155,6 @@ fn millis(stamp: &Value) -> u64 {
     let seconds = crate::heard::seconds(stamp).unwrap_or_default();
     let fraction = stamp.get(20..23).and_then(|ms| ms.parse::<u64>().ok());
     seconds * 1000 + fraction.unwrap_or_default()
-}
-
-/// What a tool was given: a command alone as it is, everything else as JSON.
-fn input_text(input: &Value) -> String {
-    match input {
-        Value::Null => String::new(),
-        Value::String(text) => text.clone(),
-        Value::Object(fields) => match fields.get("command").and_then(Value::as_str) {
-            Some(command) => command.to_owned(),
-            None => input.to_string(),
-        },
-        _ => input.to_string(),
-    }
-}
-
-/// A file that was not there before.
-fn new_file(path: String, content: &str) -> FileChange {
-    let lines: Vec<String> = content.lines().map(|line| format!("+{line}\n")).collect();
-    let patch = format!("@@ -0,0 +1,{} @@\n{}", lines.len(), lines.concat());
-    FileChange::from_patch(path, patch)
 }
 
 #[cfg(test)]

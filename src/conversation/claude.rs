@@ -14,23 +14,6 @@ use crate::heard::{text_of, without_paste_tags};
 /// passed over unread.
 const TELLING: [&str; 5] = ["user", "assistant", "attachment", "system", "call-started"];
 
-/// The inputs that say in a line what a call does, the best first.
-const TITLES: [&str; 10] = [
-    "description",
-    "command",
-    "file_path",
-    "notebook_path",
-    "pattern",
-    "query",
-    "url",
-    "skill",
-    "subject",
-    "prompt",
-];
-
-/// How long a call's title may be, in characters.
-const TITLE: usize = 200;
-
 /// Whether the line may tell something, by its first bytes.
 fn telling(line: &[u8]) -> bool {
     line.strip_prefix(b"{\"type\":\"").is_none_or(|rest| {
@@ -60,7 +43,7 @@ pub fn take(held: &mut Held, line: &[u8]) -> Option<Meta> {
         "system" => system(held, &row, at),
         "call-started" => {
             if let Some(id) = row["toolUseId"].as_str() {
-                held.call(id, at, call(&row["name"], &row["input"]), false);
+                held.call(id, at, Call::begun(&row["name"], &row["input"]), false);
             }
         }
         _ => {}
@@ -204,31 +187,11 @@ fn answered(held: &mut Held, row: &Value, at: u64) {
             }
             Some("tool_use") => {
                 if let Some(id) = block["id"].as_str() {
-                    held.call(id, at, call(&block["name"], &block["input"]), true);
+                    held.call(id, at, Call::begun(&block["name"], &block["input"]), true);
                 }
             }
             _ => {}
         }
-    }
-}
-
-/// A call as it begins.
-fn call(name: &Value, input: &Value) -> Call {
-    let title = TITLES
-        .iter()
-        .find_map(|key| input[key].as_str())
-        .and_then(|text| text.trim().lines().next())
-        .unwrap_or_default();
-    Call {
-        tool: name.as_str().unwrap_or_default().to_owned(),
-        title: title.chars().take(TITLE).collect(),
-        input: super::input_text(input),
-        state: CallState::Running,
-        ended: None,
-        result: String::new(),
-        files: Vec::new(),
-        job: None,
-        subagent: None,
     }
 }
 
@@ -271,7 +234,7 @@ fn changed_files(known: &Value) -> Vec<FileChange> {
     if known["type"] == "create" {
         let path = known["filePath"].as_str().unwrap_or_default().to_owned();
         let content = known["content"].as_str().unwrap_or_default();
-        return vec![super::new_file(path, content)];
+        return vec![FileChange::created(path, content)];
     }
     changed_file(&known["filePath"], &known["structuredPatch"])
         .into_iter()
@@ -318,7 +281,7 @@ fn attached(held: &mut Held, row: &Value, at: u64) {
         Some("hook_additional_context") => {
             let texts = attachment["content"].as_array().into_iter().flatten();
             for text in texts.filter_map(Value::as_str) {
-                if text.starts_with("Messages came in for you through imkr") {
+                if text.starts_with(told::HANDED) {
                     prompted(held, id_of(row), at, text, By::Imkr, 0, false);
                 }
             }

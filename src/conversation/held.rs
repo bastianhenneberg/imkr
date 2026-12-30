@@ -194,6 +194,20 @@ impl Held {
             .map(|(index, _)| index)
     }
 
+    /// The entry `id` is told better by others.
+    pub fn withdraw(&mut self, id: &str) {
+        if let Some(index) = self.index_of(id) {
+            let entry = &mut self.kept[index].entry;
+            entry.gone = true;
+            entry.rev = self.row.1;
+        }
+    }
+
+    /// The id of an entry whose line has none: where the line begins.
+    pub fn row_id(&self) -> String {
+        format!("at{}", self.row.0)
+    }
+
     /// A prompt with the id `id` begins a turn.
     pub fn begin_turn(&mut self, id: &str, at: u64) {
         self.turn = Some(Turn {

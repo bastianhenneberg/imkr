@@ -4,8 +4,8 @@ use super::model::{By, What};
 
 /// How a message begins that `imkr msg` delivered.
 const MESSAGE: &str = "[imkr message from ";
-/// What the hooks put before the messages they hand over (`cli::status`).
-const HANDED: &str = "Messages came in for you through imkr";
+/// What imkr's hooks put before the messages they hand over (`cli::status`).
+pub const HANDED: &str = "Messages came in for you through imkr";
 
 /// One message an agent was given.
 #[derive(Clone, Debug, PartialEq, Eq)]
