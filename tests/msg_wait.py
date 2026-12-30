@@ -45,9 +45,13 @@ FAKE = patched(BASE, "name = sys.argv[-1].removeprefix('session-')\n",
 # The transcript, in the shape of Claude Code's.
 FAKE = patched(FAKE, "def hook(state, event, **more):\n    payload = dict(",
                "talk = root / 'talk.jsonl'\n"
+               # Each line names the one before: a prompt that does not went
+               # back to the beginning, and takes back all there was.
+               "latest = json.loads(talk.read_text().splitlines()[-1])['uuid'] if talk.exists() else None\n"
                "def write(**row):\n"
+               "    global latest\n"
                "    row['timestamp'] = time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime())\n"
-               "    row['uuid'] = os.urandom(6).hex()\n"
+               "    row['parentUuid'] = latest; latest = row['uuid'] = os.urandom(6).hex()\n"
                "    with open(talk, 'a') as f:\n"
                "        f.write(json.dumps(row) + '\\n')\n"
                "def hook(state, event, **more):\n"
@@ -111,7 +115,7 @@ def turns(world):
     world.rest('agent')
     # The agent is at another turn: its end is not the answer.
     world.cli('msg', address, 'SLOW-VORHER')
-    world.until(lambda: world.working('agent'), 30)
+    world.until(lambda: world.in_turn('agent'), 30)
     code, out, err = ask(world, address, 'FRAGE-ZWEI')
     check('busy: the answer to this message, not the end of the turn before',
           code == 0 and 'FRAGE-ZWEI' in out and 'SLOW-VORHER' not in out, (code, out, err))
@@ -149,7 +153,7 @@ def lost(world):
     address = world.start('lost')
 
     def crash():
-        world.until(lambda: world.working('lost'), 30)
+        world.until(lambda: world.in_turn('lost'), 30)
         time.sleep(1)
         world.crash('lost')
     threading.Thread(target=crash, daemon=True).start()
@@ -164,7 +168,7 @@ def update(world):
     said = []
 
     def updates():
-        world.until(lambda: world.working('update'), 30)
+        world.until(lambda: world.in_turn('update'), 30)
         for _ in range(4):
             said.append(world.cli('-s', 'update', 'update').returncode)
             time.sleep(1)
@@ -196,7 +200,7 @@ def following(world):
     address = world.start('following')
 
     def other():
-        world.until(lambda: world.working('following'), 30)
+        world.until(lambda: world.in_turn('following'), 30)
         world.cli('msg', address, 'ANDERE FAST ASK')
     meanwhile(other)
     code, out, err = ask(world, address, 'SLOW-MEINE')
@@ -208,7 +212,7 @@ def stopped(world):
     address = world.start('stopped')
 
     def esc():
-        world.until(lambda: world.working('stopped'), 30)
+        world.until(lambda: world.in_turn('stopped'), 30)
         time.sleep(1)
         world.do('stopped', 'esc')
     meanwhile(esc)
@@ -219,7 +223,7 @@ def stopped(world):
     address = world.start('hurried')
 
     def esc_and_ask():
-        world.until(lambda: world.working('hurried'), 30)
+        world.until(lambda: world.in_turn('hurried'), 30)
         time.sleep(1)
         world.do('hurried', 'esc')
         world.until(lambda: not world.working('hurried'), 5)
@@ -238,7 +242,7 @@ def queued(world):
     world.until(lambda: world.times('queued', 'WARMUP') == 1, 30)
     world.rest('queued')
     world.cli('msg', address, 'SLOW-VORHER')
-    world.until(lambda: world.working('queued'), 30)
+    world.until(lambda: world.in_turn('queued'), 30)
     code, out, err = ask(world, address, 'FRAGE-SPAET', timeout=60)
     check('queued: overdue behind a long turn, it is waited for all the same, and said',
           code == 0 and 'FRAGE-SPAET' in out and 'do not send it again' in err, (code, out, err))
@@ -250,7 +254,7 @@ def revived(world):
     time.sleep(2.5)
 
     def crash():
-        world.until(lambda: world.working('revived'), 30)
+        world.until(lambda: world.in_turn('revived'), 30)
         time.sleep(3)
         world.crash('revived')
         world.cli('revive', 'revived')
@@ -266,7 +270,7 @@ def requeued(world):
     world.until(lambda: world.times('requeued', 'WARMUP') == 1, 30)
     world.rest('requeued')
     world.cli('msg', address, 'SLOW-VORHER')
-    world.until(lambda: world.working('requeued'), 30)
+    world.until(lambda: world.in_turn('requeued'), 30)
 
     def crash():
         time.sleep(1.5)

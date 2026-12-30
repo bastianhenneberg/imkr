@@ -458,19 +458,17 @@ fn screen(socket: &Path, pane: PaneId) -> Result<String> {
 }
 
 fn read(socket: &Path, pane: PaneId) -> Result<Value> {
-    client::request_at(
-        socket,
-        Request::Read {
-            pane,
-            lines: Some(40),
-            styled: false,
-            as_shown: false,
-        },
-    )
+    ask(socket, || Request::Read {
+        pane,
+        lines: Some(40),
+        styled: false,
+        as_shown: false,
+    })
 }
 
 /// `text` as it may go to a terminal: another agent wrote it, so nothing in
-/// it steers the terminal, and no more than `MAX_ANSWER` of it.
+/// it steers the terminal, and no more than `MAX_ANSWER` of it. A tab stays,
+/// unlike in `plain::lines`: a script may read a table.
 fn cleaned(text: &str) -> String {
     let mut clean: String = text
         .chars()

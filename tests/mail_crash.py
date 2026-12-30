@@ -93,7 +93,7 @@ FAKE = patched(FAKE, "    out += f'\\x1b[{h-4};1H\\x1b[38;5;244m{rule}\\x1b[39m'
 FAKE = patched(FAKE, "def submit(text):\n", "def submit(text):\n    global busy; busy = True; save()\n")
 FAKE = patched(FAKE, "    global working_until, working_on, jobs\n",
                "    global working_until, working_on, jobs, busy\n    busy = False\n")
-FAKE = patched(FAKE, "'working': working_until is not None}", "'working': busy or working_until is not None}")
+FAKE = patched(FAKE, "'working': working_until is not None}", "'working': busy or working_until is not None, 'in_turn': working_until is not None}")
 FAKE = patched(FAKE, "def finish():\n    global working_until\n",
                "def finish():\n    global busy\n    busy = True; end_turn(); busy = False; save()\n"
                "def end_turn():\n    global working_until\n")
@@ -198,9 +198,18 @@ class World:
         return sum(s['how'] == 'start' for s in self.saw(name))
 
     def working(self, name):
+        """From the prompt on until the hook at the end has come back."""
+        return self.observed(name, 'working')
+
+    def in_turn(self, name):
+        """At work, its hook at the prompt has come back: what is sent now
+        does not join the turn."""
+        return self.observed(name, 'in_turn')
+
+    def observed(self, name, what):
         try:
-            return json.loads((self.root / name / 'observed.json').read_text())['working']
-        except (FileNotFoundError, json.JSONDecodeError):
+            return json.loads((self.root / name / 'observed.json').read_text())[what]
+        except FileNotFoundError:
             return False
 
     def rest(self, name):
