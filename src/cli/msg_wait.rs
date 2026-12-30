@@ -364,11 +364,13 @@ fn look(socket: &Path, pane: PaneId) -> Result<(Value, Value)> {
     Ok((mail, entry.clone()))
 }
 
-/// The server's answer, waited for while it is being replaced.
+/// The server's answer, waited for while it is being replaced. What it
+/// refuses, as the pane is closed, holds at once.
 fn ask(socket: &Path, request: impl Fn() -> Request) -> Result<Value> {
     let start = Instant::now();
     loop {
         match client::request_at(socket, request()) {
+            Err(e) if !unanswered(&e) => return Err(e),
             Err(_) if start.elapsed() < AWAY => std::thread::sleep(LOOK_EVERY),
             answer => {
                 return answer.context(
@@ -378,6 +380,12 @@ fn ask(socket: &Path, request: impl Fn() -> Request) -> Result<Value> {
             }
         }
     }
+}
+
+/// Whether `e` is a connection that failed: broken off, or none at all, as
+/// between a crash and the start after it.
+fn unanswered(e: &anyhow::Error) -> bool {
+    client::cut_off(e) || e.is::<std::io::Error>()
 }
 
 /// The message waited for, to find it in the conversation of its agent.
@@ -671,6 +679,32 @@ mod tests {
         });
         assert_eq!(Way::of(&mail, 7), Some(Way::Queued));
         assert_eq!(why(&mail, 7), "you are typing");
+    }
+
+    #[test]
+    fn a_clear_answer_is_not_asked_for_again() {
+        use crate::protocol::{ClientMsg, ServerMsg};
+        let socket = crate::testdir::root().join("wait-refused.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        std::thread::spawn(move || {
+            // Dropped once, as by a server that is replaced.
+            drop(listener.accept().unwrap());
+            for asked in listener.incoming() {
+                let mut asked = asked.unwrap();
+                ClientMsg::read_from(&mut asked).unwrap();
+                let closed = ServerMsg::Reply(Err("no pane 3".into()));
+                closed.write_to(&mut asked).unwrap();
+            }
+        });
+        let start = Instant::now();
+        let error = ask(&socket, || Request::List).unwrap_err();
+        assert_eq!(format!("{error:#}"), "no pane 3");
+        assert!(start.elapsed() < AWAY);
+        // Nobody there may be the moment before it is started again.
+        let nobody = socket.with_extension("none");
+        assert!(unanswered(
+            &client::request_at(&nobody, Request::List).unwrap_err()
+        ));
     }
 
     #[test]
