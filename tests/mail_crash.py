@@ -17,6 +17,8 @@ after, and what `imkr mail` says of it:
              once, not once per restart
     closed   the pane, then the session, closed on purpose with mail waiting:
              its sender is told, and the session brought back gets its mail
+    starting crashed, then `imkr update` while the agent still starts again
+    moved    fetched by its hook, then its window moved to another session
     folded   no crash: the first message to a fresh agent, shown as "[Pasted
              text]", loses its Enter (#2055): said overdue (needs a debug
              build, which lets a test shorten the ten minutes)
@@ -86,6 +88,21 @@ FAKE = patched(FAKE, "    out += f'\\x1b[{h-4};1H\\x1b[38;5;244m{rule}\\x1b[39m'
                "    out += f'\\x1b[{h-3-len(rows)};1H\\x1b[38;5;244m{rule}\\x1b[39m'\n"
                "    for i, row in enumerate(rows):\n"
                "        out += f'\\x1b[{h-2-len(rows)+i};1H\\x1b[K' + ('  ' if i else '❯\u00a0') + row\n")
+# At work from before it says what it saw until its hook at the end has come
+# back: in between nothing was working, and a test looked just then.
+FAKE = patched(FAKE, "def submit(text):\n", "def submit(text):\n    global busy; busy = True; save()\n")
+FAKE = patched(FAKE, "    global working_until, working_on, jobs\n",
+               "    global working_until, working_on, jobs, busy\n    busy = False\n")
+FAKE = patched(FAKE, "'working': working_until is not None}", "'working': busy or working_until is not None}")
+FAKE = patched(FAKE, "def finish():\n    global working_until\n",
+               "def finish():\n    global busy\n    busy = True; end_turn(); busy = False; save()\n"
+               "def end_turn():\n    global working_until\n")
+# Slow to start, it drops what was typed before it reads.
+FAKE = patched(FAKE, "tty.setraw(0)\n",
+               "busy = False\n"
+               "if (root.parent / 'slow').exists():\n"
+               "    print('starting', flush=True); time.sleep(8)\n"
+               "tty.setraw(0)\n")
 FAKE = patched(FAKE, "draw(); save()\nwhile True:\n",
                "draw(); save(); saw('start', ' '.join(sys.argv[1:]))\n"
                "hook('idle', 'SessionStart')\nwhile True:\n")
@@ -217,10 +234,13 @@ class World:
         os.kill(pid, signal.SIGKILL)
 
         def gone():
+            # A zombie main thread alone is not: the others may still hold
+            # the socket, and `revive` finds the session running.
             try:
-                return 'State:\tZ' in Path(f'/proc/{pid}/status').read_text()
+                status = Path(f'/proc/{pid}/status').read_text()
             except OSError:
                 return True
+            return 'State:\tZ' in status and 'Threads:\t1\n' in status
         assert self.until(gone, 5), pid
 
     def back(self, session):
@@ -425,7 +445,59 @@ def update(world):
           world.times('update', 'POST-UPDATE') == 1, world.saw('update'))
 
 
-CASES = [held, handed, typed, done, closed, folded, update]
+def starting(world):
+    address = world.busy('starting')
+    world.cli('msg', address, 'POST-STARTING FOLD')
+    world.crash('starting')
+    (world.root / 'slow').touch()
+    assert world.cli('revive', 'starting').returncode == 0
+
+    def runs():
+        panes = json.loads(world.cli('-s', 'starting', 'list', '--json').stdout or '[]')
+        return any(p.get('program') == 'claude' for p in panes)
+    assert world.until(runs, 10)
+    done = world.cli('-s', 'starting', 'update')
+    assert done.returncode == 0, done.stderr
+    assert world.starts('starting') == 1, 'updated too late: the agent was up'
+    arrived = world.until(lambda: world.times('starting', 'POST-STARTING') >= 1, 40)
+    time.sleep(3)
+    check('starting: updated while its agent starts again, the message arrives, once',
+          arrived and world.times('starting', 'POST-STARTING') == 1,
+          (world.saw('starting'), world.mail(address)['notes'][-4:]))
+
+
+def moved(world):
+    here, there = world.start('here'), world.start('there')
+    world.cli('msg', here, 'POST-MOVED LONG')
+    assert world.until(lambda: world.times('here', 'POST-MOVED') == 1, 20)
+    world.cli('msg', there, 'OWN-ONE')
+    assert world.until(lambda: world.times('there', 'OWN-ONE') == 1, 20)
+    world.rest('there')
+    world.cli('msg', here, 'POST-SECOND LONG')
+    world.do('here', 'finish')
+    assert world.until(lambda: world.times('here', 'POST-SECOND') == 1, 20)
+    move = world.cli('-s', 'here', 'move-window', 'there')
+    assert move.returncode == 0, move.stderr
+
+    def known():
+        notes = json.loads(world.cli('-s', 'there', 'mail', '--json').stdout)['notes']
+        return [n['text'] for n in notes if n['what'] == 'message']
+    # Under the number it had, it was taken for a message of that session.
+    check('moved: the session it moved to counts it among its own messages',
+          world.until(lambda: any('POST-SECOND' in text for text in known()), 5), known())
+    # The layout with its pane is saved once a second.
+    time.sleep(3)
+    world.crash('there')
+    assert world.cli('revive', 'there').returncode == 0
+    time.sleep(3)
+    notes = json.loads(world.cli('-s', 'there', 'mail', '--json').stdout)['notes']
+    texts = {n['seq']: n['text'] for n in notes if n['what'] == 'message'}
+    again = [texts.get(n['about'], '') for n in notes if n['what'] == 'again']
+    check('moved: after a crash there the moved message is the one said to go again',
+          len(again) == 1 and 'POST-SECOND' in again[0], notes)
+
+
+CASES = [held, handed, typed, done, closed, folded, update, starting, moved]
 
 
 def side_by_side(binary):

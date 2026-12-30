@@ -488,6 +488,19 @@ fn hooks_answer(reported: bool, agent: Option<&str>) -> bool {
     reported && agent.is_some_and(agent::hook_takes_mail)
 }
 
+/// How long an agent may take to report for the first time: one that is
+/// starting does so once it is up.
+const FIRST_REPORT: Duration = Duration::from_secs(60);
+
+/// Whether a message typed into `agent` is still open although it is not
+/// on the screen and its hooks have said nothing. It was typed `ago`;
+/// `stands`: something imkr cannot read stands in the input line, such as
+/// "[Pasted text #1 +9 lines]". An agent that was still starting loses the
+/// Enter, or all of it, and says so of itself only later.
+fn may_yet_report(agent: Option<&str>, ago: Duration, stands: bool) -> bool {
+    agent.is_some_and(agent::hook_takes_mail) && (ago < FIRST_REPORT || stands)
+}
+
 /// `MAIL_OVERDUE`, which a test world may shorten in a debug build
 /// (`IMKR_TEST_MAIL_OVERDUE`, seconds).
 fn mail_overdue() -> Duration {
@@ -606,6 +619,11 @@ impl App {
             .iter()
             .filter_map(|e| {
                 let pane = self.panes.get(&e.pane)?;
+                let program = pane.program();
+                let by_hand = pane.last_typed().is_some_and(|typed| typed > e.at);
+                let stands = pane
+                    .input_line()
+                    .is_some_and(|line| !line.trim().is_empty());
                 Some((
                     e.pane,
                     matches!(
@@ -614,11 +632,17 @@ impl App {
                     ),
                     // Codex has no submit hook. Never retry Enter from a
                     // historical screen match or an unfamiliar dialog.
-                    pane.program().as_deref() == Some("codex")
-                        || pane.last_typed().is_some_and(|typed| typed > e.at),
+                    program.as_deref() == Some("codex") || by_hand,
                     typed_still_shown(pane, &e.text),
                     self.took_input(pane, e),
-                    e.speaks || says_what_it_takes(pane),
+                    e.speaks
+                        || says_what_it_takes(pane)
+                        || (e.seq != 0
+                            && may_yet_report(
+                                program.as_deref(),
+                                e.since.elapsed(),
+                                stands && !by_hand,
+                            )),
                     enter_tries(
                         crate::pane::input_box(pane.screen().screen()).is_some(),
                         // It says of itself when it starts a turn: a fresh
@@ -635,7 +659,7 @@ impl App {
         let mut late = Vec::new();
         let mut reached = Vec::new();
         self.entered.retain_mut(|e| {
-            let Some(&(_, working, typed_since, shown, took, proves, tries)) =
+            let Some(&(_, working, typed_since, shown, took, will_say, tries)) =
                 now.iter().find(|(pane, ..)| *pane == e.pane)
             else {
                 return false;
@@ -661,8 +685,9 @@ impl App {
             // against 2.1.238: a 4094-character prompt, placeholder
             // nowhere in it). The screen cannot settle this; the agent
             // can. Keep watching those until it says it took it, or until
-            // it is overdue.
-            if !shown && !proves {
+            // it is overdue. One whose hooks have not said anything yet may
+            // still be starting (`may_yet_report`).
+            if !shown && !will_say {
                 reached.push(e.pane);
                 return false;
             }
@@ -914,6 +939,25 @@ impl App {
         self.note_became(pane, what, None, seq);
         if let Some(note) = self.mail_log.last_mut() {
             note.turns = turns;
+        }
+    }
+
+    /// The mail a hook fetched in another session before the window with
+    /// pane `id` moved here: it had that session's numbers, which are other
+    /// messages' here, and maybe another pane's.
+    pub(super) fn number_moved_mail(&mut self, id: PaneId) {
+        let Some(pane) = self.panes.get_mut(&id) else {
+            return;
+        };
+        let turns = Some(pane.turns);
+        let mut moved = std::mem::take(&mut pane.handed);
+        for mail in &mut moved {
+            mail.pane = id;
+            mail.seq = self.note_mail(id, &mail.from, false, &mail.text);
+            self.note_arrived(id, protocol::MailWhat::Taken, mail.seq, turns);
+        }
+        if let Some(pane) = self.panes.get_mut(&id) {
+            pane.handed = moved;
         }
     }
 
@@ -1557,9 +1601,25 @@ mod tests {
     use super::{
         ENTER_AGAIN, HOOK_WITHIN, MAIL_OVERDUE, WORK_COUNTS, board_ping, digest_line,
         drafting_seen, enter_again, enter_tries, enter_wait, fetches_mail, keeper_note,
-        long_wait_note, mail_hold, no_turn, prompt_taking, sender_place, shell_hold, stop_word,
-        tells_keeper, waits_for_hook,
+        long_wait_note, mail_hold, may_yet_report, no_turn, prompt_taking, sender_place,
+        shell_hold, stop_word, tells_keeper, waits_for_hook,
     };
+
+    /// Dropped in silence, the message of an agent that was still starting
+    /// was lost without a word: its Enter gone, "[Pasted text]" on the
+    /// screen, no hook heard of yet.
+    #[test]
+    fn a_message_is_not_given_up_before_its_agent_could_report() {
+        let secs = Duration::from_secs;
+        assert!(may_yet_report(Some("claude"), secs(20), false));
+        assert!(may_yet_report(Some("codex"), secs(20), false));
+        // Without hooks it never will.
+        assert!(!may_yet_report(Some("claude"), secs(60), false));
+        // Unsent all the same, as long as something stands there.
+        assert!(may_yet_report(Some("claude"), secs(600), true));
+        assert!(!may_yet_report(Some("pi"), secs(1), true));
+        assert!(!may_yet_report(None, secs(1), true));
+    }
 
     /// A bee whose briefing stood unsent was reported "done": quiet after
     /// the output of its start is no turn.

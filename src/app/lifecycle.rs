@@ -874,6 +874,9 @@ impl App {
                 self.entered.push(entered);
             }
         }
+        for id in handover.coming_back {
+            self.coming_back.entry(id).or_default();
+        }
         self.popup_full = handover.popup_full;
         if let Some((name, shown)) = handover.popup
             && self.popups.contains_key(&name)
@@ -997,6 +1000,7 @@ impl App {
                             .is_some_and(super::mail::says_what_it_takes),
                 })
                 .collect(),
+            coming_back: self.coming_back.keys().copied().collect(),
             mail_log: self.mail_log.clone(),
             pings: self.pings.clone(),
             saved: self.saved(),

@@ -433,6 +433,24 @@ mod tests {
         assert!(written[0].0.ends_with("go on"), "{written:?}");
     }
 
+    #[test]
+    fn a_bee_on_the_board_is_written_down_before_the_receipt() {
+        let mut app = app_with_panes("board", &[]);
+        app.keeper = true;
+        let receipt = app
+            .request(Request::Message {
+                to: "0".into(),
+                text: "[imkr] bee api (box:api/0) is done: tests green".into(),
+                from: "box:api/0".into(),
+            })
+            .unwrap();
+        assert_eq!(receipt["board"], true, "{receipt}");
+        let state = app.state_path.as_ref().unwrap();
+        let kept = mailstore::read(state, &app.session_id).unwrap().unwrap();
+        assert_eq!(kept.pings, app.pings);
+        assert_eq!(kept.pings.len(), 1);
+    }
+
     /// Delivery goes on when the disk does not take it, but the receipt
     /// does not promise what would not hold.
     #[test]
@@ -456,6 +474,35 @@ mod tests {
         std::fs::remove_file(dir_of(&app).join("mail")).unwrap();
         app.keep_mail().unwrap();
         assert_eq!(written(&app).len(), 1);
+    }
+
+    /// Mail a hook fetched moves with its pane (`HandoverPane::handed`) and
+    /// keeps the number the session before gave it.
+    #[test]
+    fn mail_moved_in_is_not_taken_for_the_message_of_that_number_here() {
+        let mut app = app_with_panes("moved-number", &[]);
+        app.post_mail(0, "keeper", "a message of this session", "own");
+        let own = app.mailbox.pop().unwrap();
+        app.note_became(0, MailWhat::Confirmed, None, own.seq);
+        app.panes.get_mut(&0).unwrap().handed.push(Mail {
+            text: "from the session before".into(),
+            // Its number there: the pane has got another here.
+            pane: 9,
+            ..own.clone()
+        });
+        app.number_moved_mail(0);
+        app.keep_mail().unwrap();
+        let state = app.state_path.clone().unwrap();
+        let kept = mailstore::read(&state, &app.session_id).unwrap().unwrap();
+        assert_ne!(kept.mail[0].note, "a message of this session");
+        assert_eq!(kept.mail[0].mail.pane, 0);
+        app.give_back_mail(0, "its agent's session ended first");
+        assert!(
+            notes(&app, MailWhat::Again)
+                .iter()
+                .all(|n| n.about != Some(own.seq)),
+            "said of a message that arrived long ago"
+        );
     }
 
     #[test]

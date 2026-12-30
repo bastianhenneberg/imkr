@@ -242,6 +242,7 @@ impl App {
                     pane.session = moved.session;
                     pane.notes = moved.notes;
                     self.panes.insert(new, pane);
+                    self.number_moved_mail(new);
                 }
                 Err(e) => {
                     eprintln!("could not take over pane {old}: {e:#}");

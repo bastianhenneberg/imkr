@@ -103,14 +103,21 @@ fn file(state: &Path, id: &str) -> Option<PathBuf> {
 /// Keeps `kept` as the mail of session `id`, for this account alone; when
 /// it is empty the file goes.
 pub fn write(state: &Path, id: &str, kept: &Kept) -> Result<()> {
-    if kept.is_empty() {
-        return forget(state, id);
-    }
     let path = file(state, id).with_context(|| format!("{id:?} is no session id"))?;
+    if kept.is_empty() {
+        return remove(&path);
+    }
+    let text = serde_json::to_string(kept)?;
+    // What could not be read again would only look kept.
+    anyhow::ensure!(
+        text.len() as u64 <= MAX_FILE,
+        "{} bytes are too many",
+        text.len()
+    );
     if let Some(dir) = path.parent() {
         crate::platform::private_dir(dir)?;
     }
-    crate::persist::write(&path, &serde_json::to_string(kept)?)
+    crate::persist::write(&path, &text)
 }
 
 /// The mail kept for session `id`, `None` if there is none. A file that
@@ -121,12 +128,21 @@ pub fn read(state: &Path, id: &str) -> Result<Option<Kept>> {
         return Ok(None);
     };
     parse(&path).map(Some).map_err(|e| {
-        let aside = path.with_extension("broken");
+        let aside = free_aside(&path);
         match fs::rename(&path, &aside) {
             Ok(()) => e.context(format!("kept as {}", aside.display())),
             Err(_) => e.context(format!("cannot read {}", path.display())),
         }
     })
+}
+
+/// Where the unreadable file at `path` goes: beside those set aside before.
+fn free_aside(path: &Path) -> PathBuf {
+    let more = (2..).map(|n| path.with_extension(format!("broken-{n}")));
+    std::iter::once(path.with_extension("broken"))
+        .chain(more)
+        .find(|aside| !aside.exists())
+        .unwrap_or_else(|| path.with_extension("broken"))
 }
 
 fn parse(path: &Path) -> Result<Kept> {
@@ -137,11 +153,27 @@ fn parse(path: &Path) -> Result<Kept> {
     Ok(kept)
 }
 
-/// Drops the mail kept for session `id`.
+/// Drops all mail of session `id`, also what was set aside as unreadable
+/// or left half written: it holds the messages' text as well.
 pub fn forget(state: &Path, id: &str) -> Result<()> {
     let Some(path) = file(state, id) else {
         return Ok(());
     };
+    let files = match path.parent().map(fs::read_dir) {
+        Some(Ok(files)) => files,
+        Some(Err(e)) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+        _ => return Ok(()),
+    };
+    for found in files {
+        let found = found?.path();
+        if found.file_stem() == path.file_stem() {
+            remove(&found)?;
+        }
+    }
+    Ok(())
+}
+
+fn remove(path: &Path) -> Result<()> {
     match fs::remove_file(path) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
         _ => Ok(()),
@@ -237,6 +269,49 @@ mod tests {
         let error = format!("{:#}", read(&state, "aaaa").unwrap_err());
         assert!(error.contains("another imkr version"), "{error}");
         assert!(path.with_extension("broken").exists() && !path.exists());
+    }
+
+    #[test]
+    fn forgetting_leaves_nothing_of_the_mail() {
+        let state = state("forget-all");
+        write(&state, "aaaa", &one_message()).unwrap();
+        let path = file(&state, "aaaa").unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        fs::write(&path, &text[..text.len() - 1]).unwrap();
+        read(&state, "aaaa").unwrap_err();
+        // imkr was killed while writing.
+        fs::write(path.with_extension("tmp"), &text).unwrap();
+        write(&state, "bbbb", &one_message()).unwrap();
+        forget(&state, "aaaa").unwrap();
+        let left: Vec<_> = fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(left, ["bbbb.json"]);
+    }
+
+    #[test]
+    fn a_second_broken_file_does_not_replace_the_first() {
+        let state = state("broken-twice");
+        for half in ["{first", "{second"] {
+            write(&state, "aaaa", &one_message()).unwrap();
+            fs::write(file(&state, "aaaa").unwrap(), half).unwrap();
+            read(&state, "aaaa").unwrap_err();
+        }
+        let dir = file(&state, "aaaa").unwrap();
+        let kept = fs::read_dir(dir.parent().unwrap()).unwrap().count();
+        assert_eq!(kept, 2);
+    }
+
+    /// Written, it would only look kept: `read` refuses it.
+    #[test]
+    fn what_could_not_be_read_again_is_not_written() {
+        let state = state("too-much");
+        write(&state, "aaaa", &one_message()).unwrap();
+        let mut kept = one_message();
+        kept.mail[0].mail.text = "x".repeat(usize::try_from(MAX_FILE).unwrap());
+        assert!(write(&state, "aaaa", &kept).is_err());
+        assert_eq!(read(&state, "aaaa").unwrap(), Some(one_message()));
     }
 
     #[test]

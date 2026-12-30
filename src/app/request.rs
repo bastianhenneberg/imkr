@@ -875,7 +875,9 @@ impl App {
         let (text, from) = (plain::line(text), plain::line(from));
         let from = from.as_str();
         if let Some(seq) = self.board_message(pane, from, &text) {
+            let unkept = self.keep_mail().err().map(|e| format!("{e:#}"));
             return Ok(serde_json::json!({
+                "unkept": unkept,
                 "pane": pane,
                 "queued": false,
                 "why": null,

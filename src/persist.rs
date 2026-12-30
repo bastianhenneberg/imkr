@@ -929,15 +929,21 @@ pub fn drop_from_replica(host: &str, name: &str) -> Result<()> {
 
 /// Takes out of this machine's archive the entry `name` ended at
 /// `saved_at`, and only that one: another machine started it meanwhile.
-/// False when it is not there (any more).
+/// Its mail goes with it: the senders were told when the session closed,
+/// and nothing here would ever deliver it. False when it is not there (any
+/// more).
 pub fn drop_archived(name: &str, saved_at: u64) -> Result<bool> {
-    let mut list = archived();
-    let before = list.len();
-    list.retain(|a| !(a.name == name && a.saved_at == saved_at));
-    if list.len() == before {
+    let (dropped, left): (Vec<_>, Vec<_>) = archived()
+        .into_iter()
+        .partition(|a| a.name == name && a.saved_at == saved_at);
+    if dropped.is_empty() {
         return Ok(false);
     }
-    write_archive(&list)?;
+    write_archive(&left)?;
+    let state = path_for(crate::protocol::DEFAULT_SESSION)?;
+    for entry in &dropped {
+        crate::mailstore::forget(&state, &entry.id())?;
+    }
     Ok(true)
 }
 
@@ -1859,8 +1865,15 @@ mod tests {
         assert!(got.is_empty(), "{got:?}");
         // Only the very entry leaves an archive, not one ended later.
         let first = self::archived()[0].clone();
+        let state = path_for(crate::protocol::DEFAULT_SESSION).unwrap();
+        let mail = state.with_file_name("mail");
+        crate::platform::private_dir(&mail).unwrap();
+        let mail = mail.join(format!("{}.json", first.id()));
+        fs::write(&mail, "{}").unwrap();
         assert!(!drop_archived(&first.name, first.saved_at + 1).unwrap());
+        assert!(mail.exists());
         assert!(drop_archived(&first.name, first.saved_at).unwrap());
+        assert!(!mail.exists(), "its mail would never leave");
         assert!(!self::archived().contains(&first));
         delete_hive("kunde").unwrap();
         assert_eq!(active_hive(), None);

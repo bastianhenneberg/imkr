@@ -66,6 +66,10 @@ pub struct Handover {
     /// and still outstanding should the server crash.
     #[serde(default)]
     pub typed: Vec<TypedMail>,
+    /// The panes whose agent was picked up again after a crash and has not
+    /// shown that it is ready: their mail waits on.
+    #[serde(default)]
+    pub coming_back: Vec<PaneId>,
     /// Who messaged whom, for the orchestration view.
     #[serde(default)]
     pub mail_log: Vec<crate::protocol::MailNote>,
