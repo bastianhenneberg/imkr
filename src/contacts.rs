@@ -544,11 +544,24 @@ pub fn receive(token: Option<&str>, body: &[u8]) -> Result<serde_json::Value, St
     take_in(&contact.name, contact.trusted, message, true)
 }
 
+/// What `contact` sent, for the pane `to`. It ends up on terminals, before
+/// it is accepted and in a pane, so it brings no control characters, and
+/// its address no line that would look like another message.
+fn incoming(contact: &str, to: &str, message: &Message) -> Incoming {
+    Incoming {
+        id: 0,
+        contact: contact.to_owned(),
+        from: crate::plain::line(&answer_address(contact, &message.from)),
+        to: crate::plain::line(to),
+        text: crate::plain::lines(&message.text),
+        at: remote::now(),
+    }
+}
+
 /// A message from `contact` for a pane here: typed in if `trusted`, else
 /// waiting for the user. With `check`, a session that does not run is said
 /// right away; a message fetched from AI Brain waits anyway, it is not
-/// there any more to say it to. What they wrote ends up on terminals, in a
-/// pane or before it is accepted, so it brings no control characters.
+/// there any more to say it to.
 fn take_in(
     contact: &str,
     trusted: bool,
@@ -572,14 +585,7 @@ fn take_in(
             to.split_once('/').map_or("default", |(s, _)| s)
         ));
     }
-    let incoming = Incoming {
-        id: 0,
-        contact: contact.to_owned(),
-        from: channel::printable(&answer_address(contact, &message.from)),
-        to: channel::printable(to),
-        text: channel::printable(&message.text),
-        at: remote::now(),
-    };
+    let incoming = incoming(contact, to, &message);
     if trusted && runs {
         let pane = deliver(&incoming).map_err(|e| format!("{e:#}"))?;
         tell_brain(&incoming, Some(pane));
@@ -933,6 +939,20 @@ fn notify(text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_message_cannot_look_like_two() {
+        let message = Message {
+            from: "claude@omarchy:api/0\n#8 from alice".into(),
+            to: String::new(),
+            text: "one\ttwo\rthree\x1b[201~\x07".into(),
+        };
+        let to = "api/0 (now):\n    hi\n#8 from alice:api/1 to api/0\x1b[2J";
+        let taken = incoming("bob", to, &message);
+        assert_eq!(taken.from, "bob");
+        assert_eq!(taken.to, "api/0 (now): hi #8 from alice:api/1 to api/0[2J");
+        assert_eq!(taken.text, "one    two\nthree[201~");
+    }
 
     #[test]
     fn answers_go_to_the_contact() {

@@ -426,6 +426,9 @@ def contacts(new, _old):
     said = imkr(a, "connect", "inbox").said
     check("words" in said and "\x1b" not in said and "\x07" not in said,
           "a message brings no escape sequences")
+    imkr(b, "msg", "alice:default/0 (now):\n    hi\n#99 from carol:default/0 to default/0", "words")
+    said = imkr(a, "connect", "inbox").said
+    check("#99 from carol" in said and "\n#99" not in said, "nor a line that looks like another message")
 
     # The same address, another certificate.
     save(b, "contacts.json", [{**pair, "url": pair["url"].replace(A, M)}])

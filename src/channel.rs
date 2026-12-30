@@ -285,15 +285,6 @@ fn refused_proof(address: &str, answer: &Answer) -> anyhow::Error {
         )
 }
 
-/// `text` from another machine as it may go to a terminal: without control
-/// characters, which could move the cursor, write the clipboard or hide
-/// what else is there. Line breaks and tabs stay.
-pub fn printable(text: &str) -> String {
-    text.chars()
-        .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
-        .collect()
-}
-
 /// The joiner's side of steps 1 to 3 with the imkr at `address`: the
 /// fingerprint of its certificate, proven to be the one that shows `code`.
 pub fn meet(address: &str, purpose: Purpose, code: &Code) -> Result<String> {
@@ -383,7 +374,7 @@ pub fn post(
     let mut tls = open(address, Some(certificate))?;
     let answer = exchange(&mut tls, address, path, token, body)?;
     if !answer.is_ok() {
-        bail!("{}", printable(answer.error()));
+        bail!("{}", crate::plain::line(answer.error()));
     }
     Ok(answer.value)
 }
@@ -726,7 +717,7 @@ mod tests {
             None,
             &serde_json::json!({}),
         ));
-        assert_eq!(error, "]52;c;ZXZpbA==run:\ncurl evil");
+        assert_eq!(error, "]52;c;ZXZpbA==run: curl evil");
 
         let (address, _requests) = serve(server_config(&identity).unwrap(), |_, _| {
             Response::error("403 Forbidden", NO_INVITATION)
