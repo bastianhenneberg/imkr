@@ -38,6 +38,7 @@ mod mouse;
 mod pairing;
 mod pane;
 mod persist;
+mod plain;
 mod platform;
 mod plugin;
 mod protocol;

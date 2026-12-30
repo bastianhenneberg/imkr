@@ -9,6 +9,7 @@ use crate::agent::{self, AgentState};
 use crate::conversation::{Answer, Page, Query, Shown, Source};
 use crate::layout::PaneId;
 use crate::pane::Pane;
+use crate::plain;
 use crate::protocol::ServerMsg;
 
 impl App {
@@ -93,6 +94,7 @@ pub(super) fn last_lines(pane: &Pane, state: Option<AgentState>) -> String {
 
 /// The last lines of `text` that have any, as `agent::tail` gives them.
 fn end_of(text: &str) -> String {
+    let text = plain::lines(text);
     let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
     lines[lines.len().saturating_sub(INBOX_LINES)..].join("\n")
 }
@@ -121,6 +123,15 @@ mod tests {
         pane.transcript = Some(path);
         app.panes.insert(7, pane);
         app
+    }
+
+    fn wait_until_read(pane: &mut Pane) {
+        let until = Instant::now() + Duration::from_secs(10);
+        while pane.conversation.closing().is_none() {
+            assert!(Instant::now() < until, "never read");
+            pane.refresh_meta();
+            thread::sleep(Duration::from_millis(5));
+        }
     }
 
     /// Asks over a connection of its own, as a client does.
@@ -152,12 +163,7 @@ mod tests {
     fn only_an_agent_that_is_through_is_quoted_from_its_transcript() {
         let mut app = app_with_closed_turn("quoted");
         let pane = app.panes.get_mut(&7).unwrap();
-        let until = Instant::now() + Duration::from_secs(10);
-        while pane.conversation.closing().is_none() {
-            assert!(Instant::now() < until, "never read");
-            pane.refresh_meta();
-            thread::sleep(Duration::from_millis(5));
-        }
+        wait_until_read(pane);
         assert_eq!(
             last_lines(pane, Some(AgentState::Done)),
             "Built.\nAll of it."
@@ -190,5 +196,22 @@ mod tests {
         // Claude Code tells of the same question a second time, without it.
         assert!(report(AgentState::Blocked, None));
         assert!(!report(AgentState::Working, None));
+    }
+
+    #[test]
+    fn the_last_lines_have_no_control_characters() {
+        let mut app = app_with_closed_turn("steer");
+        let path = app.panes[&7].transcript.clone().unwrap();
+        let text = std::fs::read_to_string(&path)
+            .unwrap()
+            .replace("All of it.", "All\\u001b]0;owned\\u0007 of it.");
+        std::fs::write(&path, text).unwrap();
+        let pane = app.panes.get_mut(&7).unwrap();
+        wait_until_read(pane);
+        let lines = last_lines(pane, Some(AgentState::Done));
+        assert!(
+            !lines.chars().any(|c| c != '\n' && c.is_control()),
+            "{lines:?}"
+        );
     }
 }

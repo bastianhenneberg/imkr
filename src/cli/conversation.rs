@@ -239,11 +239,7 @@ fn texts(indent: &str, text: &str, most: usize) -> Vec<String> {
 /// `line` without what could steer the terminal it is printed on: a
 /// transcript holds whatever a program printed.
 fn clean(line: &str) -> String {
-    let line = line.replace('\t', "    ");
-    line.trim_end()
-        .chars()
-        .filter(|c| !c.is_control())
-        .collect()
+    crate::plain::lines(line).trim_end().to_owned()
 }
 
 #[cfg(test)]

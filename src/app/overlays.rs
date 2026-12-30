@@ -423,7 +423,7 @@ impl App {
                     self.flash = Some(format!("pane {target} is gone, the notes stay"));
                     return;
                 }
-                self.post_mail(target, "review", &text.clone(), text);
+                self.post_mail(target, "review", &text, &text);
                 self.review = None;
                 self.mode = Mode::Normal;
                 let notes = if count == 1 { "note" } else { "notes" };
@@ -539,7 +539,7 @@ impl App {
         };
         note.sent = true;
         let text = note.text.clone();
-        self.post_mail(id, "notes", &text.clone(), text);
+        self.post_mail(id, "notes", &text, &text);
         self.flash = Some(format!(
             "note for pane {id}, typed in once its agent is idle"
         ));

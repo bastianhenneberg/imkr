@@ -135,7 +135,8 @@ impl Conversation {
     pub fn answer_to(&self, text: &str, since_ms: u64) -> Option<Answer> {
         // The caller may know the second only.
         let since = since_ms / 1000 * 1000;
-        let sought = told::messages(text, By::User).pop()?;
+        // Delivered without what could steer a terminal.
+        let sought = told::messages(&crate::plain::lines(text), By::User).pop()?;
         let asked = self.held.kept().iter().rev().map(|kept| &kept.entry);
         let turn = asked
             .filter(|entry| entry.at >= since && !entry.gone)

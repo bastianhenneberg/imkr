@@ -803,7 +803,7 @@ impl App {
         // and a number here, so the message pane can follow them.
         if handover.mail.is_empty() {
             for (pane, text) in &handover.mailbox {
-                self.post_mail(*pane, "", text, text.clone());
+                self.post_mail(*pane, "", text, text);
             }
         }
         let saved = handover.saved;

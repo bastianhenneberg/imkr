@@ -2229,7 +2229,7 @@ mod tests {
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(app.panes[&0].input_waiting(), 1, "the Enter did not wait");
         // Mail waits, and says why.
-        app.post_mail(0, "test", "hallo", "hallo".to_owned());
+        app.post_mail(0, "test", "hallo", "hallo");
         app.deliver_mail();
         assert_eq!(app.mailbox.len(), 1, "the message did not wait");
         let held = app.mail_log.last().unwrap();
@@ -2287,7 +2287,7 @@ mod tests {
         app.next_id = 1;
         let before = vec![b'j'; 1 << 20];
         app.panes.get_mut(&0).unwrap().write(&before).unwrap();
-        app.post_mail(0, "test", "hallo", "hallo".to_owned());
+        app.post_mail(0, "test", "hallo", "hallo");
         app.deliver_mail();
         assert_eq!(app.mailbox.len(), 1, "the message did not wait");
         let held = app.mail_log.last().unwrap();
@@ -2329,7 +2329,7 @@ mod tests {
         app.ws = crate::workspace::Workspace::new(0);
         app.panes.insert(0, pane);
         app.next_id = 1;
-        app.post_mail(0, "test", "hallo", "hallo".to_owned());
+        app.post_mail(0, "test", "hallo", "hallo");
         app.deliver_mail();
         assert_eq!(app.mailbox.len(), 1, "the message is lost");
         let held = app.mail_log.last().unwrap();

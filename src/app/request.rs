@@ -9,6 +9,7 @@ use crate::bindings::Command;
 use crate::layout::{Axis, PaneId};
 use crate::locks::Recover;
 use crate::pane::Pane;
+use crate::plain;
 use crate::protocol::{self, Reply, Request};
 use crate::workspace::Workspace;
 
@@ -524,7 +525,7 @@ impl App {
             Request::MoveWindow { workspace, to } => {
                 self.move_window(workspace.unwrap_or(self.workspace), &to)
             }
-            Request::Message { to, text, from } => self.message(&to, text, &from),
+            Request::Message { to, text, from } => self.message(&to, &text, &from),
             Request::Sent { pane, to, text } => {
                 if !self.panes.contains_key(&pane) {
                     return Err(format!("no pane {pane}"));
@@ -856,11 +857,12 @@ impl App {
 
     /// `imkr msg`: posts `text` from `from` to the agent at `to` and
     /// delivers it if it can be.
-    fn message(&mut self, to: &str, text: String, from: &str) -> Reply {
+    fn message(&mut self, to: &str, text: &str, from: &str) -> Reply {
         let pane = self.addressee(to)?;
         // As written, line breaks and all, for a report that is filed.
-        let written = text.clone();
-        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let written = plain::lines(text);
+        let (text, from) = (plain::line(text), plain::line(from));
+        let from = from.as_str();
         if let Some(seq) = self.board_message(pane, from, &text) {
             return Ok(serde_json::json!({
                 "pane": pane,
@@ -896,7 +898,7 @@ impl App {
         } else {
             text.clone()
         };
-        self.post_mail(pane, from, &text, format!("{header} {body}"));
+        self.post_mail(pane, from, &text, &format!("{header} {body}"));
         let seq = self.mail_seq;
         self.deliver_mail();
         let queued = self.mailbox.iter().any(|m| m.pane == pane);

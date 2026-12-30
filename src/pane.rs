@@ -237,7 +237,7 @@ pub fn last_said(screen: &crate::term::Parser) -> Option<String> {
 
 /// `text` in one line, as much of it as a note to a keeper has room for.
 pub fn in_a_line(text: &str) -> Option<String> {
-    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let line = crate::plain::line(text);
     if line.is_empty() {
         return None;
     }

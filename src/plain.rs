@@ -1,0 +1,44 @@
+//! Text from elsewhere made safe to print and to type: an agent's words, a
+//! message, whatever a program printed. Raw, a control character in it
+//! would steer the terminal it reaches: end a paste, press Ctrl+C.
+
+/// `text` without its control characters; line breaks stay, and a tab
+/// becomes spaces.
+pub fn lines(text: &str) -> String {
+    let text = text.replace("\r\n", "\n").replace('\t', "    ");
+    text.chars()
+        .filter(|c| *c == '\n' || !c.is_control())
+        .collect()
+}
+
+/// `text` in a single line without control characters, one space between
+/// its words.
+pub fn line(text: &str) -> String {
+    let words: Vec<String> = text
+        .split_whitespace()
+        .map(|word| word.chars().filter(|c| !c.is_control()).collect())
+        .filter(|word: &String| !word.is_empty())
+        .collect();
+    words.join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The end of a paste, Ctrl+C and a title, and the 8-bit form of ESC [.
+    const STEERS: &str = "a\u{1b}[201~\u{3}\tb\r\n\u{1b}]0;x\u{7} \u{9b}2Jc";
+
+    #[test]
+    fn nothing_that_steers_a_terminal_stays() {
+        assert_eq!(lines(STEERS), "a[201~    b\n]0;x 2Jc");
+        assert_eq!(line(STEERS), "a[201~ b ]0;x 2Jc");
+        assert_eq!(line(" \u{1b} \n"), "");
+    }
+
+    #[test]
+    fn other_text_stays_as_it_is() {
+        let text = "Grüße, 世界 👩‍💻\n\n  let a = 1;";
+        assert_eq!(lines(text), text);
+    }
+}

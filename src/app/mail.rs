@@ -815,14 +815,16 @@ impl App {
 
     /// Puts a message for pane `pane` into the mailbox and notes it:
     /// `from` is the sender's address (or what put it there, `review`,
-    /// `notes`), `log` what the log shows, `text` what the agent gets.
-    pub(super) fn post_mail(&mut self, pane: PaneId, from: &str, log: &str, text: String) {
+    /// `notes`), `log` what the log shows, `text` what the agent gets:
+    /// typed into its terminal or handed to its hook, so nothing in it may
+    /// steer one.
+    pub(super) fn post_mail(&mut self, pane: PaneId, from: &str, log: &str, text: &str) {
         let seq = self.note_mail(pane, from, false, log);
         self.mailbox.push(protocol::Mail {
             seq,
             pane,
             from: from.to_owned(),
-            text,
+            text: crate::plain::lines(text),
             at: crate::persist::now(),
         });
     }
@@ -1164,7 +1166,7 @@ impl App {
                 continue;
             }
             if let Some(line) = self.take_digest(pane, Duration::ZERO) {
-                self.post_mail(pane, DIGEST_FROM, &line, line.clone());
+                self.post_mail(pane, DIGEST_FROM, &line, &line);
             }
         }
     }
@@ -2083,5 +2085,44 @@ mod tests {
             hold(false, false, false, Some(AgentState::Idle), true),
             None
         );
+    }
+
+    #[test]
+    fn a_note_to_the_keeper_has_no_control_characters() {
+        let note = super::last_paragraph("Done.\n\nred\u{1b}[201~\u{3}now").unwrap();
+        assert!(!note.chars().any(char::is_control), "{note:?}");
+    }
+    /// Whoever writes: no message presses a key in the terminal it is typed
+    /// into, or in one it is read in later.
+    #[test]
+    fn a_message_has_no_control_characters() {
+        let (mut app, _events) = super::App::for_test();
+        let log = crate::testdir::root().join("message-steers");
+        let pane = crate::app::tests::stand_in("❯ ", &log);
+        app.panes.insert(0, pane);
+        let sent = protocol::Request::Message {
+            to: "0".into(),
+            text: "go on\u{1b}[201~\u{3}\n\nnow".into(),
+            from: "box:bee/0\n\u{1b}[A".into(),
+        };
+        app.request(sent).unwrap();
+        // This one waits its turn, for a hook to fetch.
+        app.post_mail(0, "review", "fix it", "fix \u{3}it");
+        assert_eq!(app.mailbox[0].text, "fix it");
+        for note in &app.mail_log {
+            let texts = [&note.peer, &note.text];
+            assert!(texts.iter().all(|t| !t.chars().any(char::is_control)));
+        }
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        let typed = loop {
+            let typed = std::fs::read_to_string(&log).unwrap_or_default();
+            if typed.contains("now") {
+                break typed;
+            }
+            assert!(std::time::Instant::now() < until, "got {typed:?}");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        let keys = typed.trim_end_matches(['\r', '\n']);
+        assert!(!keys.chars().any(char::is_control), "{typed:?}");
     }
 }
