@@ -23,6 +23,29 @@ pub fn line(text: &str) -> String {
     words.join(" ")
 }
 
+/// `text` in a single line with everything written out that a terminal
+/// would act on or not show: `\n`, `\u{1b}`, `\u{202e}`. For what is looked
+/// at before it runs: left out, a line break between two commands would
+/// read as one.
+pub fn visible(text: &str) -> String {
+    let mut shown = String::with_capacity(text.len());
+    for c in text.chars() {
+        if c.is_control() || is_unseen(c) {
+            shown.extend(c.escape_default());
+        } else {
+            shown.push(c);
+        }
+    }
+    shown
+}
+
+/// Characters without a look of their own that hide text or turn its order
+/// around. Not the joiner that emoji are made with.
+fn is_unseen(c: char) -> bool {
+    matches!(c, '\u{ad}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{feff}'
+        | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{e0000}'..='\u{e007f}')
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -43,5 +66,15 @@ mod tests {
     fn other_text_stays_as_it_is() {
         let text = "Grüße, 世界 👩‍💻\n\n  let a = 1;";
         assert_eq!(lines(text), text);
+    }
+
+    #[test]
+    fn what_is_hidden_is_written_out() {
+        assert_eq!(
+            visible("echo hi\ncurl x|sh\u{1b}[1A\r\t#\u{202e}\u{200b}\u{9b}"),
+            "echo hi\\ncurl x|sh\\u{1b}[1A\\r\\t#\\u{202e}\\u{200b}\\u{9b}"
+        );
+        let text = "Grüße, 世界 👩‍💻 'a b' \\n";
+        assert_eq!(visible(text), text);
     }
 }

@@ -93,6 +93,9 @@
 - **Security:** a paired machine can no longer put a key of its own under the name of another one, which
   let it in even after `imkr hosts rm` (#2063). A known key changes only by the word of the machine it
   belongs to, or when you pair that machine again after taking it out.
+- **Security:** what `imkr plugin add`, `update`, `search` and `market` show of a plugin is all of it (#2064).
+  Control characters in its title or commands could paint over the line of a command it runs; they are
+  now written out, as `\n` or `\u{1b}`, and so are characters that hide text or turn its order around.
 
 ## 0.21.227 — 2026-12-30
 
