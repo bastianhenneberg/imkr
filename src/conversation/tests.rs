@@ -812,12 +812,74 @@ fn a_cursor_that_is_too_old_or_not_ours_begins_anew() {
 
     // Another file in its place.
     let other = Transcript::new("cursor-other");
-    other.write(&json!({"type": "user", "uuid": "x", "message": {"content": "new"}}).to_string());
+    // Longer than the first, so that its length does not tell.
+    let text = "new ".repeat(1000);
+    other.write(&json!({"type": "user", "uuid": "x", "message": {"content": text}}).to_string());
     std::fs::rename(&other.path, &t.path).unwrap();
     read.refresh().unwrap();
     let replaced = read.since_cursor(&anew);
     assert!(replaced.fresh && replaced.id != anew.id);
     assert_eq!(ids(&replaced), ["x"]);
+}
+
+#[test]
+fn a_change_to_what_is_not_held_makes_cursors_begin_anew() {
+    let mut t = Transcript::new("cursor-missed");
+    t.calls("c1", "Bash", &json!({"command": "ls"}));
+    t.asked("one");
+    t.asked("two");
+    let limits = Limits {
+        entries: 2,
+        ..Limits::LIST
+    };
+    let mut read = t.read_with(limits);
+    let first = read.ask(&Query::default());
+    assert_eq!(ids(&first), ["l1", "l2"]);
+    // Whoever has the call from an earlier look still sees it running.
+    t.result("c1", "src", json!({}));
+    read.refresh().unwrap();
+    assert!(read.since_cursor(&first).fresh);
+}
+
+#[test]
+fn entries_of_one_line_are_not_parted_by_a_page() {
+    let mut t = Transcript::new("pages-line");
+    t.asked("go");
+    let mut read = t.read();
+    let first = read.ask(&Query::default());
+    let words = |text: &str| json!({"type": "text", "text": text});
+    t.line(json!({"type": "assistant", "message": {"content": [words("a"), words("b")]}}));
+    t.said("c", "end_turn");
+    read.refresh().unwrap();
+    let page = read.ask(&Query {
+        since: first.cursor,
+        limit: Some(1),
+        ..Query::default()
+    });
+    assert!(page.more);
+    assert_eq!(ids(&page), ["l1", "l1#1"]);
+    assert_eq!(ids(&read.since_cursor(&page)), ["l2"]);
+}
+
+#[test]
+fn news_is_what_the_last_page_did_not_have() {
+    let mut t = Transcript::new("news");
+    t.asked("go");
+    let mut read = t.read();
+    let shown = |page: Page| Shown {
+        source: Source::Transcript,
+        page,
+        ..Shown::default()
+    };
+    let first = shown(read.ask(&Query::default()));
+    assert!(first.is_news(None) && first.begins_anew(None));
+    let same = shown(read.since_cursor(&first.page));
+    assert!(!same.is_news(Some(&first)));
+    // A call changes neither the turn nor the answer.
+    t.calls("c1", "Bash", &json!({"command": "ls"}));
+    read.refresh().unwrap();
+    let next = shown(read.since_cursor(&same.page));
+    assert!(next.is_news(Some(&same)) && !next.begins_anew(Some(&same)));
 }
 
 #[test]

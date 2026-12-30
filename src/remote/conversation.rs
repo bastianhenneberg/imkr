@@ -81,7 +81,7 @@ pub(super) fn live(
 
 /// What a stream sent last, and when.
 struct Told {
-    shown: Shown,
+    shown: Option<Shown>,
     problem: Option<String>,
     at: Instant,
 }
@@ -89,7 +89,7 @@ struct Told {
 impl Default for Told {
     fn default() -> Self {
         Self {
-            shown: Shown::default(),
+            shown: None,
             problem: None,
             at: Instant::now(),
         }
@@ -105,16 +105,18 @@ impl Told {
         query: &mut Query,
         out: &mut impl Write,
     ) -> std::io::Result<bool> {
+        let mut more = false;
         match answer {
             Ok(shown) => {
                 self.problem = None;
                 query.since.clone_from(&shown.page.cursor);
-                if shown.is_news(&self.shown) {
+                if shown.is_news(self.shown.as_ref()) {
                     let data = serde_json::to_string(&shown).map_err(std::io::Error::other)?;
                     write!(out, "event: conversation\ndata: {data}\n\n")?;
                     self.at = Instant::now();
                 }
-                self.shown = shown;
+                more = shown.page.more;
+                self.shown = Some(shown);
             }
             Err(e) => {
                 let said = format!("{e:#}");
@@ -124,14 +126,13 @@ impl Told {
                     self.at = Instant::now();
                     self.problem = Some(said);
                 }
-                return Ok(false);
             }
         }
         if self.at.elapsed() >= WATCH_HEARTBEAT {
             out.write_all(b":\n\n")?;
             self.at = Instant::now();
         }
-        Ok(self.shown.page.more)
+        Ok(more)
     }
 }
 
@@ -165,7 +166,7 @@ fn wanted(asked: &HashMap<String, String>) -> Option<(Result<Place>, Query)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::conversation::Page;
+    use crate::conversation::{Page, Source};
 
     fn told(told: &mut Told, answer: Result<Shown>, query: &mut Query) -> String {
         let mut out = Vec::new();
@@ -177,6 +178,7 @@ mod tests {
     fn a_stream_sends_only_news_and_goes_on_from_its_cursor() {
         let shown = |fresh: bool, cursor: &str, state: &str| Shown {
             state: Some(state.into()),
+            source: Source::Transcript,
             page: Page {
                 fresh,
                 cursor: Some(cursor.into()),
@@ -204,5 +206,18 @@ mod tests {
             "event: problem\ndata: {\"error\":\"no pane 3\"}\n\n"
         );
         assert_eq!(told(&mut stream, gone(), &mut query), "", "said once");
+
+        // Off the screen the same words are told once as well.
+        let screen = || Shown {
+            source: Source::Screen,
+            page: Page {
+                fresh: true,
+                ..Page::default()
+            },
+            ..Shown::default()
+        };
+        let first = told(&mut stream, Ok(screen()), &mut query);
+        assert!(first.contains("\"screen\""), "{first}");
+        assert_eq!(told(&mut stream, Ok(screen()), &mut query), "");
     }
 }

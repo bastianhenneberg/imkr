@@ -49,16 +49,16 @@ pub fn conversation(args: &[String]) -> Result<()> {
     let place = place_of(address)?;
     let lines = if entry.is_some() { usize::MAX } else { LINES };
     let mut out = std::io::stdout().lock();
-    let mut before = Shown::default();
+    let mut before = None;
     loop {
         let shown = place.ask(&query)?;
         if json {
             // Without news a follower prints nothing.
-            if shown.is_news(&before) {
+            if shown.is_news(before.as_ref()) {
                 writeln!(out, "{}", serde_json::to_string(&shown)?)?;
             }
         } else {
-            for line in news(&before, &shown, lines) {
+            for line in news(before.as_ref(), &shown, lines) {
                 writeln!(out, "{line}")?;
             }
         }
@@ -70,7 +70,7 @@ pub fn conversation(args: &[String]) -> Result<()> {
         if !shown.page.more {
             std::thread::sleep(place.pause());
         }
-        before = shown;
+        before = Some(shown);
     }
 }
 
@@ -89,9 +89,9 @@ fn place_of(address: &str) -> Result<Place> {
 }
 
 /// The lines to print for `shown`, when `before` was printed last.
-fn news(before: &Shown, shown: &Shown, lines: usize) -> Vec<String> {
+fn news(before: Option<&Shown>, shown: &Shown, lines: usize) -> Vec<String> {
     let mut found = Vec::new();
-    if shown.page.fresh {
+    if shown.begins_anew(before) {
         found.push(head(shown));
     }
     for entry in &shown.page.entries {
@@ -99,7 +99,7 @@ fn news(before: &Shown, shown: &Shown, lines: usize) -> Vec<String> {
     }
     if shown.source == Source::Screen
         && let Some(answer) = &shown.page.answer
-        && before.page.answer.as_ref() != Some(answer)
+        && before.and_then(|b| b.page.answer.as_ref()) != Some(answer)
     {
         found.push("no transcript, the last words on its screen:".to_owned());
         found.extend(texts("", &answer.text, lines));
@@ -107,7 +107,7 @@ fn news(before: &Shown, shown: &Shown, lines: usize) -> Vec<String> {
     if let Some(asks) = shown
         .asks
         .as_ref()
-        .filter(|a| before.asks.as_ref() != Some(a))
+        .filter(|a| before.and_then(|b| b.asks.as_ref()) != Some(a))
     {
         found.extend(asks_lines(asks));
     }

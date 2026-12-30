@@ -2138,10 +2138,6 @@ fn route(here: &Here, request: &HttpRequest) -> Response {
             Some(device) => release(&request.body, &device.name),
             None => Response::error("401 Unauthorized", "not paired"),
         },
-        // Private like the pane it is from, and only for the same devices.
-        ("GET", "/api/conversation") if device.is_none() => {
-            Response::error("401 Unauthorized", "not paired")
-        }
         ("GET", "/api/conversation") => conversation::part(&request.query),
         ("POST", "/api/questions") if request.same_origin() => questions(&here.dir, &request.body),
         // An imkr before these answers 404: the app says it is too old.

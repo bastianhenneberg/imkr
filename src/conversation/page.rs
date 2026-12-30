@@ -60,14 +60,24 @@ pub struct Shown {
 }
 
 impl Shown {
-    /// Whether it tells whoever got `before` something new.
-    pub fn is_news(&self, before: &Self) -> bool {
+    /// Whether it tells whoever got `before` last something new.
+    pub fn is_news(&self, before: Option<&Self>) -> bool {
+        let Some(before) = before else {
+            return true;
+        };
         let page = &self.page;
-        page.fresh
+        self.begins_anew(Some(before))
             || !page.entries.is_empty()
             || (&page.turn, &page.answer) != (&before.page.turn, &before.page.answer)
             || (&self.agent, &self.state) != (&before.agent, &before.state)
             || (&self.meta, &self.asks) != (&before.meta, &before.asks)
+    }
+
+    /// Whether what was told until `before` counts no more. Off the screen
+    /// every answer is a whole one, and only the first begins something.
+    pub fn begins_anew(&self, before: Option<&Self>) -> bool {
+        let changed = before.is_none_or(|before| before.source != self.source);
+        changed || (self.page.fresh && self.source == Source::Transcript)
     }
 }
 
