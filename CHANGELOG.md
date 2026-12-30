@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.226 — 2026-12-30
 
 - What builds where (#12153): `imkr builds` shows the heavy runs of a build tool per machine and
   slot, how long each still takes, what waits, the load and how the last runs ended. `--status` is
