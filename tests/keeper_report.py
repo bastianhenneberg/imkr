@@ -36,8 +36,11 @@ tty.setraw(0)
 buf = ''; transcript = ['Fake Claude ready']; accepted = []; hooked = []
 working_until = None; working_on = ''; spinner = False; turns = []; jobs = False
 def save():
-    (root/'observed.json').write_text(json.dumps(
+    # Renamed into place: read while it is written, it would be empty, and
+    # an agent at work taken for one at rest.
+    (root/'observed.tmp').write_text(json.dumps(
         {'accepted': accepted, 'hooked': hooked, 'input': buf, 'working': working_until is not None}))
+    (root/'observed.tmp').replace(root/'observed.json')
 def hook(state, event, **more):
     payload = dict(hook_event_name=event, session_id='session-'+name, **more)
     out = subprocess.run([imkr, 'status', state], input=json.dumps(payload),
