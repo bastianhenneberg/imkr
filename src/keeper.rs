@@ -1245,7 +1245,10 @@ fn start_once(spawn: &Spawn, host: Option<&str>, id: &str) -> Result<()> {
         claim.begin()?;
     }
     let spawned = start_bee(spawn, host)?;
-    claim.finish(&spawned)?;
+    // The bee runs: that has to be told and recorded whatever the disk says.
+    if let Err(e) = claim.finish(&spawned) {
+        eprintln!("the bee runs, but a call with request {id} again will not bring it back: {e:#}");
+    }
     finish_spawn(spawn, spawned, false)
 }
 

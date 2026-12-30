@@ -153,6 +153,9 @@ pub struct HandoverPane {
     /// The turns its agent ended, see `Pane::turns`.
     #[serde(default)]
     pub turns: u64,
+    /// See `Pane::failed_turn`.
+    #[serde(default)]
+    pub failed_turn: Option<u64>,
     /// The terminal title the program set, see `Pane::title`.
     #[serde(default)]
     pub title: Option<String>,

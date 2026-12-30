@@ -1351,6 +1351,9 @@ impl App {
             "machine": protocol::machine_name(),
             "notes": notes,
             "waiting": waiting,
+            // Tells a server started again after a crash from this one,
+            // also after an update: `imkr msg --wait`.
+            "server": std::process::id(),
         }))
     }
 

@@ -301,6 +301,26 @@ fn a_prompt_typed_while_the_agent_works_joins_the_turn() {
     ));
 }
 
+/// `imkr msg --wait` goes by it: words said before the stop are no answer,
+/// and neither is what the agent says to the next prompt.
+#[test]
+fn a_turn_the_user_stopped_is_told_by_its_message() {
+    let mut t = Transcript::new("stopped");
+    t.asked("something else");
+    t.said("Something.", "end_turn");
+    t.asked(MESSAGE);
+    t.said("Looking.", "tool_use");
+    assert!(!t.read().stopped(MESSAGE, START));
+    let interrupted = json!([{"type": "text", "text": "[Request interrupted by user]"}]);
+    t.line(json!({"type": "user", "message": {"content": interrupted}}));
+    assert!(t.read().stopped(MESSAGE, START));
+    t.asked("and now");
+    t.said("Now this.", "end_turn");
+    let read = t.read();
+    assert!(read.stopped(MESSAGE, START));
+    assert!(!read.stopped("and now", START) && !read.stopped("something else", START));
+}
+
 #[test]
 fn an_interrupted_turn_stops_with_its_calls() {
     let mut t = Transcript::new("interrupted");

@@ -546,12 +546,14 @@ it is what the screen shows. Everything else goes to stderr, so a script can use
 | Exit code | What happened | stdout |
 |---|---|---|
 | 0 | the agent is done | its answer |
-| 1 | it failed or ended, the message did not arrive, or 30 minutes passed | nothing |
+| 1 | it failed or ended, you stopped it (Esc), the message did not arrive, no agent is there, or 30 minutes passed | nothing |
 | 2 | it asks something and waits for you | the question |
 
 On another machine it is the same, over ssh. If that connection breaks while waiting, `imkr msg`
-says that the message is there and does not send it again. A message that went into the outbox, to
-a contact or onto a keeper's board has no answer to wait for: exit 1, and the reason on stderr.
+says that the message is there and does not send it again. A message that is still queued goes on
+being waited for, also when it is overdue; if `imkr msg` gives up first, it says so: sent again, it
+would come twice. A message that went into the outbox, to a contact or onto a keeper's board has no
+answer to wait for: exit 1, and the reason on stderr.
 
 ### How a message reaches an agent
 

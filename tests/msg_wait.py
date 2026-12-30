@@ -15,6 +15,12 @@ of its own:
     jobs     an agent that leaves jobs running is waited for until it ends
     lost     its server is killed while it works: said, exit 1
     update   `imkr update` while waiting changes nothing
+    shell    a pane without an agent: the message waits, that is no answer
+    following the next turn, begun at once, asks something
+    stopped  the user stops the turn with Esc, and then asks something else
+    queued   overdue behind a long turn, but still on its way
+    revived  its server is killed and back within a moment
+    requeued the same, with the message not yet taken
     silent   an agent without hooks: its state is watched, the screen read
     request  the same request id twice, twice at once, and for another name
     there    all of it on another machine, and a connection that breaks
@@ -71,6 +77,16 @@ FAKE = patched(FAKE, "        hooked.append(got.get('reason', '')); saw('hook', 
                "        write(type='user', isMeta=True, message={'content': 'Stop hook feedback:\\n' + hooked[-1]})\n")
 FAKE = patched(FAKE, "    working_until = time.monotonic() + (900 if 'LONG' in whole + text else 3)\n",
                "    working_until = time.monotonic() + (.05 if 'FAST' in whole + text else 8 if 'SLOW' in text else 3)\n")
+
+
+# Esc: Claude Code ends the turn and no hook says so.
+FAKE = patched(FAKE, "        if what == 'finish':\n            finish()\n",
+               "        if what == 'finish':\n            finish()\n"
+               "        if what == 'esc':\n"
+               "            working_until = None; transcript.append('Interrupted by user')\n"
+               "            write(type='user', message={'content': [{'type': 'text',\n"
+               "                  'text': '[Request interrupted by user]'}]})\n"
+               "            draw(); save()\n")
 
 
 def ask(world, address, text, timeout=45, binary=None):
@@ -158,6 +174,109 @@ def update(world):
     replacing.join()
     check('update: the server is replaced meanwhile, the answer comes all the same',
           code == 0 and 'SLOW-FRAGE' in out and said == [0] * 4, (code, out, err, said))
+
+
+def meanwhile(what):
+    thread = threading.Thread(target=what, daemon=True)
+    thread.start()
+    return thread
+
+
+def shell(world):
+    world.start('shell')
+    world.cli('-s', 'shell', 'new', '--', '/bin/sh', '-i')
+    panes = json.loads(world.cli('-s', 'shell', 'list', '--json').stdout)
+    pane = next(p['pane'] for p in panes if p.get('program') != 'claude')
+    code, out, err = ask(world, f'{MACHINE}:shell/{pane}', 'FRAGE-AN-SHELL', timeout=60)
+    check('shell: nobody there to answer: exit 1, and said that the message waits',
+          (code, out) == (1, '') and 'waits there' in err, (code, out, err))
+
+
+def following(world):
+    address = world.start('following')
+
+    def other():
+        world.until(lambda: world.working('following'), 30)
+        world.cli('msg', address, 'ANDERE FAST ASK')
+    meanwhile(other)
+    code, out, err = ask(world, address, 'SLOW-MEINE')
+    check('following: the question of the next turn is not taken for the answer',
+          code == 0 and out.startswith('ANTWORT-1 auf SLOW-MEINE\n'), (code, out, err))
+
+
+def stopped(world):
+    address = world.start('stopped')
+
+    def esc():
+        world.until(lambda: world.working('stopped'), 30)
+        time.sleep(1)
+        world.do('stopped', 'esc')
+    meanwhile(esc)
+    code, out, err = ask(world, address, 'SLOW-MEINE')
+    check('stopped: Esc ends the wait: exit 1 and said', (code, out) == (1, '') and 'user stopped' in err,
+          (code, out, err))
+
+    address = world.start('hurried')
+
+    def esc_and_ask():
+        world.until(lambda: world.working('hurried'), 30)
+        time.sleep(1)
+        world.do('hurried', 'esc')
+        world.until(lambda: not world.working('hurried'), 5)
+        world.cli('-s', 'hurried', 'send', '--append', '--pane', address.split('/')[-1], 'FAST-ANDERES')
+    meanwhile(esc_and_ask)
+    code, out, err = ask(world, address, 'SLOW-MEINE')
+    check('stopped: the answer to the next prompt is not taken for this one\'s',
+          (code, out) == (1, '') and 'user stopped' in err and world.times('hurried', 'FAST-ANDERES') == 1,
+          (code, out, err, world.saw('hurried')))
+
+
+def queued(world):
+    world.env['IMKR_TEST_MAIL_OVERDUE'] = '4'
+    address = world.start('queued')
+    world.cli('msg', address, 'WARMUP')
+    world.until(lambda: world.times('queued', 'WARMUP') == 1, 30)
+    world.rest('queued')
+    world.cli('msg', address, 'SLOW-VORHER')
+    world.until(lambda: world.working('queued'), 30)
+    code, out, err = ask(world, address, 'FRAGE-SPAET', timeout=60)
+    check('queued: overdue behind a long turn, it is waited for all the same, and said',
+          code == 0 and 'FRAGE-SPAET' in out and 'do not send it again' in err, (code, out, err))
+    check('queued: it went there once', world.times('queued', 'FRAGE-SPAET') == 1, world.saw('queued'))
+
+
+def revived(world):
+    address = world.start('revived')
+    time.sleep(2.5)
+
+    def crash():
+        world.until(lambda: world.working('revived'), 30)
+        time.sleep(3)
+        world.crash('revived')
+        world.cli('revive', 'revived')
+    meanwhile(crash)
+    code, out, err = ask(world, address, 'SLOW-MEINE')
+    check('revived: its server is another one before anybody noticed: exit 1 and said',
+          (code, out) == (1, '') and 'started again' in err, (code, out, err))
+
+
+def requeued(world):
+    address = world.start('requeued')
+    world.cli('msg', address, 'WARMUP')
+    world.until(lambda: world.times('requeued', 'WARMUP') == 1, 30)
+    world.rest('requeued')
+    world.cli('msg', address, 'SLOW-VORHER')
+    world.until(lambda: world.working('requeued'), 30)
+
+    def crash():
+        time.sleep(1.5)
+        world.crash('requeued')
+        world.cli('revive', 'requeued')
+    meanwhile(crash)
+    code, out, err = ask(world, address, 'FRAGE-WARTET', timeout=90)
+    check('requeued: still queued when its server was killed, it is waited for and answered',
+          code == 0 and 'FRAGE-WARTET' in out and world.times('requeued', 'FRAGE-WARTET') == 1,
+          (code, out, err, world.saw('requeued')))
 
 
 def silent(world):
@@ -296,7 +415,7 @@ def there(world):
         check('there: once it is known here, nobody is asked there', calls('spawn bee') == 2, calls('spawn bee'))
 
 
-CASES = [turns, jobs, lost, update, silent, request, there]
+CASES = [turns, jobs, lost, update, shell, following, stopped, queued, revived, requeued, silent, request, there]
 
 
 def side_by_side(binary):

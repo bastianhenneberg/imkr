@@ -337,8 +337,9 @@ const PROMPT_EVENT: &str = "UserPromptSubmit";
 const START_EVENT: &str = "SessionStart";
 
 /// The hook events with which an agent says its turn is over
-/// (`Pane::turns`).
-const END_EVENTS: &[&str] = &["Stop", "StopFailure"];
+/// (`Pane::turns`): done, or failed.
+const END_EVENT: &str = "Stop";
+const FAIL_EVENT: &str = "StopFailure";
 
 /// The account `tool:name` of this machine's store with the store, if
 /// it is logged in.
@@ -413,8 +414,13 @@ impl App {
                 if event.as_deref() == Some(PROMPT_EVENT) {
                     p.note_prompt(prompt);
                 }
-                if event.is_some_and(|event| END_EVENTS.contains(&event.as_str())) {
-                    p.turns += 1;
+                match event.as_deref() {
+                    Some(END_EVENT) => p.turns += 1,
+                    Some(FAIL_EVENT) => {
+                        p.turns += 1;
+                        p.failed_turn = Some(p.turns);
+                    }
+                    _ => {}
                 }
                 if session.is_some() {
                     p.session = session;
@@ -934,6 +940,7 @@ impl App {
             // As its agent reads it: what `imkr msg --wait` finds the
             // answer by.
             "delivered": delivered,
+            "server": std::process::id(),
         }))
     }
 
@@ -1015,6 +1022,7 @@ impl App {
                     // `imkr msg --wait`: the turns it said it ended, its
                     // conversation to read the answer in, and why it failed.
                     "turns": pane.turns,
+                    "failed_turn": pane.failed_turn,
                     "transcript": pane.transcript,
                     "failure": (self.shown_state(id) == Some(AgentState::Failed)
                         || pane.reported == Some(AgentState::Failed))

@@ -143,21 +143,39 @@ impl Conversation {
     /// several times the latest counts. `None` when the agent was not given
     /// it, or has said nothing yet.
     pub fn answer_to(&self, text: &str, since_ms: u64) -> Option<Answer> {
+        self.held.answer_in(self.turn_with(text, since_ms)?)
+    }
+
+    /// Whether the user stopped the turn the message was part of (Esc); the
+    /// message is told as for `answer_to`.
+    pub fn stopped(&self, text: &str, since_ms: u64) -> bool {
+        let interrupted = What::Note {
+            note: NoteKind::Interrupted,
+            text: String::new(),
+        };
+        self.turn_with(text, since_ms).is_some_and(|turn| {
+            let mut entries = self.held.kept().iter().map(|kept| &kept.entry);
+            entries.any(|entry| entry.turn == turn && entry.what == interrupted)
+        })
+    }
+
+    /// The turn the message `text` was part of, given at `since_ms` or
+    /// later.
+    fn turn_with(&self, text: &str, since_ms: u64) -> Option<&str> {
         // The caller may know the second only.
         let since = since_ms / 1000 * 1000;
         // Delivered without what could steer a terminal.
         let sought = told::messages(&crate::plain::lines(text), By::User).pop()?;
         let asked = self.held.kept().iter().rev().map(|kept| &kept.entry);
-        let turn = asked
+        asked
             .filter(|entry| entry.at >= since && !entry.gone)
             .find_map(|entry| match &entry.what {
                 What::Prompt { address, text, .. } => {
                     let same = sought.is(address.as_deref(), text);
-                    same.then_some(&entry.turn)
+                    same.then_some(entry.turn.as_str())
                 }
                 _ => None,
-            })?;
-        self.held.answer_in(turn)
+            })
     }
 }
 

@@ -450,6 +450,9 @@ pub struct Pane {
     /// `StopFailure` hooks). Counts up only: whoever waits for the end of a
     /// turn sees one that was over before they looked (`imkr msg --wait`).
     pub turns: u64,
+    /// Which of them ended last in a failure, counted by `turns`: the state
+    /// shown may be the next turn's.
+    pub failed_turn: Option<u64>,
     /// Why its hook said the agent failed, e.g. "limit reached".
     pub failure: Option<String>,
     /// The agent's session id from its hooks, e.g. for `claude --resume`.
@@ -788,6 +791,7 @@ impl Pane {
         pane.asks.clone_from(&from.asks);
         pane.transcript.clone_from(&from.transcript);
         pane.turns = from.turns;
+        pane.failed_turn = from.failed_turn;
         // Mail its agent has not shown it acted on travels, unlike
         // `takes_mail`: dropping it would drop a message.
         pane.handed.clone_from(&from.handed);
@@ -840,6 +844,7 @@ impl Pane {
             asks: self.asks.clone(),
             transcript: self.transcript.clone(),
             turns: self.turns,
+            failed_turn: self.failed_turn,
             title: parser.screen().title(),
             remote: self.remote_agent(),
             takes_mail: self.takes_mail,
@@ -886,6 +891,7 @@ impl Pane {
             addressed: Cell::new(false),
             submitted: Vec::new(),
             turns: 0,
+            failed_turn: None,
             draft: Cell::new(None),
             draft_length: Cell::new(Some(0)),
             keyed: Cell::new(None),
