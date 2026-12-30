@@ -11,6 +11,11 @@ use crate::protocol::{self, Request};
 
 use super::{ask, wait_for_enter};
 
+/// Prints a row with words from plugin files, a catalog or a repository.
+fn say(row: &str) {
+    println!("{}", crate::plain::visible(row));
+}
+
 /// `imkr plugins`: the plugins and what is wrong with broken files.
 #[expect(
     clippy::unnecessary_wraps,
@@ -20,7 +25,7 @@ pub fn plugins() -> Result<()> {
     let (plugins, broken) = crate::plugin::load();
     let dir = crate::plugin::dir();
     if let Some(dir) = &dir {
-        println!("plugins in {}", dir.display());
+        say(&format!("plugins in {}", dir.display()));
     }
     if plugins.is_empty() && broken.is_empty() {
         println!("none yet");
@@ -31,10 +36,13 @@ pub fn plugins() -> Result<()> {
         let from = sources
             .get(&plugin.name)
             .map_or_default(|s| format!("  (from {s})"));
-        println!("  {:<16} {:<10} {}{from}", plugin.name, key, plugin.command);
+        say(&format!(
+            "  {:<16} {:<10} {}{from}",
+            plugin.name, key, plugin.command
+        ));
     }
     for file in &broken {
-        println!("  {:<16} broken: {}", file.name, file.problem);
+        say(&format!("  {:<16} broken: {}", file.name, file.problem));
     }
     Ok(())
 }
@@ -106,7 +114,7 @@ pub fn plugin(args: &[String]) -> Result<()> {
                     continue;
                 }
                 let linked = crate::plugin::link_source(&dir, &root)?;
-                println!("{}:", source.name);
+                say(&format!("{}:", source.name));
                 report_linked(&linked);
             }
             reload_plugins();
@@ -123,7 +131,7 @@ pub fn plugin(args: &[String]) -> Result<()> {
                 std::fs::remove_dir_all(source.clone_dir(&dir)).ok();
             }
             crate::plugin::save_sources(&dir, &sources)?;
-            println!("removed {}: {}", source.name, removed.join(", "));
+            say(&format!("removed {}: {}", source.name, removed.join(", ")));
             reload_plugins();
             Ok(())
         }
@@ -154,7 +162,7 @@ fn add(dir: &Path, sources: &mut Vec<crate::plugin::Source>, given: &str, yes: b
     }
     let (found, skipped) = crate::plugin::read_source(&root);
     for (name, problem) in &skipped {
-        println!("not a plugin: {name}: {problem}");
+        say(&format!("not a plugin: {name}: {problem}"));
     }
     if found.is_empty() {
         if git {
@@ -162,10 +170,10 @@ fn add(dir: &Path, sources: &mut Vec<crate::plugin::Source>, given: &str, yes: b
         }
         bail!("{given} has no plugin files (*.toml in plugins/ or at its top)");
     }
-    println!("{} brings, to run on this machine:", source.name);
+    say(&format!("{} brings, to run on this machine:", source.name));
     for (plugin, _) in &found {
         for line in crate::plugin::describe(plugin) {
-            println!("  {line}");
+            say(&format!("  {line}"));
         }
     }
     if !yes && !ask("Add these plugins?")? {
@@ -214,7 +222,7 @@ fn catalog_offers(dir: &Path) -> Result<Vec<Offer>> {
                     });
                 }
             }
-            Err(e) => eprintln!("{given}: {e}"),
+            Err(e) => eprintln!("{given}: {}", crate::plain::visible(&format!("{e:#}"))),
         }
     }
     Ok(offers)
@@ -228,13 +236,13 @@ fn print_offers(offers: &[&Offer], sources: &[crate::plugin::Source]) {
         } else {
             ""
         };
-        println!(
+        say(&format!(
             "{:>3}  {:<width$}  {}{added}  ({})",
             i + 1,
             offer.entry.name,
             offer.entry.description,
             offer.catalog
-        );
+        ));
     }
 }
 
@@ -262,7 +270,7 @@ fn market(dir: &Path) -> Result<()> {
         let offers = match catalog_offers(dir) {
             Ok(offers) => offers,
             Err(e) => {
-                println!("{e:#}");
+                println!("{}", crate::plain::lines(&format!("{e:#}")));
                 wait_for_enter();
                 return Ok(());
             }
@@ -289,7 +297,7 @@ fn market(dir: &Path) -> Result<()> {
         };
         println!();
         if let Err(e) = plugin(&["add".to_owned(), name]) {
-            println!("{e:#}");
+            println!("{}", crate::plain::lines(&format!("{e:#}")));
         }
         println!();
     }
@@ -310,13 +318,13 @@ fn update_clone(source: &crate::plugin::Source, root: &Path, yes: bool) -> Resul
         .status
         .success()
     {
-        println!("{}: could not fetch {}", source.name, source.from);
+        say(&format!("{}: could not fetch {}", source.name, source.from));
         return Ok(false);
     }
     let head = git(&["rev-parse", "HEAD"])?.stdout;
     let fetched = git(&["rev-parse", "FETCH_HEAD"])?.stdout;
     if head == fetched {
-        println!("{}: up to date", source.name);
+        say(&format!("{}: up to date", source.name));
         return Ok(false);
     }
     // What the new version runs, read without checking it out yet.
@@ -325,7 +333,10 @@ fn update_clone(source: &crate::plugin::Source, root: &Path, yes: bool) -> Resul
     let in_plugins = tree
         .lines()
         .any(|f| f.starts_with("plugins/") && is_toml(f));
-    println!("{} has a new version; its plugins run:", source.name);
+    say(&format!(
+        "{} has a new version; its plugins run:",
+        source.name
+    ));
     for file in tree.lines().filter(|f| {
         is_toml(f)
             && if in_plugins {
@@ -346,10 +357,10 @@ fn update_clone(source: &crate::plugin::Source, root: &Path, yes: bool) -> Resul
             ..plugin
         };
         for line in crate::plugin::describe(&plugin) {
-            println!("  {line}");
+            say(&format!("  {line}"));
         }
     }
-    if !yes && !ask(&format!("Update {}?", source.name))? {
+    if !yes && !ask(&format!("Update {}?", crate::plain::visible(&source.name)))? {
         return Ok(false);
     }
     if !git(&["reset", "--quiet", "--hard", "FETCH_HEAD"])?
@@ -369,13 +380,15 @@ fn report_linked(linked: &crate::plugin::Linked) {
         } else {
             ", but its program is missing here"
         };
-        println!("  plugin {}{key}{missing}", plugin.name);
+        say(&format!("  plugin {}{key}{missing}", plugin.name));
     }
     for name in &linked.taken {
-        println!("  {name}: left out, a plugin of that name is there already");
+        say(&format!(
+            "  {name}: left out, a plugin of that name is there already"
+        ));
     }
     for name in &linked.gone {
-        println!("  {name}: removed, it is no longer there");
+        say(&format!("  {name}: removed, it is no longer there"));
     }
 }
 

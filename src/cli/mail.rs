@@ -36,7 +36,7 @@ pub fn mail(args: &[String]) -> Result<()> {
             writeln!(out, "{state}")?;
         } else {
             for line in mail_lines(&state, &mut seen, &mut waiting, first) {
-                writeln!(out, "{line}")?;
+                writeln!(out, "{}", crate::plain::row(&line))?;
             }
         }
         if out.flush().is_err() || !follow {

@@ -580,7 +580,18 @@ pub(crate) fn take_placed(args: &mut Vec<String>) -> Result<Placed> {
     Ok(Placed { host, session })
 }
 
-fn main() -> Result<()> {
+fn main() -> std::process::ExitCode {
+    match run() {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        // It may quote another machine or a program.
+        Err(e) => {
+            eprintln!("Error: {}", plain::output(&format!("{e:?}")));
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> Result<()> {
     // Before anything can replace the binary: macOS has no other way to
     // tell later that it was (`client::reexec_if_replaced`).
     platform::remember_exe();

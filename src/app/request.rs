@@ -705,7 +705,10 @@ impl App {
     fn note(&mut self, pane: Option<PaneId>, text: Option<String>) -> Reply {
         let id = pane.unwrap_or(self.ws.focus);
         let pane = self.panes.get_mut(&id).ok_or(format!("no pane {id}"))?;
-        if let Some(text) = text.map(|t| t.trim().to_owned()).filter(|t| !t.is_empty()) {
+        if let Some(text) = text
+            .map(|t| plain::lines(&t).trim().to_owned())
+            .filter(|t| !t.is_empty())
+        {
             pane.notes.push(crate::persist::Note { text, sent: false });
         }
         Ok(serde_json::json!({ "pane": id, "notes": pane.notes }))
@@ -733,7 +736,7 @@ impl App {
         match edit {
             None => {}
             Some(NoteEdit::Add { text }) => {
-                let text = text.trim().to_owned();
+                let text = plain::lines(&text).trim().to_owned();
                 if text.is_empty() {
                     return Err("an empty note".into());
                 }
@@ -1296,6 +1299,7 @@ mod tests {
             ]
         );
         assert!(edit(add("   ")).is_err(), "an empty note");
+        assert!(edit(add("\u{1b}\u{7}")).is_err(), "nothing to read in it");
         // The note at 0 is another one than the phone saw there.
         let stale = edit(Some(NoteEdit::Remove {
             index: 0,

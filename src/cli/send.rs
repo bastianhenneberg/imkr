@@ -47,7 +47,7 @@ pub fn send(args: &[String]) -> Result<()> {
     let append = take_flag(&mut rest, "--append");
     let clear = take_flag(&mut rest, "--clear");
     let stdin = take_flag(&mut rest, "--stdin");
-    let given = take_value(&mut rest, "--from")?;
+    let given = super::take_from(&mut rest)?;
     // Not in the usage on purpose: the board and `imkr remote` pass it when they
     // type the user's answer on another machine over ssh, where the answer
     // would otherwise count as an agent's and be refused at a rights question.

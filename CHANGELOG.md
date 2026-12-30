@@ -76,6 +76,44 @@
 - `imkr hosts pair` starts while `imkr remote` runs: both wanted port 4658, pairing takes 4659 now (#2056).
 - Plugins and catalogs are fetched over HTTPS, ssh or from a local path only, `http://` and `git://` are
   refused; `imkr upgrade` and `install.sh` follow no redirect away from HTTPS.
+- **Security:** a file that is only printed no longer runs a command in the shell of its pane (#2061). With
+  images on and a terminal that shows them (kitty, Ghostty, WezTerm), imkr answered a question about an
+  image with the program's own words, typed into the pane, Enter included. The answer holds
+  numbers only now, and what an image sends on to your terminal holds nothing but the image.
+- **Security:** an `authorized_keys` with a comment in another encoding than UTF-8 (`Büro` in Latin-1)
+  keeps its lines (#2062). A pairing took it for empty and left only imkr's own lines, and the backup was
+  empty too. A file that cannot be read is left alone now, imkr says so, and `imkr hosts rm`
+  fails instead of claiming the machine is out.
+- **Security:** nobody writes escape sequences into the log of `imkr remote` any more (#2064). Whoever
+  reached its port could, without being paired.
+- **Security:** a machine taken out with `imkr hosts rm` cannot come back by its own word (#2063). It only
+  had to tell a third machine that it is there before that one heard of the removal, or date its
+  entry in the future, and every machine let it in again. The register now keeps when a
+  machine was let in, by a pairing or `imkr hosts add`, and a removal yields to nothing else; entries
+  dated more than five minutes ahead are refused. **Note:** a machine you add again on one that still
+  runs 0.21.227 or older stays out of the updated ones until that one is updated too.
+- **Security:** a paired machine can no longer put a key of its own under the name of another one, which
+  let it in even after `imkr hosts rm` (#2063). A known key changes only by the word of the machine it
+  belongs to, or when you pair that machine again after taking it out.
+- **Security:** what `imkr plugin add`, `update`, `search` and `market` show of a plugin is all of it (#2064).
+  Control characters in its title or commands could paint over the line of a command it runs; they are
+  now written out, as `\n` or `\u{1b}`, and so are characters that hide text or turn its order around.
+- **Security:** an agent can no longer write to another one as the user (#2065). `imkr msg`, `send` and `spawn`
+  refuse `--from "the user …"` from inside a pane, and so do `imkr answer reply` and `imkr question
+  answer --by`, which pass on your words from a phone. A paired machine speaks only for the user at that
+  machine. The list of what you asked and were answered takes a message for yours by its own header
+  only, no longer by one quoted in an agent's message.
+- **Security:** names and texts of agents, folders and other machines no longer reach your terminal with
+  escape sequences in them (#2064): the question and answer boards, notes, and the lists of `imkr ls`,
+  `list`, `agents`, `hosts`, `hive`, `archive`, `worktree` and `connect`. They are cleaned when they come
+  in and once more when they are printed. The name of an agent shown from another machine counts only
+  if it can be one.
+- **Security:** what `imkr` prints of another machine's answer (`read`, `msg`, `mail`, `keeper`, `spawn`, `screen`
+  with a machine) and every error message is cleaned of escape sequences (#2064). An answer may be 64 MB
+  at most and must come within a minute, five where an agent starts there, fifteen for an upgrade.
+  `imkr msg` to a machine that does not answer in time says that it is not known whether the message
+  arrived; it is not sent again, so that it does not come twice. A notification's title that begins with
+  `-` is no option of `notify-send` any more.
 
 ## 0.21.227 — 2026-12-30
 

@@ -1916,7 +1916,14 @@ impl Response {
 /// A line for the log (stderr, `<state>/remote.log` when in the background),
 /// with the time and who asked.
 pub(crate) fn log(peer: &str, text: &str) {
-    eprintln!("{} {peer} {text}", stamp());
+    eprintln!("{}", log_line(&stamp(), peer, text));
+}
+
+/// A line of the log. What a stranger sent may be in it (the path of a
+/// request nobody let in), and the log is read in a terminal (#2064).
+fn log_line(at: &str, peer: &str, text: &str) -> String {
+    let (peer, text) = (crate::plain::line(peer), crate::plain::line(text));
+    format!("{at} {peer} {text}")
 }
 
 /// Now as local date and time, for the log.
@@ -2778,7 +2785,7 @@ const SSH_START_WITHIN: Duration = Duration::from_secs(180);
 
 /// `imkr args…` on `host` through ssh, within `SSH_WITHIN`.
 fn ssh_output(host: &str, args: &[&str], input: &str) -> Result<String> {
-    crate::client::remote_output_within(host, args, input, Some(SSH_WITHIN))
+    crate::client::remote_output_within(host, args, input, SSH_WITHIN)
 }
 
 /// Whether `host` is one of the machines this one reaches.
@@ -2925,7 +2932,7 @@ fn start(body: &[u8], device: &str) -> Response {
                 host,
                 &args,
                 message.as_deref().unwrap_or(""),
-                Some(SSH_START_WITHIN),
+                SSH_START_WITHIN,
             )
             .map_err(|e| older_there(host, e))?;
             let value: serde_json::Value = serde_json::from_str(out.trim())
@@ -6985,5 +6992,16 @@ b"}"#,
             drop(reader);
             client.join().unwrap();
         }
+    }
+
+    /// #2064: a stranger's request writes into the log without pairing.
+    #[test]
+    fn the_log_holds_no_sequence_of_a_stranger() {
+        let line = log_line(
+            "now",
+            "10.0.0.9",
+            "TLS: GET /\x1b]0;x\x07\u{9b}2J\r\nnow fake",
+        );
+        assert_eq!(line, "now 10.0.0.9 TLS: GET /]0;x2J now fake");
     }
 }

@@ -3,6 +3,7 @@
 use anyhow::{Context, Result, bail};
 
 use crate::client;
+use crate::plain::print_row;
 use crate::protocol::Request;
 
 use super::{take_flag, take_pane, take_value};
@@ -87,7 +88,7 @@ pub fn operator(args: &[String]) -> Result<()> {
     if json {
         println!("{}", serde_json::to_string_pretty(&found)?);
     } else {
-        println!("{}", found["machine"].as_str().unwrap_or_default());
+        print_row!("{}", found["machine"].as_str().unwrap_or_default());
     }
     Ok(())
 }
@@ -141,17 +142,17 @@ pub fn explain(args: &[String]) -> Result<()> {
         .flatten()
         .filter_map(|a| a.as_str())
         .collect();
-    println!("pane {pane}");
-    println!("  runs         {}", argv.join(" "));
+    print_row!("pane {pane}");
+    print_row!("  runs         {}", argv.join(" "));
     match e["agent"].as_str() {
-        Some(agent) => println!("  agent        {agent} ({} name)", text("known_by")),
+        Some(agent) => print_row!("  agent        {agent} ({} name)", text("known_by")),
         None => println!("  agent        none"),
     }
-    println!("  hooks said   {}", text("reported"));
-    println!("  quiet for    {} ms", text("quiet_ms"));
-    println!("  question     {}", text("question"));
-    println!("  state        {}", text("state"));
-    println!("  because      {}", text("why"));
+    print_row!("  hooks said   {}", text("reported"));
+    print_row!("  quiet for    {} ms", text("quiet_ms"));
+    print_row!("  question     {}", text("question"));
+    print_row!("  state        {}", text("state"));
+    print_row!("  because      {}", text("why"));
     Ok(())
 }
 
@@ -220,13 +221,13 @@ pub fn fleet(args: &[String]) -> Result<()> {
             by: None,
             base: Some(start.commit.clone()),
         })?;
-        println!(
+        print_row!(
             "{member}: window {} in {}",
             reply["window"],
             reply["dir"].as_str().unwrap_or_default()
         );
     }
-    println!("compare them with: imkr fleet {name} --diff");
+    print_row!("compare them with: imkr fleet {name} --diff");
     Ok(())
 }
 
@@ -255,10 +256,10 @@ fn fleet_diff(main: &std::path::Path, name: &str, base: &str) -> Result<()> {
         let Ok(crate::worktree::Info { dir, .. }) = crate::worktree::find(main, &member) else {
             break;
         };
-        println!("== {member}  ({})", dir.display());
+        print_row!("== {member}  ({})", dir.display());
         let commits = git(&dir, &["log", "--oneline", &format!("{start}..HEAD")])?;
         if !commits.is_empty() {
-            println!("{commits}");
+            println!("{}", crate::plain::lines(&commits));
         }
         let stat = git(&dir, &["diff", "--stat", &start])?;
         let new = git(&dir, &["ls-files", "--others", "--exclude-standard"])?;
@@ -266,16 +267,16 @@ fn fleet_diff(main: &std::path::Path, name: &str, base: &str) -> Result<()> {
             (true, true) if commits.is_empty() => println!("  no changes"),
             _ => {
                 if !stat.is_empty() {
-                    println!("{stat}");
+                    println!("{}", crate::plain::lines(&stat));
                 }
                 for file in new.lines() {
-                    println!(" {file} (new)");
+                    print_row!(" {file} (new)");
                 }
             }
         }
         println!();
     }
-    println!(
+    print_row!(
         "git -C <dir> diff {} shows one in full",
         &start[..start.len().min(12)]
     );

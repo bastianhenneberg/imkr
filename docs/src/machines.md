@@ -80,7 +80,7 @@ and nobody who installs imkr is to see them all.
 
 `imkr hosts rm NAME` takes a machine out everywhere: it leaves a removal with its time in the
 register, which travels like any entry, so the machine does not come back over the others.
-`imkr hosts add NAME`, on any machine, takes it back.
+`imkr hosts add NAME`, on any of your other machines, takes it back; so does pairing it again.
 
 ### Pairing a new machine
 
@@ -143,20 +143,39 @@ own key first and `~/.ssh/imkr` after it, so lines you set up by hand keep worki
 
 **Revoking.** `imkr hosts rm NAME` takes the machine's key out of `authorized_keys` here, and the
 removal travels with the register, so every other machine takes it out too. A machine whose key
-imkr removed cannot bring itself back: `imkr gate` knows which machine logged in, and that one's
-word does not undo its own removal. A key you also put in by hand stays; imkr says so.
+imkr removed cannot bring itself back. Only a later pairing or `imkr hosts add` undoes a removal,
+and that has a time of its own in the register: a machine that merely reports itself, however late,
+stays out, and what it says about having been let in does not count (`imkr gate` knows which machine
+logged in). It cannot run `hosts add` for itself on another machine either. Entries dated more than
+five minutes ahead are refused, so a machine whose clock runs that far ahead is not heard until its
+clock is right. Up to 0.21.227 a machine could undo its removal by telling a third one
+that it is there before that one had heard; if you took out a machine you do not trust, look at
+`imkr hosts` once more after the update. An imkr that old also does not know the time of letting in:
+a machine you add again **there** stays out of the updated ones until that one is updated too. A key
+you also put in by hand stays; imkr says so.
+
+What a machine brought in *before* you took it out stays: a paired machine may introduce new machines
+with their keys, that is how pairing once is enough. After taking out a machine you do not trust any
+more, look through `imkr hosts` and take out what you do not know.
 
 **What a paired machine may say.** Names, ids, accounts, addresses and keys that come with a register
 are checked before they are kept, and once more before a line of `authorized_keys` is written.
+A key that is known here changes only when that machine itself logs in with another one, or when you
+take it out and pair it again; no other machine can put a key of its own under its name.
 Versions up to 0.21.227 did not: a paired machine could send a key with line breaks in it and so
 get a line without `restrict` and `command=`, a login of its own, which `hosts rm` did not take out.
 If a machine you do not trust was ever paired, look through `~/.ssh/authorized_keys` for lines you
 did not write; imkr's own all start with `restrict,pty,command=`.
 
+A paired machine speaks for the user sitting at it, for nobody else: `imkr msg --from "the user at …"`
+is let through only with that machine's own name. Still, it can type into your agents with `imkr send`,
+and pass on the answers you give on a phone. Pair only machines you trust like this one.
+
 **Only its own lines.** imkr writes and removes only lines that end in `imkr:<machine id> NAME`.
 Every other line of `authorized_keys` stays byte for byte. Before the first change the file is
 copied to `~/.ssh/authorized_keys.imkr-backup`; it is written whole through a file beside it, mode
-0600. If a machine's key is already in a line of yours, imkr adds none (ssh takes the first line
+0600. A file that is there but cannot be read is left alone, and imkr says so: who gets in did not
+change then, also not by `hosts rm`. If a machine's key is already in a line of yours, imkr adds none (ssh takes the first line
 with a key, so a second, restricted one would change nothing).
 
 **What the restriction protects, and what not.** imkr's lines look like

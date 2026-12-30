@@ -590,9 +590,9 @@ fn ask_sessions(who: &str, what: &str) -> usize {
 fn screen_on(host: &str, what: &str, rest: &[String], opts: ScreenOptions) -> Result<()> {
     let (line, input) = remote_line(what, rest, &opts)?;
     let words: Vec<&str> = line.iter().map(String::as_str).collect();
-    let answer = client::remote_output(host, &words, &input)?;
+    let answer = client::remote_output_within(host, &words, &input, client::STARTS_WITHIN)?;
     if what != "shot" {
-        print!("{answer}");
+        print!("{}", crate::plain::output(&answer));
         return Ok(());
     }
     keep_remote_shot(host, &answer, opts)

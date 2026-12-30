@@ -475,13 +475,9 @@ fn read(socket: &Path, pane: PaneId) -> Result<Value> {
 }
 
 /// `text` as it may go to a terminal: another agent wrote it, so nothing in
-/// it steers the terminal, and no more than `MAX_ANSWER` of it. A tab stays,
-/// unlike in `plain::lines`: a script may read a table.
+/// it steers the terminal, and no more than `MAX_ANSWER` of it.
 fn cleaned(text: &str) -> String {
-    let mut clean: String = text
-        .chars()
-        .filter(|c| matches!(c, '\n' | '\t') || !c.is_control())
-        .collect();
+    let mut clean = crate::plain::output(text);
     if clean.len() > MAX_ANSWER {
         clean.truncate(clean.floor_char_boundary(MAX_ANSWER));
         clean.push_str("… [cut off]");

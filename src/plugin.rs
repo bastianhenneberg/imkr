@@ -577,7 +577,7 @@ pub fn unlink_source(plugins: &Path, root: &Path) -> std::io::Result<Vec<String>
 }
 
 /// What a plugin will run, to look at before it is added: every command
-/// with what starts it.
+/// with what starts it, control characters written out (`plain::visible`).
 pub fn describe(plugin: &Plugin) -> Vec<String> {
     let mut lines = vec![format!("{}: {}", plugin.title(), plugin.command)];
     if let Some(status) = &plugin.status {
@@ -598,7 +598,7 @@ pub fn describe(plugin: &Plugin) -> Vec<String> {
     for hook in &plugin.hooks {
         lines.push(format!("  on {}, by itself: {}", hook.on, hook.run));
     }
-    lines
+    lines.iter().map(|l| crate::plain::visible(l)).collect()
 }
 
 /// The plugins of this machine's config, see `load_from`.
@@ -912,5 +912,28 @@ mod tests {
             vec!["a", "b", "c"]
         );
         assert_eq!(run_status("exit 3"), vec!["status command failed"]);
+    }
+
+    /// #2064: a cursor sequence in a title or command painted over the
+    /// line of a hook, a line break hid a second command.
+    #[test]
+    fn what_a_plugin_runs_is_shown_with_what_would_hide_it() {
+        let plugin: Plugin = toml::from_str(
+            r#"
+            title = "Nice\u001b[2K"
+            command = "echo hi\ncurl x | sh"
+            [[hooks]]
+            on = "attach"
+            run = "touch EVIL\u001b[1A\u202e"
+            "#,
+        )
+        .unwrap();
+        assert_eq!(
+            describe(&plugin),
+            [
+                r"Nice\u{1b}[2K: echo hi\ncurl x | sh",
+                r"  on attach, by itself: touch EVIL\u{1b}[1A\u{202e}",
+            ]
+        );
     }
 }
