@@ -598,6 +598,42 @@ try:
     still = events_for(stream, 1.5)
     conn.close()
     check('watch: a pane that does not change is sent once', [e for e, _ in still] == ['screen'], still)
+
+    # The conversation of an agent, from the transcript its hooks name: a part, then live.
+    transcript = Path(folder) / 'transcript.jsonl'
+    def say(n, kind, **message):
+        with transcript.open('a') as file:
+            file.write(json.dumps({'type': kind, 'uuid': f'row-{n}', 'parentUuid': f'row-{n - 1}' if n else None,
+                                   'timestamp': f'2026-12-24T11:00:{n:02}.000Z', 'message': message}) + '\n')
+    say(0, 'user', content='what is new?')
+    cli('-s', 'work', 'status', 'working', '--pane', str(agent), '--agent', 'claude', stdin=json.dumps(
+        {'hook_event_name': 'UserPromptSubmit', 'session_id': 'talk', 'transcript_path': str(transcript)}))
+    place = f'session=work&pane={agent}'
+    def fetched(query, token=token):
+        conn = http.client.HTTPConnection('127.0.0.1', PORT, timeout=10)
+        conn.request('GET', f'/api/conversation?{query}', headers={'Authorization': f'Bearer {token}'})
+        reply = conn.getresponse()
+        return reply.status, json.loads(reply.read() or b'null')
+    status, talk = fetched(place)
+    check('conversation: what was asked, from the transcript', status == 200 and talk['source'] == 'transcript'
+          and [e.get('text') for e in talk['entries']] == ['what is new?'], (status, talk))
+    status, refused = fetched(place, token='0' * 64)
+    check('conversation: not for a device that is not paired', status == 401, (status, refused))
+    status, refused = fetched('session=work&pane=999')
+    check('conversation: a pane that is not there is refused', status == 409, (status, refused))
+    conn = socket.create_connection(('127.0.0.1', PORT), timeout=5)
+    conn.sendall(f'GET /api/conversation/live?{place}&since={talk.get("cursor")} HTTP/1.1\r\nHost: x\r\n'
+                 f'Authorization: Bearer {token}\r\n\r\n'.encode())
+    stream = conn.makefile('rb')
+    while stream.readline() not in (b'\r\n', b''):
+        pass
+    say(1, 'assistant', model='claude-opus-5-5', stop_reason='end_turn',
+        content=[{'type': 'text', 'text': 'Nothing much.'}])
+    live = [d for e, d in events_for(stream, 2.0) if e == 'conversation']
+    conn.close()
+    news = [entry.get('text') for d in live for entry in d['entries']]
+    check('conversation: live only what is new since the cursor', news == ['Nothing much.']
+          and not any(d['fresh'] for d in live), live)
     cli('-s', 'work', 'new', '--', 'sh', '-c', 'seq 1 300; sleep 600')
     counted = max(p['pane'] for s in json.loads(cli('remote', 'state').stdout)['sessions']
                   if s['name'] == 'work' for p in s['all_panes'])

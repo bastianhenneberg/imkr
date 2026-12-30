@@ -17,6 +17,8 @@
 //! The page stays on plain HTTP: a self-signed certificate in a browser
 //! only teaches people to click its warning away.
 
+mod conversation;
+
 use crate::locks::Recover;
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -154,9 +156,14 @@ fn lasting(request: &HttpRequest) -> bool {
     request.method == "GET"
         && matches!(
             request.path.as_str(),
-            "/api/events" | "/api/watch" | "/api/state/live" | "/ws"
+            "/api/events" | "/api/watch" | "/api/conversation/live" | "/api/state/live" | "/ws"
         )
 }
+
+/// How an answer begins that goes on as Server-Sent Events.
+const EVENT_STREAM: &[u8] =
+    b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\n\
+      Connection: close\r\nX-Content-Type-Options: nosniff\r\n\r\n";
 
 /// A place among `max` of something, given back when dropped.
 struct Slot(&'static std::sync::atomic::AtomicUsize);
@@ -1859,7 +1866,7 @@ fn streamed(request: &HttpRequest) -> bool {
     request.method == "GET"
         && matches!(
             request.path.as_str(),
-            "/api/events" | "/api/watch" | "/api/state/live"
+            "/api/events" | "/api/watch" | "/api/conversation/live" | "/api/state/live"
         )
 }
 
@@ -1873,6 +1880,7 @@ fn stream_to(
     match request.path.as_str() {
         "/api/events" => events(here, request, out, open),
         "/api/watch" => watch(here, request, out, open),
+        "/api/conversation/live" => conversation::live(here, request, out, open),
         _ => state_live(here, request, out, open, &LIVE_STATE),
     }
 }
@@ -2130,6 +2138,11 @@ fn route(here: &Here, request: &HttpRequest) -> Response {
             Some(device) => release(&request.body, &device.name),
             None => Response::error("401 Unauthorized", "not paired"),
         },
+        // Private like the pane it is from, and only for the same devices.
+        ("GET", "/api/conversation") if device.is_none() => {
+            Response::error("401 Unauthorized", "not paired")
+        }
+        ("GET", "/api/conversation") => conversation::part(&request.query),
         ("POST", "/api/questions") if request.same_origin() => questions(&here.dir, &request.body),
         // An imkr before these answers 404: the app says it is too old.
         ("POST", "/api/answers") if request.same_origin() => {
@@ -3140,10 +3153,7 @@ fn watch(
     } else {
         WATCH_EVERY
     };
-    out.write_all(
-        b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\n\
-          Connection: close\r\nX-Content-Type-Options: nosniff\r\n\r\n",
-    )?;
+    out.write_all(EVENT_STREAM)?;
     out.flush()?;
     let paired = || {
         load_devices(&here.dir)
@@ -3344,10 +3354,7 @@ fn state_live(
         return Response::error("401 Unauthorized", "not paired").write_to(out);
     };
     note_seen(&here.dir, &device.name, &request.peer, None);
-    out.write_all(
-        b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\n\
-          Connection: close\r\nX-Content-Type-Options: nosniff\r\n\r\n",
-    )?;
+    out.write_all(EVENT_STREAM)?;
     let paired = || {
         load_devices(&here.dir)
             .iter()
@@ -5900,7 +5907,13 @@ mod tests {
             body: Vec::new(),
         };
         let streams_before = STREAMS.open();
-        for path in ["/api/events", "/api/watch", "/api/state/live", "/ws"] {
+        for path in [
+            "/api/events",
+            "/api/watch",
+            "/api/conversation/live",
+            "/api/state/live",
+            "/ws",
+        ] {
             let place = GENERAL.take(ip).unwrap();
             let place = place_for(place, &request(path, &"f".repeat(64)), &here.dir).unwrap();
             assert!(std::ptr::eq(place.budget, &raw const STREAMS), "{path}");
@@ -5976,6 +5989,10 @@ mod tests {
         let here = here("keys-read-guest");
         for path in ["/api/keys", "/api/read"] {
             let reply = ask(&here, "POST", path, &[], r#"{"session":"work","pane":0}"#);
+            assert_eq!(reply.status, "401 Unauthorized", "{path}");
+        }
+        for path in ["/api/conversation", "/api/conversation/live"] {
+            let reply = ask(&here, "GET", path, &[], "");
             assert_eq!(reply.status, "401 Unauthorized", "{path}");
         }
         let _ = std::fs::remove_dir_all(&here.dir);

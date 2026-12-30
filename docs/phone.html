@@ -316,6 +316,11 @@ POST /api/read   {&quot;session&quot;, &quot;pane&quot;, &quot;lines&quot;?, &qu
 GET  /api/watch?session=S&amp;pane=N[&amp;host=H][&amp;lines=N][&amp;cols=C&amp;rows=R][&amp;as_shown=1]   (Server-Sent Events)
               →  event: screen   data: {&quot;drop&quot;, &quot;keep&quot;, &quot;tail&quot;, &quot;lines&quot;: [[text, [run, …]], …], &quot;cursor&quot;, &quot;screen&quot;?}
               →  event: problem  data: {&quot;error&quot;: &quot;…&quot;}
+GET  /api/conversation?session=S&amp;pane=N[&amp;host=H][&amp;since=CURSOR][&amp;before=N | &amp;entry=N][&amp;limit=N]
+              →  as `imkr conversation --json` prints it
+GET  /api/conversation/live?session=S&amp;pane=N[&amp;host=H][&amp;since=CURSOR][&amp;limit=N]   (Server-Sent Events)
+              →  event: conversation  data: the same, later only what changed
+              →  event: problem       data: {&quot;error&quot;: &quot;…&quot;}
 POST /api/release {&quot;session&quot;, &quot;pane&quot;, &quot;host&quot;?}
 GET  /api/tls    →  {&quot;host&quot;: null | &quot;192.168.1.20&quot;, &quot;port&quot;: 4658, &quot;fingerprint&quot;: &quot;3f9a…&quot;}
 POST /api/questions {&quot;session&quot;, &quot;host&quot;?}
@@ -384,6 +389,12 @@ the terminal shows them, and every <code>screen</code> event has <code>cursor</c
 them, whole, also when only they changed (then with no lines); without, <code>cursor</code> is <code>null</code> and
 <code>screen</code> left out. A comment line
 keeps a quiet connection open every 15 seconds.</p>
+<p><code>/api/conversation</code> gives <a href="agents.html#what-an-agent-and-its-user-said">what an agent and its user said</a>
+from the agent's transcript, a part at a time: the latest entries (200, at most 500 with <code>limit</code>),
+those since a <code>cursor</code>, or those before one. <code>/api/conversation/live</code> sends the same as it grows,
+several changes within a quarter of a second as one event; a device that lost its connection
+goes on with the last <code>cursor</code>. On another machine it is <code>imkr conversation --json</code> there, every three
+seconds; an imkr too old for it is a <code>problem</code>. Both are for paired devices only, as <code>/api/read</code> is.</p>
 <p><code>/api/state/live</code> is how the apps keep the session list and a pane's window tabs current: one
 connection, quiet while nothing changes, instead of asking for <code>/api/state</code> every five seconds
 (a new TLS connection and the whole state each time). imkr looks at the state every two seconds,

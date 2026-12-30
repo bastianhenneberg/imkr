@@ -151,6 +151,11 @@ POST /api/read   {"session", "pane", "lines"?, "host"?, "fit"?: {"cols", "rows"}
 GET  /api/watch?session=S&pane=N[&host=H][&lines=N][&cols=C&rows=R][&as_shown=1]   (Server-Sent Events)
               →  event: screen   data: {"drop", "keep", "tail", "lines": [[text, [run, …]], …], "cursor", "screen"?}
               →  event: problem  data: {"error": "…"}
+GET  /api/conversation?session=S&pane=N[&host=H][&since=CURSOR][&before=N | &entry=N][&limit=N]
+              →  as `imkr conversation --json` prints it
+GET  /api/conversation/live?session=S&pane=N[&host=H][&since=CURSOR][&limit=N]   (Server-Sent Events)
+              →  event: conversation  data: the same, later only what changed
+              →  event: problem       data: {"error": "…"}
 POST /api/release {"session", "pane", "host"?}
 GET  /api/tls    →  {"host": null | "192.168.1.20", "port": 4658, "fingerprint": "3f9a…"}
 POST /api/questions {"session", "host"?}
@@ -225,6 +230,13 @@ the terminal shows them, and every `screen` event has `cursor` and `screen` as `
 them, whole, also when only they changed (then with no lines); without, `cursor` is `null` and
 `screen` left out. A comment line
 keeps a quiet connection open every 15 seconds.
+
+`/api/conversation` gives [what an agent and its user said](agents.md#what-an-agent-and-its-user-said)
+from the agent's transcript, a part at a time: the latest entries (200, at most 500 with `limit`),
+those since a `cursor`, or those before one. `/api/conversation/live` sends the same as it grows,
+several changes within a quarter of a second as one event; a device that lost its connection
+goes on with the last `cursor`. On another machine it is `imkr conversation --json` there, every three
+seconds; an imkr too old for it is a `problem`. Both are for paired devices only, as `/api/read` is.
 
 `/api/state/live` is how the apps keep the session list and a pane's window tabs current: one
 connection, quiet while nothing changes, instead of asking for `/api/state` every five seconds

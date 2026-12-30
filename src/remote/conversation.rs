@@ -1,0 +1,208 @@
+//! The conversation of an agent for the apps: a part of it, and live.
+
+use std::collections::HashMap;
+use std::io::Write;
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result};
+
+use super::{
+    EVENT_STREAM, Here, HttpRequest, Response, WATCH_HEARTBEAT, known_machine, load_devices, log,
+    same_secret, session_path,
+};
+use crate::conversation::{Place, Query, Shown};
+
+/// `GET /api/conversation?session=S&pane=N[&host=H]` and of
+/// `conversation::Query` what is asked for: a `conversation::Shown`.
+pub(super) fn part(asked: &HashMap<String, String>) -> Response {
+    let Some((place, query)) = wanted(asked) else {
+        return Response::error("400 Bad Request", "expected session, pane");
+    };
+    let shown = place
+        .and_then(|place| place.ask(&query))
+        .and_then(|shown| Ok(serde_json::to_value(shown)?));
+    match shown {
+        Ok(shown) => Response::json(&shown),
+        Err(e) => Response::error("409 Conflict", &format!("{e:#}")),
+    }
+}
+
+/// `GET /api/conversation/live`, asked like `part`: a conversation as
+/// Server-Sent Events, while the device keeps it open (`open`) and stays
+/// paired. The first `conversation` event is what `part` would give, each
+/// later one what changed since; with the cursor of the last one it goes on
+/// where another stream stopped. What cannot be read is a `problem` event,
+/// once.
+pub(super) fn live(
+    here: &Here,
+    request: &HttpRequest,
+    out: &mut impl Write,
+    open: impl Fn() -> bool,
+) -> std::io::Result<()> {
+    let Some(device) = request.device(&here.dir) else {
+        return Response::error("401 Unauthorized", "not paired").write_to(out);
+    };
+    let Some((place, mut query)) = wanted(&request.query) else {
+        return Response::error("400 Bad Request", "expected session, pane").write_to(out);
+    };
+    let place = match place {
+        Ok(place) => place,
+        Err(e) => return Response::error("409 Conflict", &format!("{e:#}")).write_to(out),
+    };
+    (query.before, query.entry) = (None, None);
+    out.write_all(EVENT_STREAM)?;
+    out.flush()?;
+    log(
+        &request.peer,
+        &format!("{} follows a conversation", device.name),
+    );
+    let paired = || {
+        let devices = load_devices(&here.dir);
+        devices.iter().any(|d| same_secret(&d.token, &device.token))
+    };
+    let mut told = Told::default();
+    let mut checked = Instant::now();
+    while open() {
+        if checked.elapsed() >= Duration::from_secs(1) {
+            if !paired() {
+                break;
+            }
+            checked = Instant::now();
+        }
+        let more = told.tell(place.ask(&query), &mut query, out)?;
+        out.flush()?;
+        if !more {
+            std::thread::sleep(place.pause());
+        }
+    }
+    log(&request.peer, &format!("{} stopped following", device.name));
+    Ok(())
+}
+
+/// What a stream sent last, and when.
+struct Told {
+    shown: Shown,
+    problem: Option<String>,
+    at: Instant,
+}
+
+impl Default for Told {
+    fn default() -> Self {
+        Self {
+            shown: Shown::default(),
+            problem: None,
+            at: Instant::now(),
+        }
+    }
+}
+
+impl Told {
+    /// Sends `answer` when it has news, else now and then a comment, which
+    /// keeps the connection. Returns whether there is more at once.
+    fn tell(
+        &mut self,
+        answer: Result<Shown>,
+        query: &mut Query,
+        out: &mut impl Write,
+    ) -> std::io::Result<bool> {
+        match answer {
+            Ok(shown) => {
+                self.problem = None;
+                query.since.clone_from(&shown.page.cursor);
+                if shown.is_news(&self.shown) {
+                    let data = serde_json::to_string(&shown).map_err(std::io::Error::other)?;
+                    write!(out, "event: conversation\ndata: {data}\n\n")?;
+                    self.at = Instant::now();
+                }
+                self.shown = shown;
+            }
+            Err(e) => {
+                let said = format!("{e:#}");
+                if self.problem.as_ref() != Some(&said) {
+                    let data = serde_json::json!({ "error": said });
+                    write!(out, "event: problem\ndata: {data}\n\n")?;
+                    self.at = Instant::now();
+                    self.problem = Some(said);
+                }
+                return Ok(false);
+            }
+        }
+        if self.at.elapsed() >= WATCH_HEARTBEAT {
+            out.write_all(b":\n\n")?;
+            self.at = Instant::now();
+        }
+        Ok(self.shown.page.more)
+    }
+}
+
+/// The pane and the part of its conversation a request names; `None` when
+/// it names none, an error for one that is not there.
+fn wanted(asked: &HashMap<String, String>) -> Option<(Result<Place>, Query)> {
+    fn number<T: std::str::FromStr>(asked: &HashMap<String, String>, name: &str) -> Option<T> {
+        asked.get(name)?.parse().ok()
+    }
+    let (session, pane) = (asked.get("session")?, number(asked, "pane")?);
+    let query = Query {
+        since: asked.get("since").cloned(),
+        before: number(asked, "before"),
+        entry: number(asked, "entry"),
+        limit: number(asked, "limit"),
+    };
+    let host = asked.get("host").filter(|host| !host.is_empty());
+    let place = match host {
+        Some(host) => known_machine(host, session).map(|()| Place::There {
+            machine: host.clone(),
+            session: session.clone(),
+            who: format!("{pane}"),
+        }),
+        None => session_path(session)
+            .map(|path| Place::Here(path, pane))
+            .context("no such session"),
+    };
+    Some((place, query))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::conversation::Page;
+
+    fn told(told: &mut Told, answer: Result<Shown>, query: &mut Query) -> String {
+        let mut out = Vec::new();
+        told.tell(answer, query, &mut out).unwrap();
+        String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn a_stream_sends_only_news_and_goes_on_from_its_cursor() {
+        let shown = |fresh: bool, cursor: &str, state: &str| Shown {
+            state: Some(state.into()),
+            page: Page {
+                fresh,
+                cursor: Some(cursor.into()),
+                ..Page::default()
+            },
+            ..Shown::default()
+        };
+        let (mut stream, mut query) = (Told::default(), Query::default());
+        let first = told(&mut stream, Ok(shown(true, "a:1", "working")), &mut query);
+        assert!(first.starts_with("event: conversation\ndata: {"), "{first}");
+        assert_eq!(query.since.as_deref(), Some("a:1"));
+        // Bytes that told nothing move the cursor alone.
+        assert_eq!(
+            told(&mut stream, Ok(shown(false, "a:2", "working")), &mut query),
+            ""
+        );
+        assert_eq!(query.since.as_deref(), Some("a:2"));
+        let done = told(&mut stream, Ok(shown(false, "a:2", "done")), &mut query);
+        assert!(done.contains("\"done\""), "{done}");
+
+        let gone = || Err(anyhow::anyhow!("no pane 3"));
+        let problem = told(&mut stream, gone(), &mut query);
+        assert_eq!(
+            problem,
+            "event: problem\ndata: {\"error\":\"no pane 3\"}\n\n"
+        );
+        assert_eq!(told(&mut stream, gone(), &mut query), "", "said once");
+    }
+}
