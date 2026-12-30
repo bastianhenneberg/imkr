@@ -856,24 +856,19 @@ impl App {
         what: protocol::MailWhat,
         why: Option<&str>,
     ) -> u64 {
-        let text: String = text
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-            .chars()
-            .take(200)
-            .collect();
+        // The log is printed: by `imkr mail`, beside a keeper.
+        let text = crate::plain::line(text).chars().take(200).collect();
         self.mail_seq += 1;
         self.mail_log.push(protocol::MailNote {
             at: crate::persist::now(),
             seq: self.mail_seq,
             pane,
-            peer: peer.to_owned(),
+            peer: crate::plain::line(peer),
             sent,
             text,
             what,
             about: None,
-            why: why.map(str::to_owned),
+            why: why.map(crate::plain::line),
         });
         let over = self.mail_log.len().saturating_sub(MAIL_LOG);
         self.mail_log.drain(..over);
@@ -2124,5 +2119,39 @@ mod tests {
         };
         let keys = typed.trim_end_matches(['\r', '\n']);
         assert!(!keys.chars().any(char::is_control), "{typed:?}");
+    }
+
+    #[test]
+    fn what_was_sent_has_no_control_characters_in_the_log() {
+        let (mut app, _events) = super::App::for_test();
+        let log = crate::testdir::root().join("sent-steers");
+        let pane = crate::app::tests::stand_in("❯ ", &log);
+        app.panes.insert(0, pane);
+        app.request(protocol::Request::Sent {
+            pane: 0,
+            to: "box:a/0".into(),
+            text: "go\u{1b}]0;owned\u{7} on".into(),
+        })
+        .unwrap();
+        // Who it is about and why it waits can come from another machine.
+        let steers = "box:a/0\u{1b}[2J\u{3}";
+        app.note_what(
+            0,
+            steers,
+            false,
+            "",
+            protocol::MailWhat::Overdue,
+            Some(steers),
+        );
+        for note in &app.mail_log {
+            let shown = [
+                &note.text,
+                &note.peer,
+                note.why.as_ref().unwrap_or(&note.text),
+            ];
+            for part in shown {
+                assert!(!part.chars().any(char::is_control), "{part:?}");
+            }
+        }
     }
 }

@@ -397,7 +397,7 @@ fn take_in(
         contact: contact.to_owned(),
         from: answer_address(contact, &message.from),
         to: to.to_owned(),
-        text: message.text,
+        text: crate::plain::lines(&message.text),
         at: remote::now(),
     };
     if trusted && runs {

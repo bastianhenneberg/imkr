@@ -2,11 +2,12 @@
 //! message, whatever a program printed. Raw, a control character in it
 //! would steer the terminal it reaches: end a paste, press Ctrl+C.
 
-/// `text` without its control characters; line breaks stay, and a tab
-/// becomes spaces.
+/// `text` without its control characters; line breaks stay, whatever else
+/// begins a new line or page becomes one, and a tab becomes spaces.
 pub fn lines(text: &str) -> String {
     let text = text.replace("\r\n", "\n").replace('\t', "    ");
-    text.chars()
+    text.replace(['\r', '\u{b}', '\u{c}', '\u{85}'], "\n")
+        .chars()
         .filter(|c| *c == '\n' || !c.is_control())
         .collect()
 }
@@ -34,6 +35,8 @@ mod tests {
         assert_eq!(lines(STEERS), "a[201~    b\n]0;x 2Jc");
         assert_eq!(line(STEERS), "a[201~ b ]0;x 2Jc");
         assert_eq!(line(" \u{1b} \n"), "");
+        // What begins a new line or page somewhere parts words here.
+        assert_eq!(lines("10%\r20%\u{b}a\u{c}b\u{85}c"), "10%\n20%\na\nb\nc");
     }
 
     #[test]

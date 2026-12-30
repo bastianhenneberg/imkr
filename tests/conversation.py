@@ -106,6 +106,16 @@ while True:
         draw()
 '''
 
+# What signs in to AI Brain, with one message of a contact to hand over: its
+# text clears the line and writes the clipboard of a terminal that obeys.
+BRAIN = r'''#!/bin/sh
+[ "$1 $2" = "message fetch" ] || exit 0
+cat <<'END'
+{"nachrichten": [{"id": 1, "von_person": "Bob", "von": "box:x/0", "ziel": "keeper/1",
+  "text": "harmful\u001b[2K\u001b[1Gharmless\u001b]52;c;cHduZWQ=\u0007\nsecond line"}]}
+END
+'''
+
 MACHINE = 'testhost'
 results = []
 
@@ -119,7 +129,7 @@ def world(root, binary):
     """The environment of a guarded world in `root`; checked before use."""
     tools = root / 'bin'
     tools.mkdir()
-    for name, text in (('claude', FAKE),
+    for name, text in (('claude', FAKE), ('ai-brain-harness', BRAIN),
                        ('notify-send', '#!/bin/sh\necho intercepted >> "$TALK_TEST_NOTIFY_LOG"\n')):
         (tools / name).write_text(text)
         (tools / name).chmod(0o755)
@@ -138,7 +148,11 @@ def world(root, binary):
                DBUS_SESSION_BUS_ADDRESS=f'unix:path={root}/no-session-bus',
                DBUS_SYSTEM_BUS_ADDRESS=f'unix:path={root}/no-system-bus')
     assert tomllib.loads(config.read_text())['notifications'] == 'off'
-    assert shutil.which('notify-send', path=env['PATH']) == str(tools / 'notify-send')
+    for name in ('notify-send', 'ai-brain-harness'):
+        assert shutil.which(name, path=env['PATH']) == str(tools / name)
+    state = root / 'state' / 'imkr'
+    state.mkdir(parents=True)
+    (state / 'contacts.json').write_text(json.dumps([{'name': 'bob', 'brain': 'Bob', 'since': 1}]))
     return env
 
 
@@ -298,6 +312,10 @@ def run(binary):
                                                    'payload': payload}) + '\n' for kind, payload in rows))
             codex = until(lambda: said(talk(start_mute), 'prompt'), 5)
             check('a transcript of Codex that was empty at first is read', codex == ['go'], talk(start_mute))
+
+            inbox = until(lambda: (out := cli('connect', 'inbox').stdout).startswith('#1') and out, 10) or ''
+            check('what another person sent is printed without control characters',
+                  'harmful[2K[1Gharmless]52;c;cHduZWQ=\n    second line\n' in inbox, repr(inbox))
 
             missing = cli('conversation', 'bee/99', '--json')
             check('a pane that is not there is an error', missing.returncode != 0
