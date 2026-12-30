@@ -433,6 +433,31 @@ mod tests {
         assert!(written[0].0.ends_with("go on"), "{written:?}");
     }
 
+    /// Delivery goes on when the disk does not take it, but the receipt
+    /// does not promise what would not hold.
+    #[test]
+    fn a_message_that_cannot_be_written_down_is_accepted_and_said_to_be_at_risk() {
+        let mut app = app_with_panes("unwritable", &[]);
+        app.coming_back.insert(0, ComingBack::default());
+        // A file where the folder has to be.
+        std::fs::write(dir_of(&app).join("mail"), "").unwrap();
+        let receipt = app
+            .request(Request::Message {
+                to: "0".into(),
+                text: "go on".into(),
+                from: "the user".into(),
+            })
+            .unwrap();
+        assert_eq!(receipt["queued"], true, "{receipt}");
+        let unkept = receipt["unkept"].as_str().unwrap();
+        assert!(!unkept.contains("go on"), "the text in an error: {unkept}");
+        assert_eq!(app.mailbox.len(), 1);
+        // Once the folder can be made it is written after all.
+        std::fs::remove_file(dir_of(&app).join("mail")).unwrap();
+        app.keep_mail().unwrap();
+        assert_eq!(written(&app).len(), 1);
+    }
+
     #[test]
     fn mail_from_before_a_crash_waits_again_and_is_said_to() {
         let mut app = app_with_panes("again", &[]);

@@ -222,6 +222,18 @@ mod tests {
         assert!(Claim::take(&state, &"x".repeat(64), "api").is_ok());
     }
 
+    /// A second bee is worse than an error: what cannot be read may name one.
+    #[test]
+    fn a_record_that_cannot_be_read_starts_nothing() {
+        let state = state("unreadable");
+        Claim::take(&state, "r", "api").unwrap().begin().unwrap();
+        let path = state.join("spawn-requests/r.json");
+        fs::write(&path, "{half").unwrap();
+        let error = Claim::take(&state, "r", "api").err().unwrap();
+        assert!(format!("{error:#}").contains("r.json"), "{error:#}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{half");
+    }
+
     #[test]
     fn a_request_is_forgotten_after_a_week() {
         let state = state("old");

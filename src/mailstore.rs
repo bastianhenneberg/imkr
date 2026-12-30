@@ -217,6 +217,29 @@ mod tests {
     }
 
     #[test]
+    fn a_file_too_large_or_of_another_version_is_set_aside() {
+        let state = state("refused");
+        let path = file(&state, "aaaa").unwrap();
+        write(&state, "aaaa", &one_message()).unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(MAX_FILE + 1)
+            .unwrap();
+        let error = format!("{:#}", read(&state, "aaaa").unwrap_err());
+        assert!(error.contains("too many"), "{error}");
+        assert!(path.with_extension("broken").exists() && !path.exists());
+
+        let mut newer = one_message();
+        newer.version = VERSION + 1;
+        write(&state, "aaaa", &newer).unwrap();
+        let error = format!("{:#}", read(&state, "aaaa").unwrap_err());
+        assert!(error.contains("another imkr version"), "{error}");
+        assert!(path.with_extension("broken").exists() && !path.exists());
+    }
+
+    #[test]
     fn an_id_that_is_no_word_reaches_no_file() {
         let state = state("bad-id");
         for id in ["../escape", "a/b", "", ".."] {
