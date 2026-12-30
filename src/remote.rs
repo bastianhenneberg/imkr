@@ -31,6 +31,7 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
 use crate::client::Conn;
+use crate::config::Config;
 use crate::layout::PaneId;
 use crate::protocol::{self, ClientMsg, Request, ServerMsg};
 
@@ -71,14 +72,14 @@ static STREAMS: Budget = Budget::new(32, 8);
 
 /// Places for connections, `max` in all and `per_address` for one
 /// address, as (address, how many).
-struct Budget {
+pub(crate) struct Budget {
     max: usize,
     per_address: usize,
     open: std::sync::Mutex<Vec<(IpAddr, usize)>>,
 }
 
 impl Budget {
-    const fn new(max: usize, per_address: usize) -> Self {
+    pub(crate) const fn new(max: usize, per_address: usize) -> Self {
         Self {
             max,
             per_address,
@@ -88,7 +89,7 @@ impl Budget {
 
     /// A place for a connection from `ip`, `None` when the budget or that
     /// address's share of it is full.
-    fn take(&'static self, ip: IpAddr) -> Option<Place> {
+    pub(crate) fn take(&'static self, ip: IpAddr) -> Option<Place> {
         let key = address_key(ip);
         let mut open = self.open.lock_ok();
         let all: usize = open.iter().map(|(_, n)| n).sum();
@@ -124,7 +125,7 @@ fn address_key(ip: IpAddr) -> IpAddr {
 }
 
 /// A connection's place in a `Budget`, given back when dropped.
-struct Place {
+pub(crate) struct Place {
     budget: &'static Budget,
     key: IpAddr,
 }
@@ -199,23 +200,23 @@ pub fn main(args: &[String]) -> Result<()> {
         ["--background"] => background(),
         ["--background", DETACHED] => serve(None, true),
         ["pair"] => {
-            let (wanted, addr) = addresses(None)?;
+            let Addresses { wanted, page, .. } = addresses(&Config::load().0, None)?;
             let tls = tls_listen_addr(wanted)?;
             let dir = crate::persist::state_dir()?;
             let fingerprint = crate::remote_tls::load_or_create(&dir)?.fingerprint();
             let code = new_code(&dir)?;
-            let url = pair_url(addr, &code, Some((app_address(tls), &fingerprint)));
+            let url = pair_url(page, &code, Some((app_address(tls), &fingerprint)));
             print_qr(&url);
             println!("Pairing code: {code} (good for {} minutes)", PAIR_FOR / 60);
             println!("Open on the device: {url}");
-            if let Some(moved) = page_moved(wanted, addr) {
+            if let Some(moved) = page_moved(wanted, page) {
                 println!("{moved}");
             }
             println!(
                 "The app checks this machine's certificate: SHA-256 {}",
                 crate::remote_tls::shown(&fingerprint)
             );
-            for at in [addr, tls] {
+            for at in [page, tls] {
                 if let Some(hint) = firewall_hint(at) {
                     println!("{hint}");
                 }
@@ -290,8 +291,11 @@ pub fn main(args: &[String]) -> Result<()> {
 /// Where to listen: `asked`, else the setting `remote_listen`, else this
 /// machine's VPN address, else 127.0.0.1; on `PORT` unless one is given.
 pub fn listen_addr(asked: Option<&str>) -> Result<SocketAddr> {
-    let configured = crate::config::Config::load().0.remote_listen;
-    let wanted = asked.map(str::to_owned).or(configured);
+    listen_addr_in(&Config::load().0, asked)
+}
+
+fn listen_addr_in(config: &Config, asked: Option<&str>) -> Result<SocketAddr> {
+    let wanted = asked.or(config.remote_listen.as_deref());
     let Some(wanted) = wanted.filter(|w| !w.trim().is_empty()) else {
         let ip = vpn_address().unwrap_or(IpAddr::from([127, 0, 0, 1]));
         return Ok(SocketAddr::new(ip, PORT));
@@ -320,11 +324,38 @@ fn page_addr(wanted: SocketAddr, plain_anywhere: bool) -> SocketAddr {
     SocketAddr::new(ip, wanted.port())
 }
 
-/// Where `imkr remote` is to listen, and where its page is served.
-fn addresses(asked: Option<&str>) -> Result<(SocketAddr, SocketAddr)> {
-    let wanted = listen_addr(asked)?;
-    let plain_anywhere = crate::config::Config::load().0.remote_plain_page;
-    Ok((wanted, page_addr(wanted, plain_anywhere)))
+/// The addresses of an `imkr remote`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Addresses {
+    /// Where it is to listen.
+    wanted: SocketAddr,
+    /// Where its page is served.
+    page: SocketAddr,
+    /// Where the apps' TLS port is, unless `remote_tls_listen` is no address.
+    tls: Option<SocketAddr>,
+}
+
+/// Where `imkr remote` serves by `config` and the interfaces there are now.
+fn addresses(config: &Config, asked: Option<&str>) -> Result<Addresses> {
+    let wanted = listen_addr_in(config, asked)?;
+    Ok(Addresses {
+        wanted,
+        page: page_addr(wanted, config.remote_plain_page),
+        tls: tls_addr_from(wanted, config.remote_tls_listen.as_deref()).ok(),
+    })
+}
+
+/// The page of this machine's `imkr remote` as other devices open it; empty
+/// when it is off or they cannot, because the page stays on this machine.
+pub fn page_link(config: &Config) -> String {
+    let Ok(at) = addresses(config, None) else {
+        return String::new();
+    };
+    let page = app_address(at.page);
+    if !config.remote || page.ip().is_loopback() {
+        return String::new();
+    }
+    url(page)
 }
 
 /// What is said when the page is not served where it was asked for.
@@ -350,7 +381,7 @@ pub(crate) fn contact_address() -> Result<SocketAddr> {
 /// the address of the plain listener `plain`, on `TLS_PORT` unless one is
 /// given. A LAN address there is the opt-in to phones in the home Wi-Fi.
 pub fn tls_listen_addr(plain: SocketAddr) -> Result<SocketAddr> {
-    let configured = crate::config::Config::load().0.remote_tls_listen;
+    let configured = Config::load().0.remote_tls_listen;
     tls_addr_from(plain, configured.as_deref())
 }
 
@@ -437,9 +468,9 @@ fn interfaces() -> Vec<(String, IpAddr)> {
     found
 }
 
-/// What to run when ufw is on and keeps phones from `addr`: nothing would
-/// reach `imkr remote`, and the browser only says the page is not there.
-fn firewall_hint(addr: SocketAddr) -> Option<String> {
+/// What to run when ufw is on and keeps others from `addr`: nothing would
+/// reach it, and they only see that nobody answers.
+pub(crate) fn firewall_hint(addr: SocketAddr) -> Option<String> {
     let conf = std::fs::read_to_string("/etc/ufw/ufw.conf").ok()?;
     let rules = std::fs::read_to_string("/etc/ufw/user.rules").ok()?;
     let interface = interfaces()
@@ -544,8 +575,16 @@ fn stays_private(ip: IpAddr) -> bool {
 }
 
 fn serve(asked: Option<&str>, background: bool) -> Result<()> {
-    let (wanted, addr) = addresses(asked)?;
-    for said in [page_moved(wanted, addr), cleartext_warning(addr)]
+    let dir = crate::persist::state_dir()?;
+    // Held as long as this process serves.
+    let _running = if background {
+        Some(run_alone(&dir)?)
+    } else {
+        None
+    };
+    let at = addresses(&Config::load().0, asked)?;
+    let addr = at.page;
+    for said in [page_moved(at.wanted, addr), cleartext_warning(addr)]
         .into_iter()
         .flatten()
     {
@@ -565,11 +604,10 @@ fn serve(asked: Option<&str>, background: bool) -> Result<()> {
         }
         Err(e) => return Err(e).with_context(|| format!("cannot listen on {addr}")),
     };
-    let dir = crate::persist::state_dir()?;
-    note_serving(&dir);
+    note_serving(&dir, addr);
     // Without it the page is still served: an update that finds the port
     // taken must not take the page down with it.
-    let tls = start_tls(wanted, addr, &dir)
+    let tls = start_tls(at.wanted, addr, &dir)
         .inspect_err(|e| {
             log(
                 "-",
@@ -587,7 +625,7 @@ fn serve(asked: Option<&str>, background: bool) -> Result<()> {
     let listening: Vec<SocketAddr> = std::iter::once(addr)
         .chain(tls.as_ref().map(|tls| tls.addr))
         .collect();
-    restart_when_replaced();
+    restart_when_changed(asked.map(str::to_owned), at);
     if background {
         log(
             "-",
@@ -737,20 +775,44 @@ fn serve_tls(listener: &TcpListener, certificate: &crate::remote_tls::Served, of
     }
 }
 
-/// After `imkr update` replaced the binary, runs the new one in place of
-/// this process: same process id, same log; open pages and apps connect
-/// again by themselves.
-fn restart_when_replaced() {
+/// Whether `now` are other addresses than `serving`, seen twice in a row: a
+/// VPN that comes up or goes changes them more than once in a moment.
+/// `seen` is what the last look found.
+fn moved(serving: Addresses, seen: &mut Addresses, now: Addresses) -> bool {
+    let twice = *seen == now;
+    *seen = now;
+    twice && now != serving
+}
+
+/// Runs this program again in place of this process, same process id, same
+/// log, when `imkr update` replaced the binary, or when it is to serve
+/// elsewhere than at `serving` now: the VPN came up or went, or the settings
+/// changed. Open pages and apps connect again by themselves.
+fn restart_when_changed(asked: Option<String>, serving: Addresses) {
     let Ok(exe) = crate::protocol::own_exe() else {
         return;
     };
     let _ = std::thread::Builder::new()
         .name("remote-update".into())
         .spawn(move || {
+            let mut seen = serving;
             loop {
                 std::thread::sleep(Duration::from_secs(5));
-                if crate::platform::exe_replaced() && exe.exists() {
-                    log("-", "the binary was replaced: restarting as the new one");
+                // A config with a mistake in it says nothing about addresses.
+                let elsewhere = match Config::load() {
+                    (config, None) => addresses(&config, asked.as_deref())
+                        .is_ok_and(|now| moved(serving, &mut seen, now)),
+                    _ => false,
+                };
+                let why = if crate::platform::exe_replaced() {
+                    "the binary was replaced: restarting as the new one"
+                } else if elsewhere {
+                    "the addresses to serve at changed: restarting there"
+                } else {
+                    continue;
+                };
+                if exe.exists() {
+                    log("-", why);
                     let args: Vec<String> = std::env::args().skip(1).collect();
                     let e =
                         crate::platform::restart_as(std::process::Command::new(&exe).args(args));
@@ -782,18 +844,39 @@ fn answers(addr: SocketAddr) -> bool {
     TcpStream::connect_timeout(&probe, Duration::from_millis(500)).is_ok()
 }
 
+/// Locked by the `imkr remote` that runs in the background, for as long as
+/// it does: wherever it serves, no other is started beside it.
+fn run_lock(dir: &Path) -> PathBuf {
+    dir.join("remote.lock")
+}
+
+/// Whether an `imkr remote` runs in the background.
+fn runs_in_background(dir: &Path) -> bool {
+    matches!(crate::platform::lock_file(&run_lock(dir), false), Ok(None))
+}
+
+/// The lock of `run_lock`; ends this process when another holds it. For a
+/// moment one may: a start that looks, a child of this very process while it
+/// restarts.
+fn run_alone(dir: &Path) -> Result<std::fs::File> {
+    for _ in 0..20 {
+        if let Some(held) = crate::platform::lock_file(&run_lock(dir), false)? {
+            return Ok(held);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    log("-", "another imkr remote runs already: this one ends");
+    std::process::exit(TAKEN);
+}
+
 /// `imkr remote --background`: starts the remote detached from the caller,
 /// writing `<state>/remote.log`, and returns once it serves; at once when
 /// one serves already.
 fn background() -> Result<()> {
-    let (_, addr) = addresses(None)?;
+    let addr = addresses(&Config::load().0, None)?.page;
     let dir = crate::persist::state_dir()?;
-    if answers(addr) {
-        println!(
-            "imkr remote already serves on {}{}",
-            url(addr),
-            serving_said(serving(&dir))
-        );
+    if answers(addr) || runs_in_background(&dir) {
+        println!("{}", serves_already(addr, first_serving(&dir)));
         return Ok(());
     }
     let log_path = dir.join("remote.log");
@@ -803,18 +886,9 @@ fn background() -> Result<()> {
     loop {
         if let Some(status) = child.try_wait()? {
             if status.code() == Some(TAKEN) {
-                // The one that came first notes itself right after it
-                // listens: a moment, at most.
-                let first = (0..40).find_map(|_| {
-                    serving(&dir).or_else(|| {
-                        std::thread::sleep(Duration::from_millis(50));
-                        None
-                    })
-                });
                 println!(
-                    "imkr remote already serves on {}{}: another start came first",
-                    url(addr),
-                    serving_said(first)
+                    "{}: another start came first",
+                    serves_already(addr, first_serving(&dir))
                 );
                 return Ok(());
             }
@@ -852,17 +926,21 @@ fn background() -> Result<()> {
 struct Serving {
     pid: u32,
     version: String,
+    /// Where its page is; not said by versions up to 0.21.227.
+    #[serde(default)]
+    page: Option<SocketAddr>,
 }
 
 fn serving_path(dir: &Path) -> PathBuf {
     dir.join("remote-serving.json")
 }
 
-/// Notes that this process serves here, with its version.
-fn note_serving(dir: &Path) {
+/// Notes that this process serves here, with its version and its `page`.
+fn note_serving(dir: &Path, page: SocketAddr) {
     let serving = Serving {
         pid: std::process::id(),
         version: env!("CARGO_PKG_VERSION").into(),
+        page: Some(page),
     };
     if let Ok(bytes) = serde_json::to_vec(&serving) {
         let _ = write_private(&serving_path(dir), &bytes);
@@ -877,11 +955,35 @@ fn serving(dir: &Path) -> Option<Serving> {
         .then_some(noted)
 }
 
-/// ` (imkr VERSION, process PID)`, or nothing when that is unknown.
-fn serving_said(serving: Option<Serving>) -> String {
-    serving.map_or_else(String::new, |s| {
-        format!(" (imkr {}, process {})", s.version, s.pid)
+/// `serving`, waited for a moment: the one that came first notes itself
+/// right after it listens.
+fn first_serving(dir: &Path) -> Option<Serving> {
+    (0..40).find_map(|_| {
+        serving(dir).or_else(|| {
+            std::thread::sleep(Duration::from_millis(50));
+            None
+        })
     })
+}
+
+/// What is said to a start that finds `serving` running, whose page is to
+/// be at `addr`.
+fn serves_already(addr: SocketAddr, serving: Option<Serving>) -> String {
+    let Some(serving) = serving else {
+        return format!("imkr remote already serves on {}", url(addr));
+    };
+    let page = serving.page.unwrap_or(addr);
+    let moves = if page == addr {
+        String::new()
+    } else {
+        format!(", and moves to {} within seconds", url(addr))
+    };
+    format!(
+        "imkr remote already serves on {} (imkr {}, process {}){moves}",
+        url(page),
+        serving.version,
+        serving.pid
+    )
 }
 
 /// Starts the serving `imkr remote --background --detached`, its stderr
@@ -915,14 +1017,16 @@ fn start_detached(log: &Path) -> Result<(std::process::Child, usize)> {
 /// on its address; called now and then by every server, so it runs after
 /// a reboot and comes back if it ended.
 pub fn keep_running() {
-    let config = crate::config::Config::load().0;
+    let config = Config::load().0;
     if !config.remote {
         return;
     }
-    let Ok((_, addr)) = addresses(None) else {
+    let Ok(at) = addresses(&config, None) else {
         return;
     };
-    if answers(addr) {
+    // One that serves elsewhere still moves there by itself.
+    let runs = crate::persist::state_dir().is_ok_and(|dir| runs_in_background(&dir));
+    if runs || answers(at.page) {
         return;
     }
     let Ok(exe) = crate::protocol::own_exe() else {
@@ -1597,12 +1701,13 @@ const DICTATION_WITHIN: Duration = Duration::from_secs(120);
 /// recording to dictate (`POST /api/dictate`), up to
 /// `transcribe::MAX_AUDIO`. Everyone else, and every other request, stays
 /// under `MAX_BODY`, so nobody unpaired makes the server hold megabytes,
-/// and within `HEAD_WITHIN`; a recording within `DICTATION_WITHIN`.
+/// and `within` (`HEAD_WITHIN` from the connection on); a recording within `DICTATION_WITHIN`.
 fn read_app_request<S: Socket>(
     reader: &mut BufReader<S>,
     dir: &Path,
+    within: Duration,
 ) -> Result<Option<HttpRequest>> {
-    read_request_within(reader, HEAD_WITHIN, |head| {
+    read_request_within(reader, within, |head| {
         ((head.method.as_str(), head.path.as_str()) == ("POST", "/api/dictate")
             && head.device(dir).is_some())
         .then_some(DICTATION_WITHIN)
@@ -1855,7 +1960,7 @@ fn handle(stream: TcpStream, tls: Option<(TlsOffer, String)>, place: Place) {
         let mut reader = BufReader::new(Timed::new(stream.try_clone()?));
         let dir = crate::persist::state_dir()?;
         // Closed without a word: `keep_running` looking whether it runs.
-        let Some(mut request) = read_app_request(&mut reader, &dir)? else {
+        let Some(mut request) = read_app_request(&mut reader, &dir, HEAD_WITHIN)? else {
             return Ok(());
         };
         request.peer.clone_from(&peer);
@@ -1866,7 +1971,7 @@ fn handle(stream: TcpStream, tls: Option<(TlsOffer, String)>, place: Place) {
             tls,
             tell: crate::question::tell_keeper,
             follow_up: crate::question::send_to_keeper,
-            dictation: crate::config::Config::load().0.transcribe,
+            dictation: Config::load().0.transcribe,
         };
         let Some(_place) = place_for(place, &request, &here.dir) else {
             return Ok(
@@ -1956,8 +2061,10 @@ fn handle_tls(
         .peer_addr()
         .map_or("?".into(), |addr| addr.ip().to_string());
     let result = (|| -> Result<()> {
-        // The handshake runs inside the first read, within `HEAD_WITHIN`.
-        stream.set_read_timeout(Some(Duration::from_secs(30)))?;
+        // `HEAD_WITHIN` for all of it: the first byte, the handshake (which
+        // runs inside the first read) and the head.
+        let until = Instant::now() + HEAD_WITHIN;
+        stream.set_read_timeout(Some(HEAD_WITHIN))?;
         stream.set_write_timeout(Some(Duration::from_secs(30)))?;
         if crate::channel::speaks_plain(&stream)? {
             return refuse_plain(stream);
@@ -1965,7 +2072,8 @@ fn handle_tls(
         let connection = rustls::ServerConnection::new(config)?;
         let mut reader = BufReader::new(rustls::StreamOwned::new(connection, Timed::new(stream)));
         let dir = crate::persist::state_dir()?;
-        let Some(mut request) = read_app_request(&mut reader, &dir)? else {
+        let left = until.saturating_duration_since(Instant::now());
+        let Some(mut request) = read_app_request(&mut reader, &dir, left)? else {
             return Ok(());
         };
         request.peer.clone_from(&peer);
@@ -1975,7 +2083,7 @@ fn handle_tls(
             tls: Some((offer, fingerprint)),
             tell: crate::question::tell_keeper,
             follow_up: crate::question::send_to_keeper,
-            dictation: crate::config::Config::load().0.transcribe,
+            dictation: Config::load().0.transcribe,
         };
         let Some(_place) = place_for(place, &request, &here.dir) else {
             let stream = reader.get_mut();
@@ -4408,6 +4516,81 @@ mod tests {
 
     /// A machine one session reached and another did not shows as
     /// reached, once, whichever session answered first.
+    /// The link in a notification is where the page is, or none.
+    #[test]
+    fn a_notification_links_to_the_page_only_where_others_reach_it() {
+        let link = |listen: &str, change: fn(&mut Config)| {
+            let mut config = Config {
+                remote: true,
+                remote_listen: Some(listen.into()),
+                ..Config::default()
+            };
+            change(&mut config);
+            page_link(&config)
+        };
+        let vpn = "100.64.9.1:4657";
+        assert_eq!(link(vpn, |_| {}), "http://100.64.9.1:4657/");
+        assert_eq!(link("192.168.1.5:4657", |_| {}), "", "stays on 127.0.0.1");
+        assert_eq!(
+            link("192.168.1.5:4657", |c| c.remote_plain_page = true),
+            "http://192.168.1.5:4657/"
+        );
+        assert_eq!(link("127.0.0.1:4657", |_| {}), "");
+        assert_eq!(link("nowhere", |_| {}), "");
+        assert_eq!(link(vpn, |c| c.remote = false), "");
+    }
+
+    #[test]
+    fn the_server_moves_only_once_other_addresses_stay() {
+        let at = |page: &str| Addresses {
+            wanted: "0.0.0.0:4657".parse().unwrap(),
+            page: page.parse().unwrap(),
+            tls: None,
+        };
+        let (here, vpn) = (at("127.0.0.1:4657"), at("100.64.9.1:4657"));
+        let mut seen = here;
+        assert!(!moved(here, &mut seen, here));
+        assert!(!moved(here, &mut seen, vpn), "just came up");
+        assert!(!moved(here, &mut seen, here), "and went again");
+        assert!(!moved(here, &mut seen, vpn));
+        assert!(moved(here, &mut seen, vpn));
+    }
+
+    #[test]
+    fn one_background_server_holds_the_lock() {
+        let dir = std::env::temp_dir().join(format!("imkr-run-lock-{}", std::process::id()));
+        assert!(!runs_in_background(&dir));
+        let held = run_alone(&dir).unwrap();
+        assert!(runs_in_background(&dir));
+        drop(held);
+        // Another test's child may hold it until it has exec'd.
+        assert!((0..50).any(|_| {
+            std::thread::sleep(Duration::from_millis(20));
+            !runs_in_background(&dir)
+        }));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_second_start_says_where_the_page_is_and_goes() {
+        let vpn = "100.64.9.1:4657".parse().unwrap();
+        let serving = |page: Option<&str>| {
+            Some(Serving {
+                pid: 7,
+                version: "1.2.3".into(),
+                page: page.map(|p| p.parse().unwrap()),
+            })
+        };
+        let same = "imkr remote already serves on http://100.64.9.1:4657/ (imkr 1.2.3, process 7)";
+        assert_eq!(serves_already(vpn, serving(Some("100.64.9.1:4657"))), same);
+        assert_eq!(serves_already(vpn, serving(None)), same);
+        assert_eq!(
+            serves_already(vpn, serving(Some("127.0.0.1:4657"))),
+            "imkr remote already serves on http://127.0.0.1:4657/ (imkr 1.2.3, process 7), and \
+             moves to http://100.64.9.1:4657/ within seconds"
+        );
+    }
+
     #[test]
     fn an_answer_counts_over_a_problem() {
         let off = |host: &str| protocol::HostInfo::answered(host.into(), Err("timed out".into()));
@@ -6776,7 +6959,7 @@ b"}"#,
                 .set_read_timeout(Some(Duration::from_secs(10)))
                 .unwrap();
             let mut reader = BufReader::new(Timed::new(stream));
-            let read = read_app_request(&mut reader, &here.dir);
+            let read = read_app_request(&mut reader, &here.dir, HEAD_WITHIN);
             assert_eq!(
                 read.is_ok(),
                 taken,
