@@ -239,6 +239,11 @@ pub struct SessionInfo {
     pub events_at: Option<u64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub events: Vec<crate::live::Spooled>,
+    /// What the build tool there does (`imkr builds`): only on the first
+    /// entry of `imkr ls --json`, and only where there is one. None from
+    /// versions before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub builds: Option<crate::builds::Builds>,
 }
 
 fn is_zero_usize(n: &usize) -> bool {

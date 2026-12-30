@@ -280,6 +280,14 @@ pub fn started_at(_pid: u32) -> Option<u64> {
     None
 }
 
+/// The machine's load over the last minute, as `uptime` says it.
+pub fn load() -> Option<f64> {
+    let mut load = 0.0f64;
+    // SAFETY: getloadavg writes at most the one number asked for.
+    let got = unsafe { libc::getloadavg(&raw mut load, 1) };
+    (got == 1).then_some(load)
+}
+
 /// The process at the other end of a Unix socket: only the Wabe asks
 /// (which clients are attached, by where they came from), on Linux alone.
 pub fn peer_pid(_stream: &std::os::unix::net::UnixStream) -> Option<u32> {

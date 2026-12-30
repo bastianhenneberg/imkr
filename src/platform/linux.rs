@@ -88,6 +88,12 @@ pub fn started_at(pid: u32) -> Option<u64> {
         .ok()
 }
 
+/// The machine's load over the last minute, as `uptime` says it.
+pub fn load() -> Option<f64> {
+    let text = fs::read_to_string("/proc/loadavg").ok()?;
+    text.split_whitespace().next()?.parse().ok()
+}
+
 /// The process at the other end of the Unix socket `stream`, as it was
 /// when it connected.
 pub fn peer_pid(stream: &std::os::unix::net::UnixStream) -> Option<u32> {

@@ -38,6 +38,7 @@ pub fn ls(args: &[String]) -> Result<()> {
     if args.iter().any(|a| a == "--json") {
         crate::machines::tell_hosts(&mut sessions);
         crate::live::tell_events(&mut sessions);
+        crate::builds::tell(&mut sessions);
         println!("{}", serde_json::to_string(&sessions)?);
         return Ok(());
     }

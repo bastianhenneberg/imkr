@@ -344,6 +344,12 @@ const COMMANDS: &[Command] = &[
         &["--json", "--here"],
         Nothing,
     ),
+    cmd(
+        "builds",
+        "what builds on which machine, and what waits",
+        &["--status", "--json", "--follow"],
+        Nothing,
+    ),
     with_subs(
         "share",
         "the folder for files you want to look at",

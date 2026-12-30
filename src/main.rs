@@ -5,6 +5,7 @@ mod bindings;
 mod board;
 mod boot;
 mod brain;
+mod builds;
 mod checkpoint;
 mod cli;
 mod client;
@@ -280,6 +281,11 @@ For scripts and agents:
                 the machine the user sits at: where they last typed, asked
                 of the sessions here and of the other machines (`--here`:
                 only here); with `via`, the name it reaches this one by
+  builds [--status | --json | --follow]
+                what the build tool runs on which machine, what waits for a
+                slot, for how long still, and how the last runs ended, from
+                what it wrote here and on the other machines; --status one
+                line for a plugin, --follow stays and draws anew
   screen status [--json]
                 whether an agent may see and drive this machine's screen:
                 the backend, the screens with their logical size, the
@@ -666,6 +672,7 @@ fn main() -> Result<()> {
         ["mail", ..] => cli::mail(&args[1..]),
         ["question" | "frage", ..] => question::cli(&args[1..]),
         ["answer" | "antwort", ..] => reply::cli(&args[1..]),
+        ["builds", ..] => builds::cli(&args[1..]),
         ["overdue", ..] => cli::overdue(&args[1..]),
         ["note", ..] => cli::note(&args[1..]),
         ["notepad", ..] => cli::notepad(&args[1..]),

@@ -240,6 +240,39 @@ run = &quot;deploy-tui notify&quot;
 </code></pre>
 <p>An action in the background says in the control bar when it is done or why it failed. Hooks run
 only on the machine the plugin's file is on, not where it was brought along to.</p>
+<h3 id="builds">Builds</h3>
+<p><code>imkr builds</code> shows what a build tool runs on your build machines: each machine with its slots and
+load, every run with a bar, how long it has gone and still takes, the queue, and how the last runs
+ended. As a plugin it is a line in the sidebar and the bar, and a popup:</p>
+<pre><code class="language-toml">title = &quot;Builds&quot;
+command = &quot;imkr builds --follow&quot;
+key = &quot;b&quot;
+status = &quot;imkr builds --status 2&gt;/dev/null || true&quot;
+interval = 15
+bar = true
+</code></pre>
+<p>The line reads <code>cm 1/1 · ki 2/2 · mac 0/1 · 3 waiting · load 34 cm</code>: slots taken per machine, then
+the load of the machine with the most for its processors. The sidebar cuts it, so a second line
+there repeats its end. <code>off</code> is a machine the tool did not reach.</p>
+<p>imkr starts no builds and asks no build machine. It reads what the tool writes to
+<code>~/.local/state/bau</code> (<code>$XDG_STATE_HOME/bau</code>) on the machine a run is started from, each file
+replaced as a whole (written beside it, then renamed):</p>
+<pre><code class="language-json">runs/&lt;id&gt;.json
+{&quot;version&quot;: 1, &quot;id&quot;: &quot;1798632000-4711&quot;, &quot;machine&quot;: &quot;kiserver&quot;, &quot;slot&quot;: 1, &quot;state&quot;: &quot;running&quot;,
+ &quot;project&quot;: &quot;manager&quot;, &quot;name&quot;: &quot;bee-3&quot;, &quot;kind&quot;: &quot;release&quot;, &quot;by&quot;: &quot;codingmachine:bee-3/0&quot;,
+ &quot;pid&quot;: 4711, &quot;pid_start&quot;: 167012345, &quot;queued_at&quot;: 1798632000, &quot;started_at&quot;: 1798632060,
+ &quot;expected&quot;: 1240, &quot;step&quot;: &quot;Rust 4/6&quot;, &quot;fallback&quot;: false, &quot;ended_at&quot;: null, &quot;exit&quot;: null}
+
+machines/&lt;name&gt;.json
+{&quot;version&quot;: 1, &quot;name&quot;: &quot;kiserver&quot;, &quot;short&quot;: &quot;ki&quot;, &quot;slots&quot;: 2, &quot;cpus&quot;: 12, &quot;reachable&quot;: true,
+ &quot;load&quot;: 3.4, &quot;load_at&quot;: 1798632060}
+</code></pre>
+<p><code>state</code> is <code>waiting</code>, <code>running</code> or <code>done</code>; times are seconds since 1970, <code>expected</code> is seconds.
+Fields imkr does not know are skipped. <code>pid</code> with <code>pid_start</code> (field 22 of <code>/proc/PID/stat</code>) tells a
+run that was killed, and is only looked up on the machine the run was started on.</p>
+<p>Your other machines see the same: <code>imkr ls --json</code>, which they ask each other every few seconds
+anyway, carries it. For that an imkr session has to run on both, and both need this version; an
+older one shows no builds, and nothing else changes for it.</p>
 <h3 id="plugins-from-a-repository">Plugins from a repository</h3>
 <pre><code class="language-bash">imkr plugin add someone/imkr-plugins        # GitHub owner/repo, any git URL, or a directory
 imkr plugin                                 # the plugins, and where each came from

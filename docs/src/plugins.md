@@ -56,6 +56,49 @@ run = "deploy-tui notify"
 An action in the background says in the control bar when it is done or why it failed. Hooks run
 only on the machine the plugin's file is on, not where it was brought along to.
 
+### Builds
+
+`imkr builds` shows what a build tool runs on your build machines: each machine with its slots and
+load, every run with a bar, how long it has gone and still takes, the queue, and how the last runs
+ended. As a plugin it is a line in the sidebar and the bar, and a popup:
+
+```toml
+title = "Builds"
+command = "imkr builds --follow"
+key = "b"
+status = "imkr builds --status 2>/dev/null || true"
+interval = 15
+bar = true
+```
+
+The line reads `cm 1/1 · ki 2/2 · mac 0/1 · 3 waiting · load 34 cm`: slots taken per machine, then
+the load of the machine with the most for its processors. The sidebar cuts it, so a second line
+there repeats its end. `off` is a machine the tool did not reach.
+
+imkr starts no builds and asks no build machine. It reads what the tool writes to
+`~/.local/state/bau` (`$XDG_STATE_HOME/bau`) on the machine a run is started from, each file
+replaced as a whole (written beside it, then renamed):
+
+```json
+runs/<id>.json
+{"version": 1, "id": "1798632000-4711", "machine": "kiserver", "slot": 1, "state": "running",
+ "project": "manager", "name": "bee-3", "kind": "release", "by": "codingmachine:bee-3/0",
+ "pid": 4711, "pid_start": 167012345, "queued_at": 1798632000, "started_at": 1798632060,
+ "expected": 1240, "step": "Rust 4/6", "fallback": false, "ended_at": null, "exit": null}
+
+machines/<name>.json
+{"version": 1, "name": "kiserver", "short": "ki", "slots": 2, "cpus": 12, "reachable": true,
+ "load": 3.4, "load_at": 1798632060}
+```
+
+`state` is `waiting`, `running` or `done`; times are seconds since 1970, `expected` is seconds.
+Fields imkr does not know are skipped. `pid` with `pid_start` (field 22 of `/proc/PID/stat`) tells a
+run that was killed, and is only looked up on the machine the run was started on.
+
+Your other machines see the same: `imkr ls --json`, which they ask each other every few seconds
+anyway, carries it. For that an imkr session has to run on both, and both need this version; an
+older one shows no builds, and nothing else changes for it.
+
 ### Plugins from a repository
 
 ```bash

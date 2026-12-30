@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- What builds where (#12153): `imkr builds` shows the heavy runs of a build tool per machine and
+  slot, how long each still takes, what waits, the load and how the last runs ended. `--status` is
+  a line for the sidebar and the bar, `--follow` the popup, `--json` for scripts. The tool writes
+  files on the machine a run is started from (*Builds* in the docs' plugins page); `imkr ls --json`
+  carries them to your other machines, so a laptop shows them without a connection of its own.
+
 ## 0.21.225 — 2026-12-25
 
 - Android and iPhone: the button for a keeper's answers is smaller, in the keeper's colour and right
