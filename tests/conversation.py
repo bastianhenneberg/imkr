@@ -52,7 +52,13 @@ def hook(state, event, **more):
     payload = dict(hook_event_name=event, session_id='session-' + name, **more)
     if transcript:
         payload['transcript_path'] = str(transcript)
-    subprocess.run([imkr, 'status', state], input=json.dumps(payload), capture_output=True, text=True)
+    told = subprocess.run([imkr, 'status', state], input=json.dumps(payload), capture_output=True, text=True).stdout
+    # Messages come this way too, past the terminal: as JSON for the agent.
+    if told.strip():
+        told = json.loads(told)
+        told = told.get('reason') or told['hookSpecificOutput']['additionalContext']
+        with (root / 'raw').open('ab') as file:
+            file.write(told.encode())
 def draw():
     h, w = os.get_terminal_size(0).lines, os.get_terminal_size(0).columns
     out = '\x1b[2J\x1b[H'
@@ -227,7 +233,7 @@ def run(binary):
                 raw = raw.read_bytes() if raw.exists() else b''
                 return raw if b'CLOSING-six' in raw else None
             typed = until(typed, 40) or b''
-            check('no control characters of the bee reach the keeper\'s terminal',
+            check('no control characters of the bee reach the keeper, typed or by its hook',
                   typed and not any(c in typed for c in (b'\x03', b'\x07', b'\x1b')), typed[-300:])
 
             tell(bee, 'please build two')
