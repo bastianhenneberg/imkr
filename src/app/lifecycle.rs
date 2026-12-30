@@ -23,9 +23,10 @@ use crate::theme;
 use crate::upgrade::{self, Handover};
 use crate::workspace::Workspace;
 
+use super::images::ImagesNow;
 use super::{
-    AgentStart, App, AppEvent, Client, Mark, Mode, Popup, hosted_command, imkr_path, marks_path,
-    pane_inner, screen_layout, unix_now, view_command,
+    AgentStart, App, AppEvent, Client, ClientId, Mark, Mode, Popup, hosted_command, imkr_path,
+    marks_path, pane_inner, screen_layout, unix_now, view_command,
 };
 
 /// How often the server looks at agent states without other events.
@@ -476,7 +477,7 @@ impl App {
             crate::desktop::send_before_exit(app.desktop.finish(Instant::now()));
         }
         for client in &app.clients {
-            let _ = client.send(&ServerMsg::Exited);
+            let _ = client.outbox.push_control(&ServerMsg::Exited);
         }
         app.write_clients_out();
         for link in &app.old_sockets {
@@ -927,7 +928,7 @@ impl App {
             let left = LAST_WRITE.saturating_sub(start.elapsed());
             let written = client.outbox.drain(left);
             if !written {
-                let _ = client.stream.shutdown(std::net::Shutdown::Both);
+                client.cut_off();
             }
             written
         });
@@ -1265,42 +1266,30 @@ impl App {
         self.origin = self.newest_origin();
         self.merge_plugins();
         let mut clients = std::mem::take(&mut self.clients);
+        let due: HashSet<ClientId> = clients
+            .iter_mut()
+            .filter_map(|client| client.takes_frame(at_once).then_some(client.id))
+            .collect();
+        let again = |c: &Client| graphics && c.caps.graphics && c.resend_images;
+        let every = clients.iter().any(|c| due.contains(&c.id) && again(c));
+        let images = self.images_now(every);
         // Also for those that get no frame now.
-        let images = self.new_images();
         for client in &mut clients {
-            client.keep_images(&images);
+            client.keep_images(&images.fresh, due.contains(&client.id));
         }
         let before = clients.len();
         // The active client last, so its window is the one shown after.
         let back = self.workspace;
         clients.sort_by_key(|c| Some(c.id) == self.active);
         clients.retain_mut(|client| {
-            if !client.takes_frame(at_once) {
+            if !due.contains(&client.id) {
                 return true;
             }
-            client.drawn_at = Some(Instant::now());
-            client.workspace = self.view(client.workspace);
-            self.sidebar_tab = client.sidebar_tab;
-            if client.terminal.draw(|frame| self.draw(frame)).is_err() {
-                return false;
+            let drawn = self.draw_for(client, graphics.then_some(&images));
+            if drawn.is_err() {
+                client.cut_off();
             }
-            if graphics && client.caps.graphics {
-                let images = self.images_for(client);
-                if !images.is_empty() && client.send(&ServerMsg::Output(images)).is_err() {
-                    return false;
-                }
-            }
-            // The terminal window's title names the workspace and the pane.
-            let title = self.window_title_text();
-            if title != client.window_title {
-                let clean: String = title.chars().filter(|c| !c.is_control()).collect();
-                let osc = format!("\x1b]2;{clean}\x07").into_bytes();
-                if client.send(&ServerMsg::Output(osc)).is_err() {
-                    return false;
-                }
-                client.window_title = title;
-            }
-            true
+            drawn.is_ok()
         });
         self.view(back);
         let lost = clients.len() < before;
@@ -1308,6 +1297,30 @@ impl App {
         if lost {
             self.fit_screen(false);
         }
+    }
+
+    /// Draws `client` its window. With `images`, images are shown. They come
+    /// last, since they may be more than an outbox takes anything after.
+    fn draw_for(&mut self, client: &mut Client, images: Option<&ImagesNow>) -> std::io::Result<()> {
+        client.drawn_at = Some(Instant::now());
+        client.workspace = self.view(client.workspace);
+        self.sidebar_tab = client.sidebar_tab;
+        client.terminal.draw(|frame| self.draw(frame))?;
+        // The terminal window's title names the workspace and the pane.
+        let title = self.window_title_text();
+        if title != client.window_title {
+            let clean: String = title.chars().filter(|c| !c.is_control()).collect();
+            let osc = format!("\x1b]2;{clean}\x07").into_bytes();
+            client.outbox.push_control(&ServerMsg::Output(osc))?;
+            client.window_title = title;
+        }
+        if let Some(now) = images.filter(|_| client.caps.graphics) {
+            let images = self.images_for(client, now);
+            if !images.is_empty() {
+                client.send(&ServerMsg::Output(images))?;
+            }
+        }
+        Ok(())
     }
 
     /// Shows window `n` for drawing or handling a client's input, when

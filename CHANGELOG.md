@@ -12,6 +12,8 @@
   to 20 seconds, for hosted windows and the machines in the sidebar too.
 - A terminal on another machine gets at most 20 frames a second while programs write, for less traffic;
   what you type still shows at once (#12202).
+- A session that holds more than 16 MiB of images can be attached to again: the terminal ended with "lost
+  connection" (#12202).
 
 ## 0.21.227 — 2026-12-30
 

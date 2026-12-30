@@ -1587,7 +1587,7 @@ impl App {
             return;
         };
         if let Some(client) = self.take_client(id) {
-            client.send_last(&ServerMsg::Switch(name));
+            let _ = client.outbox.push_control(&ServerMsg::Switch(name));
             self.fit_screen(false);
         }
     }

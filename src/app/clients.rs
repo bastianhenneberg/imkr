@@ -383,7 +383,7 @@ impl App {
         let Some(earlier) = self.take_client(earlier) else {
             return;
         };
-        let _ = earlier.stream.shutdown(std::net::Shutdown::Both);
+        earlier.cut_off();
         if let Some(client) = self.client_mut(id) {
             client.workspace = earlier.workspace;
             client.sidebar_tab = earlier.sidebar_tab;
@@ -400,7 +400,7 @@ impl App {
     /// Detaches client `id`; the others stay.
     pub(super) fn detach(&mut self, id: ClientId) {
         if let Some(client) = self.take_client(id) {
-            client.send_last(&ServerMsg::Detached);
+            let _ = client.outbox.push_control(&ServerMsg::Detached);
             self.fit_screen(false);
             self.run_hooks("detach", Vec::new());
         }
@@ -693,7 +693,8 @@ impl App {
             // Rebuilt rather than resized: resizing makes ratatui ask the tty
             // for its size. A new terminal draws everything again.
             let rebuilt = client
-                .send(&ServerMsg::Output(out))
+                .outbox
+                .push_control(&ServerMsg::Output(out))
                 .and_then(|()| Client::terminal_for(&client.outbox, screen));
             match rebuilt {
                 Ok(terminal) => {
@@ -839,20 +840,6 @@ mod tests {
         assert!(!held_after_a_frame(&mut app));
     }
 
-    /// One that cannot be told that it is detached is disconnected.
-    #[test]
-    fn a_client_too_far_behind_to_be_detached_is_disconnected() {
-        use std::io::Read;
-        let (mut app, mut far_ends) = attached(&[1]);
-        let large = ServerMsg::Output(vec![b'x'; 5 << 20]);
-        app.clients[0].send(&large).unwrap();
-        app.detach(1);
-        let wait = Some(Duration::from_millis(500));
-        far_ends[0].set_read_timeout(wait).unwrap();
-        let read = far_ends[0].read_to_end(&mut Vec::new());
-        assert!(read.is_ok_and(|n| n < 5 << 20));
-    }
-
     /// The order in which a client says it: its size comes before its caps,
     /// and makes it the active one.
     #[test]
@@ -869,33 +856,54 @@ mod tests {
         assert_eq!(app.client_mut(2).unwrap().workspace, 7);
     }
 
-    /// What client 1 is told when it is sent on to session `other`, with
-    /// `waiting` bytes it has not read yet.
-    fn told_when_sent_on(waiting: usize) -> Vec<ServerMsg> {
+    /// The last thing client 1 is told when it leaves as `leave` has it,
+    /// with `waiting` bytes it has not read yet.
+    fn told_last(waiting: usize, leave: impl Fn(&mut App)) -> Option<ServerMsg> {
         let (mut app, mut far_ends) = attached(&[1, 2]);
         let large = ServerMsg::Output(vec![b'x'; waiting]);
         app.clients[0].send(&large).unwrap();
         app.active = Some(1);
-        app.switch_session("other".into());
+        leave(&mut app);
         assert_eq!(shown_to(&app), [2]);
         let wait = Some(Duration::from_millis(500));
         far_ends[0].set_read_timeout(wait).unwrap();
-        std::iter::from_fn(|| ServerMsg::read_from(&mut far_ends[0]).ok().flatten()).collect()
+        std::iter::from_fn(|| ServerMsg::read_from(&mut far_ends[0]).ok().flatten()).last()
     }
 
+    /// Also one that has more to read than an outbox takes anything after:
+    /// cut off instead, a client on another machine would come back.
     #[test]
     fn a_client_sent_on_is_told_the_session() {
-        let told = told_when_sent_on(1 << 20);
-        assert!(matches!(told.last(), Some(ServerMsg::Switch(name)) if name == "other"));
+        for waiting in [1 << 20, 5 << 20] {
+            let told = told_last(waiting, |app| app.switch_session("other".into()));
+            assert!(matches!(told, Some(ServerMsg::Switch(name)) if name == "other"));
+        }
     }
 
-    /// One that cannot be told is cut off, not left on its last picture.
     #[test]
-    fn a_client_too_far_behind_to_be_sent_on_is_disconnected() {
-        let start = Instant::now();
-        assert!(told_when_sent_on(5 << 20).is_empty());
-        // Its connection ended: nothing was waited for.
-        assert!(start.elapsed() < Duration::from_millis(400));
+    fn a_client_detached_is_told_so() {
+        for waiting in [1 << 20, 5 << 20] {
+            let told = told_last(waiting, |app| app.detach(1));
+            assert!(matches!(told, Some(ServerMsg::Detached)));
+        }
+    }
+
+    /// Only forgotten here, it would stand on its last picture for ever.
+    #[test]
+    fn a_client_that_cannot_be_drawn_for_is_disconnected() {
+        let (mut app, mut far_ends) = attached(&[1, 2]);
+        let (_, gone) = UnixStream::pair().unwrap();
+        let gone = Outbox::new(gone, || {}).unwrap();
+        while gone.push_control(&ServerMsg::Detached).is_ok() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let screen = app.screen;
+        app.client_mut(1).unwrap().terminal = Client::terminal_for(&gone, screen).unwrap();
+        app.render(true);
+        assert_eq!(shown_to(&app), [2]);
+        let wait = Some(Duration::from_secs(5));
+        far_ends[0].set_read_timeout(wait).unwrap();
+        while ServerMsg::read_from(&mut far_ends[0]).unwrap().is_some() {}
     }
 
     /// Its size made it the active client, with the sidebar tab shown now.

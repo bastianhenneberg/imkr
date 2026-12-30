@@ -27,6 +27,11 @@ const BEHIND: usize = 32 << 10;
 /// larger than this (an image) still goes in.
 const LIMIT: usize = 4 << 20;
 
+/// The most that goes into one `ServerMsg::Output`; more is sent as several.
+/// A client refuses a message above `protocol::MAX_FRAME`, and images can
+/// be larger.
+const OUTPUT_FRAME: usize = 1 << 20;
+
 /// How long a client may take nothing at all before it is given up.
 const STALLED: Duration = Duration::from_secs(30);
 
@@ -99,10 +104,19 @@ impl Outbox {
     /// Queues `msg`, after everything queued before it. Fails when the
     /// client is gone or too much waits for it already.
     pub(super) fn push(&self, msg: &ServerMsg) -> io::Result<()> {
-        let mut frame = Vec::new();
-        msg.write_to(&mut frame)?;
+        self.queue(msg, LIMIT)
+    }
+
+    /// Queues `msg` however much waits: for what is small and what the
+    /// client must not miss. Fails only when the client is gone.
+    pub(super) fn push_control(&self, msg: &ServerMsg) -> io::Result<()> {
+        self.queue(msg, usize::MAX)
+    }
+
+    fn queue(&self, msg: &ServerMsg, limit: usize) -> io::Result<()> {
+        let frame = encoded(msg)?;
         let mut waiting = self.flow.waiting.lock_ok();
-        if waiting.broken || waiting.bytes > LIMIT {
+        if waiting.broken || waiting.bytes > limit {
             return Err(io::ErrorKind::BrokenPipe.into());
         }
         waiting.bytes += frame.len();
@@ -145,6 +159,20 @@ impl Outbox {
             .unwrap_or_else(PoisonError::into_inner);
         waiting.bytes == 0
     }
+}
+
+/// `msg` as it goes over the wire, see `OUTPUT_FRAME`.
+fn encoded(msg: &ServerMsg) -> io::Result<Vec<u8>> {
+    let mut wire = Vec::new();
+    match msg {
+        ServerMsg::Output(bytes) if bytes.len() > OUTPUT_FRAME => {
+            for part in bytes.chunks(OUTPUT_FRAME) {
+                ServerMsg::Output(part.to_vec()).write_to(&mut wire)?;
+            }
+        }
+        _ => msg.write_to(&mut wire)?,
+    }
+    Ok(wire)
 }
 
 /// The thread of an outbox: writes each frame of `queue`, until there are
@@ -220,13 +248,20 @@ mod tests {
     fn messages_arrive_whole_and_in_order_also_after_the_outbox_is_gone() {
         let (mut client, server) = UnixStream::pair().unwrap();
         let outbox = Outbox::new(server, || {}).unwrap();
-        outbox.push(&large()).unwrap();
-        outbox.push(&ServerMsg::Detached).unwrap();
+        // More than a client takes as one message.
+        let sent: Vec<u8> = (0..=crate::protocol::MAX_FRAME)
+            .map(|n| n.to_le_bytes()[1])
+            .collect();
+        outbox.push(&ServerMsg::Output(sent.clone())).unwrap();
+        assert!(outbox.push(&ServerMsg::Detached).is_err());
+        outbox.push_control(&ServerMsg::Detached).unwrap();
         drop(outbox);
-        let first = ServerMsg::read_from(&mut client).unwrap();
-        assert!(matches!(first, Some(ServerMsg::Output(b)) if b.len() == 2 << 20));
-        let second = ServerMsg::read_from(&mut client).unwrap();
-        assert!(matches!(second, Some(ServerMsg::Detached)));
+        let mut read = Vec::new();
+        while let Some(ServerMsg::Output(bytes)) = ServerMsg::read_from(&mut client).unwrap() {
+            read.extend(bytes);
+        }
+        // `Detached` ended the loop, and nothing follows it.
+        assert!(read == sent);
         assert!(ServerMsg::read_from(&mut client).unwrap().is_none());
     }
 
@@ -241,7 +276,7 @@ mod tests {
         .unwrap();
         outbox.push(&large()).unwrap();
         assert!(outbox.behind());
-        ServerMsg::read_from(&mut client).unwrap();
+        client.read_exact(&mut vec![0; 2 << 20]).unwrap();
         assert!(outbox.drain(Duration::from_secs(10)));
         assert!(!outbox.behind());
         assert_eq!(called.load(Ordering::SeqCst), 1);

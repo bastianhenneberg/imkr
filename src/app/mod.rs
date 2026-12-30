@@ -1001,12 +1001,14 @@ impl Client {
         !self.held
     }
 
-    /// Keeps the new image data `data` for the client's next frame.
-    fn keep_images(&mut self, data: &[u8]) {
+    /// Keeps the new image data `data` for the client's next frame, however
+    /// much if that is `due` now.
+    fn keep_images(&mut self, data: &[u8], due: bool) {
         if !self.caps.graphics || self.resend_images {
             return;
         }
-        if !self.images.is_empty() && self.images.len() + data.len() > IMAGES_KEPT {
+        let kept = self.images.len();
+        if !due && kept > 0 && kept + data.len() > IMAGES_KEPT {
             self.images = Vec::new();
             self.resend_images = true;
         } else {
@@ -1036,12 +1038,10 @@ impl Client {
         self.outbox.push(msg)
     }
 
-    /// Sends the last thing the client gets here. If it cannot be told, the
-    /// connection is shut: it would stand on its last picture for ever.
-    fn send_last(&self, msg: &ServerMsg) {
-        if self.send(msg).is_err() {
-            let _ = self.stream.shutdown(std::net::Shutdown::Both);
-        }
+    /// Ends the connection. A client that is only forgotten here would stand
+    /// on its last picture for ever.
+    fn cut_off(&self) {
+        let _ = self.stream.shutdown(std::net::Shutdown::Both);
     }
 }
 
@@ -2344,17 +2344,21 @@ mod tests {
         );
     }
 
-    /// All that was sent to the client at the other end of `far_end`.
+    /// All that was sent to the client at the other end of `far_end`, which
+    /// ends on a message it cannot read.
     fn sent_to(far_end: &mut std::os::unix::net::UnixStream) -> String {
         use crate::protocol::ServerMsg;
         far_end
             .set_read_timeout(Some(std::time::Duration::from_millis(500)))
             .unwrap();
         let mut all = Vec::new();
-        while let Ok(Some(ServerMsg::Output(bytes))) = ServerMsg::read_from(far_end) {
-            all.extend(bytes);
+        loop {
+            match ServerMsg::read_from(far_end) {
+                Ok(Some(ServerMsg::Output(bytes))) => all.extend(bytes),
+                Err(e) if e.kind() != std::io::ErrorKind::WouldBlock => panic!("{e}"),
+                _ => return String::from_utf8_lossy(&all).into_owned(),
+            }
         }
-        String::from_utf8_lossy(&all).into_owned()
     }
 
     /// An app with one pane and a client that shows images attached.
@@ -2432,9 +2436,9 @@ mod tests {
         app.render(true);
         sent_to(&mut far_end);
         for _ in 0..2 {
-            app.clients[0].keep_images(&vec![b'x'; IMAGES_KEPT]);
+            app.clients[0].keep_images(&vec![b'x'; IMAGES_KEPT], false);
         }
-        assert!(app.clients[0].images.is_empty());
+        assert_eq!(app.clients[0].images.len(), 0);
         app.render(true);
         let sent = sent_to(&mut far_end);
         assert!(sent.contains("QUJDRA==") && sent.contains("a=p"), "{sent}");
@@ -2460,6 +2464,83 @@ mod tests {
             app.render(true);
         }
         assert_eq!(sent_to(&mut far_end).matches("QUJDRA==").count(), 0);
+    }
+
+    fn shows_large_image(app: &App, n: usize, bytes: usize) {
+        use crate::locks::Recover;
+        let mut command = format!("a=T,f=24,s=10,v=10,i={};IMG{n:02}", n + 1).into_bytes();
+        command.resize(command.len() + bytes, b'A');
+        let mut graphics = app.panes[&0].graphics.lock_ok();
+        graphics.handle(&command, (0, 0));
+    }
+
+    /// Images shown while the client does not read, more in all than fits
+    /// one message: what it gets after must be something it can read.
+    #[test]
+    fn images_sent_again_fit_the_protocol() {
+        let (mut app, mut far_end) = with_images("image-frame");
+        app.render(true);
+        sent_to(&mut far_end);
+        let large = crate::protocol::ServerMsg::Output(vec![b'x'; 1 << 20]);
+        app.clients[0].send(&large).unwrap();
+        for n in 0..6 {
+            shows_large_image(&app, n, 3 << 20);
+            app.render(true);
+        }
+        sent_to(&mut far_end);
+        app.render(true);
+        let sent = sent_to(&mut far_end);
+        assert!((0..6).all(|n| sent.contains(&format!("IMG{n:02}"))));
+    }
+
+    /// The first picture of a client: its images and its title in one go.
+    #[test]
+    fn a_client_with_large_images_gets_its_title_and_stays() {
+        let (mut app, mut far_end) = with_images("image-title");
+        shows_large_image(&app, 0, 6 << 20);
+        app.render(true);
+        assert_eq!(app.clients.len(), 1);
+        let sent = sent_to(&mut far_end);
+        assert!(sent.contains("IMG00") && sent.contains("\x1b]2;"));
+    }
+
+    /// The pane's reader takes images in while the screen is drawn. None is
+    /// sent a second time after its place, which removes it.
+    #[test]
+    fn an_image_that_comes_while_drawing_keeps_its_place() {
+        const IMAGES: u32 = 500;
+        let (mut app, mut far_end) = with_images("image-race");
+        app.render(true);
+        sent_to(&mut far_end);
+        let graphics = std::sync::Arc::clone(&app.panes[&0].graphics);
+        let writer = std::thread::spawn(move || {
+            use crate::locks::Recover;
+            for n in 1..=IMAGES {
+                let command = format!("a=T,f=24,s=10,v=10,i={n};N{n:04}");
+                graphics.lock_ok().handle(command.as_bytes(), (0, 0));
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        });
+        let reader = std::thread::spawn(move || sent_to(&mut far_end));
+        while !writer.is_finished() {
+            app.clients[0].resend_images = true;
+            app.render(true);
+            for _ in 0..40 {
+                app.render(true);
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+        let sent = reader.join().unwrap();
+        for n in 1..=IMAGES {
+            let Some(at) = sent.rfind(&format!("N{n:04}\x1b\\")) else {
+                continue;
+            };
+            let start = sent[..at].rfind("\x1b_G").unwrap();
+            let id = sent[start..at].split("i=").nth(1).unwrap();
+            let place = format!("a=p,i={},", id.split(',').next().unwrap());
+            let placed_before = sent[..at].contains(&place);
+            assert!(!placed_before || sent[at..].contains(&place), "image {n}");
+        }
     }
 
     /// Mail for a pane whose program has not read what was typed before
