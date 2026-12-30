@@ -457,7 +457,7 @@ mod tests {
         app.keep_mail().unwrap();
         let mut next = after_a_crash(&dir_of(&app));
         assert!(next.bring_back_mail().is_some());
-        assert!(next.mailbox.is_empty());
+        assert_eq!(next.mailbox, []);
         let late = notes(&next, MailWhat::Overdue);
         assert_eq!(late.len(), 1);
         assert!(
@@ -537,7 +537,7 @@ mod tests {
         app.check_entered();
         assert_eq!(app.entered.len(), 1, "taken for arrived");
         assert_eq!(app.entered[0].tries, ENTER_TRIES_SEEN, "Enter went again");
-        assert!(notes(&app, MailWhat::Confirmed).is_empty());
+        assert_eq!(notes(&app, MailWhat::Confirmed).len(), 0);
         assert_eq!(app.entered[0].as_mail(), mail);
     }
 

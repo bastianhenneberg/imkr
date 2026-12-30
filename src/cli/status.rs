@@ -119,7 +119,7 @@ fn hook_agent(from: Option<&str>, hook: Option<&serde_json::Value>) -> Option<St
 /// Whether the hook of `agent` (`--agent`, none = Claude Code) fetches
 /// the messages waiting for its pane.
 fn hook_takes_mail(agent: Option<&str>) -> bool {
-    agent.is_none_or(|agent| crate::agent::hook_takes_mail(agent))
+    agent.is_none_or(crate::agent::hook_takes_mail)
 }
 
 /// What a hook has to print so its agent sees the messages waiting for

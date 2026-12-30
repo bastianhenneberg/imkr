@@ -367,7 +367,7 @@ def closed(world):
     time.sleep(2)
     world.cli('msg', address, 'POST-FORGOTTEN')
     world.cli('-s', 'closed', 'kill-server')
-    kept = [p for p in (world.root / 'state/imkr/mail').iterdir() if 'POST-FORGOTTEN' in p.read_text()]
+    kept = [p for p in (world.root / 'state/imkr/mail').glob('*') if 'POST-FORGOTTEN' in p.read_text()]
     forgot = world.cli('forget', 'closed')
     check('closed: forgetting the session drops its mail',
           len(kept) == 1 and forgot.returncode == 0 and not kept[0].exists(), (kept, forgot.stderr))

@@ -659,16 +659,17 @@ is watched as soon as the agent's hooks have reported its start.
 **A crash loses no message.** What has not arrived is written down in `mail/<ID>.json` beside the
 session's saved layout, readable by you only: what waits, what a hook fetched without its agent
 having shown it, what was typed in and not taken, and the bees on a keeper's board. `imkr msg`
-gives its receipt after that. When the server is started again after a crash, a `kill -9` or a
-power cut, each of these messages goes to its agent once that is resumed and ready, and the
+gives its receipt after that. When the server is started again after a crash or a `kill -9`,
+each of these messages goes to its agent once that is resumed and ready, and the
 message pane says that it goes again and why:
 
 ```
 10:31  ↻ pane 0 gets it again: imkr's server stopped before its agent showed it had it
 ```
 
-An agent may then read a message twice, when it had it and the server died before hearing so. It
-never misses one. If imkr cannot write the file, `imkr msg` says so with the receipt.
+An agent may then read a message twice, when it had it and the server died before hearing so. If
+imkr cannot write the file, `imkr msg` says so with the receipt. A power cut can still lose the
+latest ones, as the file is not forced to the disk.
 
 **Closing on purpose tells the sender.** When a pane is closed, or its window moves to another
 session, with a message still open, the sender is told at once that it has not arrived. The same
