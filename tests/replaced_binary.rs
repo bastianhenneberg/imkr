@@ -148,7 +148,10 @@ fn a_popup_opens_when_the_focused_pane_directory_is_gone() {
 }
 
 /// `hive start` with `layout` on stdin; `meanwhile` runs once the command
-/// runs and before it reads the layout, e.g. to take its binary away.
+/// runs and before it has read the layout, e.g. to take its binary away.
+///
+/// Runs means that it reads: one whose file goes while macOS still starts it
+/// is killed, now and then also when that is not the file's first start.
 fn hive_start(world: &World, layout: &str, meanwhile: impl FnOnce()) -> Output {
     use std::io::Write;
     let mut child = world
@@ -159,8 +162,10 @@ fn hive_start(world: &World, layout: &str, meanwhile: impl FnOnce()) -> Output {
         .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
-    meanwhile();
     let mut stdin = child.stdin.take().unwrap();
+    // More than a pipe holds, so this ends only once it is read.
+    stdin.write_all(&vec![b' '; 256 << 10]).unwrap();
+    meanwhile();
     stdin.write_all(layout.as_bytes()).unwrap();
     drop(stdin);
     child.wait_with_output().unwrap()
