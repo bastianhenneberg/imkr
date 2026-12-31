@@ -24,6 +24,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::time::{Duration, Instant};
 
+use crate::platform::timeout_set;
 use serde::Serialize;
 
 /// The most one report may take, from connecting to the answer.
@@ -429,19 +430,26 @@ fn warn_old_wabe() {
 
 /// Writes `line` and reads one line back, both before `deadline`.
 fn exchange(conn: &mut Connection, line: &str, deadline: Instant) -> std::io::Result<String> {
-    let left = || {
-        deadline
-            .checked_duration_since(Instant::now())
-            .filter(|left| !left.is_zero())
-            .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::TimedOut))
-    };
-    conn.stream.set_write_timeout(Some(left()?))?;
+    timeout_set(conn.stream.set_write_timeout(Some(left(deadline)?)))?;
     conn.stream.write_all(line.as_bytes())?;
+    answer(conn, deadline)
+}
+
+/// The time until `deadline`, an error once it is over.
+fn left(deadline: Instant) -> std::io::Result<Duration> {
+    deadline
+        .checked_duration_since(Instant::now())
+        .filter(|left| !left.is_zero())
+        .ok_or_else(|| std::io::ErrorKind::TimedOut.into())
+}
+
+/// Reads one line before `deadline`.
+fn answer(conn: &mut Connection, deadline: Instant) -> std::io::Result<String> {
     let mut answer = String::new();
     // A Wabe that answers byte by byte gets no more time than one that
     // answers at once: each read waits at most what is left.
     loop {
-        conn.stream.set_read_timeout(Some(left()?))?;
+        timeout_set(conn.stream.set_read_timeout(Some(left(deadline)?)))?;
         let buffer = conn.reader.fill_buf()?;
         if buffer.is_empty() {
             return Err(std::io::ErrorKind::UnexpectedEof.into());
@@ -1042,6 +1050,26 @@ mod tests {
             }
         });
         rx
+    }
+
+    #[test]
+    fn an_answer_sent_right_before_the_wabe_closes_is_read() {
+        let (stream, mut wabe) = UnixStream::pair().unwrap();
+        let mut conn = Connection {
+            reader: BufReader::new(stream.try_clone().unwrap()),
+            stream,
+            used: Instant::now(),
+        };
+        wabe.write_all(b"{\"id\":1,\"ok\":{}}\n").unwrap();
+        drop(wabe);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        assert_eq!(
+            answer(&mut conn, deadline).unwrap(),
+            "{\"id\":1,\"ok\":{}}\n"
+        );
+        // And no more after it.
+        let end = answer(&mut conn, deadline).unwrap_err();
+        assert_eq!(end.kind(), std::io::ErrorKind::UnexpectedEof);
     }
 
     #[test]

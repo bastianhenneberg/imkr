@@ -25,6 +25,7 @@ use crossterm::terminal::{
     enable_raw_mode,
 };
 
+use crate::platform::timeout_set;
 use crate::protocol::{
     Caps, ClientMsg, Origin, Request, ServerMsg, SessionInfo, session_socket, socket_path,
 };
@@ -80,11 +81,11 @@ pub struct Conn {
 }
 
 impl Conn {
-    pub fn local(stream: UnixStream) -> Result<Self> {
-        // Unknown when it hung up already (macOS).
-        let server = stream.peer_addr().ok();
+    /// The way to the server behind `stream`, connected to `socket`. macOS
+    /// does not say where a stream went once the server hung up.
+    pub fn local(stream: UnixStream, socket: &Path) -> Result<Self> {
         Ok(Conn {
-            socket: server.and_then(|server| server.as_pathname().map(Path::to_owned)),
+            socket: Some(socket.to_owned()),
             writer: Box::new(stream.try_clone()?),
             reader: Box::new(stream),
             ssh: None,
@@ -187,7 +188,8 @@ impl Unheard {
             Some(until) if Instant::now() >= until => return None,
             Some(_) => thread::sleep(UNHEARD_PAUSE),
         }
-        Conn::local(UnixStream::connect(&self.socket).ok()?).ok()
+        let stream = UnixStream::connect(&self.socket).ok()?;
+        Conn::local(stream, &self.socket).ok()
     }
 }
 
@@ -1039,7 +1041,7 @@ pub fn run(start: bool, alone: bool, remote: Option<Remote>, last: bool) -> Resu
             Err(_) if start => start_server(&path, None)?,
             Err(_) => bail!("no imkr server running"),
         };
-        Conn::local(stream)?
+        Conn::local(stream, &path)?
     };
     remember_place(host.as_deref(), &name);
 
@@ -1435,9 +1437,18 @@ fn request_within(
     request: Request,
     within: Option<std::time::Duration>,
 ) -> Result<serde_json::Value> {
-    let mut stream = UnixStream::connect(path).with_context(|| unavailable_session(path))?;
-    stream.set_read_timeout(within)?;
-    stream.set_write_timeout(within)?;
+    let stream = UnixStream::connect(path).with_context(|| unavailable_session(path))?;
+    ask(stream, request, within)
+}
+
+/// `request_within` on a connection made for it.
+fn ask(
+    mut stream: UnixStream,
+    request: Request,
+    within: Option<std::time::Duration>,
+) -> Result<serde_json::Value> {
+    timeout_set(stream.set_read_timeout(within))?;
+    timeout_set(stream.set_write_timeout(within))?;
     ClientMsg::Request(request).write_to(&mut stream)?;
     loop {
         match ServerMsg::read_from(&mut stream)? {
@@ -1485,7 +1496,7 @@ fn connect(host: Option<&str>, name: &str) -> Result<Conn> {
             Ok(stream) => stream,
             Err(_) => start_server(&path, Some(name))?,
         };
-        Conn::local(stream)
+        Conn::local(stream, &path)
     }
 }
 
@@ -2640,7 +2651,9 @@ mod tests {
         let socket = crate::testdir::root().join("unheard.sock");
         let _ = std::fs::remove_file(&socket);
         let server = std::os::unix::net::UnixListener::bind(&socket).unwrap();
-        let first = Conn::local(UnixStream::connect(&socket).unwrap()).unwrap();
+        let first = UnixStream::connect(&socket).unwrap();
+        drop(server.accept().unwrap());
+        let first = Conn::local(first, &socket).unwrap();
         let mut unheard = Unheard::new(first.socket.clone().unwrap());
         assert!(unheard.again().is_some());
         assert!(unheard.again().is_some());
@@ -2648,6 +2661,18 @@ mod tests {
         assert!(unheard.again().is_none());
         drop(server);
         assert!(Unheard::new(socket).again().is_none());
+    }
+
+    /// The one that answers next is there already: `Place::Here` and `imkr
+    /// msg --wait` ask again only after this.
+    #[test]
+    fn a_server_that_hangs_up_before_it_is_asked_has_cut_off() {
+        for within in [None, LIST_WITHIN] {
+            let (stream, server) = UnixStream::pair().unwrap();
+            drop(server);
+            let refused = ask(stream, Request::List, within).unwrap_err();
+            assert!(cut_off(&refused), "{refused:#}");
+        }
     }
 
     /// Cut off, an event counts as typed for `reconnect`; else it reaches

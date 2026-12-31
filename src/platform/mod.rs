@@ -168,6 +168,17 @@ pub fn unread_input(master: std::os::fd::RawFd) -> Option<usize> {
     usize::try_from(unread).ok()
 }
 
+/// What came of setting a timeout on a socket, one whose other end is closed
+/// counted as done: macOS refuses it there (EINVAL). Nothing waits on such a
+/// socket. A read gives what was sent before and then the end, a write fails
+/// and says so better than "Invalid argument".
+pub fn timeout_set(result: std::io::Result<()>) -> std::io::Result<()> {
+    match result {
+        Err(e) if e.raw_os_error() == Some(libc::EINVAL) => Ok(()),
+        result => result,
+    }
+}
+
 /// Connects to the Unix socket at `path`, giving up at `deadline`: also when
 /// the listener's queue is full, where a plain `connect` waits for as long
 /// as the listener does not accept. The stream returned blocks again.

@@ -4223,10 +4223,11 @@ fn terminal(mut stream: TcpStream, here: &Here, request: &HttpRequest) -> std::i
             known_machine(host, &session)?;
             Conn::remote(host, Some(&session), false)?
         } else {
-            let unix = UnixStream::connect(session_path(&session)?)
+            let path = session_path(&session)?;
+            let unix = UnixStream::connect(&path)
                 .with_context(|| format!("session {session} does not run"))?;
             socket = Some(unix.try_clone()?);
-            Conn::local(unix)?
+            Conn::local(unix, &path)?
         };
         let size = request
             .query

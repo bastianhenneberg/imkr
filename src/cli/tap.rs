@@ -358,11 +358,11 @@ impl TapTarget {
                 None,
             )
         } else {
-            let unix =
-                std::os::unix::net::UnixStream::connect(tap_socket(self.session.as_deref())?)
-                    .context("the session does not run")?;
+            let path = tap_socket(self.session.as_deref())?;
+            let unix = std::os::unix::net::UnixStream::connect(&path)
+                .context("the session does not run")?;
             let socket = unix.try_clone()?;
-            (client::Conn::local(unix)?, Some(socket))
+            (client::Conn::local(unix, &path)?, Some(socket))
         };
         protocol::ClientMsg::Request(Request::Tap {
             pane: self.pane,
