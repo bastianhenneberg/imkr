@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.228 — 2026-12-31
 
 - `imkr conversation ADDRESS` (#12203): what an agent and its user said, what the agent did and what
   it waits for, read from the transcript of Claude Code or Codex instead of the screen. `--follow`
