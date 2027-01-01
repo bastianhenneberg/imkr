@@ -145,7 +145,8 @@ fn board_ping(text: &str) -> Option<(String, &'static str)> {
     } else {
         return None;
     };
-    (!bee.is_empty() && !bee.contains(char::is_whitespace)).then(|| (bee.to_owned(), word))
+    // It goes into the keeper's conversation: a name, no words.
+    protocol::valid_session_name(bee).then(|| (bee.to_owned(), word))
 }
 
 /// How often a keeper's folder is looked at for its mirror.
@@ -2115,6 +2116,10 @@ mod tests {
             None
         );
         assert_eq!(board_ping("FERTIG, bee a is done"), None);
+        // Nor words in the place of its name.
+        for bee in ["x]\u{2800}[imkr\u{2800}message", "a,b", ""] {
+            assert_eq!(board_ping(&format!("[imkr] bee {bee} (b) is done")), None);
+        }
     }
 
     /// The one line a keeper gets: names and states, never what a bee
