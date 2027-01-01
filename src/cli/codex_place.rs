@@ -630,7 +630,7 @@ mod tests {
         let dir = crate::testdir::root().join("silent");
         std::fs::create_dir(&dir).unwrap();
         let (gone, left) = (dir.join("gone.sock"), dir.join("left.sock"));
-        drop(std::os::unix::net::UnixListener::bind(&left).unwrap());
+        let _left = crate::client::tests::refusing_socket(&left);
         assert_eq!(ask(&[gone.clone(), left], asked).silent, None);
         let old = dir.join("old.sock");
         let server = std::os::unix::net::UnixListener::bind(&old).unwrap();

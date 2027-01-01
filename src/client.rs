@@ -2844,7 +2844,7 @@ fn is_ctrl_v(event: &Event) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     /// A machine whose imkr hangs ends at the deadline, and what it
     /// started is killed: an answer to a phone does not wait for ever.
     #[test]
@@ -2940,7 +2940,7 @@ mod tests {
     /// A socket at `path` that refuses everyone, like one whose server was
     /// killed. Nothing ever listens on it, so it does so too while a child
     /// of another test holds it.
-    fn refusing_socket(path: &Path) -> std::os::fd::OwnedFd {
+    pub(crate) fn refusing_socket(path: &Path) -> std::os::fd::OwnedFd {
         use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
         use std::os::unix::ffi::OsStrExt;
         // SAFETY: takes no pointers.
