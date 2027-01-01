@@ -146,6 +146,8 @@
     only, at most 64, and does not read as "the user". A machine with another name needs a new `name` in
     its config before its agents can write to other machines and its user's word counts there. Neither do the program, the
     session and the pane in a sender read as "the user", and a name is the same as another with a full stop behind it.
+    The same holds for the hosts here, which a paired machine can add: ssh takes nearly anything before
+    the `@` of `me@laptop`, which now has to be a plain login.
   - It could say as much in the name of a phone. Such a name is left out now, as for a machine.
   - The command to answer with that stands in front of a message was not quoted: an agent that ran it as it
     stood also ran what a machine had in its name behind a `&`. A name like `Bob's Mac` broke it.

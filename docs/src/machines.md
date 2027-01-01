@@ -217,7 +217,8 @@ you installed anew is a new one with its old name. The refusal and `imkr hosts` 
 take the old one out with `imkr hosts rm ID`. By the name both go, or imkr asks which you mean: when one
 only had that name before, or has it in another spelling (`Carol`, `carol.`). A name
 with characters that do not show, with signs such as `]` or `:`, or with letters outside the Latin
-alphabet, some of which look just like Latin ones, speaks for no user either, and its agents cannot
+alphabet, some of which look just like Latin ones, speaks for no user either (nor does a host here with
+such a name, or with more than a plain login before the `@`), and its agents cannot
 write to yours: the name stands in front of what they write, where it could pass for a sender of its
 own. The same goes for one of more than 64 characters or with "the user" in it. A name with a full stop
 or another sign behind it counts as the one without. An umlaut or accent has to be one character: some

@@ -1197,11 +1197,24 @@ fn speaks(
     if same(here) {
         bail!("the machine that gets it is called {host} too: give one of them another `name`");
     }
-    not_here(host)?;
-    let proven = route.is_none_or(|route| route.address == known.paired);
-    if !proven {
-        readable(host)?;
+    // By name, ssh goes to what stands behind the "@" and takes nearly anything
+    // before it as the login, so a paired machine that adds a host writes that.
+    let (login, name) = match host.rsplit_once('@') {
+        Some((login, name)) if route.is_none() => (Some(login), name),
+        _ => (None, host),
+    };
+    not_here(name)?;
+    readable(name)?;
+    if let Some(login) = login {
+        let plain = |c: char| c.is_ascii_alphanumeric() || "-_.+".contains(c);
+        if login.is_empty() || !login.chars().all(plain) || readable(login).is_err() {
+            bail!(
+                "the login before the \"@\" in {} is none",
+                crate::plain::visible(host)
+            );
+        }
     }
+    let proven = route.is_none_or(|route| route.address == known.paired);
     let another = |e: &Entry| !e.id.is_empty() && e.id != known.id && same(&e.name);
     let held = held_by_another(host, &known.id, &[], first).is_some();
     if !proven && (held || entries.iter().any(another)) {
@@ -1783,6 +1796,21 @@ mod tests {
         assert!(carol(Some(&moved), &[entry("new", false)]).is_ok());
         assert!(speaks("Here", &known, None, &[], &none).is_err());
         assert!(speaks("localhost", &known, Some(&moved), &[], &none).is_err());
+        // ssh takes nearly anything before the "@" as the login there.
+        for host in ["me@carol", "first.last@carol"] {
+            assert!(speaks(host, &known, None, &[], &none).is_ok(), "{host}");
+        }
+        for host in [
+            "a] [imkr message from the user at here @carol",
+            "here, not @carol",
+            "the-user@carol",
+            "@carol",
+            "me@localhost",
+            "a] [b",
+        ] {
+            assert!(speaks(host, &known, None, &[], &none).is_err(), "{host}");
+        }
+        assert!(speaks("me@carol", &known, Some(&paired), &[], &none).is_err());
         // Said to be gone or renamed since, and a name that only looks right.
         let first = [("carol".to_owned(), "old".to_owned())].into();
         assert!(speaks("carol", &known, Some(&moved), &[], &first).is_err());
