@@ -460,6 +460,11 @@ impl Entry {
 /// known only by name gives way to one with an id under that name, after
 /// handing it what it says if it is the newer (a removal by hand before
 /// the id was known still removes). True if `mine` changed.
+///
+/// A key belongs to the first id known with it, also once that is taken
+/// out: another machine's word does not give it to a second one. With
+/// carol's key under a new id, or as its own, a paired machine could lock
+/// carol out (`pairing::to_let_in`, #2066).
 fn merge(mine: &mut Vec<Entry>, theirs: &[Entry], word: Word) -> bool {
     let before = mine.clone();
     let now = crate::persist::now();
@@ -468,6 +473,11 @@ fn merge(mine: &mut Vec<Entry>, theirs: &[Entry], word: Word) -> bool {
         .filter(|e| !e.name.is_empty() && crate::pairing::is_sound(e))
         .filter_map(|e| word.heard(e, now))
     {
+        let mut entry = entry;
+        let held = |m: &Entry| !m.id.is_empty() && m.id != entry.id && m.key == entry.key;
+        if !matches!(word, Word::Here) && mine.iter().any(held) {
+            entry.key.clear();
+        }
         match mine.iter_mut().find(|m| m.key() == entry.key()) {
             Some(m) => {
                 let own = word.is_own(&entry.id);
@@ -490,6 +500,8 @@ fn merge(mine: &mut Vec<Entry>, theirs: &[Entry], word: Word) -> bool {
             id: with_id.id.clone(),
             address: or(named.address, &with_id.address),
             user: or(named.user, &with_id.user),
+            // A key goes by an id only.
+            key: String::new(),
             ..named
         };
         with_id.join(named, false);
@@ -1457,6 +1469,67 @@ mod tests {
         heal_times(&mut entries, now);
         assert_eq!((entries[0].at, entries[0].let_in), (now, now));
         assert_eq!(entries[1].at, now + 60, "a clock a little ahead is left");
+    }
+
+    /// #2066: two ids with one key let in neither (`pairing::to_let_in`), so
+    /// bob locked carol out by saying her key again.
+    #[test]
+    fn a_key_stays_with_the_first_machine_known_with_it() {
+        let now = crate::persist::now();
+        let (hers, his) = (
+            "ssh-ed25519 AAAAC3NzaC1lZDI1",
+            "ssh-ed25519 AAAAC3NzaC1lZDI2",
+        );
+        let with = |name: &str, id: &str, key: &str, at| Entry {
+            key: key.into(),
+            ..entry(name, id, at)
+        };
+        let known = || {
+            vec![
+                with("bob", "b1", his, now - 100),
+                with("carol", "c1", hers, now - 100),
+            ]
+        };
+        let keys = |entries: &[Entry]| {
+            let mut keys: Vec<_> = entries
+                .iter()
+                .filter(|e| !e.key.is_empty())
+                .map(|e| (e.id.clone(), e.key.clone()))
+                .collect();
+            keys.sort();
+            keys
+        };
+        // As a new machine's, his own new one, or one known by name first.
+        for said in [
+            vec![with("zed", "z1", hers, now)],
+            vec![with("bob", "b1", hers, now)],
+            vec![with("zed", "", hers, now), with("zed", "z1", "", now)],
+        ] {
+            for word in [Word::Login("b1"), Word::Answer] {
+                let mut mine = known();
+                merge(&mut mine, &said, word);
+                assert_eq!(keys(&mine), keys(&known()), "{said:?}");
+            }
+        }
+        // By name, before carol herself was heard of.
+        let mut mine = vec![with("zed", "", hers, now - 200)];
+        merge(&mut mine, &known(), Word::Login("b1"));
+        merge(&mut mine, &[entry("zed", "z1", now)], Word::Login("b1"));
+        assert_eq!(keys(&mine), keys(&known()));
+        // A key that was taken out does not come back under another id.
+        let mut mine = known();
+        mine[1].take_out(now - 50);
+        merge(
+            &mut mine,
+            &[with("zed", "z1", hers, now)],
+            Word::Login("b1"),
+        );
+        assert_eq!(keys(&mine), keys(&known()));
+        // A key nobody has is anyone's to take for a new one.
+        let mut mine = known();
+        let new = "ssh-ed25519 AAAAC3NzaC1lZDI3";
+        merge(&mut mine, &[with("bob", "b1", new, now)], Word::Login("b1"));
+        assert!(keys(&mine).contains(&("b1".into(), new.into())));
     }
 
     /// #2063: under carol's id bob's own key outlived his removal.
