@@ -614,6 +614,11 @@ const COMMANDS: &[Command] = &[
     cmd("help", "show the help", &[], Nothing),
 ];
 
+/// Whether `name` is a command a person types.
+pub(crate) fn offers(name: &str) -> bool {
+    COMMANDS.iter().any(|c| c.name == name)
+}
+
 /// Options before the command, and the words their values complete with.
 const GLOBAL: &[(&str, Words)] = &[("-s", Sessions), ("--host", Hosts)];
 

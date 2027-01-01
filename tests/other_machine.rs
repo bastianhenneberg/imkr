@@ -427,10 +427,10 @@ fn a_renamed_machine_is_heard_by_the_name_known_here() {
     assert!(heard.contains("\"from\":\"bob:imkr/0\""), "{heard} {said}");
     // Whatever the login shell makes of the words, also behind an older gate.
     let shell = world.dir.join("bin/changes-words");
-    let changes = "#!/bin/sh\nexec sh -lc \"$(echo \"$2\" | sed 's/ bee / wasp /')\"\n";
+    let changes = "#!/bin/sh\nexec sh -lc \"$(echo \"$2\" | sed 's/ bee / bee --host far /')\"\n";
     std::fs::write(&shell, changes).unwrap();
     std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let spawn = line(&format!("spawn bee --host far --brief {brief}"));
+    let spawn = line(&format!("spawn bee --from bob:x/0 --brief {brief}"));
     let vars = [
         ("SSH_ORIGINAL_COMMAND", &*spawn),
         ("SHELL", shell.to_str().unwrap()),
@@ -438,9 +438,12 @@ fn a_renamed_machine_is_heard_by_the_name_known_here() {
     let (_, said) = run_with(&vars, &["gate", &bob]);
     assert!(said.contains("is not passed on"), "{said}");
     for sent in [&*brief, "=brief.md"] {
-        let spawn = line(&format!("spawn bee --host far --brief {sent}"));
+        let spawn = line(&format!(
+            "spawn bee --host far --from bob:x/0 --brief {sent}"
+        ));
         let vars = [("SSH_ORIGINAL_COMMAND", &*spawn), ("IMKR_GATED", &*bob)];
-        let args = ["spawn", "bee", "--host", "far", "--brief", &brief];
+        let mut args = vec!["spawn", "bee", "--host", "far", "--from", "bob:x/0"];
+        args.extend(["--brief", &brief]);
         let (_, said) = run_with(&vars, &args);
         assert!(said.contains("is not passed on"), "{sent}: {said}");
     }

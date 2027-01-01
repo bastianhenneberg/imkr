@@ -594,32 +594,84 @@ pub fn access() -> impl Fn(&str, &str) -> Access {
 
 // --- The gate ---
 
-/// Subcommands a paired machine may not run here: who gets in, logins.
-/// Judged by what `main` would run: host and session taken out as it
-/// takes them (`take_placed`), wherever they stand. A line it would not
-/// run at all is refused too.
-fn refused(args: &[String]) -> Option<&'static str> {
+/// What imkr itself, in any version, has another machine run over ssh: the
+/// command, and the word after it where not all of them are sent. The gate
+/// lets nothing else through. So it cannot be used to change who gets in, to
+/// hand out logins, to fetch with this machine's passwords, or to leave
+/// something here that counts as this user's own later.
+const SENT: &[(&str, &[&str])] = &[
+    ("answer", &["ls", "reply"]),
+    ("archive", &["drop", "export"]),
+    ("attach-pane", &[]),
+    ("close", &[]),
+    ("conversation", &[]),
+    ("dirs", &[]),
+    ("forget", &[]),
+    ("hive", &["export", "import", "snapshot", "start"]),
+    ("hosts", &["add"]),
+    ("keeper", &[]),
+    ("kill-server", &[]),
+    ("later", &[]),
+    ("list", &[]),
+    ("ls", &[]),
+    ("mail", &[]),
+    ("msg", &[]),
+    ("new", &[]),
+    ("notepad", &[]),
+    ("operator", &[]),
+    ("outbox", &["returned", "take"]),
+    ("overdue", &[]),
+    ("proxy", &[]),
+    ("question", &["answer", "ls"]),
+    ("read", &[]),
+    ("revive", &[]),
+    // Not `allow` and `refuse`: the permission is given at the screen.
+    (
+        "screen",
+        &["click", "key", "log", "move", "shot", "status", "type"],
+    ),
+    ("scroll", &[]),
+    ("send", &[]),
+    ("settings", &["export", "import"]),
+    ("spawn", &[]),
+    ("split", &[]),
+    ("start", &[]),
+    ("upgrade", &[]),
+    // Looking is fine. `install` is sent too (`hosts sync --wabe`), but needs a
+    // login of one's own.
+    ("wabe", &[""]),
+];
+
+/// Why the gate refuses `imkr args…`, `None` if it is in `SENT`. Judged by
+/// what `main` would run: the session taken out as it takes it
+/// (`take_placed`), wherever it stands. No host: nothing goes on from here.
+fn refused(args: &[String]) -> Option<String> {
     let mut args = args.to_vec();
-    if crate::take_placed(&mut args).is_err() {
-        return Some("anything: imkr would not run that line");
+    let Ok(placed) = crate::take_placed(&mut args) else {
+        return Some("imkr would not run that line".into());
+    };
+    let first = args.first().map_or("", String::as_str);
+    let second = args.get(1).map_or("", String::as_str);
+    let sent = SENT
+        .iter()
+        .any(|(command, next)| *command == first && (next.is_empty() || next.contains(&second)));
+    if sent && placed.host.is_none() {
+        return None;
     }
-    let mut words = args.iter().map(String::as_str);
-    let first = words.next()?;
-    let second = words.next().unwrap_or("");
-    match (first, second) {
-        ("gate", _) => Some("the gate"),
-        ("hosts", "add") => None,
-        ("hosts", _) => Some("who gets in"),
-        ("account" | "accounts", _) => Some("logins"),
-        ("connect", _) => Some("contacts"),
-        // Started for good it leaves the gate; the other ways to serve the
-        // phones here would do so as the machine that asked.
-        ("remote", "--background") if words.next().is_none() => None,
-        ("remote", _) => Some("devices"),
-        ("screen", "allow" | "refuse") => Some("the screen permission"),
-        ("wabe", "install") => Some("the Wabe"),
-        _ => None,
+    let line = args.join(" ");
+    if !first.is_empty() && !crate::completions::offers(first) {
+        // Of a newer imkr, which knows by these words that this one is older.
+        return Some(format!("unknown arguments: {line}"));
     }
+    Some(format!(
+        "a paired machine does not run `imkr {line}` here: that needs a login of your own"
+    ))
+}
+
+/// Whether the gate lets `imkr args…` through.
+pub(crate) fn sends(args: &[&str]) -> bool {
+    let args: Vec<String> = args.iter().map(|&a| a.to_owned()).collect();
+    refused(&args).is_none()
 }
 
 /// Reads one word as `client::sh_quote` writes it: plain characters and
@@ -696,9 +748,8 @@ fn asked(command: &str) -> Option<(Vars, Vec<String>)> {
 }
 
 /// What a machine asked to run over ssh, if imkr itself would have sent
-/// it: `client::remote_command_with` of known variables and an imkr
-/// command that does not change who gets in. Checked by building it again,
-/// so nothing can ride along.
+/// it: `client::remote_command_with` of known variables and a command in
+/// `SENT`. Checked by building it again, so nothing can ride along.
 pub fn allowed(command: &str) -> Result<(), String> {
     if command == crate::client::INSTALLED_CHECK {
         return Ok(());
@@ -711,11 +762,8 @@ pub fn allowed(command: &str) -> Result<(), String> {
     if crate::client::remote_command_with(&vars, &words) != command {
         return Err(GATE_REFUSES.into());
     }
-    if let Some(what) = refused(&args) {
-        return Err(format!(
-            "a paired machine does not change {what} here: `imkr {}` needs a login of your own",
-            args.join(" ")
-        ));
+    if let Some(why) = refused(&args) {
+        return Err(why);
     }
     Ok(())
 }
@@ -1420,6 +1468,38 @@ mod tests {
             vec!["hosts", "add", "laptop"],
             vec!["upgrade"],
             vec!["wabe"],
+            vec!["hive", "snapshot"],
+            vec!["hive", "import"],
+            vec!["hive", "export"],
+            vec!["hive", "start"],
+            vec!["archive", "export"],
+            vec!["archive", "drop", "api", "1765432100"],
+            vec!["outbox", "take", "laptop"],
+            vec!["outbox", "returned"],
+            vec!["-s", "api", "overdue", "3", "--to", "x/0", "--why", "busy"],
+            vec!["-s", "api", "list", "--json"],
+            vec!["-s", "api", "mail", "--json", "3"],
+            vec!["-s", "api", "read", "--pane", "3"],
+            vec!["-s", "api", "conversation", "claude", "--json"],
+            vec!["-s", "api", "send", "--stdin", "--pane", "3"],
+            vec!["-s", "api", "later", "--by", "Pixel 9", "--clear"],
+            vec!["-s", "api", "notepad", "--json", "--pane", "3", "add"],
+            vec!["-s", "api", "scroll", "--pane", "3", "-2"],
+            vec!["-s", "api", "question", "ls", "--json"],
+            vec!["-s", "api", "question", "answer", "F3", "--stdin"],
+            vec!["-s", "api", "answer", "ls", "--json"],
+            vec!["-s", "api", "answer", "reply", "A3", "--stdin"],
+            vec!["revive", "api"],
+            vec!["forget", "api"],
+            vec!["operator", "--json", "--here"],
+            vec!["settings", "export", "--links"],
+            vec!["settings", "import"],
+            vec!["keeper", "--json", "--dir", "~/x"],
+            vec!["keeper", "--mark", "api"],
+            vec!["spawn", "bee", "--brief", "-", "--from", "laptop:imkr/0"],
+            vec!["new", "--start", "--window", "0", "--", "htop"],
+            vec!["screen", "shot", "--base64", "--width", "1200"],
+            vec!["screen", "type", "--stdin"],
         ] {
             assert_eq!(allowed(&remote_command(&args)), Ok(()), "{args:?}");
         }
@@ -1541,6 +1621,53 @@ mod tests {
         }
     }
 
+    /// #2106: what imkr never sends, and what stays here for good: another
+    /// one's hive as the sessions closed here, a plugin, a question.
+    #[test]
+    fn the_gate_refuses_what_imkr_does_not_send() {
+        use crate::client::remote_command;
+        for args in [
+            vec![],
+            vec!["-s", "api"],
+            vec!["attach"],
+            vec!["--host", "far", "new"],
+            vec!["hive", "rm", "last"],
+            vec!["hive", "rename", "x", "last"],
+            vec!["hive", "restore", "x"],
+            vec!["hive", "switch", "x"],
+            vec!["save", "x"],
+            vec!["restore", "x"],
+            vec!["rename-session", "x"],
+            vec!["set-parent", "here:imkr/0"],
+            vec!["plugin", "add", "--yes", "https://far/x.git"],
+            vec!["plugin", "update"],
+            vec!["plugin", "search", "x"],
+            vec!["plugin", "market"],
+            vec!["mcp"],
+            vec!["template", "rm", "x"],
+            vec!["question", "add", "x"],
+            vec!["question", "drop", "F1"],
+            vec!["answer", "add", "--q", "x", "y"],
+            vec!["settings", "sync", "far"],
+            vec!["hooks", "--install"],
+            vec!["skill", "--install"],
+            vec!["boot"],
+            vec!["share", "setup"],
+            vec!["push", "test"],
+            vec!["worktree", "x"],
+            vec!["fleet", "x", "go"],
+            vec!["cp", "far:x", "."],
+            vec!["run", "id"],
+            vec!["remote", "--background"],
+        ] {
+            let said = allowed(&remote_command(&args)).unwrap_err();
+            assert!(!said.contains("unknown"), "{args:?}: {said}");
+        }
+        // A newer imkr there says that this one is too old by these words.
+        let said = allowed(&remote_command(&["teleport", "x"])).unwrap_err();
+        assert!(said.contains("unknown arguments"), "{said}");
+    }
+
     /// imkr takes `-s`, `--session` and `--host` anywhere on the line
     /// (`take_placed`), so a session or host named in the middle or with
     /// the long option must not hide what runs; nor may another name of
@@ -1571,7 +1698,6 @@ mod tests {
             vec!["--session", "x", "ls"],
             vec!["send", "-s", "x", "--pane", "1", "--stdin"],
             vec!["hosts", "add", "-s", "x"],
-            vec!["remote", "--background"],
         ] {
             assert_eq!(allowed(&remote_command(&args)), Ok(()), "{args:?}");
         }

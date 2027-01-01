@@ -2642,6 +2642,12 @@ pub fn remote_ended(
     input: &str,
     within: Option<std::time::Duration>,
 ) -> Result<Option<std::process::Output>> {
+    // The gate of a paired machine would refuse it. `screen allow` and `wabe
+    // install` it does refuse, and takes from the user's own login.
+    debug_assert!(
+        matches!(args, ["screen", ..] | ["wabe", "install"]) || crate::pairing::sends(args),
+        "{args:?} is not in pairing::SENT"
+    );
     let mut command = Command::new("ssh");
     command
         .args(["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5"])
