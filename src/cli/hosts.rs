@@ -250,7 +250,14 @@ fn latest_on(host: &str) -> Result<(String, String)> {
 fn install_wabe_on(host: &str) -> String {
     let said = match client::remote_ended(host, &["wabe", "install"], "", Some(UPGRADES_WITHIN)) {
         Ok(Some(out)) => match client::wabe_lines(&String::from_utf8_lossy(&out.stdout)) {
-            line if line.is_empty() => String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+            // The first line only: an imkr from before the command puts its
+            // whole help behind the error.
+            line if line.is_empty() => String::from_utf8_lossy(&out.stderr)
+                .trim()
+                .lines()
+                .next()
+                .unwrap_or("it did not say why")
+                .to_owned(),
             line => return line,
         },
         Ok(None) => format!("no answer within {} min", UPGRADES_WITHIN.as_secs() / 60),

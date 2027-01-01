@@ -224,6 +224,8 @@ fn run_install_sh(bundle: &Path, lock: File) -> Result<(i32, Answer)> {
         .arg(bundle)
         .args(["--wait", WAIT])
         .env("WABE_LANG", "en")
+        // A file bash would run before the script.
+        .env_remove("BASH_ENV")
         // Not read: this way the script holds the lock too, and its folder
         // stays should this imkr be killed.
         .stdin(lock)
@@ -233,13 +235,14 @@ fn run_install_sh(bundle: &Path, lock: File) -> Result<(i32, Answer)> {
     // Wabe stopped until the next run takes that back.
     crate::platform::detach(&mut script);
     let out = script.output().context("could not run bash")?;
-    let code = out.status.code().unwrap_or(FAILED);
+    let Some(code) = out.status.code() else {
+        bail!("its install.sh was killed before its end");
+    };
     Ok((code, Answer::read(&String::from_utf8_lossy(&out.stdout))))
 }
 
 // The exit codes of `install.sh`, see the Wabe's docs/install.md.
 const CURRENT: i32 = 0;
-const FAILED: i32 = 1;
 const INSTALLED: i32 = 10;
 const UPGRADED: i32 = 11;
 const NO_ANSWER: i32 = 13;

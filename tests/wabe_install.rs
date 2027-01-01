@@ -1125,5 +1125,74 @@ pack wrong "$w" "install_sh = \"$program\"""#;
             said(&silent)
         );
         assert!(here.installs().is_empty(), "installed on this machine");
+
+        // An imkr there from before `wabe install`: its error, not its help.
+        there.script(
+            "imkr-before",
+            "echo 'Error: unknown arguments: wabe install' >&2; echo >&2; echo 'Usage: all of it' >&2; exit 1",
+        );
+        let now = there.home().join(".local/bin/imkr");
+        let real = there.home().join("imkr-real");
+        std::fs::rename(&now, &real).unwrap();
+        write_program(
+            &now,
+            &format!(
+                "case \"$*\" in *'wabe install'*) exec '{}' ;; esac\nexec '{}' \"$@\"",
+                there.root.join("bin/imkr-before").display(),
+                real.display()
+            ),
+        );
+        let older = here.imkr(imkr, &["hosts", "sync", "--wabe"]);
+        assert!(
+            row(&older).ends_with("wabe: not installed: Error: unknown arguments: wabe install"),
+            "{}",
+            said(&older)
+        );
+        assert!(
+            !said(&older).contains("Usage: all of it"),
+            "{}",
+            said(&older)
+        );
+    }
+
+    #[test]
+    fn an_install_script_that_is_killed_is_called_that() {
+        let world = World::new("sigkill");
+        world.believe_sums();
+        world.serve_bundle_that("kill -9 $$", 0);
+        let out = world.install_wabe();
+        assert_eq!(
+            wabe_line(&out.stdout),
+            "wabe: not installed: its install.sh was killed before its end"
+        );
+        assert_eq!(out.status.code(), Some(1));
+    }
+
+    /// The sums are checked in their folder, and a state folder given as a
+    /// relative path is found from there too. What bash would run before the
+    /// script does not run.
+    #[test]
+    fn a_relative_state_folder_and_a_bash_env_do_no_harm() {
+        let world = World::new("relative");
+        world.script("sha256sum", "[ -f \"$2\" ]");
+        world.serve_bundle(10, &answer("", "0.15.0", ""));
+        let before = world.root.join("before.sh");
+        std::fs::write(
+            &before,
+            format!("touch '{}'", world.root.join("ran").display()),
+        )
+        .unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_imkr"))
+            .args(["wabe", "install"])
+            .current_dir(&world.root)
+            .env_clear()
+            .envs(world.env())
+            .env("XDG_STATE_HOME", "state")
+            .env("BASH_ENV", &before)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", said(&out));
+        assert_eq!(world.installs().len(), 1);
+        assert!(!world.root.join("ran").exists(), "BASH_ENV ran");
     }
 }

@@ -110,8 +110,8 @@ fn downloader() -> Result<&'static str> {
     bail!("needs curl or wget to download a release")
 }
 
-/// Downloads `url`, over https only: into the file `into`, else what it
-/// gives back.
+/// Downloads `url`: into the file `into`, else what it gives back. curl keeps
+/// to https in redirects too; wget, used only where curl is missing, cannot.
 pub fn fetch(url: &str, into: Option<&Path>) -> Result<Vec<u8>> {
     let mut cmd = match (downloader()?, into) {
         ("curl", Some(path)) => {
@@ -349,10 +349,12 @@ const NO_SUM_TOOL: &str = "neither sha256sum nor shasum is installed, so the dow
 /// them (the format of `sha256sum`). An error if nothing here can tell.
 pub fn sums_match(sums: &Path) -> Result<bool> {
     let dir = sums.parent().context("the checksums lie in no folder")?;
+    // Its name alone: a relative path would be looked up from `dir`.
+    let file = sums.file_name().context("the checksums have no name")?;
     for tool in [["sha256sum", "-c"], ["shasum", "-c"]] {
         let run = Command::new(tool[0])
             .arg(tool[1])
-            .arg(sums)
+            .arg(file)
             .current_dir(dir)
             .stdout(std::process::Stdio::null())
             .status();
