@@ -1084,7 +1084,10 @@ fn show(host: Option<&str>, name: &str) -> Result<()> {
             std::env::remove_var("IMKR_SOCKET");
         }
     }
-    client::run(false, false, remote, false)
+    client::run(client::Wanted {
+        remote,
+        ..client::Wanted::default()
+    })
 }
 
 /// A review bee's own options: `--role reviewer --commits A..B

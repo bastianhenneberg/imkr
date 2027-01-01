@@ -1,35 +1,28 @@
-//! The client: puts the terminal into raw mode, forwards every terminal
-//! event to the server and writes whatever the server renders to stdout.
+//! The client: forwards every event of its surface, a terminal as a rule,
+//! to the server and writes whatever the server renders to it.
 
 use crate::locks::Recover;
 use std::fs::{File, OpenOptions};
-use std::io::{self, Read, Write, stdout};
+use std::io::{self, Read, Write};
 use std::os::fd::FromRawFd;
 use std::os::unix::net::UnixStream;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStderr, ChildStdout, Command, Stdio};
-use std::sync::{Arc, Mutex, OnceLock, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use crossterm::cursor::Show;
-use crossterm::event::{
-    self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
-    Event,
-};
+use crossterm::event::Event;
 use crossterm::execute;
-use crossterm::terminal::{
-    self, Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode,
-    enable_raw_mode,
-};
+use crossterm::terminal::{Clear, ClearType};
 
 use crate::platform::timeout_set;
 use crate::protocol::{
     Caps, ClientMsg, Origin, Request, ServerMsg, SessionInfo, session_socket, socket_path,
 };
 use crate::reconnect::{Away, Back, Ending, News, Tries, reconnect};
+use crate::surface::{Surface, Terminal};
 
 /// How a client session ended.
 enum Outcome {
@@ -38,18 +31,12 @@ enum Outcome {
     ConnectionLost,
     /// It broke again before the session was told how long it was away.
     LostUntold(Away),
-    /// The user left while the machine was out of reach.
-    Left,
-    /// The machine cannot be reached again, and why.
-    Refused(String),
     /// The server sent the client on to another session.
     Switch(String),
 }
 
-/// Where the input thread sends terminal events. Swapped when switching
+/// Where the input thread sends the user's events. Swapped when switching
 /// sessions.
-type Writer = Arc<Mutex<Line>>;
-
 enum Line {
     /// Nowhere yet.
     None,
@@ -78,6 +65,8 @@ pub struct Conn {
     ssh: Option<Child>,
     /// The server's socket, when it is on this machine.
     socket: Option<PathBuf>,
+    /// The connection to it, hung up with this one.
+    stream: Option<UnixStream>,
 }
 
 impl Conn {
@@ -86,6 +75,7 @@ impl Conn {
     pub fn local(stream: UnixStream, socket: &Path) -> Result<Self> {
         Ok(Conn {
             socket: Some(socket.to_owned()),
+            stream: Some(stream.try_clone()?),
             writer: Box::new(stream.try_clone()?),
             reader: Box::new(stream),
             ssh: None,
@@ -152,6 +142,7 @@ impl Conn {
             writer: Box::new(writer),
             ssh: Some(ssh),
             socket: None,
+            stream: None,
         })
     }
 }
@@ -331,6 +322,11 @@ impl Drop for Conn {
             let _ = ssh.kill();
             let _ = ssh.wait();
         }
+        // The input thread may still write to a server that reads nothing
+        // any more: that fails now, or the client would wait for it.
+        if let Some(stream) = &self.stream {
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+        }
     }
 }
 
@@ -401,16 +397,17 @@ impl std::fmt::Display for NotInstalled {
 
 impl std::error::Error for NotInstalled {}
 
-/// For `error` from reaching `host`: if imkr is missing there, asks on the
-/// terminal whether to install it, and does. Any other error stays.
-fn offer_install(host: &str, error: anyhow::Error) -> Result<()> {
-    use std::io::IsTerminal;
-    if error.downcast_ref::<NotInstalled>().is_none() || !io::stdin().is_terminal() {
+/// For `error` from reaching `host`: if imkr is missing there, asks on
+/// `surface` whether to install it, and does. Any other error stays.
+fn offer_install(surface: &dyn Surface, host: &str, error: anyhow::Error) -> Result<()> {
+    if error.downcast_ref::<NotInstalled>().is_none() || !surface.can_ask() {
         return Err(error);
     }
-    eprint!("imkr is not installed on {host}. Install the latest release there? [Y/n] ");
-    let mut answer = String::new();
-    io::stdin().read_line(&mut answer)?;
+    let question =
+        format!("imkr is not installed on {host}. Install the latest release there? [Y/n]");
+    let Some(answer) = surface.ask(&question)? else {
+        return Err(error);
+    };
     if !matches!(answer.trim(), "" | "y" | "Y" | "yes" | "j" | "ja") {
         return Err(error);
     }
@@ -517,39 +514,45 @@ pub fn sh_quote(word: &str) -> String {
     }
 }
 
-/// The machine the client shows a session of, `None` for this one. Read by
-/// `caps`, which tells a server on another machine where the client is.
-static SHOWN_HOST: Mutex<Option<String>> = Mutex::new(None);
-/// The session shown, for coming back to it after `reexec_if_replaced`.
-static SHOWN_SESSION: Mutex<String> = Mutex::new(String::new());
+/// One client: what it shows a session on, and which one it is now.
+struct Client {
+    surface: Arc<dyn Surface>,
+    /// Which client this is, see `Caps::client`.
+    id: String,
+    /// The machine the client shows a session of, `None` for this one. Read
+    /// by `caps`, which tells a server on another machine where the client is.
+    host: Mutex<Option<String>>,
+    /// The session shown, for coming back to it after an update.
+    session: Mutex<String>,
+    line: Mutex<Line>,
+}
+
+impl Client {
+    fn new(surface: Arc<dyn Surface>, host: Option<&str>, session: &str) -> Self {
+        Self {
+            surface,
+            id: crate::persist::new_session_id(),
+            host: Mutex::new(host.map(str::to_owned)),
+            session: Mutex::new(session.to_owned()),
+            line: Mutex::new(Line::None),
+        }
+    }
+
+    /// `host:session`, or `session` on this machine.
+    fn place(&self) -> String {
+        let session = self.session.lock_ok().clone();
+        match &*self.host.lock_ok() {
+            Some(host) => format!("{host}:{session}"),
+            None => session,
+        }
+    }
+}
 
 /// Set for a client that started itself again after its binary was
 /// replaced: the place it showed, `host:session` or `session`.
-const REEXEC: &str = "IMKR_REEXEC";
+pub const REEXEC: &str = "IMKR_REEXEC";
 
-/// If `imkr` was replaced on disk since this client started, e.g. by
-/// `cargo install` or `imkr upgrade`, becomes the new one, which comes
-/// back to the same place. Clients that kept running with old code sent
-/// less than servers expect, so the sidebar on another machine came out
-/// poorer until the user attached again by hand.
-fn reexec_if_replaced(exe: &std::path::Path) {
-    let replaced = crate::platform::exe_replaced();
-    if !replaced || !exe.is_file() {
-        return;
-    }
-    let target = match SHOWN_HOST.lock_ok().clone() {
-        Some(host) => format!("{host}:{}", SHOWN_SESSION.lock_ok()),
-        None => SHOWN_SESSION.lock_ok().clone(),
-    };
-    // The new client turns raw mode on again from the terminal as it was.
-    let _ = disable_raw_mode();
-    let error = Command::new(exe).env(REEXEC, target).exec();
-    // Still here: the new binary would not start. Go on with this one.
-    let _ = enable_raw_mode();
-    eprintln!("imkr: could not restart as the updated binary: {error}");
-}
-
-/// For a client started by `reexec_if_replaced`: where it is to go back to.
+/// For a client started by `Terminal::follow_update`: where it is to go back to.
 pub fn reexec_target() -> Option<Remote> {
     let target = std::env::var(REEXEC).ok()?;
     // SAFETY: called first in main, before any thread starts.
@@ -606,7 +609,7 @@ fn last_place() -> Option<(Option<String>, String)> {
 /// one that runs there, and whether it was one — or a new one, named by
 /// the user. Plain `imkr` and `imkr --host H` used to start `default`,
 /// which then stood in every list.
-fn unnamed_session(host: Option<&str>) -> Result<(String, bool)> {
+fn unnamed_session(surface: &dyn Surface, host: Option<&str>) -> Result<(String, bool)> {
     let sessions = match host {
         Some(host) => remote_sessions(host)?,
         None => local_sessions(),
@@ -614,26 +617,40 @@ fn unnamed_session(host: Option<&str>) -> Result<(String, bool)> {
     if let Some(running) = sessions.into_iter().find(SessionInfo::runs) {
         return Ok((running.name, true));
     }
-    Ok((ask_session_name(host)?, false))
+    Ok((ask_session_name(surface, host, "")?, false))
 }
 
-/// Asks in the terminal for the name of a new session on `host`; this
-/// directory's name is offered here. Without a terminal that offer is
-/// taken, or there is nothing to go on.
-fn ask_session_name(host: Option<&str>) -> Result<String> {
-    use std::io::{BufRead, IsTerminal};
+/// The session here for a client whose last one is on a machine out of reach,
+/// for `why`: one that runs, and whether it was one. A new one only under a
+/// name the user gives knowing that: an empty session nobody asked for looks
+/// as if the work in the other one were gone (#2085).
+fn session_here_instead(surface: &dyn Surface, why: &str) -> Result<(String, bool)> {
+    if let Some(running) = local_sessions().into_iter().find(SessionInfo::runs) {
+        return Ok((running.name, true));
+    }
+    if !surface.can_ask() {
+        bail!("{why}; no session runs on this machine either");
+    }
+    let name = ask_session_name(surface, None, &format!("{why}\n"))?;
+    Ok((name, false))
+}
+
+/// Asks for the name of a new session on `host`, after saying `first`; this
+/// directory's name is offered here. With nobody to ask that offer is taken,
+/// or there is nothing to go on.
+fn ask_session_name(surface: &dyn Surface, host: Option<&str>, first: &str) -> Result<String> {
     let place = host.unwrap_or("this machine");
     let offer = host.is_none().then(dir_session_name).flatten();
-    if !io::stdin().is_terminal() {
+    if !surface.can_ask() {
         return offer.with_context(|| format!("no session runs on {place}: name one with -s NAME"));
     }
     let shown = offer.as_ref().map_or_default(|o| format!(" [{o}]"));
+    let question = format!("No session runs on {place} yet. Name for a new one{shown}:");
+    let mut before = first.to_owned();
     loop {
-        eprint!("No session runs on {place} yet. Name for a new one{shown}: ");
-        let mut line = String::new();
-        if io::stdin().lock().read_line(&mut line)? == 0 {
+        let Some(line) = surface.ask(&format!("{before}{question}"))? else {
             bail!("no session name given");
-        }
+        };
         let name = match line.trim() {
             "" => match &offer {
                 Some(offer) => offer.clone(),
@@ -644,7 +661,7 @@ fn ask_session_name(host: Option<&str>) -> Result<String> {
         if crate::protocol::valid_session_name(&name) {
             return Ok(name);
         }
-        eprintln!("{name:?}: letters, digits, - and _ only, up to 32");
+        before = format!("{name:?}: letters, digits, - and _ only, up to 32\n");
     }
 }
 
@@ -963,13 +980,64 @@ pub struct Remote {
     pub session: Option<String>,
 }
 
-/// Attaches to the running server, here or on the `remote` machine. With
-/// `start`, starts one first if there is none. With `alone`, other
-/// terminals attached to it are detached. With `last`, i.e. plain `imkr`,
-/// it goes to the session used last, wherever it is, and opens the session
-/// list there if this machine's settings say so.
-pub fn run(start: bool, alone: bool, remote: Option<Remote>, last: bool) -> Result<()> {
-    let mut remote = remote;
+/// What a client is to show, and how it comes to it.
+#[derive(Default)]
+pub struct Wanted {
+    /// The session, if it is on another machine.
+    pub remote: Option<Remote>,
+    /// Starts a server first if there is none.
+    pub start: bool,
+    /// Detaches the other clients of the session.
+    pub alone: bool,
+    /// As plain `imkr` does: goes to the session used last, wherever it is,
+    /// and opens the session list there if this machine's settings say so.
+    pub last: bool,
+}
+
+/// Why a client ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ended {
+    Detached,
+    /// The session ended, and there is no other to go to.
+    Exited,
+    ConnectionLost,
+    /// The user left while the machine was out of reach.
+    Left,
+    /// The machine cannot be reached again, and why.
+    Refused(String),
+}
+
+impl std::fmt::Display for Ended {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Ended::Detached => f.write_str("detached"),
+            Ended::Exited => f.write_str("exited"),
+            Ended::ConnectionLost => f.write_str("lost connection to server"),
+            Ended::Left => f.write_str("left, the session runs on"),
+            Ended::Refused(why) => write!(f, "lost connection to server: {why}"),
+        }
+    }
+}
+
+/// Shows in this terminal what is `wanted`, and says there how it ended.
+pub fn run(wanted: Wanted) -> Result<()> {
+    let ended = attach(Arc::new(Terminal::new()), wanted)?;
+    println!("[{ended}]");
+    Ok(())
+}
+
+/// Attaches to a running server, here or on another machine, and shows its
+/// session on `surface` until the client ends. Blocks that long.
+/// An error can quote ssh or the other machine: clean it before it is shown.
+pub fn attach(surface: Arc<dyn Surface>, wanted: Wanted) -> Result<Ended> {
+    let Wanted {
+        mut remote,
+        start,
+        alone,
+        last,
+    } = wanted;
+    // The session here, where it is not the one this process was started for.
+    let mut here = None;
     let mut flash = None;
     if start && crate::config::Config::load().0.revive_sessions {
         let _ = revive_stopped();
@@ -982,8 +1050,7 @@ pub fn run(start: bool, alone: bool, remote: Option<Remote>, last: bool) -> Resu
                     session: Some(last_name),
                 });
             }
-            // SAFETY: nothing else runs yet, no thread reads the environment.
-            None => unsafe { std::env::set_var("IMKR_SESSION", last_name) },
+            None => here = Some(last_name),
         }
     }
     // No session named and none to go back to: one that runs there, with
@@ -993,14 +1060,13 @@ pub fn run(start: bool, alone: bool, remote: Option<Remote>, last: bool) -> Resu
     if start {
         match &mut remote {
             Some(r) if r.session.is_none() => {
-                let (name, running) = unnamed_session(Some(&r.host))?;
+                let (name, running) = unnamed_session(&*surface, Some(&r.host))?;
                 r.session = Some(name);
                 chose = running;
             }
-            None if last && std::env::var_os("IMKR_SESSION").is_none() => {
-                let (name, running) = unnamed_session(None)?;
-                // SAFETY: as above.
-                unsafe { std::env::set_var("IMKR_SESSION", name) };
+            None if last && here.is_none() && std::env::var_os("IMKR_SESSION").is_none() => {
+                let (name, running) = unnamed_session(&*surface, None)?;
+                here = Some(name);
                 chose = running;
             }
             _ => {}
@@ -1011,108 +1077,124 @@ pub fn run(start: bool, alone: bool, remote: Option<Remote>, last: bool) -> Resu
     let mut name = remote
         .as_ref()
         .and_then(|r| r.session.clone())
+        .or_else(|| here.clone())
         .unwrap_or_else(crate::protocol::session_name);
-    host.clone_into(&mut *SHOWN_HOST.lock_ok());
-    name.clone_into(&mut *SHOWN_SESSION.lock_ok());
-    let exe = std::env::current_exe().ok();
+    let client = Arc::new(Client::new(surface, host.as_deref(), &name));
     let conn = if let Some(r) = &remote {
         match Conn::remote(&r.host, r.session.as_deref(), start).or_else(|e| {
-            offer_install(&r.host, e)?;
+            offer_install(&*client.surface, &r.host, e)?;
             Conn::remote(&r.host, r.session.as_deref(), start)
         }) {
             Ok(conn) => conn,
             // The last session was elsewhere and is out of reach: here then.
             Err(e) if last => {
-                flash = Some(format!("{e:#}"));
+                let why = crate::plain::line(&format!("{e:#}"));
                 let running;
-                (name, running) = unnamed_session(None)?;
+                (name, running) = session_here_instead(&*client.surface, &why)?;
+                flash = Some(why);
                 chose |= running;
                 host = None;
-                *SHOWN_HOST.lock_ok() = None;
+                // An update of imkr brings the client back to this place.
+                *client.host.lock_ok() = None;
+                name.clone_into(&mut *client.session.lock_ok());
                 connect(None, &name)?
             }
             Err(e) => return Err(e),
         }
     } else {
-        let path = socket_path()?;
+        let path = match &here {
+            Some(name) => session_socket(name)?,
+            None => socket_path()?,
+        };
         refuse_own_session(&path)?;
         let stream = match UnixStream::connect(&path) {
             Ok(stream) => stream,
-            Err(_) if start => start_server(&path, None)?,
+            Err(_) if start => start_server(&path, here.as_deref())?,
             Err(_) => bail!("no imkr server running"),
         };
         Conn::local(stream, &path)?
     };
     remember_place(host.as_deref(), &name);
 
-    enable_raw_mode()?;
-    execute!(
-        stdout(),
-        EnterAlternateScreen,
-        EnableBracketedPaste,
-        EnableMouseCapture,
-        Clear(ClearType::All)
-    )?;
+    client.surface.open()?;
 
+    // The setting of this machine, wherever the session is.
+    let pick = chose || (last && crate::config::Config::load().0.sessions_on_start);
+    // The list would cover the reason for being here.
+    let pick = pick && flash.is_none();
+    let hello = (last || chose).then_some(Hello::Started { pick, flash });
+    let outcome = stay(&client, conn, (host, name), alone, hello);
+
+    // Hangs up, also while the input thread still waits for an event.
+    *client.line.lock_ok() = Line::None;
+    client.surface.close();
+    outcome
+}
+
+/// Shows the session `name` on `host` (`None`: here) behind `conn`, and those
+/// the user goes on to, until the client ends. However that comes, `attach`
+/// then gives the surface back.
+fn stay(
+    client: &Arc<Client>,
+    mut conn: Conn,
+    (mut host, mut name): (Option<String>, String),
+    mut alone: bool,
+    mut hello: Option<Hello>,
+) -> Result<Ended> {
     // One input thread for the whole run, writing to whichever session is
-    // shown. It stays blocked in `event::read` at the end, which is fine
-    // since the process exits right after.
-    let writer: Writer = Arc::new(Mutex::new(Line::None));
-    let input = Arc::clone(&writer);
+    // shown.
+    let typing = Arc::clone(client);
     thread::Builder::new().name("input".into()).spawn(move || {
-        while let Ok(event) = event::read() {
+        while let Ok(event) = typing.surface.next_event() {
             // Ctrl+V in a session on another machine: an image in this
             // machine's clipboard goes there as a file, since the agent
             // there reads that machine's clipboard. That can take seconds, so
             // it is done before the line is locked.
-            let image = if is_ctrl_v(&event) && SHOWN_HOST.lock_ok().is_some() {
+            let image = if is_ctrl_v(&event) && typing.host.lock_ok().is_some() {
                 crate::clipboard::local_image().map(paste_image)
             } else {
                 None
             };
-            pass_on_input(&mut input.lock_ok(), event, image);
+            pass_on_input(&typing, event, image);
         }
     })?;
 
     // On another machine, its server learns every few seconds what runs
     // here, for its sidebar.
-    let origin = Arc::clone(&writer);
+    let telling = Arc::downgrade(client);
     thread::Builder::new()
         .name("origin".into())
         .spawn(move || {
             loop {
                 thread::sleep(Duration::from_secs(3));
+                // The client ended, in a program that goes on.
+                let Some(client) = telling.upgrade() else {
+                    return;
+                };
                 // The updated client would not get there either, and end.
-                if matches!(&*origin.lock_ok(), Line::Down(_)) {
+                if matches!(&*client.line.lock_ok(), Line::Down(_)) {
                     continue;
                 }
-                if let Some(exe) = &exe {
-                    reexec_if_replaced(exe);
-                }
-                if SHOWN_HOST.lock_ok().is_none() {
+                client.surface.follow_update(&client.place());
+                if client.host.lock_ok().is_none() {
                     continue;
                 }
-                let caps = caps();
-                if let Some(stream) = origin.lock_ok().server() {
+                let caps = caps(&client);
+                if let Some(stream) = client.line.lock_ok().server() {
                     let _ = ClientMsg::Caps(caps).write_to(stream);
                 }
             }
         })?;
 
-    let mut conn = conn;
-    // The setting of this machine, wherever the session is.
-    let pick = chose || (last && crate::config::Config::load().0.sessions_on_start);
-    let mut hello = (last || chose).then_some(Hello::Started { pick, flash });
     let mut reveal = None;
     let mut window = false;
     let mut banner = None;
-    let mut alone = alone;
     let mut tries = Tries::default();
-    let outcome = loop {
+    loop {
         let started = Instant::now();
         let shown = session(
+            client,
             conn,
-            &writer,
             alone,
             hello.take(),
             reveal.take(),
@@ -1129,19 +1211,15 @@ pub fn run(start: bool, alone: bool, remote: Option<Remote>, last: bool) -> Resu
             Ok(Outcome::Switch(target)) => {
                 reveal = crate::protocol::target_pane(&target);
                 window = crate::protocol::target_wants_window(&target);
-                let (to_host, to_name) = crate::protocol::split_target(&target);
-                let to_host = match to_host {
-                    Some(h) if h == crate::protocol::machine_name() => None,
-                    Some(h) => Some(h.to_owned()),
-                    None => host.clone(),
-                };
-                let to_name = to_name.to_owned();
-                to_host.clone_into(&mut *SHOWN_HOST.lock_ok());
-                conn = match connect(to_host.as_deref(), &to_name) {
-                    Ok(next) => {
+                let next = switch_place(&target, host.as_deref()).and_then(|(host, name)| {
+                    host.clone_into(&mut *client.host.lock_ok());
+                    Ok((connect(host.as_deref(), &name)?, host, name))
+                });
+                conn = match next {
+                    Ok((next, to_host, to_name)) => {
                         (host, name) = (to_host, to_name);
                         remember_place(host.as_deref(), &name);
-                        name.clone_into(&mut *SHOWN_SESSION.lock_ok());
+                        name.clone_into(&mut *client.session.lock_ok());
                         // This machine's setting, wherever the session is.
                         let config = crate::config::Config::load().0;
                         if config.session_banner {
@@ -1157,7 +1235,7 @@ pub fn run(start: bool, alone: bool, remote: Option<Remote>, last: bool) -> Resu
                     Err(e) => {
                         reveal = None;
                         window = false;
-                        host.clone_into(&mut *SHOWN_HOST.lock_ok());
+                        host.clone_into(&mut *client.host.lock_ok());
                         match connect(host.as_deref(), &name) {
                             Ok(back) => {
                                 let mut back = back;
@@ -1170,7 +1248,7 @@ pub fn run(start: bool, alone: bool, remote: Option<Remote>, last: bool) -> Resu
                         }
                     }
                 };
-                execute!(stdout(), Clear(ClearType::All))?;
+                execute!(client.surface.output(), Clear(ClearType::All))?;
             }
             // The session ended: on to another one running here, with the
             // session list open, rather than out of imkr.
@@ -1184,60 +1262,45 @@ pub fn run(start: bool, alone: bool, remote: Option<Remote>, last: bool) -> Resu
                 let Some((next_conn, next_host, next)) = next else {
                     // Else plain `imkr` would start it again, empty.
                     forget_place();
-                    break Ok(Outcome::Exited);
+                    break Ok(Ended::Exited);
                 };
                 let ended = match &host {
                     Some(h) => format!("{h}:{ended}"),
                     None => ended,
                 };
                 (host, name) = (next_host.clone(), next);
-                next_host.clone_into(&mut *SHOWN_HOST.lock_ok());
-                name.clone_into(&mut *SHOWN_SESSION.lock_ok());
+                next_host.clone_into(&mut *client.host.lock_ok());
+                name.clone_into(&mut *client.session.lock_ok());
                 remember_place(next_host.as_deref(), &name);
                 hello = Some(Hello::Started {
                     pick: true,
                     flash: Some(format!("session {ended} ended")),
                 });
                 conn = next_conn;
-                execute!(stdout(), Clear(ClearType::All))?;
+                execute!(client.surface.output(), Clear(ClearType::All))?;
             }
             Ok(Outcome::ConnectionLost) if let Some(there) = &host => {
                 tries.broke_after(started.elapsed());
-                match reach_again(there, &name, &writer, &mut tries, away) {
+                match reach_again(client, (there, &name), &mut tries, away) {
                     Ok(Ending::Back(again, back)) => {
                         conn = again;
                         hello = Some(Hello::Back(back));
                         // Who attached meanwhile stays.
                         alone = false;
                     }
-                    Ok(Ending::Left) => break Ok(Outcome::Left),
-                    Ok(Ending::Refused(why)) => break Ok(Outcome::Refused(why)),
+                    Ok(Ending::Left) => break Ok(Ended::Left),
+                    Ok(Ending::Refused(why)) => break Ok(Ended::Refused(why)),
                     Err(e) => break Err(e.into()),
                 }
-                execute!(stdout(), Clear(ClearType::All))?;
+                execute!(client.surface.output(), Clear(ClearType::All))?;
             }
-            other => break other,
+            Ok(Outcome::Detached) => break Ok(Ended::Detached),
+            Ok(Outcome::ConnectionLost | Outcome::LostUntold(_)) => {
+                break Ok(Ended::ConnectionLost);
+            }
+            Err(e) => break Err(e),
         }
-    };
-
-    let _ = execute!(
-        stdout(),
-        DisableMouseCapture,
-        DisableBracketedPaste,
-        LeaveAlternateScreen,
-        Show
-    );
-    let _ = disable_raw_mode();
-
-    match outcome? {
-        Outcome::Detached => println!("[detached]"),
-        Outcome::Exited => println!("[exited]"),
-        Outcome::ConnectionLost | Outcome::LostUntold(_) => println!("[lost connection to server]"),
-        Outcome::Left => println!("[left, the session runs on]"),
-        Outcome::Refused(why) => println!("[lost connection to server: {why}]"),
-        Outcome::Switch(_) => {}
     }
-    Ok(())
 }
 
 /// The request that brings the image `bytes`, with a file name ending in
@@ -1253,11 +1316,11 @@ fn paste_image((bytes, ending): (Vec<u8>, &str)) -> Request {
     Request::PasteImage { data, ending }
 }
 
-/// Hands the terminal's `event`, or the `image` pasted with it, to where
-/// `line` goes now. The caller holds the lock over all of it, so an event
-/// never falls between two lines.
-fn pass_on_input(line: &mut Line, event: Event, image: Option<Request>) {
-    match line {
+/// Hands the user's `event`, or the `image` pasted with it, to where the line
+/// goes now. It stays locked over all of it, so an event never falls between
+/// two lines.
+fn pass_on_input(client: &Client, event: Event, image: Option<Request>) {
+    match &mut *client.line.lock_ok() {
         Line::None => {}
         Line::Down(news) => {
             let _ = news.send(News::Typed(event));
@@ -1268,7 +1331,7 @@ fn pass_on_input(line: &mut Line, event: Event, image: Option<Request>) {
             let _ = msg.write_to(server);
             // A new size can mean a new cell size, e.g. after zooming.
             if resized {
-                let _ = ClientMsg::Caps(caps()).write_to(server);
+                let _ = ClientMsg::Caps(caps(client)).write_to(server);
             }
         }
     }
@@ -1278,45 +1341,28 @@ fn pass_on_input(line: &mut Line, event: Event, image: Option<Request>) {
 /// going to `reconnect` meanwhile rather than to the session. Once it is
 /// reached, `session` turns the input over.
 fn reach_again(
-    host: &str,
-    name: &str,
-    writer: &Writer,
+    client: &Client,
+    (host, name): (&str, &str),
     tries: &mut Tries,
     away: Away,
 ) -> io::Result<Ending> {
     let (tell, news) = mpsc::channel();
-    *writer.lock_ok() = Line::Down(tell.clone());
+    *client.line.lock_ok() = Line::Down(tell.clone());
     let there = (host.to_owned(), name.to_owned());
-    reconnect(host, tries, away, (&tell, news), move || {
+    let surface = &*client.surface;
+    reconnect(surface, host, tries, away, (&tell, news), move || {
         Conn::remote_again(&there.0, &there.1)
     })
 }
 
-/// What this terminal can do. Images only where the kitty graphics protocol
-/// is known to work: kitty, Ghostty and `WezTerm`, and never inside tmux,
-/// which does not pass it on. `IMKR_GRAPHICS=1` or `0` decides instead.
-fn caps() -> Caps {
-    let env = |name: &str| std::env::var(name).unwrap_or_default();
-    let graphics = match env("IMKR_GRAPHICS").as_str() {
-        "1" | "on" | "true" => true,
-        "0" | "off" | "false" => false,
-        _ => {
-            std::env::var_os("TMUX").is_none()
-                && (env("TERM").contains("kitty")
-                    || env("TERM").contains("ghostty")
-                    || ["WezTerm", "ghostty"].contains(&env("TERM_PROGRAM").as_str()))
-        }
-    };
+/// What this client can do.
+fn caps(client: &Client) -> Caps {
+    let graphics = client.surface.graphics();
     // Terminals that do not say their pixel size get a common one.
-    let (cell_width, cell_height) = match terminal::window_size() {
-        Ok(size) if size.columns > 0 && size.rows > 0 && size.width > 0 && size.height > 0 => {
-            (size.width / size.columns, size.height / size.rows)
-        }
-        _ => (10, 20),
-    };
+    let (cell_width, cell_height) = client.surface.cell().unwrap_or((10, 20));
     // On another machine's server, the client says where it is, so it can
     // be sent back.
-    let via = SHOWN_HOST.lock_ok().clone();
+    let via = client.host.lock_ok().clone();
     let origin = via.is_some().then(|| {
         let infos = local_sessions();
         // What this machine's imkr knows of the others: any of its
@@ -1351,31 +1397,15 @@ fn caps() -> Caps {
         origin,
         banner: None,
         banner_at: crate::config::BannerAt::Middle,
-        client: Some(CLIENT.get_or_init(crate::persist::new_session_id).clone()),
+        client: Some(client.id.clone()),
     }
 }
 
-/// Which client this is, see `Caps::client`.
-static CLIENT: OnceLock<String> = OnceLock::new();
-
-/// Opens `url` with the desktop's handler, on this machine, unseen.
-fn open_url(url: &str) {
-    if !crate::links::openable(url) {
-        return;
+/// Opens `url` from a pane on this machine, if it is one to be opened.
+fn open_url(surface: &dyn Surface, url: &str) {
+    if crate::links::openable(url) {
+        surface.open_url(url);
     }
-    let opener = if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    };
-    let _ = Command::new(opener)
-        .arg(url)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .process_group(0)
-        .spawn()
-        .map(|mut child| thread::spawn(move || child.wait()));
 }
 
 /// Tells a running server to shut down.
@@ -1485,6 +1515,23 @@ pub fn cut_off(e: &anyhow::Error) -> bool {
     hung_up(e) || e.chain().filter_map(|e| e.downcast_ref()).any(ended)
 }
 
+/// The host (`None`: this machine) and session a server sends the client to,
+/// from `host`. The server may be another machine's, so nothing is taken that
+/// could not be typed here as well (#2078).
+fn switch_place(target: &str, host: Option<&str>) -> Result<(Option<String>, String)> {
+    let (to_host, name) = crate::protocol::split_target(target);
+    if !crate::protocol::valid_session_name(name) {
+        bail!("{name:?} is no session name");
+    }
+    let to_host = match to_host {
+        Some(h) if h == crate::protocol::machine_name() => None,
+        Some(h) if !crate::protocol::valid_host_name(h) => bail!("{h:?} is no host name"),
+        Some(h) => Some(h),
+        None => host,
+    };
+    Ok((to_host.map(str::to_owned), name.to_owned()))
+}
+
 /// The session `name` on `host` (`None`: this machine), started if needed.
 fn connect(host: Option<&str>, name: &str) -> Result<Conn> {
     if let Some(host) = host {
@@ -1515,8 +1562,8 @@ enum Hello {
 /// With `reveal`, that pane is shown and focused there.
 /// With `banner`, the server shows it for a moment, where it says.
 fn session(
+    client: &Client,
     mut conn: Conn,
-    writer: &Writer,
     alone: bool,
     hello: Option<Hello>,
     reveal: Option<crate::layout::PaneId>,
@@ -1527,13 +1574,13 @@ fn session(
         Some((text, at)) => Caps {
             banner: Some(text),
             banner_at: at,
-            ..caps()
+            ..caps(client)
         },
-        None => caps(),
+        None => caps(client),
     };
     // Locked until the input goes to the session, so that every key typed
     // either counts for the note or arrives, and no new size is missed.
-    let mut line = writer.lock_ok();
+    let mut line = client.line.lock_ok();
     let mut first = vec![ClientMsg::Caps(caps)];
     first.extend(reveal.map(|pane| ClientMsg::Request(Request::Reveal { pane })));
     first.extend(window.then_some(ClientMsg::Request(Request::NewWindow)));
@@ -1552,10 +1599,10 @@ fn session(
     };
     first.extend(flash.map(|text| ClientMsg::Request(Request::Flash { text })));
     let mut unheard = conn.socket.clone().map(Unheard::new);
-    let mut greeted = greet(&mut conn, &mut line, alone, &first)?;
+    let mut greeted = greet(client, &mut conn, &mut line, alone, &first)?;
     drop(line);
 
-    let mut out = stdout().lock();
+    let mut out = client.surface.output();
     loop {
         let msg = if greeted {
             ServerMsg::read_from(&mut conn.reader)
@@ -1577,23 +1624,29 @@ fn session(
             Ok(Some(ServerMsg::Exited)) => return Ok(Outcome::Exited),
             Ok(Some(ServerMsg::Reply(_))) => {}
             Ok(Some(ServerMsg::Switch(name))) => return Ok(Outcome::Switch(name)),
-            Ok(Some(ServerMsg::Open(url))) => open_url(&url),
+            Ok(Some(ServerMsg::Open(url))) => open_url(&*client.surface, &url),
             Ok(None) | Err(_) => {
                 let Some(next) = unheard.as_mut().and_then(Unheard::again) else {
                     return Ok(lost(untold));
                 };
                 conn = next;
-                greeted = greet(&mut conn, &mut writer.lock_ok(), alone, &first)?;
+                greeted = greet(client, &mut conn, &mut client.line.lock_ok(), alone, &first)?;
             }
         }
     }
 }
 
-/// Attaches to the session behind `conn` at the terminal's size, tells it
+/// Attaches to the session behind `conn` at the surface's size, tells it
 /// `first` and turns the input over to it. False if it hung up meanwhile.
-fn greet(conn: &mut Conn, line: &mut Line, alone: bool, first: &[ClientMsg]) -> Result<bool> {
+fn greet(
+    client: &Client,
+    conn: &mut Conn,
+    line: &mut Line,
+    alone: bool,
+    first: &[ClientMsg],
+) -> Result<bool> {
     let mut to_server = std::mem::replace(&mut conn.writer, Box::new(io::sink()));
-    let (cols, rows) = terminal::size()?;
+    let (cols, rows) = client.surface.size()?;
     let attach = [
         ClientMsg::Attach { alone },
         ClientMsg::Event(Event::Resize(cols, rows)),
@@ -1750,6 +1803,9 @@ pub fn restore_hive(name: &str, from: Option<&str>, take: Option<&str>) -> Resul
         bail!("restoring sessions needs their names, unset IMKR_SOCKET");
     }
     if let Some(from) = from {
+        if !crate::protocol::valid_host_name(from) {
+            bail!("{from:?} is no host name");
+        }
         pull_hives(from).with_context(|| format!("no hives from {from}"))?;
         remember_host(from);
     }
@@ -1789,6 +1845,11 @@ pub fn restore_hive(name: &str, from: Option<&str>, take: Option<&str>) -> Resul
                 [] => format!("⌂ {here}: all running"),
                 started => format!("⌂ {here}: started {}", started.join(", ")),
             });
+            continue;
+        }
+        // Hives come from other machines by themselves.
+        if !crate::protocol::valid_host_name(&machine.name) {
+            report.push(format!("⇄ {:?}: no host name, left out", machine.name));
             continue;
         }
         remember_host(&machine.name);
@@ -2401,9 +2462,11 @@ pub fn start_server_in(
     let first = scoped.unwrap_or_else(|| Command::new(&exe));
     let mut child = spawn_server(first, session, path, dir, &log, &exe, &mut said)?;
 
+    let mut answer = None;
     for _ in 0..100 {
-        if let Ok(stream) = UnixStream::connect(path) {
-            return Ok(stream);
+        answer = UnixStream::connect(path).ok();
+        if answer.is_some() {
+            break;
         }
         // `systemd-run` refused (a user manager that is going down, a
         // property it does not know): the session still has to start.
@@ -2430,12 +2493,17 @@ pub fn start_server_in(
         }
         thread::sleep(Duration::from_millis(20));
     }
-    Err(NoAnswer(format!(
-        "session {name} has not answered yet: its server started but did not answer \
-         within 2 s, see {}",
-        path.with_extension("log").display()
-    ))
-    .into())
+    // Once it ends somebody has to take note, or it stays as a zombie for as
+    // long as the program that started it: an app, or another server.
+    thread::spawn(move || child.wait());
+    answer.ok_or_else(|| {
+        NoAnswer(format!(
+            "session {name} has not answered yet: its server started but did not answer \
+             within 2 s, see {}",
+            path.with_extension("log").display()
+        ))
+        .into()
+    })
 }
 
 /// Starts `cmd`, which runs `exe` (directly or through `systemd-run`), as
@@ -2675,19 +2743,117 @@ mod tests {
         }
     }
 
+    /// A surface that is only asked and told to open links.
+    #[derive(Default)]
+    struct Asked {
+        answers: Mutex<Vec<&'static str>>,
+        questions: Mutex<Vec<String>>,
+        opened: Mutex<Vec<String>>,
+    }
+
+    impl Surface for Asked {
+        fn open(&self) -> io::Result<()> {
+            unreachable!()
+        }
+        fn close(&self) {
+            unreachable!()
+        }
+        fn output(&self) -> Box<dyn Write + '_> {
+            unreachable!()
+        }
+        fn size(&self) -> io::Result<(u16, u16)> {
+            unreachable!()
+        }
+        fn cell(&self) -> Option<(u16, u16)> {
+            unreachable!()
+        }
+        fn graphics(&self) -> bool {
+            unreachable!()
+        }
+        fn next_event(&self) -> io::Result<Event> {
+            unreachable!()
+        }
+        fn can_ask(&self) -> bool {
+            true
+        }
+        fn ask(&self, question: &str) -> io::Result<Option<String>> {
+            self.questions.lock_ok().push(question.to_owned());
+            Ok(self.answers.lock_ok().pop().map(str::to_owned))
+        }
+        fn open_url(&self, url: &str) {
+            self.opened.lock_ok().push(url.to_owned());
+        }
+    }
+
+    /// The server may be another machine's: a surface gets no other address.
+    #[test]
+    fn a_surface_is_given_only_links_that_may_be_opened() {
+        let surface = Asked::default();
+        for url in ["javascript:alert(1)", "https://a.example", "-h", "ssh://x"] {
+            open_url(&surface, url);
+        }
+        assert_eq!(*surface.opened.lock_ok(), ["https://a.example"]);
+    }
+
+    #[test]
+    fn a_session_name_is_asked_for_until_it_is_one() {
+        let surface = Asked::default();
+        *surface.answers.lock_ok() = vec!["work\n", "no name\n"];
+        let name = ask_session_name(&surface, Some("box"), "box is away\n");
+        assert_eq!(name.unwrap(), "work");
+        let asked = surface.questions.lock_ok().clone();
+        assert!(asked[0].starts_with("box is away\nNo session"), "{asked:?}");
+        assert!(!asked[0].contains("letters, digits"), "{asked:?}");
+        assert!(
+            asked[1].contains("\"no name\": letters, digits"),
+            "{asked:?}"
+        );
+        // They left without an answer.
+        assert!(ask_session_name(&surface, Some("box"), "").is_err());
+    }
+
+    #[test]
+    fn a_server_sends_the_client_only_where_the_user_could_go() {
+        let here = crate::protocol::machine_name();
+        let place = |target: &str| switch_place(target, Some("box")).ok();
+        let at = |host: Option<&str>| Some((host.map(str::to_owned), "work".to_owned()));
+        assert_eq!(place("work"), at(Some("box")));
+        assert_eq!(place("work#3"), at(Some("box")));
+        assert_eq!(place(&format!("{here}:work#new")), at(None));
+        assert_eq!(place("me@other.example:work"), at(Some("me@other.example")));
+        // A machine in the register goes by any name its user gave it.
+        assert_eq!(place("Anna's Mac:work"), at(Some("Anna's Mac")));
+        for bad in [
+            "../../x",
+            &format!("{here}:../../x"),
+            "other:/tmp/x",
+            "other:",
+            "",
+            ":work",
+            "-oProxyCommand=x:work",
+            "other\nevil:work",
+            "other\x1b[2J:work",
+            &format!("{}:work", "a".repeat(256)),
+        ] {
+            assert_eq!(place(bad), None, "{bad:?}");
+        }
+    }
+
     /// Cut off, an event counts as typed for `reconnect`; else it reaches
     /// the session, or the image pasted with it does.
     #[test]
     fn input_goes_where_the_line_goes() {
+        let client = Client::new(Arc::new(Terminal::new()), None, "work");
         let sent = Arc::new(Mutex::new(Vec::new()));
         let (tell, news) = mpsc::channel();
         let typed = || Event::Paste("x".into());
-        pass_on_input(&mut Line::Down(tell), typed(), None);
+        *client.line.lock_ok() = Line::Down(tell);
+        pass_on_input(&client, typed(), None);
         assert!(matches!(news.try_recv(), Ok(News::Typed(event)) if event == typed()));
-        let mut up = Line::Up(Box::new(Kept(Arc::clone(&sent))));
+        *client.line.lock_ok() = Line::Up(Box::new(Kept(Arc::clone(&sent))));
         let image = paste_image((b"png".to_vec(), "png"));
-        pass_on_input(&mut up, typed(), None);
-        pass_on_input(&mut up, typed(), Some(image));
+        pass_on_input(&client, typed(), None);
+        pass_on_input(&client, typed(), Some(image));
         let bytes = sent.lock_ok().clone();
         let mut read = bytes.as_slice();
         let mut next = || ClientMsg::read_from(&mut read).unwrap().unwrap();

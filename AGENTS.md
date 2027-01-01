@@ -20,6 +20,11 @@ sidebar, a server/client split over a Unix socket, and an optional phone view (`
   PTYs and the layout and renders. The client is thin: raw mode, forwards input events,
   writes the server's ANSI output to stdout. Wire format: `src/protocol.rs`
   (tag + length + payload, frames capped at 16 MiB).
+- The crate is a library with a thin program (`src/bin/imkr.rs`). Its modules stay private;
+  `imkr::embed` is all another program gets, e.g. the desktop app. The client shows a session on
+  a `Surface` (`src/surface.rs`): `Terminal` here, a window there. Such a program has other
+  threads and goes on after a client ended: no client state in statics, no change to the
+  environment, and imkr processes are started through `protocol::own_exe()`.
 - The server renders with `Viewport::Fixed` into a socket writer. **Never** call
   `terminal.clear()` or `terminal.resize()`: both query the server's (non-existent) TTY.
   On resize the terminal is rebuilt.

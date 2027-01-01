@@ -270,9 +270,7 @@ fn is_public_key(key: &str) -> bool {
 /// or run something here (#2058). Entries come from other machines, also
 /// from one that may do no more than `imkr gate` lets it.
 pub fn is_sound(entry: &Entry) -> bool {
-    let argument = |text: &str| {
-        text.len() <= 255 && !text.starts_with('-') && !text.chars().any(char::is_control)
-    };
+    let argument = |text: &str| text.is_empty() || crate::protocol::valid_host_name(text);
     let word = |text: &str| argument(text) && !text.contains(char::is_whitespace);
     argument(&entry.name)
         && (entry.id.is_empty() || is_machine_id(&entry.id))

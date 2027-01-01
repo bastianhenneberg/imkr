@@ -18,6 +18,9 @@ pub fn hosts(args: &[String]) -> Result<()> {
             Ok(())
         }
         [cmd, name, rest @ ..] if cmd == "add" => {
+            if !crate::protocol::valid_host_name(name) {
+                bail!("{name:?} is no host name");
+            }
             if *name == crate::protocol::machine_name() {
                 return Ok(());
             }
@@ -31,6 +34,20 @@ pub fn hosts(args: &[String]) -> Result<()> {
                     }
                     _ => bail!("usage: imkr hosts add NAME [ADDRESS] [--user USER]"),
                 }
+            }
+            // By the register's rule, which drops such an entry unsaid.
+            let entry = crate::machines::Entry {
+                name: name.clone(),
+                address: route.address.clone(),
+                user: route.user.clone(),
+                ..Default::default()
+            };
+            if !crate::pairing::is_sound(&entry) {
+                bail!(
+                    "no machine can be reached as {:?} at {:?}",
+                    route.user,
+                    route.address
+                );
             }
             crate::machines::register_add(name, &route)?;
             if !route.address.is_empty() {

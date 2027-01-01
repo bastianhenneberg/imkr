@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- imkr is now a library with a thin program, and its client can show a session on something other than a
+  terminal: the base for the desktop app (#12303). Nothing changes in use.
+- A server on another machine could send the terminal to a session whose name led out of imkr's folder:
+  a file ending in `.sock` there was deleted and one ending in `.log` created (#2078). Session and host
+  a server names are checked now, and `imkr --host` and `imkr hosts add` refuse what can be no host.
+- Plain `imkr` whose last session is on a machine out of reach says so first, and starts a new session
+  here only under a name you give it; with nobody to ask it starts none. Showing another session here
+  instead, it stays there after an update of imkr, which brought up a new, empty one before (#2085).
+- `imkr hosts add NAME ADDRESS --user USER` refuses an address or user no machine can have, and
+  bringing back a hive leaves out a machine whose name can be none: a line break in one added more
+  hosts to the list.
+- At "Install the latest release there? [Y/n]" the end of input no longer counts as yes.
+
 ## 0.21.228 — 2026-12-31
 
 - `imkr conversation ADDRESS` (#12203): what an agent and its user said, what the agent did and what

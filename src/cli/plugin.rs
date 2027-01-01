@@ -19,7 +19,7 @@ fn say(row: &str) {
 /// `imkr plugins`: the plugins and what is wrong with broken files.
 #[expect(
     clippy::unnecessary_wraps,
-    reason = "main.rs runs every subcommand as one that can fail"
+    reason = "lib.rs runs every subcommand as one that can fail"
 )]
 pub fn plugins() -> Result<()> {
     let (plugins, broken) = crate::plugin::load();

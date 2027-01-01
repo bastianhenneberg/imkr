@@ -510,7 +510,20 @@ pub fn machine_name() -> String {
 /// new session with "No such file or directory". The new binary lies where
 /// the old one did.
 pub fn own_exe() -> std::io::Result<PathBuf> {
-    Ok(without_deleted(std::env::current_exe()?))
+    match OWN_EXE.get() {
+        Some(exe) => Ok(exe.clone()),
+        None => Ok(without_deleted(std::env::current_exe()?)),
+    }
+}
+
+/// The `imkr` of a program that is not imkr itself.
+static OWN_EXE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Names the `imkr` to start servers with. To be called before anything else
+/// by a program built on imkr: its own binary is none. Only the first call
+/// counts.
+pub fn set_own_exe(imkr: PathBuf) {
+    let _ = OWN_EXE.set(imkr);
 }
 
 /// `path` without the ` (deleted)` Linux adds to a link in `/proc` whose
@@ -1281,6 +1294,16 @@ pub fn valid_session_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
+/// Whether `host` may name a machine, typed here or said by another one. It
+/// ends up among ssh's arguments and as a line in the list of hosts, so it
+/// starts with no `-` and has no control characters (#2058).
+pub fn valid_host_name(host: &str) -> bool {
+    !host.is_empty()
+        && host.len() <= 255
+        && !host.starts_with('-')
+        && !host.chars().any(char::is_control)
+}
+
 /// Where the sockets live: `$XDG_RUNTIME_DIR/imkr`, falling back to
 /// `/tmp/imkr-<uid>`. Created readable only by the current user.
 pub fn runtime_dir() -> Result<PathBuf> {
@@ -1354,8 +1377,12 @@ pub fn fits_socket(path: PathBuf) -> Result<PathBuf> {
     Ok(path)
 }
 
-/// The socket of session `name`.
+/// The socket of session `name`. Names come from other machines too: with a
+/// `../` in it, one would lead out of the runtime directory (#2078).
 pub fn session_socket(name: &str) -> Result<PathBuf> {
+    if !valid_session_name(name) {
+        bail!("{name:?} is no session name: letters, digits, - and _ only");
+    }
     fits_socket(runtime_dir()?.join(format!("{name}.sock")))
 }
 
@@ -1980,6 +2007,7 @@ mod tests {
         assert!(!valid_session_name(""));
         assert!(!valid_session_name("../x"));
         assert!(!valid_session_name("a b"));
+        assert!(session_socket("../x").is_err());
     }
 
     #[test]
