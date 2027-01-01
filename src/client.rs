@@ -2425,9 +2425,11 @@ pub fn start_server_in(
     let first = scoped.unwrap_or_else(|| Command::new(&exe));
     let mut child = spawn_server(first, session, path, dir, &log, &exe, &mut said)?;
 
+    let mut answer = None;
     for _ in 0..100 {
-        if let Ok(stream) = UnixStream::connect(path) {
-            return Ok(stream);
+        answer = UnixStream::connect(path).ok();
+        if answer.is_some() {
+            break;
         }
         // `systemd-run` refused (a user manager that is going down, a
         // property it does not know): the session still has to start.
@@ -2454,12 +2456,17 @@ pub fn start_server_in(
         }
         thread::sleep(Duration::from_millis(20));
     }
-    Err(NoAnswer(format!(
-        "session {name} has not answered yet: its server started but did not answer \
-         within 2 s, see {}",
-        path.with_extension("log").display()
-    ))
-    .into())
+    // Once it ends somebody has to take note, or it stays as a zombie for as
+    // long as the program that started it: an app, or another server.
+    thread::spawn(move || child.wait());
+    answer.ok_or_else(|| {
+        NoAnswer(format!(
+            "session {name} has not answered yet: its server started but did not answer \
+             within 2 s, see {}",
+            path.with_extension("log").display()
+        ))
+        .into()
+    })
 }
 
 /// Starts `cmd`, which runs `exe` (directly or through `systemd-run`), as

@@ -144,6 +144,20 @@ fn open_files() -> usize {
     std::fs::read_dir("/dev/fd").unwrap().count()
 }
 
+/// How many processes this one started that ended without its taking note.
+fn zombies() -> usize {
+    let listed = Command::new("ps")
+        .args(["-A", "-o", "ppid=,stat="])
+        .output();
+    let listed = String::from_utf8(listed.unwrap().stdout).unwrap();
+    let own = std::process::id().to_string();
+    let ended = |line: &&str| {
+        let mut words = line.split_whitespace();
+        words.next() == Some(&own) && words.next().is_some_and(|stat| stat.starts_with('Z'))
+    };
+    listed.lines().filter(ended).count()
+}
+
 /// Attaches `window` in a thread, as a program with a window must.
 fn show(window: &Arc<Window>, last: bool) -> std::thread::JoinHandle<anyhow::Result<Ended>> {
     let surface: Arc<dyn Surface> = window.clone();
@@ -210,6 +224,7 @@ fn shows_a_session() {
     eventually("the session went on", || second.shows("embedded"));
     assert!(imkr(&["kill-server"]).status.success());
     assert_eq!(client.join().unwrap().unwrap(), Ended::Exited);
+    eventually("nothing is left of the server", || zombies() == 0);
 }
 
 /// The program, started like plain `imkr`, with the session used last gone.
