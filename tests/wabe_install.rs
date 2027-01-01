@@ -1034,6 +1034,8 @@ mod install {
     #[test]
     fn the_bundle_script_refuses_a_pin_with_a_broken_sum() {
         let world = World::new("brokenpin");
+        // tar asks for it by name, and not every machine has it.
+        world.script("zstd", "exec gzip \"$@\"");
         let body = r#"set -eu
 mkdir -p repo/.github/scripts wabe/packaging wabe/dist pk/x; cp "$SCRIPT" repo/.github/scripts/
 cd wabe; git init -q .; echo script > packaging/install.sh; touch LICENSE-MIT LICENSE-APACHE
