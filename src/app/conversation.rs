@@ -78,9 +78,10 @@ fn at_its_dialog(pane: &Pane, state: Option<AgentState>) -> (Option<AgentState>,
     if state.is_none() {
         return (None, None);
     }
+    let program = pane.program();
     let screen = pane.screen();
     let asks = conversation::shown(&pane.asked, &screen);
-    if asks.is_some() || agent::in_dialog(&screen) {
+    if asks.is_some() || agent::in_dialog(program.as_deref(), &screen) {
         return (Some(AgentState::Blocked), asks);
     }
     (state, None)
@@ -461,6 +462,36 @@ mod tests {
             ] {
                 assert_eq!(told(said, state), (state.name().into(), false), "{said}");
             }
+        }
+    }
+
+    /// Under a shell that prompts with `❯` stands the command line another
+    /// agent was started with: no dialog of it. One of the config's may be
+    /// Claude Code by another name.
+    #[test]
+    fn another_agent_does_not_wait_under_its_command_line() {
+        let (mut app, _events) = App::for_test();
+        let folder = crate::testdir::root().join("app-conversation-another");
+        std::fs::create_dir_all(&folder).unwrap();
+        for (name, state) in [("aider", "idle"), ("mine", "blocked")] {
+            let script = folder.join(name);
+            std::fs::write(&script, "read x\n").unwrap();
+            let (rule, log) = ("─".repeat(40), folder.join("log"));
+            let run = format!(
+                "printf '{rule}\\n❯ \\n{rule}\\n'; : > '{}'; exec sh '{}'",
+                log.display(),
+                script.display()
+            );
+            let pane = crate::app::tests::running(run, &log);
+            let until = Instant::now() + Duration::from_secs(10);
+            while !pane.foreground_argv().iter().any(|arg| arg.ends_with(name)) {
+                assert!(Instant::now() < until, "{name} never ran");
+                thread::sleep(Duration::from_millis(10));
+            }
+            pane.show(format!("\x1b[2J\x1b[H❯ {name}\r\nready\r\n> ").as_bytes());
+            app.panes.insert(7, pane);
+            app.agents.insert(7, (AgentState::Idle, Instant::now()));
+            assert_eq!(asked(&mut app, 7).unwrap().state.as_deref(), Some(state));
         }
     }
 

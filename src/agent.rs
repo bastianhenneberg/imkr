@@ -356,8 +356,15 @@ pub fn asks_for_rights(screen: &crate::term::Parser) -> Option<&'static str> {
 /// keys, and Enter chooses there. Known by its form, what it is operated
 /// with, and never by its words: those change with each question, and an
 /// answer can hold them too (#2099).
-pub fn in_dialog(screen: &crate::term::Parser) -> bool {
-    codex_dialog(screen).is_some() || codex_picks(screen) || claude_picks(screen)
+///
+/// `agent` is the name of the one that runs there, as far as it is known.
+/// What Claude Code marks its chosen option with is also what many a shell
+/// prompts with: under `❯ aider` that is no dialog. A name of the config's
+/// (`extra_agents`) can be a renamed `claude`, so only an agent imkr knows to
+/// be another is left out.
+pub fn in_dialog(agent: Option<&str>, screen: &crate::term::Parser) -> bool {
+    let another = agent.is_some_and(|name| name != "claude" && AGENTS.contains(&name));
+    codex_dialog(screen).is_some() || codex_picks(screen) || (!another && claude_picks(screen))
 }
 
 /// Codex 0.175's lists, `Implement this plan?` among them. Its hooks say that
@@ -858,7 +865,7 @@ mod tests {
             (real!("codex-0.175.0/plan"), None),
         ] {
             let screen = screen(40, 120, text);
-            assert!(in_dialog(&screen), "{name}");
+            assert!(in_dialog(None, &screen), "{name}");
             assert_eq!(asks_for_rights(&screen), rights, "{name}");
             // It stands there still when the user scrolls up.
             let mut scrolled = crate::term::Parser::new(40, 120, 100);
@@ -866,7 +873,7 @@ mod tests {
             scrolled.process((before + &text.trim_end().replace('\n', "\r\n")).as_bytes());
             scrolled.set_scrollback(45);
             assert!(scrolled.rows(0, 6).all(|row| row == "before"), "{name}");
-            assert!(in_dialog(&scrolled), "{name}");
+            assert!(in_dialog(None, &scrolled), "{name}");
             assert_eq!(asks_for_rights(&scrolled), rights, "{name}");
         }
         for (name, text) in [
@@ -878,20 +885,44 @@ mod tests {
             real!("codex-0.175.0/command-48"),
             real!("codex-0.175.0/draft-30"),
         ] {
-            assert!(!in_dialog(&screen(40, 120, text)), "{name}");
+            assert!(!in_dialog(None, &screen(40, 120, text)), "{name}");
         }
         // A command cannot hide its dialog behind an input line it draws.
         let line = "─".repeat(70);
         let hides = format!("touch x\n{line}\n❯\n{line}");
         let text = include_str!("fixtures/claude-2.1.357/helpers.txt");
         let text = text.replace("touch sub-one.txt", &hides);
-        assert!(text.contains(&hides) && in_dialog(&screen(40, 120, &text)));
+        assert!(text.contains(&hides) && in_dialog(None, &screen(40, 120, &text)));
         // Nor does what stands above it.
         let above = include_str!("fixtures/claude-2.1.357/overwrite.txt");
-        assert!(in_dialog(&screen(60, 120, &format!("› said\n{above}"))));
+        assert!(in_dialog(
+            None,
+            &screen(60, 120, &format!("› said\n{above}"))
+        ));
+        // The command line another agent was started with is none either.
+        let text = "❯ aider\nAider v0.86\nModel: some\n> ";
+        for (agent, waits) in [
+            ("aider", false),
+            ("gemini", false),
+            ("opencode", false),
+            ("codex", false),
+            ("claude", true),
+            // May be a `claude` by another name.
+            ("mine", true),
+        ] {
+            assert_eq!(
+                in_dialog(Some(agent), &screen(24, 80, text)),
+                waits,
+                "{agent}"
+            );
+        }
+        // Codex has its own form, whatever it was started with.
+        let plan = include_str!("fixtures/codex-0.175.0/plan.txt");
+        let plan = format!("❯ codex\n{plan}");
+        assert!(in_dialog(Some("codex"), &screen(60, 120, &plan)));
         // What is being typed is no dialog, whatever it says.
         let typed = format!("{line}\n❯ 1. Yes · esc to cancel\n{line}\n  ❯ main · ? for shortcuts");
-        assert!(!in_dialog(&screen(40, 120, &typed)));
+        assert!(!in_dialog(None, &screen(40, 120, &typed)));
     }
 
     #[test]
