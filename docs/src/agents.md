@@ -886,8 +886,9 @@ imkr never decides by itself, and a key answers only the one request that stands
   a blank that is no space to the shell. What the agent says it is for is marked as its own words.
 - What else the dialog says stands below it, such as a warning of Claude Code's that an invisible
   space can hide what the command does.
-- If the box has no room for all of this, if a part of the dialog is off the pane's screen, or if the
-  command was too long to keep, there are no keys: answer it in the terminal.
+- If the box has no room for all of this, if the dialog is taller than its pane, so that a part of it
+  is off the screen, or if the command was too long to keep, there are no keys: answer it in the
+  terminal.
 - The dialog on the pane's screen is for exactly this command, checked again when the key is
   pressed. Of two requests for the same command neither can be answered here.
 - It has stood in the inbox of the terminal the key is pressed in for a second, counted from when
