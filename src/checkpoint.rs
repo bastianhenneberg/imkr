@@ -1334,6 +1334,28 @@ mod tests {
         assert_eq!(repo.read("locked/new.txt").as_deref(), Some("x\n"));
     }
 
+    /// A file the state before a restore does hold comes back from it, also
+    /// when the rules by which that one left others out name it.
+    #[test]
+    fn a_file_that_is_held_is_not_left_alone() {
+        let repo = Repo::new("held");
+        repo.write(".gitignore", "*.log\n");
+        repo.turn("api-1");
+        repo.write(".gitignore", "");
+        repo.write("mine.log", "one\n");
+        repo.git(&["add", "mine.log"]);
+        repo.write("new.log", "a log\n");
+        let before = repo.restore("1").unwrap();
+        assert_eq!(repo.read("mine.log"), None);
+        // Written anew, and known to nobody but that state.
+        repo.git(&["rm", "-q", "--cached", "mine.log"]);
+        repo.write(".gitignore", "");
+        repo.write("mine.log", "two\n");
+        repo.restore(&before).unwrap();
+        assert_eq!(repo.read("mine.log").as_deref(), Some("one\n"));
+        assert_eq!(repo.read("new.log").as_deref(), Some("a log\n"));
+    }
+
     /// What is listed is what happens, by the name the file has.
     #[test]
     fn a_path_is_no_pattern_and_names_are_shown_as_they_are() {
