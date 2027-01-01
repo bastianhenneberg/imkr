@@ -43,6 +43,10 @@ pub enum ClientMsg {
     Move(Vec<u8>),
     /// Typed into the pane this connection taps, see `Request::Tap`.
     Input(Vec<u8>),
+    /// All the server sent before this `ServerMsg::Mark` is written to the
+    /// terminal. Only ever the answer to one: a server from before ends the
+    /// connection at a message it does not know.
+    Marked(u32),
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,6 +88,9 @@ pub struct Caps {
     /// from before do not say.
     #[serde(default)]
     pub client: Option<String>,
+    /// Answers `ServerMsg::Mark`. Clients from before would end at one.
+    #[serde(default)]
+    pub marks: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1011,6 +1018,10 @@ pub enum ServerMsg {
     /// Open this URL on the client's machine, e.g. after a `Ctrl`+click on
     /// a link. Only to clients with `Caps::open`.
     Open(String),
+    /// To be answered with `ClientMsg::Marked` once all before it is written
+    /// to the terminal: how the server learns what a slow line still holds.
+    /// Only to clients with `Caps::marks`.
+    Mark(u32),
 }
 
 impl ClientMsg {
@@ -1025,6 +1036,7 @@ impl ClientMsg {
             ClientMsg::Caps(caps) => write_frame(w, 6, &serde_json::to_vec(caps)?),
             ClientMsg::Move(json) => write_frame(w, 7, json),
             ClientMsg::Input(bytes) => write_frame(w, 8, bytes),
+            ClientMsg::Marked(mark) => write_frame(w, 9, &mark.to_be_bytes()),
         }
     }
 
@@ -1043,6 +1055,7 @@ impl ClientMsg {
             6 => Ok(Some(ClientMsg::Caps(serde_json::from_slice(&payload)?))),
             7 => Ok(Some(ClientMsg::Move(payload))),
             8 => Ok(Some(ClientMsg::Input(payload))),
+            9 => Ok(Some(ClientMsg::Marked(mark(&payload)?))),
             _ => Err(invalid(format!("unknown client message {tag}"))),
         }
     }
@@ -1057,6 +1070,7 @@ impl ServerMsg {
             ServerMsg::Reply(reply) => write_frame(w, 4, &serde_json::to_vec(reply)?),
             ServerMsg::Switch(name) => write_frame(w, 5, name.as_bytes()),
             ServerMsg::Open(url) => write_frame(w, 6, url.as_bytes()),
+            ServerMsg::Mark(mark) => write_frame(w, 7, &mark.to_be_bytes()),
         }
     }
 
@@ -1076,9 +1090,18 @@ impl ServerMsg {
             6 => Ok(Some(ServerMsg::Open(
                 String::from_utf8(payload).map_err(|e| invalid(e.to_string()))?,
             ))),
+            7 => Ok(Some(ServerMsg::Mark(mark(&payload)?))),
             _ => Err(invalid(format!("unknown server message {tag}"))),
         }
     }
+}
+
+/// The number of a `Mark` or `Marked`.
+fn mark(payload: &[u8]) -> io::Result<u32> {
+    let bytes = payload
+        .try_into()
+        .map_err(|_| invalid(format!("a mark of {} bytes", payload.len())))?;
+    Ok(u32::from_be_bytes(bytes))
 }
 
 fn write_frame(w: &mut impl Write, tag: u8, payload: &[u8]) -> io::Result<()> {
@@ -1827,7 +1850,9 @@ mod tests {
                 banner: Some("work".into()),
                 banner_at: crate::config::BannerAt::Top,
                 client: Some("0123456789ab".into()),
+                marks: true,
             }),
+            ClientMsg::Marked(70_000),
             ClientMsg::Request(Request::Status {
                 pane: 3,
                 state: Some(AgentState::Blocked),
@@ -1925,6 +1950,7 @@ mod tests {
             ServerMsg::Reply(Err("no pane 9".into())),
             ServerMsg::Switch("work".into()),
             ServerMsg::Open("https://example.com".into()),
+            ServerMsg::Mark(70_000),
         ];
         let mut wire = Vec::new();
         for msg in &msgs {

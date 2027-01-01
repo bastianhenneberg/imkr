@@ -11,6 +11,7 @@ mod copy_mode;
 mod crew;
 mod draw;
 mod feed;
+mod image_feed;
 mod images;
 mod inflow;
 mod input;
@@ -22,6 +23,7 @@ mod menus;
 mod notices;
 mod outbox;
 mod overlays;
+mod pace;
 mod panes;
 mod picker;
 mod places;
@@ -66,7 +68,9 @@ use crate::theme;
 use crate::upgrade;
 use crate::workspace::Workspace;
 
+use self::image_feed::ImageFeed;
 use self::outbox::Outbox;
+use self::pace::Pace;
 
 /// Seconds since 1970.
 fn unix_now() -> u64 {
@@ -945,15 +949,13 @@ struct Client {
     caps: Caps,
     /// The title last sent to the client's terminal window.
     window_title: String,
-    /// Images shown on the client now, by (image, placement), with where.
-    shown_images: Placements,
     /// Whether its terminal shows this screen only. If not, its next frame
     /// clears it first: set by a new size of the screen, for however many.
     cleared: bool,
-    /// Send every image again: the client has none of them, or missed some.
-    resend_images: bool,
-    /// Image data that waits for the client's next frame.
-    images: Vec<u8>,
+    /// The images its terminal has and still needs.
+    images: ImageFeed,
+    /// How much of them may be on the way to it.
+    pace: Pace,
     /// The window this client shows, with `own_window_per_client`.
     workspace: u8,
     /// The sidebar's open tab on this client, with its sections behind
@@ -981,10 +983,10 @@ const FAR_FRAME: Duration = Duration::from_millis(50);
 /// machine too: the echo of a key is output of the program.
 const ECHO_WITHIN: Duration = Duration::from_millis(200);
 
-/// How much image data waits for a client's next frame. With more, a program
-/// showing one image after the other, the client gets those kept to send
-/// again instead.
-const IMAGES_KEPT: usize = 4 << 20;
+/// How much image data goes at once to a client from before `Caps::marks`,
+/// each time it has read what came before. What lies between is not seen:
+/// its socket, and ssh, still fill up.
+const UNMARKED_PART: usize = 64 << 10;
 
 impl Client {
     /// Whether its terminal is on another machine: it came through `imkr
@@ -1013,19 +1015,43 @@ impl Client {
         !self.held
     }
 
-    /// Keeps the new image data `data` for the client's next frame, however
-    /// much if that is `due` now.
-    fn keep_images(&mut self, data: &[u8], due: bool) {
-        if !self.caps.graphics || self.resend_images {
-            return;
+    /// Sends the next parts of its images, as much as may be on the way. Not
+    /// before its screen is cleared, which takes the images with it.
+    fn send_images(&mut self) -> io::Result<()> {
+        if !self.caps.graphics || !self.cleared {
+            return Ok(());
         }
-        let kept = self.images.len();
-        if !due && kept > 0 && kept + data.len() > IMAGES_KEPT {
-            self.images = Vec::new();
-            self.resend_images = true;
-        } else {
-            self.images.extend_from_slice(data);
+        loop {
+            let now = Instant::now();
+            let room = if self.caps.marks {
+                self.pace.room(now)
+            } else {
+                (!self.outbox.behind()).then_some(UNMARKED_PART)
+            };
+            let part = self.images.next_part(room.unwrap_or(0));
+            if part.is_empty() {
+                return Ok(());
+            }
+            let bytes = part.len();
+            self.send(&ServerMsg::Output(part))?;
+            if room.is_none() {
+                return Ok(());
+            }
+            if self.caps.marks {
+                let mark = self.pace.sent(bytes, now);
+                self.send(&ServerMsg::Mark(mark))?;
+            }
         }
+    }
+
+    /// The last message to a client that leaves. Its terminal must not wait
+    /// for the rest of an image: what is shown there next would be taken
+    /// for that.
+    fn say_goodbye(&mut self, msg: &ServerMsg) {
+        if let Some(close) = self.images.close() {
+            let _ = self.outbox.push_control(&ServerMsg::Output(close.to_vec()));
+        }
+        let _ = self.outbox.push_control(msg);
     }
 
     /// A terminal of exactly `screen`'s size. It never asks a tty for its
@@ -1315,6 +1341,9 @@ pub struct App {
     sidebar: Option<Rect>,
     /// Focus mode: no bars, no sidebar, no borders, only the focused pane.
     focus_mode: bool,
+    /// What to say in the place of images still on their way to the client
+    /// being drawn for, see `ImageFeed::notes`.
+    image_notes: Vec<(Rect, String)>,
     /// The server socket's listener, handed on by `imkr update`.
     listener: RawFd,
     /// The binary `imkr update` asked to become, once the reply is out.
@@ -1607,31 +1636,6 @@ fn outside(size: Rect, screen: Rect) -> Vec<u8> {
     }
     out.extend_from_slice(b"\x1b[0m");
     out
-}
-
-/// Moves a client's images from where they are, `shown`, to where they go,
-/// `wanted`: placements moved, added and removed.
-fn placements(out: &mut Vec<u8>, shown: &Placements, wanted: &Placements) {
-    for (&(image, id), &at) in wanted {
-        if shown.get(&(image, id)) == Some(&at) {
-            continue;
-        }
-        let (x, y, cols, rows) = at;
-        // Save the cursor, place the image without moving it, restore.
-        out.extend_from_slice(
-            format!(
-                "\x1b7\x1b[{};{}H\x1b_Ga=p,i={image},p={id},c={cols},r={rows},C=1,q=2\x1b\\\x1b8",
-                y + 1,
-                x + 1
-            )
-            .as_bytes(),
-        );
-    }
-    for &(image, id) in shown.keys() {
-        if !wanted.contains_key(&(image, id)) {
-            out.extend_from_slice(format!("\x1b_Ga=d,d=i,i={image},p={id},q=2\x1b\\").as_bytes());
-        }
-    }
 }
 
 /// The bar's badge: the session's name, a keeper's with its mark.
@@ -2403,6 +2407,19 @@ mod tests {
         }
     }
 
+    /// The same for a client that reads while it is drawn for, as the event
+    /// loop does whenever it has caught up.
+    fn sent_while_drawing(app: &mut App, far_end: &mut std::os::unix::net::UnixStream) -> String {
+        std::thread::scope(|threads| {
+            let reader = threads.spawn(|| sent_to(far_end));
+            while !app.clients[0].images.all_sent() {
+                app.render(true);
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            reader.join().unwrap()
+        })
+    }
+
     /// An app with one pane and a client that shows images attached.
     fn with_images(name: &str) -> (App, std::os::unix::net::UnixStream) {
         let log = log_in(name);
@@ -2493,21 +2510,160 @@ mod tests {
         assert!(sent_to(&mut far_end).contains("QUJDRA=="));
     }
 
-    /// More image data than is kept for a client: it gets every image again.
+    /// A client that confirms what it was sent, as all do since `Caps::marks`.
+    fn confirming(name: &str) -> (App, std::os::unix::net::UnixStream) {
+        let (mut app, mut far_end) = with_images(name);
+        app.clients[0].caps.marks = true;
+        app.render(true);
+        messages_to(&mut far_end);
+        (app, far_end)
+    }
+
+    /// What a client at `far_end` was sent, without waiting for more.
+    fn messages_to(far_end: &mut std::os::unix::net::UnixStream) -> Vec<protocol::ServerMsg> {
+        let wait = std::time::Duration::from_millis(200);
+        far_end.set_read_timeout(Some(wait)).unwrap();
+        std::iter::from_fn(|| protocol::ServerMsg::read_from(far_end).ok().flatten()).collect()
+    }
+
+    fn output(messages: &[protocol::ServerMsg]) -> String {
+        let outputs = messages.iter().filter_map(|msg| match msg {
+            protocol::ServerMsg::Output(bytes) => Some(String::from_utf8_lossy(bytes)),
+            _ => None,
+        });
+        outputs.collect()
+    }
+
+    /// The finding of #12237: with 6 MiB of images on the way, what is
+    /// typed has to show, and none of it may wait for all of them.
     #[test]
-    fn a_client_that_missed_too_many_images_gets_them_again() {
-        let (mut app, mut far_end) = with_images("image-many");
+    fn the_screen_is_drawn_between_the_parts_of_an_image() {
+        let (mut app, mut far_end) = confirming("image-parts");
+        shows_large_image(&app, 0, 6 << 20);
         app.render(true);
-        shows_an_image(&app);
+        app.flash = Some("echo of a key".into());
         app.render(true);
-        sent_to(&mut far_end);
-        for _ in 0..2 {
-            app.clients[0].keep_images(&vec![b'x'; IMAGES_KEPT], false);
+        let sent = output(&messages_to(&mut far_end));
+        assert!(sent.contains("echo of a key"), "{} bytes", sent.len());
+        assert!(sent.len() < 64 << 10, "{} bytes before it", sent.len());
+    }
+
+    /// A client that confirms nothing: no more of the image than the
+    /// smallest window, however often it is drawn for, and still its text.
+    #[test]
+    fn a_client_that_confirms_nothing_gets_text_but_no_more_of_an_image() {
+        let (mut app, mut far_end) = confirming("image-silent");
+        shows_large_image(&app, 0, 6 << 20);
+        app.render(true);
+        messages_to(&mut far_end);
+        for n in 0..50 {
+            app.flash = Some(format!("text {n}"));
+            app.render(true);
         }
-        assert_eq!(app.clients[0].images.len(), 0);
+        app.flash = Some("DONE".into());
         app.render(true);
-        let sent = sent_to(&mut far_end);
-        assert!(sent.contains("QUJDRA==") && sent.contains("a=p"), "{sent}");
+        let sent = output(&messages_to(&mut far_end));
+        assert!(sent.contains("DONE") && !sent.contains("\x1b_G"), "{sent}");
+        assert_eq!(app.clients.len(), 1);
+    }
+
+    /// Confirming is enough for the next part: it needs no new frame.
+    #[test]
+    fn an_image_arrives_whole_at_a_client_that_confirms_its_parts() {
+        use crate::protocol::{ClientMsg, ServerMsg};
+        let (mut app, mut far_end) = confirming("image-confirmed");
+        shows_large_image(&app, 0, 1 << 20);
+        app.render(true);
+        let (mut sent, mut marks) = (String::new(), 0);
+        far_end
+            .set_read_timeout(Some(std::time::Duration::from_millis(500)))
+            .unwrap();
+        while let Ok(Some(msg)) = ServerMsg::read_from(&mut far_end) {
+            match msg {
+                ServerMsg::Output(bytes) => sent.push_str(&String::from_utf8_lossy(&bytes)),
+                ServerMsg::Mark(mark) => {
+                    marks += 1;
+                    app.handle(super::AppEvent::ClientMsg(1, ClientMsg::Marked(mark)));
+                }
+                msg => panic!("{msg:?}"),
+            }
+        }
+        assert!(marks > 3, "{marks} parts");
+        let payload = sent.matches('A').count();
+        assert!(payload >= 1 << 20, "{payload} bytes");
+        assert!(sent.contains("m=0;") && sent.contains("a=p,"));
+    }
+
+    /// Clearing the screen takes the images with it, so none may go out
+    /// between a new size and the frame that clears.
+    #[test]
+    fn no_image_goes_out_before_the_screen_is_cleared_for_a_new_size() {
+        use crate::protocol::{ClientMsg, ServerMsg};
+        let (mut app, mut far_end) = confirming("image-resize");
+        shows_large_image(&app, 0, 1 << 20);
+        app.render(true);
+        let marks = messages_to(&mut far_end).into_iter();
+        app.fit_screen(true);
+        let now = app.images_now();
+        app.clients[0].images.take_in(&now);
+        for mark in marks {
+            if let ServerMsg::Mark(mark) = mark {
+                app.handle(super::AppEvent::ClientMsg(1, ClientMsg::Marked(mark)));
+            }
+        }
+        app.render(true);
+        let sent = output(&messages_to(&mut far_end));
+        assert!(sent.starts_with("\x1b[H\x1b[2J"), "{}", &sent[..40]);
+        assert!(sent.contains("IMG00"));
+    }
+
+    /// On the client's screen only: neither the pane nor its program sees it.
+    #[test]
+    fn an_image_long_in_coming_is_told_in_its_place_but_not_in_the_pane() {
+        use crate::locks::Recover;
+        let (mut app, mut far_end) = confirming("image-note");
+        let mut command = b"a=T,f=24,s=400,v=100,c=30,r=4,i=1;".to_vec();
+        command.resize(3 << 20, b'A');
+        app.panes[&0].graphics.lock_ok().handle(&command, (0, 0));
+        app.render(true);
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        app.render(true);
+        let sent = output(&messages_to(&mut far_end));
+        assert!(sent.contains("of") && sent.contains("3.0"), "{sent}");
+        let pane = app.panes[&0].read(None);
+        assert!(!pane.contains("image:") && !pane.contains("3.0"), "{pane}");
+    }
+
+    /// Clients of 0.21.228 and before end at a message they do not know.
+    #[test]
+    fn a_client_that_knows_no_marks_gets_none() {
+        let (mut app, mut far_end) = with_images("image-unmarked");
+        shows_large_image(&app, 0, 1 << 20);
+        app.render(true);
+        let sent = messages_to(&mut far_end);
+        assert!(output(&sent).contains("IMG00"));
+        let marks = |msg: &&protocol::ServerMsg| matches!(msg, protocol::ServerMsg::Mark(_));
+        assert_eq!(sent.iter().filter(marks).count(), 0);
+    }
+
+    /// The terminal must not go on waiting for the rest of an image: what
+    /// the next program there shows would be taken for it.
+    #[test]
+    fn a_client_that_leaves_has_its_half_sent_image_ended_first() {
+        let (mut app, mut far_end) = confirming("image-leave");
+        shows_large_image(&app, 0, 6 << 20);
+        app.render(true);
+        app.detach(1);
+        let sent = messages_to(&mut far_end);
+        let [
+            ..,
+            protocol::ServerMsg::Output(last),
+            protocol::ServerMsg::Detached,
+        ] = &sent[..]
+        else {
+            panic!("no goodbye");
+        };
+        assert_eq!(last, crate::graphics::ABORT);
     }
 
     /// A client that reads nothing and still needs the images again must not
@@ -2553,16 +2709,14 @@ mod tests {
             shows_large_image(&app, n, 3 << 20);
             app.render(true);
         }
-        sent_to(&mut far_end);
-        app.render(true);
-        let sent = sent_to(&mut far_end);
+        let sent = sent_while_drawing(&mut app, &mut far_end);
         assert!((0..6).all(|n| sent.contains(&format!("IMG{n:02}"))));
     }
 
-    /// The image that would be one too many to keep comes with the very
-    /// frame that sends them.
+    /// An image that waited for the client, and one that came when it read
+    /// again.
     #[test]
-    fn images_kept_and_a_new_one_go_with_the_same_frame() {
+    fn an_image_that_waited_and_a_new_one_both_arrive() {
         let (mut app, mut far_end) = with_images("image-due");
         app.render(true);
         sent_to(&mut far_end);
@@ -2570,11 +2724,9 @@ mod tests {
         app.clients[0].send(&large).unwrap();
         shows_large_image(&app, 0, 3 << 20);
         app.render(true);
-        assert!(app.clients[0].images.len() > 3 << 20);
         sent_to(&mut far_end);
         shows_large_image(&app, 1, 3 << 20);
-        app.render(true);
-        let sent = sent_to(&mut far_end);
+        let sent = sent_while_drawing(&mut app, &mut far_end);
         assert!(sent.contains("IMG00") && sent.contains("IMG01"));
     }
 
@@ -2608,7 +2760,7 @@ mod tests {
         });
         let reader = std::thread::spawn(move || sent_to(&mut far_end));
         while !writer.is_finished() {
-            app.clients[0].resend_images = true;
+            app.clients[0].images.restart();
             app.render(true);
             for _ in 0..40 {
                 app.render(true);

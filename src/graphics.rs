@@ -6,7 +6,8 @@
 //! The terminal drops these, so the pane's reader takes them out of the stream
 //! first, noting where the cursor was.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 /// One piece of a pane's output: plain terminal output, or the body of a
 /// kitty graphics command (what is between `ESC _ G` and `ESC \`).
@@ -283,8 +284,107 @@ pub struct Placement {
     pub rows: u16,
 }
 
+/// The most payload one command may carry. A multiple of 4, as all but the
+/// last of an image must have.
+const MAX_PAYLOAD: usize = 4096;
+
+/// Ends an image sent in part: any command that deletes does. This one
+/// deletes nothing, ids start at 1 and never get here.
+pub const ABORT: &[u8] = b"\x1b_Ga=d,d=i,i=4294967295,q=2\x1b\\";
+
+/// Removes every image shown, with its data, and ends one sent in part.
+pub const DELETE_SHOWN: &[u8] = b"\x1b_Ga=d,d=A,q=2\x1b\\";
+
+/// Removes an image and its data.
+pub fn delete_image(image: u32) -> Vec<u8> {
+    format!("\x1b_Ga=d,d=I,i={image},q=2\x1b\\").into_bytes()
+}
+
+/// An image as a program sent it, whole: the commands that bring it to a
+/// client's terminal, which can go there in parts.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Transmission {
+    /// The image on the client's terminal.
+    pub image: u32,
+    bytes: Vec<u8>,
+    /// Where each command ends in `bytes`.
+    ends: Vec<usize>,
+}
+
+impl Transmission {
+    fn new(image: u32) -> Self {
+        Self {
+            image,
+            bytes: Vec::new(),
+            ends: Vec::new(),
+        }
+    }
+
+    /// Adds `cmd`, as several commands if it has more payload than one may
+    /// carry. Each of the program's is split on its own, never joined with
+    /// the next: it may be padded at its end.
+    fn add(&mut self, cmd: &Command) {
+        // Else the payload is the name of a file or of shared memory.
+        let data = matches!(cmd.get("t"), None | Some("d"));
+        if !data || cmd.payload.len() <= MAX_PAYLOAD {
+            return self.push(&cmd.encode(&[]));
+        }
+        let more = |more: bool| Some(u8::from(more).to_string());
+        let pieces = cmd.payload.chunks(MAX_PAYLOAD);
+        let last = pieces.len() - 1;
+        for (i, piece) in pieces.enumerate() {
+            let piece = Command {
+                keys: if i == 0 {
+                    cmd.keys.clone()
+                } else {
+                    HashMap::new()
+                },
+                payload: piece.to_vec(),
+            };
+            self.push(&piece.encode(&[("m", more(i < last || cmd.more()))]));
+        }
+    }
+
+    fn push(&mut self, command: &[u8]) {
+        self.bytes.extend_from_slice(command);
+        self.ends.push(self.bytes.len());
+    }
+
+    pub fn len(&self) -> usize {
+        self.bytes.len()
+    }
+
+    /// Whole commands from `at` on, as many as fit `room`, but at least one.
+    pub fn part(&self, at: usize, room: usize) -> &[u8] {
+        let next = self.ends.partition_point(|&end| end <= at);
+        let fit = self.ends.partition_point(|&end| end <= at + room);
+        let end = fit.saturating_sub(1).max(next);
+        &self.bytes[at..self.ends.get(end).copied().unwrap_or(self.len())]
+    }
+
+    /// The first command, which has the image's format and size.
+    fn first(&self) -> Option<Command> {
+        let first = self.part(0, 0);
+        Some(Command::parse(
+            first.strip_prefix(b"\x1b_G")?.strip_suffix(b"\x1b\\")?,
+        ))
+    }
+}
+
 /// Transmitted images kept to send again to a client that attaches later.
 const KEEP_IMAGES: usize = 32;
+
+/// A transmission the program has not finished. The terminal gets it once it
+/// is whole: no other command may come between its chunks, and another pane
+/// may be sending one too.
+struct Unfinished {
+    transmission: Transmission,
+    /// The program's first command, which has what to answer and where to
+    /// show it.
+    first: Command,
+    /// Whether to show it once complete.
+    show: bool,
+}
 
 /// A pane's images, shared between its reader thread, which handles the
 /// program's commands, and the server's main thread, which draws them.
@@ -297,16 +397,14 @@ pub struct PaneGraphics {
     pub cell: (u16, u16),
     /// The program's image ids and numbers mapped to the client's ids.
     ids: HashMap<u32, u32>,
-    /// A transmission in several chunks: the image, its first chunk and
-    /// whether to show it once complete.
-    pending: Option<(u32, Command, bool)>,
+    unfinished: Option<Unfinished>,
     pub placements: Vec<Placement>,
-    /// Commands for the client's terminal, sent with the next frame.
-    pub outbox: Vec<Vec<u8>>,
+    /// Images that are new since the main thread last looked.
+    pub fresh: Vec<Arc<Transmission>>,
     /// Answers for the program, written to its pty by the main thread.
     pub replies: Vec<Vec<u8>>,
-    /// What was sent for each image, oldest first, to send it again.
-    sent: Vec<(u32, Vec<Vec<u8>>)>,
+    /// The images kept to send again, oldest first.
+    pub kept: Vec<Arc<Transmission>>,
 }
 
 /// What handling a command did to the cursor: move it past an image.
@@ -326,19 +424,14 @@ impl PaneGraphics {
         let cmd = Command::parse(body);
 
         // A further chunk of a transmission carries only `m` and data.
-        if !cmd.keys.contains_key("a") && !cmd.keys.contains_key("i") && self.pending.is_some() {
-            let (image, first, show) = self.pending.take().expect("checked above");
-            self.forward(image, cmd.encode(&[]));
-            if cmd.more() {
-                self.pending = Some((image, first, show));
-                return None;
-            }
-            if let Some(reply) = reply(&first, "OK") {
-                self.replies.push(reply);
-            }
-            return show
-                .then(|| self.place(image, &first, &first, cursor))
-                .flatten();
+        let continues = !cmd.keys.contains_key("a") && !cmd.keys.contains_key("i");
+        if let Some(mut unfinished) = self.unfinished.take_if(|_| continues) {
+            unfinished.transmission.add(&cmd);
+            return self.go_on(unfinished, cmd.more(), cursor);
+        }
+        // The rest of an image whose start was not seen, as after an update.
+        if cmd.keys.keys().all(|k| k == "m" || k == "q") {
+            return None;
         }
 
         match cmd.action() {
@@ -353,25 +446,21 @@ impl PaneGraphics {
                 let image = self.image_for(&cmd);
                 // Only data goes to the client now; where to show it is
                 // worked out when drawing.
-                let transmit = cmd.encode(&[
-                    ("a", Some("t".into())),
-                    ("i", Some(image.to_string())),
-                    ("I", None),
-                    ("p", None),
-                    ("q", Some("2".into())),
-                ]);
-                self.start_image(image);
-                self.forward(image, transmit);
-                let show = action == "T";
-                if cmd.more() {
-                    self.pending = Some((image, cmd, show));
-                    return None;
-                }
-                if let Some(reply) = reply(&cmd, "OK") {
-                    self.replies.push(reply);
-                }
-                show.then(|| self.place(image, &cmd, &cmd, cursor))
-                    .flatten()
+                let mut transmit = cmd.clone();
+                let keys = [("a", "t"), ("i", &image.to_string()), ("q", "2")];
+                transmit
+                    .keys
+                    .extend(keys.map(|(k, v)| (k.into(), v.into())));
+                transmit.keys.retain(|k, _| k != "I" && k != "p");
+                let mut transmission = Transmission::new(image);
+                transmission.add(&transmit);
+                let more = cmd.more();
+                let unfinished = Unfinished {
+                    transmission,
+                    show: action == "T",
+                    first: cmd,
+                };
+                self.go_on(unfinished, more, cursor)
             }
             "p" => {
                 let id = cmd.number("i").or(cmd.number("I"))?;
@@ -405,30 +494,58 @@ impl PaneGraphics {
         }
     }
 
-    /// Starts a new record of what is sent for `image`, replacing an older
-    /// one and forgetting the oldest images beyond the limit.
-    fn start_image(&mut self, image: u32) {
-        self.sent.retain(|(id, _)| *id != image);
-        self.sent.push((image, Vec::new()));
-        if self.sent.len() > KEEP_IMAGES {
-            self.sent.remove(0);
+    /// Waits for the next chunk of a transmission if there is `more`, else
+    /// takes the image in, answers the program and shows it if asked to.
+    fn go_on(
+        &mut self,
+        unfinished: Unfinished,
+        more: bool,
+        cursor: (usize, u16),
+    ) -> Option<Advance> {
+        if more {
+            self.unfinished = Some(unfinished);
+            return None;
         }
+        let Unfinished {
+            transmission,
+            first,
+            show,
+        } = unfinished;
+        let image = transmission.image;
+        self.keep(transmission);
+        if let Some(reply) = reply(&first, "OK") {
+            self.replies.push(reply);
+        }
+        show.then(|| self.place(image, &first, &first, cursor))
+            .flatten()
     }
 
-    fn forward(&mut self, image: u32, command: Vec<u8>) {
-        if let Some((_, chunks)) = self.sent.iter_mut().find(|(id, _)| *id == image) {
-            chunks.push(command.clone());
+    /// Takes in a whole image in place of an older one with its id, which
+    /// loses its places, and forgets the oldest images beyond the limit.
+    fn keep(&mut self, transmission: Transmission) {
+        let image = transmission.image;
+        let transmission = Arc::new(transmission);
+        self.placements.retain(|p| p.image != image);
+        self.kept.retain(|t| t.image != image);
+        self.kept.push(Arc::clone(&transmission));
+        if self.kept.len() > KEEP_IMAGES {
+            self.kept.remove(0);
         }
-        self.outbox.push(command);
+        self.fresh.push(transmission);
     }
 
     /// The first command sent for `image`, which has its format and size.
     fn first_command(&self, image: u32) -> Option<Command> {
-        let (_, chunks) = self.sent.iter().find(|(id, _)| *id == image)?;
-        let first = chunks.first()?;
-        Some(Command::parse(
-            first.strip_prefix(b"\x1b_G")?.strip_suffix(b"\x1b\\")?,
-        ))
+        self.kept.iter().find(|t| t.image == image)?.first()
+    }
+
+    /// The images the program can still show, or that show now.
+    pub fn known(&self) -> HashSet<u32> {
+        let kept = self.kept.iter().map(|t| t.image);
+        let placed = self.placements.iter().map(|p| p.image);
+        kept.chain(placed)
+            .chain(self.ids.values().copied())
+            .collect()
     }
 
     /// Shows `image` at the cursor, sized from `place` or else from the
@@ -504,21 +621,13 @@ impl PaneGraphics {
 
     fn forget(&mut self, image: u32) {
         self.ids.retain(|_, id| *id != image);
-        self.sent.retain(|(id, _)| *id != image);
-        self.outbox
-            .push(format!("\x1b_Ga=d,d=I,i={image},q=2\x1b\\").into_bytes());
+        self.kept.retain(|t| t.image != image);
     }
 
     /// Removes placements on the screen when it is cleared. `history` is the
     /// number of lines above the screen, `all` includes the history.
     pub fn clear_screen(&mut self, history: usize, all: bool) {
         self.placements.retain(|p| !all && p.row < history);
-    }
-
-    /// Everything sent so far, to bring a client up to date that has none
-    /// of it.
-    pub fn sent(&self) -> impl Iterator<Item = &[u8]> {
-        self.sent.iter().flat_map(|(_, c)| c).map(Vec::as_slice)
     }
 }
 
@@ -635,7 +744,7 @@ mod tests {
     fn disabled_panes_drop_commands() {
         let mut g = PaneGraphics::default();
         assert!(g.handle(b"a=q,i=1", (0, 0)).is_none());
-        assert!(g.replies.is_empty() && g.outbox.is_empty());
+        assert!(g.replies.is_empty() && g.fresh.is_empty());
     }
 
     #[test]
@@ -663,7 +772,7 @@ mod tests {
             }
         );
         // The data goes out as a plain transmission with the client's id.
-        let out = String::from_utf8(g.outbox[0].clone()).unwrap();
+        let out = String::from_utf8(g.fresh[0].bytes.clone()).unwrap();
         assert!(out.contains("a=t") && out.contains(&format!("i={image}")) && out.contains("q=2"));
         // Shown again later by the program's id: the same image.
         g.handle(b"a=p,i=5,p=2,C=1", (30, 0));
@@ -680,7 +789,26 @@ mod tests {
         assert!(g.handle(b"m=1;BBBB", (0, 0)).is_none());
         assert!(g.handle(b"m=0;CCCC", (0, 0)).is_some());
         assert_eq!(g.placements.len(), 1);
-        assert_eq!(g.outbox.len(), 3);
+        assert_eq!(g.fresh.len(), 1);
+        assert_eq!(g.fresh[0].ends.len(), 3);
+    }
+
+    /// "When re-transmitting image data for a specific id, the existing image
+    /// and all its placements must be deleted."
+    #[test]
+    fn an_image_sent_again_loses_its_places() {
+        let mut g = enabled();
+        g.handle(b"a=T,f=24,s=10,v=10,i=1,p=7;AAAA", (0, 0));
+        g.handle(b"a=t,f=24,s=10,v=10,i=1;BBBB", (0, 0));
+        assert_eq!(g.placements, []);
+    }
+
+    #[test]
+    fn the_rest_of_an_image_that_did_not_start_here_is_dropped() {
+        let mut g = enabled();
+        g.handle(b"m=1;AAAA", (0, 0));
+        g.handle(b"m=0;AAAA", (0, 0));
+        assert!(g.fresh.is_empty() && g.unfinished.is_none());
     }
 
     #[test]
@@ -692,16 +820,17 @@ mod tests {
         assert_eq!(g.placements.len(), 1);
         g.handle(b"a=d,d=A", (0, 0));
         assert!(g.placements.is_empty(), "{:?}", g.placements);
-        assert!(String::from_utf8_lossy(g.outbox.last().unwrap()).contains("d=I"));
+        // The first was only hidden, the second is freed.
+        assert_eq!(g.known(), [g.ids[&1]].into());
     }
 
     #[test]
     fn what_was_sent_is_kept_to_send_again() {
         let mut g = enabled();
         g.handle(b"a=T,f=24,s=10,v=10,i=1;AAAA", (0, 0));
-        let sent = std::mem::take(&mut g.outbox);
+        let sent = std::mem::take(&mut g.fresh);
         assert_eq!(sent.len(), 1);
-        assert!(g.sent().eq(sent));
+        assert_eq!(g.kept, sent);
     }
 
     #[test]

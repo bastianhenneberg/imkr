@@ -266,3 +266,9 @@ images where the program put them. They scroll with the text, come back in the s
 hide while a menu or a floating pane covers them. In other terminals, and inside tmux, nothing
 changes: programs hear no answer and fall back to text. `IMKR_GRAPHICS=1` or `0` overrides
 the detection, the setting `images = false` turns it off.
+
+On a slow line, images come in parts, those you see first, and the screen is drawn in between: what
+you type shows at once, and `Ctrl+B d` leaves without waiting for them. Where an image takes longer
+than a second, a dim line in its place says how far it is (`image: 1.2 of 3.0 MB`). That needs this
+version on both machines; with an older imkr on your side, keys show after a second or so while
+images come. `imkr update` does not keep images: they are back once the program shows them again.

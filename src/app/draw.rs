@@ -200,6 +200,22 @@ impl App {
         if shared {
             crate::render::join_borders(frame.buffer_mut(), body, &keep_out);
         }
+        self.draw_image_notes(frame);
+    }
+
+    /// Where an image is long in coming: how far it is. Only on this
+    /// client's screen, the pane's own content stays as it is.
+    fn draw_image_notes(&self, frame: &mut Frame) {
+        let dim = Style::new().fg(theme::current().muted);
+        for (place, note) in &self.image_notes {
+            let middle = Rect {
+                y: place.y + place.height / 2,
+                height: 1,
+                ..*place
+            };
+            let line = Line::styled(clip(note, usize::from(place.width)), dim).centered();
+            frame.render_widget(line, middle.intersection(frame.area()));
+        }
     }
 
     /// One pane: its border and title, its screen, and the cursor if it

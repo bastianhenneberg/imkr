@@ -5,7 +5,7 @@ Two worlds, `lap` where the user sits and `box` with the session, and a fake ssh
 them that passes the bytes of `imkr proxy` on and can misbehave: `silent` keeps standing
 but passes nothing on, as when a laptop sleeps; `cut` ends it; `orphan` ends it here and
 leaves the proxy there running, as sshd does until it notices; `down` refuses new ones;
-`short` ends the next one as soon as the proxy there says it is ready.
+`slow` lets 256 KB a second through to the client (`slow_images.py`); `short` ends the next one as soon as the proxy there says it is ready.
 The session runs a stand-in for an agent that writes all the time and shows the last key.
 
   silent    the far line goes silent while the agent writes: a client on the box itself
@@ -86,6 +86,7 @@ if not proxy:
 child = subprocess.Popen(['/bin/sh', '-c', command], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
 there = child.stdout.fileno()
 ends = [0, there]
+free_at = 0
 while True:
     if flag('orphan'):
         os.unlink(os.path.join(root, 'orphan'))
@@ -100,8 +101,12 @@ while True:
     if flag('silent'):
         time.sleep(.05)
         continue
-    for end in select.select(ends, [], [], .05)[0]:
-        data = os.read(end, 65536)
+    busy = max(0, free_at - time.monotonic())
+    for end in select.select([e for e in ends if e != there or not busy], [], [], min(busy or .05, .05))[0]:
+        slow = end == there and flag('slow')
+        data = os.read(end, 4096 if slow else 65536)
+        if slow:
+            free_at = max(free_at, time.monotonic()) + len(data) / (256 << 10)
         if end == there:
             if not data:
                 sys.exit(child.wait())
@@ -448,4 +453,5 @@ def main():
     sys.exit(not all(ok for ok, _ in lines))
 
 
-main()
+if __name__ == '__main__':
+    main()

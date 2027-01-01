@@ -47,7 +47,7 @@ const LAST_WRITE: Duration = Duration::from_secs(1);
 /// connection that only asks for the pane list: the machine's watcher
 /// (`feed`) does that every second, and as input it ran the whole upkeep
 /// for each of its three events. Whoever follows a conversation asks as
-/// often.
+/// often, and a client confirms every part of an image.
 fn is_input(event: &AppEvent, attached: &[Client]) -> bool {
     match event {
         AppEvent::PtyOutput
@@ -55,12 +55,18 @@ fn is_input(event: &AppEvent, attached: &[Client]) -> bool {
         | AppEvent::ClientReady
         | AppEvent::ClientMsg(
             _,
-            ClientMsg::Request(Request::List | Request::Conversation { .. }),
+            ClientMsg::Request(Request::List | Request::Conversation { .. }) | ClientMsg::Marked(_),
         ) => false,
         // An attached client going away changes the screen.
         AppEvent::ClientGone(id) => attached.iter().any(|c| c.id == *id),
         _ => true,
     }
+}
+
+/// Whether `event` is only a client saying how far its images have come.
+/// The next part goes out with that, the screen stays as it is.
+fn confirms_images(event: &AppEvent) -> bool {
+    matches!(event, AppEvent::ClientMsg(_, ClientMsg::Marked(_)))
 }
 
 /// The next event to handle before drawing again, `None` to draw: right
@@ -306,6 +312,7 @@ impl App {
             resume_note: None,
             sidebar: None,
             focus_mode: false,
+            image_notes: Vec::new(),
             listener,
             upgrade_to: None,
             old_sockets: Vec::new(),
@@ -484,8 +491,8 @@ impl App {
         if app.config.notifications == Notifications::System {
             crate::desktop::send_before_exit(app.desktop.finish(Instant::now()));
         }
-        for client in &app.clients {
-            let _ = client.outbox.push_control(&ServerMsg::Exited);
+        for client in &mut app.clients {
+            client.say_goodbye(&ServerMsg::Exited);
         }
         app.write_clients_out();
         for link in &app.old_sockets {
@@ -1164,6 +1171,8 @@ impl App {
         let mut busy = false;
         // Drawn at once for every client, not only for output.
         let mut at_once = true;
+        let mut nothing_new = false;
+        let (mut rendered, mut draw_by) = (Instant::now(), Instant::now());
         while !self.quit && !crate::server::stopped() {
             (_, self.body, self.sidebar) = self.areas(self.screen);
             self.sync_sizes();
@@ -1198,10 +1207,14 @@ impl App {
             if self.config.renumber_windows {
                 self.renumber_windows();
             }
-            self.render(std::mem::take(&mut at_once));
-            let rendered = Instant::now();
-            // Until the next look around, or a frame held back is due.
-            let wait = self.held_frame_due_in().map_or(TICK, |due| due.min(TICK));
+            // A client that only confirmed image data changed nothing.
+            if !std::mem::take(&mut nothing_new) || draw_by <= Instant::now() {
+                self.render(std::mem::take(&mut at_once));
+                rendered = Instant::now();
+                // Until the next look around, or a frame held back is due.
+                draw_by = rendered + self.held_frame_due_in().map_or(TICK, |due| due.min(TICK));
+            }
+            let wait = draw_by.saturating_duration_since(Instant::now());
 
             // Block for the next event, then take everything else that is
             // already queued, so a burst of output costs one redraw.
@@ -1224,7 +1237,7 @@ impl App {
                 _ => match rx.recv_timeout(wait) {
                     Ok(event) => event,
                     Err(RecvTimeoutError::Timeout) => {
-                        if wait == TICK {
+                        if draw_by >= rendered + TICK {
                             last_upkeep = None;
                         }
                         continue;
@@ -1235,6 +1248,7 @@ impl App {
             let taking = Instant::now();
             let mut input = is_input(&event, &self.clients);
             busy |= matches!(event, AppEvent::PtyOutput);
+            nothing_new = confirms_images(&event);
             self.handle(event);
             // Output alone waits for the rest of the frame, so programs that
             // print fast are drawn at FRAME, not at every read; what the
@@ -1242,6 +1256,7 @@ impl App {
             while let Some(event) = next_in_frame(rx, input, rendered, taking) {
                 input |= is_input(&event, &self.clients);
                 busy |= matches!(event, AppEvent::PtyOutput);
+                nothing_new &= confirms_images(&event);
                 self.handle(event);
             }
             if input {
@@ -1305,12 +1320,10 @@ impl App {
             .iter_mut()
             .filter_map(|client| client.takes_frame(at_once).then_some(client.id))
             .collect();
-        let again = |c: &Client| graphics && c.caps.graphics && c.resend_images;
-        let every = clients.iter().any(|c| due.contains(&c.id) && again(c));
-        let images = self.images_now(every);
+        let images = self.images_now();
         // Also for those that get no frame now.
         for client in &mut clients {
-            client.keep_images(&images.fresh, due.contains(&client.id));
+            client.images.take_in(&images);
         }
         let before = clients.len();
         // The active client last, so its window is the one shown after.
@@ -1334,8 +1347,8 @@ impl App {
         }
     }
 
-    /// Draws `client` its window. With `images`, images are shown. They come
-    /// last, since they may be more than an outbox takes anything after.
+    /// Draws `client` its window. With `images`, images are shown: after the
+    /// text, as much of them as may be on the way, see `send_images`.
     fn draw_for(&mut self, client: &mut Client, images: Option<&ImagesNow>) -> std::io::Result<()> {
         client.drawn_at = Some(Instant::now());
         client.workspace = self.view(client.workspace);
@@ -1344,6 +1357,12 @@ impl App {
             let mut clear = b"\x1b[H\x1b[2J".to_vec();
             clear.extend(outside(client.size, self.screen));
             client.send(&ServerMsg::Output(clear))?;
+        }
+        self.image_notes.clear();
+        if let Some(now) = images.filter(|_| client.caps.graphics) {
+            let at = Instant::now();
+            client.images.want(self.image_places(now), at);
+            self.image_notes = client.images.notes(at);
         }
         client.terminal.draw(|frame| self.draw(frame))?;
         // The terminal window's title names the workspace and the pane.
@@ -1354,13 +1373,7 @@ impl App {
             client.outbox.push_control(&ServerMsg::Output(osc))?;
             client.window_title = title;
         }
-        if let Some(now) = images.filter(|_| client.caps.graphics) {
-            let images = self.images_for(client, now);
-            if !images.is_empty() {
-                client.send(&ServerMsg::Output(images))?;
-            }
-        }
-        Ok(())
+        client.send_images()
     }
 
     /// Shows window `n` for drawing or handling a client's input, when

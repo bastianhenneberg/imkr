@@ -1352,6 +1352,7 @@ fn caps() -> Caps {
         banner: None,
         banner_at: crate::config::BannerAt::Middle,
         client: Some(CLIENT.get_or_init(crate::persist::new_session_id).clone()),
+        marks: true,
     }
 }
 
@@ -1531,6 +1532,7 @@ fn session(
         },
         None => caps(),
     };
+    let graphics = caps.graphics;
     // Locked until the input goes to the session, so that every key typed
     // either counts for the note or arrives, and no new size is missed.
     let mut line = writer.lock_ok();
@@ -1578,7 +1580,18 @@ fn session(
             Ok(Some(ServerMsg::Reply(_))) => {}
             Ok(Some(ServerMsg::Switch(name))) => return Ok(Outcome::Switch(name)),
             Ok(Some(ServerMsg::Open(url))) => open_url(&url),
+            Ok(Some(ServerMsg::Mark(mark))) => {
+                // If it cannot be told, the next read says so.
+                if let Some(server) = writer.lock_ok().server() {
+                    let _ = ClientMsg::Marked(mark).write_to(server);
+                }
+            }
             Ok(None) | Err(_) => {
+                if graphics {
+                    // The line may have broken in the middle of an image.
+                    out.write_all(crate::graphics::ABORT)?;
+                    out.flush()?;
+                }
                 let Some(next) = unheard.as_mut().and_then(Unheard::again) else {
                     return Ok(lost(untold));
                 };

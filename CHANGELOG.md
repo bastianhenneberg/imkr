@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Images on a slow line no longer hold up the screen (#12237): they come in parts, those you see
+  first, and the screen is drawn in between. With 18 MiB of images on a line of 256 KB/s, a key
+  showed after more than a minute; now after about a tenth of a second, and `Ctrl+B d` leaves as
+  fast. An image that takes longer than a second says in its place how far it is. Needs this version
+  on both machines; with an older one on your side a key shows after a second or so.
+- Two panes that send images at the same time no longer mix them up, and an image a program sends
+  again under the same id loses its old places, as the kitty graphics protocol has it.
+
 ## 0.21.228 — 2026-12-31
 
 - `imkr conversation ADDRESS` (#12203): what an agent and its user said, what the agent did and what

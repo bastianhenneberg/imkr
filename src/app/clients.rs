@@ -18,8 +18,10 @@ use crate::protocol::{self, Caps, ClientMsg, Request, ServerMsg};
 use crate::sidebar;
 use crate::upgrade;
 
+use super::image_feed::ImageFeed;
 use super::inflow::{Counted, Inflow};
 use super::outbox::Outbox;
+use super::pace::Pace;
 use super::{
     App, AppEvent, Client, ClientId, Connection, HookPanes, Mode, list_key_char, unix_now,
 };
@@ -100,7 +102,9 @@ impl App {
                 self.replace_earlier(id, caps.client.as_deref());
                 if let Some(client) = self.client_mut(id) {
                     // Images the client does not know yet go out again.
-                    client.resend_images |= caps.graphics && !client.caps.graphics;
+                    if caps.graphics && !client.caps.graphics {
+                        client.images.restart();
+                    }
                     client.caps = caps;
                 }
                 Ok(())
@@ -110,6 +114,15 @@ impl App {
             }
             AppEvent::ClientMsg(id, ClientMsg::Request(Request::Conversation { pane, query })) => {
                 self.converse(id, pane, query)
+            }
+            AppEvent::ClientMsg(id, ClientMsg::Marked(mark)) => {
+                if let Some(client) = self.client_mut(id) {
+                    client.pace.confirmed(mark, Instant::now());
+                    if client.send_images().is_err() {
+                        client.cut_off();
+                    }
+                }
+                Ok(())
             }
             AppEvent::ClientMsg(id, ClientMsg::Input(bytes)) => {
                 if let Some(pane) = self.taps.get(&id).and_then(|p| self.panes.get_mut(p)) {
@@ -343,10 +356,9 @@ impl App {
             size: self.screen,
             caps: Caps::default(),
             window_title: String::new(),
-            shown_images: HashMap::new(),
-            resend_images: true,
             cleared: true,
-            images: Vec::new(),
+            images: ImageFeed::default(),
+            pace: Pace::default(),
             workspace: self.workspace,
             sidebar_tab: self.sidebar_tab,
             typed_at: None,
@@ -401,8 +413,8 @@ impl App {
 
     /// Detaches client `id`; the others stay.
     pub(super) fn detach(&mut self, id: ClientId) {
-        if let Some(client) = self.take_client(id) {
-            let _ = client.outbox.push_control(&ServerMsg::Detached);
+        if let Some(mut client) = self.take_client(id) {
+            client.say_goodbye(&ServerMsg::Detached);
             self.fit_screen(false);
             self.run_hooks("detach", Vec::new());
         }
@@ -696,8 +708,7 @@ impl App {
                 Ok(terminal) => {
                     client.terminal = terminal;
                     client.cleared = false;
-                    client.shown_images.clear();
-                    client.resend_images = true;
+                    client.images.restart();
                 }
                 Err(e) => eprintln!("client {}: {e:#}", client.id),
             }

@@ -453,7 +453,12 @@ imkr answers their question whether images work, passes the image data on and pl
 images where the program put them. They scroll with the text, come back in the scrollback, and
 hide while a menu or a floating pane covers them. In other terminals, and inside tmux, nothing
 changes: programs hear no answer and fall back to text. <code>IMKR_GRAPHICS=1</code> or <code>0</code> overrides
-the detection, the setting <code>images = false</code> turns it off.</p></article>
+the detection, the setting <code>images = false</code> turns it off.</p>
+<p>On a slow line, images come in parts, those you see first, and the screen is drawn in between: what
+you type shows at once, and <code>Ctrl+B d</code> leaves without waiting for them. Where an image takes longer
+than a second, a dim line in its place says how far it is (<code>image: 1.2 of 3.0 MB</code>). That needs this
+version on both machines; with an older imkr on your side, keys show after a second or so while
+images come. <code>imkr update</code> does not keep images: they are back once the program shows them again.</p></article>
 <div class="pager"><a href="sessions.html"><span>← Back</span>Sessions, windows and panes</a><a href="agents.html" style="text-align:right"><span>Next →</span>Agents</a></div><p class="edit">Source: <a href="https://github.com/bastianhenneberg/imkr/blob/main/docs/src/screen.md">docs/src/screen.md</a></p>
 </main>
 </div>
