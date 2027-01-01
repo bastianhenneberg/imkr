@@ -167,12 +167,17 @@ def dialog(command):
     w = os.get_terminal_size(1).columns
     print('─' * w, ' Bash command', '╌' * w, f' {command}', '╌' * w,
           ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', sep='\n', flush=True)
+def input_line():
+    """Its input line between its rules: where imkr sees none, nothing is typed from a conversation."""
+    rule = '─' * os.get_terminal_size(1).columns
+    print(rule, '❯ ', rule, sep='\n', flush=True)
 def hook(state, event, **more):
     told = dict(hook_event_name=event, session_id='talk', transcript_path=transcript, **more)
     subprocess.run([imkr, 'status', state], input=json.dumps(told), capture_output=True, text=True)
 write(*(prompt(f'old prompt {n}') for n in range(150)))
 hook('idle', 'SessionStart')
 print('TALKER', flush=True)
+input_line()
 for line in sys.stdin:
     text = line.strip()
     if not text:
@@ -193,6 +198,7 @@ for line in sys.stdin:
     write(row('user', toolUseResult={'stdout': 'built ' + word}, message={'content': [
         {'type': 'tool_result', 'tool_use_id': call, 'content': 'built ' + word}]}))
     write(block('end_turn', type='text', text=f'**CLOSING {word}**'))
+    input_line()
     hook('idle', 'Stop')
 '''
 alarms = []
