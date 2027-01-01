@@ -17,6 +17,7 @@ use gpui_kit::{
 };
 use imkr::embed::{Surface, Wanted};
 
+use crate::pictures::Shown;
 use crate::screen::Screen;
 use crate::settings::Settings;
 use crate::view::View;
@@ -333,6 +334,20 @@ fn shows_a_session(cx: &mut TestAppContext) {
         user.clipboard().as_deref() == Some("mark-me")
     });
 
+    // A picture a program sends, and none that it names.
+    user.clears();
+    let picture = "f=24,s=1,v=1,c=4,r=2,q=2;AQID";
+    user.types(&format!("printf '\\033_Ga=T,i=5,t=f,{picture}\\033\\\\'"));
+    user.types(&format!("printf '\\033_Ga=T,i=6,{picture}\\033\\\\'"));
+    user.sees("the picture", |user| !user.screen.pictures().is_empty());
+    let pictures = user.screen.pictures();
+    assert!(
+        matches!(&pictures[..], [(place, Shown::Picture(_))] if (place.cols, place.rows) == (4, 2)),
+        "{pictures:?}"
+    );
+    user.types("clear");
+    user.sees("no picture", |user| user.screen.pictures().is_empty());
+
     // A link clicked with Ctrl opens, as in a terminal, and by itself none.
     user.types("echo https://example.com/in-the-session");
     user.sees("the link", |user| {
@@ -362,7 +377,7 @@ fn shows_a_session(cx: &mut TestAppContext) {
     assert_eq!(panes(), 2);
 
     let mut again = User::opens_a_window(cx);
-    again.reads("mark-me-now");
+    again.reads("after2clicked");
     assert!(imkr(&["kill-server"]).status.success());
     again.sees("no window", |user| !user.is_open());
 }

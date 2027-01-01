@@ -18,6 +18,10 @@ futures = { version = "0.3", default-features = false, features = ["std"] }
 # change what is drawn.
 gpui-kit = { version = "=1.2.0", default-features = false, features = ["gpui-pre", "x11"] }
 imkr = { path = ".." }
+# Pictures in a pane. GPUI brings all three along.
+base64 = "0.22"
+flate2 = "1"
+image = { version = "0.25", default-features = false, features = ["png"] }
 toml = "1"
 # Reads which characters a font has. GPUI brings it along.
 skrifa = "0.50"

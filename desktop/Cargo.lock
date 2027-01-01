@@ -4017,8 +4017,11 @@ dependencies = [
 name = "imkr-desktop"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
+ "flate2",
  "futures",
  "gpui-kit",
+ "image",
  "imkr",
  "skrifa 0.50.0",
  "toml 1.2.3+spec-1.1.0",

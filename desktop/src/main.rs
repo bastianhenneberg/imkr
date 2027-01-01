@@ -12,6 +12,7 @@ mod fonts;
 mod keys;
 mod mouse;
 mod palette;
+mod pictures;
 mod runs;
 mod screen;
 mod settings;

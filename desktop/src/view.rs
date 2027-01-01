@@ -28,6 +28,7 @@ use crate::keys::Alt;
 use crate::mouse;
 use crate::mouse::{Cells, Wheel};
 use crate::palette::Palette;
+use crate::pictures::{self, Place, Refused};
 use crate::runs::{self, Drawn, Row, Span};
 use crate::screen::{Room, Screen, Told};
 use crate::settings::{self, Settings};
@@ -638,6 +639,16 @@ struct Picture {
     times: Option<Rc<RefCell<Times>>>,
 }
 
+/// `why` there is no picture, as a screen of one row and `cols` columns.
+fn note(why: Refused, cols: u16) -> Parser {
+    let mut row = Parser::new(1, cols.max(1), 0);
+    // Clear of the frame.
+    let room = usize::from(cols).saturating_sub(2);
+    let said: String = why.says().chars().take(room).collect();
+    row.process(format!(" {said}").as_bytes());
+    row
+}
+
 impl Picture {
     /// Says where the cursor is, shown or not.
     fn paint(&self, window_at: Point<Pixels>, window: &mut Window) -> (u16, u16) {
@@ -662,6 +673,21 @@ impl Picture {
                 .collect();
             (rows, cursor, hidden, cols, drawn)
         });
+        let pictures = self.screen.pictures();
+        let pictures: Vec<(Place, pictures::Shown, Row)> = pictures
+            .into_iter()
+            .map(|(place, shown)| {
+                let why = match &shown {
+                    pictures::Shown::Picture(_) => Refused::Broken,
+                    pictures::Shown::Refused(why) => *why,
+                };
+                (
+                    place,
+                    shown,
+                    line(&note(why, place.cols.min(cols)), 0, None),
+                )
+            })
+            .collect();
         let composed = self.composed.as_deref();
         let composed = composed.map(|text| (text, line(text.row(), 0, None)));
         let cell = self.font.cell;
@@ -669,6 +695,18 @@ impl Picture {
             let at = point(origin.x, origin.y + cell.height * f32::from(i));
             self.paint_row(row, at, &fonts, window);
         }
+        let all = size(
+            cell.width * f32::from(cols),
+            cell.height * f32::from(u16::try_from(rows.len()).unwrap_or(u16::MAX)),
+        );
+        let all = ContentMask {
+            bounds: Bounds::new(origin, all),
+        };
+        window.with_content_mask(Some(all), |window| {
+            for (place, shown, note) in &pictures {
+                self.paint_picture(*place, shown, note, origin, &fonts, window);
+            }
+        });
         // Without the keyboard the cursor is a frame.
         let (row, col) = cursor;
         let left = |col: u16| origin.x + cell.width * f32::from(col);
@@ -692,6 +730,41 @@ impl Picture {
             times.borrow_mut().painted(began, drawn);
         }
         cursor
+    }
+
+    /// `note` instead in a frame if there is no picture to paint.
+    fn paint_picture(
+        &self,
+        place: Place,
+        shown: &pictures::Shown,
+        note: &Row,
+        origin: Point<Pixels>,
+        fonts: &Fonts,
+        window: &mut Window,
+    ) {
+        let cell = self.font.cell;
+        let along = |length: Pixels, cells: u16| length * f32::from(cells);
+        let room = Bounds::new(
+            origin + point(along(cell.width, place.col), along(cell.height, place.row)),
+            size(
+                along(cell.width, place.cols),
+                along(cell.height, place.rows),
+            ),
+        );
+        if let pictures::Shown::Picture(picture) = shown {
+            let picture = Arc::clone(picture);
+            let painted = window.paint_image(room, room, Corners::default(), picture, 0, false);
+            if painted.is_ok() {
+                return;
+            }
+        }
+        window.paint_quad(fill(room, colour(self.palette.0.background)));
+        window.paint_quad(outline(
+            room,
+            colour(self.palette.0.sixteen[8]),
+            BorderStyle::Solid,
+        ));
+        self.paint_row(note, room.origin, fonts, window);
     }
 
     /// Over what the session has in `room`: `row`, which is `text`, without
