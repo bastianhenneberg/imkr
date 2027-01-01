@@ -39,6 +39,10 @@ pub(super) struct ImageFeed {
     /// The terminal got part of an image and waits for the rest, which may
     /// not come: `sending` can be given up before the terminal is told.
     waits: bool,
+    /// The image that was broken off for others to be put right, until it
+    /// is through: once only, or a small one that keeps moving would hold
+    /// it up for good.
+    broken_off: Option<u32>,
     /// Images the terminal has whole.
     held: HashSet<u32>,
     /// Images no program can show anymore, which the terminal still has.
@@ -142,9 +146,17 @@ impl ImageFeed {
     /// nothing to do.
     pub(super) fn next_part(&mut self, room: usize) -> Vec<u8> {
         let mut out = Vec::new();
-        let left = self.sending.as_ref().map_or(0, |(t, at)| t.len() - at);
-        if left > room && self.nothing_stays() {
-            self.put_back();
+        if let Some((image, at)) = &self.sending {
+            let (image, sent, left) = (image.image, *at, image.len() - at);
+            if left > room && self.nothing_stays() {
+                self.put_back();
+            } else if left > room.max(sent)
+                && self.broken_off != Some(image)
+                && self.something_is_off()
+            {
+                self.broken_off = Some(image);
+                self.put_back();
+            }
         }
         if self.sending.is_none() && std::mem::take(&mut self.waits) {
             out.extend_from_slice(graphics::ABORT);
@@ -166,6 +178,7 @@ impl ImageFeed {
                     return out;
                 }
                 self.held.insert(image.image);
+                self.broken_off.take_if(|broken| *broken == image.image);
                 self.sending = None;
             }
             for image in self.gone.drain(..) {
@@ -192,6 +205,14 @@ impl ImageFeed {
     /// some image gets through before the next time.
     fn nothing_stays(&self) -> bool {
         !self.shown.is_empty() && !self.shown.keys().any(|k| self.wanted.contains_key(k))
+    }
+
+    /// Whether an image shows that should not, or not there. It is put right
+    /// at once if what remains of the image being sent is more than what is
+    /// sent twice for it, else after that.
+    fn something_is_off(&self) -> bool {
+        let mut shown = self.shown.iter();
+        shown.any(|(key, at)| self.wanted.get(key) != Some(at))
     }
 
     /// The image being sent starts again later.
@@ -475,21 +496,75 @@ mod tests {
         assert_eq!(w.terminal.shows, [(image, 1)].into());
     }
 
+    /// A small image scrolls while a large one comes: it must not stay over
+    /// the text until that is through. But the large one gets through.
     #[test]
-    fn an_image_that_moves_waits_for_the_end_of_another() {
+    fn an_image_that_moves_has_another_start_again_once() {
         let mut w = World::new();
         let small = w.shows(1, b"AAAA");
         w.all();
-        w.shows(2, &vec![b'B'; 100_000]);
+        let large = w.shows(2, &vec![b'B'; 200_000]);
         w.frame();
         w.part(20_000);
         w.program.placements[0].col = 9;
         w.frame();
         w.part(20_000);
-        assert_eq!(w.feed.shown[&(small, 1)].0, 0);
-        w.all();
         assert_eq!(w.feed.shown[&(small, 1)].0, 9);
+        let mut sent = 20_000;
+        for col in 10.. {
+            w.program.placements[0].col = col;
+            w.frame();
+            let part = w.part(20_000);
+            sent += part;
+            if w.feed.held.contains(&large) {
+                break;
+            }
+            assert_eq!(w.feed.shown[&(small, 1)].0, 9);
+            assert!(sent < 220_000, "it starts again and again");
+        }
+        w.all();
+        assert!(w.terminal.images[&large] == vec![b'B'; 200_000]);
         assert_eq!(w.terminal.shows.len(), 2);
+    }
+
+    /// One that was deleted goes as soon, with others staying.
+    #[test]
+    fn an_image_deleted_goes_while_another_comes() {
+        let mut w = World::new();
+        let small = w.shows(1, b"AAAA");
+        w.shows(2, b"BBBB");
+        w.all();
+        w.shows(3, &vec![b'C'; 200_000]);
+        w.frame();
+        w.part(20_000);
+        w.program.handle(b"a=d,d=I,i=1", (0, 0));
+        w.frame();
+        w.part(20_000);
+        assert!(!w.terminal.shows.contains(&(small, 1)));
+        w.all();
+        assert_eq!(w.terminal.shows.len(), 2);
+    }
+
+    /// With most of the other one sent, waiting takes less than sending it
+    /// again.
+    #[test]
+    fn an_image_that_moves_waits_for_the_end_of_one_nearly_through() {
+        let mut w = World::new();
+        let small = w.shows(1, b"AAAA");
+        w.all();
+        w.shows(2, &vec![b'B'; 200_000]);
+        w.frame();
+        w.part(120_000);
+        w.program.placements[0].col = 9;
+        w.frame();
+        w.part(20_000);
+        assert_eq!(w.feed.shown[&(small, 1)].0, 0);
+        let mut rest = 0;
+        while let bytes @ 1.. = w.part(20_000) {
+            rest += bytes;
+        }
+        assert!(rest < 80_000, "{rest} bytes: it started again");
+        assert_eq!(w.feed.shown[&(small, 1)].0, 9);
     }
 
     /// Else a picture covers the menu until another one is through.
