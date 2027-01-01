@@ -1148,9 +1148,11 @@ pub fn attach(surface: Arc<dyn Surface>, wanted: Wanted) -> Result<Ended> {
                 chose |= running;
                 host = None;
                 way = None;
-                // That machine could ask for something before it refused. A
-                // new session has just been named by the user.
-                left = running.then(|| r.host.clone());
+                // That machine could ask for something before it refused, and
+                // keys meant for it can name the session as well: a bare
+                // Enter takes the name offered, maybe that of a stopped
+                // session, which comes back with its agent.
+                left = Some(r.host.clone());
                 // An update of imkr brings the client back to this place.
                 *client.host.lock_ok() = None;
                 name.clone_into(&mut *client.session.lock_ok());

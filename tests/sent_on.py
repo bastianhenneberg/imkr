@@ -14,6 +14,8 @@ and then sends the client to the waiting agent, hoping for the next Enter.
   gone     the same, and that session ends while the user is still asked about it
   refused  plain `imkr`, which was on `box` last: ssh asks for something there, then is refused,
            and the client shows a session here instead
+  named    the same with no session running here: the client asks for the name of a new one, and the
+           next Enter takes the one offered, that of a stopped session, which comes back with its agent
   hung_up  it sends the client to `third`, whose first connection ends right after it said it is
            ready, so the client connects to it again
 
@@ -41,7 +43,7 @@ whatever `box` left behind in it.
   odd      it sends the client to sessions here whose names can be none (bug #2078): the client stays
            with `box`, and no session is started here
 """
-import argparse, concurrent.futures, fcntl, os, pty, shutil, signal, struct, subprocess, sys
+import argparse, concurrent.futures, fcntl, json, os, pty, shutil, signal, struct, subprocess, sys
 import tempfile, termios, threading, time
 from pathlib import Path
 
@@ -51,6 +53,7 @@ REPO = Path(__file__).resolve().parent.parent
 AGENT = r'''#!/usr/bin/python3
 import os, termios, tty
 tty.setraw(0, termios.TCSANOW)
+with open(os.environ['HOME'] + '/shell', 'w') as shell: shell.write(str(os.getppid()))
 os.write(1, b'\x1b[2J\x1b[HDo you want to proceed?')
 with open(os.environ['HOME'] + '/keys', 'ab', buffering=0) as keys:
     while read := os.read(0, 4096):
@@ -81,7 +84,7 @@ if '192.0.2.3' in sys.argv:
     os.execvp('sh', ['sh', '-c', sys.argv[-1]])
 if 'proxy' not in words:
     sys.exit(1)
-if case == 'refused':
+if case in ('refused', 'named'):
     with open('/dev/tty', 'r+b', buffering=0) as tty:
         tty.write(b'Press Enter to go on')
         tty.readline()
@@ -144,10 +147,10 @@ class World:
         if case == "updated":  # one of its own, as it is replaced
             self.binary = f"{binary}-{root.name}"
             shutil.copy(binary, self.binary)
-        for d in ["home", "config/imkr", "state", "run", "bin"]:
+        for d in ["home", "config/imkr", "state", "run", "bin", "work"]:
             (root / d).mkdir(parents=True)
         (root / "run").chmod(0o700)
-        for name, text in {"agent": AGENT, "brief": BRIEF, "ssh": SSH, "notify-send": "#!/bin/sh\nexit 0\n",
+        for name, text in {"agent": AGENT, "claude": AGENT, "brief": BRIEF, "ssh": SSH, "notify-send": "#!/bin/sh\nexit 0\n",
                            "wl-paste": "#!/bin/sh\nsleep 1.6\n",
                            "tailscale": "#!/bin/sh\nexit 1\n"}.items():
             (root / "bin" / name).write_text(text)
@@ -167,6 +170,8 @@ class World:
             "PATH": f"{root / 'bin'}:/usr/bin:/bin", "SHELL": "/bin/sh", "TERM": "xterm-256color",
             "LANG": "C.UTF-8", "DBUS_SESSION_BUS_ADDRESS": f"unix:path={root}/no-session-bus",
             "DBUS_SYSTEM_BUS_ADDRESS": f"unix:path={root}/no-system-bus"}
+        if case == "named":  # one with a prompt imkr sees: into others it types the agent's line late
+            self.env["SHELL"] = "/bin/bash"
         if case in ("image", "behind"):
             self.env["WAYLAND_DISPLAY"] = "no-display"  # only the stand-in above looks at it
         for shim in ["notify-send", "ssh", "wl-paste"]:
@@ -184,6 +189,7 @@ class World:
     def attach(self, *args):
         self.client, self.terminal = pty.fork()
         if self.client == 0:
+            os.chdir(self.root / "work")
             os.execve(self.binary, [self.binary, *args], self.env)
         fcntl.ioctl(self.terminal, termios.TIOCSWINSZ, struct.pack("4H", 30, 120, 0, 0))
 
@@ -199,6 +205,22 @@ class World:
         """Puts a new file in place of the client's, as an update does."""
         shutil.copy(self.binary, self.binary + ".new")
         os.replace(self.binary + ".new", self.binary)
+
+    def stop_work(self):
+        """Ends the server of `work` as a crash does, once it knows the agent's conversation."""
+        conversation = "11111111-2222-3333-4444-555555555555"
+        told = subprocess.run([self.binary, "-s", "work", "status", "blocked"], text=True, timeout=30,
+                              env={**self.env, "IMKR": "1", "IMKR_PANE": "0", "IMKR_SESSION": "work"},
+                              input=json.dumps({"session_id": conversation, "hook_event_name": "SessionStart"}))
+        assert told.returncode == 0
+        layout = self.root / "state/imkr/work.json"
+        until("the conversation to be saved", lambda: layout.exists() and conversation in layout.read_text())
+        shell = self.root / "home/shell"
+        server = subprocess.check_output(["ps", "-o", "ppid=", "-p", shell.read_text()], text=True)
+        assert int(server) > 1, "the shell of the agent has no server"
+        shell.unlink()
+        os.kill(int(server), signal.SIGKILL)
+        until("the end of the server", lambda: "stopped" in self.imkr("ls").stdout)
 
     def types(self, text):
         os.write(self.terminal, text)
@@ -220,12 +242,14 @@ def run(case, binary):
         def start(session, program):
             started = world.imkr("-s", session, "new", "--start", "--window", "0", "--", str(root / "bin" / program))
             assert started.returncode == 0, started.stderr
-        start("work", "agent")
+        start("work", "claude" if case == "named" else "agent")
         until("the agent", lambda: "proceed" in world.imkr("-s", "work", "read", "--pane", "0").stdout)
         assert world.keys() == b""
         if case in ("twice", "gone"):
             start("brief", "brief")
-        if case == "refused":
+        if case == "named":
+            world.stop_work()
+        if case in ("refused", "named"):
             (root / "state/imkr/last-session").write_text("box:far")
             world.attach()
         else:
@@ -314,6 +338,8 @@ def run(case, binary):
             (root / "home/end").touch()
         until("the session here", lambda: b"proceed?" in world.screen, 5)
         time.sleep(0.5)
+        if case == "named":
+            until("the agent to be back", (root / "home/shell").exists)
         if case in ("exited", "twice", "gone"):
             assert b"SESSIONS" in world.screen, "the session list is not open"
             world.types(b"\x1b")
@@ -332,7 +358,7 @@ def run(case, binary):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--binary", default=str(REPO / "target/debug/imkr"))
-    parser.add_argument("cases", nargs="*", default=["switch", "exited", "moved", "broken", "twice", "gone", "refused", "hung_up",
+    parser.add_argument("cases", nargs="*", default=["switch", "exited", "moved", "broken", "twice", "gone", "refused", "named", "hung_up",
                                                       "held", "early", "behind", "burst", "paste", "split", "image",
                                                       "updated", "stays", "odd"])
     args = parser.parse_args()
