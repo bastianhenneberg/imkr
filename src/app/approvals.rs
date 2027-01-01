@@ -771,10 +771,14 @@ mod tests {
     }
 
     fn press(app: &mut App, key: char) -> String {
-        app.flash = None;
         let key = KeyEvent::new(KeyCode::Char(key), KeyModifiers::CONTROL);
         app.inbox_key(key, 0);
-        app.flash.clone().unwrap_or_default()
+        let said = app.flash.clone().unwrap_or_default();
+        // And the user sees it, with the inbox open.
+        app.mode = crate::app::Mode::Inbox(0);
+        let bar: String = app.mode_spans().iter().map(|s| &*s.content).collect();
+        assert!(bar.contains(&said), "{said}: {bar}");
+        said
     }
 
     fn notes(app: &App) -> Vec<String> {
@@ -828,10 +832,14 @@ mod tests {
     fn a_key_never_answers_what_only_just_came_up() {
         let (mut app, mut first) = looked_at("swapped", "touch a");
         let mut second = hook(&mut app, "touch b");
-        // Not drawn yet: it is the first one's, whose dialog is gone.
-        assert!(press(&mut app, 'y').contains("nothing sent"));
+        // Drawn since, and before that: the first one's dialog is gone.
         inbox(&app, 110, 40);
         assert!(press(&mut app, 'y').contains("only just now"));
+        draw(&app, "touch a");
+        inbox(&app, 110, 40);
+        look_on(&app);
+        draw(&app, "touch b");
+        assert!(press(&mut app, 'y').contains("not on the screen"));
         assert_eq!(app.approvals.all().count(), 2);
         inbox(&app, 110, 40);
         look_on(&app);

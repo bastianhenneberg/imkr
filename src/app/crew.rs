@@ -167,6 +167,7 @@ impl App {
     /// Answers are always the user's own: the inbox only carries them, and
     /// only to the agent whose question is shown.
     pub(super) fn inbox_key(&mut self, key: KeyEvent, fallback: usize) {
+        self.flash = None;
         let (targets, items) = self.inbox_items();
         let count = targets.len().max(1);
         let selected = self.inbox_selected(&targets, fallback);

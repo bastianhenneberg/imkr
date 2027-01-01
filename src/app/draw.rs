@@ -943,7 +943,7 @@ impl App {
 
     /// The mode badge and key hints of the control bar. Every mode has its
     /// own colour, so a glance at the bar tells which one is on.
-    fn mode_spans(&self) -> Vec<Span<'static>> {
+    pub(super) fn mode_spans(&self) -> Vec<Span<'static>> {
         let t = theme::current();
         let mut spans = Vec::new();
         let (label, color, keys) = self.mode_badge();
@@ -955,7 +955,13 @@ impl App {
                     .bg(color)
                     .add_modifier(Modifier::BOLD),
             ));
-            spans.push(Span::styled(format!("  {keys}"), Style::new().fg(color)));
+            spans.push(match &self.flash {
+                // What became of an answer given there, until the next key.
+                Some(said) if matches!(self.mode, Mode::Inbox(_)) => {
+                    self.flash_span(&format!("  {said}"))
+                }
+                _ => Span::styled(format!("  {keys}"), Style::new().fg(color)),
+            });
             return spans;
         }
         match self.mode {
