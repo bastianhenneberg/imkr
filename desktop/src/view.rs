@@ -338,8 +338,15 @@ impl View {
         }
     }
 
+    /// The session is there to be seen. What is typed or clicked before its
+    /// first picture was meant for something else, and after it nobody
+    /// listens.
+    fn shown(&self) -> bool {
+        self.begun && self.over.is_none()
+    }
+
     fn key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        if self.over.is_some() {
+        if !self.shown() {
             return;
         }
         match pressed(&event.keystroke) {
@@ -371,24 +378,27 @@ impl View {
         }
         self.notice = Some(Message {
             title: "Too long to paste, click to close".to_owned(),
-            lines: vec![format!(
-                "The clipboard holds {} MB of text, and imkr takes up to 16 at once. Nothing was \
-                 pasted.",
-                text.len().div_ceil(1 << 20)
-            )],
+            lines: vec![
+                "There is more text on the clipboard than the 16 MB imkr takes at once. Nothing \
+                 was pasted."
+                    .to_owned(),
+            ],
             command: None,
         });
         cx.notify();
     }
 
     fn pointed(&mut self, kind: MouseEventKind, at: (u16, u16), held: gpui_kit::Modifiers) {
-        self.mouse_at = Some(at);
-        if self.over.is_none() {
+        if self.shown() {
+            self.mouse_at = Some(at);
             self.screen.send(Event::Mouse(mouse::event(kind, at, held)));
         }
     }
 
     fn mouse_down(&mut self, event: &MouseDownEvent) {
+        if !self.shown() {
+            return;
+        }
         if let Some(button) = mouse::button(event.button) {
             self.held.retain(|held| *held != event.button);
             self.held.push(event.button);
@@ -909,7 +919,7 @@ mod tests {
         point, px, size,
     };
     use imkr::embed::Surface;
-    use imkr::embed::event::{Event, MouseButton as Button, MouseEventKind};
+    use imkr::embed::event::{Event, KeyCode, MouseButton as Button, MouseEventKind};
     use std::sync::Arc;
 
     /// A window whose client does nothing: the test does it.
@@ -933,6 +943,12 @@ mod tests {
         (cx, window, screen, tell)
     }
 
+    /// The session's first picture is there.
+    fn begins(cx: &mut VisualTestContext, tell: &UnboundedSender<Told>) {
+        tell.unbounded_send(Told::Picture).unwrap();
+        cx.run_until_parked();
+    }
+
     /// What the session was sent, which then ends.
     fn sent(screen: &Screen) -> Vec<Event> {
         screen.close();
@@ -941,7 +957,8 @@ mod tests {
 
     #[gpui_kit::test]
     fn every_button_pressed_is_let_go(cx: &mut TestAppContext) {
-        let (mut cx, _window, screen, _tell) = opened(cx);
+        let (mut cx, _window, screen, tell) = opened(cx);
+        begins(&mut cx, &tell);
         let none = Modifiers::default();
         let at = |x: f32| point(px(x), px(100.));
         let (left, right) = (MouseButton::Left, MouseButton::Right);
@@ -976,7 +993,8 @@ mod tests {
     /// imkr would hang up on it, and the window lose its session.
     #[gpui_kit::test]
     fn a_paste_too_long_is_refused_and_said(cx: &mut TestAppContext) {
-        let (mut cx, window, screen, _tell) = opened(cx);
+        let (mut cx, window, screen, tell) = opened(cx);
+        begins(&mut cx, &tell);
         let mut paste = |text: String| {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
             cx.simulate_keystrokes("shift-insert");
@@ -984,7 +1002,10 @@ mod tests {
             notice.unwrap().map(|said| said.lines.join(" "))
         };
         let said = paste("x".repeat(20 << 20)).unwrap();
-        assert!(said.contains("20 MB"), "{said}");
+        // A number for the text too was the same one for a little too much.
+        let numbers = said.split(|c: char| !c.is_ascii_digit());
+        let numbers: Vec<_> = numbers.filter(|number| !number.is_empty()).collect();
+        assert_eq!(numbers, ["16"], "{said}");
         assert_eq!(paste("short".into()), None);
         let pasted = sent(&screen);
         let pasted = pasted.iter().filter_map(|event| match event {
@@ -992,6 +1013,40 @@ mod tests {
             _ => None,
         });
         assert_eq!(pasted.collect::<Vec<_>>(), ["short"]);
+    }
+
+    /// It was meant for what had the keyboard before, or for a session
+    /// nobody has seen: an Enter could answer an agent there.
+    #[gpui_kit::test]
+    fn nothing_done_before_the_first_picture_reaches_the_session(cx: &mut TestAppContext) {
+        let (mut cx, _window, screen, tell) = opened(cx);
+        let none = Modifiers::default();
+        let (at, left) = (point(px(100.), px(100.)), MouseButton::Left);
+        cx.write_to_clipboard(ClipboardItem::new_string("pasted".into()));
+        let clock = cx.executor();
+        for _ in ["at once", "while it says that it waits"] {
+            cx.simulate_keystrokes("y enter shift-insert");
+            cx.simulate_click(at, none);
+            cx.simulate_mouse_down(at, left, none);
+            cx.simulate_mouse_move(point(px(300.), px(100.)), left, none);
+            clock.advance_clock(PATIENCE);
+            cx.run_until_parked();
+        }
+        cx.simulate_resize(size(px(500.), px(300.)));
+        begins(&mut cx, &tell);
+        // Pressed before.
+        cx.simulate_mouse_up(at, left, none);
+        cx.simulate_keystrokes("n");
+        cx.simulate_mouse_move(at, None, none);
+        let sent = sent(&screen);
+        assert!(
+            matches!(
+                &sent[..],
+                [Event::Resize(..), Event::Resize(..), Event::Key(key), Event::Mouse(mouse)]
+                    if key.code == KeyCode::Char('n') && mouse.kind == MouseEventKind::Moved
+            ),
+            "{sent:?}"
+        );
     }
 
     #[gpui_kit::test]
