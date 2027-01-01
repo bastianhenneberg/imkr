@@ -13,6 +13,7 @@ use ratatui::layout::Rect;
 use crate::agent::{self, AgentState};
 use crate::config::{self, Config, Notifications};
 use crate::filetree::FileTree;
+use crate::graphics::handed;
 use crate::layout::PaneId;
 use crate::locks::Recover;
 use crate::pane::{Pane, Spawn};
@@ -841,6 +842,7 @@ impl App {
             self.session_id.clone_from(id);
         }
         let mut handed = handover.panes;
+        handed::keep_ids_free(handed.values().filter_map(|pane| pane.images.as_ref()));
         let mut workspaces = saved.workspaces;
         for ws in workspaces.values_mut() {
             for id in ws.panes() {
@@ -1004,7 +1006,8 @@ impl App {
                 workspace: c.workspace,
             })
             .collect();
-        let handover = Handover {
+        self.hand_images(&mut panes);
+        let mut handover = Handover {
             listener: self.listener,
             client: clients.first().map(|c| c.fd),
             screen: (self.screen.width, self.screen.height),
@@ -1044,10 +1047,37 @@ impl App {
             saved: self.saved(),
             panes,
         };
-        let e = upgrade::exec(exe, &self.socket, &handover);
+        let e = upgrade::exec(exe, &self.socket, &mut handover);
         self.write_on();
         eprintln!("update failed: {e:#}");
         self.flash = Some(format!("update failed: {e:#}"));
+    }
+
+    /// Adds the images to `panes`, which were all handed over: nothing
+    /// reads them anymore.
+    fn hand_images(&self, panes: &mut BTreeMap<PaneId, upgrade::HandoverPane>) {
+        let mut handed: Vec<_> = panes
+            .iter_mut()
+            .filter_map(|(id, handed)| Some((self.panes.get(id)?.graphics.lock_ok(), handed)))
+            .collect();
+        let graphics: Vec<_> = handed
+            .iter()
+            .map(|(graphics, handed)| (&**graphics, handed.history_rows))
+            .collect();
+        // Commands read in part are as large as the images they bring.
+        let begun = |cut: &crate::pane::Cut| cut.graphics.len();
+        let begun: usize = handed
+            .iter()
+            .filter_map(|(_, h)| h.cut.as_ref().map(begun))
+            .sum();
+        let room = handed::MOST.saturating_sub(begun);
+        let (images, left_out) = handed::hand_over(&graphics, room);
+        for ((_, pane), images) in handed.iter_mut().zip(images) {
+            pane.images = Some(images);
+        }
+        if left_out > 0 {
+            eprintln!("update: {left_out} images are too much to go along");
+        }
     }
 
     /// Writes the panes' input again after an update that did not happen

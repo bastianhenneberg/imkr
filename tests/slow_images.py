@@ -16,6 +16,8 @@ as the kitty graphics protocol has it.
               them all once it goes on
   local       clients on the same machine: every image too, and how long that takes
   strict      a server that knows no marks gets no message it does not know from the client
+  kept        `imkr update` in the middle of an image the program sends: that one and all others
+              are there afterwards, the program has its answers, and no image data shows as text
 
 With `--old PATH`, an imkr from before the marks (0.21.228):
 
@@ -27,7 +29,7 @@ With `--old PATH`, an imkr from before the marks (0.21.228):
 Run: cargo build && python3 tests/slow_images.py [--old PATH] [--size KIB] [CASE...]
 `--size` is that of one image, 512 KiB if not given: 3 MiB in all, 12 s on the slow line.
 """
-import argparse, base64, concurrent.futures, os, random, shutil, signal, socket, struct, sys, time, traceback
+import argparse, base64, concurrent.futures, os, random, re, shutil, signal, socket, struct, sys, time, traceback
 from pathlib import Path
 
 from far_line import REPO, Client, Worlds
@@ -35,26 +37,35 @@ from far_line import REPO, Client, Worlds
 IMAGES = 6
 
 AGENT = r'''#!/usr/bin/python3
-import base64, os, random, select, termios, tty
+import base64, os, random, select, termios, time, tty
 tty.setraw(0, termios.TCSANOW)
 def out(data):
     while data:
         data = data[os.write(1, data):]
-def image(n):
+def image(n, stop=False):
     data = base64.b64encode(random.Random(n).randbytes(SIZE * 3 // 4))
     chunks = [data[i:i + (256 << 10)] for i in range(0, len(data), 256 << 10)]
     for i, chunk in enumerate(chunks):
         keys = b'a=T,f=24,s=3,v=3,i=%d,' % (100 + n) if i == 0 else b''
-        out(b'\x1b[%d;1H\x1b_G' % (5 + n) + keys + b'm=%d;' % (i < len(chunks) - 1) + chunk + b'\x1b\\')
-n = rounds = 0
+        command = b'\x1b[%d;1H\x1b_G' % (5 + n) + keys + b'm=%d;' % (i < len(chunks) - 1) + chunk + b'\x1b\\'
+        if stop and i == 0:
+            out(command[:-9999])
+            open(os.path.expanduser('~/stopped'), 'w').close()
+            time.sleep(4)
+            command = command[-9999:]
+        out(command)
+n = rounds = answers = 0
 out(b'\x1b[2Jkey[-]')
 while True:
     n += 1
     if select.select([0], [], [], .05)[0]:
-        for c in os.read(0, 4096).decode(errors='replace'):
-            if c == 'S':
+        typed = os.read(0, 4096).decode(errors='replace')
+        answers += typed.count(';OK')
+        out(f'\x1b[3;1Hanswers {answers}.'.encode())
+        for c in typed:
+            if c in 'SP':
                 for i in range(IMAGES):
-                    image(i)
+                    image(i, c == 'P' and i == 3)
                 rounds += 1
                 out(b'\x1b[2;1H' + b' #%'[rounds:rounds + 1] * 9)
             if c.isupper():
@@ -336,6 +347,40 @@ def old_server(w, check):
     arrives(w, check, far, strict=False)
 
 
+def kept(w, check):
+    """An update while a program stands still in the middle of an image, then one without any."""
+    w.start()
+    clients = {'local': w.kitty(w.box, '-s', 'work'), 'far': w.far_kitty()}
+
+    def update(what):
+        for client in clients.values():
+            client.images.clear()
+        start = time.monotonic()
+        done = w.imkr(w.box, '-s', 'work', 'update')
+        check(f'the update {what} went through', done.returncode == 0, done.stdout + done.stderr)
+        print(f'     update {what}: {time.monotonic() - start:.2f} s')
+        for name, client in clients.items():
+            check(f'after the one {what} the {name} client has every image', client.has_all(w.size) is not None,
+                  f'{len(client.images)} images, {len(client.placed)} shown, {client.wrong}')
+    clients['local'].type('P')
+    while not (w.root / 'box/stopped').exists():
+        time.sleep(.02)
+    update('within an image')
+    answered = any(f'answers {IMAGES}.' in screen(w) or time.sleep(.1) for _ in range(100))
+    check('the program got every answer', answered, screen(w)[:60])
+    check('no image data shows as text', not leftover(w), str(leftover(w))[:60])
+    update('at rest')
+    check('the program goes on', echoes(clients['far'], 'QWX')[0] < 3)
+
+
+def leftover(w):
+    return re.findall(r'[A-Za-z0-9+/=]{30,}', screen(w))[:2]
+
+
+def screen(w):
+    return w.imkr(w.box, '-s', 'work', 'read', 'work/1', '--lines', '9999').stdout
+
+
 def updated(w, check, new, old):
     """`lap` runs the new imkr, a folder next to it the old one, and the box the old one at first."""
     w.start()
@@ -374,7 +419,7 @@ def updated(w, check, new, old):
         check(f'and the {name} one its keys', client.shows({'new': 'Q', 'old': 'Z'}[name], typed) is not None)
 
 
-NEW = (attached, left, broken, hanging, local, strict)
+NEW = (attached, left, broken, hanging, local, strict, kept)
 WITH_OLD = (old_client, old_server, updated)
 
 

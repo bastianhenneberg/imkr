@@ -191,6 +191,35 @@ pub struct HandoverPane {
     /// them, and the next server may make more or fewer of `history`.
     #[serde(default)]
     pub history_rows: usize,
+    /// Its images. They do not go along when a window moves to another
+    /// session, which has given their ids to images of its own.
+    #[serde(default)]
+    pub images: Option<crate::graphics::handed::Handed>,
+}
+
+impl Handover {
+    /// Everything but the images and what has come of one.
+    fn drop_images(&mut self) {
+        for pane in self.panes.values_mut() {
+            if let Some(images) = &mut pane.images {
+                images.drop_images();
+            }
+            if let Some(cut) = &mut pane.cut {
+                cut.shorten(MOST_CUT);
+            }
+        }
+    }
+
+    /// Gives `write` the handover. Should that fail the images stay behind:
+    /// they may be what there is no room for, and an update goes on without.
+    fn write(&mut self, mut write: impl FnMut(&[u8]) -> io::Result<()>) -> Result<()> {
+        let Err(e) = write(&serde_json::to_vec(self)?) else {
+            return Ok(());
+        };
+        eprintln!("update: the handover cannot be written, again without images: {e}");
+        self.drop_images();
+        Ok(write(&serde_json::to_vec(self)?)?)
+    }
 }
 
 impl HandoverPane {
@@ -265,7 +294,7 @@ pub fn take() -> Option<Handover> {
 /// Writes `handover` next to the socket, lets its descriptors survive the
 /// exec and becomes `exe`. Returns only when that fails, with everything
 /// as it was.
-pub fn exec(exe: &Path, socket: &Path, handover: &Handover) -> anyhow::Error {
+pub fn exec(exe: &Path, socket: &Path, handover: &mut Handover) -> anyhow::Error {
     let path = socket.with_extension("upgrade.json");
     let fds: Vec<RawFd> = handover
         .panes
@@ -278,14 +307,15 @@ pub fn exec(exe: &Path, socket: &Path, handover: &Handover) -> anyhow::Error {
         if !exe.is_file() {
             bail!("{} does not exist", exe.display());
         }
-        let json = serde_json::to_vec(handover)?;
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&path)?;
-        file.write_all(&json)?;
+        handover.write(|json| {
+            OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(&path)?
+                .write_all(json)
+        })?;
         for &fd in &fds {
             set_cloexec(fd, false)?;
         }
@@ -569,6 +599,83 @@ pub fn replay(history: &str, screen: &[u8], rows: u16) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A handover as 0.21.228 writes it, of one pane.
+    fn from_before() -> serde_json::Value {
+        serde_json::json!({
+            "listener": 3, "client": null, "screen": [80, 24], "caps": Caps::default(),
+            "focus_mode": false,
+            "saved": { "version": 1, "active": 1, "workspaces": {}, "panes": {} },
+            "panes": { "0": {
+                "fd": 4, "pid": 5, "rows": 24, "cols": 80, "history": "", "screen": [104, 105],
+                "reported": null,
+            } },
+        })
+    }
+
+    /// A handover with an image, one in part and a command in part.
+    fn with_images() -> Handover {
+        let mut graphics = crate::graphics::PaneGraphics::default();
+        graphics.enabled = true;
+        for body in ["a=t,i=1,f=24,s=1,v=1;AAAA", "a=t,i=2,f=24,s=1,v=1,m=1;AAAA"] {
+            graphics.handle(body.as_bytes(), (0, 0));
+        }
+        let images = crate::graphics::handed::hand_over(&[(&graphics, 0)], usize::MAX);
+        let mut cut = crate::pane::Cut::default();
+        cut.graphics.feed(b"\x1b_G");
+        cut.graphics.feed(&vec![b'A'; MOST_CUT + 1]);
+        let mut handover: Handover = serde_json::from_value(from_before()).unwrap();
+        let pane = handover.panes.get_mut(&0).unwrap();
+        pane.cut = Some(cut);
+        pane.images = images.0.into_iter().next();
+        handover
+    }
+
+    /// No room for the images does not stop an update.
+    #[test]
+    fn a_handover_that_cannot_be_written_goes_without_images() {
+        let whole = serde_json::to_vec(&with_images()).unwrap().len();
+        let mut written = Vec::new();
+        let mut room_for = |most: usize| {
+            with_images().write(|json| {
+                written = json.to_vec();
+                if json.len() > most {
+                    return Err(io::ErrorKind::StorageFull.into());
+                }
+                Ok(())
+            })
+        };
+        room_for(whole).unwrap();
+        assert!(room_for(100).is_err());
+        room_for(whole - 1).unwrap();
+        let next: Handover = serde_json::from_slice(&written).unwrap();
+        let pane = &next.panes[&0];
+        let graphics = pane.images.as_ref().unwrap().graphics(0, 0);
+        assert!(graphics.enabled);
+        assert_eq!(graphics.known().len(), 0);
+        // The rest of the command is still no text, nor part of an image.
+        let mut scanner = pane.cut.clone().unwrap().graphics;
+        assert_eq!(scanner.len(), 0);
+        let rest = scanner.feed(b"AAAA\x1b\\text");
+        let text = crate::graphics::Chunk::Text(b"text".to_vec());
+        assert_eq!((rest.len(), rest.last()), (2, Some(&text)));
+    }
+
+    /// Both ways: this server takes over from 0.21.228, and that one, which
+    /// reads only the fields it knows, from this.
+    #[test]
+    fn a_handover_goes_from_and_to_a_version_without_images() {
+        let old: Handover = serde_json::from_value(from_before()).unwrap();
+        let pane = &old.panes[&0];
+        assert!(pane.images.is_none() && pane.cut.is_none());
+        assert_eq!(pane.screen, b"hi");
+
+        let new = serde_json::to_value(with_images()).unwrap();
+        let before = from_before();
+        for (key, value) in before["panes"]["0"].as_object().unwrap() {
+            assert_eq!(&new["panes"]["0"][key], value, "{key}");
+        }
+    }
 
     #[test]
     fn replay_restores_history_and_screen() {

@@ -826,6 +826,10 @@ impl Pane {
         let mut pane = Self::new(id, size, Box::new(master), child, &before, events)?;
         pane.cut = from.cut.clone().unwrap_or_default();
         pane.go_on_within(from.history_rows);
+        if let Some(images) = &from.images {
+            let history = pane.history_len();
+            pane.graphics = Arc::new(Mutex::new(images.graphics(from.history_rows, history)));
+        }
         pane.reported = from.reported;
         pane.failure.clone_from(&from.failure);
         pane.asked = from.asked();
@@ -920,6 +924,7 @@ impl Pane {
             codex: Some(self.codex.clone()),
             cut: Some(self.cut.clone()),
             history_rows: history_len,
+            images: None,
         })
     }
 
@@ -2598,6 +2603,40 @@ pub(crate) mod tests {
             let text: Vec<_> = rows.iter().filter(|row| !row.is_empty()).collect();
             assert_eq!(text, [shown, "over"], "{before}");
         }
+    }
+
+    /// The program is in the middle of sending an image, and sends the rest
+    /// at once: the next server has to know of it before it reads.
+    #[test]
+    fn an_image_sent_in_part_is_whole_after_a_handover() {
+        let script = r"stty -echo; i=0; while [ $i -lt 30 ]; do echo $i; i=$((i+1)); done
+                       printf 'ready'; read go
+                       printf '\033_Ga=T,f=24,s=1,v=1,c=2,r=1,i=6;QUJD\033\\'
+                       printf '\033_Ga=T,f=24,s=1,v=1,c=2,r=1,i=7,m=1;QUJD\033\\half'; read go
+                       printf '\033_Gm=0;REVG\033\\over'; exec sleep 60";
+        let mut pane = ready_pane(script);
+        pane.graphics.lock_ok().enabled = true;
+        pane.write(b"\n").unwrap();
+        wait_for(&pane, "half");
+        pane.write(b"\n").unwrap();
+        pane.stop_reading();
+        let graphics = std::mem::take(&mut *pane.graphics.lock_ok());
+        let next = taken_over_with(&mut pane, |handed| {
+            handed.history = "one".into();
+            let of_all = crate::graphics::handed::hand_over(
+                &[(&graphics, handed.history_rows)],
+                crate::graphics::handed::MOST,
+            );
+            handed.images = of_all.0.into_iter().next();
+        });
+        wait_for(&next, "over");
+        let row = next.history_len() + 11;
+        let graphics = next.graphics.lock_ok();
+        assert_eq!(graphics.kept.len(), 2);
+        let places: Vec<_> = graphics.placements.iter().map(|p| (p.row, p.col)).collect();
+        assert_eq!(places, [(row, 5), (row, 11)]);
+        let answers = [6, 7].map(|i| format!("\x1b_Gi={i};OK\x1b\\").into_bytes());
+        assert_eq!(graphics.replies, answers);
     }
 
     /// A hyperlink opened before an update and closed after it is one.

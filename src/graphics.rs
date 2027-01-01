@@ -11,6 +11,8 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+pub mod handed;
+
 /// One piece of a pane's output: plain terminal output, or the body of a
 /// kitty graphics command (what is between `ESC _ G` and `ESC \`).
 #[derive(Debug, PartialEq, Eq)]
@@ -87,6 +89,11 @@ impl Scanner {
             out.push(Chunk::Text(text));
         }
         out
+    }
+
+    /// How much of a command has come so far.
+    pub fn len(&self) -> usize {
+        self.pending.len()
     }
 
     /// Forgets a command of more than `most` bytes so far, but not that one
@@ -169,6 +176,14 @@ impl Command {
     /// The command again, with the given keys replaced or added and the
     /// ones set to `None` removed, as a complete APC string.
     pub fn encode(&self, changes: &[(&str, Option<String>)]) -> Vec<u8> {
+        let mut out = b"\x1b_G".to_vec();
+        out.extend(self.body(changes));
+        out.extend_from_slice(b"\x1b\\");
+        out
+    }
+
+    /// What `encode` makes without the start and end: what `parse` reads.
+    fn body(&self, changes: &[(&str, Option<String>)]) -> Vec<u8> {
         let mut keys = self.keys.clone();
         for (key, value) in changes {
             match value {
@@ -183,13 +198,11 @@ impl Command {
             .map(|(k, v)| format!("{k}={v}"))
             .collect::<Vec<_>>()
             .join(",");
-        let mut out = b"\x1b_G".to_vec();
-        out.extend_from_slice(control.as_bytes());
+        let mut out = control.into_bytes();
         if !self.payload.is_empty() {
             out.push(b';');
             out.extend_from_slice(&self.payload);
         }
-        out.extend_from_slice(b"\x1b\\");
         out
     }
 }
@@ -293,7 +306,7 @@ fn next_id() -> u32 {
 }
 
 /// Where an image is shown in a pane.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Placement {
     /// The image on the client's terminal.
     pub image: u32,

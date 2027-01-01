@@ -111,6 +111,9 @@
   sent along is passed on. A program that asks is told so and can send the data instead. The same
   went through a copy to the clipboard (OSC 52), as did any other escape sequence and a question
   for what the clipboard holds: only the text to copy passes now.
+- `imkr update` keeps the images of all panes, also one that a program is in the middle of sending
+  (#2080), up to 64 MiB. They were gone until the program showed them again. Takes effect with the
+  update after this one.
 - `imkr update` no longer loses what programs write while it goes on (#2083): up to 21 of 1200 lines
   were missing after it, in one place or two. Takes effect with the update after this one.
   An escape sequence or a screen update the program was in the middle of goes on after it, and its
