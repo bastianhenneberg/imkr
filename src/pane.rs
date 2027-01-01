@@ -347,6 +347,9 @@ fn hooks_why(reported: AgentState, state: Option<AgentState>, ended_unsaid: bool
         Some(AgentState::Working) if reported != AgentState::Working => {
             format!("{said}, but its spinner runs above its input line: working")
         }
+        Some(AgentState::Blocked) if reported != AgentState::Blocked => {
+            format!("{said}, but a question of its own is open on its screen: blocked")
+        }
         Some(AgentState::Background) => {
             format!("{said}, but it names jobs of its own still running: background")
         }
@@ -1403,6 +1406,17 @@ impl Pane {
         self.rests_since = None;
     }
 
+    /// Whether a question its hooks told of is on the screen, whatever they
+    /// said since: of two helper agents one asks and the other goes on, or the
+    /// agent itself stops. A menu the user opened is none.
+    fn shows_its_question(&self) -> bool {
+        !self.asked.is_empty() && {
+            let screen = self.screen();
+            crate::conversation::shown(&self.asked, &screen).is_some()
+                || holds_a_dialog_back(&screen)
+        }
+    }
+
     /// What the agent in this pane is doing, `None` without an agent.
     pub fn agent_state(&self) -> Option<AgentState> {
         if let Some((_, state)) = self.remote_agent() {
@@ -1424,6 +1438,9 @@ impl Pane {
             asking && (name.as_deref() == Some("codex") || !self.answered.get()),
             failed,
         )?;
+        if self.shows_its_question() {
+            return Some(AgentState::Blocked);
+        }
         let state = agent::quiet_codex(state, self.reported, name.as_deref(), || {
             agent::codex_works(&self.screen())
         });
@@ -3217,6 +3234,11 @@ pub(crate) mod tests {
             hooks_why(AgentState::Idle, Some(AgentState::Background), false),
             "its hooks reported idle (`imkr status`), but it names jobs of its own still \
              running: background"
+        );
+        assert_eq!(
+            hooks_why(AgentState::Idle, Some(AgentState::Blocked), true),
+            "its hooks reported idle (`imkr status`), but a question of its own is open on its \
+             screen: blocked"
         );
         for (reported, state) in [
             (AgentState::Blocked, AgentState::Blocked),

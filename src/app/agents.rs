@@ -758,6 +758,33 @@ mod tests {
         assert_eq!(listed(&mut app), "blocked");
     }
 
+    /// Two helper agents ask, and the agent itself stops or goes on meanwhile.
+    #[test]
+    fn a_question_on_the_screen_is_open_whatever_the_hooks_said_after_it() {
+        let asks = |command: &str| {
+            let asks = serde_json::json!({"hook_event_name": "PermissionRequest",
+                "tool_name": "Bash", "tool_input": {"command": command}});
+            crate::conversation::Asks::of_hook(&asks).unwrap()
+        };
+        let helpers = include_str!("../fixtures/claude-2.1.357/helpers.txt");
+        let held = include_str!("../fixtures/claude-2.1.358/held-command.txt");
+        for (screen, command) in [(helpers, "touch sub-one.txt"), (held, "touch made-laterun")] {
+            for after in [AgentState::Idle, AgentState::Working] {
+                let mut app = blocked_at("claude", 120, screen);
+                app.panes.get_mut(&7).unwrap().asked = vec![asks(command)];
+                hook(&mut app, "claude", after);
+                assert_eq!(listed(&mut app), "blocked", "{after:?}: {screen}");
+                // Answered: the hooks count again.
+                show(&app.panes[&7], &input_line(""));
+                assert_eq!(listed(&mut app), after.name());
+                // A menu the user opens is no question of the agent.
+                let menu = include_str!("../fixtures/claude-2.1.357/model.txt");
+                show(&app.panes[&7], menu);
+                assert_eq!(listed(&mut app), after.name());
+            }
+        }
+    }
+
     /// A tool server of a Codex names no session: another Codex's turn, of
     /// another account say, is not taken for its own.
     #[test]
