@@ -154,7 +154,10 @@ A restore changes files, never the branch, the index or a commit, and loses noth
   conflict is open. `--yes` only answers the question, it does not lift this.
 - A file that changes in the meantime stops it; what is in the file stays.
 - Ignored files (an `.env`, a build folder) are in no checkpoint. Where one would be overwritten,
-  the restore refuses and names it.
+  the restore refuses and names it. What the checkpoint's own `.gitignore` ignored stays as it is,
+  even if the `.gitignore` of now does not name it. But after going back to an older `.gitignore`,
+  a file that only the newer one names is a new file for git: the next commit, or checkpoint after
+  a turn, takes it in.
 - The same for a folder that is a git repository of its own: a checkpoint holds only which commit
   it was at. It is never moved or removed, and neither is a submodule.
 

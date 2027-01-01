@@ -70,8 +70,17 @@ fn git_bytes(dir: &Path, index: Option<&Path>, args: &[&OsStr]) -> Result<Vec<u8
             }
         }
     }
+    output_of(&mut git, &[0])
+}
+
+/// What `git` wrote, if it ends with one of `well`.
+fn output_of(git: &mut Command, well: &[i32]) -> Result<Vec<u8>> {
     let output = git.output().context("could not run git")?;
-    if !output.status.success() {
+    if !output
+        .status
+        .code()
+        .is_some_and(|code| well.contains(&code))
+    {
         bail!("{}", String::from_utf8_lossy(&output.stderr).trim());
     }
     Ok(output.stdout)
@@ -92,24 +101,38 @@ pub fn top_of(dir: &Path) -> Result<PathBuf> {
     )?))
 }
 
-/// A throwaway index next to the user's, which stays as it is. Gone when
-/// dropped.
-struct Index(PathBuf);
+/// A file or folder of our own in the git directory: an index that is not
+/// the user's, a list for git to read. Gone when dropped.
+struct Scratch(PathBuf);
 
-impl Index {
-    /// An empty one. Each has its own name: the server takes checkpoints
-    /// of several agents at once, in the same repository too.
+impl Scratch {
+    /// The path for one, nothing is made yet. Each has its own name: the
+    /// server takes checkpoints of several agents at once, in the same
+    /// repository too.
     fn new(git_dir: &Path) -> Self {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let name = format!("imkr-checkpoint-{}-{n}.index", std::process::id());
-        Self(git_dir.join(name))
+        Self(git_dir.join(format!("imkr-checkpoint-{}-{n}", std::process::id())))
+    }
+
+    /// `paths` as a file, each ended by a zero.
+    fn list<'a>(git_dir: &Path, paths: impl Iterator<Item = &'a [u8]>) -> Result<Self> {
+        let list = Self::new(git_dir);
+        let paths: Vec<u8> = paths.flat_map(|p| [p, b"\0"].concat()).collect();
+        std::fs::write(&list.0, paths).context("could not write in the git directory")?;
+        Ok(list)
+    }
+
+    fn open(&self) -> Result<std::fs::File> {
+        std::fs::File::open(&self.0).context("could not read in the git directory")
     }
 }
 
-impl Drop for Index {
+impl Drop for Scratch {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        if std::fs::remove_file(&self.0).is_err() {
+            let _ = std::fs::remove_dir(&self.0);
+        }
     }
 }
 
@@ -128,18 +151,129 @@ fn copy_index(from: &Path, to: &Path) -> std::io::Result<()> {
     copy.set_modified(time)
 }
 
-/// Writes the state of every file in the checkout `top`, new ones too, as
-/// a tree into the repository. Ignored files are not part of it.
-fn tree_now(top: &Path) -> Result<String> {
+/// An index of our own that is like the user's.
+fn index_of(top: &Path) -> Result<Scratch> {
     let git_dir = git_dir_of(top)?;
-    let index = Index::new(&git_dir);
-    // From a copy of the user's index, which knows which files did not
-    // change since, so only changed ones are read again.
+    let index = Scratch::new(&git_dir);
+    // The user's knows which files did not change since, so only changed
+    // ones are read again.
     if copy_index(&git_dir.join("index"), &index.0).is_err() {
         git(top, Some(&index.0), &["read-tree", "HEAD"])?;
     }
-    git(top, Some(&index.0), &["add", "--all", "--", "."])?;
+    Ok(index)
+}
+
+/// Writes the state of every file in the checkout `top`, new ones too, as
+/// a tree into the repository. Ignored files are not part of it, and nor
+/// are the new ones in `left`: of them nothing is written at all.
+fn tree_now(top: &Path, left: &HashSet<Vec<u8>>) -> Result<String> {
+    let index = index_of(top)?;
+    if left.is_empty() {
+        git(top, Some(&index.0), &["add", "--all", "--", "."])?;
+    } else {
+        git(top, Some(&index.0), &["add", "--update", "--", "."])?;
+        let new = new_files(top, &index)?;
+        let new = new.iter().filter(|path| !left.contains(*path));
+        let list = Scratch::list(&git_dir_of(top)?, new.map(|path| bare(path)))?;
+        let mut add = command(top, Some(&index.0));
+        add.args(["update-index", "--add", "-z", "--stdin"]);
+        output_of(add.stdin(list.open()?), &[0])?;
+    }
     git(top, Some(&index.0), &["write-tree"])
+}
+
+/// The files that are neither in `index` nor ignored. A repository inside
+/// this one is a single entry, which ends in a slash.
+fn new_files(top: &Path, index: &Scratch) -> Result<Vec<Vec<u8>>> {
+    let list = ["ls-files", "--others", "--exclude-standard", "-z"];
+    let out = git_bytes(top, Some(&index.0), &list.map(OsStr::new))?;
+    Ok(paths_in(&out).map(<[u8]>::to_vec).collect())
+}
+
+/// The paths in what git writes with `-z`.
+fn paths_in(out: &[u8]) -> impl Iterator<Item = &[u8]> {
+    out.split(|b| *b == 0).filter(|path| !path.is_empty())
+}
+
+/// A path without the slash `new_files` may end it in.
+fn bare(path: &[u8]) -> &[u8] {
+    path.strip_suffix(b"/").unwrap_or(path)
+}
+
+/// Those of `paths`, none of them in `commit`, which the `.gitignore` files
+/// of `commit` ignore.
+fn ignored_by(top: &Path, commit: &str, paths: &[Vec<u8>]) -> Result<Vec<Vec<u8>>> {
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    let git_dir = git_dir_of(top)?;
+    // git takes a `.gitignore` from the index when it is not in the
+    // checkout and marked as left out on purpose. So: an empty checkout.
+    let index = Scratch::new(&git_dir);
+    git(top, Some(&index.0), &["read-tree", commit])?;
+    let rules = ["ls-files", "-z", "--", ":(glob)**/.gitignore"];
+    let rules = git_bytes(top, Some(&index.0), &rules.map(OsStr::new))?;
+    let rules = Scratch::list(&git_dir, paths_in(&rules))?;
+    let mut mark = command(top, Some(&index.0));
+    mark.args(["update-index", "-z", "--skip-worktree", "--stdin"]);
+    output_of(mark.stdin(rules.open()?), &[0])?;
+    let empty = Scratch::new(&git_dir);
+    std::fs::create_dir(&empty.0).context("could not write in the git directory")?;
+    let list = Scratch::list(&git_dir, paths.iter().map(Vec::as_slice))?;
+    let mut check = command(&empty.0, Some(&index.0));
+    check
+        .env("GIT_DIR", &git_dir)
+        .env("GIT_WORK_TREE", &empty.0);
+    check.args(["check-ignore", "-z", "--stdin"]);
+    // It ends with 1 when none is ignored.
+    let ignored = output_of(check.stdin(list.open()?), &[0, 1])?;
+    Ok(paths_in(&ignored).map(<[u8]>::to_vec).collect())
+}
+
+/// The files of a checkout as they are, next to a checkpoint.
+///
+/// A checkpoint says nothing about a file its own `.gitignore` ignored,
+/// even if the one there now does not: that it holds none does not mean
+/// that there was none. Such files are left where they are, and out of the
+/// repository: an `.env`, a folder of packages.
+#[derive(Debug)]
+struct Now {
+    tree: String,
+    left: HashSet<Vec<u8>>,
+    /// The commits by whose `.gitignore` they were left out.
+    rules: Vec<String>,
+}
+
+fn now_beside(top: &Path, checkpoint: &Checkpoint) -> Result<Now> {
+    let new = new_files(top, &index_of(top)?)?;
+    let mut left = HashSet::new();
+    let mut rules = Vec::new();
+    // Itself, and for the state before a restore the commits by which that
+    // one left files out, see `Restore::keep`.
+    let of = git(
+        top,
+        None,
+        &["log", "-1", "--format=%H %P", &checkpoint.commit, "--"],
+    )?;
+    let of = of.split_whitespace().enumerate();
+    for commit in of.filter(|(i, _)| *i != 1).map(|(_, commit)| commit) {
+        let ignored = ignored_by(top, commit, &new)?;
+        if !ignored.is_empty() {
+            rules.push(commit.to_owned());
+            left.extend(ignored);
+        }
+    }
+    if !left.is_empty() {
+        let list = ["ls-tree", "-r", "-z", "--name-only", &checkpoint.commit];
+        let held = git_bytes(top, None, &list.map(OsStr::new))?;
+        let held: HashSet<&[u8]> = paths_in(&held).collect();
+        left.retain(|path| !held.contains(bare(path)));
+    }
+    Ok(Now {
+        tree: tree_now(top, &left)?,
+        left,
+        rules,
+    })
 }
 
 fn tree_of(top: &Path, commit: &str) -> Result<String> {
@@ -153,7 +287,7 @@ fn tree_of(top: &Path, commit: &str) -> Result<String> {
 pub fn take(dir: &Path, name: &str, message: &str) -> Result<Option<String>> {
     let top = top_of(dir)?;
     let head = git(&top, None, &["rev-parse", "--verify", "HEAD"])?;
-    let tree = tree_now(&top)?;
+    let tree = tree_now(&top, &HashSet::new())?;
     let reference = format!("{REFS}/{name}");
     let parent = git(
         &top,
@@ -364,7 +498,7 @@ pub fn find(dir: &Path, wanted: &str) -> Result<Checkpoint> {
 /// Shows what changed in the files since `checkpoint`, new ones included,
 /// with the user's own pager and colours.
 pub fn diff(dir: &Path, checkpoint: &Checkpoint, paths: &[String]) -> Result<()> {
-    let now = tree_now(&top_of(dir)?)?;
+    let now = now_beside(&top_of(dir)?, checkpoint)?.tree;
     let status = command(dir, None)
         .args(["diff", &checkpoint.commit, &now, "--"])
         .args(paths)
@@ -388,7 +522,7 @@ pub fn diff(dir: &Path, checkpoint: &Checkpoint, paths: &[String]) -> Result<()>
 pub struct Restore {
     top: PathBuf,
     label: String,
-    now: String,
+    now: Now,
     then: String,
     /// What changes, one line per file, for the user to read.
     pub changes: Vec<String>,
@@ -401,19 +535,19 @@ impl Restore {
     pub fn plan(dir: &Path, checkpoint: &Checkpoint, paths: &[String]) -> Result<Self> {
         let top = top_of(dir)?;
         refuse_half_done(&top)?;
-        let now = tree_now(&top)?;
+        let now = now_beside(&top, checkpoint)?;
         let then = if paths.is_empty() {
             tree_of(&top, &checkpoint.commit)?
         } else {
-            let index = Index::new(&git_dir_of(&top)?);
-            git(&top, Some(&index.0), &["read-tree", &now])?;
+            let index = Scratch::new(&git_dir_of(&top)?);
+            git(&top, Some(&index.0), &["read-tree", &now.tree])?;
             let source = format!("--source={}", checkpoint.commit);
             let mut args = vec!["restore", "--staged", &source, "--"];
             args.extend(paths.iter().map(String::as_str));
             git(dir, Some(&index.0), &args)?;
             git(&top, Some(&index.0), &["write-tree"])?
         };
-        refuse_to_overwrite(&top, &now, &then)?;
+        refuse_to_overwrite(&top, &now.tree, &then)?;
         let changes = git(
             &top,
             None,
@@ -422,7 +556,7 @@ impl Restore {
                 "-r",
                 "--no-renames",
                 "--name-status",
-                &now,
+                &now.tree,
                 &then,
             ],
         )?;
@@ -451,21 +585,21 @@ impl Restore {
     pub fn run(&self) -> Result<String> {
         refuse_half_done(&self.top)?;
         ensure!(
-            tree_now(&self.top)? == self.now,
+            tree_now(&self.top, &self.now.left)? == self.now.tree,
             "the files changed in the meantime: nothing was touched, look again"
         );
         let kept = self.keep()?;
-        let index = Index::new(&git_dir_of(&self.top)?);
+        let index = Scratch::new(&git_dir_of(&self.top)?);
         // Read from the tree, not copied from the user's: a file marked
         // there as unchanged or skipped is looked at like any other.
-        git(&self.top, Some(&index.0), &["read-tree", &self.now])?;
+        git(&self.top, Some(&index.0), &["read-tree", &self.now.tree])?;
         // Fails when a file differs, and so does the next step.
         let _ = git(
             &self.top,
             Some(&index.0),
             &["update-index", "-q", "--refresh"],
         );
-        refuse_to_overwrite(&self.top, &self.now, &self.then)?;
+        refuse_to_overwrite(&self.top, &self.now.tree, &self.then)?;
         git(
             &self.top,
             Some(&index.0),
@@ -474,7 +608,7 @@ impl Restore {
                 "-m",
                 "-u",
                 "--no-recurse-submodules",
-                &self.now,
+                &self.now.tree,
                 &self.then,
             ],
         )
@@ -485,13 +619,13 @@ impl Restore {
     }
 
     /// Keeps the files as they are, as a commit under a name not used yet.
+    /// The commits by whose rules some are not in it follow HEAD as its
+    /// parents: going back to it, those files are left alone again.
     fn keep(&self) -> Result<String> {
         let message = format!("{SUBJECT}before restoring {}", self.label);
-        let commit = git(
-            &self.top,
-            None,
-            &["commit-tree", &self.now, "-p", "HEAD", "-m", &message],
-        )?;
+        let mut args = vec!["commit-tree", &self.now.tree, "-m", &message, "-p", "HEAD"];
+        args.extend(self.now.rules.iter().flat_map(|commit| ["-p", commit]));
+        let commit = git(&self.top, None, &args)?;
         let taken: HashSet<String> = names(&self.top, BEFORE_REFS)?.into_iter().collect();
         let name = (1..=taken.len() + 1)
             .map(|n| format!("before-{n:03}"))
@@ -1011,6 +1145,62 @@ mod tests {
         let error = repo.restore("1").unwrap_err().to_string();
         assert!(error.contains("conflicts"), "{error}");
         assert_eq!(repo.read("a.txt"), half);
+    }
+
+    /// With an older `.gitignore` back, files ignored before look like new
+    /// ones. The undo neither removes them nor puts them into the
+    /// repository, and nor does doing it all again.
+    #[test]
+    fn an_undo_leaves_ignored_files_where_they_are() {
+        let repo = Repo::new("undo-ignored");
+        repo.write("a.txt", "two\n");
+        repo.turn("api-1");
+        repo.write(".gitignore", "secret.env\nout\n.env\nnode_modules/\n");
+        repo.write(".env", "KEY=1\n");
+        repo.write("node_modules/p/i.js", "js\n");
+        repo.write("new.txt", "mine\n");
+        let status = repo.git(&["status", "--porcelain", "--ignored"]);
+        let mut undo = repo.restore("1").unwrap();
+        for undone in [true, false, true] {
+            undo = repo.restore(&undo).unwrap();
+            assert_eq!(repo.read(".env").as_deref(), Some("KEY=1\n"));
+            assert_eq!(repo.read("node_modules/p/i.js").as_deref(), Some("js\n"));
+            assert_eq!(repo.read("new.txt").is_some(), undone);
+        }
+        assert_eq!(repo.git(&["status", "--porcelain", "--ignored"]), status);
+        let kept = ["log", "--all", "--format=%h", "--", ".env", "node_modules"];
+        assert_eq!(repo.git(&kept), "", "ignored files are in the repository");
+    }
+
+    /// A checkpoint says nothing about a file it ignored: it stays, also
+    /// when the way back goes by rules that do not ignore it.
+    #[test]
+    fn what_the_checkpoint_ignored_is_left_alone() {
+        let repo = Repo::new("left-alone");
+        repo.write(".gitignore", "*.log\n");
+        repo.write("dir/a.txt", "two\n");
+        repo.turn("api-1");
+        repo.write(".gitignore", "");
+        repo.write("dir/a.txt", "three\n");
+        repo.write("dir/new.log", "a log\n");
+        repo.write("top.log", "a log\n");
+        repo.write("dir/new.txt", "new\n");
+        let logs = || (repo.read("dir/new.log"), repo.read("top.log"));
+        let both = logs();
+        let plan = repo.plan("1", &["dir"]).unwrap();
+        assert_eq!(
+            plan.changes,
+            ["changes      dir/a.txt", "removes      dir/new.txt"]
+        );
+        // The `.gitignore` of now stays, and ignores no log.
+        let before = plan.run().unwrap();
+        assert_eq!(logs(), both);
+        let undone = repo.restore(&before).unwrap();
+        assert_eq!(logs(), both);
+        assert_eq!(repo.read("dir/a.txt").as_deref(), Some("three\n"));
+        repo.restore(&undone).unwrap();
+        assert_eq!(logs(), both);
+        assert_eq!(repo.read("dir/new.txt"), None);
     }
 
     /// Two agents of one repository end their turns at once.
