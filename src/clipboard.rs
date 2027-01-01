@@ -217,6 +217,15 @@ impl Osc52Scanner {
     }
 }
 
+/// The text a sequence of `Osc52Scanner` puts on the clipboard; `None` when
+/// it holds none.
+pub fn copied(sequence: &[u8]) -> Option<String> {
+    let body = sequence.strip_prefix(START)?.strip_suffix(b"\x07")?;
+    let at = body.iter().position(|&b| b == b';')?;
+    let text = unbase64(std::str::from_utf8(&body[at + 1..]).ok()?)?;
+    String::from_utf8(text).ok()
+}
+
 /// Whether a sequence sets the clipboard, and does nothing else: the names
 /// of the selections to set, `;` and base64. `?` would ask for it.
 fn keep(sequence: &[u8]) -> bool {
@@ -334,6 +343,23 @@ mod tests {
         assert!(got.is_empty(), "{got:?}");
         let got = scanner.feed(b"\x1b]52;?\x07");
         assert!(got.is_empty(), "{got:?}");
+    }
+
+    #[test]
+    fn a_copy_is_the_text_it_was() {
+        for text in ["hi", "two\nlines", "grün 🐝", ""] {
+            assert_eq!(copied(&osc52(text)).as_deref(), Some(text));
+        }
+        // No text, not base64, not ended, not a copy at all.
+        for other in [
+            &b"\x1b]52;c;/w==\x07"[..],
+            b"\x1b]52;c;a$b\x07",
+            b"\x1b]52;c;aGk=",
+            b"\x1b]52;aGk=\x07",
+            b"\x1b]0;aGk=\x07",
+        ] {
+            assert_eq!(copied(other), None, "{other:?}");
+        }
     }
 
     #[test]
