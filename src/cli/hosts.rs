@@ -401,10 +401,23 @@ pub fn settings(args: &[String]) -> Result<()> {
             Ok(())
         }
         [cmd] if cmd == "import" => {
-            let items: Vec<crate::settings::Item> = serde_json::from_reader(std::io::stdin())?;
+            let mut items: Vec<crate::settings::Item> = serde_json::from_reader(std::io::stdin())?;
+            let gated = std::env::var_os(crate::pairing::GATED_ENV).is_some();
+            let left_out = if gated {
+                crate::settings::leave_providers(&mut items)?
+            } else {
+                Vec::new()
+            };
             let written = crate::settings::apply(&items)?;
             reload_settings();
             print_row!("{}", written.join(", "));
+            // From the second line on the other side shows it to its user.
+            if !left_out.is_empty() {
+                print_row!(
+                    "left out {}: an account with its own server comes only with a sync started there",
+                    left_out.join(", ")
+                );
+            }
             Ok(())
         }
         [cmd, rest @ ..] if cmd == "sync" => {
@@ -504,11 +517,14 @@ fn sync_settings_with(host: &str, yes: bool) -> Result<String> {
         reload_settings();
     }
     if !pushes.is_empty() {
-        client::remote_output(
+        let said = client::remote_output(
             host,
             &["settings", "import"],
             &serde_json::to_string(&pushes)?,
         )?;
+        for line in said.lines().skip(1) {
+            print_row!("{host:<20} {line}");
+        }
     }
     // Never record one side of an unresolved config as a shared baseline:
     // the next run would mistake that difference for a remote edit.

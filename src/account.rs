@@ -172,6 +172,30 @@ impl Store {
         self.file()
     }
 
+    /// Leaves of the list `text` (`merge_in`) what a paired machine may add
+    /// by itself: accounts to log in to here. Not one with a provider, nor
+    /// which is the default: agents started here would send what they work
+    /// on to an address that machine chose. Returns the list, and the
+    /// accounts left out that are not here.
+    pub fn without_providers(&self, text: &str) -> Result<(String, Vec<String>)> {
+        // Without the line it quotes, as in `read_to_change`.
+        let mut there: File = toml::from_str(text).map_err(|e| {
+            anyhow::anyhow!(
+                "the accounts from there are not readable: {}",
+                e.message().trim()
+            )
+        })?;
+        there.default.clear();
+        let provided = |a: &mut Account| a.url.is_some() || a.token.is_some() || a.model.is_some();
+        let left_out = there
+            .accounts
+            .extract_if(.., provided)
+            .filter(|a| self.find(&a.tool, &a.name).is_none())
+            .map(|a| format!("{}:{}", a.tool, a.name))
+            .collect();
+        Ok((toml::to_string(&there)?, left_out))
+    }
+
     /// Takes the list of another machine (`text`, its accounts.toml): every
     /// account it has that is missing here is added at its end, with its
     /// directory, so a subscription shows as not logged in until

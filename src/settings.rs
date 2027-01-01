@@ -427,6 +427,18 @@ fn config_steps(
     (steps, Vec::new())
 }
 
+/// Takes out of `items` what a paired machine may not bring by itself, see
+/// `Store::without_providers`. Returns the accounts left out.
+pub fn leave_providers(items: &mut [Item]) -> Result<Vec<String>> {
+    let mut left_out = Vec::new();
+    for item in items.iter_mut().filter(|i| i.path == ACCOUNTS) {
+        let (text, without) = crate::account::Store::here()?.without_providers(&item.text)?;
+        item.text = text;
+        left_out.extend(without);
+    }
+    Ok(left_out)
+}
+
 /// Writes `items` here, each after a backup of the file it replaces, and
 /// keeps their age. The config keeps this machine's own keys. Returns the
 /// paths written.
