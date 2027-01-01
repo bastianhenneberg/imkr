@@ -131,6 +131,21 @@ mod tests {
         assert_eq!(buf[(0, 0)].fg, Color::Reset);
     }
 
+    /// Passed on, the terminal jumped to its own next tab stop: old text
+    /// stayed in between and the rest of the row was off. A debug build of
+    /// the server even ended there.
+    #[test]
+    fn a_tab_is_drawn_as_the_blank_it_is() {
+        let mut parser = crate::term::Parser::new(1, 20, 0);
+        parser.process(b"a\tb");
+        let area = Rect::new(0, 0, 20, 1);
+        let mut buf = Buffer::empty(area);
+        buf.set_string(0, 0, "x".repeat(20), Style::new());
+        ScreenView::new(parser.screen()).render(area, &mut buf);
+        let row: String = (0..20).map(|col| buf[(col, 0)].symbol()).collect();
+        assert_eq!(row, format!("{:<8}{:<12}", "a", "b"));
+    }
+
     #[test]
     fn selection_is_highlighted() {
         let mut parser = crate::term::Parser::new(2, 10, 0);

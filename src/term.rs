@@ -541,7 +541,7 @@ impl Parser {
                     out.extend_from_slice(sgr.as_bytes());
                     last = sgr;
                 }
-                let mut text = cell.c.to_string();
+                let mut text = shown(cell).to_string();
                 if let Some(extra) = cell.zerowidth() {
                     text.extend(extra);
                 }
@@ -570,6 +570,12 @@ impl Parser {
         }
         out
     }
+}
+
+/// What a cell looks like. A tab stays in the cell it was printed to: sent
+/// on, it would move the cursor of the terminal that shows the cell.
+fn shown(cell: &alacritty_terminal::term::cell::Cell) -> char {
+    if cell.c.is_control() { ' ' } else { cell.c }
 }
 
 /// The SGR sequence that sets `cell`'s look from scratch.
@@ -631,11 +637,12 @@ impl Cell<'_> {
     }
 
     pub fn has_contents(&self) -> bool {
-        self.0.c != ' ' || self.0.zerowidth().is_some()
+        shown(self.0) != ' ' || self.0.zerowidth().is_some()
     }
 
+    /// As it looks: without control characters.
     pub fn contents(&self) -> String {
-        let mut text = self.0.c.to_string();
+        let mut text = shown(self.0).to_string();
         if let Some(extra) = self.0.zerowidth() {
             text.extend(extra);
         }
@@ -752,6 +759,21 @@ mod tests {
             assert!(!typed, "{ask:?} answered {answer:?}");
         }
         assert!(answered > 5, "only {answered} answered");
+    }
+
+    /// A tab sent on moved everything behind it, as on a phone or after an
+    /// update.
+    #[test]
+    fn a_tab_in_a_saved_screen_moves_nothing() {
+        let mut p = Parser::new(2, 20, 0);
+        p.process(b"a\tb\tc|");
+        let saved = p.state_formatted();
+        assert!(!saved.contains(&b'\t'));
+        let mut again = Parser::new(2, 20, 0);
+        again.process(&saved);
+        for (col, text) in [(0, "a"), (1, " "), (8, "b"), (16, "c"), (17, "|")] {
+            assert_eq!(again.cell(0, col).unwrap().contents(), text, "column {col}");
+        }
     }
 
     #[test]

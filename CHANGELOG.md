@@ -14,6 +14,9 @@
   bringing back a hive leaves out a machine whose name can be none: a line break in one added more
   hosts to the list.
 - At "Install the latest release there? [Y/n]" the end of input no longer counts as yes.
+- A tab a program prints is a gap again (#2090): imkr passed it on to your terminal, which left old
+  text in the gap and moved the rest of the line. The same for the screen an update or a window of
+  another machine starts with. Lines further up in the history still move there.
 
 ## 0.21.228 — 2026-12-31
 
