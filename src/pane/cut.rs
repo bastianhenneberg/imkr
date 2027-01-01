@@ -285,6 +285,94 @@ mod tests {
         assert_eq!(whole, Begun::default());
     }
 
+    /// Random sequences, whole, broken off and broken, cut at every byte: the
+    /// start noted brings a fresh terminal to where the real one is.
+    #[test]
+    fn random_output_cut_anywhere_goes_on_as_if_it_was_not() {
+        const PIECES: &[&[u8]] = &[
+            b"\x1b",
+            b"[",
+            b"]",
+            b"P",
+            b"X",
+            b"^",
+            b"_",
+            b"(",
+            b"#",
+            b" ",
+            b"$",
+            b"?",
+            b"<",
+            b">",
+            b"!",
+            b"0",
+            b"1",
+            b"2;",
+            b":",
+            b";",
+            b"m",
+            b"q",
+            b"h",
+            b"B",
+            b"K",
+            b"\\",
+            b"\x07",
+            b"\x18",
+            b"\x1a",
+            b"\x7f",
+            b"\x80",
+            b"\x9c",
+            b"\xc3",
+            b"\xe2\x82",
+            b"\xf0\x9f\x98",
+            b"\xac",
+            b"\xff",
+            "\u{20ac}".as_bytes(),
+            b"t",
+            b"\x1b[",
+            b"\x1b]0;",
+            b"\x1bP",
+            b"\x1b\\",
+        ];
+        let mut seed = 0x2083_u64;
+        let mut next = |most: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            usize::try_from(seed >> 33).unwrap() % most
+        };
+        for _ in 0..1000 {
+            let pieces: Vec<&[u8]> = (0..2 + next(12))
+                .map(|_| PIECES[next(PIECES.len())])
+                .collect();
+            let all = [pieces.concat(), b"end".to_vec()].concat();
+            for first in 0..all.len() {
+                let mut begun = Begun::default();
+                begun.feed(&all[..first]);
+                let start = match begun.within {
+                    Within::Text => first - begun.bytes.len(),
+                    _ => all[..first].iter().rposition(|&b| b == 0x1b).unwrap(),
+                };
+                let mut whole = Parser::new(4, 20, 10);
+                // In the same two reads: broken UTF-8 depends on them.
+                whole.process(&all[..first]);
+                whole.process(&all[first..]);
+                let mut next = Parser::new(4, 20, 10);
+                next.process(&all[..start]);
+                // Ends whatever it is in, as the start of `begun` did.
+                next.process(b"\x1b\\");
+                next.process(begun.bytes());
+                next.process(&all[first..]);
+                assert_eq!(
+                    (next.screen().state_formatted(), next.title()),
+                    (whole.screen().state_formatted(), whole.title()),
+                    "{:?} cut at {first}, begun {begun:?}",
+                    all.escape_ascii().to_string()
+                );
+            }
+        }
+    }
+
     #[test]
     fn an_endless_sequence_does_not_eat_all_memory() {
         let mut begun = Begun::default();
