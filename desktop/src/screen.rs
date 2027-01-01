@@ -219,6 +219,14 @@ mod tests {
         out.flush().unwrap();
     }
 
+    /// Waits for an event elsewhere, and says whether there was none.
+    fn ends(screen: &Arc<Screen>) -> std::sync::mpsc::Receiver<bool> {
+        let (say, said) = std::sync::mpsc::channel();
+        let waiting = Arc::clone(screen);
+        std::thread::spawn(move || say.send(waiting.next_event().is_err()));
+        said
+    }
+
     /// A program that prints without end must not queue up a picture each.
     #[test]
     fn the_window_is_told_once_until_it_looks() {
@@ -251,9 +259,7 @@ mod tests {
         );
         assert!(told.try_recv().is_err());
         // Nor is anything typed back into the session.
-        let (read, answer) = std::sync::mpsc::channel();
-        let waiting = Arc::clone(&screen);
-        std::thread::spawn(move || read.send(waiting.next_event().is_err()));
+        let answer = ends(&screen);
         assert!(answer.recv_timeout(Duration::from_millis(100)).is_err());
         screen.close();
         assert!(answer.recv_timeout(Duration::from_secs(10)).unwrap());
@@ -283,10 +289,9 @@ mod tests {
     #[test]
     fn closed_it_hears_nothing_more() {
         let (screen, _told) = screen();
-        let waiting = Arc::clone(&screen);
-        let waits = std::thread::spawn(move || waiting.next_event().is_err());
+        let answer = ends(&screen);
         screen.close();
-        assert!(waits.join().unwrap());
+        assert!(answer.recv_timeout(Duration::from_secs(10)).unwrap());
         screen.send(Event::Resize(1, 1));
         assert!(screen.next_event().is_err());
     }

@@ -42,6 +42,8 @@ const LONGEST_TITLE: usize = 120;
 pub struct Message {
     pub title: String,
     pub lines: Vec<String>,
+    /// A command below the lines, which a click copies.
+    pub command: Option<&'static str>,
 }
 
 /// Starts the client on the screen it is given, or why there is none.
@@ -257,6 +259,7 @@ impl View {
                          again."
                             .to_owned(),
                     ],
+                    command: None,
                 });
                 self.name("", window);
                 cx.notify();
@@ -406,6 +409,16 @@ impl View {
                     .child(message.title.clone()),
             )
             .children(message.lines.iter().map(|line| div().child(line.clone())))
+            .children(message.command.map(|command| {
+                div()
+                    .p_2()
+                    .bg(colour(colours.sixteen[8]).opacity(0.3))
+                    .cursor_pointer()
+                    .child(command)
+                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(command.to_owned()));
+                    })
+            }))
     }
 }
 

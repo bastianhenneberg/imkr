@@ -131,11 +131,11 @@ fn client(wanted: Wanted) -> Start {
         return Err(Message {
             title: "imkr is not installed".to_owned(),
             lines: vec![
-                "This window shows imkr's sessions, and imkr itself runs them. Install it in a \
-                 terminal, then start this again:"
+                "This window shows imkr's sessions, and imkr itself runs them. Install it with \
+                 this command in a terminal, then start this again. A click copies it."
                     .to_owned(),
-                find::INSTALL.to_owned(),
             ],
+            command: Some(find::INSTALL),
         });
     };
     imkr::embed::set_own_exe(imkr);
@@ -161,6 +161,7 @@ fn open(start: Start, cx: &mut App) {
         .map(|(path, problems)| Message {
             title: format!("{}, click to close", path.display()),
             lines: problems,
+            command: None,
         });
     let options = WindowOptions {
         app_id: Some("imkr-desktop".to_owned()),
