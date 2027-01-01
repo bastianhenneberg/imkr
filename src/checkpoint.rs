@@ -701,6 +701,50 @@ fn changed(top: &Path, now: &str, then: &str) -> Result<Vec<Changed>> {
     Ok(found)
 }
 
+/// What is in the way of a new file at `path` and not `held`, so that git
+/// would not know it: a file there or where its folder has to be, or one in
+/// a folder that is there.
+fn blocking(top: &Path, path: &Path, held: impl Fn(&Path) -> bool) -> Option<PathBuf> {
+    let mut from_top: Vec<&Path> = path.ancestors().collect();
+    from_top.pop();
+    for at in from_top.into_iter().rev() {
+        // git takes away what it holds, and nothing is below a file. A link
+        // is not followed: what it points to is not in this repository.
+        if held(at) {
+            return None;
+        }
+        match top.join(at).symlink_metadata() {
+            Err(_) => return None,
+            Ok(found) if !found.is_dir() => return Some(at.to_owned()),
+            Ok(_) if at == path => return not_held_in(top, at, &held),
+            Ok(_) => {}
+        }
+    }
+    None
+}
+
+/// A file in the folder `at` that is not `held`; the folder itself if it
+/// cannot be read.
+fn not_held_in(top: &Path, at: &Path, held: &impl Fn(&Path) -> bool) -> Option<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(top.join(at)) else {
+        return Some(at.to_owned());
+    };
+    for entry in entries {
+        let Ok(entry) = entry else {
+            return Some(at.to_owned());
+        };
+        let path = at.join(entry.file_name());
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            if let Some(found) = not_held_in(top, &path, held) {
+                return Some(found);
+            }
+        } else if !held(&path) {
+            return Some(path);
+        }
+    }
+    None
+}
+
 /// Refuses when going from the tree `now` to `then` would write where
 /// something is that `now` does not hold, and git would overwrite without
 /// a word: an ignored file, or the files of a repository inside this one,
@@ -743,16 +787,7 @@ fn refuse_to_overwrite(top: &Path, now: &str, then: &str) -> Result<()> {
     let mut in_the_way: Vec<String> = Vec::new();
     for entry in changed.iter().filter(|entry| entry.new) {
         let path = Path::new(OsStr::from_bytes(&entry.path));
-        // The file itself, or a file or link where its folder has to be.
-        let blocks = path.ancestors().find(|at| {
-            !at.as_os_str().is_empty()
-                && !held.contains_key(at.as_os_str().as_bytes())
-                && top
-                    .join(at)
-                    .symlink_metadata()
-                    .is_ok_and(|found| *at == path || !found.is_dir())
-        });
-        if let Some(at) = blocks {
+        if let Some(at) = blocking(top, path, |at| held.contains_key(at.as_os_str().as_bytes())) {
             let at = crate::plain::visible(&at.to_string_lossy());
             if !in_the_way.contains(&at) {
                 in_the_way.push(at);
@@ -761,8 +796,8 @@ fn refuse_to_overwrite(top: &Path, now: &str, then: &str) -> Result<()> {
     }
     ensure!(
         in_the_way.is_empty(),
-        "these files are ignored by git, so they are in no checkpoint, and would be \
-         overwritten: {}. Move them away first. Nothing was touched",
+        "these files are in no checkpoint and would be overwritten: {}. git ignores them, \
+         or they belong to a repository of their own. Move them away first. Nothing was touched",
         in_the_way.join(", ")
     );
     Ok(())
@@ -1201,6 +1236,45 @@ mod tests {
         repo.restore(&undone).unwrap();
         assert_eq!(logs(), both);
         assert_eq!(repo.read("dir/new.txt"), None);
+    }
+
+    #[test]
+    fn a_file_that_became_a_folder_can_be_undone() {
+        let repo = Repo::new("folder");
+        repo.write("conf/x", "x\n");
+        repo.turn("api-1");
+        fs::remove_dir_all(repo.0.join("conf")).unwrap();
+        repo.write("conf", "a file now\n");
+        let before = repo.restore("1").unwrap();
+        assert_eq!(repo.read("conf/x").as_deref(), Some("x\n"));
+        repo.restore(&before).unwrap();
+        assert_eq!(repo.read("conf").as_deref(), Some("a file now\n"));
+        // A file in it that is in no checkpoint is what stands in the way.
+        repo.restore("1").unwrap();
+        repo.write("conf/deep/secret.env", "my only key\n");
+        let error = format!("{:#}", repo.restore(&before).unwrap_err());
+        assert!(
+            error.contains("overwritten: conf/deep/secret.env."),
+            "{error}"
+        );
+        assert_eq!(repo.read("conf/x").as_deref(), Some("x\n"));
+    }
+
+    /// The link goes, what it points to is not looked at and stays.
+    #[test]
+    fn a_folder_that_became_a_link_comes_back() {
+        let repo = Repo::new("link");
+        let away = Repo::new("link-away");
+        away.write("x", "elsewhere\n");
+        repo.write("conf/x", "x\n");
+        repo.turn("api-1");
+        fs::remove_dir_all(repo.0.join("conf")).unwrap();
+        std::os::unix::fs::symlink(&away.0, repo.0.join("conf")).unwrap();
+        let before = repo.restore("1").unwrap();
+        assert_eq!(repo.read("conf/x").as_deref(), Some("x\n"));
+        repo.restore(&before).unwrap();
+        assert!(repo.0.join("conf").is_symlink());
+        assert_eq!(away.read("x").as_deref(), Some("elsewhere\n"));
     }
 
     /// Two agents of one repository end their turns at once.
