@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- A Codex without hooks that works but writes nothing counts as working (#2086): with
+  `tui.animations = false` it is silent while an answer pauses, and imkr typed messages into its
+  turn and told its keeper it was done.
+
 ## 0.21.228 — 2026-12-31
 
 - `imkr conversation ADDRESS` (#12203): what an agent and its user said, what the agent did and what

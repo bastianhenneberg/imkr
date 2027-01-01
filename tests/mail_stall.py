@@ -42,7 +42,14 @@ def draw():
         shown = 'a real draft' if mode == 'draft' else buf
         if mode == 'paste': shown = '[Pasted Content 17321 chars]'
         if not shown: shown = '\x1b[2mAsk Codex to do anything\x1b[0m'
-        out += f'\x1b[{h-6};1H› {shown}\x1b[{h-3};1H  GPT-6 · fake\x1b[{h-2};1H  ? for shortcuts\x1b[{h-6};3H'
+        # As Codex 0.175 draws a running turn: it counts above the input
+        # line, or names the key below it while an answer comes in.
+        if mode == 'working': out += f'\x1b[{h-8};1H\x1b[2KWorking (5s • esc to interrupt)\x1b[{h-7};1H\x1b[2K'
+        status = f'\x1b[{h-3};1H\x1b[2K  GPT-6 · fake\x1b[{h-2};1H\x1b[2K  ? for shortcuts\x1b[{h-1};1H\x1b[2K\x1b[{h};1H\x1b[2K'
+        if mode == 'pausing': status = f'\x1b[{h-3};1H\x1b[2K\x1b[{h-2};1H\x1b[2K\x1b[{h-1};1H  GPT-6 · fake\x1b[{h};1H  esc to interrupt'
+        # Only while nothing is to be typed in: this fake reads no paste.
+        out += '\x1b[?2004h' if mode == 'pausing' else '\x1b[?2004l'
+        out += f'\x1b[{h-6};1H› {shown}{status}\x1b[{h-6};3H'
     sys.stdout.write(out); sys.stdout.flush()
 while True:
     new_mode = (root/'mode').read_text().strip()
@@ -89,7 +96,7 @@ def run(binary):
 
         env.update(HOME=folder, XDG_STATE_HOME=folder, XDG_CONFIG_HOME=folder,
                    IMKR_SOCKET=str(root / 'server.sock'), IMKR_CONFIG=str(root / 'config.toml'),
-                   MAIL_TEST_ROOT=folder, MAIL_TEST_NOTIFY_LOG=str(notify_log),
+                   IMKR_TEST_MAIL_OVERDUE='6', MAIL_TEST_ROOT=folder, MAIL_TEST_NOTIFY_LOG=str(notify_log),
                    PATH=folder+':'+os.environ['PATH'], XDG_RUNTIME_DIR=str(runtime),
                    DBUS_SESSION_BUS_ADDRESS='unix:path='+str(blocked_session),
                    DBUS_SYSTEM_BUS_ADDRESS='unix:path='+str(blocked_system))
@@ -126,9 +133,14 @@ def run(binary):
         try:
             started = cli('new', '--start', '--', str(fake))
             assert started.returncode == 0, started.stderr
-            panes = json.loads(cli('list', '--json').stdout)
-            # Find the fake by program, independent of any initial shell.
-            pane = str(next(p['pane'] for p in panes if p.get('program') == 'codex'))
+            # Find the fake by program, independent of any initial shell. It
+            # may take a moment until the pane's process is the fake.
+            def codex_panes():
+                listed = cli('list', '--json')
+                return [str(p['pane']) for p in json.loads(listed.stdout or '[]')
+                        if p.get('program') == 'codex']
+            until(codex_panes, 'the fake runs')
+            pane = codex_panes()[0]
             guarded = cli('notify', '--pane', pane, 'isolated notification guard check')
             assert guarded.returncode == 0, guarded.stderr
             assert not notify_log.exists(), 'notifications off must prevent even shim dispatch'
@@ -162,35 +174,51 @@ def run(binary):
                 assert len(observed()['accepted']) == 14, (state, observed())
                 assert observed()['enters'] == 14, (state, observed())
             print('PASS: drafts, collapsed paste, approval, working all hold mail', flush=True)
+
+            # Writes nothing at all, as a Codex without animations whose
+            # answer pauses (bug #2086), or one that hangs: held however long
+            # that takes, and said once it is overdue.
+            def overdue(text):
+                notes = json.loads(cli('mail', '--json').stdout)['notes']
+                seq = next(n['seq'] for n in notes if n['text'] == text)
+                return any(n['what'] == 'overdue' and n['about'] == seq for n in notes)
+            mode('pausing')
+            msg('AFTER-pausing')
+            until(lambda: overdue('AFTER-pausing'), 'a message held too long is said')
+            waits = {w['why'] for w in json.loads(cli('mail', '--json').stdout)['waiting']}
+            assert waits == {'working'}, waits
+            assert len(observed()['accepted']) == 14, observed()
+            assert observed()['enters'] == 14, observed()
+            print('PASS: a working Codex that is silent holds mail, and it is said', flush=True)
             mode('normal')
-            until(lambda: len(observed()['accepted']) == 18, 'working to idle', 20)
+            until(lambda: len(observed()['accepted']) == 19, 'working to idle', 25)
 
             # Swallowed Enter keeps its input through retries and a live
             # server handover. Queue must not append to it or duplicate it.
             mode('swallow')
             msg('STUCK-INPUT')
-            until(lambda: observed()['enters'] == 19, 'stuck input')
+            until(lambda: observed()['enters'] == 20, 'stuck input')
             msg('AFTER-STUCK')
             time.sleep(4)
-            assert observed()['enters'] == 19, observed()
+            assert observed()['enters'] == 20, observed()
             updated = cli('update')
             assert updated.returncode == 0, updated.stderr
             time.sleep(3)
-            assert observed()['enters'] == 19, observed()
+            assert observed()['enters'] == 20, observed()
             assert 'AFTER-STUCK' not in observed()['input'], observed()
             mode('accept')
-            until(lambda: len(observed()['accepted']) == 20, 'handover recovery')
+            until(lambda: len(observed()['accepted']) == 21, 'handover recovery')
             accepted = observed()['accepted']
             assert 'STUCK-INPUT' in accepted[-2] and 'AFTER-STUCK' not in accepted[-2]
             assert 'AFTER-STUCK' in accepted[-1]
-            assert observed()['enters'] == 20, observed()
+            assert observed()['enters'] == 21, observed()
             mode('restart')
             msg('AFTER-RESTART')
-            assert observed()['enters'] == 20, observed()
-            until(lambda: len(observed()['accepted']) == 21, 'process restart')
-            assert 'AFTER-RESTART' in observed()['accepted'][-1]
             assert observed()['enters'] == 21, observed()
-            print('PASS: 21 messages in order; fast reply, queue, draft, paste, approval, working/idle, swallowed Enter, handover and process restart; no extra Enter')
+            until(lambda: len(observed()['accepted']) == 22, 'process restart')
+            assert 'AFTER-RESTART' in observed()['accepted'][-1]
+            assert observed()['enters'] == 22, observed()
+            print('PASS: 22 messages in order; fast reply, queue, draft, paste, approval, working/idle, silent work, swallowed Enter, handover and process restart; no extra Enter')
         finally:
             cli('kill-server')
             assert not notify_log.exists(), 'unexpected notification safely intercepted by test shim'

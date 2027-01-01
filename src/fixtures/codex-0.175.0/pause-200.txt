@@ -1,0 +1,40 @@
+
+  >_ OpenAI Codex (v0.175.0)
+     /var/tmp/some-folder/work-abcde/work
+  permissions: YOLO mode
+
+
+› MARKER_STREAM_200
+
+
+• ACK part
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› Ask Codex to do anything
+
+  fake default · /var/tmp/some-folder/work-abcde/work · MARKER_STREAM_200
+  ← for agents · esc to interrupt                                                                                                                                              ⚠ 1 warning · f2 to view

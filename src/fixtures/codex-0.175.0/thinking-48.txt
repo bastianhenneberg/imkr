@@ -1,0 +1,21 @@
+
+  >_ OpenAI Codex (v0.175.0)
+     /var/tmp/…/work-abcde/work
+  permissions: YOLO mode
+
+
+› MARKER_THINK_ON
+
+
+
+
+
+
+• Working (16s • esc to interrupt)
+
+
+› Ask Codex to do anything
+
+  fake default · /var/tmp/some-folder/q-
+  abcde678/work · MARKER_THINK_ON
+  ← for agents ⚠ 1 warning · f2 to view

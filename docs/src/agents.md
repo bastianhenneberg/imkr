@@ -64,7 +64,10 @@ the newest one — and the prompts it took, so a message typed into it is confir
 typed. Its hooks also fetch the messages waiting for it, as Claude Code's do (see [How a message
 reaches an agent](#how-a-message-reaches-an-agent)), so a Codex that is hardly ever idle still gets
 them at the end of its turn. A Codex whose hooks were not trusted runs none of them and gets its
-messages typed in once it is idle.
+messages typed in once it is idle. Quiet alone is not idle there: with `tui.animations = false`
+Codex writes nothing while an answer pauses, so imkr also looks whether its screen still offers
+`esc to interrupt`, above its input line or in the status below it. While it does, messages wait;
+if that lasts ten minutes, the sender is told. Checked with Codex 0.175.
 Codex starts its session with the first prompt, so a Codex that was never asked anything has
 none to resume.
 

@@ -368,6 +368,80 @@ pub fn codex_dialog(screen: &crate::term::Parser) -> Option<String> {
     .map(str::to_owned)
 }
 
+/// What Codex writes as long as a turn of its runs.
+const CODEX_RUNS: &str = "esc to interrupt";
+
+/// Whether Codex's screen says that its turn still runs: in the row right
+/// above its input line (`Working (5s • esc to interrupt)`), or, while an
+/// answer comes in, at the start of the last status row below it. Nowhere
+/// else: the conversation may hold the same words, and so may the
+/// session's title in the status, which is the first prompt.
+///
+/// Measured with Codex 0.175 at 30, 48 and 200 columns. Both are gone once
+/// the turn is over or interrupted.
+pub fn codex_works(screen: &crate::term::Parser) -> bool {
+    let (_, cols) = screen.size();
+    let rows: Vec<String> = screen.rows(0, cols).collect();
+    let blank = |row: &&String| row.trim().is_empty();
+    let Some(input) = rows.iter().rposition(|r| r == "›" || r.starts_with("› ")) else {
+        return false;
+    };
+    let above = rows[..input].iter().rev().find(|row| !blank(row));
+    let hint = rows[input + 1..]
+        .iter()
+        .rfind(|row| !blank(row))
+        .map_or("", |row| row.trim_start());
+    above.is_some_and(|row| codex_clock(row))
+        || hint
+            .strip_prefix("← for agents · ")
+            .unwrap_or(hint)
+            .starts_with(CODEX_RUNS)
+}
+
+/// Whether `row` is the one in which Codex counts the time of its turn:
+/// `Working (1m 05s • esc to interrupt)`. A narrow pane cuts it off:
+/// `Working (7s • esc to interrup…`. It begins at the edge; the further
+/// lines of an answer are indented.
+fn codex_clock(row: &str) -> bool {
+    if row.starts_with(' ') {
+        return false;
+    }
+    let Some((time, hint)) = row
+        .split_once(" (")
+        .and_then(|(_, rest)| rest.split_once(" • "))
+    else {
+        return false;
+    };
+    let counts = time.starts_with(|c: char| c.is_ascii_digit())
+        && time
+            .chars()
+            .all(|c| c.is_ascii_digit() || matches!(c, 'h' | 'm' | 's' | ' '));
+    let cut = hint.trim_end().strip_suffix('…');
+    counts && (hint.starts_with(CODEX_RUNS) || cut.is_some_and(|hint| CODEX_RUNS.starts_with(hint)))
+}
+
+/// The state of a Codex whose hooks `reported` nothing, `state` being the
+/// guess from how long it is quiet: working while its screen says so
+/// (`works`, `codex_works`).
+///
+/// Quiet is no proof with Codex. It counts the seconds while it thinks or
+/// runs a command, but with `tui.animations = false` it writes nothing at
+/// all while an answer pauses (14 s measured). Taken for idle, it got
+/// messages typed into its turn and was told to its keeper as done.
+pub fn quiet_codex(
+    state: AgentState,
+    reported: Option<AgentState>,
+    agent: Option<&str>,
+    works: impl FnOnce() -> bool,
+) -> AgentState {
+    let guessed = reported.is_none() && matches!(state, AgentState::Idle | AgentState::Failed);
+    if guessed && agent == Some("codex") && works() {
+        AgentState::Working
+    } else {
+        state
+    }
+}
+
 /// Codex's transcript can retain old approval wording next to the normal
 /// composer. Only live dialog controls count for this agent.
 pub fn question_for(argv: &[String], screen: &crate::term::Parser) -> Option<String> {
@@ -746,6 +820,141 @@ mod tests {
              ❯ No, exit\r\n   Yes, I trust this folder\r\n Enter to confirm · Esc to cancel",
         );
         assert!(asks_question(trust.screen()));
+    }
+
+    /// Codex 0.175 at work, as its screen was while it wrote nothing for
+    /// seconds: thinking, running a command, and pausing in an answer. And
+    /// the same panes after the turn and after an interruption.
+    #[test]
+    fn codex_at_work_is_read_off_its_screen() {
+        let at = |text: &str, cols: u16| {
+            let mut parser = crate::term::Parser::new(40, cols, 0);
+            parser.process(text.trim_end().replace('\n', "\r\n").as_bytes());
+            codex_works(&parser)
+        };
+        for (name, screen, cols) in [
+            (
+                "pause-30",
+                include_str!("fixtures/codex-0.175.0/pause-30.txt"),
+                30,
+            ),
+            (
+                "pause-48",
+                include_str!("fixtures/codex-0.175.0/pause-48.txt"),
+                48,
+            ),
+            (
+                "pause-200",
+                include_str!("fixtures/codex-0.175.0/pause-200.txt"),
+                200,
+            ),
+            (
+                "thinking-30",
+                include_str!("fixtures/codex-0.175.0/thinking-30.txt"),
+                30,
+            ),
+            (
+                "thinking-48",
+                include_str!("fixtures/codex-0.175.0/thinking-48.txt"),
+                48,
+            ),
+            (
+                "thinking-200",
+                include_str!("fixtures/codex-0.175.0/thinking-200.txt"),
+                200,
+            ),
+            (
+                "command-48",
+                include_str!("fixtures/codex-0.175.0/command-48.txt"),
+                48,
+            ),
+            (
+                "command-200",
+                include_str!("fixtures/codex-0.175.0/command-200.txt"),
+                200,
+            ),
+        ] {
+            assert!(at(screen, cols), "{name}");
+        }
+        let done = include_str!("fixtures/codex-0.175.0/done-200.txt");
+        for (name, screen, cols) in [
+            (
+                "done-30",
+                include_str!("fixtures/codex-0.175.0/done-30.txt"),
+                30,
+            ),
+            ("done-200", done, 200),
+            (
+                "interrupted-30",
+                include_str!("fixtures/codex-0.175.0/interrupted-30.txt"),
+                30,
+            ),
+            (
+                "interrupted-200",
+                include_str!("fixtures/codex-0.175.0/interrupted-200.txt"),
+                200,
+            ),
+        ] {
+            assert!(!at(screen, cols), "{name}");
+        }
+        // The words in the conversation, and in what the user is writing.
+        let said = done.replace("ACK part done", "press esc to interrupt (5s • or wait)");
+        assert_ne!(said, done);
+        assert!(!at(&said, 200));
+        let asked = done.replace("Ask Codex to do anything", "what does esc to interrupt do?");
+        assert_ne!(asked, done);
+        assert!(!at(&asked, 200));
+        assert!(!at("no input line, Working (5s • esc to interrupt)", 200));
+        // The end of an answer of several lines, right above the input line.
+        let quoted = done.replace(
+            "• ACK part done",
+            "• The log ends with:\n  Working (5s • esc to interrupt)",
+        );
+        assert_ne!(quoted, done);
+        assert!(!at(&quoted, 200));
+        // The session's title below it, which is the first prompt.
+        let titled = done.replace("MARKER_TOOL_200", "what is esc to interrupt");
+        assert_ne!(titled, done);
+        assert!(!at(&titled, 200));
+    }
+
+    #[test]
+    fn the_row_codex_counts_in_is_known_cut_off_too() {
+        for row in [
+            "Working (5s • esc to interrupt)",
+            "• Working (1m 05s • esc to interrupt)",
+            "◦ Reading the tests (1h 02m 05s • esc to interrupt) · 1 …",
+            "Working (7s • esc to interrup…",
+            "Working (7s • e…",
+        ] {
+            assert!(codex_clock(row), "{row}");
+        }
+        for row in [
+            "  Worked for 8s • 2:29 PM",
+            "Working (5s • done)",
+            "Working (soon • esc to interrupt)",
+            "Working (7s • and more…",
+            "esc to interrupt",
+        ] {
+            assert!(!codex_clock(row), "{row}");
+        }
+    }
+
+    /// Only a guess is overruled, and only Codex's: what its hooks said
+    /// stands, and no other agent's screen is read.
+    #[test]
+    fn a_quiet_codex_that_says_it_works_is_working() {
+        let works = || true;
+        let never = || -> bool { panic!("not looked at") };
+        let codex = Some("codex");
+        for guess in [AgentState::Idle, AgentState::Failed] {
+            assert_eq!(quiet_codex(guess, None, codex, works), AgentState::Working);
+            assert_eq!(quiet_codex(guess, None, codex, || false), guess);
+            assert_eq!(quiet_codex(guess, Some(guess), codex, never), guess);
+            assert_eq!(quiet_codex(guess, None, Some("claude"), never), guess);
+        }
+        let blocked = AgentState::Blocked;
+        assert_eq!(quiet_codex(blocked, None, codex, never), blocked);
     }
 
     #[test]
