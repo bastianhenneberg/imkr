@@ -276,7 +276,11 @@ where it is.</p>
 <p>Bringing it back works from any machine in it: this machine's missing sessions start here, the
 other machines are made known, start their missing sessions if they answer, and show as
 <em>offline</em> with their last sessions greyed out if they do not. Each of them learns of this
-machine too, so a new one joins by restoring a hive:</p>
+machine too, so a new one joins by restoring a hive. A machine in the hive that this one does
+not know yet is only connected to if you agree: <code>imkr hive restore</code> and <code>imkr hive switch</code> ask
+for each in a terminal. Without one, and from <code>Ctrl+B H</code>, it is left alone, and the result says
+so: any paired machine can have brought the hive, and a name in it can stand for another host in
+your <code>~/.ssh/config</code>.</p>
 <pre><code class="language-bash">imkr hive restore work --from workstation               # a new machine: fetch it from there first
 imkr hive restore work --from workstation --take laptop # and bring the broken laptop's sessions here
 imkr hosts                                               # the other machines this one shows

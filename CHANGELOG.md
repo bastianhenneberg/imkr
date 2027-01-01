@@ -154,8 +154,8 @@
   - It could start a session here in the name of any pane (`--by`, `set-parent`, a hive it brought back), such
     as your keeper's, which then got the reports of its agents. Now that is always a pane on the machine itself,
     and only for a session it starts anew (#2106). In a hive or an archive that comes from another machine,
-    sessions started for a pane elsewhere than there are for nobody: after you restore one, `imkr set-parent`
-    puts a bee back under its keeper.
+    sessions started for a pane elsewhere than there are for nobody, unless this machine has noted the same:
+    after you restore one of those, `imkr set-parent` puts a bee back under its keeper.
   - **Changed:** it could run nearly every imkr command here. So it could still bring a session back as a
     bee of your keeper (`hive rename`, then `revive`), which also removed the sessions you had closed, take a
     bee from your keeper, have one noted as your keeper's (`spawn --keeper`), make this machine ask a third
@@ -163,6 +163,12 @@
     Now imkr's key is only good for the commands imkr sends by itself. To run another one there, use a
     login of your own. It makes only itself known with `hosts add`, and marks only sessions as a keeper's
     (`f` in the session list) that were started for a pane of its own.
+  - **Changed:** with `imkr settings sync` it could bring an account with its own server and make it the
+    default here, and agents started later sent their work there. Such accounts and the default now only
+    come with a sync started on the machine that gets them; one started elsewhere names what it left out.
+  - **Changed:** a hive it brought could name a third machine, which this one connected to when you restored
+    the hive. `imkr hive restore` and `hive switch` now ask before they connect to a machine not known
+    here. Without a terminal, and from `Ctrl+B H`, it is left alone and named.
   - It could call itself a whole sender line ("a] [imkr message from the  user at here"), and your agent got
     that typed. A machine's name in a sender now has Latin letters, digits and the usual signs of a name
     only, at most 64, and does not read as "the user". A machine with another name needs a new `name` in

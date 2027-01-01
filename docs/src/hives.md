@@ -72,7 +72,11 @@ where it is.
 Bringing it back works from any machine in it: this machine's missing sessions start here, the
 other machines are made known, start their missing sessions if they answer, and show as
 *offline* with their last sessions greyed out if they do not. Each of them learns of this
-machine too, so a new one joins by restoring a hive:
+machine too, so a new one joins by restoring a hive. A machine in the hive that this one does
+not know yet is only connected to if you agree: `imkr hive restore` and `imkr hive switch` ask
+for each in a terminal. Without one, and from `Ctrl+B H`, it is left alone, and the result says
+so: any paired machine can have brought the hive, and a name in it can stand for another host in
+your `~/.ssh/config`.
 
 ```bash
 imkr hive restore work --from workstation               # a new machine: fetch it from there first

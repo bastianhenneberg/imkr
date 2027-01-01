@@ -209,7 +209,8 @@ address there and `--host` are refused, as it would come there with this machine
 add` it makes only itself known here, and not by a name that is another host in your `~/.ssh/config`. A
 session it starts here (`imkr new --by`, `imkr spawn`) is always for a pane on that machine, whatever
 address it names: the pane gets the reports of the agents in it. One it brings back here from a hive
-stays under its keeper only if that one is on the same machine; put it back with `imkr set-parent`, on
+stays under its keeper only if that one is on the same machine, or if this machine has noted the same
+keeper for it, in the session or in its own copy of the hive; put it back with `imkr set-parent`, on
 this machine itself. The same holds for the hives and the archive this machine takes over from it. A
 session that is there stays whose it is: a paired machine changes neither for whom it runs nor, unless
 it was started for a pane of its own, whether it is marked as a keeper's.
@@ -359,9 +360,12 @@ load the result. It lists what goes where and asks first (`--yes` does not); `im
 does it too, after the update, with the same confirmation. Without a terminal it leaves
 the settings as they were; use `imkr settings sync --yes` explicitly for unattended copying.
 Files deleted on one machine are not deleted on the others.
-Accounts are joined: each machine gets the ones it lacks, a subscription shows there as not
-logged in until `imkr account login NAME`, and its default counts once it is logged in. Logins
-never travel: two machines renewing one login would log each other out.
+Accounts are joined: each machine gets the ones it lacks, a subscription shows there as not logged
+in until `imkr account login NAME`, and its default counts once it is logged in. An account with a
+provider (its own server, key or model) and the default only come along when the sync is started on
+the machine that gets them: a paired machine cannot bring them by itself, as agents there would send
+their work to that server. The sync names the accounts left out. Logins never travel: two machines
+renewing one login would log each other out.
 
 A single window can run on another machine too, in the session you are in: `Ctrl+B w h` asks
 for the machine, or `imkr --host server new [--dir D] [-- command]` from a pane. The program
