@@ -3,9 +3,11 @@ package dev.imkr.app.talk
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -25,9 +27,13 @@ import uniffi.imkr_mobile.TalkAsk
 import uniffi.imkr_mobile.TalkBy
 import uniffi.imkr_mobile.TalkFile
 import uniffi.imkr_mobile.TalkLine
+import uniffi.imkr_mobile.TalkNote
 import uniffi.imkr_mobile.TalkOption
 import uniffi.imkr_mobile.TalkQuestion
+import uniffi.imkr_mobile.TalkRow
+import uniffi.imkr_mobile.TalkWhat
 import uniffi.imkr_mobile.TalkWhole
+import uniffi.imkr_mobile.TextBlock
 
 @RunWith(RobolectricTestRunner::class)
 class TalkPaneTest {
@@ -226,6 +232,38 @@ class TalkPaneTest {
         sees("+ new")
         sees("built")
         sees("Even this is not everything")
+    }
+
+    @Test
+    fun `a row that comes in parts says once who said it`() {
+        val parts = listOf(prompt(1, "the beginning"), prompt(1, "the middle"), prompt(1, "the end"))
+        compose.setContent { TalkSheetContent(Opened(1u, TalkWhole.Row(parts))) }
+        sees("the beginning")
+        sees("the end")
+        compose.onAllNodesWithText("You", substring = true).assertCountEquals(1)
+    }
+
+    /** Compose measures nothing over 262143 px, and a pane opens again with what it showed last. */
+    @Test
+    fun `rows taller than can be measured are drawn`() {
+        val endless = "line\n".repeat(20_000)
+        val spans = (paragraph(endless) as TextBlock.Paragraph).spans
+        val rows =
+            listOf(
+                TalkWhat.Prompt(TalkBy.USER, null, endless, 0u, false),
+                TalkWhat.Note(TalkNote.ERROR, endless),
+                TalkWhat.Thought(endless),
+                TalkWhat.Said(listOf(TextBlock.Quote(spans)), true),
+                TalkWhat.Said(listOf(TextBlock.Paragraph(0u, spans)), true),
+                TalkWhat.Said(listOf(TextBlock.Item(1u, "•", spans)), true),
+                TalkWhat.Said(listOf(TextBlock.Code(endless)), true),
+            ).map { TalkRow("e1", 1u, 0u, false, it) }
+        show(TalkUiState(talk(rows.first())))
+        rows.forEach {
+            state = TalkUiState(talk(it))
+            compose.waitForIdle()
+            compose.onNodeWithText("line", substring = true).assertExists()
+        }
     }
 
     @Test

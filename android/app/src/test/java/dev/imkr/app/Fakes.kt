@@ -603,7 +603,7 @@ class FakeClient : Client {
 
     /** The rows and steps asked for whole, and the answer. */
     val opened = mutableListOf<ULong>()
-    var entry: () -> TalkWhole = { TalkWhole.Row(said(1, "all of it")) }
+    var entry: () -> TalkWhole = { TalkWhole.Row(listOf(said(1, "all of it"))) }
 
     override fun talkEntry(
         host: String?,

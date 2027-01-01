@@ -14,8 +14,12 @@ struct TalkSheet: View {
                     Text(problem).foregroundStyle(Honey.danger.color)
                 } else if let whole = opened.whole {
                     switch whole {
-                    case .row(let row):
-                        TalkRowView(row: row, unfolded: .constant(true), onOpen: nil)
+                    case .row(let parts):
+                        // In one it can be taller than is good to draw.
+                        ForEach(parts.indices, id: \.self) { at in
+                            TalkRowView(row: parts[at], unfolded: .constant(true), goesOn: at > 0, onOpen: nil)
+                                .padding(.bottom, gap(parts[at]))
+                        }
                     case .step(let step, let input, let result, let files, let cut):
                         StepTitle(step: step)
                         if let took = took(step) {
@@ -46,6 +50,11 @@ struct TalkSheet: View {
         .presentationDragIndicator(.visible)
         .presentationBackground(Honey.surface.color)
         .accessibilityIdentifier("talk.whole")
+    }
+
+    /// Below a part of a row: the edge of a prompt or note is one line.
+    private func gap(_ part: TalkRow) -> CGFloat {
+        if case .said = part.what { 12 } else { 0 }
     }
 }
 

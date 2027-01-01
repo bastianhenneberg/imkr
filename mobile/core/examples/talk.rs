@@ -84,7 +84,10 @@ fn main() {
                     Ok(TalkWhole::Step { input, result, .. }) => {
                         json!({ "input": input, "result": result })
                     }
-                    Ok(TalkWhole::Row { row }) => json!({ "row": format!("{:?}", row.what) }),
+                    Ok(TalkWhole::Row { parts }) => {
+                        let parts: Vec<_> = parts.iter().map(|part| &part.what).collect();
+                        json!({ "row": format!("{parts:?}") })
+                    }
                     Err(error) => json!({ "error": error.to_string() }),
                 }
             }

@@ -556,7 +556,8 @@ It is read from the agent's transcript
 whatever size the pane has:
 
 - what you told the agent has an edge in honey, what another agent or a background job told it
-  names the sender; the agent's words come as they are meant, with headings, lists and code;
+  names the sender; the agent's words come as they are meant, with headings, lists and code.
+  Of a very long message the first 200 lines stand there, and **Show all of it** opens the rest;
 - what it did in between is one line, *12 steps · 3 files +84 −12 · 1 failed*. A tap unfolds the
   steps, a tap on a step shows all of it: the command, its result, the changed lines;
 - what it waits for stands at the bottom in a red frame: the command it wants to run, its plan, or

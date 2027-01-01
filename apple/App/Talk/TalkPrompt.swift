@@ -10,10 +10,13 @@ struct TalkPrompt: View {
     let queued: Bool
     /// Seconds since 1970, 0 when not known.
     let at: UInt64
+    let goesOn: Bool
 
     var body: some View {
         Edged(color: color) {
-            Text(facts).font(.caption.weight(.medium)).foregroundStyle(Honey.muted.color)
+            if !goesOn {
+                Text(facts).font(.caption.weight(.medium)).foregroundStyle(Honey.muted.color)
+            }
             if !text.isEmpty {
                 Text(text).foregroundStyle(Honey.text.color).textSelection(.enabled)
             }

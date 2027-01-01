@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -32,6 +33,8 @@ import dev.imkr.app.ui.problemText
 import uniffi.imkr_mobile.LineKind
 import uniffi.imkr_mobile.TalkFile
 import uniffi.imkr_mobile.TalkLine
+import uniffi.imkr_mobile.TalkRow
+import uniffi.imkr_mobile.TalkWhat
 import uniffi.imkr_mobile.TalkWhole
 
 /**
@@ -73,12 +76,21 @@ internal fun TalkSheetContent(opened: Opened) {
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
                 ) {
                     when (whole) {
-                        is TalkWhole.Row -> item { TalkRowView(whole.row, onOpen = null) }
+                        is TalkWhole.Row -> row(whole.parts)
                         is TalkWhole.Step -> step(whole)
                     }
                 }
             }
         }
+    }
+}
+
+/** A row in the parts the core gives it in: in one it can be taller than is good to draw. */
+private fun LazyListScope.row(parts: List<TalkRow>) {
+    itemsIndexed(parts) { at, part ->
+        // The edge of the others is one line.
+        val gap = if (part.what is TalkWhat.Said) 12.dp else 0.dp
+        Box(Modifier.padding(bottom = gap)) { TalkRowView(part, onOpen = null, goesOn = at > 0) }
     }
 }
 

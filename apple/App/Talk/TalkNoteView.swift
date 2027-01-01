@@ -5,10 +5,13 @@ import SwiftUI
 struct TalkNoteView: View {
     let kind: TalkNote
     let text: String
+    let goesOn: Bool
 
     var body: some View {
         Edged(color: kind == .error ? Honey.magenta.color : Honey.subtle.color) {
-            Text(word).font(.caption.weight(.medium))
+            if !goesOn {
+                Text(word).font(.caption.weight(.medium))
+            }
             if !text.isEmpty {
                 Text(text).font(.subheadline)
             }

@@ -4,20 +4,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -36,6 +31,7 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import dev.imkr.app.ui.Honey
+import dev.imkr.app.ui.edge
 import uniffi.imkr_mobile.TextBlock
 import uniffi.imkr_mobile.TextRow
 import uniffi.imkr_mobile.TextSpan
@@ -77,10 +73,7 @@ private fun Block(block: TextBlock) {
         }
 
         is TextBlock.Quote -> {
-            Row(Modifier.height(IntrinsicSize.Min)) {
-                VerticalDivider(Modifier.fillMaxHeight().width(3.dp), thickness = 3.dp, color = Honey.subtle)
-                Text(styled(block.spans), style = body, color = Honey.muted, modifier = Modifier.padding(start = 12.dp))
-            }
+            Text(styled(block.spans), style = body, color = Honey.muted, modifier = Modifier.edge(Honey.subtle))
         }
 
         is TextBlock.Code -> {

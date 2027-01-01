@@ -5,6 +5,7 @@ struct TalkThought: View {
     let text: String
     /// All of it at once, nothing to unfold.
     let whole: Bool
+    let goesOn: Bool
     @Binding var unfolded: Bool
 
     var body: some View {
@@ -12,7 +13,9 @@ struct TalkThought: View {
             unfolded.toggle()
         } label: {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Thought").font(.caption.weight(.medium))
+                if !goesOn {
+                    Text("Thought").font(.caption.weight(.medium))
+                }
                 Text(text)
                     .font(.subheadline)
                     .italic()

@@ -4,18 +4,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import dev.imkr.app.R
 import dev.imkr.app.answers.TextBlocks
 import dev.imkr.app.ui.Honey
+import dev.imkr.app.ui.edge
 import uniffi.imkr_mobile.TalkBy
 import uniffi.imkr_mobile.TalkNote
 import uniffi.imkr_mobile.TalkRow
@@ -41,19 +36,23 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
-/** One [row] of a conversation; [onOpen] shows all of a row or step that has more. */
+/**
+ * One [row] of a conversation; [onOpen] shows all of a row or step that has
+ * more. One that [goesOn] is the next part of the row above it.
+ */
 @Composable
 internal fun TalkRowView(
     row: TalkRow,
     onOpen: ((ULong) -> Unit)?,
+    goesOn: Boolean = false,
 ) {
     Column(Modifier.fillMaxWidth()) {
         when (val what = row.what) {
-            is TalkWhat.Prompt -> Prompt(what, row.at)
+            is TalkWhat.Prompt -> Prompt(what, row.at, goesOn)
             is TalkWhat.Said -> SelectionContainer { TextBlocks(what.blocks) }
-            is TalkWhat.Thought -> Thought(what.text, whole = onOpen == null)
+            is TalkWhat.Thought -> Thought(what.text, whole = onOpen == null, goesOn)
             is TalkWhat.Steps -> Steps(what) { onOpen?.invoke(it) }
-            is TalkWhat.Note -> Note(what)
+            is TalkWhat.Note -> Note(what, goesOn)
         }
         if (row.cut && onOpen != null) {
             TextButton(onClick = { onOpen(row.order) }) { Text(stringResource(R.string.talk_all)) }
@@ -66,6 +65,7 @@ internal fun TalkRowView(
 private fun Prompt(
     prompt: TalkWhat.Prompt,
     at: ULong,
+    goesOn: Boolean,
 ) {
     val color =
         when (prompt.by) {
@@ -80,7 +80,7 @@ private fun Prompt(
                 clock(at),
                 stringResource(R.string.talk_queued).takeIf { prompt.queued },
             )
-        Small(facts.joinToString(" · "))
+        if (!goesOn) Small(facts.joinToString(" · "))
         if (prompt.text.isNotEmpty()) {
             SelectionContainer { Text(prompt.text, style = MaterialTheme.typography.bodyLarge) }
         }
@@ -103,10 +103,11 @@ private fun name(by: TalkBy): Int =
 private fun Thought(
     text: String,
     whole: Boolean,
+    goesOn: Boolean,
 ) {
     var open by rememberSaveable { mutableStateOf(whole) }
     Column(Modifier.foldable(open) { open = it }) {
-        Small(stringResource(R.string.talk_thought))
+        if (!goesOn) Small(stringResource(R.string.talk_thought))
         Text(
             text,
             color = Honey.muted,
@@ -120,7 +121,10 @@ private fun Thought(
 
 /** Something that happened to the conversation itself. */
 @Composable
-private fun Note(note: TalkWhat.Note) {
+private fun Note(
+    note: TalkWhat.Note,
+    goesOn: Boolean,
+) {
     val word =
         when (note.kind) {
             TalkNote.COMPACTED -> R.string.talk_compacted
@@ -130,7 +134,7 @@ private fun Note(note: TalkWhat.Note) {
         }
     val color = if (note.kind == TalkNote.ERROR) Honey.magenta else Honey.subtle
     Edged(color) {
-        Small(stringResource(word))
+        if (!goesOn) Small(stringResource(word))
         if (note.text.isNotEmpty()) {
             Text(note.text, color = Honey.muted, style = MaterialTheme.typography.bodyMedium)
         }
@@ -143,14 +147,11 @@ private fun Edged(
     color: Color,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-        VerticalDivider(Modifier.fillMaxHeight(), thickness = 3.dp, color = color)
-        Column(
-            Modifier.padding(start = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-            content = content,
-        )
-    }
+    Column(
+        Modifier.fillMaxWidth().edge(color),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+        content = content,
+    )
 }
 
 @Composable
