@@ -438,6 +438,9 @@ pub struct Pane {
     shell: Arc<Mutex<Shell>>,
     /// The agent state the program reported with `imkr status`.
     pub reported: Option<AgentState>,
+    /// Since when its agent, blocked by what its hooks said, is seen at its
+    /// input line with no dialog (`App::watch_input_lines`).
+    pub at_input_since: Option<Instant>,
     /// How often the agent has said it took an input line (its
     /// `UserPromptSubmit` hook). Counts up only; the one proof that what
     /// imkr typed here really went off.
@@ -936,6 +939,7 @@ impl Pane {
             links: Arc::new(Mutex::new(Vec::new())),
             shell: Arc::new(Mutex::new(Shell::default())),
             reported: None,
+            at_input_since: None,
             failure: None,
             session: None,
             session_reports: 0,

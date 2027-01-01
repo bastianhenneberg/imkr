@@ -112,6 +112,7 @@ impl App {
             let working = seen.get(id).is_some_and(|(s, _)| *s == AgentState::Working);
             pane.codex.expire(working, unix_now());
         }
+        self.watch_input_lines(now);
         if self.config.notifications == Notifications::System {
             let live: HashSet<_> = self
                 .panes

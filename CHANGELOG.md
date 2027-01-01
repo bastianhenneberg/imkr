@@ -8,7 +8,8 @@
   `/api/conversation`, known by its form and not by a list of questions: overwriting a file, changing a
   notebook, leaving plan mode, an MCP server's question, a menu, Codex's "Implement this plan?". An agent
   that only says "Do you want to proceed?" does not wait, and a question that was answered is not shown
-  again because the agent repeats it.
+  again because the agent repeats it. One ended with `Esc`, of which no hook tells, counts as over once
+  Claude Code or Codex has been back at its input line for two seconds.
 - `imkr send` typed into some permission dialogs for an agent, which it refuses everywhere else (#2099):
   overwriting a file, adding or deleting a notebook cell, trusting a repository together with the home
   folder, any whose question is broken in two rows in a narrow pane, and any at all while somebody had

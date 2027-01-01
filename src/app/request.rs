@@ -401,6 +401,8 @@ impl App {
                 }
                 let p = self.panes.get_mut(&pane).ok_or(format!("no pane {pane}"))?;
                 p.reported = state;
+                // Its dialog comes up only after its hook.
+                p.at_input_since = None;
                 p.failure = reason;
                 // Said once when it begins to ask. Which of them waits its
                 // dialog says: helper agents ask side by side, one goes on
