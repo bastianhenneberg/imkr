@@ -2110,6 +2110,19 @@ fn heard_from(from: &str, host: &str, name: &Result<&str>) -> Result<String, Str
     }
 }
 
+/// What the machine that held `message` is told of `error`: what a session
+/// here answered, but not the path of one that could not be asked.
+fn said_elsewhere(error: &anyhow::Error, message: &OutboxMessage) -> String {
+    if !error.is::<std::io::Error>() {
+        return format!("{error:#}");
+    }
+    let session = message.session.as_deref();
+    format!(
+        "session {} does not answer",
+        session.unwrap_or(crate::protocol::DEFAULT_SESSION)
+    )
+}
+
 /// Picks up what `host` holds for this machine (`imkr outbox take` there)
 /// and delivers it here, as `imkr msg` would have. Says what came. What is
 /// not delivered goes back with why, as its sender was told it would arrive.
@@ -2154,10 +2167,13 @@ pub fn fetch_outbox(host: &str) -> Vec<String> {
                 continue;
             }
             (Ok(_), Some(why)) => why,
-            (Err(e), None) => format!("not delivered: {e:#}"),
+            (Err(e), None) => format!("not delivered: {}", said_elsewhere(&e, &message)),
             // A session still on an older imkr hangs up on the note. The
             // message stays refused.
-            (Err(e), Some(why)) => format!("{why}; its session could not note it: {e:#}"),
+            (Err(e), Some(why)) => {
+                let e = said_elsewhere(&e, &message);
+                format!("{why}; its session could not note it: {e}")
+            }
         };
         eprintln!("outbox from {host}: message for {:?} {why}", message.who);
         let returned = OutboxMessage {

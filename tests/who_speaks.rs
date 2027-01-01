@@ -250,6 +250,10 @@ fn what_an_outbox_held_and_is_not_delivered_goes_back() {
     assert!(listener.accept().is_err(), "imkr went to another program");
     let why = returned[0]["returned"].as_str().unwrap();
     assert!(why.contains("two machines are or were called far"), "{why}");
+    // Why, but not where things are here.
+    let why = returned[1]["returned"].as_str().unwrap();
+    assert!(why.contains("session gone does not answer"), "{why}");
+    assert!(!why.contains("sock"), "{why}");
     let mut log = String::new();
     until("the last message is here", || {
         log = world.imkr(&["mail"]);
