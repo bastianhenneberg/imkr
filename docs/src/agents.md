@@ -108,6 +108,15 @@ first prompt on, also in Codex's sandbox on Linux, from where imkr is reached on
 access. An environment changed on purpose, for a test or another
 session, is left as it is.
 
+Its limits:
+
+- A command that runs without any of imkr's variables, as Codex or the command took them out of its
+  environment, still counts as the user's, as one typed in a plain terminal does.
+- Without imkr's hooks, the turn of a Codex that was closed meanwhile may still run on in the shared
+  server; what it sends then can have the name of the one Codex opened since.
+- Two imkr worlds (another `XDG_STATE_HOME`, say) should not share one `CODEX_HOME`: what imkr keeps in
+  files, like the question board, may be written in the world of the Codex that started the server.
+
 An agent started by the pane's agent — a `codex exec` run by Claude Code, say — inherits
 `$IMKR_PANE`, and its hooks call `imkr status` for that pane too. They change nothing there: imkr
 compares the agent the hook speaks for (`--agent`, which Codex's hooks pass; Claude Code's name
