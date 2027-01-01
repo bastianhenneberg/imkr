@@ -28,8 +28,11 @@ jobs:
       - name: read wabe.pin
         id: pin
         run: |
-          echo "commit=$(.github/scripts/wabe-bundle.sh get commit)" >> "$GITHUB_OUTPUT"
-          echo "version=$(.github/scripts/wabe-bundle.sh get version)" >> "$GITHUB_OUTPUT"
+          # Alone on their lines: inside the echo a failure would pass.
+          commit=$(.github/scripts/wabe-bundle.sh get commit)
+          version=$(.github/scripts/wabe-bundle.sh get version)
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: the pinned commit is that version's tag
         env:
           COMMIT: ${{ steps.pin.outputs.commit }}

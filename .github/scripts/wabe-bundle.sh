@@ -23,8 +23,13 @@ name=imkr-wabe-$version-$SYSTEM.tar.gz
 url=https://github.com/bastianhenneberg/imkr/releases/download/wabe-v$version/$name
 
 # as_pinned DIR: whether DIR holds the program and the install.sh of the pin.
+# --strict: a sum sha256sum cannot read is otherwise skipped, and its file
+# passes unchecked.
 as_pinned() {
-    (cd "$1" && printf '%s  wabe\n%s  install.sh\n' "$(get wabe)" "$(get install_sh)" | sha256sum -c -)
+    local wabe install_sh
+    wabe=$(get wabe) || return 1
+    install_sh=$(get install_sh) || return 1
+    (cd "$1" && printf '%s  wabe\n%s  install.sh\n' "$wabe" "$install_sh" | sha256sum --strict -c -)
 }
 
 stage=$(mktemp -d)

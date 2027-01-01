@@ -978,6 +978,51 @@ mod install {
         assert_eq!(world.installs().len(), 1, "installed again");
     }
 
+    /// The comparison that guards the upload takes no pin it cannot read,
+    /// whichever of the two sums is mistyped and how.
+    #[test]
+    fn the_bundle_script_refuses_a_pin_with_a_broken_sum() {
+        let world = World::new("brokenpin");
+        let body = r#"set -eu
+mkdir -p repo/.github/scripts wabe/packaging wabe/dist pk/x; cp "$SCRIPT" repo/.github/scripts/
+cd wabe; git init -q .; echo script > packaging/install.sh; touch LICENSE-MIT LICENSE-APACHE
+git add -A; git -c user.name=t -c user.email=t@t commit -qm x; commit=$(git rev-parse HEAD); cd ..
+echo program > pk/x/wabe; echo x > pk/x/REVISION
+tar --zstd -cf "wabe/dist/wabe-$(echo "$commit" | cut -c1-12).tar.zst" -C pk x
+program=$(sha256sum < pk/x/wabe | cut -d' ' -f1)
+script=$(sha256sum < wabe/packaging/install.sh | cut -d' ' -f1)
+pack() {
+	printf 'version = "1.0.0"\ncommit = "%s"\n%s\n%s\n' "$commit" "$2" "$3" > repo/wabe.pin
+	if bash repo/.github/scripts/wabe-bundle.sh pack wabe out >&2; then echo "$1 packed"; else echo "$1 refused"; fi
+}
+w="wabe = \"$program\""; i="install_sh = \"$script\""
+pack right "$w" "$i"
+pack short-script "$w" "install_sh = \"${script%?}\""
+pack short-wabe "wabe = \"${program%?}\"" "$i"
+pack no-blanks "$w" "install_sh=\"$script\""
+pack comment "$w # the program" "$i"
+pack wrong "$w" "install_sh = \"$program\"""#;
+        let out = Command::new("/bin/sh")
+            .args(["-c", body])
+            .current_dir(world.root.join("tmp"))
+            .env_clear()
+            .envs(world.env())
+            .env(
+                "SCRIPT",
+                Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/scripts/wabe-bundle.sh"),
+            )
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", said(&out));
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            "right packed\nshort-script refused\nshort-wabe refused\nno-blanks refused\n\
+             comment refused\nwrong refused\n",
+            "{}",
+            said(&out)
+        );
+    }
+
     /// Only with `--wabe`; the row then shows what became of it, also when
     /// it failed, and the sync goes on.
     #[test]
