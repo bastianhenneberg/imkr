@@ -77,10 +77,9 @@ fn latest_tag() -> Result<String> {
     {
         return Ok(tag);
     }
-    let body = String::from_utf8_lossy(&fetch(
-        &format!("https://api.github.com/repos/{REPO}/releases/latest"),
-        None,
-    )?)
+    let body = String::from_utf8_lossy(&fetch(&format!(
+        "https://api.github.com/repos/{REPO}/releases/latest"
+    ))?)
     .into_owned();
     latest_tag_from_json(&body)
 }
@@ -110,34 +109,21 @@ fn downloader() -> Result<&'static str> {
     bail!("needs curl or wget to download a release")
 }
 
-/// Downloads `url`: into the file `into`, else what it gives back. curl keeps
-/// to https in redirects too; wget, used only where curl is missing, cannot.
-pub fn fetch(url: &str, into: Option<&Path>) -> Result<Vec<u8>> {
-    let mut cmd = match (downloader()?, into) {
-        ("curl", Some(path)) => {
-            let mut c = Command::new("curl");
-            c.args(HTTPS_ONLY).args(["-fsSL", url, "-o"]).arg(path);
-            c
-        }
-        ("curl", None) => {
-            let mut c = Command::new("curl");
-            c.args(HTTPS_ONLY).args(["-fsSL", url]);
-            c
-        }
-        (_, Some(path)) => {
-            let mut c = Command::new("wget");
-            c.arg("-qO").arg(path).arg(url);
-            c
-        }
-        (_, None) => {
-            let mut c = Command::new("wget");
-            c.args(["-qO-", url]);
-            c
-        }
+/// The most a download, or what is unpacked from one, may be: it is held in
+/// memory. Many times what a release is.
+const LARGEST: u64 = 256 << 20;
+
+/// What `url` gives, `LARGEST` at most. curl keeps to https in redirects too;
+/// wget, used only where curl is missing, cannot.
+pub fn fetch(url: &str) -> Result<Vec<u8>> {
+    let tool = downloader()?;
+    let mut cmd = Command::new(tool);
+    match tool {
+        "curl" => cmd.args(HTTPS_ONLY).args(["-fsSL", url]),
+        _ => cmd.args(["-qO-", url]),
     };
-    let out = cmd
-        .output()
-        .with_context(|| format!("could not run the downloader for {url}"))?;
+    let out =
+        through(&mut cmd, &[], LARGEST).with_context(|| format!("could not download {url}"))?;
     if !out.status.success() {
         // curl says why (403, 429 for a used-up limit), which spares the
         // guessing a bare address left.
@@ -223,10 +209,10 @@ pub fn upgrade(only: Option<String>) -> Result<()> {
     let url = format!("https://github.com/{REPO}/releases/download/{tag}/{archive_name}");
 
     println!("downloading {archive_name}");
-    let archive = fetch(&url, None)?;
+    let archive = fetch(&url)?;
     verify_checksum(&archive, &archive_name, &format!("{url}.sha256"))?;
     let program = unpack_imkr(&archive)
-        .with_context(|| format!("no imkr in {archive_name}, nothing was replaced"))?;
+        .with_context(|| format!("no imkr out of {archive_name}, nothing was replaced"))?;
 
     replace_binary(&exe, &program)?;
     println!("replaced {}", exe.display());
@@ -265,7 +251,7 @@ fn tell_wabe(exe: &Path) {
 fn verify_checksum(archive: &[u8], name: &str, url: &str) -> Result<()> {
     // Every release carries one. A missing checksum is a broken or tampered
     // release, not a reason to install without looking.
-    let Ok(sums) = fetch(url, None) else {
+    let Ok(sums) = fetch(url) else {
         bail!("this release carries no checksum ({url}), nothing was replaced");
     };
     let Some(expected) = sum_of(&String::from_utf8_lossy(&sums), name) else {
@@ -296,7 +282,7 @@ fn is_sha256(sum: &str) -> bool {
 fn sha256(bytes: &[u8]) -> Result<String> {
     for tool in [&["sha256sum"][..], &["shasum", "-a", "256"]] {
         // A tool that ran and failed is an answer, not a missing tool.
-        if let Ok(out) = through(Command::new(tool[0]).args(&tool[1..]), bytes) {
+        if let Ok(out) = through(Command::new(tool[0]).args(&tool[1..]), bytes, LARGEST) {
             let text = String::from_utf8_lossy(&out.stdout);
             return text
                 .split_whitespace()
@@ -313,8 +299,12 @@ fn sha256(bytes: &[u8]) -> Result<String> {
 fn unpack_imkr(archive: &[u8]) -> Result<Vec<u8>> {
     // release.yml packs a folder, so its name there is `./imkr`.
     for name in ["./imkr", "imkr"] {
-        let out = through(Command::new("tar").args(["-xzOf", "-", name]), archive)
-            .context("could not run tar")?;
+        let out = through(
+            Command::new("tar").args(["-xzOf", "-", name]),
+            archive,
+            LARGEST,
+        )
+        .context("could not unpack it with tar")?;
         // Nothing comes out of a link or a folder of that name.
         if out.status.success() && !out.stdout.is_empty() {
             return Ok(out.stdout);
@@ -323,22 +313,47 @@ fn unpack_imkr(archive: &[u8]) -> Result<Vec<u8>> {
     bail!("tar found none")
 }
 
-/// Runs `command` with `input` on its stdin: how it ended and its stdout.
-fn through(command: &mut Command, input: &[u8]) -> std::io::Result<Output> {
+/// Runs `command` with `input` on its stdin: how it ended and what it said.
+/// One that says more than `most` bytes is ended, and that is an error.
+fn through(command: &mut Command, input: &[u8], most: u64) -> std::io::Result<Output> {
+    use std::io::{Error, ErrorKind, Read, Write};
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()?;
-    let stdin = child.stdin.take();
-    // Beside the reading: both pipes are small, and tar writes while it reads.
+    let pipes = (child.stdin.take(), child.stdout.take(), child.stderr.take());
+    let (Some(mut stdin), Some(stdout), Some(stderr)) = pipes else {
+        return Err(Error::other("started without its pipes"));
+    };
+    // All three at once: the pipes are small, and tar writes while it reads.
     std::thread::scope(|scope| {
-        scope.spawn(move || {
-            use std::io::Write;
-            // One that stopped reading says why by how it ends.
-            stdin.map(|mut stdin| stdin.write_all(input))
+        // One that stopped reading says why by how it ends.
+        scope.spawn(move || stdin.write_all(input));
+        let errors = scope.spawn(move || {
+            let mut said = Vec::new();
+            let _ = stderr.take(64 << 10).read_to_end(&mut said);
+            said
         });
-        child.wait_with_output()
+        let mut said = Vec::new();
+        let read = stdout.take(most + 1).read_to_end(&mut said);
+        let too_large = said.len() as u64 > most;
+        if too_large || read.is_err() {
+            let _ = child.kill();
+        }
+        let status = child.wait()?;
+        read?;
+        if too_large {
+            return Err(Error::new(
+                ErrorKind::FileTooLarge,
+                format!("too large, more than {} MB", most >> 20),
+            ));
+        }
+        Ok(Output {
+            status,
+            stdout: said,
+            stderr: errors.join().unwrap_or_default(),
+        })
     })
 }
 
@@ -489,8 +504,11 @@ mod tests {
     #[test]
     fn a_program_larger_than_a_pipe_goes_through() {
         let large = vec![7; 3 << 20];
-        let out = through(&mut Command::new("cat"), &large).unwrap();
+        let size = large.len() as u64;
+        let out = through(&mut Command::new("cat"), &large, size).unwrap();
         assert!(out.status.success() && out.stdout == large);
+        let over = through(&mut Command::new("cat"), &large, size - 1).unwrap_err();
+        assert_eq!(over.kind(), std::io::ErrorKind::FileTooLarge, "{over}");
     }
 
     #[test]

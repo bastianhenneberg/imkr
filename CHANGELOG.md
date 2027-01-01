@@ -12,7 +12,7 @@
 - Security: on a machine with several accounts another one could make `imkr upgrade` install its own
   program (#2089). It unpacked in a folder of `/tmp` whose name can be guessed and took one that was
   already there, so the archive could be swapped after its checksum was checked. The download now
-  stays in memory, and what was checked is what is installed. The upgrade **to** this version still
+  stays in memory, up to 256 MB, and what was checked is what is installed. The upgrade **to** this version still
   runs the old code: on such a machine use the installer or `TMPDIR=~ imkr upgrade` once.
 
 ## 0.21.228 — 2026-12-31

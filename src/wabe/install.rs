@@ -155,7 +155,7 @@ fn remove(dir: &Path) -> std::io::Result<()> {
 fn fetch(pin: &Pin, system: &str, dir: &Path) -> Result<()> {
     let archive = dir.join("bundle.tar.gz");
     eprintln!("downloading the Wabe {}", pin.version);
-    crate::release::fetch(&pin.url(system), Some(&archive))?;
+    std::fs::write(&archive, crate::release::fetch(&pin.url(system))?)?;
     unpack(pin, &archive, dir)
 }
 

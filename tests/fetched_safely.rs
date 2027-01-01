@@ -303,3 +303,41 @@ fn an_archive_its_checksum_does_not_name_replaces_nothing() {
         assert_eq!(std::fs::metadata(&imkr).unwrap().len(), before, "{sum}");
     }
 }
+
+/// An answer without end, or a small archive that unpacks to a huge program:
+/// both are held in memory, so both have a limit. `ulimit` keeps a build
+/// without one from taking the machine's.
+#[test]
+fn a_download_too_large_ends_and_replaces_nothing() {
+    for (n, endless) in [true, false].into_iter().enumerate() {
+        let world = World::new(&format!("large{n}"));
+        world.serve_release(SUM);
+        if endless {
+            let curl = world.0.join("bin/curl");
+            let text = std::fs::read_to_string(&curl).unwrap();
+            let endless = text.replace("cat \"$archive\"", "exec cat /dev/zero");
+            assert_ne!(text, endless);
+            std::fs::write(&curl, endless).unwrap();
+        } else {
+            let program = world.0.join("released/imkr");
+            let file = std::fs::File::options().write(true).open(program).unwrap();
+            file.set_len(300 << 20).unwrap();
+            let packed = Command::new("tar")
+                .arg("-czf")
+                .arg(world.0.join("released.tar.gz"))
+                .arg("-C")
+                .arg(world.0.join("released"))
+                .arg(".")
+                .status()
+                .unwrap();
+            assert!(packed.success());
+        }
+        let imkr = world.installed();
+        let before = std::fs::metadata(&imkr).unwrap().len();
+        let out = world.upgrade("ulimit -c 0; ulimit -v 2000000 2>/dev/null");
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "endless {endless}: {said}");
+        assert!(said.contains("too large"), "endless {endless}: {said}");
+        assert_eq!(std::fs::metadata(&imkr).unwrap().len(), before);
+    }
+}
