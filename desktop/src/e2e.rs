@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use futures::channel::mpsc::unbounded;
 use gpui_kit::{
-    ClipboardItem, KeyDownEvent, Keystroke, Modifiers, MouseButton, Pixels, Point, TestAppContext,
+    ClipboardItem, Keystroke, Modifiers, MouseButton, Pixels, Point, TestAppContext,
     VisualTestContext, WindowHandle, point, px, size,
 };
 use imkr::embed::{Surface, Wanted};
@@ -179,15 +179,14 @@ impl User {
     }
 
     fn press(&mut self, key: &str, text: Option<&str>, modifiers: Modifiers) {
-        self.cx.simulate_event(KeyDownEvent {
-            keystroke: Keystroke {
-                modifiers,
-                key: key.into(),
-                key_char: text.map(Into::into),
-            },
-            is_held: false,
-            prefer_character_input: false,
-        });
+        let keystroke = Keystroke {
+            modifiers,
+            key: key.into(),
+            key_char: text.map(Into::into),
+        };
+        self.cx
+            .update(|window, cx| window.dispatch_keystroke(keystroke, cx));
+        self.cx.run_until_parked();
     }
 
     /// Types `line` and Enter.

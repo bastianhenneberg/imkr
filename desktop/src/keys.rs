@@ -11,6 +11,9 @@ use imkr::embed::event::{KeyCode, KeyEvent, KeyModifiers};
 pub enum Pressed {
     /// Typed into the session.
     Keys(Vec<KeyEvent>),
+    /// Text. It goes to the input method first, which may have more to say
+    /// to it, and comes back from there.
+    Text(String),
     /// The clipboard goes in as a paste.
     Paste,
     /// Kept from the session: nothing it could know, or a copy. imkr copies
@@ -19,7 +22,31 @@ pub enum Pressed {
     Nothing,
 }
 
-pub fn pressed(stroke: &Keystroke) -> Pressed {
+/// What Alt, or a Mac's Option, does to a key with a character on it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Alt {
+    /// It is held beside the key, as on Linux.
+    Held,
+    /// It writes what the layout has there: `@` with Option+L on a German
+    /// Mac, where many a bracket cannot be typed without it.
+    Writes,
+    /// A Mac's Option as an Alt that is held. macOS says what it would
+    /// write all the same.
+    Option,
+}
+
+impl Alt {
+    /// On a Mac or not, where `option_as_alt` is the user's setting.
+    pub fn of(mac: bool, option_as_alt: bool) -> Self {
+        match (mac, option_as_alt) {
+            (false, _) => Self::Held,
+            (true, false) => Self::Writes,
+            (true, true) => Self::Option,
+        }
+    }
+}
+
+pub fn pressed(stroke: &Keystroke, alt: Alt) -> Pressed {
     let held = &stroke.modifiers;
     // The desktop's own key.
     if held.platform {
@@ -55,24 +82,36 @@ pub fn pressed(stroke: &Keystroke) -> Pressed {
     }
     // What the layout makes of it: AltGr, dead keys and compose are in
     // there. A dead key by itself has nothing yet.
-    let keys: Vec<KeyEvent> = stroke
-        .key_char
-        .iter()
-        .flat_map(|text| text.chars())
-        .filter(|c| !c.is_control())
-        .map(|c| {
-            // As a terminal says it: Shift belongs to capital letters, in
-            // everything else it is part of the character.
-            let mut modifiers = modifiers;
-            modifiers.set(KeyModifiers::SHIFT, c.is_uppercase());
-            KeyEvent::new(KeyCode::Char(c), modifiers)
-        })
-        .collect();
+    let text = stroke.key_char.clone().unwrap_or_default();
+    let keys = match alt {
+        Alt::Held if held.alt => typed(&text, KeyModifiers::ALT),
+        Alt::Option if held.alt && held.shift => {
+            typed(&stroke.key.to_uppercase(), KeyModifiers::ALT)
+        }
+        Alt::Option if held.alt => typed(&stroke.key, KeyModifiers::ALT),
+        _ if text.chars().all(char::is_control) => return Pressed::Nothing,
+        _ => return Pressed::Text(text),
+    };
     if keys.is_empty() {
         Pressed::Nothing
     } else {
         Pressed::Keys(keys)
     }
+}
+
+/// `text` as the keys a terminal says it was typed with. None for control
+/// characters: composed text is text, whatever the input method makes of it.
+pub fn typed(text: &str, held: KeyModifiers) -> Vec<KeyEvent> {
+    text.chars()
+        .filter(|c| !c.is_control())
+        .map(|c| {
+            // As a terminal says it: Shift belongs to capital letters, in
+            // everything else it is part of the character.
+            let mut modifiers = held;
+            modifiers.set(KeyModifiers::SHIFT, c.is_uppercase());
+            KeyEvent::new(KeyCode::Char(c), modifiers)
+        })
+        .collect()
 }
 
 /// Ctrl with the character `key`. Shift makes no difference to a terminal.
@@ -121,13 +160,13 @@ fn named(key: &str, shift: bool) -> Option<KeyCode> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Pressed, pressed};
+    use super::{Alt, Pressed, pressed, typed};
     use gpui_kit::{Keystroke, Modifiers};
     use imkr::embed::event::{KeyCode, KeyEvent, KeyModifiers as M};
 
-    /// A key held with `held` (c, a, s, p) as GPUI on Linux reports it.
-    fn press(held: &str, key: &str, text: Option<&str>) -> Pressed {
-        pressed(&Keystroke {
+    /// A key held with `held` (c, a, s, p) as GPUI reports it.
+    fn press_with(alt: Alt, held: &str, key: &str, text: Option<&str>) -> Pressed {
+        let stroke = Keystroke {
             modifiers: Modifiers {
                 control: held.contains('c'),
                 alt: held.contains('a'),
@@ -137,7 +176,13 @@ mod tests {
             },
             key: key.into(),
             key_char: text.map(Into::into),
-        })
+        };
+        pressed(&stroke, alt)
+    }
+
+    /// On Linux.
+    fn press(held: &str, key: &str, text: Option<&str>) -> Pressed {
+        press_with(Alt::Held, held, key, text)
     }
 
     fn one(code: KeyCode, modifiers: M) -> Pressed {
@@ -192,8 +237,49 @@ mod tests {
             ("", "f1", None, F(1), M::NONE),
             ("c", "f12", None, F(12), M::CONTROL),
         ] {
-            let got = press(held, key, text);
+            let got = match press(held, key, text) {
+                // No input method had anything to say to it.
+                Pressed::Text(text) => Pressed::Keys(typed(&text, M::NONE)),
+                got => got,
+            };
             assert_eq!(got, one(code, modifiers), "{held}-{key} {text:?}");
+        }
+    }
+
+    /// An input method, and on a Mac a dead key, makes something of it.
+    #[test]
+    fn text_goes_to_the_input_method_and_the_rest_does_not() {
+        for (key, text) in [("a", "a"), ("@", "@"), ("ecircumflex", "ê")] {
+            assert_eq!(press("", key, Some(text)), Pressed::Text(text.into()));
+        }
+        for (held, key, text) in [("", "enter", "\n"), ("", "space", " "), ("a", "x", "x")] {
+            let got = press(held, key, Some(text));
+            assert!(matches!(got, Pressed::Keys(_)), "{held}-{key}: {got:?}");
+        }
+    }
+
+    /// As GPUI reports a German Mac: without Option's own characters there
+    /// was no `@` and no bracket.
+    #[test]
+    fn option_writes_what_is_on_the_key_unless_it_is_to_be_alt() {
+        let press = |alt, key, held, text| press_with(alt, held, key, Some(text));
+        for (key, text) in [("l", "@"), ("5", "["), ("n", "~")] {
+            let got = press(Alt::Writes, key, "a", text);
+            assert_eq!(got, Pressed::Text(text.into()));
+            let c = key.chars().next().unwrap();
+            let alt = one(KeyCode::Char(c), M::ALT);
+            assert_eq!(press(Alt::Option, key, "a", text), alt);
+        }
+        let capital = one(KeyCode::Char('L'), M::ALT.union(M::SHIFT));
+        assert_eq!(press(Alt::Option, "l", "as", "ﬂ"), capital);
+        assert_eq!(Alt::of(true, false), Alt::Writes);
+        assert_eq!(Alt::of(true, true), Alt::Option);
+        // Linux has no such key, whatever the settings say.
+        assert_eq!(Alt::of(false, true), Alt::Held);
+        // Word by word, whatever Option is.
+        for alt in [Alt::Writes, Alt::Option] {
+            let left = press_with(alt, "a", "left", None);
+            assert_eq!(left, one(KeyCode::Left, M::ALT));
         }
     }
 
@@ -245,7 +331,7 @@ mod tests {
         assert_eq!(press("", "f99", None), Pressed::Nothing);
         assert_eq!(press("", "find", None), Pressed::Nothing);
         assert_eq!(press("c", "ä", None), Pressed::Nothing);
-        // Composed text is text, whatever the input method makes of it.
         assert_eq!(press("", "a", Some("\x1b\u{9b}")), Pressed::Nothing);
+        assert_eq!(typed("\x1b\u{9b}\r\n", M::NONE), Vec::new());
     }
 }

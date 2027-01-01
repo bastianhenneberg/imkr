@@ -3,6 +3,7 @@
 
 mod boxes;
 mod clipboard;
+mod compose;
 #[cfg(test)]
 mod e2e;
 mod find;
@@ -41,8 +42,8 @@ Shows an imkr session in a window of its own.
   --version    print the version
   --help       print this
 
-Settings: desktop.toml beside imkr's config.toml, with `font = \"NAME\"` and
-`font_size = 12`.";
+Settings: desktop.toml beside imkr's config.toml, with `font = \"NAME\"`,
+`font_size = 12` and, for a Mac, `option_as_alt = true`.";
 
 /// Before the window has its size.
 const FIRST_ROOM: Room = Room {
