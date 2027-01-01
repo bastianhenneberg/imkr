@@ -424,13 +424,10 @@ pub fn installed(font: &str, system: &TextSystem) -> Option<Installed> {
                 .chain([c])
         })
         .collect();
-    let said = fontconfig::said(Command::new("fc-match").args([
-        "--all",
-        "--format",
-        format,
-        "--",
-        &format!("{font},monospace"),
-    ]))?;
+    let listed_for = format!("{font},monospace");
+    let asked = ["--all", "--format", format, "--", &listed_for];
+    let mut command = Command::new("fc-match");
+    let said = fontconfig::said_within(command.args(asked), fontconfig::PATIENCE)?;
     let names = system.all_font_names();
     let names: std::collections::HashSet<&str> = names.iter().map(String::as_str).collect();
     let installed = listed(&String::from_utf8_lossy(&said), |name| names.contains(name));
