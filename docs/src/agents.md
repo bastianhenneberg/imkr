@@ -781,7 +781,9 @@ last words from here too.
 A blocked agent's question comes from its hook, the same way for both and for `imkr
 conversation`: what it wants to use and the command, or the question with its numbered options,
 whole even where the pane is too narrow for it. Characters that would hide something in a command
-or turn it around are written out. The inbox shows the end of the screen under a permission, as
+or turn it around are written out. Each text is kept up to 2000 characters; what was longer says how
+much is missing, and then only the terminal shows all of it. The note to a keeper is one line, with
+the command marked off and a line break in it written as `\n`. The inbox shows the end of the screen under a permission, as
 the answers to choose from stand only there. Without a hook, or when the screen shows another
 question by now, it is the screen alone.
 

@@ -77,6 +77,7 @@ impl TalkWatch {
 
     /// A watch that goes on where this one is, also once this one is
     /// stopped: what was read stays. For an app that was away.
+    #[must_use]
     pub fn again(&self) -> Self {
         Self {
             client: ImkrClient::new(self.paired.clone()),
