@@ -651,8 +651,14 @@ impl App {
                 guard,
                 clear,
                 no_rights,
+                no_dialog,
                 from,
-            } => self.send_keys(pane, &text, enter, guard, clear, no_rights, from),
+            } => {
+                if no_dialog {
+                    self.refuse_unseen_dialog(pane, from.as_deref(), &text)?;
+                }
+                self.send_keys(pane, &text, enter, guard, clear, no_rights, from)
+            }
             Request::Scroll { pane, lines } => self
                 .wheel_program(pane, lines)
                 .map(|scrolled| serde_json::json!({ "scrolled": scrolled })),
@@ -661,7 +667,13 @@ impl App {
                 keys,
                 from,
                 for_the_user,
-            } => self.send_named_keys(pane, &keys, from, for_the_user),
+                no_dialog,
+            } => {
+                if no_dialog {
+                    self.refuse_unseen_dialog(pane, from.as_deref(), &named(&keys))?;
+                }
+                self.send_named_keys(pane, &keys, from, for_the_user)
+            }
             Request::New {
                 command,
                 float,
@@ -1160,6 +1172,29 @@ impl App {
         }
     }
 
+    /// Refuses `what`, typed by `from` where the agent's screen is not seen,
+    /// while the agent in `pane` waits: its dialog would take it.
+    fn refuse_unseen_dialog(
+        &mut self,
+        pane: PaneId,
+        from: Option<&str>,
+        what: &str,
+    ) -> Result<(), String> {
+        if !self.waits(pane) {
+            return Ok(());
+        }
+        let why = format!("pane {pane} waits for an answer in its terminal, nothing was typed");
+        self.note_what(
+            pane,
+            from.unwrap_or(UNKNOWN_SENDER),
+            false,
+            what,
+            protocol::MailWhat::Refused,
+            Some(&why),
+        );
+        Err(why)
+    }
+
     /// Types the named `keys` into `pane` (`imkr send --key`), or
     /// none of them: an unknown name, or a pane that asks for rights,
     /// refuses the lot — for an agent; `for_the_user` also has the user's
@@ -1176,11 +1211,7 @@ impl App {
         if keys.is_empty() {
             return Err("no key given".into());
         }
-        let shown = keys
-            .iter()
-            .map(|k| format!("[{k}]"))
-            .collect::<Vec<_>>()
-            .join(" ");
+        let shown = named(keys);
         let known = |k: &String| crate::keys::named_for(k, false, for_the_user).is_some();
         let refused = match keys.iter().find(|k| !known(k)) {
             Some(unknown) => {
@@ -1223,6 +1254,12 @@ impl App {
         self.note_what(pane, &from, false, &shown, protocol::MailWhat::Send, None);
         Ok(serde_json::json!({ "pane": pane, "keys": keys }))
     }
+}
+
+/// The named `keys` as the log tells them.
+fn named(keys: &[String]) -> String {
+    let keys: Vec<_> = keys.iter().map(|k| format!("[{k}]")).collect();
+    keys.join(" ")
 }
 
 #[cfg(test)]
@@ -1645,6 +1682,7 @@ mod tests {
             guard: false,
             clear: false,
             no_rights: false,
+            no_dialog: false,
             from: None,
         })
         .unwrap();
@@ -1665,6 +1703,7 @@ mod tests {
             guard: false,
             clear: false,
             no_rights: false,
+            no_dialog: false,
             from: None,
         })
         .unwrap();

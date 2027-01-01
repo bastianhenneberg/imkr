@@ -160,6 +160,7 @@ GET  /api/state/live                   (Server-Sent Events)
               →  event: change   data: the same, each session the device has unchanged by its name
 POST /api/send   {"session", "pane", "text", "enter", "host"?}   Authorization: Bearer <token>
 POST /api/keys   {"session", "pane", "keys": ["esc", "ctrl-c", …], "host"?}
+                 both with "no_dialog": true from a conversation: refused (409) while the agent waits
 POST /api/read   {"session", "pane", "lines"?, "host"?, "fit"?: {"cols", "rows"}, "styled"?, "as_shown"?}
               →  {"text": "…", "styles"?: [[[start, end, fg, bg, attrs], …], …], "cursor"?: [line, chars] | null, "screen"?: line}
 GET  /api/watch?session=S&pane=N[&host=H][&lines=N][&cols=C&rows=R][&as_shown=1]   (Server-Sent Events)
@@ -555,8 +556,8 @@ It is read from the agent's transcript
 ([what an agent and its user said](agents.md#what-an-agent-and-its-user-said)), so it is the same
 whatever size the pane has:
 
-- what you told the agent has an edge in honey, what another agent or a background job told it
-  names the sender; the agent's words come as they are meant, with headings, lists and code.
+- what you told the agent has an edge in honey and says *You*; what another agent told it says
+  *Message from* and what that agent calls itself, and a background job's end says so; the agent's words come as they are meant, with headings, lists and code.
   Of a very long message the first 200 lines stand there, and **Show all of it** opens the rest;
 - what it did in between is one line, *12 steps · 3 files +84 −12 · 1 failed*. A tap unfolds the
   steps, a tap on a step shows all of it: the command, its result, the changed lines;
@@ -573,7 +574,9 @@ New rows come as they are written, and the view stays at the end; scrolled up it
 gets what was said before as you go, and the arrow leads back to the end. A look at the terminal
 changes neither the place nor what you unfolded. The field and the keys below type into the pane as
 ever, except while the agent waits for an answer or the conversation is not up to date: its dialog
-shows in the terminal only, and a key must not answer what you do not see. While the conversation shows, the terminal is not read and has
+shows in the terminal only, and a key must not answer what you do not see. The machine holds to
+that too: should a dialog come up just as you type in the conversation, it types nothing and the app
+says so. While the conversation shows, the terminal is not read and has
 its own size back, so there is no *Phone size* then. An agent without a transcript shows the last
 words on its screen, and the view says so; a machine whose imkr is too old to tell a conversation
 says that and offers the terminal. Like the terminal it is kept out of screenshots and the recent

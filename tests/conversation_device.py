@@ -120,6 +120,16 @@ def run(binary, core):
             tell('ASK about two')
             asks = until(lambda: ask().get('asks'))
             check('a question arrives with its command', asks == {'tool': 'Bash', 'input': 'rm -r build'}, asks)
+            # Another helper goes on (#2099): the app is told that the first waits still.
+            bee = ('-s', 'bee', 'status', 'working', '--pane', pane)
+            subprocess.run([binary, *bee], env=env, text=True, capture_output=True, timeout=30, input=json.dumps(
+                {'hook_event_name': 'PreToolUse', 'session_id': 'session-bee', 'tool_name': 'Bash',
+                 'tool_input': {'command': 'make more'}}))
+            refused = [ask(line).get('error', '') for line in ('type yes', 'enter')]
+            time.sleep(1)
+            check('what is typed in the conversation does not get into the dialog',
+                  all('waits for an answer' in why for why in refused)
+                  and (ask().get('asks') or {}).get('input') == 'rm -r build', (refused, ask().get('asks')))
             # Nothing but the user's own keys gets past a question for rights.
             tap = subprocess.Popen([binary, 'tap', f'bee/{pane}'], env=env, text=True,
                                    stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
@@ -142,6 +152,9 @@ def run(binary, core):
             check('it goes on over an update of the server', updated.returncode == 0
                   and len(texts(four, 'prompt')) == len(set(texts(four, 'prompt')))
                   and 'please build four' in texts(four, 'prompt'), (updated.stderr, four))
+            typed = [ask('type yes'), ask('enter')]
+            yes = until(lambda: 'yes' in texts(ask(), 'prompt'))
+            check('with nothing asked it is typed', typed == ['typed'] * 2 and yes, (typed, ask()))
         finally:
             for child in reversed(children):
                 child.kill()

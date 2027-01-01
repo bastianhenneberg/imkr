@@ -68,6 +68,21 @@ struct PaneModelTests {
         #expect(model.draft.isEmpty)
     }
 
+    @Test func whatIsTypedInTheConversationSaysThatNoDialogIsSeen() async {
+        let model = model()
+        await model.type(.enter)
+        model.setTalking(true)
+        await model.type(.enter)
+        model.draft = "yes"
+        await model.send()
+        model.direct([.keys([.enter])])
+        // Looked at as it is typed: the terminal shows before it goes.
+        model.setTalking(false)
+        #expect(await eventually { core.client.saidNoDialog.get == [false, true, true, true] })
+        model.direct([.text("1")])
+        #expect(await eventually { core.client.saidNoDialog.get == [false, true, true, true, false] })
+    }
+
     @Test func aDraftThatWasNotSentStays() async {
         core.client.failure.set(.Server(status: 409, detail: "the pane asks for rights"))
         let model = model()

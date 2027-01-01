@@ -3,7 +3,8 @@
 //! on stdin prints what it knows of the conversation in a pane, as one
 //! line of JSON. `talk`: as it is now; `older`: gets
 //! what came before; `entry N`: one entry whole; `lost`: another watch, as
-//! after the app was away.
+//! after the app was away; `type WORD`, `enter`: types it, as the app does in
+//! the conversation.
 //!
 //! `cargo run -p imkr-mobile --example talk -- LINK SESSION PANE`
 
@@ -11,7 +12,8 @@ use std::io::BufRead;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use imkr_mobile::{
-    ImkrClient, Paired, Talk, TalkUpdate, TalkWatch, TalkWhat, TalkWhole, pair, parse_pair_link,
+    ClientError, ImkrClient, Paired, PaneKey, Talk, TalkUpdate, TalkWatch, TalkWhat, TalkWhole,
+    pair, parse_pair_link,
 };
 use serde_json::{Value, json};
 
@@ -35,6 +37,13 @@ fn told(talk: &Talk) -> Value {
         "state": format!("{:?}", talk.state),
         "asks": talk.asks.as_ref().map(|asks| json!({ "tool": asks.tool, "input": asks.input })),
     })
+}
+
+fn typed(answer: Result<(), ClientError>) -> Value {
+    answer.map_or_else(
+        |error| json!({ "error": error.to_string() }),
+        |()| json!("typed"),
+    )
 }
 
 /// Keeps the latest of what a watch tells in `latest`, in a thread.
@@ -91,6 +100,8 @@ fn main() {
                     Err(error) => json!({ "error": error.to_string() }),
                 }
             }
+            ["type", word] => typed(client.send(None, session, pane, word, false, true)),
+            ["enter"] => typed(client.keys(None, session, pane, vec![PaneKey::Enter], true)),
             ["lost"] => {
                 watch.stop();
                 latest = Arc::default();

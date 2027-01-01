@@ -25,7 +25,9 @@ final class PaneModel {
     /// The pane takes the phone's size ("Phone size"), kept for the next pane.
     private(set) var phoneSize: Bool
     /// The conversation shows in the terminal's place, kept for this pane. The
-    /// terminal is not watched then; typing goes on as before.
+    /// terminal is not watched then. What is typed meanwhile says so (`noDialog`)
+    /// as it is typed: a dialog of the agent is not seen here, and the machine
+    /// refuses while there is one.
     private(set) var talking: Bool
     /// What is typed into the input line, not sent yet; kept in `drafts`, for
     /// when iOS ends the app in the background.
@@ -87,8 +89,8 @@ final class PaneModel {
                 return .failure(error)
             }
         }
-        typist = Typist(typed: { [weak self] in self?.reread = true }) { [weak self] run in
-            await self?.typeStraight(run) ?? false
+        typist = Typist(typed: { [weak self] in self?.reread = true }) { [weak self] run, noDialog in
+            await self?.typeStraight(run, noDialog: noDialog) ?? false
         }
         dictation.insert = { [weak self] text in self?.dictated(text) }
         draft = drafts.load(draftKey)
@@ -190,8 +192,10 @@ final class PaneModel {
     func send(enter: Bool = true) async {
         let text = draft
         guard !text.isEmpty else { return }
+        let noDialog = talking
         let sent = await typing { client, at in
-            try client.send(host: at.host, session: at.session, pane: at.pane, text: text, enter: enter)
+            try client.send(
+                host: at.host, session: at.session, pane: at.pane, text: text, enter: enter, noDialog: noDialog)
         }
         // Not what was typed meanwhile.
         if sent && draft == text { draft = "" }
@@ -199,14 +203,15 @@ final class PaneModel {
 
     /// Types a key of the key bar.
     func type(_ key: PaneKey) async {
+        let noDialog = talking
         await typing { client, at in
-            try client.keys(host: at.host, session: at.session, pane: at.pane, keys: [key])
+            try client.keys(host: at.host, session: at.session, pane: at.pane, keys: [key], noDialog: noDialog)
         }
     }
 
     /// Types what the keyboard gives straight into the pane, in its order.
     func direct(_ typed: [Typed]) {
-        typist?.type(typed)
+        typist?.type(typed, noDialog: talking)
     }
 
     /// One thing typed at a time: a second tap while the first is under way is dropped.
@@ -231,15 +236,18 @@ final class PaneModel {
     }
 
     /// Typed straight in: its order kept by the `Typist`, not held up by the draft being sent.
-    private func typeStraight(_ run: Typed) async -> Bool {
+    private func typeStraight(_ run: Typed, noDialog: Bool) async -> Bool {
         do {
             try await Blocking.run { [client, address] in
                 switch run {
                 case .text(let text):
                     try client.send(
-                        host: address.host, session: address.session, pane: address.pane, text: text, enter: false)
+                        host: address.host, session: address.session, pane: address.pane, text: text, enter: false,
+                        noDialog: noDialog)
                 case .keys(let keys):
-                    try client.keys(host: address.host, session: address.session, pane: address.pane, keys: keys)
+                    try client.keys(
+                        host: address.host, session: address.session, pane: address.pane, keys: keys,
+                        noDialog: noDialog)
                 }
             }
             sendProblem = nil

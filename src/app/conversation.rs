@@ -12,6 +12,15 @@ use crate::pane::Pane;
 use crate::plain;
 
 impl App {
+    /// Whether the agent in `pane` waits for the user, as its conversation
+    /// tells it (`converse`).
+    pub(super) fn waits(&self, pane: PaneId) -> bool {
+        let Some(asked) = self.panes.get(&pane) else {
+            return false;
+        };
+        at_its_dialog(asked, self.shown_state(pane)).0 == Some(AgentState::Blocked)
+    }
+
     /// Answers connection `id` with the part of the conversation in pane
     /// `pane` that `query` asks for. Its transcript is read on a thread of
     /// its own: a long one would hold up every pane.
@@ -181,7 +190,7 @@ fn end_of(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::{Request, ServerMsg};
+    use crate::protocol::{MailWhat, Request, ServerMsg};
     use std::os::unix::net::UnixStream;
     use std::time::{Duration, Instant};
 
@@ -493,6 +502,56 @@ mod tests {
             app.agents.insert(7, (AgentState::Idle, Instant::now()));
             assert_eq!(asked(&mut app, 7).unwrap().state.as_deref(), Some(state));
         }
+    }
+
+    /// What is typed in a conversation does not answer the dialog that came
+    /// up meanwhile; from the terminal, where it is seen, it does.
+    #[test]
+    fn nothing_typed_in_a_conversation_gets_into_a_dialog() {
+        let (mut app, _events) = App::for_test();
+        let command = "touch sub-one.txt";
+        app.panes
+            .insert(7, blocked_on(bash(command), &dialog(command)));
+        // The hooks say that it works: the screen decides.
+        app.agents.insert(7, (AgentState::Working, Instant::now()));
+        let typed = |app: &mut App, no_dialog| {
+            let text = app.request(Request::Send {
+                pane: 7,
+                text: "1".into(),
+                enter: false,
+                guard: false,
+                clear: false,
+                no_rights: false,
+                no_dialog,
+                from: None,
+            });
+            let key = app.request(Request::Keys {
+                pane: 7,
+                keys: vec!["enter".into()],
+                from: None,
+                for_the_user: true,
+                no_dialog,
+            });
+            [text, key].map(|reply| reply.map(drop))
+        };
+        for refused in typed(&mut app, true) {
+            let why = refused.unwrap_err();
+            assert!(why.contains("waits for an answer"), "{why}");
+        }
+        let logged: Vec<_> = app
+            .mail_log
+            .iter()
+            .map(|note| (note.what, note.text.clone()))
+            .collect();
+        let refused = |text: &str| (MailWhat::Refused, text.to_owned());
+        assert_eq!(logged, [refused("1"), refused("[enter]")]);
+        assert_eq!(typed(&mut app, false), [Ok(()), Ok(())]);
+        // Nothing waits: it goes, as it does into a shell.
+        let pane = app.panes.get_mut(&7).unwrap();
+        pane.show(b"\x1b[2J\x1b[H* Working");
+        assert_eq!(typed(&mut app, true), [Ok(()), Ok(())]);
+        app.agents.clear();
+        assert_eq!(typed(&mut app, true), [Ok(()), Ok(())]);
     }
 
     /// What it can be answered with stands on the screen alone.

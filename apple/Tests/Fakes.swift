@@ -233,19 +233,23 @@ final class FakeClient: ImkrClientProtocol, @unchecked Sendable {
 
     /// Holds each send until opened.
     let sendGate = Locked<Bool>(true)
-    func send(host: String?, session: String, pane: UInt64, text: String, enter: Bool) throws {
+    func send(host: String?, session: String, pane: UInt64, text: String, enter: Bool, noDialog: Bool) throws {
         while !sendGate.get { usleep(1000) }
         if let failure = failure.get { throw failure }
         sent.update { $0.append(Sent(session: session, pane: pane, text: text, enter: enter)) }
         calls.update { $0.append(enter ? text + "⏎" : text) }
+        saidNoDialog.update { $0.append(noDialog) }
     }
 
     /// What each call typed, in its order: text as it is, keys by their names.
     let calls = Locked<[String]>([])
-    func keys(host: String?, session: String, pane: UInt64, keys: [PaneKey]) throws {
+    /// Which of these calls said that no dialog is seen where it was typed.
+    let saidNoDialog = Locked<[Bool]>([])
+    func keys(host: String?, session: String, pane: UInt64, keys: [PaneKey], noDialog: Bool) throws {
         if let failure = failure.get { throw failure }
         keysTyped.update { $0.append(contentsOf: keys) }
         calls.update { $0.append(keys.map { "\($0)" }.joined(separator: "+")) }
+        saidNoDialog.update { $0.append(noDialog) }
     }
 
     func release(host: String?, session: String, pane: UInt64) throws {

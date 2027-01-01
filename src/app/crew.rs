@@ -683,6 +683,7 @@ impl App {
                             clear: false,
                             // The user answers: theirs to give.
                             no_rights: false,
+                            no_dialog: false,
                             from: Some(format!("the user at {}", protocol::machine_name())),
                         },
                     )

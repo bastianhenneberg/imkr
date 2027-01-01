@@ -35,24 +35,28 @@ func inRuns(_ typed: [Typed]) -> [Typed] {
 /// typed: it waits its turn, and what comes within `batch` goes along in as
 /// few calls as keep its order. When a call fails (`type` says false) the rest
 /// of that batch is dropped, as it would land out of place. `typed` follows
-/// each batch.
+/// each batch. A batch with something typed where a dialog is not seen
+/// (`noDialog`) goes as that.
 @MainActor
 final class Typist {
     /// How long typing straight into a pane gathers keys before it sends them.
     static let batch = Duration.milliseconds(30)
 
-    private var waiting: [Typed] = []
+    private var waiting: [(typed: Typed, noDialog: Bool)] = []
     private var typing = false
-    private let type: @MainActor (Typed) async -> Bool
+    private let type: @MainActor (Typed, _ noDialog: Bool) async -> Bool
     private let typed: @MainActor () -> Void
 
-    init(typed: @escaping @MainActor () -> Void = {}, type: @escaping @MainActor (Typed) async -> Bool) {
+    init(
+        typed: @escaping @MainActor () -> Void = {},
+        type: @escaping @MainActor (Typed, _ noDialog: Bool) async -> Bool
+    ) {
         self.typed = typed
         self.type = type
     }
 
-    func type(_ more: [Typed]) {
-        waiting += more
+    func type(_ more: [Typed], noDialog: Bool) {
+        waiting += more.map { ($0, noDialog) }
         guard !typing, !waiting.isEmpty else { return }
         typing = true
         Task { await typeAll() }
@@ -63,8 +67,9 @@ final class Typist {
             try? await Task.sleep(for: Self.batch)
             let batch = waiting
             waiting = []
-            for run in inRuns(batch) {
-                guard await type(run) else { break }
+            let noDialog = batch.contains(where: \.noDialog)
+            for run in inRuns(batch.map(\.typed)) {
+                guard await type(run, noDialog) else { break }
             }
             typed()
         }

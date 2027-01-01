@@ -179,6 +179,31 @@ class PaneViewModelTest {
         }
 
     @Test
+    fun `what is typed in the conversation says that no dialog is seen, also once the terminal shows again`() =
+        runTest(main.dispatcher) {
+            val vm = viewModel()
+            look(vm)
+            vm.key(PaneKey.ENTER)
+            runCurrent()
+            vm.view.talk(true)
+            runCurrent()
+            vm.key(PaneKey.ENTER)
+            runCurrent()
+            vm.draft.setTextAndPlaceCursorAtEnd("yes")
+            vm.send(enter = true)
+            vm.view.talk(false)
+            runCurrent()
+            assertEquals(listOf(false, true, true), client.saidNoDialog)
+            vm.view.talk(true)
+            vm.typist.type(listOf(Typed.Keys(listOf(PaneKey.ENTER))))
+            vm.view.talk(false)
+            advanceTimeBy(BATCH_MS + 1)
+            vm.typist.type(listOf(Typed.Text("1")))
+            advanceTimeBy(BATCH_MS + 1)
+            assertEquals(listOf(false, true, true, true, false), client.saidNoDialog)
+        }
+
+    @Test
     fun `a failed batch drops the rest of it, says why, and the next goes on`() =
         runTest(main.dispatcher) {
             client.typing = { throw unreachable }

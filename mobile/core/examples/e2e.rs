@@ -72,7 +72,9 @@ fn main() {
         .and_then(|s| s.panes.iter().find(|p| p.program == *program))
         .expect("the pane")
         .id;
-    client.send(None, session, pane, text, true).expect("sent");
+    client
+        .send(None, session, pane, text, true, false)
+        .expect("sent");
     println!("{}", serde_json::json!({ "step": "sent", "pane": pane }));
 
     // Typed, echoed and repeated by `cat`: the pane's text has it twice.
@@ -108,7 +110,7 @@ fn main() {
         serde_json::json!({ "step": "scroll", "ok": scrolled.is_ok(), "scrolled": scrolled.ok() })
     );
     client
-        .keys(None, session, pane, vec![PaneKey::CtrlC])
+        .keys(None, session, pane, vec![PaneKey::CtrlC], false)
         .expect("keys");
     println!("{}", serde_json::json!({ "step": "ctrl-c", "pane": pane }));
     refusals(&paired);
@@ -445,7 +447,7 @@ fn upgrade(paired: &Paired, page_at: (String, u16)) {
 /// character before the last (pending wrap), xterm as well.
 fn typed_direct(client: &ImkrClient, session: &str, pane: u64) {
     client
-        .send(None, session, pane, "bs-ok-x", false)
+        .send(None, session, pane, "bs-ok-x", false, false)
         .expect("typed");
     client
         .keys(
@@ -453,6 +455,7 @@ fn typed_direct(client: &ImkrClient, session: &str, pane: u64) {
             session,
             pane,
             vec![PaneKey::Backspace, PaneKey::Enter],
+            false,
         )
         .expect("backspace, enter");
     let mut direct = String::new();
@@ -473,10 +476,16 @@ fn typed_direct(client: &ImkrClient, session: &str, pane: u64) {
 /// terminal echoes it as `^L` behind the text typed before it.
 fn cleared(client: &ImkrClient, session: &str, pane: u64) {
     client
-        .send(None, session, pane, "ff-ok", false)
+        .send(None, session, pane, "ff-ok", false, false)
         .expect("typed");
     client
-        .keys(None, session, pane, vec![PaneKey::CtrlL, PaneKey::Enter])
+        .keys(
+            None,
+            session,
+            pane,
+            vec![PaneKey::CtrlL, PaneKey::Enter],
+            false,
+        )
         .expect("ctrl-l, enter");
     let mut screen = String::new();
     for _ in 0..30 {

@@ -259,6 +259,7 @@ pub fn start_here(asked: &Start) -> Result<Started> {
                     clear: false,
                     // Typed by the user, as on the phone's input line.
                     no_rights: false,
+                    no_dialog: false,
                     from: Some(asked.from.clone()),
                 },
             )?;

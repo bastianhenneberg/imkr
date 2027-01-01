@@ -161,13 +161,13 @@ class PaneViewModel(
 
     /** Types what the keyboard gives straight into the pane, in its order; a failure says why. */
     val typist =
-        Typist(viewModelScope, typed = { rereads.trySend(Unit) }) { run ->
+        Typist(viewModelScope, typed = { rereads.trySend(Unit) }, noDialog = { noDialog }) { run, noDialog ->
             val answer =
                 withContext(io) {
                     asking {
                         when (run) {
-                            is Typed.Text -> client.send(at.host, at.session, at.pane, run.text, false)
-                            is Typed.Keys -> client.keys(at.host, at.session, at.pane, run.keys)
+                            is Typed.Text -> client.send(at.host, at.session, at.pane, run.text, false, noDialog)
+                            is Typed.Keys -> client.keys(at.host, at.session, at.pane, run.keys, noDialog)
                         }
                     }
                 }
@@ -284,9 +284,10 @@ class PaneViewModel(
     fun send(enter: Boolean) {
         val text = draft.text.toString()
         if (text.isEmpty()) return
+        val noDialog = noDialog
         type(
             call = {
-                client.send(at.host, at.session, at.pane, text, enter)
+                client.send(at.host, at.session, at.pane, text, enter, noDialog)
                 // Here and not in `done`, which does not run once the pane was left.
                 unsent.arrived(text)
             },
@@ -299,8 +300,15 @@ class PaneViewModel(
     }
 
     fun key(key: PaneKey) {
-        type(call = { client.keys(at.host, at.session, at.pane, listOf(key)) }, done = {})
+        val noDialog = noDialog
+        type(call = { client.keys(at.host, at.session, at.pane, listOf(key), noDialog) }, done = {})
     }
+
+    /**
+     * What is typed now comes from the conversation, which does not show a dialog of the agent: the
+     * machine refuses it while there is one. Looked at when it is typed, as the view may change before it goes.
+     */
+    private val noDialog get() = view.talking.value
 
     /** One thing typed at a time: a second tap while the first is under way is dropped. */
     private fun type(

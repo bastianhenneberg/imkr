@@ -519,6 +519,9 @@ class FakeClient : Client {
     /** What `send` and `keys` typed, text or keys, in the order they were called. */
     val inOrder = mutableListOf<Any>()
 
+    /** Which of these calls said that no dialog is seen where it was typed. */
+    val saidNoDialog = mutableListOf<Boolean>()
+
     override fun state(): State {
         calls++
         return answer()
@@ -530,8 +533,10 @@ class FakeClient : Client {
         pane: ULong,
         text: String,
         enter: Boolean,
+        noDialog: Boolean,
     ) {
         sent += listOf(host, session, pane, text, enter)
+        saidNoDialog += noDialog
         inOrder += text
         typing()
     }
@@ -541,8 +546,10 @@ class FakeClient : Client {
         session: String,
         pane: ULong,
         keys: List<PaneKey>,
+        noDialog: Boolean,
     ) {
         keyed += listOf(host, session, pane, keys)
+        saidNoDialog += noDialog
         inOrder.add(keys)
         typing()
     }
