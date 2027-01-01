@@ -35,6 +35,20 @@ pub fn hosts(args: &[String]) -> Result<()> {
                     _ => bail!("usage: imkr hosts add NAME [ADDRESS] [--user USER]"),
                 }
             }
+            // By the register's rule, which drops such an entry unsaid.
+            let entry = crate::machines::Entry {
+                name: name.clone(),
+                address: route.address.clone(),
+                user: route.user.clone(),
+                ..Default::default()
+            };
+            if !crate::pairing::is_sound(&entry) {
+                bail!(
+                    "no machine can be reached as {:?} at {:?}",
+                    route.user,
+                    route.address
+                );
+            }
             crate::machines::register_add(name, &route)?;
             if !route.address.is_empty() {
                 crate::machines::remember_route(name, route);

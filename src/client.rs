@@ -1803,6 +1803,9 @@ pub fn restore_hive(name: &str, from: Option<&str>, take: Option<&str>) -> Resul
         bail!("restoring sessions needs their names, unset IMKR_SOCKET");
     }
     if let Some(from) = from {
+        if !crate::protocol::valid_host_name(from) {
+            bail!("{from:?} is no host name");
+        }
         pull_hives(from).with_context(|| format!("no hives from {from}"))?;
         remember_host(from);
     }
@@ -1842,6 +1845,11 @@ pub fn restore_hive(name: &str, from: Option<&str>, take: Option<&str>) -> Resul
                 [] => format!("⌂ {here}: all running"),
                 started => format!("⌂ {here}: started {}", started.join(", ")),
             });
+            continue;
+        }
+        // Hives come from other machines by themselves.
+        if !crate::protocol::valid_host_name(&machine.name) {
+            report.push(format!("⇄ {:?}: no host name, left out", machine.name));
             continue;
         }
         remember_host(&machine.name);

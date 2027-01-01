@@ -605,8 +605,58 @@ fn a_host_that_cannot_be_one_is_refused() {
             );
         }
     }
+    for (address, user) in [
+        ("192.0.2.1\nevil", "me"),
+        ("192.0.2.1 x", "me"),
+        ("192.0.2.1", "-oProxyCommand=x"),
+        ("192.0.2.1", "me\nevil"),
+    ] {
+        let (fine, said) = imkr(&["hosts", "add", "box", address, "--user", user]);
+        assert!(
+            !fine && said.contains("no machine can be reached"),
+            "{said}"
+        );
+    }
     assert!(!world.root.join("state/imkr/hosts").exists());
-    assert!(imkr(&["hosts", "add", "box"]).0);
+    assert!(!world.root.join("state/imkr/host-routes.json").exists());
+    assert!(imkr(&["hosts", "add", "box", "192.0.2.1", "--user", "me"]).0);
+}
+
+/// A hive can come from another machine, with any name in it.
+#[test]
+fn a_hive_brings_in_no_host_that_cannot_be_one() {
+    let world = World::new("hive");
+    let called = world.root.join("ssh-called");
+    world.fake(
+        "ssh",
+        &format!("echo \"$@\" >> '{}'\nexit 255", called.display()),
+    );
+    let saves = world.root.join("state/imkr/saves");
+    std::fs::create_dir_all(&saves).unwrap();
+    let machine =
+        |name: &str| format!(r#"{{"name":"{name}","hostname":"{name}","sessions":{{}}}}"#);
+    let hive = format!(
+        r#"{{"sessions":{{}},"machine":"testhost","machines":[{},{}]}}"#,
+        machine(r"-oProxyCommand=x\nevil"),
+        machine("box"),
+    );
+    std::fs::write(saves.join("team.json"), hive).unwrap();
+    let mut restore = world.command(env!("CARGO_BIN_EXE_imkr"));
+    let output = restore.args(["hive", "restore", "team"]).output().unwrap();
+    let said = String::from_utf8_lossy(&output.stdout).into_owned()
+        + &String::from_utf8_lossy(&output.stderr);
+    assert!(said.contains("no host name, left out"), "{said}");
+    let hosts = std::fs::read_to_string(world.root.join("state/imkr/hosts")).unwrap();
+    assert_eq!(hosts, "box\n");
+    let ssh = || std::fs::read_to_string(&called).unwrap();
+    assert!(!ssh().contains("evil"), "{}", ssh());
+
+    let before = ssh();
+    let mut restore = world.command(env!("CARGO_BIN_EXE_imkr"));
+    restore.args(["hive", "restore", "team", "--from", "box\nevil"]);
+    let said = String::from_utf8(restore.output().unwrap().stderr).unwrap();
+    assert!(said.contains("is no host name"), "{said}");
+    assert_eq!(ssh(), before);
 }
 
 #[test]

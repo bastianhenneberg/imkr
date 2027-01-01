@@ -10,6 +10,9 @@
 - Plain `imkr` whose last session is on a machine out of reach says so first, and starts a new session
   here only under a name you give it; with nobody to ask it starts none. Showing another session here
   instead, it stays there after an update of imkr, which brought up a new, empty one before (#2085).
+- `imkr hosts add NAME ADDRESS --user USER` refuses an address or user no machine can have, and
+  bringing back a hive leaves out a machine whose name can be none: a line break in one added more
+  hosts to the list.
 - At "Install the latest release there? [Y/n]" the end of input no longer counts as yes.
 
 ## 0.21.228 — 2026-12-31
