@@ -142,6 +142,10 @@ impl App {
                     _ => Ok(()),
                 }
             }
+            AppEvent::ClientMsg(id, ClientMsg::Request(Request::Upgrade { exe })) => {
+                let reply = self.ask_upgrade(id, exe);
+                self.reply(id, reply)
+            }
             AppEvent::ClientMsg(id, ClientMsg::Request(request)) => {
                 let reply = self.request(request);
                 self.reply(id, reply)
@@ -319,7 +323,7 @@ impl App {
     }
 
     /// Answers a request of connection `id`.
-    fn reply(&mut self, id: ClientId, reply: protocol::Reply) -> Result<()> {
+    pub(super) fn reply(&mut self, id: ClientId, reply: protocol::Reply) -> Result<()> {
         if let Some(conn) = self.conns.get(&id) {
             conn.answer(reply)?;
         }

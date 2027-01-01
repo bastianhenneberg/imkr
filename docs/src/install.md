@@ -119,7 +119,8 @@ process, which keeps every pane's pty, the socket and the attached clients' conn
 hands over layout, names and screens (history included) in a file. Shells and agents keep
 running, the attached clients just redraw. Only the server is updated: a client started before
 restarts itself as the new binary within a few seconds, at the same place, the session on another
-machine included (clients from before 0.7 keep their old code until they attach again).
+machine included (clients from before 0.7 keep their old code until they attach again). A server
+that cannot hand over goes on as it is, and `imkr update` says why and ends with status 1.
 
 ## Build
 

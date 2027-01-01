@@ -973,17 +973,25 @@ impl App {
     }
 
     /// Becomes the binary at `exe` with the session kept, see `upgrade`.
-    /// Returns only if that fails.
-    pub(super) fn upgrade(&mut self, exe: &std::path::Path) {
+    /// Returns only if that fails, and tells connection `asked` why.
+    fn upgrade(&mut self, exe: &std::path::Path, asked: ClientId) {
+        let why = format!("update failed: {:#}", self.become_binary(exe));
+        self.write_on();
+        eprintln!("{why}");
+        // Gone by now if it did not wait to hear of it.
+        let _ = self.reply(asked, Err(why.clone()));
+        self.flash = Some(why);
+    }
+
+    /// Hands everything over and becomes `exe`; returns why not.
+    fn become_binary(&mut self, exe: &std::path::Path) -> anyhow::Error {
         // The next binary starts with nothing queued: the agents still
         // running are reported again, what ended is not.
         self.wabe.flush(crate::wabe::FLUSH);
         let mut panes = BTreeMap::new();
         for (&id, pane) in &mut self.panes {
             let Some(handed) = pane.handover() else {
-                self.write_on();
-                self.flash = Some(format!("update: pane {id} cannot be handed over"));
-                return;
+                return anyhow::anyhow!("pane {id} cannot be handed over");
             };
             panes.insert(id, handed);
         }
@@ -1047,10 +1055,7 @@ impl App {
             saved: self.saved(),
             panes,
         };
-        let e = upgrade::exec(exe, &self.socket, &mut handover);
-        self.write_on();
-        eprintln!("update failed: {e:#}");
-        self.flash = Some(format!("update failed: {e:#}"));
+        upgrade::exec(exe, &self.socket, &mut handover)
     }
 
     /// Adds the images to `panes`, which were all handed over: nothing
@@ -1294,8 +1299,8 @@ impl App {
                 at_once = true;
             }
             self.keep_mail_or_log();
-            if let Some(exe) = self.upgrade_to.take() {
-                self.upgrade(&exe);
+            if let Some((exe, asked)) = self.upgrade_to.take() {
+                self.upgrade(&exe, asked);
             }
         }
     }

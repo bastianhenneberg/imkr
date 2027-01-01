@@ -1388,8 +1388,9 @@ pub struct App {
     image_notes: Vec<(Rect, String)>,
     /// The server socket's listener, handed on by `imkr update`.
     listener: RawFd,
-    /// The binary `imkr update` asked to become, once the reply is out.
-    upgrade_to: Option<PathBuf>,
+    /// The binary `imkr update` asked to become, once the reply is out, and
+    /// the connection that is told when that fails.
+    upgrade_to: Option<(PathBuf, ClientId)>,
     /// Links from the session's old socket names to its socket, so panes
     /// started before a rename still reach it. Removed at the end.
     old_sockets: Vec<PathBuf>,
