@@ -386,6 +386,9 @@ fn ends_with_its_input_stuck() {
             window.does(Event::Paste("x".repeat(PASTE)));
         }
     }
+    // A part of an image to confirm, which needs the same line.
+    const MARK: [u8; 9] = [7, 0, 0, 0, 4, 0, 0, 0, 1];
+    stream.write_all(&MARK).unwrap();
     const DETACHED: [u8; 5] = [2, 0, 0, 0, 0];
     stream.write_all(&DETACHED).unwrap();
     eventually("the client ended", || client.is_finished());

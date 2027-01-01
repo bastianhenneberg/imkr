@@ -8,7 +8,7 @@ use std::os::fd::FromRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStderr, ChildStdout, Command, Stdio};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex, TryLockError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -525,6 +525,9 @@ struct Client {
     /// The session shown, for coming back to it after an update.
     session: Mutex<String>,
     line: Mutex<Line>,
+    /// The last `ServerMsg::Mark` the session has no answer to yet, see
+    /// `confirm`.
+    marked: Mutex<Option<u32>>,
 }
 
 impl Client {
@@ -535,6 +538,36 @@ impl Client {
             host: Mutex::new(host.map(str::to_owned)),
             session: Mutex::new(session.to_owned()),
             line: Mutex::new(Line::None),
+            marked: Mutex::new(None),
+        }
+    }
+
+    /// Does something with the line, from a thread that hears nothing of the
+    /// session.
+    fn with_line<T>(&self, work: impl FnOnce(&mut Line) -> T) -> T {
+        let done = work(&mut self.line.lock_ok());
+        self.confirm();
+        done
+    }
+
+    /// Answers the last `Mark`, and with it those before. Never waits for the
+    /// line: who has it may be stuck writing to a server that reads nothing,
+    /// and the client must still hear that it ends. Whoever had it confirms
+    /// once done (`with_line`).
+    fn confirm(&self) {
+        // Looked at again after every answer: a mark that came while this
+        // had the line was left to it.
+        while self.marked.lock_ok().is_some() {
+            let mut line = match self.line.try_lock() {
+                Ok(line) => line,
+                Err(TryLockError::Poisoned(e)) => e.into_inner(),
+                Err(TryLockError::WouldBlock) => return,
+            };
+            let mark = self.marked.lock_ok().take();
+            if let Some((mark, server)) = mark.zip(line.server()) {
+                // If it cannot be told, the next read says so.
+                let _ = ClientMsg::Marked(mark).write_to(server);
+            }
         }
     }
 
@@ -1171,7 +1204,7 @@ fn stay(
                     return;
                 };
                 // The updated client would not get there either, and end.
-                if matches!(&*client.line.lock_ok(), Line::Down(_)) {
+                if client.with_line(|line| matches!(line, Line::Down(_))) {
                     continue;
                 }
                 client.surface.follow_update(&client.place());
@@ -1179,9 +1212,11 @@ fn stay(
                     continue;
                 }
                 let caps = caps(&client);
-                if let Some(stream) = client.line.lock_ok().server() {
-                    let _ = ClientMsg::Caps(caps).write_to(stream);
-                }
+                client.with_line(|line| {
+                    if let Some(stream) = line.server() {
+                        let _ = ClientMsg::Caps(caps).write_to(stream);
+                    }
+                });
             }
         })?;
 
@@ -1319,7 +1354,7 @@ fn paste_image((bytes, ending): (Vec<u8>, &str)) -> Request {
 /// goes now. It stays locked over all of it, so an event never falls between
 /// two lines.
 fn pass_on_input(client: &Client, event: Event, image: Option<Request>) {
-    match &mut *client.line.lock_ok() {
+    client.with_line(|line| match line {
         Line::None => {}
         Line::Down(news) => {
             let _ = news.send(News::Typed(event));
@@ -1333,7 +1368,7 @@ fn pass_on_input(client: &Client, event: Event, image: Option<Request>) {
                 let _ = ClientMsg::Caps(caps(client)).write_to(server);
             }
         }
-    }
+    });
 }
 
 /// Tries to reach session `name` on `host` again, with the terminal's input
@@ -1639,10 +1674,8 @@ fn session(
             Ok(Some(ServerMsg::Switch(name))) => return Ok(Outcome::Switch(name)),
             Ok(Some(ServerMsg::Open(url))) => open_url(&*client.surface, &url),
             Ok(Some(ServerMsg::Mark(mark))) => {
-                // If it cannot be told, the next read says so.
-                if let Some(server) = client.line.lock_ok().server() {
-                    let _ = ClientMsg::Marked(mark).write_to(server);
-                }
+                *client.marked.lock_ok() = Some(mark);
+                client.confirm();
             }
             Ok(None) | Err(_) => {
                 if graphics {
@@ -1678,6 +1711,8 @@ fn greet(
     let mut all = attach.iter().chain(first);
     let greeted = all.all(|msg| msg.write_to(&mut to_server).is_ok());
     if greeted {
+        // One of the connection before: this server may know no marks.
+        *client.marked.lock_ok() = None;
         *line = Line::Up(to_server);
     }
     Ok(greeted)
@@ -3070,6 +3105,32 @@ mod tests {
             next(),
             ClientMsg::Request(Request::PasteImage { .. })
         ));
+    }
+
+    /// A part of an image comes while the input has the line, and may never
+    /// give it back: that holds up nobody, and is confirmed once it does.
+    #[test]
+    fn a_mark_waits_for_the_line_but_the_client_does_not() {
+        let client = Client::new(Arc::new(Terminal::new()), None, "work");
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        *client.line.lock_ok() = Line::Up(Box::new(Kept(Arc::clone(&sent))));
+        let typed = Event::Paste("x".into());
+        client.with_line(|line| {
+            for mark in [7, 8] {
+                *client.marked.lock_ok() = Some(mark);
+                client.confirm();
+            }
+            assert!(sent.lock_ok().is_empty());
+            let event = ClientMsg::Event(typed.clone());
+            event.write_to(line.server().unwrap()).unwrap();
+        });
+        let bytes = sent.lock_ok().clone();
+        let mut read = bytes.as_slice();
+        let mut next = || ClientMsg::read_from(&mut read).unwrap();
+        assert_eq!(next(), Some(ClientMsg::Event(typed)));
+        // The last one stands for all.
+        assert_eq!(next(), Some(ClientMsg::Marked(8)));
+        assert_eq!(next(), None);
     }
 
     /// Keeps what is written to it.
