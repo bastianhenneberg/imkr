@@ -9,6 +9,11 @@
   without one of these commands; where none is there or it is too old, the `wabe:` line of the
   installer, `imkr upgrade` and `imkr hosts sync` now names the first one. A machine that is only
   paired cannot start it here.
+- Security: on a machine with several accounts another one could make `imkr upgrade` install its own
+  program (#2089). It unpacked in a folder of `/tmp` whose name can be guessed and took one that was
+  already there, so the archive could be swapped after its checksum was checked. The download now
+  stays in memory, and what was checked is what is installed. The upgrade **to** this version still
+  runs the old code: on such a machine use the installer or `TMPDIR=~ imkr upgrade` once.
 
 ## 0.21.228 — 2026-12-31
 

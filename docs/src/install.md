@@ -108,7 +108,8 @@ cargo install --path . --locked && imkr update   # from a checkout
 `imkr upgrade` asks for the newest release, stops right there if it is the one already
 running, and otherwise downloads the archive for this machine, checks its sha256, and
 replaces the binary it was started from — by renaming inside the same directory, so nobody
-ever sees a half-written file. It then moves a running session over, the same way `imkr
+ever sees a half-written file. Until then the download stays in memory: no other account on the
+machine can swap it after the check. It then moves a running session over, the same way `imkr
 update` does. The installer is still a way to update (it overwrites the binary it finds),
 but it writes to `~/.local/bin`, which shadows a cargo install rather than replacing it.
 

@@ -64,6 +64,12 @@ pub fn new_program(path: &std::path::Path) -> std::io::Result<std::fs::File> {
         .open(path)
 }
 
+/// Lets every account run the program at `path`, and only this one change it.
+pub fn runnable_by_all(path: &std::path::Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+}
+
 /// Runs `cmd` in place of this process: the same process id, session and
 /// inherited files (a log on stderr stays the log). Returns only if that
 /// failed.

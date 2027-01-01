@@ -7,10 +7,14 @@
 //! No HTTP crate on purpose — `curl`/`wget`, `tar` and `sha256sum` do it, the
 //! same tools install.sh uses, and a terminal multiplexer has no business
 //! pulling in a TLS stack for one request a month.
+//!
+//! An upgrade keeps the download in memory from the first byte to the last:
+//! what is checked is what is unpacked and written in place of this binary.
+//! In a folder of `/tmp` another account could swap it in between (#2089).
 
 use anyhow::{Context, Result, bail};
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
+use std::process::{Command, Output, Stdio};
 
 const REPO: &str = "bastianhenneberg/imkr";
 
@@ -146,10 +150,10 @@ pub fn fetch(url: &str, into: Option<&Path>) -> Result<Vec<u8>> {
     Ok(out.stdout)
 }
 
-/// Replace `target` with `new`, keeping the old file readable for processes
-/// that still have it open: rename inside the same directory is atomic, so no
-/// one ever sees a half-written binary.
-pub fn replace_binary(target: &Path, new: &Path) -> Result<()> {
+/// Puts `program` in place of `target`, keeping the old file readable for
+/// processes that still have it open: rename inside the same directory is
+/// atomic, so no one ever sees a half-written binary.
+fn replace_binary(target: &Path, program: &[u8]) -> Result<()> {
     let dir = target
         .parent()
         .ok_or_else(|| anyhow::anyhow!("{} has no directory", target.display()))?;
@@ -161,21 +165,32 @@ pub fn replace_binary(target: &Path, new: &Path) -> Result<()> {
             .unwrap_or("imkr"),
         std::process::id()
     ));
-    std::fs::copy(new, &staged).with_context(|| {
-        format!(
-            "cannot write to {} — install somewhere you own, or re-run with the rights for it",
-            dir.display()
-        )
-    })?;
-    #[cfg(unix)]
+    stage(&staged, program)
+        .with_context(|| {
+            format!(
+                "cannot write to {} — install somewhere you own, or re-run with the rights for it",
+                dir.display()
+            )
+        })
+        .and_then(|()| Ok(std::fs::rename(&staged, target)?))
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&staged);
+        })
+}
+
+/// Writes `program` to the file `staged`, made here: what lay there, left
+/// by an upgrade cut off or a link, goes first and is not written through.
+fn stage(staged: &Path, program: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    if let Err(e) = std::fs::remove_file(staged)
+        && e.kind() != std::io::ErrorKind::NotFound
     {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755))?;
+        return Err(e);
     }
-    std::fs::rename(&staged, target).inspect_err(|_| {
-        let _ = std::fs::remove_file(&staged);
-    })?;
-    Ok(())
+    let mut file = crate::platform::new_program(staged)?;
+    file.write_all(program)?;
+    drop(file);
+    crate::platform::runnable_by_all(staged)
 }
 
 /// `imkr upgrade`: fetch the newest release and become it, in every
@@ -204,31 +219,16 @@ pub fn upgrade(only: Option<String>) -> Result<()> {
     }
     println!("imkr {here} -> {there}");
 
-    let dir = tempdir()?;
     let archive_name = format!("imkr-{target}.tar.gz");
     let url = format!("https://github.com/{REPO}/releases/download/{tag}/{archive_name}");
-    let archive = dir.join(&archive_name);
 
     println!("downloading {archive_name}");
-    fetch(&url, Some(&archive))?;
-    verify_checksum(&dir, &archive_name, &format!("{url}.sha256"))?;
+    let archive = fetch(&url, None)?;
+    verify_checksum(&archive, &archive_name, &format!("{url}.sha256"))?;
+    let program = unpack_imkr(&archive)
+        .with_context(|| format!("no imkr in {archive_name}, nothing was replaced"))?;
 
-    let status = Command::new("tar")
-        .arg("-xzf")
-        .arg(&archive)
-        .arg("-C")
-        .arg(&dir)
-        .status()?;
-    if !status.success() {
-        bail!("could not unpack {archive_name}");
-    }
-    let fresh = dir.join("imkr");
-    if !fresh.is_file() {
-        bail!("no imkr in {archive_name}");
-    }
-
-    replace_binary(&exe, &fresh)?;
-    let _ = std::fs::remove_dir_all(&dir);
+    replace_binary(&exe, &program)?;
     println!("replaced {}", exe.display());
     // The new binary says how the Wabe stands, by its own rule: a later
     // imkr may need a later Wabe.
@@ -260,19 +260,90 @@ fn tell_wabe(exe: &Path) {
     }
 }
 
-fn verify_checksum(dir: &Path, archive_name: &str, url: &str) -> Result<()> {
-    let sums = dir.join(format!("{archive_name}.sha256"));
+/// Checks `archive` against the checksum file at `url`, which has to name it
+/// as `name`.
+fn verify_checksum(archive: &[u8], name: &str, url: &str) -> Result<()> {
     // Every release carries one. A missing checksum is a broken or tampered
     // release, not a reason to install without looking.
-    if fetch(url, Some(&sums)).is_err() {
+    let Ok(sums) = fetch(url, None) else {
         bail!("this release carries no checksum ({url}), nothing was replaced");
-    }
-    if !sums_match(&sums)? {
+    };
+    let Some(expected) = sum_of(&String::from_utf8_lossy(&sums), name) else {
+        bail!("the checksum at {url} names no {name}, nothing was replaced");
+    };
+    if sha256(archive)? != expected {
         bail!("checksum does not match, nothing was replaced");
     }
     println!("checksum ok");
     Ok(())
 }
+
+/// The sha256 that `sums`, in the format of `sha256sum`, gives the file `name`.
+fn sum_of(sums: &str, name: &str) -> Option<String> {
+    sums.lines().find_map(|line| {
+        let (sum, file) = line.split_once(' ')?;
+        // A blank before the name for text, a star for binary.
+        let file = file.strip_prefix([' ', '*'])?;
+        (file == name && is_sha256(sum)).then(|| sum.to_ascii_lowercase())
+    })
+}
+
+fn is_sha256(sum: &str) -> bool {
+    sum.len() == 64 && sum.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// The sha256 of `bytes`, in lower case.
+fn sha256(bytes: &[u8]) -> Result<String> {
+    for tool in [&["sha256sum"][..], &["shasum", "-a", "256"]] {
+        // A tool that ran and failed is an answer, not a missing tool.
+        if let Ok(out) = through(Command::new(tool[0]).args(&tool[1..]), bytes) {
+            let text = String::from_utf8_lossy(&out.stdout);
+            return text
+                .split_whitespace()
+                .next()
+                .filter(|sum| out.status.success() && is_sha256(sum))
+                .map(str::to_ascii_lowercase)
+                .with_context(|| format!("{} gave no checksum, nothing was replaced", tool[0]));
+        }
+    }
+    bail!(NO_SUM_TOOL)
+}
+
+/// The program `imkr` out of the release archive `archive`.
+fn unpack_imkr(archive: &[u8]) -> Result<Vec<u8>> {
+    // release.yml packs a folder, so its name there is `./imkr`.
+    for name in ["./imkr", "imkr"] {
+        let out = through(Command::new("tar").args(["-xzOf", "-", name]), archive)
+            .context("could not run tar")?;
+        // Nothing comes out of a link or a folder of that name.
+        if out.status.success() && !out.stdout.is_empty() {
+            return Ok(out.stdout);
+        }
+    }
+    bail!("tar found none")
+}
+
+/// Runs `command` with `input` on its stdin: how it ended and its stdout.
+fn through(command: &mut Command, input: &[u8]) -> std::io::Result<Output> {
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let stdin = child.stdin.take();
+    // Beside the reading: both pipes are small, and tar writes while it reads.
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            use std::io::Write;
+            // One that stopped reading says why by how it ends.
+            stdin.map(|mut stdin| stdin.write_all(input))
+        });
+        child.wait_with_output()
+    })
+}
+
+const NO_SUM_TOOL: &str = "neither sha256sum nor shasum is installed, so the download cannot be \
+                           checked; nothing was replaced";
 
 /// Whether the files `sums` names, all beside it, have the sha256 it gives
 /// them (the format of `sha256sum`). An error if nothing here can tell.
@@ -290,15 +361,7 @@ pub fn sums_match(sums: &Path) -> Result<bool> {
             return Ok(status.success());
         }
     }
-    bail!(
-        "neither sha256sum nor shasum is installed, so the download cannot be checked; nothing was replaced"
-    )
-}
-
-fn tempdir() -> Result<PathBuf> {
-    let base = std::env::temp_dir().join(format!("imkr-upgrade-{}", std::process::id()));
-    std::fs::create_dir_all(&base)?;
-    Ok(base)
+    bail!(NO_SUM_TOOL)
 }
 
 #[cfg(test)]
@@ -393,15 +456,49 @@ mod tests {
     }
 
     #[test]
+    fn a_checksum_counts_only_for_the_file_it_names() {
+        let sum = "0123456789abcdef".repeat(4);
+        for line in [format!("{sum}  a.tar.gz"), format!("{sum} *a.tar.gz")] {
+            assert_eq!(sum_of(&line, "a.tar.gz"), Some(sum.clone()), "{line}");
+            assert_eq!(sum_of(&line, "b.tar.gz"), None, "{line}");
+        }
+        let two = format!("{}  b.tar.gz\n{sum}  a.tar.gz\n", "0".repeat(64));
+        assert_eq!(sum_of(&two, "a.tar.gz"), Some(sum.clone()));
+        for broken in [
+            format!("{}  a.tar.gz", &sum[1..]),
+            format!("{}g  a.tar.gz", &sum[1..]),
+            sum.clone(),
+            format!("{sum} a.tar.gz"),
+            String::new(),
+        ] {
+            assert_eq!(sum_of(&broken, "a.tar.gz"), None, "{broken}");
+        }
+    }
+
+    #[test]
+    fn the_sum_of_bytes_is_their_sha256() {
+        assert_eq!(
+            sha256(b"program\n").unwrap(),
+            "fba13a37a73d657dc0f1e671f0dc714f9891dd4da15ec45bd2a6f83e0434648e"
+        );
+    }
+
+    /// More than both pipes hold, in and out at once.
+    #[test]
+    fn a_program_larger_than_a_pipe_goes_through() {
+        let large = vec![7; 3 << 20];
+        let out = through(&mut Command::new("cat"), &large).unwrap();
+        assert!(out.status.success() && out.stdout == large);
+    }
+
+    #[test]
     fn replacing_swaps_the_file_and_leaves_it_runnable() {
         let dir = crate::testdir::root().join(format!("imkr-replace-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let target = dir.join("imkr");
-        let fresh = dir.join("fresh");
         std::fs::write(&target, b"old").unwrap();
-        std::fs::write(&fresh, b"new").unwrap();
 
-        replace_binary(&target, &fresh).unwrap();
+        replace_binary(&target, b"new").unwrap();
 
         assert_eq!(std::fs::read(&target).unwrap(), b"new");
         #[cfg(unix)]
@@ -423,10 +520,7 @@ mod tests {
     #[test]
     fn an_unwritable_directory_says_where_the_problem_is() {
         let missing = Path::new("/this/does/not/exist/imkr");
-        let fresh = crate::testdir::root().join(format!("imkr-fresh-{}", std::process::id()));
-        std::fs::write(&fresh, b"new").unwrap();
-        let err = replace_binary(missing, &fresh).unwrap_err();
+        let err = replace_binary(missing, b"new").unwrap_err();
         assert!(err.to_string().contains("cannot write to"), "{err}");
-        std::fs::remove_file(&fresh).unwrap();
     }
 }
