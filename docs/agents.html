@@ -960,8 +960,9 @@ version: run <code>imkr hooks --install</code> once more, agents started after t
   pressed. Of two requests for the same command neither can be answered here.</li>
 <li>It has stood in the inbox of the terminal the key is pressed in for a second, counted from when
   that terminal confirmed it: a key meant for what was there before does nothing, nor one held down.
-  A terminal that cannot confirm it has no keys: with an older imkr, or with imkr started in an ssh
-  login, where only ssh knows what has arrived. <code>imkr --host</code> does confirm it.</li>
+  A terminal that cannot confirm it has no keys: with an older imkr, or where a program reads what
+  imkr writes and passes it on, as in an ssh login, in a pane of imkr and in the whole session on a
+  phone. <code>imkr --host</code> does confirm it.</li>
 <li>Nothing went into the pane since it asked, by hand, by <code>imkr send</code> or from a phone. Then it is
   being answered there.</li>
 </ul>
@@ -978,7 +979,7 @@ allow itself what it asks for. That is a control, not a wall: a program that run
 terminal with imkr in it and press keys there, as it can change Claude Code's settings.</p>
 <p>A request waits at most ten minutes, then only its dialog is left. So it is after <code>imkr update</code>.
 <code>claude -p</code>, which has no dialog, does not wait for imkr at all. What imkr cannot tell: that its
-terminal is tmux shown elsewhere over a slow line, or, with the session on a Mac, an ssh login.
+terminal is tmux, or another program that passes it on, shown elsewhere over a slow line.
 Checked with Claude Code 2.1.357.</p>
 <h3 id="who-works-for-whom">Who works for whom</h3>
 <p>When an agent hands work to others with <code>imkr msg</code>, <code>Ctrl+B O</code> shows it: each pane that sent

@@ -91,6 +91,10 @@ pub struct Caps {
     /// Answers `ServerMsg::Mark`. Clients from before would end at one.
     #[serde(default)]
     pub marks: bool,
+    /// What it answers a mark for is in front of its user then, see
+    /// `Surface::in_sight`. Clients that do not say so prove nothing.
+    #[serde(default)]
+    pub in_sight: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1946,6 +1950,7 @@ mod tests {
                 banner_at: crate::config::BannerAt::Top,
                 client: Some("0123456789ab".into()),
                 marks: true,
+                in_sight: true,
             }),
             ClientMsg::Marked(70_000),
             ClientMsg::Request(Request::Status {

@@ -893,8 +893,9 @@ imkr never decides by itself, and a key answers only the one request that stands
   pressed. Of two requests for the same command neither can be answered here.
 - It has stood in the inbox of the terminal the key is pressed in for a second, counted from when
   that terminal confirmed it: a key meant for what was there before does nothing, nor one held down.
-  A terminal that cannot confirm it has no keys: with an older imkr, or with imkr started in an ssh
-  login, where only ssh knows what has arrived. `imkr --host` does confirm it.
+  A terminal that cannot confirm it has no keys: with an older imkr, or where a program reads what
+  imkr writes and passes it on, as in an ssh login, in a pane of imkr and in the whole session on a
+  phone. `imkr --host` does confirm it.
 - Nothing went into the pane since it asked, by hand, by `imkr send` or from a phone. Then it is
   being answered there.
 
@@ -915,7 +916,7 @@ terminal with imkr in it and press keys there, as it can change Claude Code's se
 
 A request waits at most ten minutes, then only its dialog is left. So it is after `imkr update`.
 `claude -p`, which has no dialog, does not wait for imkr at all. What imkr cannot tell: that its
-terminal is tmux shown elsewhere over a slow line, or, with the session on a Mac, an ssh login.
+terminal is tmux, or another program that passes it on, shown elsewhere over a slow line.
 Checked with Claude Code 2.1.357.
 
 ### Who works for whom

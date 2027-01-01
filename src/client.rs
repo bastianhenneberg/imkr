@@ -1534,6 +1534,7 @@ fn caps(client: &Client) -> Caps {
         banner_at: crate::config::BannerAt::Middle,
         client: Some(client.id.clone()),
         marks: true,
+        in_sight: client.surface.in_sight(),
     }
 }
 
@@ -2879,7 +2880,7 @@ fn spawn_server(
     // would take itself for that agent's child and stop saving transcripts.
     // The panes' shells set the user's own variables again.
     for (name, _) in std::env::vars_os() {
-        if is_agent_session_var(&name.to_string_lossy()) {
+        if is_agent_session_var(&name.to_string_lossy()) || name == crate::surface::RELAYED {
             cmd.env_remove(&name);
         }
     }

@@ -80,11 +80,11 @@ enum There {
 }
 
 impl super::Client {
-    /// Whether imkr learns what this terminal has written: its client says
-    /// so, and runs where the terminal is. Behind an ssh login that client
-    /// only knows what it gave to ssh.
+    /// Whether imkr learns what stands in this terminal: its client says so.
+    /// Only the client knows. `ssh_client` does not tell: with `--host` it is
+    /// the way to this machine, and the client is where its terminal is.
     fn proves_what_it_shows(&self) -> bool {
-        self.caps.marks && self.ssh_client.is_none()
+        self.caps.marks && self.caps.in_sight
     }
 
     /// Sends a mark behind a request it was just drawn.
@@ -1071,6 +1071,7 @@ mod tests {
         app.connect(server).unwrap();
         let caps = protocol::Caps {
             marks,
+            in_sight: marks,
             ..protocol::Caps::default()
         };
         for msg in [
@@ -1080,7 +1081,6 @@ mod tests {
         ] {
             app.handle(AppEvent::ClientMsg(id, msg));
         }
-        app.client_mut(id).unwrap().ssh_client = None;
         app.mode = crate::app::Mode::Inbox(0);
         let (tell, marks) = std::sync::mpsc::channel();
         let mut read = end.try_clone().unwrap();
@@ -1182,18 +1182,21 @@ mod tests {
         drop(one.end);
     }
 
-    /// An older client does not confirm what it wrote, and one behind an ssh
-    /// login does not know whether it arrived.
+    /// An older client does not confirm what it wrote, and one in an ssh
+    /// login or behind a phone does not know whether it arrived. One that came
+    /// here over ssh itself (`--host`) does.
     #[test]
     fn a_terminal_that_proves_nothing_has_no_keys() {
-        for (marks, ssh, keys) in [
-            (true, None, true),
-            (false, None, false),
-            (true, Some("x"), false),
+        for (marks, in_sight, keys) in [
+            (true, true, true),
+            (false, true, false),
+            (true, false, false),
         ] {
             let (mut app, _asks) = looked_at("no-proof", "touch a");
             let one = terminal(&mut app, marks, true);
-            app.client_mut(one.id).unwrap().ssh_client = ssh.map(str::to_owned);
+            let client = app.client_mut(one.id).unwrap();
+            client.caps.in_sight = in_sight;
+            client.ssh_client = Some("x".into());
             app.render(true);
             assert_eq!(app.client_mut(one.id).unwrap().leave.is_some(), keys);
             app.inbox_keys = keys;

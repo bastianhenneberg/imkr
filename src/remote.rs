@@ -4388,6 +4388,32 @@ fn terminal(mut stream: TcpStream, here: &Here, request: &HttpRequest) -> std::i
     Ok(())
 }
 
+/// The client that shows `session` in a pty for a browser.
+fn client_for_a_browser(
+    exe: &Path,
+    session: &str,
+    host: Option<&str>,
+) -> portable_pty::CommandBuilder {
+    let mut cmd = portable_pty::CommandBuilder::new(exe);
+    if let Some(host) = host {
+        cmd.args(["--host", host]);
+    }
+    cmd.args(["-s", session]);
+    cmd.env("TERM", "xterm-256color");
+    cmd.env("COLORTERM", "truecolor");
+    // What it writes is read here at once, whatever the browser gets.
+    cmd.env(crate::surface::RELAYED, "1");
+    // The session asked for, not the one this process was started from.
+    cmd.env_remove("IMKR_SOCKET");
+    cmd.env_remove("IMKR_SESSION");
+    // Nor a pane of it: the phone's view is no client nested in one.
+    cmd.env_remove("IMKR_PANE");
+    if let Some(home) = std::env::var_os("HOME") {
+        cmd.cwd(home);
+    }
+    cmd
+}
+
 /// A whole session in the browser: `imkr` itself, as a client in a pty of
 /// this process, so that the prefix, the sidebar and every window work as
 /// in a terminal. Output and input as with a pane; a text message
@@ -4398,7 +4424,7 @@ fn attach(
     here: &Here,
     request: &HttpRequest,
 ) -> std::io::Result<()> {
-    use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+    use portable_pty::{PtySize, native_pty_system};
     use tungstenite::Message;
     let text = |value: serde_json::Value| Message::text(value.to_string());
     let session = request.query.get("session").cloned().unwrap_or_default();
@@ -4423,21 +4449,7 @@ fn attach(
             None => {}
         }
         let pair = native_pty_system().openpty(size)?;
-        let mut cmd = CommandBuilder::new(crate::protocol::own_exe()?);
-        if let Some(host) = host {
-            cmd.args(["--host", host]);
-        }
-        cmd.args(["-s", &session]);
-        cmd.env("TERM", "xterm-256color");
-        cmd.env("COLORTERM", "truecolor");
-        // The session asked for, not the one this process was started from.
-        cmd.env_remove("IMKR_SOCKET");
-        cmd.env_remove("IMKR_SESSION");
-        // Nor a pane of it: the phone's view is no client nested in one.
-        cmd.env_remove("IMKR_PANE");
-        if let Some(home) = std::env::var_os("HOME") {
-            cmd.cwd(home);
-        }
+        let cmd = client_for_a_browser(&protocol::own_exe()?, &session, host.map(String::as_str));
         let child = pair.slave.spawn_command(cmd)?;
         drop(pair.slave);
         let reader = pair.master.try_clone_reader()?;
@@ -4558,6 +4570,17 @@ fn attach(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// It confirms what it wrote to a pty that is read here, not what the
+    /// phone got.
+    #[test]
+    fn the_client_for_a_browser_says_that_it_is_relayed() {
+        for host in [None, Some("server")] {
+            let cmd = client_for_a_browser(Path::new("imkr"), "one", host);
+            assert!(cmd.get_env(crate::surface::RELAYED).is_some());
+            assert!(cmd.get_env("IMKR_PANE").is_none());
+        }
+    }
 
     /// A machine one session reached and another did not shows as
     /// reached, once, whichever session answered first.
