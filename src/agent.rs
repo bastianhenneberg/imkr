@@ -371,6 +371,10 @@ pub fn codex_dialog(screen: &crate::term::Parser) -> Option<String> {
 /// What Codex writes as long as a turn of its runs.
 const CODEX_RUNS: &str = "esc to interrupt";
 
+/// The same when something not sent stands in its input line. `esc to
+/// interrupt` comes after it, where there is room.
+const CODEX_QUEUES: &str = "tab to queue";
+
 /// Whether Codex's screen says that its turn still runs: in the row right
 /// above its input line (`Working (5s • esc to interrupt)`), or, while an
 /// answer comes in, at the start of the last status row below it. Nowhere
@@ -378,7 +382,9 @@ const CODEX_RUNS: &str = "esc to interrupt";
 /// session's title in the status, which is the first prompt.
 ///
 /// Measured with Codex 0.175 at 30, 48 and 200 columns. Both are gone once
-/// the turn is over or interrupted.
+/// the turn is over or interrupted. While a list (`/`, `@`) or the help (`?`)
+/// is open in a pause of the answer, nothing on the screen says that the
+/// turn runs, and it is not seen here.
 pub fn codex_works(screen: &crate::term::Parser) -> bool {
     let (_, cols) = screen.size();
     let rows: Vec<String> = screen.rows(0, cols).collect();
@@ -391,11 +397,11 @@ pub fn codex_works(screen: &crate::term::Parser) -> bool {
         .iter()
         .rfind(|row| !blank(row))
         .map_or("", |row| row.trim_start());
+    let hint = hint.strip_prefix("← for agents · ").unwrap_or(hint);
     above.is_some_and(|row| codex_clock(row))
-        || hint
-            .strip_prefix("← for agents · ")
-            .unwrap_or(hint)
-            .starts_with(CODEX_RUNS)
+        || [CODEX_RUNS, CODEX_QUEUES]
+            .iter()
+            .any(|runs| hint.starts_with(runs))
 }
 
 /// Whether `row` is the one in which Codex counts the time of its turn:
@@ -873,6 +879,27 @@ mod tests {
                 include_str!("fixtures/codex-0.175.0/command-200.txt"),
                 200,
             ),
+            // Something not sent stands in the input line.
+            (
+                "draft-30",
+                include_str!("fixtures/codex-0.175.0/draft-30.txt"),
+                30,
+            ),
+            (
+                "draft-48",
+                include_str!("fixtures/codex-0.175.0/draft-48.txt"),
+                48,
+            ),
+            (
+                "draft-200",
+                include_str!("fixtures/codex-0.175.0/draft-200.txt"),
+                200,
+            ),
+            (
+                "bang-30",
+                include_str!("fixtures/codex-0.175.0/bang-30.txt"),
+                30,
+            ),
         ] {
             assert!(at(screen, cols), "{name}");
         }
@@ -892,6 +919,16 @@ mod tests {
             (
                 "interrupted-200",
                 include_str!("fixtures/codex-0.175.0/interrupted-200.txt"),
+                200,
+            ),
+            (
+                "idle-draft-30",
+                include_str!("fixtures/codex-0.175.0/idle-draft-30.txt"),
+                30,
+            ),
+            (
+                "idle-draft-200",
+                include_str!("fixtures/codex-0.175.0/idle-draft-200.txt"),
                 200,
             ),
         ] {
