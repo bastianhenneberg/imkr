@@ -287,10 +287,12 @@ class Client:
         return False
 
     def answer(self, key):
-        """Presses `key` once what stands there was there to read."""
+        """Presses `key` once what stands there was there to read, and waits for what is said to it."""
         time.sleep(1.5)
+        said = lambda: self.screen().splitlines()[-1]
+        before = said()
         self.press(key)
-        time.sleep(.3)
+        until(lambda: 'sent' in said() and said() != before, 3)
         return self.screen()
 
 
@@ -317,7 +319,7 @@ def yes():
     agent = Agent('yes')
     check(client.inbox('│ touch made-yes'), 'yes: the command stands in the inbox', client.screen())
     client.press('C-y')
-    time.sleep(.3)
+    until(lambda: 'only just now' in client.screen(), 3)
     shown = client.screen()
     check('only just now' in shown and not agent.made(), 'yes: a key pressed too early does nothing', shown)
     check(KEYS in shown and 'the agent says: Runs the probe' in shown, 'yes: its keys and the agent\'s words', shown)
