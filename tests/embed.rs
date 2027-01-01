@@ -856,3 +856,57 @@ fn no_session_takes_the_place_of_a_file_of_imkr() {
     );
     assert!(imkr(&["-s", "default", "rename-session", "work"]).0);
 }
+
+/// What a paired machine did not take stays this one's change: remembered as
+/// shared, its old value came back here with the next sync.
+#[test]
+fn a_sync_keeps_what_the_other_machine_left_out() {
+    let (here, there) = (World::new("sync-here"), World::new("sync-there"));
+    let command = there.command("imkr");
+    let vars = command.get_envs().map(|(key, value)| {
+        let (key, value) = (key.to_str().unwrap(), value.unwrap().to_str().unwrap());
+        format!("'{key}={value}'")
+    });
+    let env = vars.collect::<Vec<_>>().join(" ");
+    // Logged in as a paired machine is.
+    here.fake(
+        "ssh",
+        &format!(
+            "if [ \"$1\" = -G ]; then exit 1; fi\nfor last; do :; done\n\
+             exec /usr/bin/env -i {env} IMKR_GATED=abc /bin/sh -c \"$last\""
+        ),
+    );
+    let bin = there.root.join("home/.local/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_imkr"), bin.join("imkr")).unwrap();
+    let config = |world: &World| world.root.join("config.toml");
+    let text = |world: &World| std::fs::read_to_string(config(world)).unwrap();
+    let sync = || {
+        let out = here
+            .command(env!("CARGO_BIN_EXE_imkr"))
+            .args(["settings", "sync", "other", "--yes"])
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned();
+        assert!(out.status.success(), "{said}");
+        said
+    };
+    let old = "notifications = \"off\"\nimages = true\n[push]\nntfy = \"https://old.example/x\"\n";
+    for world in [&here, &there] {
+        std::fs::write(config(world), old).unwrap();
+    }
+    assert!(sync().contains("the same"));
+    let new = old.replace("old.example", "new.example");
+    std::fs::write(config(&here), new.replace("= true", "= false")).unwrap();
+    for _ in 0..2 {
+        let said = sync();
+        assert!(said.contains("left out push:"), "{said}");
+        assert!(text(&here).contains("new.example"), "{said}");
+        let there = text(&there);
+        assert!(there.contains("old.example"), "{there}");
+        assert!(there.contains("images = false"), "{there}");
+    }
+    // Started there, it takes it: what differs is that machine's to fetch.
+    std::fs::write(config(&there), text(&here)).unwrap();
+    assert!(sync().contains("the same"));
+}

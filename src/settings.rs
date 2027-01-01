@@ -28,6 +28,30 @@ pub const LOCAL_KEYS: &[&str] = &[
     "revive_at_boot",
 ];
 
+/// The only config keys a paired machine may bring by itself
+/// (`leave_commands`): how imkr looks and what its keys do. Not one that runs
+/// a command, picks a program or an account, names an address, or says what
+/// goes to whom: it would act here later, in the user's name. A new key stays
+/// out until it stands here.
+const GATED_KEYS: &[&str] = &[
+    "bars",
+    "images",
+    "marks_on_alt",
+    "nerd_font",
+    "new_agent_in",
+    "notes_at",
+    "own_window_per_client",
+    "renumber_windows",
+    "session_banner",
+    "session_banner_at",
+    "sessions_on_start",
+    "shared_borders",
+    "sidebar",
+    "spacing",
+    "theme",
+    "which_key",
+];
+
 /// The config, as an item's path, whatever the file is called here.
 const CONFIG: &str = "config.toml";
 const LAYOUTS: &str = "layouts.json";
@@ -200,6 +224,14 @@ pub fn allowed(path: &str) -> bool {
         && !name.starts_with('.')
         && !name.contains(['/', '\\'])
         && name != ".toml"
+}
+
+/// Refuses an item that is no settings file, before its path is used.
+fn refuse_others(item: &Item) -> Result<()> {
+    if !allowed(&item.path) {
+        bail!("refusing to write {}: not a settings file", item.path);
+    }
+    Ok(())
 }
 
 /// What to copy between here (`local`) and another machine (`remote`),
@@ -439,6 +471,75 @@ pub fn leave_providers(items: &mut [Item]) -> Result<Vec<String>> {
     Ok(left_out)
 }
 
+/// Takes out of `items` what a paired machine may not bring by itself: of the
+/// config only `GATED_KEYS` come, the others stay as they are here, and
+/// plugins and templates with commands do not come. Returns what was left out,
+/// only what differs from here.
+pub fn leave_commands(items: &mut Vec<Item>) -> Result<Vec<String>> {
+    let config = crate::config::path()?;
+    let dir = config.parent().context("the config has no folder")?;
+    leave_commands_in(dir, &config, items)
+}
+
+fn leave_commands_in(dir: &Path, config: &Path, items: &mut Vec<Item>) -> Result<Vec<String>> {
+    let mut left_out = Vec::new();
+    let mut kept = Vec::new();
+    for mut item in std::mem::take(items) {
+        refuse_others(&item)?;
+        if item.path == CONFIG {
+            let here = if_there(fs::read_to_string(config), config)?.unwrap_or_default();
+            let (text, without) = only_gated_keys(&here, &item.text)?;
+            item.text = text;
+            left_out.extend(without);
+        } else if runs_commands(&item) {
+            let file = dir.join(&item.path);
+            if if_there(fs::read_to_string(&file), &file)?.as_ref() != Some(&item.text) {
+                left_out.push(item.path);
+            }
+            continue;
+        }
+        kept.push(item);
+    }
+    *items = kept;
+    Ok(left_out)
+}
+
+/// The config `here` with the `GATED_KEYS` of the one `there`, and the other
+/// keys that differ. Not a machine's own: they never travel.
+fn only_gated_keys(here: &str, there: &str) -> Result<(String, Vec<String>)> {
+    let theirs: toml::Table = there.parse().context("the config from there is not TOML")?;
+    let mine = parse("the config here", here)?;
+    let comes = |key: &str| GATED_KEYS.contains(&key);
+    let mut merged = mine.clone();
+    merged.retain(|key, _| !comes(key));
+    merged.extend(theirs.clone().into_iter().filter(|(key, _)| comes(key)));
+    let mut left_out: Vec<String> = mine
+        .keys()
+        .chain(theirs.keys())
+        .filter(|key| !comes(key) && !LOCAL_KEYS.contains(&key.as_str()))
+        .filter(|key| mine.get(*key) != theirs.get(*key))
+        .cloned()
+        .collect();
+    left_out.sort_unstable();
+    left_out.dedup();
+    Ok((toml::to_string(&merged)?, left_out))
+}
+
+/// Whether the settings file `item` runs commands once it is here: a plugin,
+/// or a template that starts something. One that cannot be read counts.
+fn runs_commands(item: &Item) -> bool {
+    if item.path.starts_with("plugins/") {
+        return true;
+    }
+    item.path.starts_with("templates/")
+        && toml::from_str::<crate::template::Template>(&item.text).map_or(true, |template| {
+            template
+                .windows
+                .iter()
+                .any(|w| w.command.is_some() || w.panes.iter().any(|p| p.command.is_some()))
+        })
+}
+
 /// Writes `items` here, each after a backup of the file it replaces, and
 /// keeps their age. The config keeps this machine's own keys. Returns the
 /// paths written.
@@ -465,9 +566,7 @@ fn apply_in(dir: &Path, config: &Path, items: &[Item]) -> Result<Vec<String>> {
     // Every text first: one that cannot be made leaves all files alone.
     let mut ready = Vec::new();
     for item in items {
-        if !allowed(&item.path) {
-            bail!("refusing to write {}: not a settings file", item.path);
-        }
+        refuse_others(item)?;
         let target = if item.path == CONFIG {
             config.to_path_buf()
         } else {
@@ -544,8 +643,46 @@ pub fn base(host: &str) -> Option<Vec<Item>> {
     serde_json::from_str(&text).ok()
 }
 
-/// Remembers the settings here as the state after a sync with `host`.
-pub fn remember_base(host: &str) -> Result<()> {
+/// What both have of `here` and `there`; where they differ, what both had
+/// before (`was`). Remembered as the state after a sync in which the other
+/// machine left something out: taken for shared, its old value would come
+/// back here next time as if changed there.
+pub fn agreed(here: Vec<Item>, there: &[Item], was: &[Item]) -> Vec<Item> {
+    let find = |items: &[Item], path: &str| items.iter().find(|i| i.path == path).cloned();
+    here.into_iter()
+        .filter_map(|mut item| {
+            let (theirs, before) = (find(there, &item.path), find(was, &item.path));
+            if item.path == CONFIG {
+                let (mine, theirs, before) = (
+                    shared_table(Some(&item)),
+                    shared_table(theirs.as_ref()),
+                    shared_table(before.as_ref()),
+                );
+                let mut both = toml::Table::new();
+                for key in mine.keys().chain(theirs.keys()).chain(before.keys()) {
+                    let value = if mine.get(key) == theirs.get(key) {
+                        mine.get(key)
+                    } else {
+                        before.get(key)
+                    };
+                    if let Some(value) = value {
+                        both.insert(key.clone(), value.clone());
+                    }
+                }
+                item.text = toml::to_string(&both).unwrap_or_default();
+                return Some(item);
+            }
+            // The lists of accounts may differ for good, see `plan`.
+            if item.path == ACCOUNTS || theirs.is_some_and(|t| t.text == item.text) {
+                return Some(item);
+            }
+            before
+        })
+        .collect()
+}
+
+/// Remembers `items` as the state after a sync with `host`.
+pub fn remember_base(host: &str, items: &[Item]) -> Result<()> {
     let file = base_file(host)?;
     if let Some(parent) = file.parent() {
         fs::create_dir_all(parent)?;
@@ -559,7 +696,7 @@ pub fn remember_base(host: &str) -> Result<()> {
         .truncate(true)
         .mode(0o600)
         .open(&file)?
-        .write_all(serde_json::to_string(&collect(true)?)?.as_bytes())?;
+        .write_all(serde_json::to_string(items)?.as_bytes())?;
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(&file, fs::Permissions::from_mode(0o600))?;
     Ok(())
@@ -584,6 +721,68 @@ fn base_file(host: &str) -> Result<std::path::PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A new setting does not come from a paired machine by itself. Whoever
+    /// adds one says here that it stays out, or why not in `GATED_KEYS`.
+    #[test]
+    fn every_setting_is_known_to_come_through_the_gate_or_not() {
+        let stays_out = [
+            "account_fallback",
+            "account_switch_at",
+            "agent_commands",
+            "brain_inbox",
+            "checkpoints",
+            "commands",
+            "default_agent",
+            "extra_agents",
+            "hooks",
+            "keeper_digest_after",
+            "keeper_pings_in_chat",
+            "keeper_reports_in_chat",
+            "keeper_waiting_after",
+            "notifications",
+            "plugin_catalogs",
+            "push",
+            "question_phrases",
+            "resume",
+            "resume_commands",
+            "revive_sessions",
+            "tell_keeper",
+            "tmux_shim",
+            "worktree",
+        ];
+        let source = include_str!("config.rs");
+        let config = source.split("pub struct Config {").nth(1).unwrap();
+        let mut fields: Vec<&str> = config
+            .split("\n}")
+            .next()
+            .unwrap()
+            .lines()
+            .filter_map(|line| line.strip_prefix("    pub ")?.split(':').next())
+            .filter(|field| *field != "unread")
+            .collect();
+        fields.sort_unstable();
+        let mut known = [GATED_KEYS, LOCAL_KEYS, &stays_out].concat();
+        known.sort_unstable();
+        assert_eq!(fields, known);
+
+        // Each is taken or left as its list says, one not known here as well.
+        for key in fields
+            .into_iter()
+            .chain(["from_a_newer_imkr", "web_listen"])
+        {
+            let there = format!("{key} = \"theirs\"\n");
+            let here = format!("{key} = \"mine\"\n");
+            let (comes, local) = (GATED_KEYS.contains(&key), LOCAL_KEYS.contains(&key));
+            let named = if comes || local { vec![] } else { vec![key] };
+            let (merged, left_out) = only_gated_keys(&here, &there).unwrap();
+            assert_eq!(merged.contains("theirs"), comes, "{key}: {merged}");
+            assert_eq!(left_out, named);
+            let (merged, left_out) = only_gated_keys("", &there).unwrap();
+            assert_eq!(merged.contains("theirs"), comes, "{key}: {merged}");
+            assert_eq!(left_out, named);
+        }
+    }
 
     /// Whether agents may drive this screen is each machine's own answer:
     /// a `computer_use = "on"` on a machine nobody sits at must never

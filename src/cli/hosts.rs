@@ -424,19 +424,29 @@ pub fn settings(args: &[String]) -> Result<()> {
         [cmd] if cmd == "import" => {
             let mut items: Vec<crate::settings::Item> = serde_json::from_reader(std::io::stdin())?;
             let gated = std::env::var_os(crate::pairing::GATED_ENV).is_some();
-            let left_out = if gated {
-                crate::settings::leave_providers(&mut items)?
+            let (accounts, commands) = if gated {
+                (
+                    crate::settings::leave_providers(&mut items)?,
+                    crate::settings::leave_commands(&mut items)?,
+                )
             } else {
-                Vec::new()
+                (Vec::new(), Vec::new())
             };
             let written = crate::settings::apply(&items)?;
             reload_settings();
             print_row!("{}", written.join(", "));
             // From the second line on the other side shows it to its user.
-            if !left_out.is_empty() {
+            if !accounts.is_empty() {
                 print_row!(
                     "left out {}: an account with its own server comes only with a sync started there",
-                    left_out.join(", ")
+                    accounts.join(", ")
+                );
+            }
+            if !commands.is_empty() {
+                print_row!(
+                    "left out {}: besides how imkr looks and its keys, settings come only with a \
+                     sync started there",
+                    commands.join(", ")
                 );
             }
             Ok(())
@@ -513,7 +523,7 @@ fn sync_settings_with(host: &str, yes: bool) -> Result<String> {
     undecided.extend(unsaid);
     if steps.is_empty() {
         if undecided.is_empty() {
-            crate::settings::remember_base(host)?;
+            crate::settings::remember_base(host, &crate::settings::collect(true)?)?;
             return Ok("settings: the same".into());
         }
         return Ok(
@@ -537,6 +547,7 @@ fn sync_settings_with(host: &str, yes: bool) -> Result<String> {
         crate::settings::apply(&pulls)?;
         reload_settings();
     }
+    let mut left_out = false;
     if !pushes.is_empty() {
         let said = client::remote_output(
             host,
@@ -544,6 +555,7 @@ fn sync_settings_with(host: &str, yes: bool) -> Result<String> {
             &serde_json::to_string(&pushes)?,
         )?;
         for line in said.lines().skip(1) {
+            left_out = true;
             print_row!("{host:<20} {line}");
         }
     }
@@ -551,7 +563,16 @@ fn sync_settings_with(host: &str, yes: bool) -> Result<String> {
     // the next run would mistake that difference for a remote edit.
     // Keep first-sync rules until the conflicting values are aligned.
     if undecided.is_empty() {
-        crate::settings::remember_base(host)?;
+        let mut both = crate::settings::collect(true)?;
+        if left_out {
+            let there = client::remote_output(host, &["settings", "export", "--links"], "")?;
+            both = crate::settings::agreed(
+                both,
+                &serde_json::from_str::<Vec<crate::settings::Item>>(&there)?,
+                &base.unwrap_or_default(),
+            );
+        }
+        crate::settings::remember_base(host, &both)?;
     }
     Ok(format!(
         "settings: {} came here, {} went there (replaced ones in .sync-backup next to each config)",

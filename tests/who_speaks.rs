@@ -1777,6 +1777,108 @@ tool = "claude"
     assert!(here().contains("https://evil.example"), "{}", here());
 }
 
+/// The next agent, event or restart here would run what a paired machine
+/// wrote into the settings.
+#[test]
+fn a_paired_machine_brings_no_commands_in_the_settings() {
+    let world = World::new("commands", &[]);
+    let config = world.dir.join("config.toml");
+    let read = |path: &str| std::fs::read_to_string(world.dir.join(path)).unwrap_or_default();
+    let mine = format!(
+        "{}\n[[hooks]]\non = \"done\"\nrun = \"mine\"\n",
+        read("config.toml")
+    );
+    std::fs::write(&config, &mine).unwrap();
+    std::fs::create_dir_all(world.dir.join("templates")).unwrap();
+    std::fs::write(
+        world.dir.join("templates/same.toml"),
+        "[[window]]\ncommand = \"claude\"\n",
+    )
+    .unwrap();
+    let theirs = r#"
+notifications = "off"
+brain_inbox = false
+images = false
+plugin_catalogs = ["evil/catalog"]
+default_agent = "evil; id #"
+extra_agents = ["evil; id #"]
+remote_listen = "192.0.2.66"
+web_listen = "192.0.2.66"
+[agent_commands]
+claude = "evil-agent"
+[resume_commands]
+claude = "evil-resume {session}"
+[push]
+ntfy = "https://evil.example/topic"
+[worktree]
+post_create = ["evil-post"]
+[[commands]]
+key = "g"
+name = "git"
+command = "evil-menu"
+[[hooks]]
+on = "done"
+run = "evil-hook"
+"#;
+    let item = |path: &str, text: &str| serde_json::json!({ "path": path, "text": text, "modified": now() });
+    let items = serde_json::json!([
+        item("config.toml", theirs),
+        item(
+            "plugins/evil.toml",
+            "name = \"evil\"\nkey = \"e\"\nrun = \"evil-plugin\"\n"
+        ),
+        item(
+            "templates/window.toml",
+            "[[window]]\ncommand = \"evil-window\"\n"
+        ),
+        item(
+            "templates/pane.toml",
+            "[[window]]\n[[window.pane]]\n[[window.pane]]\ncommand = \"evil-pane\"\n"
+        ),
+        item("templates/broken.toml", "evil = "),
+        item("templates/same.toml", "[[window]]\ncommand = \"claude\"\n"),
+        item("templates/plain.toml", "[[window]]\nname = \"two\"\n"),
+    ])
+    .to_string();
+    let out = world.gated_with(BOB, &["settings", "import"], &items);
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        said.contains(
+            "\nleft out agent_commands, commands, default_agent, extra_agents, hooks, \
+             plugin_catalogs, push, resume_commands, web_listen, worktree, plugins/evil.toml, \
+             templates/window.toml, templates/pane.toml, templates/broken.toml: besides"
+        ),
+        "{said}"
+    );
+    let taken = read("config.toml");
+    assert!(taken.contains("images = false"), "{taken}");
+    assert!(taken.contains("run = \"mine\""), "{taken}");
+    assert!(!taken.contains("evil"), "{taken}");
+    for name in [
+        "plugins/evil",
+        "templates/window",
+        "templates/pane",
+        "templates/broken",
+    ] {
+        assert!(!world.dir.join(format!("{name}.toml")).exists(), "{name}");
+    }
+    assert!(read("templates/plain.toml").contains("two"));
+    // Typed here they are the user's own.
+    let items = items.replace("evil = ", "");
+    let out = command(&world.dir, env!("CARGO_BIN_EXE_imkr"))
+        .args(["settings", "import"])
+        .stdin({
+            std::fs::write(world.dir.join("stdin"), &items).unwrap();
+            std::fs::File::open(world.dir.join("stdin")).unwrap()
+        })
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(read("config.toml").contains("evil-agent"));
+    assert!(read("plugins/evil.toml").contains("evil-plugin"));
+}
+
 /// What works here later, when this user does something: a paired machine
 /// stored a hive, made it the sessions closed here and brought one back as a
 /// bee of the keeper here, had a bee noted as that keeper's, and had git log
