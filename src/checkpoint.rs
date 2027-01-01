@@ -200,23 +200,53 @@ fn bare(path: &[u8]) -> &[u8] {
     path.strip_suffix(b"/").unwrap_or(path)
 }
 
-/// Those of `paths`, none of them in `commit`, which the `.gitignore` files
-/// of `commit` ignore.
-fn ignored_by(top: &Path, commit: &str, paths: &[Vec<u8>]) -> Result<Vec<Vec<u8>>> {
-    if paths.is_empty() {
+/// Everything in the tree of `commit`, as git lists it, see `entries`.
+fn listing(top: &Path, commit: &str) -> Result<Vec<u8>> {
+    git_bytes(top, None, &["ls-tree", "-r", "-z", commit].map(OsStr::new))
+}
+
+/// The entries of a `listing`, `MODE KIND ID<tab>PATH`, each with its path.
+fn entries(listing: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
+    paths_in(listing).filter_map(|entry| {
+        let tab = entry.iter().position(|b| *b == b'\t')?;
+        Some((entry, &entry[tab + 1..]))
+    })
+}
+
+/// The `.gitignore` files in a `listing`, as entries.
+fn rules_in(listing: &[u8]) -> Vec<&[u8]> {
+    let rules = entries(listing).filter(|(entry, path)| {
+        // git reads none that is a link.
+        entry.starts_with(b"100") && path.rsplit(|b| *b == b'/').next() == Some(b".gitignore")
+    });
+    rules.map(|(entry, _)| entry).collect()
+}
+
+/// Puts `new`, entries as in a listing, into `index`.
+fn put(top: &Path, index: &Scratch, new: &[&[u8]]) -> Result<()> {
+    let list = Scratch::list(&git_dir_of(top)?, new.iter().copied())?;
+    let mut put = command(top, Some(&index.0));
+    put.args(["update-index", "-z", "--index-info"]);
+    output_of(put.stdin(list.open()?), &[0]).map(drop)
+}
+
+/// Those of `paths` which the `.gitignore` files `rules` ignore.
+fn ignored_by(top: &Path, rules: &[&[u8]], paths: &[Vec<u8>]) -> Result<Vec<Vec<u8>>> {
+    if rules.is_empty() || paths.is_empty() {
         return Ok(Vec::new());
     }
     let git_dir = git_dir_of(top)?;
     // git takes a `.gitignore` from the index when it is not in the
-    // checkout and marked as left out on purpose. So: an empty checkout.
+    // checkout and marked as left out on purpose. So: an empty checkout,
+    // and nothing else in the index. git fails on a path that is inside a
+    // repository the index has.
     let index = Scratch::new(&git_dir);
-    git(top, Some(&index.0), &["read-tree", commit])?;
-    let rules = ["ls-files", "-z", "--", ":(glob)**/.gitignore"];
-    let rules = git_bytes(top, Some(&index.0), &rules.map(OsStr::new))?;
-    let rules = Scratch::list(&git_dir, paths_in(&rules))?;
+    put(top, &index, rules)?;
+    let all = git_bytes(top, Some(&index.0), &["ls-files", "-z"].map(OsStr::new))?;
+    let all = Scratch::list(&git_dir, paths_in(&all))?;
     let mut mark = command(top, Some(&index.0));
     mark.args(["update-index", "-z", "--skip-worktree", "--stdin"]);
-    output_of(mark.stdin(rules.open()?), &[0])?;
+    output_of(mark.stdin(all.open()?), &[0])?;
     let empty = Scratch::new(&git_dir);
     std::fs::create_dir(&empty.0).context("could not write in the git directory")?;
     let list = Scratch::list(&git_dir, paths.iter().map(Vec::as_slice))?;
@@ -257,16 +287,15 @@ fn now_beside(top: &Path, checkpoint: &Checkpoint) -> Result<Now> {
     )?;
     let of = of.split_whitespace().enumerate();
     for commit in of.filter(|(i, _)| *i != 1).map(|(_, commit)| commit) {
-        let ignored = ignored_by(top, commit, &new)?;
+        let ignored = ignored_by(top, &rules_in(&listing(top, commit)?), &new)?;
         if !ignored.is_empty() {
             rules.push(commit.to_owned());
             left.extend(ignored);
         }
     }
     if !left.is_empty() {
-        let list = ["ls-tree", "-r", "-z", "--name-only", &checkpoint.commit];
-        let held = git_bytes(top, None, &list.map(OsStr::new))?;
-        let held: HashSet<&[u8]> = paths_in(&held).collect();
+        let held = listing(top, &checkpoint.commit)?;
+        let held: HashSet<&[u8]> = entries(&held).map(|(_, path)| path).collect();
         left.retain(|path| !held.contains(bare(path)));
     }
     Ok(Now {
@@ -274,6 +303,34 @@ fn now_beside(top: &Path, checkpoint: &Checkpoint) -> Result<Now> {
         left,
         rules,
     })
+}
+
+/// Puts into `index` what the tree `now` has where `commit` has a repository
+/// inside this one. Of that one it has the commit id alone, so it cannot
+/// bring it back, and says nothing about files that are there since.
+fn keep_repositories(top: &Path, index: &Scratch, commit: &str, now: &str) -> Result<()> {
+    let held = listing(top, commit)?;
+    let repositories = entries(&held).filter(|(entry, _)| entry.starts_with(REPOSITORY));
+    let repositories: HashSet<&[u8]> = repositories.map(|(_, path)| path).collect();
+    if repositories.is_empty() {
+        return Ok(());
+    }
+    // An entry without a mode takes the path out. Before the others: git
+    // has no path next to one below it.
+    let out = |path: &&[u8]| [b"0 ", "0".repeat(commit.len()).as_bytes(), b"\t", path].concat();
+    let out: Vec<Vec<u8>> = repositories.iter().map(out).collect();
+    let mut new: Vec<&[u8]> = out.iter().map(Vec::as_slice).collect();
+    let now = listing(top, now)?;
+    let inside = |path: &[u8]| {
+        let mut folders = Path::new(OsStr::from_bytes(path)).ancestors();
+        folders.any(|at| repositories.contains(at.as_os_str().as_bytes()))
+    };
+    new.extend(
+        entries(&now)
+            .filter(|(_, path)| inside(path))
+            .map(|(entry, _)| entry),
+    );
+    put(top, index, &new)
 }
 
 fn tree_of(top: &Path, commit: &str) -> Result<String> {
@@ -542,17 +599,18 @@ impl Restore {
         let top = top_of(dir)?;
         refuse_half_done(&top)?;
         let now = now_beside(&top, checkpoint)?;
-        let then = if paths.is_empty() {
-            tree_of(&top, &checkpoint.commit)?
+        let index = Scratch::new(&git_dir_of(&top)?);
+        if paths.is_empty() {
+            git(&top, Some(&index.0), &["read-tree", &checkpoint.commit])?;
         } else {
-            let index = Scratch::new(&git_dir_of(&top)?);
             git(&top, Some(&index.0), &["read-tree", &now.tree])?;
             let source = format!("--source={}", checkpoint.commit);
             let mut args = vec!["--literal-pathspecs", "restore", "--staged", &source, "--"];
             args.extend(paths.iter().map(String::as_str));
             git(dir, Some(&index.0), &args)?;
-            git(&top, Some(&index.0), &["write-tree"])?
-        };
+        }
+        keep_repositories(&top, &index, &checkpoint.commit, &now.tree)?;
+        let then = git(&top, Some(&index.0), &["write-tree"])?;
         refuse_to_overwrite(&top, &now.tree, &then)?;
         let changes = changed(&top, &now.tree, &then)?;
         let changes = changes.iter().filter(|entry| entry.file).map(|entry| {
@@ -782,14 +840,10 @@ fn not_held_in(top: &Path, at: &Path, held: &impl Fn(&Path) -> bool) -> Option<P
 /// of which `now` has only the commit id.
 fn refuse_to_overwrite(top: &Path, now: &str, then: &str) -> Result<()> {
     let changed = changed(top, now, then)?;
-    let listed = git_bytes(top, None, &["ls-tree", "-r", "-z", now].map(OsStr::new))?;
-    // `MODE KIND ID<tab>PATH`, true for a repository.
-    let held: HashMap<&[u8], bool> = listed
-        .split(|b| *b == 0)
-        .filter_map(|entry| {
-            let tab = entry.iter().position(|b| *b == b'\t')?;
-            Some((&entry[tab + 1..], entry.starts_with(REPOSITORY)))
-        })
+    let listed = listing(top, now)?;
+    // True for a repository.
+    let held: HashMap<&[u8], bool> = entries(&listed)
+        .map(|(entry, path)| (path, entry.starts_with(REPOSITORY)))
         .collect();
     let in_use = |path: &Path| {
         std::fs::read_dir(top.join(path)).is_ok_and(|mut files| files.next().is_some())
@@ -1377,6 +1431,40 @@ mod tests {
         let id = ["-c", "user.name=t", "-c", "user.email=t@t"];
         inner(&[&id[..], &["commit", "-q", "--allow-empty", "-m", "inner"]].concat());
         assert!(plan(&[]).changes.iter().all(|line| !line.contains("lib")));
+    }
+
+    /// Its `.git` taken away since, so that its files belong to this one:
+    /// a checkpoint from before knows nothing of them, and they stay.
+    #[test]
+    fn a_repository_inside_that_is_none_any_more_blocks_nothing() {
+        let repo = Repo::new("none-any-more");
+        repo.write("a.txt", "two\n");
+        repository_inside(&repo, "lib");
+        repo.turn("api-1");
+        fs::remove_dir_all(repo.0.join("lib/.git")).unwrap();
+        repo.write("lib/deep/new.txt", "new\n");
+        for paths in [&["a.txt"][..], &[]] {
+            repo.write("a.txt", "three\n");
+            let plan = repo.plan("1", paths).unwrap();
+            assert_eq!(plan.changes, ["changes      a.txt"]);
+            let before = plan.run().unwrap();
+            assert_eq!(repo.read("a.txt").as_deref(), Some("two\n"));
+            assert!(repo.read("lib/work.txt").is_some());
+            assert!(repo.read("lib/deep/new.txt").is_some());
+            repo.restore(&before).unwrap();
+            assert_eq!(repo.read("a.txt").as_deref(), Some("three\n"));
+        }
+        // Gone: no empty folder in its place.
+        fs::remove_dir_all(repo.0.join("lib")).unwrap();
+        repo.write("a.txt", "three\n");
+        repo.restore("1").unwrap();
+        assert!(!repo.0.join("lib").exists());
+        // Now a file, and committed here.
+        repo.write("lib", "a file\n");
+        repo.git(&["add", "."]);
+        repo.git(&["commit", "-qm", "lib is a file"]);
+        repo.restore("1").unwrap();
+        assert_eq!(repo.read("lib").as_deref(), Some("a file\n"));
     }
 
     /// A repository of its own in `lib`, with a file it does not know.

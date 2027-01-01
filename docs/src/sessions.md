@@ -162,7 +162,8 @@ A restore changes files, never the branch, the index or a commit, and loses noth
   a file that only the newer one names is a new file for git: the next commit, or checkpoint after
   a turn, takes it in.
 - The same for a folder that is a git repository of its own: a checkpoint holds only which commit
-  it was at. It is never moved or removed, and neither is a submodule.
+  it was at. It is never moved or removed, and neither is a submodule. If it is no repository any
+  more, its files stay as they are too.
 
 Files come back the way git keeps them: of the permissions only whether a file can be run, so one
 that only you could read may be readable for others afterwards, and line ends as your
