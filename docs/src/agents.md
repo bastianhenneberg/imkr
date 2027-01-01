@@ -862,6 +862,64 @@ A transcript holds whatever the agent read, secrets included. Whoever may read a
 its conversation: your own account, your [paired machines](machines.md) and your
 [paired phones](phone.md). It goes to them through ssh or the apps' TLS port like the pane does.
 
+### Allowing a command from the inbox
+
+When Claude Code in a pane of this session asks whether it may run a command, `Ctrl+B i` shows the
+whole command, and two keys answer it: **Ctrl+Y** allows it once, **Ctrl+N** denies it. The dialog
+in the terminal stays as it is, and whoever answers first decides. This needs the hooks of this
+version: run `imkr hooks --install` once more, agents started after that use them.
+
+```
+╭ ◆ 2 api › claude ─────────────────────────────────╮
+│ may it use Bash, this once:                       │
+│ │ npm test -- --run                               │
+│ ended after 120 s                                 │
+│ the agent says: Runs the tests                    │
+│ › Ctrl+Y allow once · Ctrl+N deny · Enter go there│
+╰───────────────────────────────────────────────────╯
+```
+
+imkr never decides by itself, and a key answers only the one request that stands there:
+
+- The command is there from end to end. Each line of it begins with `│`, and a row that goes on with
+  the one above with `↪`. Characters that would hide or turn something around are written out, also
+  a blank that is no space to the shell. What the agent says it is for is marked as its own words.
+- What else the dialog says stands below it, such as a warning of Claude Code's that an invisible
+  space can hide what the command does.
+- If the box has no room for all of this, if the dialog is taller than its pane, so that a part of it
+  is off the screen, or if the command was too long to keep, there are no keys: answer it in the
+  terminal. Nor if the command draws lines like the dialog's own, or if the dialog shows more than
+  the first line of what it is for: then imkr cannot tell the agent's words from the dialog's.
+- The dialog on the pane's screen is for exactly this command, checked again when the key is
+  pressed. Of two requests for the same command neither can be answered here.
+- It has stood in the inbox of the terminal the key is pressed in for a second, counted from when
+  that terminal confirmed it: a key meant for what was there before does nothing, nor one held down.
+  A terminal that cannot confirm it has no keys: with an older imkr, or where a program reads what
+  imkr writes and passes it on, as in an ssh login, in a pane of imkr and in the whole session on a
+  phone. `imkr --host` does confirm it.
+- Nothing went into the pane since it asked, by hand, by `imkr send` or from a phone. Then it is
+  being answered there.
+
+After the key imkr says *sent*. That the agent took the answer is known once its transcript notes
+it, as the terminal may have been faster. `imkr mail` keeps both, with the terminal the answer came
+from, the request and the command:
+
+```
+14:02  ⚿ pane 2: allow once sent, request 67ec221bd0ac9c6f, by the user at laptop: may it use Bash: `npm test -- --run` (Runs the tests)
+14:02  ⚿ pane 2: allowed, request 67ec221bd0ac9c6f, by the user at laptop: may it use Bash: `npm test -- --run` (Runs the tests)
+```
+
+Everything else is answered in the terminal as before: changed files, pages to fetch, tools of MCP
+servers, "don't ask again", what a subagent asks, Codex, and agents of other sessions and machines.
+There is no command, MCP tool or request on the socket to allow something: an agent could use it to
+allow itself what it asks for. That is a control, not a wall: a program that runs as you can open a
+terminal with imkr in it and press keys there, as it can change Claude Code's settings.
+
+A request waits at most ten minutes, then only its dialog is left. So it is after `imkr update`.
+`claude -p`, which has no dialog, does not wait for imkr at all. What imkr cannot tell: that its
+terminal is tmux, or another program that passes it on, shown elsewhere over a slow line.
+Checked with Claude Code 2.1.357.
+
 ### Who works for whom
 
 When an agent hands work to others with `imkr msg`, `Ctrl+B O` shows it: each pane that sent

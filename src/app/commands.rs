@@ -207,6 +207,7 @@ impl App {
             Command::Questions => self.open_questions(&protocol::session_name()),
             Command::Inbox => {
                 self.inbox_answer.clear();
+                self.show_leave(None);
                 self.inbox_on = self.inbox_items().0.first().map(|(_, _, id)| id.clone());
                 self.mode = Mode::Inbox(0);
             }

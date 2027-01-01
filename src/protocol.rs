@@ -91,6 +91,10 @@ pub struct Caps {
     /// Answers `ServerMsg::Mark`. Clients from before would end at one.
     #[serde(default)]
     pub marks: bool,
+    /// What it answers a mark for is in front of its user then, see
+    /// `Surface::in_sight`. Clients that do not say so prove nothing.
+    #[serde(default)]
+    pub in_sight: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1030,6 +1034,24 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         terminals: Vec<CodexTerminal>,
     },
+    /// An agent's hook asks for the user's leave (`PermissionRequest`) and
+    /// waits on this connection for `{"allow": bool}`. `{"allow": null}`:
+    /// nobody answers here, the agent's own dialog goes on. So does an older
+    /// server, by hanging up.
+    AskLeave {
+        pane: PaneId,
+        /// As in `Status`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent: Option<String>,
+        asks: crate::conversation::Asks,
+        /// When its command would be ended, in milliseconds: the one thing it
+        /// is given that `asks` does not tell.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeout: Option<u64>,
+        /// The kind of subagent that asks, `None` for the agent itself.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        subagent: Option<String>,
+    },
 }
 
 /// A Codex on a terminal, for `Request::CodexTurn`.
@@ -1575,6 +1597,10 @@ pub enum MailWhat {
     /// keeper's conversation — there the pings buried the questions the
     /// user still had to answer.
     Status,
+    /// What the user said, in imkr, to a command an agent asked leave for:
+    /// `why` is whether that was sent or taken, `peer` where they sat,
+    /// `text` the command.
+    Leave,
 }
 
 /// A bee's stop that went to its keeper's board instead of into its
@@ -1924,6 +1950,7 @@ mod tests {
                 banner_at: crate::config::BannerAt::Top,
                 client: Some("0123456789ab".into()),
                 marks: true,
+                in_sight: true,
             }),
             ClientMsg::Marked(70_000),
             ClientMsg::Request(Request::Status {

@@ -105,6 +105,12 @@ impl Pace {
         mark
     }
 
+    /// Whether the client has not confirmed `mark` yet, by itself or with a
+    /// later one.
+    pub(super) fn waits_for(&self, mark: u32) -> bool {
+        self.unconfirmed.iter().any(|p| p.mark == mark)
+    }
+
     /// The client has written all up to `mark`. One that is not on the way
     /// (to the server before an update) says nothing.
     pub(super) fn confirmed(&mut self, mark: u32, now: Instant) {

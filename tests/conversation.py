@@ -280,7 +280,8 @@ def run(binary):
             tell(bee, 'ASK TWO about four')
             asks = until(lambda: talk(bee).get('asks'), 10)
             check('of two that ask at once it is the one in the dialog', asks == {
-                'kind': 'permission', 'tool': 'Bash', 'title': 'Clean up', 'input': 'rm -r build', 'cut': 0}, asks)
+                'kind': 'permission', 'tool': 'Bash', 'title': 'Clean up', 'input': 'rm -r build', 'command_at': 0,
+                'cut': 0}, asks)
 
             def keeper_heard():
                 raw = (root / 'keeper' / 'raw')

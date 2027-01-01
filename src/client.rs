@@ -1534,6 +1534,7 @@ fn caps(client: &Client) -> Caps {
         banner_at: crate::config::BannerAt::Middle,
         client: Some(client.id.clone()),
         marks: true,
+        in_sight: client.surface.in_sight(),
     }
 }
 
@@ -2882,7 +2883,7 @@ fn spawn_server(
     // would take itself for that agent's child and stop saving transcripts.
     // The panes' shells set the user's own variables again.
     for (name, _) in std::env::vars_os() {
-        if is_agent_session_var(&name.to_string_lossy()) {
+        if is_agent_session_var(&name.to_string_lossy()) || name == crate::surface::RELAYED {
             cmd.env_remove(&name);
         }
     }
@@ -3173,6 +3174,7 @@ pub(crate) mod tests {
         answers: Mutex<Vec<&'static str>>,
         questions: Mutex<Vec<String>>,
         opened: Mutex<Vec<String>>,
+        in_sight: bool,
     }
 
     impl Surface for Asked {
@@ -3189,10 +3191,13 @@ pub(crate) mod tests {
             Ok((80, 24))
         }
         fn cell(&self) -> Option<(u16, u16)> {
-            unreachable!()
+            None
         }
         fn graphics(&self) -> bool {
-            unreachable!()
+            false
+        }
+        fn in_sight(&self) -> bool {
+            self.in_sight
         }
         fn next_event(&self) -> io::Result<Event> {
             unreachable!()
@@ -3206,6 +3211,18 @@ pub(crate) mod tests {
         }
         fn open_url(&self, url: &str) {
             self.opened.lock_ok().push(url.to_owned());
+        }
+    }
+
+    /// A yes counts only from a client that says so.
+    #[test]
+    fn a_client_says_whether_its_surface_is_in_sight() {
+        for in_sight in [true, false] {
+            let surface = Arc::new(Asked {
+                in_sight,
+                ..Asked::default()
+            });
+            assert_eq!(caps(&Client::new(surface, None, "one")).in_sight, in_sight);
         }
     }
 

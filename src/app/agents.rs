@@ -224,6 +224,8 @@ impl App {
             self.unseen.remove(&self.ws.focus);
         }
         self.agents = seen;
+        // By the states just seen: a request may have come since the last look.
+        self.check_approvals();
     }
 
     /// `Ctrl+B k`: a new window with an agent. With more than one account

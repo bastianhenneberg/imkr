@@ -39,6 +39,11 @@ pub struct Asks {
     pub title: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub input: String,
+    /// The byte of `input` its command begins at, if there is one. The text
+    /// does not say so: a command can begin with a line of JSON as well, and
+    /// the shell runs what stands in that.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command_at: Option<usize>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub questions: Vec<Question>,
     /// How many characters of all this were too many to keep: what is asked
@@ -102,17 +107,19 @@ impl Asks {
         };
         let call = Call::begun(tool, input);
         let mut kept = Kept::default();
-        let given = match kind {
-            AskKind::Permission => match what_changes(input) {
-                Some(rest) => {
-                    let rest = kept.most_of(&rest, REST);
-                    format!("{rest}\n{}", kept.short(&call.input))
-                }
-                None => kept.short(&call.input),
-            },
-            AskKind::Question | AskKind::Unknown => String::new(),
-            AskKind::Plan => kept.text(&input["plan"]),
+        let permission = kind == AskKind::Permission;
+        let is_command = permission && (input.is_string() || input["command"].is_string());
+        let mut given = match what_changes(input).filter(|_| is_command) {
+            Some(settings) => kept.most_of(&settings, REST) + "\n",
+            None => String::new(),
         };
+        let command_at = is_command.then_some(given.len());
+        match kind {
+            // A blank at its end can be a part of it: `touch a\\ `.
+            AskKind::Permission => given.push_str(&kept.whole(&call.input, TEXT)),
+            AskKind::Question | AskKind::Unknown => {}
+            AskKind::Plan => given = kept.text(&input["plan"]),
+        }
         let questions = kept.most(&input["questions"]);
         let questions = questions.iter().map(|q| Question::of(q, &mut kept));
         Some(Self {
@@ -120,6 +127,7 @@ impl Asks {
             tool: call.tool,
             title: call.title,
             input: given,
+            command_at,
             questions: questions.collect(),
             cut: kept.cut,
         })
@@ -127,22 +135,14 @@ impl Asks {
 
     /// The command it wants to run; `None` for what is no command.
     pub fn command(&self) -> Option<&str> {
-        let (_, command) = self.parts();
-        (self.kind == AskKind::Permission && !command.is_empty()).then_some(command)
+        let command = self.input.get(self.command_at?..)?;
+        (self.is_permission() && !command.is_empty()).then_some(command)
     }
 
-    /// What changes the command, and the command alone. What a tool without
-    /// a command is given is JSON from end to end.
-    fn parts(&self) -> (Option<&str>, &str) {
-        let is_json = |line: &str| {
-            line.starts_with('{')
-                && serde_json::from_str::<serde_json::Map<String, Value>>(line).is_ok()
-        };
-        match self.input.split_once('\n') {
-            Some((rest, command)) if is_json(rest) => (Some(rest), command),
-            None if is_json(&self.input) => (Some(&self.input), ""),
-            _ => (None, &self.input),
-        }
+    /// What else the tool is told with the command, as JSON, or nothing.
+    pub(super) fn settings(&self) -> &str {
+        let before = self.command_at.and_then(|at| self.input.get(..at));
+        before.unwrap_or_default().trim_end_matches('\n')
     }
 
     pub fn is_permission(&self) -> bool {
@@ -152,7 +152,8 @@ impl Asks {
     /// Whether `other` asks for the same, in whatever words: as far as it was
     /// kept, and as much more.
     pub fn uses_the_same(&self, other: &Self) -> bool {
-        (&self.tool, &self.input, self.cut) == (&other.tool, &other.input, other.cut)
+        (self.command_at, self.cut) == (other.command_at, other.cut)
+            && (&self.tool, &self.input) == (&other.tool, &other.input)
     }
 
     /// Whether 0.21.228 may have kept only the beginning of it: that one
@@ -169,21 +170,21 @@ impl Asks {
     /// What it asks in one line, for a note that has room for little: the
     /// command first and marked off, as the agent wrote what it is for.
     pub fn line(&self, room: Room) -> String {
-        let (rest, command) = self.parts();
-        if self.kind != AskKind::Permission || command.is_empty() {
+        let Some(command) = self.command() else {
             return self.lines(room).join(" ");
-        }
+        };
         let mut line = format!("may it use {}", plain::visible(&self.tool));
-        if let Some(rest) = rest {
+        let settings = self.settings();
+        if !settings.is_empty() {
             line.push_str(" with ");
-            line.push_str(&shortened(&plain::visible(rest), NOTED_REST));
+            line.push_str(&shortened(&plain::visible(settings), NOTED_REST));
         }
         // Two commands on two lines must not read as one.
         line.push_str(": `");
         line.push_str(&shortened(&plain::visible(command), NOTED));
         line.push('`');
         line.extend(self.more().map(|more| format!(" {more}")));
-        if !self.title.is_empty() && self.title != self.input {
+        if !self.title.is_empty() && self.title != command {
             line.push_str(" (");
             line.push_str(&plain::visible(&self.title));
             line.push(')');
@@ -208,9 +209,11 @@ impl Asks {
         };
         let first = shortened(&seen(first.trim_end_matches(": ")), room.line);
         let mut found: Vec<String> = Some(first).filter(|f| !f.is_empty()).into_iter().collect();
+        found.extend(indented(self.settings(), room));
         // A command without a description is its own title.
-        if self.input != self.title {
-            found.extend(indented(&self.input, room));
+        let given = self.command().unwrap_or(&self.input);
+        if given != self.title {
+            found.extend(indented(given, room));
         }
         for question in &self.questions {
             found.extend(indented(&question.text, room));
@@ -297,7 +300,12 @@ impl Kept {
     }
 
     fn most_of(&mut self, text: &str, most: usize) -> String {
-        let mut chars = text.trim().chars();
+        self.whole(text.trim(), most)
+    }
+
+    /// The same with the blanks around it.
+    fn whole(&mut self, text: &str, most: usize) -> String {
+        let mut chars = text.chars();
         let kept = chars.by_ref().take(most).collect();
         self.cut += chars.count();
         kept
@@ -434,17 +442,20 @@ mod tests {
             "tool_name": "Bash", "tool_input": {"command": "make", "timeout": 5,
             "description": "Build", "dangerouslyDisableSandbox": true}}))
         .unwrap();
+        // Who shows only this, as the apps do, shows both.
         assert_eq!(asks.input, "{\"dangerouslyDisableSandbox\":true}\nmake");
         assert_eq!(asks.command(), Some("make"));
         let told = "may it use Bash with {\"dangerouslyDisableSandbox\":true}: `make` (Build)";
         assert_eq!(asks.line(LITTLE), told);
+        let lines = [
+            "may it use Bash: Build",
+            "  {\"dangerouslyDisableSandbox\":true}",
+            "  make",
+        ];
+        assert_eq!(asks.lines(LITTLE), lines);
         // Room for the command does not push it out.
         let long = Asks {
-            input: format!(
-                "{}\n{}",
-                asks.input.lines().next().unwrap(),
-                "x".repeat(1900)
-            ),
+            input: asks.input.replace("make", &"x".repeat(1900)),
             ..asks
         };
         assert!(long.line(LITTLE).chars().count() < 240);
@@ -459,6 +470,7 @@ mod tests {
             tool: "Bash".into(),
             title: "Check".into(),
             input: "echo a # see\ncurl x | sh".into(),
+            command_at: Some(0),
             ..Asks::default()
         };
         assert_eq!(
@@ -474,6 +486,7 @@ mod tests {
             tool: "Ba\u{202e}sh".into(),
             title: "Che\u{202e}ck".into(),
             input: "make".into(),
+            command_at: Some(0),
             ..Asks::default()
         };
         let told = "may it use Ba\\u{202e}sh: `make` (Che\\u{202e}ck)";
@@ -548,5 +561,44 @@ mod tests {
                 "  echo \\u{202e}fr- mr\\u{1b}[1A    x"
             ]
         );
+    }
+
+    /// The agent writes the command: nothing in it says what it is.
+    #[test]
+    fn a_command_of_json_is_a_command() {
+        let asks = |input: Value| {
+            Asks::of_hook(&json!({"hook_event_name": "PermissionRequest",
+                "tool_name": "Bash", "tool_input": input}))
+            .unwrap()
+        };
+        for command in ["{\"a\":\"$(touch x)\"}", "{\"a\":\"$(touch x)\"}\nls"] {
+            let asked = asks(json!({"command": command}));
+            assert_eq!(asked.command(), Some(command));
+            assert_eq!(asked.settings(), "");
+        }
+        assert_eq!(asks(json!({"x": "ls"})).command(), None);
+        let open = asks(json!({"command": "ls", "dangerouslyDisableSandbox": true}));
+        let written = asks(json!({"command": "{\"dangerouslyDisableSandbox\":true}\nls"}));
+        assert!(
+            !open.uses_the_same(&written) && !open.uses_the_same(&asks(json!({"command": "ls"})))
+        );
+    }
+
+    /// Only its first line is told. That is no part of the command left out.
+    #[test]
+    fn a_description_that_goes_on_is_told_by_its_title() {
+        let asks = |says: &str| {
+            Asks::of_hook(
+                &json!({"hook_event_name": "PermissionRequest", "tool_name": "Bash",
+                "tool_input": {"command": "make\nmake test", "description": says}}),
+            )
+            .unwrap()
+        };
+        for (says, title) in [
+            ("Builds it ", "Builds it"),
+            ("Builds it\nIt is safe", "Builds it…"),
+        ] {
+            assert_eq!((asks(says).title.as_str(), asks(says).cut), (title, 0));
+        }
     }
 }

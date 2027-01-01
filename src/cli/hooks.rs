@@ -100,6 +100,22 @@ fn install_pi_extension(home: &Path) -> Result<Option<std::path::PathBuf>> {
     Ok(Some(path))
 }
 
+/// An entry of settings.json that runs `report` with `state` at `event`. A
+/// permission request waits there for the user's answer in imkr, which lets
+/// it go a little before Claude Code would end it.
+fn claude_hook(event: &str, matcher: &str, report: &str, state: &str) -> serde_json::Value {
+    let (wait, timeout) = if event == "PermissionRequest" {
+        (" --wait", crate::app::LEAVE_WAITS.as_secs() + 10)
+    } else {
+        ("", 10)
+    };
+    serde_json::json!({ "matcher": matcher, "hooks": [{
+        "type": "command",
+        "command": format!("{report} {state}{wait}"),
+        "timeout": timeout,
+    }]})
+}
+
 /// `imkr hooks [--install]`: the Claude Code hook config that reports the
 /// agent state; `--install` puts it into `~/.claude` right away.
 pub fn hooks(args: &[String]) -> Result<()> {
@@ -110,11 +126,7 @@ pub fn hooks(args: &[String]) -> Result<()> {
     for &(event, matcher, state) in HOOKS {
         config.insert(
             event.to_owned(),
-            serde_json::json!([{ "matcher": matcher, "hooks": [{
-                "type": "command",
-                "command": format!("imkr status {state}"),
-                "timeout": 10,
-            }]}]),
+            serde_json::json!([claude_hook(event, matcher, "imkr status", state)]),
         );
     }
     let config = serde_json::json!({ "hooks": config });
@@ -152,17 +164,14 @@ fn install_hooks() -> Result<()> {
     let old = claude_versions()
         .into_iter()
         .find(|(version, _)| *version < STOP_FAILURE_SINCE);
+    let ours = format!("sh '{}'", script.display());
     for &(event, matcher, state) in HOOKS {
         if event == "StopFailure" && old.is_some() {
             continue;
         }
         let entry = hooks.entry(event).or_insert_with(|| serde_json::json!([]));
         if let Some(groups) = entry.as_array_mut() {
-            groups.push(serde_json::json!({ "matcher": matcher, "hooks": [{
-                "type": "command",
-                "command": format!("sh '{}' {state}", script.display()),
-                "timeout": 10,
-            }]}));
+            groups.push(claude_hook(event, matcher, &ours, state));
         }
     }
     std::fs::write(&path, serde_json::to_string_pretty(&settings)? + "\n")?;
@@ -321,6 +330,24 @@ mod tests {
         assert!(dir.join("imkr-agent-state.sh").is_file());
         assert!(dir.join("hooks.json.bak-imkr").is_file());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Every other hook holds the agent up while it runs.
+    #[test]
+    fn only_the_permission_request_waits_for_the_user() {
+        for &(event, matcher, state) in HOOKS {
+            let entry = claude_hook(event, matcher, "imkr status", state);
+            let hook = &entry["hooks"][0];
+            let waits = event == "PermissionRequest";
+            let command = hook["command"].as_str().unwrap();
+            assert_eq!(command.ends_with(" --wait"), waits, "{event}: {command}");
+            let timeout = hook["timeout"].as_u64().unwrap();
+            assert_eq!(
+                timeout > crate::app::LEAVE_WAITS.as_secs(),
+                waits,
+                "{event}"
+            );
+        }
     }
 
     #[test]

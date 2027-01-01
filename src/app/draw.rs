@@ -648,15 +648,24 @@ impl App {
         }
     }
 
+    /// The banner while it shows, see `draw_banner`.
+    fn shown_banner(&self) -> Option<&(String, crate::config::BannerAt, std::time::Instant)> {
+        self.banner
+            .as_ref()
+            .filter(|(_, _, since)| since.elapsed() < BANNER_FOR)
+    }
+
+    /// Whether the inbox is what was just drawn, with nothing over it.
+    pub(super) fn inbox_in_view(&self) -> bool {
+        matches!(self.mode, Mode::Inbox(_)) && self.shown_banner().is_none()
+    }
+
     /// The session's name in the middle of the screen for a moment after a
     /// client switched here (`Caps::banner`), over everything else.
     pub(super) fn draw_banner(&self, frame: &mut Frame) {
-        let Some((text, at, since)) = &self.banner else {
+        let Some((text, at, _)) = self.shown_banner() else {
             return;
         };
-        if since.elapsed() >= BANNER_FOR {
-            return;
-        }
         let t = theme::current();
         let area = frame.area();
         let label = format!("⬢ {text}");
@@ -943,7 +952,7 @@ impl App {
 
     /// The mode badge and key hints of the control bar. Every mode has its
     /// own colour, so a glance at the bar tells which one is on.
-    fn mode_spans(&self) -> Vec<Span<'static>> {
+    pub(super) fn mode_spans(&self) -> Vec<Span<'static>> {
         let t = theme::current();
         let mut spans = Vec::new();
         let (label, color, keys) = self.mode_badge();
@@ -955,7 +964,13 @@ impl App {
                     .bg(color)
                     .add_modifier(Modifier::BOLD),
             ));
-            spans.push(Span::styled(format!("  {keys}"), Style::new().fg(color)));
+            spans.push(match &self.flash {
+                // What became of an answer given there, until the next key.
+                Some(said) if matches!(self.mode, Mode::Inbox(_)) => {
+                    self.flash_span(&format!("  {said}"))
+                }
+                _ => Span::styled(format!("  {keys}"), Style::new().fg(color)),
+            });
             return spans;
         }
         match self.mode {

@@ -118,10 +118,24 @@ impl App {
             AppEvent::ClientMsg(id, ClientMsg::Marked(mark)) => {
                 if let Some(client) = self.client_mut(id) {
                     client.pace.confirmed(mark, Instant::now());
+                    client.note_leave_there();
                     if client.send_images().is_err() {
                         client.cut_off();
                     }
                 }
+                Ok(())
+            }
+            AppEvent::ClientMsg(
+                id,
+                ClientMsg::Request(Request::AskLeave {
+                    pane,
+                    agent,
+                    asks,
+                    timeout,
+                    subagent,
+                }),
+            ) => {
+                self.ask_leave(id, pane, agent.as_deref(), asks, timeout, subagent);
                 Ok(())
             }
             AppEvent::ClientMsg(id, ClientMsg::Input(bytes)) => {
@@ -164,7 +178,14 @@ impl App {
                     self.sidebar_tab = tab;
                     self.view(n);
                 }
-                self.handle_event(event)
+                let leave = self.client_mut(id).and_then(|c| c.leave.take());
+                self.inbox_leave.replace(leave);
+                let handled = self.handle_event(event);
+                let leave = self.inbox_leave.take();
+                if let Some(client) = self.client_mut(id) {
+                    client.leave = leave;
+                }
+                handled
             }
             // `ClientReady` only asks for the drawing that follows every event.
             AppEvent::ClientMsg(..) | AppEvent::ClientReady => Ok(()),
@@ -174,6 +195,7 @@ impl App {
             }
             AppEvent::ClientGone(id) => {
                 self.conns.remove(&id);
+                self.approvals.hung_up(id);
                 if let Some(inflow) = self.inflows.remove(&id) {
                     inflow.close();
                 }
@@ -369,6 +391,7 @@ impl App {
             ssh_client,
             drawn_at: None,
             held: false,
+            leave: None,
         });
         self.run_hooks("attach", Vec::new());
         if self.clients.len() == 1 && (!self.resume_later.is_empty() || self.resume_note.is_some())

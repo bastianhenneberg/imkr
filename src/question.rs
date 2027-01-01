@@ -359,6 +359,20 @@ fn fits_until(word: &str, room: usize) -> usize {
     past.map_or(word.len(), |(at, _)| at)
 }
 
+/// `text` cut into parts of at most `room` columns, nothing left out; one
+/// that is empty for an empty `text`.
+pub fn chunks(text: &str, room: usize) -> impl Iterator<Item = &str> {
+    let mut left = Some(text);
+    std::iter::from_fn(move || {
+        let text = left?;
+        // A character wider than the room has a part of its own.
+        let first = text.chars().next().map_or(0, char::len_utf8);
+        let (part, rest) = text.split_at(fits_until(text, room).max(first));
+        left = Some(rest).filter(|rest| !rest.is_empty());
+        Some(part)
+    })
+}
+
 /// `text` broken into lines of at most `width` columns, each starting
 /// with `indent`; a word longer than a line is cut.
 pub fn wrap(text: &str, width: usize, indent: &str) -> Vec<String> {

@@ -551,7 +551,7 @@ impl App {
             return Ok(false);
         };
         for _ in 0..steps.unsigned_abs().min(MAX_WHEEL_STEPS) {
-            pane.write(&bytes).map_err(|e| format!("{e:#}"))?;
+            pane.write_aside(&bytes).map_err(|e| format!("{e:#}"))?;
         }
         Ok(true)
     }
@@ -614,7 +614,13 @@ impl App {
         ) else {
             return Ok(mode != crate::term::MouseProtocolMode::None);
         };
-        pane.write(&bytes)?;
+        match event.kind {
+            MouseEventKind::Down(_) | MouseEventKind::Up(_) | MouseEventKind::Drag(_) => {
+                pane.write(&bytes)?;
+            }
+            // Passing over a dialog, or reading up in it, decides nothing.
+            _ => pane.write_aside(&bytes)?,
+        }
         Ok(true)
     }
 

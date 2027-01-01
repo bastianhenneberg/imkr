@@ -12,6 +12,7 @@
 
 mod asks;
 mod calls;
+mod card;
 mod claude;
 mod codex;
 mod dialog;
@@ -21,6 +22,7 @@ mod model;
 mod page;
 mod place;
 mod rows;
+mod taken;
 pub mod told;
 
 use std::fs::File;
@@ -31,12 +33,14 @@ use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 
 pub use asks::{Asks, Room};
-pub use dialog::shown;
+pub use card::card;
+pub use dialog::{beside, shown};
 use held::{Held, Limits};
 pub use live::Live;
 pub use model::{Answer, By, Call, CallState, Entry, NoteKind, What};
 pub use page::{Page, Query, Shown, Source};
 pub use place::Place;
+pub use taken::taken;
 
 use crate::agent::Meta;
 

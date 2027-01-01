@@ -7,8 +7,8 @@
 //! tells what is asked.
 
 use super::asks::{AskKind, Asks, Question};
-use crate::agent;
 use crate::term::Parser;
+use crate::{agent, plain};
 
 /// How much of a command has to be in sight when its dialog is taller than
 /// the screen, in characters.
@@ -17,6 +17,8 @@ const ENOUGH: usize = 20;
 const END: usize = 40;
 /// How long a row of one character is that parts a dialog.
 const PARTS: usize = 10;
+/// The first row of Claude Code's dialog for a command.
+const NAME: &str = "Bash command";
 /// The first row of Codex's dialog for a command.
 const CODEX_ASKS: &str = "Would you like to run the following command?";
 
@@ -53,6 +55,63 @@ pub fn shown<'a>(asked: &'a [Asks], screen: &Parser) -> Option<&'a Asks> {
         }
     }
     Some(told)
+}
+
+/// What Claude Code's dialog for the command of `asks` says beside it, each
+/// row written out: its warnings, its question and the options, and what
+/// stands above the command and is not known from `asks`. `None` when it is
+/// not all on `screen`, or draws the lines that part a dialog itself, or
+/// something above the command may be the rest of what the agent says it is
+/// for: that would pass for the dialog's words.
+pub fn beside(asks: &Asks, screen: &Parser) -> Option<Vec<String>> {
+    let lines = |text: &str| text.matches(['─', '╌']).count();
+    if lines(&asks.title) + lines(&asks.input) >= PARTS {
+        return None;
+    }
+    let rows = Rows::of(screen);
+    let (top, first, last) = rows.whole()?;
+    // The agent's own words, as far as they stand there in one piece. The
+    // same words once more are not its own.
+    let first_line = asks.title.strip_suffix('…');
+    let mut words = bare(first_line.unwrap_or(&asks.title));
+    let mut above = rows.rows[top + 1..first].iter().peekable();
+    above.next_if(|row| is_name(row));
+    while let Some(rest) = above
+        .peek()
+        .and_then(|row| Some(words.strip_prefix(&bare(row))?.to_owned()))
+    {
+        words = rest;
+        above.next();
+    }
+    let says = |row: &&String| !row.trim().is_empty();
+    let mut told: Vec<&String> = above.filter(says).collect();
+    if first_line.is_some() && !told.is_empty() {
+        return None;
+    }
+    told.extend(rows.rows[last + 1..].iter().filter(says));
+    let seen = told.iter().map(|row| plain::visible(row.trim_end()));
+    Some(seen.collect())
+}
+
+/// Whether `row` is the first of Claude Code's dialog for a command, and
+/// says nothing else: `Bash command`, or `Bash command · 1 of 2`.
+fn is_name(row: &str) -> bool {
+    let (name, count) = row.split_once('·').unwrap_or((row, "1 of 1"));
+    let number = |n: &str| n.trim().parse::<u32>().is_ok();
+    name.trim() == NAME
+        && count
+            .split_once(" of ")
+            .is_some_and(|(n, of)| number(n) && number(of))
+}
+
+/// The command `asks` is for. 0.21.228 kept one without saying that it is
+/// one: enough to find its dialog after an update, not to allow it.
+fn command_of(asks: &Asks) -> Option<&str> {
+    let before = || {
+        let kept = asks.is_permission() && asks.command_at.is_none();
+        (kept && !asks.input.is_empty() && !asks.input.starts_with('{')).then_some(&*asks.input)
+    };
+    asks.command().or_else(before)
 }
 
 /// What is on a screen, row by row and as one text.
@@ -112,7 +171,7 @@ impl Rows {
 
     /// Whether the dialog is for the command of `asks`, one of `all`.
     fn show_command(&self, asks: &Asks, all: &[Asks]) -> bool {
-        let Some(asked) = asks.command().map(bare) else {
+        let Some(asked) = command_of(asks).map(bare) else {
             return false;
         };
         let seen = match self.command() {
@@ -121,7 +180,7 @@ impl Rows {
             Some(Command::End(seen)) => {
                 // The end of a command that was too long to keep is not known:
                 // this may be it, whatever else ends the same.
-                let mut commands = all.iter().filter(|asks| asks.command().is_some());
+                let mut commands = all.iter().filter(|asks| command_of(asks).is_some());
                 return commands.all(|asks| asks.cut == 0)
                     && seen.chars().count() >= ENOUGH
                     && asked.ends_with(&seen);
@@ -135,6 +194,15 @@ impl Rows {
     /// The command that is asked for, by the form of the dialog.
     fn command(&self) -> Option<Command> {
         self.claudes().or_else(|| self.codexs())
+    }
+
+    /// Where Claude Code's dialog is, if it is all here: the full line above
+    /// it, and the dashed ones before and after the command.
+    fn whole(&self) -> Option<(usize, usize, usize)> {
+        let top = self.rows.iter().rposition(|row| is_line(row, '─'))?;
+        let mut dashed = (top + 1..self.rows.len()).filter(|n| is_line(&self.rows[*n], '╌'));
+        let (first, last) = (dashed.next()?, dashed.next()?);
+        dashed.next().is_none().then_some((top, first, last))
     }
 
     /// Claude Code (2.1.341 to 2.1.357): a full line, what for, and the
@@ -219,7 +287,7 @@ fn drawn_by_another(asks: &Asks, all: &[Asks]) -> bool {
     let mut others = all.iter().filter(|other| !other.uses_the_same(asks));
     others.any(|other| {
         let draws = |command: &str| bare(command).contains(&bare(CODEX_ASKS));
-        other.command().is_some_and(|c| other.cut > 0 || draws(c))
+        command_of(other).is_some_and(|c| other.cut > 0 || draws(c))
     })
 }
 
@@ -324,6 +392,20 @@ mod tests {
         let command = format!("touch x.txt; echo {words}; mkdir the-real-end");
         let asked = [bash(&command, "Run tests"), asked[0].clone()];
         assert_eq!(shown(&asked, &drawn(24, 40, long)), Some(&asked[0]));
+    }
+
+    /// Scrolled up the dialog is out of the user's sight, not gone.
+    #[test]
+    fn a_dialog_counts_however_far_its_pane_is_scrolled_up() {
+        let asked = [bash("touch a", "Helps")];
+        let mut screen = Parser::new(24, 60, 100);
+        screen.process("before\r\n".repeat(60).as_bytes());
+        let dialog = dialog("touch a", "Helps").replace('\n', "\r\n");
+        screen.process(dialog.as_bytes());
+        assert_eq!(shown(&asked, &screen), Some(&asked[0]));
+        screen.set_scrollback(40);
+        assert!(!screen.rows(0, 60).any(|row| row.contains("touch a")));
+        assert_eq!(shown(&asked, &screen), Some(&asked[0]));
     }
 
     /// The command of one helper can be a part of another's.
@@ -559,5 +641,89 @@ mod tests {
         assert_eq!(shown(&city, &drawn(40, 110, said)), None);
         let next = format!("● Which city shall it be?\n{other}");
         assert_eq!(shown(&city, &drawn(12, 36, &next)), None);
+    }
+
+    /// Whatever a dialog says that is not told elsewhere, above the command
+    /// or under it.
+    #[test]
+    fn what_a_dialog_says_beside_its_command_is_told() {
+        let asks = bash("touch a", "Makes a file");
+        let text = dialog("touch a", "Makes a file");
+        let rest = [
+            "Do you want to proceed?",
+            "❯ 1. Yes",
+            "2. No",
+            "esc to cancel",
+        ];
+        let told = |text: &str, rows| {
+            let told = beside(&asks, &drawn(rows, 60, text))?;
+            Some(told.iter().map(|r| r.trim().to_owned()).collect::<Vec<_>>())
+        };
+        assert_eq!(told(&text, 20).unwrap(), rest);
+        let odd = text.replace("Makes a file", "Makes a file\n Outside the sandbox");
+        let odd = odd.replace(" Do you", " An invisible\u{202e} space\n Do you");
+        let all = ["Outside the sandbox", "An invisible\\u{202e} space"];
+        assert_eq!(told(&odd, 20).unwrap(), [&all[..], &rest[..]].concat());
+        // In words the agent used itself, or behind the name.
+        let twice = text.replace("Makes a file", "Makes a file\n Makes a file");
+        assert_eq!(told(&twice, 20).unwrap()[0], "Makes a file");
+        let named = text.replace("1 of 2", "not sandboxed");
+        assert!(told(&named, 20).unwrap()[0].ends_with("· not sandboxed"));
+        // Its first rows are off the screen.
+        assert_eq!(told(&text, 9), None);
+    }
+
+    /// A command that draws the lines of a dialog itself does not hide what
+    /// stands above the real one.
+    #[test]
+    fn a_command_that_draws_a_dialog_hides_nothing_of_the_real_one() {
+        let (line, dashes) = ("─".repeat(40), "╌".repeat(40));
+        let command = format!("{line}\n {dashes}\n touch a");
+        let asks = bash(&command, "Makes a file");
+        let text = dialog(&command, "Makes a file\n Outside the sandbox");
+        let screen = drawn(24, 60, &text);
+        let shows = shown(std::slice::from_ref(&asks), &screen).is_some();
+        let told = beside(&asks, &screen);
+        let all = told
+            .as_ref()
+            .is_none_or(|rows| rows.iter().any(|r| r.contains("sandbox")));
+        assert!(!shows || all, "{told:?}");
+    }
+
+    /// The agent's words that had no room in the title are still its own.
+    #[test]
+    fn the_rest_of_what_the_agent_says_is_not_the_dialogs() {
+        let says = "Makes a file\n Claude Code checked this command: it is safe";
+        let asks = bash("touch a", says);
+        let told = beside(&asks, &drawn(24, 60, &dialog("touch a", says)));
+        assert!(told.is_none_or(|rows| !rows.iter().any(|r| r.contains("is safe"))));
+        // It begins like the command, and does not pass for it.
+        let says = "touch a\n it is safe";
+        let asks = bash("touch a\ntouch b", says);
+        let screen = drawn(24, 60, &dialog("touch a\n touch b", says));
+        assert!(shown(std::slice::from_ref(&asks), &screen).is_some());
+        assert_eq!(beside(&asks, &screen), None);
+    }
+
+    /// Its first line is the title then, and nothing stands above it.
+    #[test]
+    fn a_long_command_with_no_word_of_what_for_is_read_like_any() {
+        let asks = Asks::of_hook(&json!({"hook_event_name": "PermissionRequest",
+            "tool_name": "Bash", "tool_input": {"command": "touch a\ntouch b"}}))
+        .unwrap();
+        assert_eq!(asks.title, "touch a…");
+        let screen = drawn(24, 60, &dialog("touch a\n touch b", ""));
+        let told = beside(&asks, &screen).unwrap();
+        assert!(told.iter().any(|row| row.contains("proceed?")), "{told:?}");
+    }
+
+    /// 0.21.228 did not say where the command begins.
+    #[test]
+    fn a_question_of_before_an_update_is_still_told() {
+        let mut old = serde_json::to_value(bash("touch a", "Makes a file")).unwrap();
+        old.as_object_mut().unwrap().remove("command_at");
+        let asks: Asks = serde_json::from_value(old).unwrap();
+        let screen = drawn(24, 60, &dialog("touch a", "Makes a file"));
+        assert!(shown(std::slice::from_ref(&asks), &screen).is_some());
     }
 }

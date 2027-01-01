@@ -60,6 +60,13 @@ pub trait Surface: Send + Sync {
     /// they left without an answer.
     fn ask(&self, question: &str) -> io::Result<Option<String>>;
 
+    /// Whether what was written and flushed is in front of the user, not
+    /// still on its way: only there can a command be allowed by what is
+    /// shown of it. Left out, it is not.
+    fn in_sight(&self) -> bool {
+        false
+    }
+
     /// Opens `url`, a link clicked in a pane or sent by a program in one.
     /// It is one of `links::openable`, and still somebody else's words.
     fn open_url(&self, url: &str) {
@@ -86,6 +93,29 @@ fn open_with_desktop(url: &str) {
         .process_group(0)
         .spawn()
         .map(|mut child| thread::spawn(move || child.wait()));
+}
+
+/// Set for a client whose terminal is a pty that a program of imkr's reads
+/// for a screen somewhere else.
+pub const RELAYED: &str = "IMKR_RELAYED";
+
+/// Whether a terminal with the variables `is_set` knows may be read by a
+/// program that passes it on: that takes all at once, whatever arrives.
+/// An ssh login, a pane of imkr (`IMKR`: who nests one there unsets
+/// `IMKR_PANE`), `RELAYED`. Set to what does not matter.
+fn passed_on(is_set: impl Fn(&str) -> bool) -> bool {
+    ["SSH_CLIENT", "SSH_CONNECTION", "SSH_TTY", "IMKR", RELAYED]
+        .into_iter()
+        .any(is_set)
+}
+
+/// Whether the program named like this one started this process: an
+/// `imkr remote` from before `RELAYED` starts the binary that replaced it.
+fn started_by_its_like() -> bool {
+    use crate::platform::parent_and_name;
+    parent_and_name(std::process::id())
+        .and_then(|(parent, own)| Some(parent_and_name(parent)?.1 == own))
+        .unwrap_or_default()
 }
 
 /// The terminal this process runs in.
@@ -158,6 +188,10 @@ impl Surface for Terminal {
         }
     }
 
+    fn in_sight(&self) -> bool {
+        !passed_on(|name| std::env::var_os(name).is_some()) && !started_by_its_like()
+    }
+
     fn next_event(&self) -> io::Result<Event> {
         event::read()
     }
@@ -195,5 +229,21 @@ impl Surface for Terminal {
         // Still here: the new binary would not start. Go on with this one.
         let _ = enable_raw_mode();
         eprintln!("imkr: could not restart as the updated binary: {error}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A yes counts only where its command stands in front of somebody.
+    #[test]
+    fn a_terminal_that_passes_on_what_it_shows_is_not_in_sight() {
+        assert!(!passed_on(
+            |name| ["TERM", "HOME", "DISPLAY"].contains(&name)
+        ));
+        for name in ["SSH_CLIENT", "SSH_TTY", "IMKR", RELAYED] {
+            assert!(passed_on(|set| set == name), "{name}");
+        }
     }
 }

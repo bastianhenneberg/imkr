@@ -1149,6 +1149,7 @@ pub const INBOX_KEYS: &[KeyHint] = &[
     ("digit", "choose that option"),
     ("text Enter", "answer"),
     ("Enter", "go there"),
+    ("Ctrl+Y Ctrl+N", "allow once, deny the command shown"),
     ("✉ Enter x", "accept, decline a contact's message"),
     ("Esc", "cancel"),
 ];

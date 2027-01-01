@@ -4,6 +4,7 @@
 
 mod accounts;
 mod agents;
+mod approvals;
 mod clients;
 mod commands;
 mod conversation;
@@ -37,6 +38,8 @@ mod sidebar_view;
 mod starts;
 mod wabe;
 mod windows;
+
+pub use approvals::WAITS as LEAVE_WAITS;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{self, Write};
@@ -998,6 +1001,8 @@ struct Client {
     drawn_at: Option<Instant>,
     /// Program output waits to be drawn for it, see `frame_due_in`.
     held: bool,
+    /// The request of an agent's that stands in its inbox.
+    leave: Option<approvals::ShownLeave>,
 }
 
 /// The shortest time between two frames drawn for program output alone for
@@ -1241,6 +1246,8 @@ pub struct App {
     conns: HashMap<ClientId, Connection>,
     /// How much of each connection waits in the queue, see `inflow`.
     inflows: HashMap<ClientId, std::sync::Arc<inflow::Inflow>>,
+    /// What agents ask leave for while their hooks wait.
+    approvals: approvals::Approvals,
     /// Connections showing a pane elsewhere, see `Request::Tap`.
     taps: HashMap<ClientId, PaneId>,
     /// Those of `taps` that only watch: their size is not the pane's.
@@ -1283,6 +1290,11 @@ pub struct App {
     list_query: Option<String>,
     /// The answer typed in the inbox for the agent selected there.
     inbox_answer: String,
+    /// The request of an agent's in the inbox of the client that is drawn
+    /// for or typing now (`Client::leave`), see `show_leave`, and whether it
+    /// can be answered there.
+    inbox_keys: bool,
+    inbox_leave: std::cell::RefCell<Option<approvals::ShownLeave>>,
     /// Agents' state changes as (seconds since 1970, pane, new state), the
     /// newest last, for the recap. `Done` stands for finishing a turn.
     activity: std::collections::VecDeque<(u64, PaneId, AgentState)>,

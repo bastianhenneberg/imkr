@@ -6,6 +6,16 @@
   yourself on Linux, see `desktop/README.md`; packages come later.
 - Switching to a hive leaves out a machine whose name can be none, as bringing one back already does
   (#2085).
+- A command that Claude Code asks leave for can be allowed once or denied from the inbox
+  (`Ctrl+B i`, then Ctrl+Y or Ctrl+N), for agents of this session (#764). The keys are there only
+  while the whole command and all its dialog says stand in the inbox of a terminal that confirms
+  what it shows, and exactly this dialog is on the pane's screen; whatever is typed in the pane goes
+  first. So there are none in a client with an older imkr, in an imkr started in an ssh login (with
+  `imkr --host` there are) or in a pane of imkr, in the whole session on a phone, and for a dialog
+  taller than its pane: these are answered in the terminal. `imkr mail` keeps who answered what, and
+  whether the agent took it. Run `imkr hooks --install` once more for it. Changed files, MCP tools,
+  subagents and Codex are answered in the terminal as before, and there is no way to allow anything
+  over the socket.
 
 ## 0.21.229 — 2027-01-01
 
