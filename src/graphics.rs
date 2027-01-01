@@ -386,6 +386,10 @@ impl Transmission {
 /// Transmitted images kept to send again to a client that attaches later.
 const KEEP_IMAGES: usize = 32;
 
+/// How many places images have in one pane, history included; the oldest go.
+/// Each is a command to the client's terminal, again whenever it moves.
+const MOST_PLACES: usize = 4096;
+
 /// A transmission the program has not finished. The terminal gets it once it
 /// is whole: no other command may come between its chunks, and another pane
 /// may be sending one too.
@@ -614,6 +618,10 @@ impl PaneGraphics {
             cols,
             rows,
         });
+        if self.placements.len() > MOST_PLACES {
+            let oldest = self.placements.remove(0);
+            self.dropped |= !self.names.contains_key(&oldest.image);
+        }
         (place.get("C") != Some("1")).then_some(Advance { cols, rows })
     }
 
@@ -948,6 +956,24 @@ mod tests {
         // An image of no size shows nowhere.
         assert!(g.handle(b"a=T,f=24,s=0,v=0,i=8;AAAA", (0, 0)).is_none());
         assert_eq!(g.placements.len(), 4);
+    }
+
+    #[test]
+    fn of_very_many_places_the_newest_stay() {
+        let mut g = enabled();
+        g.handle(b"a=T,f=24,s=10,v=20;AAAA", (0, 0));
+        let nameless = g.placements[0].image;
+        g.handle(b"a=t,f=24,s=10,v=20,i=1;AAAA", (0, 0));
+        g.dropped = false;
+        let most = u32::try_from(MOST_PLACES).unwrap();
+        for id in 1..=most {
+            g.handle(format!("a=p,i=1,p={id}").as_bytes(), (0, 0));
+        }
+        // The first image has no other place, and no program can show it.
+        assert!(g.dropped && g.placements.iter().all(|p| p.image != nameless));
+        g.handle(format!("a=p,i=1,p={}", most + 1).as_bytes(), (0, 0));
+        let ids = g.placements.iter().map(|p| p.id);
+        assert!(ids.eq(2..=most + 1));
     }
 
     #[test]

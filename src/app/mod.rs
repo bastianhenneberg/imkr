@@ -1039,7 +1039,8 @@ impl Client {
             }
             if self.caps.marks {
                 let mark = self.pace.sent(bytes, now);
-                self.send(&ServerMsg::Mark(mark))?;
+                // Also after a part larger than may wait.
+                self.outbox.push_control(&ServerMsg::Mark(mark))?;
             }
         }
         Ok(())
@@ -2594,6 +2595,24 @@ mod tests {
         app.render(true);
         let sent = messages_to(&mut far_end);
         assert!(sent.iter().any(|msg| matches!(msg, ServerMsg::Mark(_))));
+    }
+
+    /// One image in very many places, 4 MB of commands for a program.
+    #[test]
+    fn an_image_in_very_many_places_does_not_end_the_client() {
+        use crate::locks::Recover;
+        let (mut app, mut far_end) = confirming("image-many-places");
+        shows_an_image(&app);
+        {
+            let mut graphics = app.panes[&0].graphics.lock_ok();
+            let first = graphics.placements[0];
+            let others =
+                (4_000_000_000..4_000_090_000).map(|id| crate::graphics::Placement { id, ..first });
+            graphics.placements.extend(others);
+        }
+        app.render(true);
+        assert_eq!(app.clients.len(), 1);
+        assert!(!hung_up(&mut far_end));
     }
 
     /// The finding of #12237: with 6 MiB of images on the way, what is
