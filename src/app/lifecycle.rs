@@ -1666,12 +1666,13 @@ mod tests {
         app.attach(1, false).unwrap();
         app.clients[0].caps.origin = Some(protocol::Origin::default());
         app.render(true);
+        app.clients[0].stays_just_drawn();
         app.render(false);
         assert!(app.clients[0].held);
         // Something large that is no frame: a copied text, an image.
         app.active = Some(1);
         app.send_active(&vec![b'x'; 1 << 20]);
-        std::thread::sleep(super::super::FAR_FRAME);
+        app.clients[0].next_frame_is_due();
         app.render(false);
         assert_ne!(app.held_frame_due_in(), Some(Duration::ZERO));
     }

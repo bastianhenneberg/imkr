@@ -1002,6 +1002,21 @@ impl Client {
         }
     }
 
+    /// The frame it was just drawn stays that recent, however long the
+    /// machine keeps the test from going on.
+    #[cfg(test)]
+    fn stays_just_drawn(&mut self) {
+        assert!(self.drawn_at.is_some());
+        // An instant to come counts as no time ago.
+        self.drawn_at = Some(Instant::now() + Duration::from_secs(3600));
+    }
+
+    /// As if `FAR_FRAME` had passed since its last frame.
+    #[cfg(test)]
+    fn next_frame_is_due(&mut self) {
+        self.drawn_at = Instant::now().checked_sub(FAR_FRAME);
+    }
+
     /// Whether it gets a frame now. Not while it has not read what came
     /// before, and after program output only once its next frame is due.
     fn takes_frame(&mut self, at_once: bool) -> bool {
@@ -2471,10 +2486,11 @@ mod tests {
         let (mut app, mut far_end) = with_images("image-held");
         app.clients[0].caps.origin = Some(crate::protocol::Origin::default());
         app.render(true);
+        app.clients[0].stays_just_drawn();
         shows_an_image(&app);
         app.render(false);
         assert!(app.clients[0].held);
-        std::thread::sleep(FAR_FRAME);
+        app.clients[0].next_frame_is_due();
         app.render(false);
         assert!(sent_to(&mut far_end).contains("QUJDRA=="));
     }

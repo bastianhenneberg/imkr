@@ -719,7 +719,7 @@ impl App {
 mod tests {
     use std::time::Duration;
 
-    use super::super::{FAR_FRAME, outside};
+    use super::super::outside;
     use super::*;
 
     /// An app with a client attached for each of `ids`, and the other ends
@@ -805,6 +805,7 @@ mod tests {
     /// for program output waits.
     fn held_after_a_frame(app: &mut App) -> bool {
         app.render(true);
+        app.clients[0].stays_just_drawn();
         app.render(false);
         app.clients[0].held
     }
@@ -815,7 +816,7 @@ mod tests {
         app.clients[0].caps.origin = Some(protocol::Origin::default());
         app.clients[0].ssh_client = None;
         assert!(held_after_a_frame(&mut app));
-        std::thread::sleep(FAR_FRAME);
+        app.clients[0].next_frame_is_due();
         app.render(false);
         assert!(!app.clients[0].held);
     }
@@ -824,7 +825,8 @@ mod tests {
     fn the_echo_of_a_key_does_not_wait() {
         let (mut app, _far_ends) = attached(&[1]);
         app.clients[0].caps.origin = Some(protocol::Origin::default());
-        app.clients[0].typed_at = Some(Instant::now());
+        // To come, so still just now when the machine is slow.
+        app.clients[0].typed_at = Some(Instant::now() + Duration::from_secs(3600));
         assert!(!held_after_a_frame(&mut app));
         app.clients[0].typed_at = Instant::now().checked_sub(Duration::from_secs(1));
         assert!(held_after_a_frame(&mut app));

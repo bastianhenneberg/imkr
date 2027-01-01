@@ -2659,7 +2659,10 @@ mod tests {
         assert!(unheard.again().is_some());
         unheard.until = Some(Instant::now());
         assert!(unheard.again().is_none());
+        // Gone with its socket: a child that a test beside this one has just
+        // forked holds the listener until its exec, and takes connections.
         drop(server);
+        std::fs::remove_file(&socket).unwrap();
         assert!(Unheard::new(socket).again().is_none());
     }
 
