@@ -29,6 +29,8 @@ pub(super) struct Approval {
     pub came: Instant,
     /// When a dialog was last in sight in its pane, at first when it came.
     pub sight: Instant,
+    /// Its own dialog was in sight.
+    pub seen: bool,
 }
 
 /// Why an answer does not count.
@@ -191,11 +193,15 @@ impl Approvals {
 /// `imkr hooks --install` sets, a little later.
 pub const WAITS: Duration = Duration::from_secs(590);
 
-/// How long a request stays open with no dialog in sight that could be its
-/// own. The hook runs before its dialog is drawn, and a screen is at times
-/// seen half drawn; nothing can be answered meanwhile. Claude Code does not
-/// tell a hook that its dialog was answered (2.1.357), so this ends it.
+/// How long a request stays open once its dialog is gone. A screen is at
+/// times seen half drawn; nothing can be answered meanwhile. Claude Code does
+/// not tell a hook that its dialog was answered (2.1.357), so this ends it.
 const UNSEEN: Duration = Duration::from_secs(10);
+
+/// How long a request waits for its dialog with none in sight. The hook runs
+/// first, by 90 ms at most where it was measured. An agent that draws none
+/// does nothing until its hook is let go.
+const UNDRAWN: Duration = Duration::from_secs(2);
 
 /// How long a request has to stand in the inbox before a key answers it: one
 /// pressed for what stood there before must not allow this.
@@ -236,6 +242,7 @@ impl App {
             timeout,
             came: Instant::now(),
             sight: Instant::now(),
+            seen: false,
         });
     }
 
@@ -392,8 +399,10 @@ impl App {
         for asked in &mut self.approvals.open {
             let p = self.panes.get(&asked.pane);
             // Any dialog: its own may wait behind the one in sight.
-            if p.is_some_and(|p| conversation::shown(&p.asked, &p.screen()).is_some()) {
+            let shown = p.and_then(|p| conversation::shown(&p.asked, &p.screen()).cloned());
+            if let Some(shown) = shown {
                 asked.sight = Instant::now();
+                asked.seen |= shown.uses_the_same(&asked.asks);
             }
         }
         let over: Vec<String> = self
@@ -402,7 +411,7 @@ impl App {
             .filter(|a| {
                 let touched = self.panes.get(&a.pane).map(Pane::touched);
                 touched.is_none_or(|at| at.is_some_and(|at| at >= a.came))
-                    || a.sight.elapsed() >= UNSEEN
+                    || a.sight.elapsed() >= if a.seen { UNSEEN } else { UNDRAWN }
                     || a.came.elapsed() >= WAITS
             })
             .map(|a| a.id.clone())
@@ -447,6 +456,7 @@ mod tests {
             timeout: None,
             came,
             sight: came,
+            seen: false,
         }
     }
 
@@ -1240,5 +1250,24 @@ mod tests {
         assert!(app.leave_asked(0).is_some());
         assert!(!inbox(&app, 110, 40).contains("Ctrl+Y allow once ·"));
         assert!(app.inbox_leave.borrow().is_none());
+    }
+
+    /// An agent without a terminal of its own (`claude -p`) draws none, and
+    /// does nothing while its hook is held. One whose dialog was there is
+    /// not given up that soon.
+    #[test]
+    fn a_request_that_gets_no_dialog_is_soon_let_go() {
+        let mut app = blocked("undrawn");
+        let mut drawn = hook(&mut app, "touch a");
+        app.check_approvals();
+        undraw(&app);
+        let mut never = waiting(&mut app, "touch b");
+        wait(&mut app, UNDRAWN);
+        app.check_approvals();
+        assert!(told(&mut never).is_null());
+        assert_eq!(app.approvals.of(0).count(), 1);
+        wait(&mut app, UNSEEN);
+        app.check_approvals();
+        assert!(told(&mut drawn).is_null());
     }
 }

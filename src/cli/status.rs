@@ -93,7 +93,8 @@ pub fn status(args: &[String]) -> Result<()> {
     if let (Some(hook), Ok(taken)) = (&hook, &taken) {
         keep_answers(hook, taken);
     }
-    if let (true, Some(hook), Ok(_)) = (wait, &hook, &taken)
+    let unattended = std::env::var_os(ATTENDED).is_some_and(|value| value == "0");
+    if let (true, Some(hook), Ok(_)) = (wait && !unattended, &hook, &taken)
         && let Some(ask) = asks_leave(hook, pane)
         && let Ok(answer) = request(ask)
         && let Some(json) = leave_json(&answer)
@@ -102,6 +103,11 @@ pub fn status(args: &[String]) -> Result<()> {
     }
     Ok(())
 }
+
+/// What Claude Code tells its hooks: `0` when nobody sits at it, as with
+/// `claude -p` (measured with 2.1.357). That one has no dialog, and while
+/// its hook waits it does nothing.
+const ATTENDED: &str = "CLAUDE_CODE_SESSION_ATTENDED";
 
 /// What to ask the server for Claude Code's `PermissionRequest`, `None` for
 /// every other event. Codex's hooks and dialogs differ: not for them.
