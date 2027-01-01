@@ -3,7 +3,7 @@
 //! own; the window only ever takes the lock to read.
 
 use std::io::{self, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
@@ -40,6 +40,8 @@ pub struct Screen {
     /// typed, and a `next_event` that waits ends.
     typed: Mutex<Option<Sender<Event>>>,
     events: Mutex<Receiver<Event>>,
+    /// How many of them nobody took yet.
+    waiting: AtomicUsize,
     window: UnboundedSender<Told>,
     /// The window was told of a picture it has not looked at.
     told: AtomicBool,
@@ -69,6 +71,7 @@ impl Screen {
             room: Mutex::new(room),
             typed: Mutex::new(Some(typed)),
             events: Mutex::new(events),
+            waiting: AtomicUsize::new(0),
             window,
             told: AtomicBool::new(false),
         }
@@ -77,6 +80,8 @@ impl Screen {
     /// Hands `event` to the session. Without one left it goes nowhere.
     pub fn send(&self, event: Event) {
         if let Some(typed) = &*lock(&self.typed) {
+            // Before it is there to be taken.
+            self.waiting.fetch_add(1, Ordering::Release);
             let _ = typed.send(event);
         }
     }
@@ -155,7 +160,15 @@ impl Surface for Screen {
     }
 
     fn next_event(&self) -> io::Result<Event> {
-        lock(&self.events).recv().map_err(io::Error::other)
+        let event = lock(&self.events).recv().map_err(io::Error::other)?;
+        self.waiting.fetch_sub(1, Ordering::AcqRel);
+        Ok(event)
+    }
+
+    /// Typed for the picture there was then: on the way to another session
+    /// it must not answer what imkr asks.
+    fn behind(&self) -> bool {
+        self.waiting.load(Ordering::Acquire) > 0
     }
 
     fn can_ask(&self) -> bool {
@@ -282,6 +295,24 @@ mod tests {
         }));
         assert_eq!(screen.next_event().unwrap(), Event::Resize(30, 4));
         assert_eq!(screen.cell(), Some((18, 36)));
+    }
+
+    /// imkr dates what the user typed by this: nothing typed earlier may
+    /// answer a question that came up since.
+    #[test]
+    fn what_waits_from_earlier_is_said() {
+        let (screen, _told) = screen();
+        assert!(!screen.behind());
+        screen.send(Event::Paste("one".into()));
+        screen.send(Event::Paste("two".into()));
+        for left in [true, false] {
+            assert!(screen.behind());
+            screen.next_event().unwrap();
+            assert_eq!(screen.behind(), left);
+        }
+        screen.close();
+        screen.send(Event::Paste("three".into()));
+        assert!(!screen.behind());
     }
 
     /// A `next_event` that waits ends with the client, or its thread and
