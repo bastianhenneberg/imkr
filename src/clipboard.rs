@@ -163,7 +163,8 @@ impl Osc52Scanner {
                     });
                 if let Some((j, len)) = end {
                     current.extend_from_slice(&rest[..j]);
-                    let mut sequence = self.current.take().expect("inside one");
+                    let mut sequence = std::mem::take(current);
+                    self.current = None;
                     // `base64` breaks its lines. Terminals skip that.
                     sequence.retain(|b| !matches!(b, b'\r' | b'\n'));
                     if len > 0 && keep(&sequence) {
