@@ -302,12 +302,17 @@ const MAX_PAYLOAD: usize = 4096;
 /// Ends an image sent in part. Any command that deletes does in kitty and
 /// Ghostty, this one deletes nothing: ids start at 1 and never get here.
 /// `WezTerm` goes on with the image after it, so an empty last piece first:
-/// what came is too little for an image, and is dropped.
+/// what came is too little for an image, and is dropped. An imkr this one
+/// runs in knows the two together (`PaneGraphics::handle`).
 pub const ABORT: &[u8] = b"\x1b_Gm=0,q=2;\x1b\\\x1b_Ga=d,d=i,i=4294967295,q=2\x1b\\";
 
-/// Removes every image shown, with its data, and ends one sent in part. It
-/// may be one that another server sent, before an update.
-pub const DELETE_SHOWN: &[u8] = b"\x1b_Gm=0,q=2;\x1b\\\x1b_Ga=d,d=A,q=2\x1b\\";
+/// The image `ABORT` deletes.
+const NO_IMAGE: u32 = u32::MAX;
+
+/// Removes every image shown, with its data, and ends one sent in part, as
+/// `ABORT` does. It may be one that another server sent, before an update.
+pub const DELETE_SHOWN: &[u8] =
+    b"\x1b_Gm=0,q=2;\x1b\\\x1b_Ga=d,d=i,i=4294967295,q=2\x1b\\\x1b_Ga=d,d=A,q=2\x1b\\";
 
 /// Removes an image and its data.
 pub fn delete_image(image: u32) -> Vec<u8> {
@@ -416,6 +421,9 @@ pub struct PaneGraphics {
     /// The same the other way round.
     names: HashMap<u32, u32>,
     unfinished: Option<Unfinished>,
+    /// The image the last command ended with an empty piece: whole, or
+    /// broken off by an imkr in the pane if `NO_IMAGE` is deleted next.
+    ended_empty: Option<u32>,
     pub placements: Vec<Placement>,
     /// Images that are new since the main thread last looked.
     pub fresh: Vec<Arc<Transmission>>,
@@ -444,6 +452,7 @@ impl PaneGraphics {
             return None;
         }
         let cmd = Command::parse(body);
+        let ended_empty = self.ended_empty.take();
 
         // A further chunk of a transmission carries only `m` and data.
         let continues = !cmd.keys.contains_key("a") && !cmd.keys.contains_key("i");
@@ -452,6 +461,9 @@ impl PaneGraphics {
             let mut chunk = cmd.clone();
             chunk.keys.retain(|k, _| k == "m");
             unfinished.transmission.add(&chunk);
+            if cmd.payload.is_empty() && !cmd.more() {
+                self.ended_empty = Some(unfinished.transmission.image);
+            }
             return self.go_on(unfinished, cmd.more(), cursor);
         }
         // The rest of an image whose start was not seen, as after an update.
@@ -510,6 +522,9 @@ impl PaneGraphics {
                 self.place(image, &cmd, &first, cursor, true)
             }
             "d" => {
+                if let Some(image) = ended_empty.filter(|_| cmd.number("i") == Some(NO_IMAGE)) {
+                    self.never_came(image);
+                }
                 self.delete(&cmd);
                 None
             }
@@ -665,6 +680,13 @@ impl PaneGraphics {
                 }
             }
         }
+    }
+
+    /// What was taken for a whole image is part of one: nobody gets it.
+    fn never_came(&mut self, image: u32) {
+        self.fresh.retain(|t| t.image != image);
+        self.placements.retain(|p| p.image != image);
+        self.forget(image);
     }
 
     fn forget(&mut self, image: u32) {
@@ -974,6 +996,41 @@ mod tests {
         g.handle(format!("a=p,i=1,p={}", most + 1).as_bytes(), (0, 0));
         let ids = g.placements.iter().map(|p| p.id);
         assert!(ids.eq(2..=most + 1));
+    }
+
+    /// An imkr in a pane ends an image it sent in part with `ABORT`: the
+    /// part is no image to send on.
+    #[test]
+    fn what_an_imkr_in_the_pane_broke_off_is_not_sent_on() {
+        for (broken_off, looked) in [(ABORT, false), (ABORT, true), (DELETE_SHOWN, false)] {
+            let mut g = enabled();
+            let commands = |commands: &[u8]| Scanner::default().feed(commands);
+            let handle = |g: &mut PaneGraphics, chunk| match chunk {
+                Chunk::Graphics(body) => drop(g.handle(&body, (0, 0))),
+                Chunk::Text(text) => panic!("{text:?}"),
+            };
+            g.handle(b"a=t,f=24,s=100,v=100,i=7,q=2,m=1;AAAA", (0, 0));
+            for chunk in commands(broken_off) {
+                handle(&mut g, chunk);
+                // The main thread may look in between.
+                if looked {
+                    g.fresh.clear();
+                }
+            }
+            assert!(g.fresh.is_empty() && g.kept.is_empty(), "{:?}", g.fresh);
+            // Said, so that it is not sent on if it was taken already.
+            assert!(g.dropped && g.known().is_empty());
+
+            // An image may end with an empty piece, also one deleted later.
+            g.handle(b"a=t,f=24,s=100,v=100,i=7,q=2,m=1;AAAA", (0, 0));
+            g.handle(b"m=0,q=2;", (0, 0));
+            g.handle(b"a=d,d=i,i=8,q=2", (0, 0));
+            g.handle(b"a=p,i=7", (0, 0));
+            for chunk in commands(ABORT) {
+                handle(&mut g, chunk);
+            }
+            assert_eq!((g.kept.len(), g.placements.len()), (1, 1));
+        }
     }
 
     #[test]
