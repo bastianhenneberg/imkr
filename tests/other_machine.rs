@@ -7,6 +7,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
+use std::time::Duration;
 
 struct World {
     dir: PathBuf,
@@ -279,17 +280,17 @@ fn a_renamed_machine_is_heard_by_the_name_known_here() {
     let world = World::new("renamed", "");
     let bob = "b".repeat(32);
     let register = serde_json::json!([
-        { "name": "bob", "id": bob, "at": 1 },
+        { "name": "bob", "id": bob, "at": 1, "address": "100.64.0.5" },
         { "name": "carol", "id": "c".repeat(32), "at": 1 },
         { "name": "Here", "id": "e".repeat(32), "at": 1 },
         // Three go by "laptop": the one first known by it, a host here, and
         // one that only says so.
-        { "name": "laptop", "id": "1".repeat(32), "at": 1 },
+        { "name": "laptop", "id": "1".repeat(32), "at": 1, "address": "100.64.0.11" },
         { "name": "Laptop", "id": "2".repeat(32), "at": 1 },
         { "name": "laptop.", "id": "3".repeat(32), "at": 1 },
         { "name": "localhost", "id": "4".repeat(32), "at": 1 },
         // What answers at the host "zzz" says it is this one.
-        { "name": "dora", "id": "5".repeat(32), "at": 1 },
+        { "name": "dora", "id": "5".repeat(32), "at": 1, "address": "100.64.0.15" },
         // A host in another spelling makes no name its own.
         { "name": "mary", "id": "6".repeat(32), "at": 1 },
         // Only of a host is what stands before an "@" the user's there.
@@ -337,7 +338,7 @@ fn a_renamed_machine_is_heard_by_the_name_known_here() {
                 let n = asked.read(&mut part).unwrap();
                 heard += &String::from_utf8_lossy(&part[..n]);
             }
-            std::thread::sleep(std::time::Duration::from_millis(5));
+            std::thread::sleep(Duration::from_millis(5));
         }
         (heard, err(&sending.wait_with_output().unwrap()))
     };
@@ -571,7 +572,7 @@ fn the_remote_service_reaches_other_machines_whoever_started_it() {
         .spawn()
         .unwrap();
     let mut shown = String::new();
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let end = std::time::Instant::now() + Duration::from_secs(20);
     while world.asked().is_empty() && std::time::Instant::now() < end {
         if let Ok(mut line) = std::net::TcpStream::connect(page) {
             shown.clear();
@@ -581,7 +582,7 @@ fn the_remote_service_reaches_other_machines_whoever_started_it() {
             );
             let _ = line.read_to_string(&mut shown);
         }
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        std::thread::sleep(Duration::from_millis(50));
     }
     let _ = remote.kill();
     let _ = remote.wait();

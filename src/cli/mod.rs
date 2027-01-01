@@ -324,9 +324,11 @@ fn pane_at(id: &str, by: &str) -> Result<String> {
 
 /// Whether `by` is a pane at the machine `id`. Only for such a one do
 /// sessions count that it says itself were started for somebody: in a hive
-/// or an archive of its own.
+/// or an archive of its own. There it goes by the name it calls itself, also
+/// where it is known by another one here.
 pub(crate) fn is_pane_at(id: &str, by: &str) -> bool {
-    pane_at(id, by).is_ok_and(|at| at == by)
+    let called = || crate::machines::user_name(id).and_then(|name| at_machine(by, Ok(&name)));
+    pane_at(id, by).is_ok_and(|at| at == by) || called().is_ok_and(|at| at == by)
 }
 
 /// The name of the machine let in through `imkr gate` that this runs for;
@@ -334,6 +336,17 @@ pub(crate) fn is_pane_at(id: &str, by: &str) -> bool {
 pub(crate) fn gated_name() -> Option<Result<String>> {
     let id = std::env::var(crate::pairing::GATED_ENV).ok()?;
     Some(crate::machines::user_name(&id).context("this machine takes nothing for your word"))
+}
+
+/// Which of the messages held here are for the machine let in through `imkr
+/// gate` that this runs for; `None` without the gate.
+pub(crate) fn held_for_caller() -> Result<Option<impl Fn(&str) -> bool + use<>>> {
+    std::env::var(crate::pairing::GATED_ENV)
+        .ok()
+        .map(|id| {
+            crate::machines::is_held_for(&id).context("this machine takes nothing for your word")
+        })
+        .transpose()
 }
 
 /// Where the user's own words come from that a command passes on: the

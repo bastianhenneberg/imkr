@@ -200,13 +200,36 @@ fn last_paragraph(text: &str) -> Option<String> {
 /// Sends `text` to the keeper at `to` as pane `from`, the way `imkr msg`
 /// does: into its session here, over ssh to another machine, or into the
 /// outbox when that is out of reach. In the background, by this
-/// very binary, so that every way `msg` knows is this one too.
+/// very binary, so that every way `msg` knows is this one too. A machine that
+/// is no host here only gets it from the outbox (`may_go_unasked`).
 fn send_to_keeper(to: &str, from: &str, text: &str) {
     let Ok(exe) = crate::protocol::own_exe() else {
         return;
     };
     let (to, from, text) = (to.to_owned(), from.to_owned(), text.to_owned());
     thread::spawn(move || {
+        if let Ok((Some(machine), session, who)) = crate::cli::parse_address(&to)
+            && crate::contacts::find(&machine).is_none()
+            && !crate::machines::may_go_unasked(&machine)
+        {
+            let queued = crate::client::queue_outbox(&crate::client::OutboxMessage {
+                machine: machine.clone(),
+                session: Some(session.unwrap_or_else(|| protocol::DEFAULT_SESSION.to_owned())),
+                who,
+                text,
+                from,
+                at: crate::persist::now(),
+                returned: None,
+            });
+            match queued {
+                Ok(()) => eprintln!(
+                    "telling the keeper {to}: {machine} is no host here, so it waits in `imkr \
+                     outbox` until {machine} fetches it"
+                ),
+                Err(e) => eprintln!("telling the keeper {to}: {e:#}"),
+            }
+            return;
+        }
         let child = std::process::Command::new(exe)
             .args(["msg", "--stdin", "--from", &from, &to])
             // Its own pane's session would take the note for its own.
@@ -894,6 +917,9 @@ impl App {
                         why,
                     },
                 );
+            }
+            Some(machine) if !crate::machines::may_go_unasked(&machine) => {
+                eprintln!("{machine} is no host here, so it is not told what has not arrived");
             }
             Some(machine) => {
                 let pane = sender.to_string();

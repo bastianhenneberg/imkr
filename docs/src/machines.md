@@ -95,7 +95,8 @@ address is the one the connection came from or went to, not the one it claims. T
   get to (no session runs on it, or it cannot reach that machine), type `imkr hosts add NAME ADDRESS`
   there. The same goes for an address you typed with `hosts add`: it holds on that machine only.
 - Where you typed a **name for an address** (`imkr hosts add nas nas.example.org`), your other machines
-  do not take it over, as it could be anything in their ssh config: add the machine on each of them.
+  do not take it over, as it could be anything in their ssh config: add the machine on each of them. One
+  that came from another machine up to 0.21.229 is not tried any more.
 - A new **name** of a machine is likewise known where it logs in or is asked itself. Until then it goes
   by the old name here, also for `imkr hosts rm`. With two machines of one name that takes out neither
   and names their ids: give the one you mean.
@@ -257,6 +258,22 @@ Nor does it get on to a third machine from here with imkr: `imkr tap`, `read`, `
 address there and `--host` are refused, as it would come there with this machine's login. With `hosts
 add` it makes only itself known here, and not by a name your `~/.ssh/config` has anything for, be it a user or a port alone.
 
+**The name a machine gives itself is never handed to ssh.** It could be that of another machine: an entry
+of your `~/.ssh/config`, or whatever the DNS has for it. So it stands in front of the machine's agents
+only if it leads to that machine from here: as a host here that is it, or because the register has an
+address for it, which it has once the machine asked this one for its sessions, or was paired. ssh then
+goes to that address. Otherwise the name of the host it is here stands there. A machine that is neither
+cannot write here or start a session for a pane of its own: type `imkr hosts add NAME` here, which
+counts once it answers, or pair the two.
+
+The same goes for what you send. `imkr msg NAME:…` or `--host NAME` with a name that is no host here
+(`imkr hosts` lists them) and not in your `~/.ssh/config`, but that a machine in the register has, goes to
+the address noted for that machine; with none, ssh is not started, a message waits in `imkr outbox`
+and imkr says so. Any other name you type goes to ssh as it is. What the agents of a session report to a
+pane on a machine that is not known like this waits in the outbox too. It waits 24 hours, for the machine
+to ask for it. What a paired machine can still have this one do is try a machine it introduces, now and
+then, at the IP address it gave.
+
 A session it starts here (`imkr new --by`, `imkr spawn`) is always for a pane on that machine, whatever
 address it names: the pane gets the reports of the agents in it. One it brings back here from a hive
 stays under its keeper only if that one is on the same machine, or if this machine has noted the same
@@ -285,12 +302,14 @@ own. The same goes for one of more than 64 characters or with "the user" in it. 
 or another sign behind it counts as the one without. An umlaut or accent has to be one character: some
 programs on a Mac write `ü` as a `u` and a mark of its own, which looks the same and is refused; type the
 name anew then. Give such a machine
-another `name`. Of two machines of one name the agents of the one first known by it here still can write
+another `name`. In front of its agents only plain letters, digits, `-`, `_` and `.` count, as in the name
+of a host: the DNS reads some other characters as digits. A machine called `büro` can write here as
+the host it is here, which pairing makes it. Of two machines of one name the agents of the one first known by it here still can write
 to yours. Those of the other one cannot, as the answers would go to the first, nor those of one that goes
 by this machine's name, as `localhost`, or by the name of a host here that has not answered yet; unless it
-is a host here under a name of its own, which then stands in front. Neither
-gets anything out of the outbox here, as what is held there is held under a name; `imkr msg` says so
-when it puts a message there.
+is a host here under a name of its own, which then stands in front. Out of the outbox here a machine
+gets what is held for the host it is here, and for the name it gives itself if that is its alone and not
+in your `~/.ssh/config`; where it gets nothing, `imkr msg` says so when it puts a message there.
 
 There are two rules for a name, one for each way a machine is heard:
 

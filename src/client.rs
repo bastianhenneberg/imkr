@@ -2430,13 +2430,13 @@ pub fn queue_outbox(message: &OutboxMessage) -> Result<()> {
     Ok(())
 }
 
-/// Takes the messages for `machine` out of this machine's outbox, oldest
-/// first. Each is taken by renaming it first, so that two takers never both
-/// get one.
-pub fn take_outbox(machine: &str) -> Vec<OutboxMessage> {
+/// Takes the messages for the machines `held` says out of this machine's
+/// outbox, oldest first. Each is taken by renaming it first, so that two
+/// takers never both get one.
+pub fn take_outbox(held: impl Fn(&str) -> bool) -> Vec<OutboxMessage> {
     let mut taken = Vec::new();
     for (path, message) in outbox() {
-        if message.returned.is_some() || message.machine != machine {
+        if message.returned.is_some() || !held(&message.machine) {
             continue;
         }
         let claimed = path.with_extension(format!("taken-{}", std::process::id()));

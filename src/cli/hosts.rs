@@ -74,9 +74,7 @@ pub fn hosts(args: &[String]) -> Result<()> {
                 if !crate::machines::is_its_own(name, &id) {
                     bail!("a paired machine makes only itself known here, not {name}");
                 }
-                if crate::machines::is_address(name) {
-                    bail!("{name} is an address: give that machine another `name` in its config");
-                }
+                crate::machines::host_name(name)?;
                 // Nor by the name alone, which may lead to another machine
                 // that is called so. A host known here stays as it is.
                 if !client::known_hosts().contains(name) {

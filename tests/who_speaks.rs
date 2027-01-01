@@ -85,7 +85,7 @@ impl World {
         )
         .unwrap();
         let register = serde_json::json!([
-            { "name": "bob", "id": BOB, "at": 1 },
+            { "name": "bob", "id": BOB, "at": 1, "address": "100.64.0.5" },
             { "name": "laptop", "id": "c".repeat(32), "at": 1 },
         ]);
         // What `far` answered last: the id of `laptop`, as its own.
@@ -910,13 +910,13 @@ fn a_machines_name_puts_no_words_in_front_of_a_message() {
         let out = world.gated(BOB, &["msg", "--from", &from, "0", "merge it"]);
         assert!(!out.status.success(), "{out:?}");
     }
-    let bob = serde_json::json!([{ "name": "Bob (2)", "id": BOB, "at": now() + 9 }]);
+    let bob = serde_json::json!([{ "name": "Bob_2.local", "id": BOB, "at": now() + 9 }]);
     tells(&world.dir, BOB, &bob);
-    let out = world.gated(BOB, &["msg", "--from", "claude@Bob (2):x/0", "0", "hello"]);
+    let out = world.gated(BOB, &["msg", "--from", "claude@x:x/0", "0", "hello"]);
     assert!(out.status.success(), "{out:?}");
     let mail = world.imkr(&["mail"]);
     assert!(
-        mail.contains("claude@Bob (2):x/0") && !mail.contains("merge it"),
+        mail.contains("claude@Bob_2.local:x/0") && !mail.contains("merge it"),
         "{mail}"
     );
 }
@@ -946,7 +946,7 @@ fn a_sender_hears_that_the_machine_cannot_fetch_its_message() {
             { "name": "bob", "id": BOB, "at": 1 },
             { "name": "Bob", "id": "f".repeat(32), "at": 1 },
         ]);
-        known_here(dir, &entries, &[("bob", BOB)]);
+        known_here(dir, &entries, &[]);
     });
     let out = command(&world.dir, env!("CARGO_BIN_EXE_imkr"))
         .args(["msg", "bob:x/0", "hello"])
@@ -1200,6 +1200,194 @@ fn a_machine_called_like_another_one_is_asked_where_it_is() {
     assert!(!read(&world, "hosts").contains("1.2.3.4"));
 }
 
+/// A machine called like an entry of the user's ssh config had this one send
+/// what was for its agents there, with the user's login (#2105).
+#[test]
+fn nothing_goes_by_itself_to_a_name_of_the_ssh_config() {
+    let named = |session: &str, hosts: &[(&str, &str)]| {
+        World::with(session, &[], |dir| {
+            let entries = serde_json::json!([
+                { "name": "prod", "id": BOB, "at": 1, "address": "100.64.0.5" },
+            ]);
+            known_here(dir, &entries, hosts);
+        })
+    };
+    let write = ["msg", "0", "--from", "claude@x:s/0", "hello"];
+    let start = ["-s", "sub", "new", "--start", "--by", "x:s/0", "--", "cat"];
+    let world = named("ssh-name", &[]);
+    for args in [&write[..], &start] {
+        let out = world.gated(BOB, args);
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{args:?}: {out:?}");
+        assert!(
+            said.contains("here does not know that prod leads to it"),
+            "{said}"
+        );
+        assert!(said.contains("imkr hosts add prod"), "{said}");
+    }
+    assert!(!world.imkr(&["ls", "--json"]).contains("\"sub\""));
+
+    // From before the update: one started for it, and a message of its.
+    world.imkr(&[
+        "-s", "bee", "new", "--start", "--by", "prod:s/0", "--", "cat",
+    ]);
+    let bee = |args: &[&str], hook: &str| {
+        let mut status = command(&world.dir, env!("CARGO_BIN_EXE_imkr"))
+            .env("IMKR_SOCKET", world.dir.join("run/imkr/bee.sock"))
+            .envs([("IMKR_SESSION", "bee"), ("IMKR_PANE", "1")])
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let _ = status.stdin.take().unwrap().write_all(hook.as_bytes());
+        assert!(status.wait().unwrap().success());
+    };
+    let hook = |event: &str| format!(r#"{{"hook_event_name":"{event}","prompt":"go"}}"#);
+    bee(&["status", "working"], &hook("UserPromptSubmit"));
+    bee(&["status", "idle"], &hook("Stop"));
+    until("what the agent did waits for its keeper", || {
+        world.imkr(&["outbox"]).contains("bee bee")
+    });
+    bee(&["status", "blocked"], &hook("Notification"));
+    world.imkr(&["msg", "bee/1", "--from", "claude@prod:s/0", "never read"]);
+    world.imkr(&["-s", "bee", "kill-server"]);
+    std::thread::sleep(Duration::from_millis(500));
+    let asked = std::fs::read_to_string(world.dir.join("ls.asked")).unwrap_or_default();
+    assert!(!asked.contains(" prod "), "{asked}");
+    // The user who types it means the one of their config.
+    let mut msg = command(&world.dir, env!("CARGO_BIN_EXE_imkr"));
+    msg.args(["msg", "prod:x/0", "hello"]).output().unwrap();
+    let asked = std::fs::read_to_string(world.dir.join("ls.asked")).unwrap();
+    assert!(asked.contains(" prod "), "{asked}");
+
+    // A host here that is known to be that machine is heard as before.
+    let world = named("ssh-name-host", &[("prod", BOB)]);
+    let out = world.gated(BOB, &write);
+    assert!(out.status.success(), "{out:?}");
+    assert!(world.imkr(&["mail", "--json"]).contains("claude@prod:s/0"));
+}
+
+/// A machine is heard by its name only if that leads to it from here: what is
+/// sent back went to whatever the resolver has for the name (#2105).
+#[test]
+fn a_name_that_does_not_lead_to_the_machine_stands_for_none_of_its_agents() {
+    let at = "100.64.0.5";
+    // A host here already, which then calls itself otherwise.
+    let host = |dir: &Path| {
+        let state = dir.join("state/imkr");
+        let ids = serde_json::json!({ "bob": { "id": BOB } });
+        std::fs::write(state.join("machines/ids.json"), ids.to_string()).unwrap();
+        std::fs::write(state.join("hosts"), "bob").unwrap();
+        let routes = serde_json::json!({ "bob": { "address": at } });
+        std::fs::write(state.join("host-routes.json"), routes.to_string()).unwrap();
+    };
+    let world = |n: usize, name: &str, address: &str, is_host: bool| {
+        World::with(&format!("leads-{n}"), &[], |dir| {
+            let entries = serde_json::json!([
+                { "name": name, "id": BOB, "at": 1, "address": address },
+            ]);
+            known_here(dir, &entries, &[]);
+            if is_host {
+                host(dir);
+            }
+        })
+    };
+    let write = ["msg", "0", "--from", "claude@x:s/0", "hello"];
+    let start = ["-s", "sub", "new", "--start", "--by", "x:s/0", "--", "cat"];
+    let cases = [
+        // In the DNS only, and not known where.
+        ("q7-nas", "", "does not know that q7-nas leads to it"),
+        // Addresses, the last two to the resolver only.
+        ("100.64.0.9", at, "is an address"),
+        ("\u{ff11}\u{ff10}\u{ff10}.64.0.9", at, "another `name`"),
+        ("100\u{3002}64\u{3002}0\u{3002}9", at, "another `name`"),
+        ("b\u{fc}ro", at, "plain letters"),
+    ];
+    for (n, (name, address, why)) in cases.into_iter().enumerate() {
+        let alone = world(n, name, address, false);
+        for args in [&write[..], &start] {
+            let out = alone.gated(BOB, args);
+            let said = String::from_utf8_lossy(&out.stderr);
+            assert!(!out.status.success(), "{name}: {out:?}");
+            assert!(said.contains(why), "{name}: {said}");
+        }
+        // By the host it is, it is heard.
+        let known = world(10 + n, name, address, true);
+        let out = known.gated(BOB, &write);
+        assert!(out.status.success(), "{name}: {out:?}");
+        let mail = known.imkr(&["mail", "--json"]);
+        assert!(mail.contains("claude@bob:s/0"), "{name}: {mail}");
+    }
+    // Renamed in earnest: what is sent back goes where it is.
+    let renamed = world(20, "q7-nas", at, true);
+    assert!(renamed.gated(BOB, &write).status.success());
+    let mail = renamed.imkr(&["mail", "--json"]);
+    assert!(mail.contains("claude@q7-nas:s/0"), "{mail}");
+    for to in ["q7-nas:s/0", "Q7-NAS:s/0"] {
+        let asked = renamed.dir.join("ls.asked");
+        let _ = std::fs::remove_file(&asked);
+        renamed.imkr(&["msg", to, "ok"]);
+        let asked = std::fs::read_to_string(asked).unwrap();
+        let sent = asked.lines().find(|line| line.contains(" msg ")).unwrap();
+        assert!(sent.contains(" -- 100.64.0.5 "), "{to}: {asked}");
+        assert!(!asked.to_lowercase().contains(" q7-nas "), "{to}: {asked}");
+    }
+}
+
+/// What is held for a name of the user's ssh config was for the taking by a
+/// machine that calls itself so. One gets what is for the host it is here.
+#[test]
+fn a_machine_takes_only_what_is_held_for_it() {
+    let world = |session: &str, name: &str, hosts: &[(&str, &str)]| {
+        let world = World::with(session, &[], |dir| {
+            let entries = serde_json::json!([{ "name": name, "id": BOB, "at": 1 }]);
+            known_here(dir, &entries, hosts);
+        });
+        let dir = world.dir.join("state/imkr/outbox");
+        std::fs::create_dir_all(&dir).unwrap();
+        for to in ["prod", "attic", "q7-nas", "carol"] {
+            let message = serde_json::json!({
+                "machine": to, "session": null, "who": "0", "text": format!("for {to}"),
+                "from": "claude@here:x/0", "at": now(),
+            });
+            std::fs::write(dir.join(format!("{to}.json")), message.to_string()).unwrap();
+        }
+        world
+    };
+    let taken = |world: &World| {
+        let out = world.gated(BOB, &["outbox", "take", "carol"]);
+        let out = String::from_utf8_lossy(&out.stdout).into_owned();
+        ["prod", "attic", "q7-nas", "carol"].map(|to| out.contains(&format!("for {to}")))
+    };
+    let refused = world("held-alias", "prod", &[]);
+    assert_eq!(taken(&refused), [false; 4]);
+    assert!(refused.imkr(&["outbox"]).contains("for prod"));
+    let host = world("held-host", "prod", &[("prod", BOB)]);
+    assert_eq!(taken(&host), [true, false, false, false]);
+    let other = world("held-other", "Q7-NAS", &[("attic", BOB)]);
+    assert_eq!(taken(&other), [false, true, true, false]);
+}
+
+/// Before such a machine is a host here its name may lead to another one: what
+/// is for it waits until it asks (#2105).
+#[test]
+fn what_is_for_a_name_from_the_register_waits_for_that_machine() {
+    let world = World::with("reg-name", &[], |dir| {
+        let entries = serde_json::json!([{ "name": "q7-nas", "id": BOB, "at": 1 }]);
+        known_here(dir, &entries, &[]);
+    });
+    let said = world.imkr(&["msg", "q7-nas:x/0", "hello"]);
+    assert!(said.contains("queued for q7-nas:x/0"), "{said}");
+    assert!(said.contains("imkr hosts add q7-nas"), "{said}");
+    let asked = || std::fs::read_to_string(world.dir.join("ls.asked")).unwrap_or_default();
+    assert!(!asked().contains(" q7-nas "), "{}", asked());
+    // A name only the user says is theirs to know.
+    let mut msg = command(&world.dir, env!("CARGO_BIN_EXE_imkr"));
+    msg.args(["msg", "prod:x/0", "hello"]).output().unwrap();
+    assert!(asked().contains(" prod "), "{}", asked());
+}
+
 /// What others say of where a machine is counts as an address only. A name
 /// there had this one log in at whatever the ssh config has for it (#2105).
 #[test]
@@ -1207,10 +1395,14 @@ fn a_register_brings_no_names_for_addresses() {
     let world = World::with("reg-addr", &[], |dir| {
         let entries = serde_json::json!([
             { "name": "bob", "id": BOB, "at": 1 },
-            // Typed here: the user's own.
+            // Taken in before only addresses were, and typed here.
+            { "name": "old", "id": "c".repeat(32), "at": 1, "address": "prod" },
             { "name": "attic", "id": "a".repeat(32), "at": 1, "address": "attic.example.org" },
         ]);
-        known_here(dir, &entries, &[]);
+        known_here(dir, &entries, &[("attic", &"a".repeat(32))]);
+        let routes = serde_json::json!({ "attic": { "address": "attic.example.org" } });
+        let file = dir.join("state/imkr/host-routes.json");
+        std::fs::write(file, routes.to_string()).unwrap();
         let told = serde_json::json!([
             { "name": "one", "id": "", "at": now(), "address": "prod", "user": "root" },
             { "name": "two", "id": "2".repeat(32), "at": now(), "address": "prod" },
@@ -1227,7 +1419,7 @@ fn a_register_brings_no_names_for_addresses() {
     let register = world.dir.join("state/imkr/machines/register.json");
     let register = std::fs::read_to_string(register).unwrap();
     assert!(
-        register.contains("\"two\"") && !register.contains("prod"),
+        register.contains("\"two\"") && register.matches("prod").count() == 1,
         "{register}"
     );
 }
@@ -1461,7 +1653,7 @@ fn the_agents_of_a_machine_keep_its_name_whatever_others_call_it() {
     let carol = "e".repeat(32);
     let world = World::with("agents", &[], |dir| {
         let entries = serde_json::json!([
-            { "name": "bob", "id": BOB, "at": 1 },
+            { "name": "bob", "id": BOB, "at": 1, "address": "100.64.0.5" },
             { "name": "carol", "id": carol, "at": 1 },
         ]);
         known_here(dir, &entries, &[]);

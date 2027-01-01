@@ -504,16 +504,19 @@ pub fn outbox(args: &[String]) -> Result<()> {
         [cmd, machine] if cmd == "take" => {
             // Through the gate a machine gets its own, whatever it asked
             // for: its name there can be news here.
-            let machine = super::gated_name().unwrap_or_else(|| Ok(machine.clone()))?;
-            println!("{}", serde_json::to_string(&client::take_outbox(&machine))?);
+            let taken = match super::held_for_caller()? {
+                Some(held) => client::take_outbox(held),
+                None => client::take_outbox(|to| to == machine),
+            };
+            println!("{}", serde_json::to_string(&taken)?);
             Ok(())
         }
         // From the machine that picked it up, the message on stdin.
         [cmd] if cmd == "returned" => {
             let message: client::OutboxMessage = serde_json::from_reader(std::io::stdin())?;
             // Through the gate only what was for that machine.
-            if let Some(name) = super::gated_name()
-                && name? != message.machine
+            if let Some(held) = super::held_for_caller()?
+                && !held(&message.machine)
             {
                 bail!("only the machine a message is for brings it back");
             }
@@ -522,9 +525,8 @@ pub fn outbox(args: &[String]) -> Result<()> {
         [] => {
             let mut messages = client::outbox();
             // What is held for others is not for a machine let in here.
-            if let Some(name) = super::gated_name() {
-                let name = name?;
-                messages.retain(|(_, message)| message.machine == name);
+            if let Some(held) = super::held_for_caller()? {
+                messages.retain(|(_, message)| held(&message.machine));
             }
             for (_, message) in &messages {
                 let to = format!(
