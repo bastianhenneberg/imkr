@@ -60,11 +60,13 @@ pub fn new(args: &[String]) -> Result<()> {
     // A session that is there stays whose it is (#2106).
     if by.is_some() && std::env::var_os(crate::pairing::GATED_ENV).is_some() {
         let name = protocol::session_name();
-        let is_there = std::os::unix::net::UnixStream::connect(&socket).is_ok()
-            || crate::persist::dormant_sessions(&[])
-                .iter()
-                .any(|d| d.name == name);
-        if !start || reuse == Some(Reuse::Resume) || (is_there && reuse.is_none()) {
+        let dormant = crate::persist::dormant_session(&name);
+        let is_there =
+            dormant.is_some() || std::os::unix::net::UnixStream::connect(&socket).is_ok();
+        // `--new` puts the one of that very name aside, not of another spelling.
+        let in_the_way = dormant.is_some_and(|d| d.name != name);
+        let resumes = reuse == Some(Reuse::Resume) || (is_there && reuse.is_none());
+        if !start || resumes || in_the_way {
             bail!("--by: a paired machine says that only of a session it starts anew");
         }
         // Also if one of that name comes up meanwhile.

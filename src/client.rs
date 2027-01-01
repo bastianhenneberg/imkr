@@ -2586,10 +2586,14 @@ fn restore_session(session: &str, mut saved: crate::persist::HiveSession) -> Res
         .filter(|by| crate::cli::started_for(by).is_ok_and(|at| at == *by));
     // Nor does it change that of a session here, or whether it is a keeper's.
     if std::env::var_os(crate::pairing::GATED_ENV).is_some()
-        && let Some(own) = crate::persist::dormant_sessions(&[])
-            .into_iter()
-            .find(|d| d.name == session)
+        && let Some(own) = crate::persist::dormant_session(session)
     {
+        if own.name != session {
+            bail!(
+                "the session {} here has that name in another spelling",
+                own.name
+            );
+        }
         saved.layout.by = own.layout.by;
         saved.layout.keeper = own.layout.keeper;
         saved.layout.unmarked = own.layout.unmarked;

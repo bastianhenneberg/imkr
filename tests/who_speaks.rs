@@ -1790,6 +1790,11 @@ fn a_machine_leaves_nothing_here_for_later() {
     assert!(ran, "{said}");
     let stands = (&back[0]["by"], back[0]["keeper"] == true);
     assert_eq!(stands, (&"here:k/0".into(), false), "{back}");
+    // In another spelling it is the same state file on macOS.
+    let (ran, said) = asked("-s Off new --start --new --by bob:k/0 -- true", "");
+    assert!(!ran && said.contains("starts anew"), "{said}");
+    let (ran, said) = asked("hive start", &serde_json::json!({ "OFF": off }).to_string());
+    assert!(!ran && said.contains("in another spelling"), "{said}");
     let (ran, said) = asked("plugin add --yes https://far/x.git", "");
     assert!(!ran && !dir.join("git.asked").exists(), "{said}");
 }

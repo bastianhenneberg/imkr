@@ -373,6 +373,19 @@ pub struct Dormant {
     pub closed: bool,
 }
 
+/// The session that does not run but would come back as `name`: in another
+/// spelling too, as on macOS that is the same state file.
+pub fn dormant_session(name: &str) -> Option<Dormant> {
+    let dormant = dormant_sessions(&[]);
+    let exact = dormant.iter().position(|d| d.name == name);
+    let at = exact.or_else(|| {
+        dormant
+            .iter()
+            .position(|d| d.name.eq_ignore_ascii_case(name))
+    })?;
+    dormant.into_iter().nth(at)
+}
+
 /// The session a file in the state directory may hold the layout of, by
 /// its name (`path_for`): `None` for one that is no session's.
 fn session_of(path: &Path) -> Option<String> {
