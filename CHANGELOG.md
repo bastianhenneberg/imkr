@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Connecting to another machine, for a session or a hosted window, ends after a minute if the machine
+  takes the connection but never answers; ssh waited for good (#2112). Time for a password or an
+  unknown host key does not count, and a `ConnectTimeout` of your own in `~/.ssh/config` holds instead.
 - `imkr-desktop` (#12303): imkr in a window of its own, without a terminal. An early version to build
   yourself on Linux, see `desktop/README.md`; packages come later.
 - Switching to a hive leaves out a machine whose name can be none, as bringing one back already does

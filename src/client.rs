@@ -102,7 +102,8 @@ impl Conn {
     /// the default one there, started if needed with `start`. Asks for a
     /// password or host key on the terminal if ssh must.
     pub fn remote(host: &str, session: Option<&str>, start: bool) -> Result<Self> {
-        let conn = Conn::through(proxy_on(host, session, start, &[]), None).map_err(|e| {
+        let patience = crate::machines::patience(host);
+        let conn = Conn::through(proxy_on(host, session, start, patience), None).map_err(|e| {
             match &e {
                 // The login shell's "command not found".
                 Unreached::Ended {
