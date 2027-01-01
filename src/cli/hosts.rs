@@ -121,7 +121,7 @@ fn list_hosts() {
             None => String::new(),
         };
         // A second name given on purpose, or a wrong address taken in
-        // up to 0.21.228 (#2095): only the user can tell.
+        // up to 0.21.229 (#2095): only the user can tell.
         let same = crate::machines::same_machine(&ids, host)
             .map_or_default(|other| format!(" · the same machine as {other}"));
         let claimed =

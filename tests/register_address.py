@@ -5,7 +5,7 @@ Run: cargo build && python3 tests/register_address.py   (about a minute:
 the cases are shared out to worlds of their own, side by side; with words as
 arguments only the cases with one of them in their name run).
 IMKR_TEST_BIN=/path/to/imkr takes another binary for all worlds.
-IMKR_TEST_OLD=/path/to/imkr, a version up to 0.21.228, adds cases: beta
+IMKR_TEST_OLD=/path/to/imkr, a version up to 0.21.229, adds cases: beta
 runs that one, and alpha did until it had taken a wrong address in.
 
 alpha is the user's machine, beta another one of theirs, hotel one that was
@@ -386,7 +386,7 @@ def moves_with_an_old_imkr(w):
 
 
 def heals(w, what):
-    """What an imkr up to 0.21.228 took in stays after the update: it also
+    """What an imkr up to 0.21.229 took in stays after the update: it also
     noted that hotel is who answers as beta. `imkr hosts` shows it, `hosts
     add` with the address sets it right."""
     w.reset()

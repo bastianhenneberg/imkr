@@ -1277,7 +1277,7 @@ fn the_agents_of_a_machine_keep_its_name_whatever_others_call_it() {
     assert!(mail.contains("claude@robert:x/0"), "{mail}");
 }
 
-/// #2095: an imkr up to 0.21.228 took hotel's address for beta's and then
+/// #2095: an imkr up to 0.21.229 took hotel's address for beta's and then
 /// noted that hotel is beta. An address typed here sets both right.
 #[test]
 fn an_address_typed_here_is_for_the_machine_meant() {
@@ -1367,7 +1367,7 @@ fn a_machine_can_always_be_taken_out_by_its_id() {
 
 /// #2082: a machine renamed long ago was taken out together with the next one
 /// of its old name, if this one had heard of the rename from others. Up to
-/// 0.21.228 it took their word for that, and the register still has it.
+/// 0.21.229 it took their word for that, and the register still has it.
 #[test]
 fn a_renamed_machine_is_not_taken_out_by_its_old_name() {
     let (caro, carol) = ("e".repeat(32), "f".repeat(32));

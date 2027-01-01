@@ -58,11 +58,11 @@ const MARK: &str = "imkr:";
 pub const GATED_ENV: &str = "IMKR_GATED";
 
 /// Set next to `GATED_ENV` by the gate, for the command it lets through and
-/// what that one starts. No imkr up to 0.21.228 sets it.
+/// what that one starts. No imkr up to 0.21.229 sets it.
 const HOLDS_ENV: &str = "IMKR_GATED_HERE";
 
 /// Decides once, at the start, whether `GATED_ENV` is meant for this process.
-/// An imkr up to 0.21.228 left it to the sessions a paired machine started:
+/// An imkr up to 0.21.229 left it to the sessions a paired machine started:
 /// there what runs in a pane has it, and what the server runs, such as the
 /// report to a bee's keeper. Those were not asked for by the line that came
 /// in by ssh. Whatever is not known to be left over counts, so also a line

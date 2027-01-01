@@ -207,7 +207,7 @@ pub fn main(args: &[String]) -> Result<()> {
         ["--background"] => background(),
         ["--background", DETACHED] => {
             // Nobody gets this far through the gate. One that imkr up to
-            // 0.21.228 started for a paired machine has its mark still,
+            // 0.21.229 started for a paired machine has its mark still,
             // also after it replaced itself (#2105).
             crate::pairing::leave_gate();
             serve(None, true)

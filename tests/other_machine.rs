@@ -405,7 +405,7 @@ fn a_renamed_machine_is_heard_by_the_name_known_here() {
     // The text goes by stdin.
     let passed_on = |asked: &str| asked.contains(" msg ") || asked.contains(" spawn ");
     assert!(!passed_on(&world.asked()), "{}", world.asked());
-    // A pane here is not that machine: an imkr up to 0.21.228 left the
+    // A pane here is not that machine: an imkr up to 0.21.229 left the
     // variable to the sessions bob started.
     let pane = [("IMKR_GATED", &*bob), ("IMKR_PANE", "0")];
     let (_, said) = run_with(&pane, &["msg", "far:work/0", "hello"]);

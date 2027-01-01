@@ -122,7 +122,7 @@ pub fn forget_route(name: &str) {
 /// than its own (#2105).
 pub fn refuse_past_the_gate(host: &str) -> Result<()> {
     // Unit tests share the environment of the pane they run in, which has the
-    // mark if an imkr up to 0.21.228 started its session for a paired machine.
+    // mark if an imkr up to 0.21.229 started its session for a paired machine.
     if !cfg!(test) && std::env::var_os(crate::pairing::GATED_ENV).is_some() {
         bail!(
             "a paired machine goes on to no other one from here: reach {host} from that machine \
@@ -513,7 +513,7 @@ pub struct Entry {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub user: String,
     /// When this entry was last true, in seconds since 1970. An imkr up to
-    /// 0.21.228 takes the newer of two entries of one machine whole. Not
+    /// 0.21.229 takes the newer of two entries of one machine whole. Not
     /// between one that is in and one taken out, see `let_in`.
     pub at: u64,
     /// When someone last let the machine in, by a pairing or `imkr hosts
@@ -854,7 +854,7 @@ fn register_file() -> Result<PathBuf> {
 fn stored_register() -> Vec<Entry> {
     let mut entries: Vec<Entry> = read_json(register_file());
     entries.retain(crate::pairing::is_sound);
-    // Up to 0.21.228 it was not noted that one had answered here.
+    // Up to 0.21.229 it was not noted that one had answered here.
     let ids = host_ids();
     for entry in &mut entries {
         entry.spoke |= !entry.id.is_empty() && ids.values().any(|h| h.id == entry.id);
@@ -2576,7 +2576,7 @@ mod tests {
         assert_eq!(same_machine(&ids, "hotel"), Some("beta"));
     }
 
-    /// An imkr up to 0.21.228 noted hotel's id for beta once it had gone
+    /// An imkr up to 0.21.229 noted hotel's id for beta once it had gone
     /// there: the address the user gives is beta's, not hotel's.
     #[test]
     fn an_address_for_a_doubled_machine_is_for_the_one_named() {
