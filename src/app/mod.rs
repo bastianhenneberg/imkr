@@ -1626,7 +1626,8 @@ fn screen_layout(screen: Rect, bars: &Bars, spacing: &Spacing) -> ScreenLayout {
     // ...then the margin, as long as the panes keep room for a border and
     // a line...
     let (x, y) = (spacing.outer_x, spacing.outer_y);
-    if rest.width > 2 * x + 2 && rest.height > 2 * y + 2 {
+    let leaves_room = |all: u16, margin: u16| u32::from(all) > 2 * u32::from(margin) + 2;
+    if leaves_room(rest.width, x) && leaves_room(rest.height, y) {
         rest = Rect::new(
             rest.x + x,
             rest.y + y,
@@ -3789,6 +3790,15 @@ while True:
         let layout = screen_layout(screen, &Bars::default(), &spacing);
         assert_eq!(layout.bottom, Some(Rect::new(0, 23, 80, 1)));
         assert_eq!(layout.body, Rect::new(2, 1, 76, 21));
+
+        // Twice this is 0 in 16 bits: a margin without room is left out.
+        let spacing = Spacing {
+            outer_x: 1 << 15,
+            outer_y: 1 << 15,
+            ..spacing
+        };
+        let layout = screen_layout(screen, &Bars::default(), &spacing);
+        assert_eq!(layout.body, Rect::new(0, 0, 80, 23));
     }
 
     #[test]

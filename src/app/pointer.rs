@@ -34,7 +34,8 @@ fn split_sidebar(
     focused: bool,
     gap: u16,
 ) -> (Rect, Option<Rect>) {
-    if !(config.enabled || focused) || body.width < 2 * width + gap {
+    let needed = 2 * u32::from(width) + u32::from(gap);
+    if !(config.enabled || focused) || u32::from(body.width) < needed {
         return (body, None);
     }
     let rest = body.width - width - gap;

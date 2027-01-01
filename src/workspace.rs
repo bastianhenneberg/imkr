@@ -54,14 +54,14 @@ fn with_gaps(
             if r.right() < body.right() {
                 if shared && columns == 0 {
                     r.width += 1;
-                } else if r.width > columns + 2 {
+                } else if r.width > columns.saturating_add(2) {
                     r.width -= columns;
                 }
             }
             if r.bottom() < body.bottom() {
                 if shared && rows == 0 {
                     r.height += 1;
-                } else if r.height > rows + 2 {
+                } else if r.height > rows.saturating_add(2) {
                     r.height -= rows;
                 }
             }
@@ -414,6 +414,8 @@ mod tests {
             (2, Rect::new(40, 0, 40, 12)),
             (3, Rect::new(40, 12, 40, 12)),
         ];
+        // One from a config no menu made leaves the tiles as they are.
+        assert_eq!(with_gaps(tiles.clone(), body, (u16::MAX, u16::MAX)), tiles);
         let spaced = with_gaps(tiles, body, (2, 1));
         assert_eq!(spaced[0].1, Rect::new(0, 0, 38, 24));
         assert_eq!(spaced[1].1, Rect::new(40, 0, 40, 11));
