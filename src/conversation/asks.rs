@@ -133,7 +133,7 @@ impl Asks {
 
     /// What changes the command, and the command alone. What a tool without
     /// a command is given is JSON from end to end.
-    fn parts(&self) -> (Option<&str>, &str) {
+    pub(super) fn parts(&self) -> (Option<&str>, &str) {
         let is_json = |line: &str| {
             line.starts_with('{')
                 && serde_json::from_str::<serde_json::Map<String, Value>>(line).is_ok()

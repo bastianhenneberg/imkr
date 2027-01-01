@@ -193,6 +193,10 @@ pub(crate) fn mail_line(note: &serde_json::Value) -> String {
                 .as_str()
                 .unwrap_or("its input line was not empty")
         ),
+        "leave" => format!(
+            "{at}  ⚿ pane {pane}: {}, by {peer}: {text}",
+            note["why"].as_str().unwrap_or("answered")
+        ),
         "cleared" => format!(
             "{at}  ⌫ {peer} cleared the input line of pane {pane}, nothing sent: {}",
             short(note["why"].as_str().unwrap_or(""), 60)

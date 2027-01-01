@@ -7,13 +7,14 @@
 //! here speaks of "the" request of a pane: every answer names the one it was
 //! shown, and none is ever guessed.
 
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use super::{App, ClientId};
 use crate::conversation::{self, Asks};
 use crate::layout::PaneId;
 use crate::pane::Pane;
-use crate::protocol;
+use crate::protocol::{self, MailWhat};
 
 /// A request somebody may still answer.
 pub(super) struct Approval {
@@ -41,9 +42,32 @@ pub(super) enum Refused {
     NotInSight,
 }
 
+/// An answer that went to a hook. Sent is not taken: the terminal may have
+/// been faster, and then Claude Code ignores it.
+struct Sent {
+    id: String,
+    pane: PaneId,
+    asks: Asks,
+    by: String,
+    at: Instant,
+    /// The agent's transcript, and its length before the answer went.
+    transcript: PathBuf,
+    from: u64,
+    /// Its length when it was last read.
+    read: u64,
+}
+
+/// The request that stands in the inbox, all of it, and since when.
+pub(super) struct ShownLeave {
+    pane: PaneId,
+    id: String,
+    since: Instant,
+}
+
 #[derive(Default)]
 pub(super) struct Approvals {
     open: Vec<Approval>,
+    sent: Vec<Sent>,
 }
 
 /// The tool that can be allowed here. Of it alone the dialog proves what it
@@ -88,7 +112,7 @@ impl Approvals {
         id: &str,
         touched: Option<Instant>,
         shown: Option<&Asks>,
-    ) -> Result<ClientId, Refused> {
+    ) -> Result<Approval, Refused> {
         let at = self
             .open
             .iter()
@@ -101,7 +125,7 @@ impl Approvals {
         if self.in_dialog(pane, shown).is_none_or(|a| a.id != id) {
             return Err(Refused::NotInSight);
         }
-        Ok(self.open.remove(at).conn)
+        Ok(self.open.remove(at))
     }
 
     /// Gives up every request `over` says so of; their hooks, to let go.
@@ -128,6 +152,15 @@ pub const WAITS: Duration = Duration::from_secs(590);
 /// seen half drawn; nothing can be answered meanwhile. Claude Code does not
 /// tell a hook that its dialog was answered (2.1.357), so this ends it.
 const UNSEEN: Duration = Duration::from_secs(10);
+
+/// How long a request has to stand in the inbox before a key answers it: one
+/// pressed for what stood there before must not allow this.
+const LOOKED_AT: Duration = Duration::from_secs(1);
+
+/// How long, and for how much more of its transcript, an agent is waited for
+/// to say that it took an answer. A command runs before that is written.
+const PROOF_WITHIN: Duration = Duration::from_secs(3600);
+const PROOF_IN: u64 = 1024 * 1024;
 
 impl App {
     /// Holds connection `id`, an agent's hook, until the user answers what it
@@ -172,49 +205,126 @@ impl App {
         (!touched).then_some(asked)
     }
 
+    /// Notes that the inbox shows `asked` now, all of it, or none: only what
+    /// stands there can be answered there.
+    pub(super) fn show_leave(&self, asked: Option<&Approval>) {
+        let mut shown = self.inbox_leave.borrow_mut();
+        let before = shown.take();
+        *shown = asked.map(|asked| {
+            let same = before.filter(|b| b.id == asked.id);
+            same.unwrap_or_else(|| ShownLeave {
+                pane: asked.pane,
+                id: asked.id.clone(),
+                since: Instant::now(),
+            })
+        });
+    }
+
+    /// Answers the request that stands in the inbox for the agent in `pane`
+    /// selected there; what to tell the user.
+    pub(super) fn answer_shown(&mut self, pane: Option<PaneId>, allow: bool) -> String {
+        let shown = self.inbox_leave.take();
+        let Some(shown) = shown.filter(|shown| Some(shown.pane) == pane) else {
+            return "no command to allow stands here, nothing sent".into();
+        };
+        let (pane, id) = (shown.pane, shown.id.clone());
+        if shown.since.elapsed() < LOOKED_AT {
+            self.inbox_leave.replace(Some(shown));
+            return "that came up only just now: read it first, nothing sent".into();
+        }
+        match self.give_leave(pane, &id, allow) {
+            Ok(()) => format!("sent: {}", said(allow)),
+            Err(why) => why.to_owned(),
+        }
+    }
+
+    /// Whether an answer went to the agent in `pane` that it has not said
+    /// it took.
+    pub(super) fn answer_sent(&self, pane: PaneId) -> bool {
+        self.approvals.sent.iter().any(|sent| sent.pane == pane)
+    }
+
     /// Gives the user's answer to the request `id` of `pane`, and only that.
-    pub(super) fn give_leave(
-        &mut self,
-        pane: PaneId,
-        id: &str,
-        allow: bool,
-        by: &str,
-    ) -> protocol::Reply {
-        let p = self.panes.get(&pane).ok_or(format!("no pane {pane}"))?;
+    /// There is no way here from the socket: an agent could allow itself
+    /// what it asked for.
+    fn give_leave(&mut self, pane: PaneId, id: &str, allow: bool) -> Result<(), &'static str> {
+        let p = self
+            .panes
+            .get(&pane)
+            .ok_or("its pane is gone, nothing sent")?;
         let shown = conversation::shown(&p.asked, &p.screen());
-        let what = self.approvals.of(pane).find(|a| a.id == id);
-        let what = what.map(|a| format!("{}: {}", a.asks.tool, a.asks.input));
-        let hook = self
-            .approvals
-            .take(pane, id, p.touched(), shown)
-            .map_err(|why| {
-                match why {
-                    Refused::Gone => "that request is no longer open, nothing sent",
-                    Refused::InTheTerminal => "it is being answered in the terminal, nothing sent",
-                    Refused::NotInSight => "its dialog is not on the screen now, nothing sent",
-                }
-                .to_owned()
-            })?;
-        let sent = self.conns.get(&hook).is_some_and(|conn| {
+        let asked = self.approvals.take(pane, id, p.touched(), shown);
+        let asked = asked.map_err(|why| match why {
+            Refused::Gone => "that request is no longer open, nothing sent",
+            Refused::InTheTerminal => "it is being answered in the terminal, nothing sent",
+            Refused::NotInSight => "its dialog is not on the screen now, nothing sent",
+        })?;
+        let transcript = p.transcript.clone().unwrap_or_default();
+        let from = std::fs::metadata(&transcript).map_or(0, |file| file.len());
+        let sent = self.conns.get(&asked.conn).is_some_and(|conn| {
             conn.answer(Ok(serde_json::json!({ "allow": allow })))
                 .is_ok()
         });
         if !sent {
-            return Err("the agent no longer waits, nothing sent".into());
+            return Err("the agent no longer waits, nothing sent");
         }
-        let verb = if allow { "allowed" } else { "denied" };
-        eprintln!(
-            "{verb} by {by:?}: request {id} of pane {pane}, {:?}",
-            what.unwrap_or_default()
+        let host = self.active_caps().and_then(|caps| caps.origin);
+        let host = host.map_or_else(protocol::machine_name, |origin| origin.host);
+        let sent = Sent {
+            id: asked.id,
+            pane,
+            asks: asked.asks,
+            by: format!("the user at {host}"),
+            at: Instant::now(),
+            transcript,
+            from,
+            read: from,
+        };
+        self.note_leave(&sent, &format!("{} sent", said(allow)));
+        self.approvals.sent.push(sent);
+        Ok(())
+    }
+
+    /// Notes for `imkr mail` what became of an answer.
+    fn note_leave(&mut self, sent: &Sent, what: &str) {
+        let asked = sent.asks.line(super::conversation::ASKED);
+        let what = format!("{what}, request {}", sent.id);
+        self.note_what(
+            sent.pane,
+            &sent.by,
+            false,
+            &asked,
+            MailWhat::Leave,
+            Some(&what),
         );
-        // Sent is not taken: the terminal may have been faster.
-        Ok(serde_json::json!({ "sent": true }))
+    }
+
+    /// Notes which answers their agents say they took.
+    fn check_sent(&mut self) {
+        for mut sent in std::mem::take(&mut self.approvals.sent) {
+            let length = std::fs::metadata(&sent.transcript).map_or(sent.read, |file| file.len());
+            if length != sent.read {
+                sent.read = length;
+                let taken = conversation::taken(&sent.transcript, sent.from, &sent.asks);
+                if let Ok(Some(allowed)) = taken {
+                    self.note_leave(&sent, if allowed { "allowed" } else { "denied" });
+                    continue;
+                }
+            }
+            if self.panes.contains_key(&sent.pane)
+                && sent.at.elapsed() < PROOF_WITHIN
+                && length.saturating_sub(sent.from) < PROOF_IN
+            {
+                self.approvals.sent.push(sent);
+            }
+        }
     }
 
     /// Lets go the hooks whose request is over: touched in its pane, its
     /// dialog gone, or open too long. The state of the agent does not say so:
     /// it is from a look before, or from before the dialog was drawn.
     pub(super) fn check_approvals(&mut self) {
+        self.check_sent();
         for asked in &mut self.approvals.open {
             let p = self.panes.get(&asked.pane);
             // Any dialog: its own may wait behind the one in sight.
@@ -251,6 +361,10 @@ impl App {
     }
 }
 
+fn said(allow: bool) -> &'static str {
+    if allow { "allow once" } else { "deny" }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -271,6 +385,16 @@ mod tests {
         }
     }
 
+    fn take(
+        open: &mut Approvals,
+        pane: PaneId,
+        id: &str,
+        touched: Option<Instant>,
+        shown: Option<&Asks>,
+    ) -> Result<ClientId, Refused> {
+        open.take(pane, id, touched, shown).map(|asked| asked.conn)
+    }
+
     fn touch(what: &str) -> Asks {
         asked(what, 0, Instant::now()).asks
     }
@@ -285,16 +409,25 @@ mod tests {
         open.add(asked("two", 12, now));
         let two = touch("two");
         for shown in [None, Some(&touch("one")), Some(&touch("three"))] {
-            assert_eq!(open.take(3, "two", None, shown), Err(Refused::NotInSight));
+            assert_eq!(
+                take(&mut open, 3, "two", None, shown),
+                Err(Refused::NotInSight)
+            );
         }
-        assert_eq!(open.take(3, "two", None, Some(&two)), Ok(12));
-        assert_eq!(open.take(3, "two", None, Some(&two)), Err(Refused::Gone));
+        assert_eq!(take(&mut open, 3, "two", None, Some(&two)), Ok(12));
+        assert_eq!(
+            take(&mut open, 3, "two", None, Some(&two)),
+            Err(Refused::Gone)
+        );
         let left: Vec<_> = open.of(3).map(|a| a.id.as_str()).collect();
         assert_eq!(left, ["one"]);
         let one = touch("one");
-        assert_eq!(open.take(4, "one", None, Some(&one)), Err(Refused::Gone));
-        assert_eq!(open.take(3, "", None, Some(&one)), Err(Refused::Gone));
-        assert_eq!(open.take(3, "one", None, Some(&one)), Ok(11));
+        assert_eq!(
+            take(&mut open, 4, "one", None, Some(&one)),
+            Err(Refused::Gone)
+        );
+        assert_eq!(take(&mut open, 3, "", None, Some(&one)), Err(Refused::Gone));
+        assert_eq!(take(&mut open, 3, "one", None, Some(&one)), Ok(11));
     }
 
     /// The same command twice: the dialog is one of them, and nobody can say
@@ -311,12 +444,12 @@ mod tests {
         let same = touch("same");
         for id in ["one", "two"] {
             assert_eq!(
-                open.take(3, id, None, Some(&same)),
+                take(&mut open, 3, id, None, Some(&same)),
                 Err(Refused::NotInSight)
             );
         }
         open.hung_up(11);
-        assert_eq!(open.take(3, "two", None, Some(&same)), Ok(12));
+        assert_eq!(take(&mut open, 3, "two", None, Some(&same)), Ok(12));
     }
 
     #[test]
@@ -326,12 +459,15 @@ mod tests {
         let mut open = Approvals::default();
         open.add(asked("one", 11, now));
         assert_eq!(
-            open.take(3, "one", Some(later), Some(&touch("one"))),
+            take(&mut open, 3, "one", Some(later), Some(&touch("one"))),
             Err(Refused::InTheTerminal)
         );
         // Typed before it came: the prompt that led to it.
         open.add(asked("two", 12, later));
-        assert_eq!(open.take(3, "two", Some(now), Some(&touch("two"))), Ok(12));
+        assert_eq!(
+            take(&mut open, 3, "two", Some(now), Some(&touch("two"))),
+            Ok(12)
+        );
     }
 
     #[test]
@@ -342,15 +478,17 @@ mod tests {
             open.add(asked(id, conn, now));
         }
         open.hung_up(12);
-        assert_eq!(open.take(3, "two", None, None), Err(Refused::Gone));
+        assert_eq!(take(&mut open, 3, "two", None, None), Err(Refused::Gone));
         assert_eq!(open.give_up(|a| a.conn == 13), [13]);
-        assert_eq!(open.take(3, "three", None, None), Err(Refused::Gone));
-        assert_eq!(open.take(3, "one", None, Some(&touch("one"))), Ok(11));
+        assert_eq!(take(&mut open, 3, "three", None, None), Err(Refused::Gone));
+        assert_eq!(take(&mut open, 3, "one", None, Some(&touch("one"))), Ok(11));
     }
 
     use std::os::unix::net::UnixStream;
 
-    use ratatui::crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+    use ratatui::crossterm::event::{
+        KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+    };
 
     use crate::agent::AgentState;
     use crate::app::AppEvent;
@@ -447,15 +585,15 @@ mod tests {
         let (mut first, mut second) = (hook(&mut app, "touch a"), hook(&mut app, "touch b"));
         let (a, b) = (id_of(&app, "touch a"), id_of(&app, "touch b"));
         assert!(a != b && a.len() == 16, "{a} {b}");
-        let early = app.give_leave(0, &a, true, "test").unwrap_err();
+        let early = app.give_leave(0, &a, true).unwrap_err();
         assert!(early.contains("not on the screen"), "{early}");
         assert_eq!(app.leave_asked(0).unwrap().id, b);
-        app.give_leave(0, &b, true, "test").unwrap();
+        app.give_leave(0, &b, true).unwrap();
         assert_eq!(told(&mut second), true);
         app.check_approvals();
-        assert!(app.give_leave(0, &b, true, "test").is_err(), "only once");
+        assert!(app.give_leave(0, &b, true).is_err(), "only once");
         draw(&app, "touch a");
-        app.give_leave(0, &a, false, "test").unwrap();
+        app.give_leave(0, &a, false).unwrap();
         assert_eq!(told(&mut first), false);
     }
 
@@ -482,8 +620,10 @@ mod tests {
         for (way, typed) in ways {
             let mut waits = hook(&mut app, way);
             let id = id_of(&app, way);
+            assert!(app.leave_asked(0).is_some(), "{way}");
             app.handle(AppEvent::ClientMsg(tap, typed));
-            let late = app.give_leave(0, &id, true, "test").unwrap_err();
+            assert!(app.leave_asked(0).is_none(), "{way}");
+            let late = app.give_leave(0, &id, true).unwrap_err();
             assert!(late.contains("in the terminal"), "{way}: {late}");
             app.check_approvals();
             assert!(told(&mut waits).is_null(), "{way}");
@@ -529,7 +669,7 @@ mod tests {
         app.check_approvals();
         undraw(&app);
         assert!(app.leave_asked(0).is_none());
-        let late = app.give_leave(0, &id, true, "test").unwrap_err();
+        let late = app.give_leave(0, &id, true).unwrap_err();
         assert!(late.contains("not on the screen"), "{late}");
         app.check_approvals();
         draw(&app, "touch a");
@@ -559,7 +699,7 @@ mod tests {
         assert!(app.leave_asked(0).is_none(), "nothing to say yes to yet");
         draw(&app, "touch a");
         let id = app.leave_asked(0).unwrap().id.clone();
-        app.give_leave(0, &id, true, "test").unwrap();
+        app.give_leave(0, &id, true).unwrap();
         assert_eq!(told(&mut asks), true);
     }
 
@@ -574,7 +714,7 @@ mod tests {
             app.check_approvals();
         }
         let a = app.leave_asked(0).unwrap().id.clone();
-        app.give_leave(0, &a, true, "test").unwrap();
+        app.give_leave(0, &a, true).unwrap();
         assert_eq!(told(&mut first), true);
         draw(&app, "touch b");
         assert_eq!(app.leave_asked(0).unwrap().asks.input, "touch b");
@@ -601,6 +741,164 @@ mod tests {
         app.panes.get_mut(&0).unwrap().write(b"1").unwrap();
         app.check_approvals();
         assert!(told(&mut asks).is_null());
+    }
+
+    /// Draws the inbox with the agent in pane 0 selected; what stands there.
+    fn inbox(app: &App, width: u16, height: u16) -> String {
+        use ratatui::{Terminal, backend::TestBackend};
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal
+            .draw(|frame| app.draw_inbox(frame, frame.area(), 0))
+            .unwrap();
+        terminal.backend().to_string()
+    }
+
+    /// The inbox of an app whose agent in pane 0 asks for `command`, looked
+    /// at for long enough.
+    fn looked_at(name: &str, command: &str) -> (App, UnixStream) {
+        let mut app = blocked(name);
+        app.ws = crate::workspace::Workspace::new(0);
+        let hook = hook(&mut app, command);
+        inbox(&app, 110, 40);
+        look_on(&app);
+        (app, hook)
+    }
+
+    fn look_on(app: &App) {
+        if let Some(shown) = app.inbox_leave.borrow_mut().as_mut() {
+            shown.since = shown.since.checked_sub(LOOKED_AT).unwrap();
+        }
+    }
+
+    fn press(app: &mut App, key: char) -> String {
+        app.flash = None;
+        let key = KeyEvent::new(KeyCode::Char(key), KeyModifiers::CONTROL);
+        app.inbox_key(key, 0);
+        app.flash.clone().unwrap_or_default()
+    }
+
+    fn notes(app: &App) -> Vec<String> {
+        let leave = app.mail_log.iter().filter(|n| n.what == MailWhat::Leave);
+        let why = |n: &protocol::MailNote| n.why.clone().unwrap_or_default();
+        leave
+            .map(|n| why(n).split(',').next().unwrap_or_default().to_owned())
+            .collect()
+    }
+
+    /// From the key to what the agent's transcript says of it.
+    #[test]
+    fn a_key_in_the_inbox_answers_the_command_that_stands_there() {
+        for (key, allow, said, took) in [
+            ('y', true, "allow once", "allowed"),
+            ('n', false, "deny", "denied"),
+        ] {
+            let (mut app, mut asks) = looked_at(said, "touch a");
+            let path = crate::testdir::root().join(format!("imkr-leave-{key}.jsonl"));
+            let call = serde_json::json!({ "message": { "content": [{ "type": "tool_use",
+                "id": "t1", "name": "Bash", "input": { "command": "touch a" } }] } });
+            std::fs::write(&path, format!("{call}\n")).unwrap();
+            app.panes.get_mut(&0).unwrap().transcript = Some(path.clone());
+            let drawn = inbox(&app, 110, 40);
+            for there in ["│ touch a", "Ctrl+Y allow once · Ctrl+N deny", "2. No"] {
+                assert!(drawn.contains(there), "{there}:\n{drawn}");
+            }
+            assert_eq!(press(&mut app, key), format!("sent: {said}"));
+            assert_eq!(told(&mut asks), allow);
+            app.check_approvals();
+            assert_eq!(notes(&app), [format!("{said} sent")], "not proven yet");
+            let note = app.mail_log.last().unwrap();
+            assert!(note.text.contains("Bash: `touch a`"), "{}", note.text);
+            assert!(note.peer.starts_with("the user at "), "{}", note.peer);
+            assert!(inbox(&app, 110, 40).contains("has not said that it took it"));
+            assert!(press(&mut app, key).contains("nothing sent"), "only once");
+
+            let noted = serde_json::json!({ "attachment": { "type": "hook_permission_decision",
+                "hookEvent": "PermissionRequest", "toolUseID": "t1",
+                "decision": if allow { "allow" } else { "deny" } } });
+            std::fs::write(&path, format!("{call}\n{noted}\n")).unwrap();
+            app.check_approvals();
+            app.check_approvals();
+            assert_eq!(notes(&app), [format!("{said} sent"), took.to_owned()]);
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+
+    /// The key was meant for what stood there before.
+    #[test]
+    fn a_key_never_answers_what_only_just_came_up() {
+        let (mut app, mut first) = looked_at("swapped", "touch a");
+        let mut second = hook(&mut app, "touch b");
+        // Not drawn yet: it is the first one's, whose dialog is gone.
+        assert!(press(&mut app, 'y').contains("nothing sent"));
+        inbox(&app, 110, 40);
+        assert!(press(&mut app, 'y').contains("only just now"));
+        assert_eq!(app.approvals.all().count(), 2);
+        inbox(&app, 110, 40);
+        look_on(&app);
+        assert_eq!(press(&mut app, 'y'), "sent: allow once");
+        assert_eq!(told(&mut second), true);
+        undraw(&app);
+        wait(&mut app, UNSEEN);
+        app.check_approvals();
+        assert!(told(&mut first).is_null());
+    }
+
+    /// Nobody can say yes to what they do not see.
+    #[test]
+    fn a_command_that_has_no_room_is_not_answered_in_the_inbox() {
+        let command = format!("echo {} the-end", "word ".repeat(80));
+        let (mut app, _asks) = looked_at("room", &command);
+        // (columns, rows): all of it, all but the dialog's options, not all.
+        for (width, height, whole) in [(110, 40, true), (110, 16, true), (60, 14, false)] {
+            app.panes.get_mut(&0).unwrap().resize(40, 60).unwrap();
+            draw(&app, &command);
+            let drawn = inbox(&app, width, height);
+            look_on(&app);
+            assert_eq!(drawn.contains("the-end"), whole, "{width}:\n{drawn}");
+            assert_eq!(
+                drawn.contains("Ctrl+Y allow once ·"),
+                whole,
+                "{width}:\n{drawn}"
+            );
+            assert_eq!(app.inbox_leave.borrow().is_some(), whole, "{width}");
+        }
+        assert!(press(&mut app, 'y').contains("nothing sent"));
+        assert_eq!(app.approvals.all().count(), 1);
+        inbox(&app, 30, 40);
+        assert!(
+            app.inbox_leave.borrow().is_none(),
+            "too narrow for the keys"
+        );
+    }
+
+    /// A dialog no hook waits beside is answered in the terminal alone.
+    #[test]
+    fn a_dialog_without_a_request_has_no_key() {
+        let mut app = blocked("no-hook");
+        app.ws = crate::workspace::Workspace::new(0);
+        draw(&app, "touch a");
+        for known in [false, true] {
+            if known {
+                app.panes.get_mut(&0).unwrap().note_asked(bash("touch a"));
+            }
+            let drawn = inbox(&app, 110, 40);
+            assert!(
+                drawn.contains("touch a") && !drawn.contains("Ctrl+Y allow once ·"),
+                "{drawn}"
+            );
+            assert!(press(&mut app, 'y').contains("nothing sent"));
+        }
+        assert!(app.panes[&0].touched().is_none());
+    }
+
+    /// Whoever reaches the socket could be the agent that asks.
+    #[test]
+    fn nobody_can_give_leave_over_the_socket() {
+        for cmd in ["give-leave", "allow", "leave"] {
+            let request = serde_json::json!({ "cmd": cmd, "pane": 0, "id": "a", "allow": true,
+                "by": "the user" });
+            assert!(serde_json::from_value::<Request>(request).is_err(), "{cmd}");
+        }
     }
 
     /// Held is only what can be answered here; for all else its dialog must

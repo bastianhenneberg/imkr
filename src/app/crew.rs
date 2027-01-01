@@ -17,8 +17,11 @@ use crate::protocol::{self, Request};
 use crate::sidebar;
 use crate::theme;
 
-use super::conversation::last_lines;
+use super::conversation::{last_lines, options_in};
 use super::{AgentAt, App, Boss, CrewRow, InboxAt, InboxId, Mode, Place, sat_u16, with_title};
+
+/// The least columns a command to allow is shown in: its keys fit as well.
+const CARD_WIDTH: usize = 32;
 
 /// The lines of `text` as they fit `width` columns. One that does fit stays
 /// as it is: on a screen its spaces have a meaning.
@@ -224,6 +227,13 @@ impl App {
                 if let Some(at) = agent_at {
                     self.answer(at, &c.to_string(), false);
                 }
+            }
+            KeyCode::Char(c @ ('y' | 'n')) if key.modifiers == KeyModifiers::CONTROL => {
+                let pane = match agent_at {
+                    Some(AgentAt::Here(id)) => Some(id),
+                    _ => None,
+                };
+                self.flash = Some(self.answer_shown(pane, c == 'y'));
             }
             KeyCode::Char(c)
                 if !key
@@ -737,17 +747,32 @@ impl App {
                 marks: Vec::new(),
             });
         }
+        let on = self.inbox_selected(&targets, selected);
+        let here = on.and_then(|i| match targets[i].0 {
+            InboxAt::Agent(AgentAt::Here(id)) => Some(id),
+            _ => None,
+        });
         // Once the agent selected left the list, the one in its place, but
         // `inbox_key` sends nothing until it is chosen.
-        let selected = self
-            .inbox_selected(&targets, selected)
-            .unwrap_or(selected)
-            .min(items.len() - 1);
+        let selected = on.unwrap_or(selected).min(items.len() - 1);
         let tail = targets
             .get(selected)
             .map_or_default(|(_, tail, _)| tail.as_str());
         let width = body.width.saturating_sub(4).min(110);
-        let tail = fitted(tail, usize::from(width.saturating_sub(4)));
+        let room = usize::from(width.saturating_sub(4));
+        let mut tail = fitted(tail, room);
+        // A command that can be allowed here stands here whole, then what
+        // its dialog offers in the terminal.
+        let leave = here
+            .and_then(|id| self.leave_asked(id))
+            .filter(|_| room >= CARD_WIDTH);
+        let card = leave.map_or(0, |asked| {
+            let mut rows = crate::conversation::card(&asked.asks, asked.timeout, room);
+            let card = rows.len();
+            rows.extend(fitted(&options_in(&self.panes[&asked.pane]), room));
+            tail = rows;
+            card
+        });
         let lines = sat_u16(tail.len());
         let ask = if targets.is_empty() { 0 } else { lines + 3 };
         // A question is read whole before it is answered.
@@ -775,8 +800,18 @@ impl App {
             bindings::INBOX_KEYS,
         );
         if ask == 0 {
+            self.show_leave(None);
             return;
         }
+        // What is asked stands at the top, what it is answered with at the
+        // end; so the middle goes, and that it does is said. Of a command
+        // to allow nothing may go: then it cannot be allowed here.
+        let rows = usize::from(ask.saturating_sub(2));
+        let cut = tail.len() + 1 > rows;
+        let kept = rows.saturating_sub(2);
+        let first = kept.div_ceil(2).max(card.min(kept));
+        let leave = leave.filter(|_| !cut || first >= card);
+        self.show_leave(leave);
         let t = theme::current();
         let area = Rect {
             x: body.x + (body.width - width) / 2,
@@ -803,7 +838,13 @@ impl App {
             )
         } else if self.inbox_answer.is_empty() {
             Span::styled(
-                if items[selected].danger {
+                if leave.is_some() {
+                    "Ctrl+Y allow once · Ctrl+N deny · Enter go there"
+                } else if card > 0 {
+                    "too long for here: Enter goes there, answer it there"
+                } else if here.is_some_and(|id| self.answer_sent(id)) {
+                    "your answer is sent, the agent has not said that it took it"
+                } else if items[selected].danger {
                     "type the answer, or a digit for that option"
                 } else {
                     "type the next prompt"
@@ -817,11 +858,7 @@ impl App {
             Span::styled("› ", Style::new().fg(t.accent)),
             answer,
         ]));
-        // What is asked stands at the top, what it is answered with at the
-        // end; so the middle goes, and that it does is said.
-        let rows = usize::from(ask.saturating_sub(2));
-        if text.len() > rows && rows > 2 {
-            let first = (rows - 2).div_ceil(2);
+        if cut && rows > 2 {
             let left = text.len() - rows + 1;
             let more = Line::styled(format!("… {left} more rows …"), Style::new().fg(t.subtle));
             text.splice(first..first + left, [more]);

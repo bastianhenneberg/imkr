@@ -1048,14 +1048,6 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         subagent: Option<String>,
     },
-    /// The user's answer to the one request `id` of `pane`, as it was shown.
-    /// `by` is the device or terminal it was given on, for the log.
-    GiveLeave {
-        pane: PaneId,
-        id: String,
-        allow: bool,
-        by: String,
-    },
 }
 
 /// A Codex on a terminal, for `Request::CodexTurn`.
@@ -1601,6 +1593,10 @@ pub enum MailWhat {
     /// keeper's conversation — there the pings buried the questions the
     /// user still had to answer.
     Status,
+    /// What the user said, in imkr, to a command an agent asked leave for:
+    /// `why` is whether that was sent or taken, `peer` where they sat,
+    /// `text` the command.
+    Leave,
 }
 
 /// A bee's stop that went to its keeper's board instead of into its

@@ -202,6 +202,11 @@ pub(super) fn last_lines(pane: &Pane, state: Option<AgentState>) -> String {
     }
 }
 
+/// What the dialog in `pane` can be answered with there.
+pub(super) fn options_in(pane: &Pane) -> String {
+    under_the_command(&agent::tail(pane.screen().screen(), INBOX_LINES))
+}
+
 /// What a dialog of Claude Code has under its command, or all of `screen`:
 /// told twice the command takes the room of the answers.
 fn under_the_command(screen: &str) -> String {

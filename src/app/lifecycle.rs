@@ -278,6 +278,7 @@ impl App {
             marks: load_marks(),
             list_query: None,
             inbox_answer: String::new(),
+            inbox_leave: std::cell::RefCell::default(),
             review: None,
             notepad: None,
             context: None,

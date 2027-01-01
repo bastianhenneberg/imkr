@@ -1288,6 +1288,8 @@ pub struct App {
     list_query: Option<String>,
     /// The answer typed in the inbox for the agent selected there.
     inbox_answer: String,
+    /// The request of an agent's the inbox shows now, see `show_leave`.
+    inbox_leave: std::cell::RefCell<Option<approvals::ShownLeave>>,
     /// Agents' state changes as (seconds since 1970, pane, new state), the
     /// newest last, for the recap. `Done` stands for finishing a turn.
     activity: std::collections::VecDeque<(u64, PaneId, AgentState)>,

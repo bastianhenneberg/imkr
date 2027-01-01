@@ -457,12 +457,6 @@ impl App {
             }
             // Answered on its connection, see `ask_leave`.
             Request::AskLeave { .. } => Err("a hook asks on its own connection".into()),
-            Request::GiveLeave {
-                pane,
-                id,
-                allow,
-                by,
-            } => self.give_leave(pane, &id, allow, &by),
             Request::Notify { text, title, pane } => {
                 self.notify_request(text, title, pane);
                 Ok(serde_json::json!({ "notified": true }))
