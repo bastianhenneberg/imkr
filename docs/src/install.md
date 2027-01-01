@@ -122,6 +122,12 @@ restarts itself as the new binary within a few seconds, at the same place, the s
 machine included (clients from before 0.7 keep their old code until they attach again). A server
 that cannot hand over goes on as it is, and `imkr update` says why and ends with status 1.
 
+## A window without a terminal
+
+`imkr-desktop` shows the same sessions in a window of its own. It is an early version that you
+build yourself on Linux, beside an installed imkr: see
+[desktop/README.md](https://github.com/bastianhenneberg/imkr/blob/main/desktop/README.md).
+
 ## Build
 
 ```bash
