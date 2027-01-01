@@ -593,7 +593,7 @@ fn ask(asks: &wire::Asks) -> TalkAsk {
                     .collect(),
             })
             .collect(),
-        cut: asks.cut,
+        cut: asks.cut.unwrap_or_else(|| u64::from(asks.may_be_cut())),
     }
 }
 
@@ -740,7 +740,20 @@ mod wire {
         pub title: String,
         pub input: String,
         pub questions: Vec<Question>,
-        pub cut: u64,
+        /// 0.21.228 cut without saying so.
+        pub cut: Option<u64>,
+    }
+
+    impl Asks {
+        /// Whether a text of it is as long as 0.21.228 kept at most.
+        pub fn may_be_cut(&self) -> bool {
+            let options = self.questions.iter().flat_map(|q| &q.options);
+            let mut texts = [&self.title, &self.input]
+                .into_iter()
+                .chain(self.questions.iter().map(|q| &q.text))
+                .chain(options.map(|option| &option.text));
+            texts.any(|text| text.chars().count() >= 2000)
+        }
     }
 
     #[derive(Debug, Default, Hash, Deserialize)]
@@ -875,6 +888,25 @@ pub(crate) mod tests {
         let mut kept = TalkLog::default();
         kept.take(page(&[], &json!({"state": "background"})));
         assert_eq!(kept.talk().state, Some(AgentState::Background));
+    }
+
+    /// 0.21.228 cut a question at 2000 characters and did not say so.
+    #[test]
+    fn a_question_cut_by_an_old_machine_counts_as_cut() {
+        let cut = |length: usize, more: Value| {
+            let mut asks = json!({"kind": "permission", "tool": "Bash", "title": "Run tests",
+                                  "input": format!("npm test{}", " ".repeat(length - 8))});
+            asks.as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            let mut kept = TalkLog::default();
+            kept.take(page(&[], &json!({"asks": asks})));
+            kept.talk().asks.unwrap().cut
+        };
+        assert!(cut(2000, json!({})) > 0);
+        assert_eq!(cut(1999, json!({})), 0);
+        // Told that it is whole.
+        assert_eq!(cut(2000, json!({"cut": 0})), 0);
     }
 
     /// A command is allowed by how it reads.
