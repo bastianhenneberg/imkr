@@ -811,7 +811,7 @@ impl App {
         let cut = tail.len() + 1 > rows;
         let kept = rows.saturating_sub(2);
         let first = kept.div_ceil(2).max(card.min(kept));
-        let leave = leave.filter(|_| !cut || first >= card);
+        let leave = leave.filter(|_| self.inbox_keys && (!cut || first >= card));
         self.show_leave(leave);
         let t = theme::current();
         let area = Rect {
@@ -841,6 +841,8 @@ impl App {
             Span::styled(
                 if leave.is_some() {
                     "Ctrl+Y allow once · Ctrl+N deny · Enter go there"
+                } else if card > 0 && !self.inbox_keys {
+                    "not from this terminal: Enter goes there, answer it there"
                 } else if card > 0 {
                     "too long for here: Enter goes there, answer it there"
                 } else if here.is_some_and(|id| self.answer_sent(id)) {

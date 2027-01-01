@@ -1001,6 +1001,8 @@ struct Client {
     drawn_at: Option<Instant>,
     /// Program output waits to be drawn for it, see `frame_due_in`.
     held: bool,
+    /// The request of an agent's that stands in its inbox.
+    leave: Option<approvals::ShownLeave>,
 }
 
 /// The shortest time between two frames drawn for program output alone for
@@ -1288,7 +1290,10 @@ pub struct App {
     list_query: Option<String>,
     /// The answer typed in the inbox for the agent selected there.
     inbox_answer: String,
-    /// The request of an agent's the inbox shows now, see `show_leave`.
+    /// The request of an agent's in the inbox of the client that is drawn
+    /// for or typing now (`Client::leave`), see `show_leave`, and whether it
+    /// can be answered there.
+    inbox_keys: bool,
     inbox_leave: std::cell::RefCell<Option<approvals::ShownLeave>>,
     /// Agents' state changes as (seconds since 1970, pane, new state), the
     /// newest last, for the recap. `Done` stands for finishing a turn.

@@ -57,11 +57,53 @@ struct Sent {
     read: u64,
 }
 
-/// The request that stands in the inbox, all of it, and since when.
+/// The request that stands in the inbox of one terminal, all of it.
 pub(super) struct ShownLeave {
     pane: PaneId,
     id: String,
-    since: Instant,
+    there: There,
+}
+
+/// How far a terminal is with what it was drawn.
+#[derive(Clone, Copy)]
+enum There {
+    /// Drawn for it, with no mark behind it yet.
+    Drawn,
+    /// This mark went out behind it.
+    Marked(u32),
+    /// The terminal confirmed the mark then: there to read since.
+    Since(Instant),
+}
+
+impl super::Client {
+    /// Whether imkr learns what this terminal has written: its client says
+    /// so, and runs where the terminal is. Behind an ssh login that client
+    /// only knows what it gave to ssh.
+    fn proves_what_it_shows(&self) -> bool {
+        self.caps.marks && self.ssh_client.is_none()
+    }
+
+    /// Sends a mark behind a request it was just drawn.
+    pub(super) fn mark_leave(&mut self) -> std::io::Result<()> {
+        if let Some(shown) = &mut self.leave
+            && let There::Drawn = shown.there
+        {
+            let mark = self.pace.sent(0, Instant::now());
+            shown.there = There::Marked(mark);
+            self.outbox.push_control(&protocol::ServerMsg::Mark(mark))?;
+        }
+        Ok(())
+    }
+
+    /// Notes that the request stands there, once its mark is confirmed.
+    pub(super) fn note_leave_there(&mut self) {
+        if let Some(shown) = &mut self.leave
+            && let There::Marked(mark) = shown.there
+            && !self.pace.waits_for(mark)
+        {
+            shown.there = There::Since(Instant::now());
+        }
+    }
 }
 
 #[derive(Default)]
@@ -205,6 +247,13 @@ impl App {
         (!touched).then_some(asked)
     }
 
+    /// Before drawing for `client`: what stood in its inbox counts there, not
+    /// what stands in another terminal's.
+    pub(super) fn take_leave_of(&mut self, client: &mut super::Client) {
+        self.inbox_keys = client.proves_what_it_shows();
+        self.inbox_leave.replace(client.leave.take());
+    }
+
     /// Notes that the inbox shows `asked` now, all of it, or none: only what
     /// stands there can be answered there.
     pub(super) fn show_leave(&self, asked: Option<&Approval>) {
@@ -215,7 +264,7 @@ impl App {
             same.unwrap_or_else(|| ShownLeave {
                 pane: asked.pane,
                 id: asked.id.clone(),
-                since: Instant::now(),
+                there: There::Drawn,
             })
         });
     }
@@ -228,7 +277,8 @@ impl App {
             return "no command to allow stands here, nothing sent".into();
         };
         let (pane, id) = (shown.pane, shown.id.clone());
-        if shown.since.elapsed() < LOOKED_AT {
+        let read = matches!(shown.there, There::Since(at) if at.elapsed() >= LOOKED_AT);
+        if !read {
             self.inbox_leave.replace(Some(shown));
             return "that came up only just now: read it first, nothing sent".into();
         }
@@ -766,7 +816,7 @@ mod tests {
 
     fn look_on(app: &App) {
         if let Some(shown) = app.inbox_leave.borrow_mut().as_mut() {
-            shown.since = shown.since.checked_sub(LOOKED_AT).unwrap();
+            shown.there = There::Since(Instant::now().checked_sub(LOOKED_AT).unwrap());
         }
     }
 
@@ -964,6 +1014,159 @@ mod tests {
             app.ask_leave(id, pane, None, asks, None, subagent);
             assert_eq!(app.approvals.all().count(), 0, "{what}");
             assert!(told(&mut hook).is_null(), "{what}");
+        }
+    }
+
+    /// An attached terminal: the marks it got so far, and its other end.
+    struct Terminal {
+        id: ClientId,
+        marks: std::sync::mpsc::Receiver<u32>,
+        end: UnixStream,
+    }
+
+    /// Attaches a terminal that reads what it is sent, if `reads`.
+    fn terminal(app: &mut App, marks: bool, reads: bool) -> Terminal {
+        use ratatui::crossterm::event::Event;
+        let (end, server) = UnixStream::pair().unwrap();
+        let id = app.next_client_id;
+        app.connect(server).unwrap();
+        let caps = protocol::Caps {
+            marks,
+            ..protocol::Caps::default()
+        };
+        for msg in [
+            ClientMsg::Attach { alone: false },
+            ClientMsg::Caps(caps),
+            ClientMsg::Event(Event::Resize(110, 40)),
+        ] {
+            app.handle(AppEvent::ClientMsg(id, msg));
+        }
+        app.client_mut(id).unwrap().ssh_client = None;
+        app.mode = crate::app::Mode::Inbox(0);
+        let (tell, marks) = std::sync::mpsc::channel();
+        let mut read = end.try_clone().unwrap();
+        if reads {
+            std::thread::spawn(move || {
+                while let Ok(Some(msg)) = ServerMsg::read_from(&mut read) {
+                    if let ServerMsg::Mark(mark) = msg {
+                        let _ = tell.send(mark);
+                    }
+                }
+            });
+        }
+        Terminal { id, marks, end }
+    }
+
+    impl Terminal {
+        /// It confirms the next mark.
+        fn confirms(&self, app: &mut App) {
+            let mark = self.marks.recv_timeout(Duration::from_secs(5)).unwrap();
+            app.handle(AppEvent::ClientMsg(self.id, ClientMsg::Marked(mark)));
+        }
+
+        /// As if what stands there had stood there for long enough.
+        fn looked_on(&self, app: &mut App) {
+            let client = app.client_mut(self.id).unwrap();
+            if let Some(ShownLeave {
+                there: There::Since(since),
+                ..
+            }) = &mut client.leave
+            {
+                *since = since.checked_sub(LOOKED_AT).unwrap();
+            }
+        }
+
+        /// Its user presses Ctrl+Y; what imkr says.
+        fn says_yes(&self, app: &mut App) -> String {
+            use ratatui::crossterm::event::Event;
+            let key = KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL);
+            let key = ClientMsg::Event(Event::Key(key));
+            app.handle(AppEvent::ClientMsg(self.id, key));
+            app.flash.clone().unwrap_or_default()
+        }
+    }
+
+    /// Another terminal was drawn the new command, this one still shows the
+    /// one before.
+    #[test]
+    fn a_yes_counts_only_from_a_terminal_that_got_the_command() {
+        let (mut app, _first) = looked_at("two-terminals", "touch a");
+        let slow = terminal(&mut app, true, false);
+        let fast = terminal(&mut app, true, true);
+        app.render(true);
+        fast.confirms(&mut app);
+        // Until nothing more goes to the slow one.
+        let client = app.client_mut(slow.id).unwrap();
+        loop {
+            let more = ServerMsg::Output(vec![b' '; 4000]);
+            client.send(&more).unwrap();
+            let waits = client.outbox.behind() && !client.outbox.drain(Duration::from_millis(300));
+            if waits && client.outbox.behind() {
+                break;
+            }
+        }
+        let drawn = client.drawn_at;
+        let mut second = hook(&mut app, "touch b");
+        app.render(true);
+        fast.confirms(&mut app);
+        for terminal in [&slow, &fast] {
+            terminal.looked_on(&mut app);
+        }
+        let client = app.client_mut(slow.id).unwrap();
+        assert_eq!(client.drawn_at, drawn, "it got no frame of it");
+        let said = slow.says_yes(&mut app);
+        assert!(said.ends_with("nothing sent"), "{said}");
+        assert_eq!(fast.says_yes(&mut app), "sent: allow once");
+        assert_eq!(told(&mut second), true);
+        drop(slow.end);
+    }
+
+    /// The second counts from when the terminal had written it, not from when
+    /// it was drawn here.
+    #[test]
+    fn what_a_terminal_has_not_confirmed_is_not_read_there() {
+        let (mut app, mut asks) = looked_at("unconfirmed", "touch a");
+        let one = terminal(&mut app, true, true);
+        app.render(true);
+        let mark = one.marks.recv_timeout(Duration::from_secs(5)).unwrap();
+        one.looked_on(&mut app);
+        assert!(one.says_yes(&mut app).contains("only just now"));
+        // Of a server before an update.
+        app.handle(AppEvent::ClientMsg(one.id, ClientMsg::Marked(mark ^ 1)));
+        one.looked_on(&mut app);
+        assert!(one.says_yes(&mut app).contains("only just now"));
+        app.handle(AppEvent::ClientMsg(one.id, ClientMsg::Marked(mark)));
+        assert!(one.says_yes(&mut app).contains("only just now"));
+        one.looked_on(&mut app);
+        assert_eq!(one.says_yes(&mut app), "sent: allow once");
+        assert_eq!(told(&mut asks), true);
+        drop(one.end);
+    }
+
+    /// An older client does not confirm what it wrote, and one behind an ssh
+    /// login does not know whether it arrived.
+    #[test]
+    fn a_terminal_that_proves_nothing_has_no_keys() {
+        for (marks, ssh, keys) in [
+            (true, None, true),
+            (false, None, false),
+            (true, Some("x"), false),
+        ] {
+            let (mut app, _asks) = looked_at("no-proof", "touch a");
+            let one = terminal(&mut app, marks, true);
+            app.client_mut(one.id).unwrap().ssh_client = ssh.map(str::to_owned);
+            app.render(true);
+            assert_eq!(app.client_mut(one.id).unwrap().leave.is_some(), keys);
+            app.inbox_keys = keys;
+            assert_eq!(inbox(&app, 110, 40).contains("Ctrl+Y allow once ·"), keys);
+            assert_eq!(
+                inbox(&app, 110, 40).contains("not from this terminal"),
+                !keys
+            );
+            if !keys {
+                assert!(one.says_yes(&mut app).contains("nothing sent"));
+            }
+            drop(one.end);
         }
     }
 }

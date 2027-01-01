@@ -278,6 +278,7 @@ impl App {
             marks: load_marks(),
             list_query: None,
             inbox_answer: String::new(),
+            inbox_keys: true,
             inbox_leave: std::cell::RefCell::default(),
             review: None,
             notepad: None,
@@ -1402,7 +1403,11 @@ impl App {
             client.images.want(self.image_places(now), at);
             self.image_notes = client.images.notes(at);
         }
-        client.terminal.draw(|frame| self.draw(frame))?;
+        self.take_leave_of(client);
+        let drawn = client.terminal.draw(|frame| self.draw(frame)).map(drop);
+        client.leave = self.inbox_leave.take();
+        drawn?;
+        client.mark_leave()?;
         // The terminal window's title names the workspace and the pane.
         let title = self.window_title_text();
         if title != client.window_title {
