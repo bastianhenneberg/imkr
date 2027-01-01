@@ -2014,31 +2014,16 @@ pub fn pull_archive(host: &str) -> Result<()> {
 /// and, if it answers, starts its missing sessions too. Returns what
 /// happened, a line per machine.
 ///
-/// `from` is a machine to fetch the hive from first, for a machine that
-/// has none yet, e.g. one that replaces a broken one. `take` names a
-/// machine of the hive whose sessions come back here instead of there.
-pub fn restore_hive(name: &str, from: Option<&str>, take: Option<&str>) -> Result<Vec<String>> {
-    if crate::protocol::test_socket().is_some() {
-        bail!("restoring sessions needs their names, unset IMKR_SOCKET");
-    }
-    if let Some(from) = from {
-        if !crate::protocol::valid_host_name(from) {
-            bail!("{from:?} is no host name");
-        }
-        // Which machine it is, is not known yet on a new one; without that
-        // no session of it would keep whom it runs for (`pull_hives`).
-        if id_of(from).is_empty() {
-            crate::machines::learn_from(from, &remote_sessions_asking(from, true, None)?);
-        }
-        pull_hives(from).with_context(|| format!("no hives from {from}"))?;
-        remember_host(from);
-    }
+/// `take` names a machine of the hive whose sessions come back here instead
+/// of there. Of the machines not known here (`unknown_in_hive`) only the
+/// `agreed` ones are reached: any machine may have brought the hive.
+pub fn restore_hive(name: &str, take: Option<&str>, agreed: &[String]) -> Result<Vec<String>> {
+    needs_names()?;
     let Some(hive) = crate::persist::load_hive(name)? else {
         bail!("there is no hive called {name}");
     };
     let here = crate::protocol::machine_name();
     let machines = hive_machines(hive);
-    let is_here = is_this_machine;
 
     if let Some(take) = take
         && !machines
@@ -2063,7 +2048,7 @@ pub fn restore_hive(name: &str, from: Option<&str>, take: Option<&str>) -> Resul
             ));
             continue;
         }
-        if is_here(&machine) {
+        if is_this_machine(&machine) {
             let started = restore_sessions(machine.sessions)?;
             report.push(match started.as_slice() {
                 [] => format!("⌂ {here}: all running"),
@@ -2071,24 +2056,109 @@ pub fn restore_hive(name: &str, from: Option<&str>, take: Option<&str>) -> Resul
             });
             continue;
         }
-        // Hives come from other machines by themselves.
-        if !crate::protocol::valid_host_name(&machine.name) {
-            report.push(format!("⇄ {:?}: no host name, left out", machine.name));
+        let Some(host) = reached_as(&machine, agreed) else {
+            // Hives come from other machines by themselves.
+            if !crate::protocol::valid_host_name(&machine.name) {
+                report.push(format!("⇄ {:?}: no host name, left out", machine.name));
+                continue;
+            }
+            report.push(format!(
+                "⇄ {0}: left alone, as this machine does not know it; `imkr hosts add {0}` if it \
+                 is yours, or agree when `imkr hive restore` asks in a terminal",
+                machine.name
+            ));
             continue;
-        }
-        remember_host(&machine.name);
-        let restored = remote_restore(&machine.name, &machine.sessions);
+        };
+        remember_host(&host);
+        let restored = remote_restore(&host, &machine.sessions);
         // It knows this machine from now on, a new one included.
         if restored.is_ok() {
-            let _ = remote_output(&machine.name, &["hosts", "add", &here], "");
+            let _ = remote_output(&host, &["hosts", "add", &here], "");
         }
         report.push(match restored {
-            Ok(started) if started.is_empty() => format!("⇄ {}: all running", machine.name),
-            Ok(started) => format!("⇄ {}: started {}", machine.name, started.join(", ")),
-            Err(_) => format!("⇄ {}: offline, shown as such", machine.name),
+            Ok(started) if started.is_empty() => format!("⇄ {host}: all running"),
+            Ok(started) => format!("⇄ {host}: started {}", started.join(", ")),
+            Err(_) => format!("⇄ {host}: offline, shown as such"),
         });
     }
     Ok(report)
+}
+
+/// Fetches the hives of `from`, for a machine that has none yet, e.g. one
+/// that replaces a broken one.
+pub fn fetch_hives(from: &str) -> Result<()> {
+    needs_names()?;
+    if !crate::protocol::valid_host_name(from) {
+        bail!("{from:?} is no host name");
+    }
+    // Which machine it is, is not known yet on a new one; without that no
+    // session of it would keep whom it runs for (`pull_hives`).
+    if id_of(from).is_empty() {
+        crate::machines::learn_from(from, &remote_sessions_asking(from, true, None)?);
+    }
+    pull_hives(from).with_context(|| format!("no hives from {from}"))?;
+    remember_host(from);
+    Ok(())
+}
+
+/// Sessions come back by their names, which a test world's socket has not.
+fn needs_names() -> Result<()> {
+    if crate::protocol::test_socket().is_some() {
+        bail!("restoring sessions needs their names, unset IMKR_SOCKET");
+    }
+    Ok(())
+}
+
+/// The machines of hive `name` that this one does not know and would reach
+/// for it, all but `take`. A hive can come from any paired machine, and a
+/// name in it may stand for a host of the user's ssh config.
+pub fn unknown_in_hive(name: &str, take: Option<&str>) -> Result<Vec<String>> {
+    let hive = crate::persist::load_hive(name)?;
+    let mut unknown: Vec<String> = hive
+        .map_or_else(Vec::new, hive_machines)
+        .into_iter()
+        .filter(|m| !take.is_some_and(|t| m.name == t || m.hostname == t))
+        .filter(|m| !is_this_machine(m) && reached_as(m, &[]).is_none())
+        .map(|m| m.name)
+        // No question about one that is never reached.
+        .filter(|name| crate::protocol::valid_host_name(name))
+        .collect();
+    unknown.sort();
+    unknown.dedup();
+    Ok(unknown)
+}
+
+/// The machines of `hive` with the host each is reached at, `None` for this
+/// one. Left out are those not known here, but for the `agreed` ones.
+pub fn hive_hosts(
+    hive: crate::persist::Hive,
+    agreed: &[String],
+) -> Vec<(Option<String>, crate::persist::HiveMachine)> {
+    hive_machines(hive)
+        .into_iter()
+        .filter_map(|machine| {
+            if is_this_machine(&machine) {
+                return Some((None, machine));
+            }
+            Some((Some(reached_as(&machine, agreed)?), machine))
+        })
+        .collect()
+}
+
+/// The host to reach `machine` of a hive at: by its name in the hive if
+/// this machine knows that or the user `agreed` to it, else the host known
+/// here that has its id. `None` if it is not known here.
+fn reached_as(machine: &crate::persist::HiveMachine, agreed: &[String]) -> Option<String> {
+    let known = known_hosts();
+    let can_be = crate::protocol::valid_host_name(&machine.name);
+    if can_be && (known.contains(&machine.name) || agreed.contains(&machine.name)) {
+        return Some(machine.name.clone());
+    }
+    let ids = crate::machines::host_ids();
+    let is_it = |host: &String| ids.get(host).is_some_and(|known| known.id == machine.id);
+    known
+        .into_iter()
+        .find(|host| !machine.id.is_empty() && is_it(host))
 }
 
 /// The machines of `hive`: the one it was saved on, then the others;
@@ -2121,29 +2191,24 @@ pub fn is_this_machine(machine: &crate::persist::HiveMachine) -> bool {
 
 /// The sessions running now that hive `name` does not have, on this
 /// machine and the other machines in it that answer: what switching to it
-/// ends. As machine (`None` here) and session.
-pub fn hive_outsiders(name: &str) -> Result<Vec<(Option<String>, String)>> {
+/// ends. As machine (`None` here) and session. `agreed` as in
+/// `restore_hive`.
+pub fn hive_outsiders(name: &str, agreed: &[String]) -> Result<Vec<(Option<String>, String)>> {
     let Some(hive) = crate::persist::load_hive(name)? else {
         bail!("there is no hive called {name}");
     };
     let mut outsiders = Vec::new();
-    for machine in hive_machines(hive) {
-        let here = is_this_machine(&machine);
-        let running = if here {
-            local_sessions()
-        } else if !crate::protocol::valid_host_name(&machine.name) {
-            // `restore_hive` leaves it out too, and says so.
-            continue;
-        } else {
-            match remote_sessions(&machine.name) {
+    for (host, machine) in hive_hosts(hive, agreed) {
+        let running = match &host {
+            None => local_sessions(),
+            Some(host) => match remote_sessions(host) {
                 Ok(sessions) => sessions,
                 Err(_) => continue,
-            }
+            },
         };
         for session in running {
             if session.dormant.is_none() && !machine.sessions.contains_key(&session.name) {
-                let host = (!here).then(|| machine.name.clone());
-                outsiders.push((host, session.name));
+                outsiders.push((host.clone(), session.name));
             }
         }
     }
@@ -2153,11 +2218,13 @@ pub fn hive_outsiders(name: &str) -> Result<Vec<(Option<String>, String)>> {
 /// Switches to hive `name`: brings it back (see `restore_hive`), then ends
 /// `outsiders` (from `hive_outsiders`), which go into the hive `last` as
 /// any ended session does. `keep`, the session asking, is left to it.
+/// `agreed` as in `restore_hive`.
 pub fn switch_hive(
     name: &str,
     outsiders: &[(Option<String>, String)],
     keep: Option<&str>,
     own: Option<(&str, crate::persist::Saved)>,
+    agreed: &[String],
 ) -> Result<Vec<String>> {
     // The hive left behind keeps how it was now, not how it was last saved:
     // its sessions end below and would live on only in `last`.
@@ -2170,7 +2237,7 @@ pub fn switch_hive(
         push_hive(&active, &hive);
         report.push(format!("saved {active}"));
     }
-    report.extend(restore_hive(name, None, None)?);
+    report.extend(restore_hive(name, None, agreed)?);
     crate::persist::set_active_hive(Some(name))?;
     let mut ended = Vec::new();
     for (host, session) in outsiders {

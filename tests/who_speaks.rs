@@ -152,7 +152,46 @@ impl World {
     }
 }
 
+/// A program at a terminal, what it shows and what is typed to it.
+type Terminal = (
+    Box<dyn portable_pty::Child + Send + Sync>,
+    Box<dyn Read + Send>,
+    Box<dyn Write + Send>,
+);
+
 impl World {
+    /// Starts imkr at a terminal of its own.
+    fn at_terminal(&self, args: &[&str], env: &[(&str, &str)]) -> Terminal {
+        use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+        let pty = native_pty_system().openpty(PtySize::default()).unwrap();
+        let like = command(&self.dir, env!("CARGO_BIN_EXE_imkr"));
+        let mut imkr = CommandBuilder::new(like.get_program());
+        imkr.env_clear();
+        for (name, value) in like.get_envs() {
+            imkr.env(name, value.unwrap());
+        }
+        for (name, value) in env {
+            imkr.env(name, value);
+        }
+        imkr.args(args);
+        let imkr = pty.slave.spawn_command(imkr).unwrap();
+        drop(pty.slave);
+        let reader = pty.master.try_clone_reader().unwrap();
+        (imkr, reader, pty.master.take_writer().unwrap())
+    }
+
+    /// Runs imkr at a terminal with `keys` typed, and returns what it shows.
+    fn typed(&self, args: &[&str], keys: &str) -> String {
+        let (mut imkr, mut reader, mut writer) = self.at_terminal(args, &[]);
+        writer.write_all(keys.as_bytes()).unwrap();
+        let mut shown = Vec::new();
+        // On Linux the end of a pty is an error; what came before it counts.
+        let _ = reader.read_to_end(&mut shown);
+        let shown = String::from_utf8_lossy(&shown).into_owned();
+        assert!(imkr.wait().unwrap().success(), "{args:?}: {shown}");
+        shown
+    }
+
     /// Puts messages for pane 0 (session, text, sender) into the outbox the
     /// other machine answers with.
     fn hold(&self, messages: &[(Option<&str>, &str, &str)]) {
@@ -799,23 +838,10 @@ fn a_machine_does_not_stand_in_for_another_one_that_is_taken_out() {
 /// #2082: the dialog over ssh said the answer came from a terminal here.
 #[test]
 fn an_answer_in_the_dialog_over_ssh_is_from_the_user_there() {
-    use portable_pty::{CommandBuilder, PtySize, native_pty_system};
     let world = World::new("dialog", &[]);
     world.imkr(&["question", "add", "Go on?"]);
-    let pty = native_pty_system().openpty(PtySize::default()).unwrap();
-    let shown = command(&world.dir, env!("CARGO_BIN_EXE_imkr"));
-    let mut dialog = CommandBuilder::new(shown.get_program());
-    dialog.env_clear();
-    for (name, value) in shown.get_envs() {
-        dialog.env(name, value.unwrap());
-    }
-    dialog.env("TERM", "xterm-256color");
-    dialog.env("IMKR_GATED", BOB);
-    dialog.args(["question", "show", "F1"]);
-    let mut dialog = pty.slave.spawn_command(dialog).unwrap();
-    drop(pty.slave);
-    let mut reader = pty.master.try_clone_reader().unwrap();
-    let mut writer = pty.master.take_writer().unwrap();
+    let env = [("TERM", "xterm-256color"), ("IMKR_GATED", BOB)];
+    let (mut dialog, mut reader, mut writer) = world.at_terminal(&["question", "show", "F1"], &env);
     let (send, drawn) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let mut buf = [0; 4096];
@@ -1450,6 +1476,59 @@ fn a_hive_keeps_its_keepers_on_a_new_machine() {
     let saved = world.dir.join("state/imkr/saves/theirs.json");
     let saved = std::fs::read_to_string(saved).unwrap();
     assert!(saved.contains("laptop:x/1"), "{saved}");
+}
+
+/// A hive of a paired machine names a third one, which bringing it back here
+/// connected to: by a name in the user's ssh config with this one's login.
+#[test]
+fn a_hive_reaches_no_machine_unknown_here_unasked() {
+    let world = World::with("third", &[], |dir| {
+        let layout =
+            serde_json::json!({ "version": 1, "active": 1, "workspaces": {}, "panes": {} });
+        let session = serde_json::json!({ "saved_at": now(), "layout": layout });
+        let hive = serde_json::json!({
+            "machine": "here",
+            "sessions": { "default": session },
+            "machines": [
+                { "name": "prod", "hostname": "prod", "id": BOB, "sessions": { "x": session } },
+                // `far`, as the one that saved it calls it.
+                {
+                    "name": "desk", "hostname": "desk", "id": "c".repeat(32),
+                    "sessions": { "x": session },
+                },
+            ],
+        });
+        let saves = dir.join("state/imkr/saves");
+        std::fs::create_dir_all(&saves).unwrap();
+        std::fs::write(saves.join("theirs.json"), hive.to_string()).unwrap();
+    });
+    let reached = |host: &str, what: &str| {
+        let asked = std::fs::read_to_string(world.dir.join("ls.asked")).unwrap();
+        let to = format!(" {host} ");
+        asked
+            .lines()
+            .any(|line| line.contains(&to) && line.contains(what))
+    };
+    for how in [&["restore", "theirs"][..], &["switch", "theirs", "--yes"]] {
+        let said = world.imkr(&[&["hive"], how].concat());
+        assert!(said.contains("prod: left alone"), "{said}");
+        assert!(said.contains("far: offline"), "{said}");
+        assert!(!reached("prod", "") && !reached("desk", ""), "{said}");
+    }
+    assert!(reached("far", "hive start"));
+    let said = world.typed(&["hive", "restore", "theirs"], "n\n");
+    assert!(said.contains("not known here: prod."), "{said}");
+    assert!(!said.contains("not known here: desk"), "{said}");
+    assert!(!reached("prod", ""), "{said}");
+    // The machine whose sessions come back here instead is not reached.
+    let said = world.typed(&["hive", "restore", "theirs", "--take", "prod"], "n\n");
+    world.imkr(&["-s", "x", "kill-server"]);
+    assert!(
+        !said.contains("not known here") && !reached("prod", ""),
+        "{said}"
+    );
+    world.typed(&["hive", "restore", "theirs"], "y\n");
+    assert!(reached("prod", "hive start"));
 }
 
 /// What works here later, when this user does something: a paired machine

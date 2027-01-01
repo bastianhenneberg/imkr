@@ -147,7 +147,11 @@ pub fn restore(args: &[String]) -> Result<()> {
                 [name] => name.as_str(),
                 _ => bail!("usage: imkr restore [NAME] [--from HOST] [--take MACHINE]"),
             };
-            for line in client::restore_hive(name, from.as_deref(), take.as_deref())? {
+            if let Some(from) = from {
+                client::fetch_hives(&from)?;
+            }
+            let agreed = agree_to_unknown(name, take.as_deref())?;
+            for line in client::restore_hive(name, take.as_deref(), &agreed)? {
                 print_row!("{line}");
             }
             println!("switch with Ctrl+B S, or attach with `imkr -s NAME`");
@@ -155,6 +159,29 @@ pub fn restore(args: &[String]) -> Result<()> {
         }
         _ => bail!("usage: imkr restore [NAME | --list] [--from HOST] [--take MACHINE]"),
     }
+}
+
+/// Asks for each machine of hive `name` that is not known here whether to
+/// connect to it, and returns those agreed to: none without a terminal.
+fn agree_to_unknown(name: &str, take: Option<&str>) -> Result<Vec<String>> {
+    use std::io::IsTerminal;
+    let mut agreed = Vec::new();
+    if !std::io::stdin().is_terminal() {
+        return Ok(agreed);
+    }
+    for machine in client::unknown_in_hive(name, take)? {
+        let shown = crate::plain::visible(&machine);
+        // One that is not what the question would show is not asked for.
+        if shown == machine
+            && super::ask(&format!(
+                "Hive {name} has a machine not known here: {shown}. Connect to it and start its \
+                 sessions there?"
+            ))?
+        {
+            agreed.push(machine);
+        }
+    }
+    Ok(agreed)
 }
 
 /// `imkr archive [export]`: the sessions ended before the ten in `last`,
@@ -260,7 +287,8 @@ pub fn hive(args: &[String]) -> Result<()> {
             if crate::protocol::test_socket().is_some() {
                 bail!("switching hives needs the sessions' names, unset IMKR_SOCKET");
             }
-            let outsiders = client::hive_outsiders(name)?;
+            let agreed = agree_to_unknown(name, None)?;
+            let outsiders = client::hive_outsiders(name, &agreed)?;
             if outsiders.is_empty() {
                 print_row!("nothing runs outside hive {name}");
             } else {
@@ -275,7 +303,7 @@ pub fn hive(args: &[String]) -> Result<()> {
                     bail!("not switched");
                 }
             }
-            for line in client::switch_hive(name, &outsiders, None, None)? {
+            for line in client::switch_hive(name, &outsiders, None, None, &agreed)? {
                 print_row!("{line}");
             }
             Ok(())

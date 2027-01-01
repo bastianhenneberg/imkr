@@ -692,6 +692,10 @@ fn a_hive_brings_in_no_host_that_cannot_be_one() {
         machine("box"),
     );
     std::fs::write(saves.join("team.json"), hive).unwrap();
+    // Known here: one that is not is asked about first.
+    let mut add = world.command(env!("CARGO_BIN_EXE_imkr"));
+    add.args(["hosts", "add", "box", "192.0.2.1"]);
+    assert!(add.output().unwrap().status.success());
     let mut restore = world.command(env!("CARGO_BIN_EXE_imkr"));
     let output = restore.args(["hive", "restore", "team"]).output().unwrap();
     let said = String::from_utf8_lossy(&output.stdout).into_owned()

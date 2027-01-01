@@ -312,6 +312,38 @@ fn session_list(
     (places, items)
 }
 
+/// The sessions in `places`, and the one asked, `own`, that the hive with
+/// `machines` (`client::hive_hosts`) does not have, as the user reads them.
+fn switch_ends(
+    machines: &[(Option<String>, persist::HiveMachine)],
+    own: &str,
+    places: &Places,
+) -> Vec<String> {
+    let mine = machines.iter().filter(|(host, _)| host.is_none());
+    let in_hive_here = |name: &str| mine.clone().any(|(_, m)| m.sessions.contains_key(name));
+    let mut ends = Vec::new();
+    if !in_hive_here(own) {
+        ends.push(format!("{own} (this one)"));
+    }
+    for session in places.local.iter().filter(|s| s.dormant.is_none()) {
+        if !in_hive_here(&session.name) {
+            ends.push(session.name.clone());
+        }
+    }
+    for (host, machine) in machines {
+        let listed = places.hosts.iter().find(|(h, _)| Some(h) == host.as_ref());
+        let Some((host, Ok(running))) = listed else {
+            continue;
+        };
+        for session in running.iter().filter(|s| s.dormant.is_none()) {
+            if !machine.sessions.contains_key(&session.name) {
+                ends.push(format!("{host}: {}", session.name));
+            }
+        }
+    }
+    ends
+}
+
 impl App {
     /// Every pane matching the picker's query: workspace, name, program,
     /// state and directory are searched, words in any order.
@@ -1011,39 +1043,9 @@ impl App {
         let Ok(Some(hive)) = persist::load_hive(name) else {
             return Vec::new();
         };
-        let machines: Vec<(bool, Vec<String>, String)> = crate::client::hive_machines(hive)
-            .into_iter()
-            .map(|m| {
-                let here = crate::client::is_this_machine(&m);
-                (here, m.sessions.keys().cloned().collect(), m.name)
-            })
-            .collect();
-        let in_hive_here: Vec<String> = machines
-            .iter()
-            .filter(|m| m.0)
-            .flat_map(|m| m.1.clone())
-            .collect();
-        let mut ends = Vec::new();
-        let own = protocol::session_name();
-        if !in_hive_here.contains(&own) {
-            ends.push(format!("{own} (this one)"));
-        }
         let places = self.places.lock_ok().clone();
-        for session in places.local.iter().filter(|s| s.dormant.is_none()) {
-            if !in_hive_here.contains(&session.name) {
-                ends.push(session.name.clone());
-            }
-        }
-        for (_, sessions, host) in machines.iter().filter(|m| !m.0) {
-            if let Some((_, Ok(running))) = places.hosts.iter().find(|(h, _)| h == host) {
-                for session in running.iter().filter(|s| s.dormant.is_none()) {
-                    if !sessions.contains(&session.name) {
-                        ends.push(format!("{host}: {}", session.name));
-                    }
-                }
-            }
-        }
-        ends
+        let machines = crate::client::hive_hosts(hive, &[]);
+        switch_ends(&machines, &protocol::session_name(), &places)
     }
 
     /// Switches to hive `name`: brings it back, ends what is not in it,
@@ -1056,12 +1058,13 @@ impl App {
         let name = name.to_owned();
         self.flash = Some(format!("switching to hive {name}…"));
         thread::spawn(move || {
-            let result = crate::client::hive_outsiders(&name).and_then(|outsiders| {
+            let result = crate::client::hive_outsiders(&name, &[]).and_then(|outsiders| {
                 let lines = crate::client::switch_hive(
                     &name,
                     &outsiders,
                     Some(&own),
                     Some((own.as_str(), layout)),
+                    &[],
                 )?;
                 let ends_here = outsiders.iter().any(|(h, s)| h.is_none() && *s == own);
                 Ok((lines, ends_here))
@@ -1091,7 +1094,7 @@ impl App {
         let name = name.to_owned();
         self.flash = Some(format!("bringing back hive {name}…"));
         thread::spawn(move || {
-            let text = match crate::client::restore_hive(&name, None, None) {
+            let text = match crate::client::restore_hive(&name, None, &[]) {
                 Ok(lines) => format!("hive {name}: {}", lines.join(" · ")),
                 Err(e) => format!("not restored: {e:#}"),
             };
@@ -1671,6 +1674,33 @@ mod tests {
         app.by = None;
         app.follow_rename("nanobee", "renamed");
         assert_eq!(app.by, None);
+    }
+
+    /// The machine is asked by the name it has here, whatever the hive calls
+    /// it: the switch ended its sessions and the question did not say so.
+    #[test]
+    fn a_switch_names_what_it_ends_on_a_machine_the_hive_calls_otherwise() {
+        let running = |name: &str| protocol::SessionInfo {
+            name: name.into(),
+            ..protocol::SessionInfo::default()
+        };
+        let places = super::Places {
+            local: vec![running("here-too")].into(),
+            hosts: vec![("desktop".to_owned(), Ok(vec![running("work")]))].into(),
+            ..super::Places::default()
+        };
+        let desk = super::persist::HiveMachine {
+            name: "desk".into(),
+            ..super::persist::HiveMachine::default()
+        };
+        let machines = [
+            (None, super::persist::HiveMachine::default()),
+            (Some("desktop".into()), desk),
+        ];
+        assert_eq!(
+            super::switch_ends(&machines, "own", &places),
+            ["own (this one)", "here-too", "desktop: work"]
+        );
     }
 
     #[test]
