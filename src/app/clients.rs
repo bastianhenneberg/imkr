@@ -133,7 +133,10 @@ impl App {
                     whole,
                     subagent,
                 }),
-            ) => self.ask_leave(id, pane, agent.as_deref(), asks, whole, subagent),
+            ) => {
+                self.ask_leave(id, pane, agent.as_deref(), asks, whole, subagent);
+                Ok(())
+            }
             AppEvent::ClientMsg(id, ClientMsg::Input(bytes)) => {
                 if let Some(pane) = self.taps.get(&id).and_then(|p| self.panes.get_mut(p)) {
                     pane.note_input();

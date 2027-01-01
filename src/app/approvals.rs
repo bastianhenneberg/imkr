@@ -9,11 +9,8 @@
 
 use std::time::{Duration, Instant};
 
-use anyhow::Result;
-
 use super::{App, ClientId};
-use crate::agent::AgentState;
-use crate::conversation::Asks;
+use crate::conversation::{self, Asks};
 use crate::layout::PaneId;
 use crate::pane::Pane;
 use crate::protocol;
@@ -29,6 +26,8 @@ pub(super) struct Approval {
     /// Everything that is asked is shown, nothing was cut off.
     pub whole: bool,
     pub came: Instant,
+    /// When a dialog was last in sight in its pane, at first when it came.
+    pub sight: Instant,
 }
 
 /// Why an answer does not count.
@@ -40,6 +39,8 @@ pub(super) enum Refused {
     InTheTerminal,
     /// More is asked than was shown, or no plain yes or no.
     NotByButton,
+    /// Its dialog is not the one on the screen, or not for sure.
+    NotInSight,
 }
 
 #[derive(Default)]
@@ -68,14 +69,23 @@ impl Approvals {
         self.open.iter().filter(move |a| a.pane == pane)
     }
 
+    /// The one in `pane` whose dialog `shown` is (`conversation::shown`).
+    /// None of two that ask the same: which it is nobody can tell.
+    fn in_dialog(&self, pane: PaneId, shown: Option<&Asks>) -> Option<&Approval> {
+        let shown = shown?;
+        let mut same = self.of(pane).filter(|a| a.asks.uses_the_same(shown));
+        same.next().filter(|_| same.next().is_none())
+    }
+
     /// Takes the request `id` of `pane` out to answer it, once: the hook
     /// that waits for it. `touched` is when something last went into that
-    /// pane, see `Pane::touched`.
+    /// pane (`Pane::touched`), `shown` what its dialog asks.
     pub fn take(
         &mut self,
         pane: PaneId,
         id: &str,
         touched: Option<Instant>,
+        shown: Option<&Asks>,
     ) -> Result<ClientId, Refused> {
         let at = self
             .open
@@ -88,6 +98,9 @@ impl Approvals {
         }
         if !asked.by_button() {
             return Err(Refused::NotByButton);
+        }
+        if self.in_dialog(pane, shown).is_none_or(|a| a.id != id) {
+            return Err(Refused::NotInSight);
         }
         Ok(self.open.remove(at).conn)
     }
@@ -111,6 +124,12 @@ impl Approvals {
 /// `imkr hooks --install` sets, a little later.
 pub const WAITS: Duration = Duration::from_secs(590);
 
+/// How long a request stays open with no dialog in sight that could be its
+/// own. The hook runs before its dialog is drawn, and a screen is at times
+/// seen half drawn; nothing can be answered meanwhile. Claude Code does not
+/// tell a hook that its dialog was answered (2.1.357), so this ends it.
+const UNSEEN: Duration = Duration::from_secs(10);
+
 impl App {
     /// Holds connection `id`, an agent's hook, until the user answers what it
     /// asks, or lets it go at once where nobody can: its dialog decides.
@@ -122,14 +141,17 @@ impl App {
         asks: Asks,
         whole: bool,
         subagent: Option<String>,
-    ) -> Result<()> {
+    ) {
         let elsewhere = !self.panes.contains_key(&pane) || self.foreign_hook(pane, agent).is_some();
         // The dialog of a subagent is not shown while its hook waits, so
         // the terminal would seem to do nothing.
         if elsewhere || subagent.is_some() {
-            return self.let_go(&[id]);
+            return self.let_go(id);
         }
-        let token = u64::from_be_bytes(crate::remote::random_bytes()?);
+        let Ok(token) = crate::remote::random_bytes() else {
+            return self.let_go(id);
+        };
+        let token = u64::from_be_bytes(token);
         self.approvals.add(Approval {
             id: format!("{token:016x}"),
             pane,
@@ -137,8 +159,18 @@ impl App {
             asks,
             whole,
             came: Instant::now(),
+            sight: Instant::now(),
         });
-        Ok(())
+    }
+
+    /// The request in `pane` that can be answered now: its dialog, and no
+    /// other, is on the screen.
+    pub(super) fn leave_asked(&self, pane: PaneId) -> Option<&Approval> {
+        let p = self.panes.get(&pane)?;
+        let shown = conversation::shown(&p.asked, &p.screen())?;
+        let asked = self.approvals.in_dialog(pane, Some(shown))?;
+        let touched = p.touched().is_some_and(|at| at >= asked.came);
+        (asked.by_button() && !touched).then_some(asked)
     }
 
     /// Gives the user's answer to the request `id` of `pane`, and only that.
@@ -149,17 +181,22 @@ impl App {
         allow: bool,
         by: &str,
     ) -> protocol::Reply {
-        let touched = self.panes.get(&pane).and_then(Pane::touched);
+        let p = self.panes.get(&pane).ok_or(format!("no pane {pane}"))?;
+        let shown = conversation::shown(&p.asked, &p.screen());
         let what = self.approvals.of(pane).find(|a| a.id == id);
         let what = what.map(|a| format!("{}: {}", a.asks.tool, a.asks.input));
-        let hook = self.approvals.take(pane, id, touched).map_err(|why| {
-            match why {
-                Refused::Gone => "that request is no longer open, nothing sent",
-                Refused::InTheTerminal => "it is being answered in the terminal, nothing sent",
-                Refused::NotByButton => "this one can only be answered in the terminal",
-            }
-            .to_owned()
-        })?;
+        let hook = self
+            .approvals
+            .take(pane, id, p.touched(), shown)
+            .map_err(|why| {
+                match why {
+                    Refused::Gone => "that request is no longer open, nothing sent",
+                    Refused::InTheTerminal => "it is being answered in the terminal, nothing sent",
+                    Refused::NotByButton => "this one can only be answered in the terminal",
+                    Refused::NotInSight => "its dialog is not on the screen now, nothing sent",
+                }
+                .to_owned()
+            })?;
         let sent = self.conns.get(&hook).is_some_and(|conn| {
             conn.answer(Ok(serde_json::json!({ "allow": allow })))
                 .is_ok()
@@ -176,16 +213,24 @@ impl App {
         Ok(serde_json::json!({ "sent": true }))
     }
 
-    /// Lets go the hooks whose request is over: touched in its pane, no longer
-    /// waiting for the user, or open too long.
+    /// Lets go the hooks whose request is over: touched in its pane, its
+    /// dialog gone, or open too long. The state of the agent does not say so:
+    /// it is from a look before, or from before the dialog was drawn.
     pub(super) fn check_approvals(&mut self) {
+        for asked in &mut self.approvals.open {
+            let p = self.panes.get(&asked.pane);
+            // Any dialog: its own may wait behind the one in sight.
+            if p.is_some_and(|p| conversation::shown(&p.asked, &p.screen()).is_some()) {
+                asked.sight = Instant::now();
+            }
+        }
         let over: Vec<String> = self
             .approvals
             .all()
             .filter(|a| {
                 let touched = self.panes.get(&a.pane).map(Pane::touched);
                 touched.is_none_or(|at| at.is_some_and(|at| at >= a.came))
-                    || self.shown_state(a.pane) != Some(AgentState::Blocked)
+                    || a.sight.elapsed() >= UNSEEN
                     || a.came.elapsed() >= WAITS
             })
             .map(|a| a.id.clone())
@@ -194,18 +239,17 @@ impl App {
     }
 
     fn end_waits(&mut self, over: impl Fn(&Approval) -> bool) {
-        let hooks = self.approvals.give_up(over);
-        if let Err(e) = self.let_go(&hooks) {
-            eprintln!("letting a waiting hook go: {e:#}");
+        for hook in self.approvals.give_up(over) {
+            self.let_go(hook);
         }
     }
 
-    /// Ends the wait of `hooks` without an answer.
-    fn let_go(&self, hooks: &[ClientId]) -> Result<()> {
-        for conn in hooks.iter().filter_map(|id| self.conns.get(id)) {
-            conn.answer(Ok(serde_json::json!({ "allow": null })))?;
+    /// Ends the wait of `hook` without an answer. One that is gone already
+    /// needs none.
+    fn let_go(&self, hook: ClientId) {
+        if let Some(conn) = self.conns.get(&hook) {
+            let _ = conn.answer(Ok(serde_json::json!({ "allow": null })));
         }
-        Ok(())
     }
 }
 
@@ -220,29 +264,61 @@ mod tests {
             conn,
             asks: Asks {
                 tool: "Bash".into(),
-                input: "touch a".into(),
+                input: format!("touch {id}"),
                 ..Asks::default()
             },
             whole: true,
             came,
+            sight: came,
         }
     }
 
-    /// Two subagents ask at once, even for the same: a yes is for the one
-    /// it names, whichever came first, and only once.
+    fn touch(what: &str) -> Asks {
+        asked(what, 0, Instant::now()).asks
+    }
+
+    /// Two ask at once: a yes is for the one it names, whichever came first,
+    /// while that one's dialog is up, and only once.
     #[test]
     fn an_answer_is_for_the_request_it_names() {
         let now = Instant::now();
         let mut open = Approvals::default();
         open.add(asked("one", 11, now));
         open.add(asked("two", 12, now));
-        assert_eq!(open.take(3, "two", None), Ok(12));
-        assert_eq!(open.take(3, "two", None), Err(Refused::Gone));
+        let two = touch("two");
+        for shown in [None, Some(&touch("one")), Some(&touch("three"))] {
+            assert_eq!(open.take(3, "two", None, shown), Err(Refused::NotInSight));
+        }
+        assert_eq!(open.take(3, "two", None, Some(&two)), Ok(12));
+        assert_eq!(open.take(3, "two", None, Some(&two)), Err(Refused::Gone));
         let left: Vec<_> = open.of(3).map(|a| a.id.as_str()).collect();
         assert_eq!(left, ["one"]);
-        assert_eq!(open.take(4, "one", None), Err(Refused::Gone));
-        assert_eq!(open.take(3, "", None), Err(Refused::Gone));
-        assert_eq!(open.take(3, "one", None), Ok(11));
+        let one = touch("one");
+        assert_eq!(open.take(4, "one", None, Some(&one)), Err(Refused::Gone));
+        assert_eq!(open.take(3, "", None, Some(&one)), Err(Refused::Gone));
+        assert_eq!(open.take(3, "one", None, Some(&one)), Ok(11));
+    }
+
+    /// The same command twice: the dialog is one of them, and nobody can say
+    /// which.
+    #[test]
+    fn of_two_that_ask_the_same_neither_can_be_answered() {
+        let now = Instant::now();
+        let mut open = Approvals::default();
+        for (id, conn) in [("one", 11), ("two", 12)] {
+            let mut same = asked(id, conn, now);
+            same.asks = touch("same");
+            open.add(same);
+        }
+        let same = touch("same");
+        for id in ["one", "two"] {
+            assert_eq!(
+                open.take(3, id, None, Some(&same)),
+                Err(Refused::NotInSight)
+            );
+        }
+        open.hung_up(11);
+        assert_eq!(open.take(3, "two", None, Some(&same)), Ok(12));
     }
 
     #[test]
@@ -252,12 +328,12 @@ mod tests {
         let mut open = Approvals::default();
         open.add(asked("one", 11, now));
         assert_eq!(
-            open.take(3, "one", Some(later)),
+            open.take(3, "one", Some(later), Some(&touch("one"))),
             Err(Refused::InTheTerminal)
         );
         // Typed before it came: the prompt that led to it.
         open.add(asked("two", 12, later));
-        assert_eq!(open.take(3, "two", Some(now)), Ok(12));
+        assert_eq!(open.take(3, "two", Some(now), Some(&touch("two"))), Ok(12));
     }
 
     #[test]
@@ -272,7 +348,9 @@ mod tests {
         assert!(!question.asks.is_permission());
         open.add(question);
         for id in ["cut", "question"] {
-            assert_eq!(open.take(3, id, None), Err(Refused::NotByButton));
+            let shown = open.open.iter().find(|a| a.id == id).unwrap().asks.clone();
+            let taken = open.take(3, id, None, Some(&shown));
+            assert_eq!(taken, Err(Refused::NotByButton));
         }
         assert_eq!(open.of(3).count(), 2, "both still wait in the terminal");
     }
@@ -285,16 +363,17 @@ mod tests {
             open.add(asked(id, conn, now));
         }
         open.hung_up(12);
-        assert_eq!(open.take(3, "two", None), Err(Refused::Gone));
+        assert_eq!(open.take(3, "two", None, None), Err(Refused::Gone));
         assert_eq!(open.give_up(|a| a.conn == 13), [13]);
-        assert_eq!(open.take(3, "three", None), Err(Refused::Gone));
-        assert_eq!(open.take(3, "one", None), Ok(11));
+        assert_eq!(open.take(3, "three", None, None), Err(Refused::Gone));
+        assert_eq!(open.take(3, "one", None, Some(&touch("one"))), Ok(11));
     }
 
     use std::os::unix::net::UnixStream;
 
     use ratatui::crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 
+    use crate::agent::AgentState;
     use crate::app::AppEvent;
     use crate::protocol::{ClientMsg, Request, ServerMsg};
 
@@ -312,8 +391,47 @@ mod tests {
         app
     }
 
-    /// A hook that asks to run `command`: its end of the connection.
+    fn bash(command: &str) -> Asks {
+        Asks {
+            tool: "Bash".into(),
+            input: command.into(),
+            ..Asks::default()
+        }
+    }
+
+    /// Claude Code's dialog for `command`, all there is on the screen.
+    fn draw(app: &App, command: &str) {
+        let (line, dashes) = ("─".repeat(40), "╌".repeat(40));
+        let text = format!(
+            "\x1b[2J\x1b[H{line}\r\n Bash command\r\n{dashes}\r\n {command}\r\n{dashes}\r\n \
+             Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No\r\n"
+        );
+        app.panes[&0].show(text.as_bytes());
+    }
+
+    /// The dialog is gone, the agent goes on.
+    fn undraw(app: &App) {
+        app.panes[&0].show(b"\x1b[2J\x1b[HWorking\xe2\x80\xa6");
+    }
+
+    /// Makes the requests `by` older, as if nothing had changed since.
+    fn wait(app: &mut App, by: Duration) {
+        for asked in &mut app.approvals.open {
+            asked.came = asked.came.checked_sub(by).unwrap();
+            asked.sight = asked.sight.checked_sub(by).unwrap();
+        }
+    }
+
+    /// A hook that asks to run `command`, with its dialog up: its end of the
+    /// connection.
     fn hook(app: &mut App, command: &str) -> UnixStream {
+        draw(app, command);
+        waiting(app, command)
+    }
+
+    /// The same before its dialog is drawn.
+    fn waiting(app: &mut App, command: &str) -> UnixStream {
+        app.panes.get_mut(&0).unwrap().note_asked(bash(command));
         let (hook, server) = UnixStream::pair().unwrap();
         // A test that fails must not wait for ever.
         hook.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
@@ -322,11 +440,7 @@ mod tests {
         let ask = Request::AskLeave {
             pane: 0,
             agent: None,
-            asks: Asks {
-                tool: "Bash".into(),
-                input: command.into(),
-                ..Asks::default()
-            },
+            asks: bash(command),
             whole: true,
             subagent: None,
         };
@@ -354,10 +468,14 @@ mod tests {
         let (mut first, mut second) = (hook(&mut app, "touch a"), hook(&mut app, "touch b"));
         let (a, b) = (id_of(&app, "touch a"), id_of(&app, "touch b"));
         assert!(a != b && a.len() == 16, "{a} {b}");
+        let early = app.give_leave(0, &a, true, "test").unwrap_err();
+        assert!(early.contains("not on the screen"), "{early}");
+        assert_eq!(app.leave_asked(0).unwrap().id, b);
         app.give_leave(0, &b, true, "test").unwrap();
         assert_eq!(told(&mut second), true);
         app.check_approvals();
         assert!(app.give_leave(0, &b, true, "test").is_err(), "only once");
+        draw(&app, "touch a");
         app.give_leave(0, &a, false, "test").unwrap();
         assert_eq!(told(&mut first), false);
     }
@@ -375,10 +493,11 @@ mod tests {
         app.connect(server).unwrap();
         app.taps.insert(tap, 0);
         let send = serde_json::json!({ "cmd": "send", "pane": 0, "text": "1", "enter": false });
-        let keys = serde_json::json!({ "cmd": "keys", "pane": 0, "keys": ["down"] });
+        let keys =
+            serde_json::json!({ "cmd": "keys", "pane": 0, "keys": ["down"], "for_the_user": true });
         let ways: [(&str, ClientMsg); 3] = [
             ("imkr send", request(send)),
-            ("imkr send --key", request(keys)),
+            ("keys of the user", request(keys)),
             ("a tap", ClientMsg::Input(b"1".to_vec())),
         ];
         for (way, typed) in ways {
@@ -421,26 +540,88 @@ mod tests {
         assert!(told(&mut waits).is_null());
     }
 
-    /// The agent goes on: whatever it asked is decided.
+    /// Answered some way imkr does not see: the dialog is gone, and a yes
+    /// with it at once. A screen seen half drawn ends nothing.
     #[test]
-    fn a_request_ends_when_its_agent_no_longer_waits() {
+    fn a_request_ends_when_its_dialog_is_gone() {
         let mut app = blocked("went-on");
         let mut asks = hook(&mut app, "touch a");
-        app.agents.insert(0, (AgentState::Working, Instant::now()));
+        let id = id_of(&app, "touch a");
+        app.check_approvals();
+        undraw(&app);
+        assert!(app.leave_asked(0).is_none());
+        let late = app.give_leave(0, &id, true, "test").unwrap_err();
+        assert!(late.contains("not on the screen"), "{late}");
+        app.check_approvals();
+        draw(&app, "touch a");
+        wait(&mut app, UNSEEN);
+        app.check_approvals();
+        assert!(app.leave_asked(0).is_some());
+        undraw(&app);
+        wait(&mut app, UNSEEN);
         app.check_approvals();
         assert!(told(&mut asks).is_null());
         assert_eq!(app.approvals.all().count(), 0);
     }
 
-    /// The states the last look saw are from before the agent asked.
+    /// Measured: the hook ran up to 90 ms before the dialog was drawn, and
+    /// the agent's state was still the one of the look before.
     #[test]
-    fn a_request_outlives_the_next_look_at_the_agents() {
+    fn a_request_waits_for_its_dialog_whatever_state_the_agent_is_in() {
         let mut app = blocked("look");
-        app.panes.get_mut(&0).unwrap().reported = Some(AgentState::Blocked);
-        app.agents.insert(0, (AgentState::Working, Instant::now()));
-        let _asks = hook(&mut app, "touch a");
+        undraw(&app);
+        let mut asks = waiting(&mut app, "touch a");
+        for state in [AgentState::Working, AgentState::Idle, AgentState::Blocked] {
+            app.agents.insert(0, (state, Instant::now()));
+            app.check_approvals();
+            assert_eq!(app.approvals.all().count(), 1, "{state:?}");
+        }
         app.update_agents();
-        assert_eq!(app.approvals.all().count(), 1);
+        assert!(app.leave_asked(0).is_none(), "nothing to say yes to yet");
+        draw(&app, "touch a");
+        let id = app.leave_asked(0).unwrap().id.clone();
+        app.give_leave(0, &id, true, "test").unwrap();
+        assert_eq!(told(&mut asks), true);
+    }
+
+    /// Of two the second has its dialog only after the first, however long
+    /// that one takes.
+    #[test]
+    fn a_request_behind_another_dialog_goes_on_waiting() {
+        let mut app = blocked("behind");
+        let (mut first, _second) = (hook(&mut app, "touch a"), waiting(&mut app, "touch b"));
+        for _ in 0..3 {
+            wait(&mut app, UNSEEN / 2);
+            app.check_approvals();
+        }
+        let a = app.leave_asked(0).unwrap().id.clone();
+        app.give_leave(0, &a, true, "test").unwrap();
+        assert_eq!(told(&mut first), true);
+        draw(&app, "touch b");
+        assert_eq!(app.leave_asked(0).unwrap().asks.input, "touch b");
+    }
+
+    /// Claude Code would end the hook itself a little later.
+    #[test]
+    fn no_request_is_open_for_ever() {
+        let mut app = blocked("long");
+        let mut asks = hook(&mut app, "touch a");
+        wait(&mut app, WAITS);
+        app.check_approvals();
+        assert!(told(&mut asks).is_null());
+    }
+
+    /// One whose other end is gone is no reason to keep the others.
+    #[test]
+    fn every_hook_is_let_go_whatever_became_of_another() {
+        let mut app = blocked("broken");
+        let gone = hook(&mut app, "touch a");
+        let mut asks = hook(&mut app, "touch b");
+        gone.shutdown(std::net::Shutdown::Both).unwrap();
+        drop(gone);
+        app.panes.get_mut(&0).unwrap().write(b"1").unwrap();
+        app.check_approvals();
+        assert!(told(&mut asks).is_null());
     }
 
     /// Answers are for the hooks of the pane's own agent: a subagent's dialog
@@ -453,8 +634,7 @@ mod tests {
             hook.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
             let id = app.next_client_id;
             app.connect(server).unwrap();
-            app.ask_leave(id, pane, None, Asks::default(), true, subagent)
-                .unwrap();
+            app.ask_leave(id, pane, None, Asks::default(), true, subagent);
             assert!(told(&mut hook).is_null());
         }
         assert_eq!(app.approvals.all().count(), 0);

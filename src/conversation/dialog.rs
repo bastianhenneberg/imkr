@@ -326,6 +326,20 @@ mod tests {
         assert_eq!(shown(&asked, &drawn(24, 40, long)), Some(&asked[0]));
     }
 
+    /// Scrolled up the dialog is out of the user's sight, not gone.
+    #[test]
+    fn a_dialog_counts_however_far_its_pane_is_scrolled_up() {
+        let asked = [bash("touch a", "Helps")];
+        let mut screen = Parser::new(24, 60, 100);
+        screen.process("before\r\n".repeat(60).as_bytes());
+        let dialog = dialog("touch a", "Helps").replace('\n', "\r\n");
+        screen.process(dialog.as_bytes());
+        assert_eq!(shown(&asked, &screen), Some(&asked[0]));
+        screen.set_scrollback(40);
+        assert!(!screen.rows(0, 60).any(|row| row.contains("touch a")));
+        assert_eq!(shown(&asked, &screen), Some(&asked[0]));
+    }
+
     /// The command of one helper can be a part of another's.
     #[test]
     fn a_part_of_the_command_in_the_dialog_is_not_it() {
