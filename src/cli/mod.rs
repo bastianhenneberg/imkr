@@ -112,18 +112,13 @@ pub(crate) fn take_from(args: &mut Vec<String>) -> Result<Option<String>> {
     let Some(from) = take_value(args, "--from")? else {
         return Ok(None);
     };
-    let in_pane = std::env::var_os("IMKR_PANE").is_some();
-    let Ok(id) = std::env::var(crate::pairing::GATED_ENV) else {
-        // The user's own shell says what it likes.
-        return Ok(Some(if in_pane {
-            from_pane(&from, own_address)?
-        } else {
-            from
-        }));
-    };
-    if in_pane {
+    if std::env::var_os("IMKR_PANE").is_some() {
         return from_pane(&from, own_address).map(Some);
     }
+    let Ok(id) = std::env::var(crate::pairing::GATED_ENV) else {
+        // The user's own shell says what it likes.
+        return Ok(Some(from));
+    };
     let name = crate::machines::user_name(&id);
     let others = crate::machines::names_of_others(&id);
     let known = name.as_deref().unwrap_or_default();

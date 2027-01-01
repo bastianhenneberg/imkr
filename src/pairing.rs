@@ -57,11 +57,11 @@ const MARK: &str = "imkr:";
 /// that logged in, as its key says, not as it tells.
 pub const GATED_ENV: &str = "IMKR_GATED";
 
-/// Takes `GATED_ENV` out of a server's environment: a session that a machine
-/// started through the gate is one of this machine, and its panes and what
-/// the server runs are not that machine's word.
+/// Takes `GATED_ENV` out of the environment of a server and of what runs in
+/// its panes: a session that a machine started through the gate is one of
+/// this machine, and what is said there is not that machine's word.
 pub fn leave_gate() {
-    // SAFETY: called before the server starts any thread.
+    // SAFETY: called before this process starts any thread.
     unsafe { std::env::remove_var(GATED_ENV) };
 }
 /// The file `authorized_keys` is copied to before imkr first changes it.
@@ -676,6 +676,8 @@ pub fn gate(args: &[String]) -> Result<()> {
         .arg("-c")
         .arg(&command)
         .env(GATED_ENV, id)
+        // Nor is it a pane here, whatever it has ssh pass on.
+        .env_remove("IMKR_PANE")
         .exec();
     bail!("could not run sh: {error}")
 }

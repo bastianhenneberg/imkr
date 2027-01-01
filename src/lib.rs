@@ -670,6 +670,11 @@ fn run() -> Result<()> {
         // SAFETY: main has not started any threads yet.
         unsafe { std::env::remove_var("NO_COLOR") };
     }
+    // A pane here is no other machine, whoever started its session: an imkr
+    // up to 0.21.228 left it the variable.
+    if std::env::var_os("IMKR_PANE").is_some() {
+        pairing::leave_gate();
+    }
     // A client that started itself again after an update goes back to where
     // it was.
     if std::env::var_os("IMKR_REEXEC").is_some() {

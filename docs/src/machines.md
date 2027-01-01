@@ -200,7 +200,7 @@ and without `--from` the message is from that user too. An answer on the board (
 laptop, on Pixel 9`. After you renamed the machine, until this one hears of it, the message comes
 under the name known here. In front of an agent too always stands the machine its message came from, by
 that name, whatever `--from` says, and only if that name is its own (see below): `imkr/0` or `codingmachine:imkr/0` from `laptop` comes as
-`laptop:imkr/0`, and from the outbox of a host under the name of that host. None of it is passed on to a
+`laptop:imkr/0`, and from the outbox of a host under the name of that host. No message is passed on to a
 third machine, which would take it for the word of the user or an agent here: send it there from where
 it comes from. From the outbox a machine gets only what is held for it.
 

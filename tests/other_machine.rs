@@ -293,10 +293,10 @@ fn a_renamed_machine_is_heard_by_the_name_known_here() {
     // Stands in for the session: keeps what it is asked, and hangs up.
     let session = UnixListener::bind(world.dir.join("s.sock")).unwrap();
     session.set_nonblocking(true).unwrap();
-    let run = |login: &str, args: &[&str]| {
+    let run_with = |vars: &[(&str, &str)], args: &[&str]| {
         let mut command = world.command(env!("CARGO_BIN_EXE_imkr"));
         let mut sending = command
-            .env("IMKR_GATED", login)
+            .envs(vars.iter().copied())
             .args(args)
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::piped())
@@ -314,6 +314,7 @@ fn a_renamed_machine_is_heard_by_the_name_known_here() {
         }
         (heard, err(&sending.wait_with_output().unwrap()))
     };
+    let run = |login: &str, args: &[&str]| run_with(&[("IMKR_GATED", login)], args);
     for (from, login) in [
         ("the user at carol", &*bob),
         ("the user at here", &bob),
@@ -400,7 +401,24 @@ fn a_renamed_machine_is_heard_by_the_name_known_here() {
         let (_, said) = run(&bob, args);
         assert!(said.contains("is not passed on"), "{args:?}: {said}");
     }
-    assert!(!world.asked().contains("hello"), "{}", world.asked());
+    // The text goes by stdin.
+    let passed_on = |asked: &str| asked.contains(" msg ") || asked.contains(" spawn ");
+    assert!(!passed_on(&world.asked()), "{}", world.asked());
+    // A pane here is not that machine: an imkr up to 0.21.228 left the
+    // variable to the sessions bob started.
+    let pane = [("IMKR_GATED", &*bob), ("IMKR_PANE", "0")];
+    let (_, said) = run_with(&pane, &["msg", "far:work/0", "hello"]);
+    assert!(!said.contains("is not passed on"), "{said}");
+    assert!(passed_on(&world.asked()), "{}", world.asked());
+    // And bob is no pane here, whatever it has ssh pass on.
+    let bin = world.dir.join("home/.cargo/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_imkr"), bin.join("imkr")).unwrap();
+    let line = "exec \"${SHELL:-sh}\" -lc 'PATH=$HOME/.cargo/bin:$HOME/.local/bin:$PATH \
+                exec imkr msg --from imkr/0 0 hi'";
+    let vars = [("SSH_ORIGINAL_COMMAND", line), ("IMKR_PANE", "0")];
+    let (heard, said) = run_with(&vars, &["gate", &bob]);
+    assert!(heard.contains("\"from\":\"bob:imkr/0\""), "{heard} {said}");
 }
 
 /// #2082: a host in another spelling was not seen until a session had noted
