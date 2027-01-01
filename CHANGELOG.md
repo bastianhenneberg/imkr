@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- `imkr-desktop` (#12303): imkr in a window of its own, without a terminal. An early version to build
+  yourself on Linux, see `desktop/README.md`; packages come later.
+- Switching to a hive leaves out a machine whose name can be none, as bringing one back already does
+  (#2085).
+
 ## 0.21.229 — 2027-01-01
 
 - **Before you update:** imkr on your machines first, the phone app after it (#12302). The update **to**
@@ -17,8 +24,6 @@
   overwriting a file, adding or deleting a notebook cell, trusting a repository together with the home
   folder, any whose question is broken in two rows in a narrow pane, and any at all while somebody had
   scrolled up in that pane.
-- `imkr-desktop` (#12303): imkr in a window of its own, without a terminal. An early version to build
-  yourself on Linux, see `desktop/README.md`; packages come later.
 - imkr is now a library with a thin program, and its client can show a session on something other than a
   terminal: the base for the desktop app (#12303). Nothing changes in use.
 - A server on another machine could send the terminal to a session whose name led out of imkr's folder:
@@ -36,8 +41,8 @@
   here only under a name you give it; with nobody to ask it starts none. Showing another session here
   instead, it stays there after an update of imkr, which brought up a new, empty one before (#2085).
 - `imkr hosts add NAME ADDRESS --user USER` refuses an address or user no machine can have, and
-  bringing back a hive or switching to one leaves out a machine whose name can be none: a line break
-  in one added more hosts to the list.
+  bringing back a hive leaves out a machine whose name can be none: a line break in one added more
+  hosts to the list.
 - At "Install the latest release there? [Y/n]" the end of input no longer counts as yes.
 - A tab a program prints is a gap again (#2090): imkr passed it on to your terminal, which left old
   text in the gap and moved the rest of the line. The same for the screen an update or a window of
