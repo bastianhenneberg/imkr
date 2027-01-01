@@ -161,7 +161,7 @@ impl Drop for World {
     }
 }
 
-fn command(dir: &std::path::Path, program: &str) -> Command {
+fn command(dir: &Path, program: &str) -> Command {
     let mut command = Command::new(program);
     command
         .env_clear()
@@ -298,9 +298,6 @@ fn what_an_outbox_held_and_is_not_delivered_goes_back() {
 #[test]
 fn a_message_that_came_back_is_told() {
     let world = World::new("told", &[]);
-    let sockets = world.dir.join("run/imkr");
-    std::fs::create_dir_all(&sockets).unwrap();
-    std::os::unix::fs::symlink(world.dir.join("s.sock"), sockets.join("default.sock")).unwrap();
     for (text, from) in [
         ("one", "the user at here"),
         ("two", "claude@here:default/0"),
@@ -500,4 +497,51 @@ fn a_machine_takes_its_own_messages_out_of_the_outbox_only() {
     );
     let got = take(&"c".repeat(32), "laptop");
     assert!(got.contains("for laptop"), "{got}");
+}
+
+/// #2082: a machine installed anew has a new id and its old name. It speaks
+/// for its user once the old one is taken out, and stays a host here.
+#[test]
+fn a_machine_installed_anew_speaks_once_the_old_one_is_out() {
+    let anew = "e".repeat(32);
+    let world = World::with("anew", &[], |dir| {
+        let state = dir.join("state/imkr");
+        let register = serde_json::json!([
+            { "name": "bob", "id": BOB, "at": 1 },
+            { "name": "bob", "id": anew, "at": 2 },
+        ]);
+        std::fs::write(state.join("machines/register.json"), register.to_string()).unwrap();
+        let ids = serde_json::json!({ "bob": { "id": BOB } });
+        std::fs::write(state.join("machines/ids.json"), ids.to_string()).unwrap();
+        std::fs::write(state.join("hosts"), "bob\n").unwrap();
+    });
+    for login in [BOB, &anew] {
+        let out = world.gated(login, &["msg", "0", "too early"]);
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(said.contains(BOB) && said.contains(&anew), "{said}");
+        assert!(said.contains("imkr hosts rm ID"), "{said}");
+    }
+    assert!(!world.imkr(&["mail"]).contains("the user at bob"));
+    let listed = world.imkr(&["hosts"]);
+    assert!(listed.contains("two machines are called bob"), "{listed}");
+
+    world.imkr(&["hosts", "rm", BOB]);
+    let listed = world.imkr(&["hosts"]);
+    assert!(!listed.contains("two machines"), "{listed}");
+    assert!(world.gated(&anew, &["msg", "0", "now"]).status.success());
+    let gone = world.gated(BOB, &["msg", "0", "then"]);
+    let said = String::from_utf8_lossy(&gone.stderr).into_owned();
+    assert!(said.contains("taken out here"), "{said}");
+    let mail = world.imkr(&["mail"]);
+    let from: Vec<_> = mail
+        .lines()
+        .filter(|l| l.contains("the user at bob"))
+        .collect();
+    assert!(
+        matches!(from[..], [line] if line.ends_with("now")),
+        "{mail}"
+    );
+
+    let hosts = std::fs::read_to_string(world.dir.join("state/imkr/hosts")).unwrap();
+    assert_eq!(hosts, "bob\n");
 }

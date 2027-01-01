@@ -230,7 +230,7 @@ Commands:
                 save this session's windows, splits and agents as template NAME
   template start NAME [SESSION]
                 start session SESSION (default: the template's name) from it
-  hosts [add NAME [ADDRESS] [--user USER] | rm NAME]
+  hosts [add NAME [ADDRESS] [--user USER] | rm NAME|ID]
                 the other machines shown, from the settings, remembered and
                 from the register the machines share; ADDRESS for one ssh
                 does not know by its name; rm takes it out on all of them

@@ -146,9 +146,12 @@ fn list_hosts() {
         };
         print_row!("{:<24} {what}{at}{paired}", entry.name);
     }
+    for shared in crate::machines::shared_names() {
+        print_row!("{shared}. Until then neither speaks for its user here.");
+    }
 }
 
-/// `imkr hosts rm NAME`.
+/// `imkr hosts rm NAME`, or the id of a machine that shares its name.
 fn remove_host(name: &str) -> Result<()> {
     // Out of the register too, on every machine: finding it over
     // another one must not bring it back.
@@ -174,7 +177,7 @@ fn remove_host(name: &str) -> Result<()> {
             .map_or_default(|h| h.id.clone()),
         &crate::machines::register()
             .iter()
-            .find(|e| e.name == name)
+            .find(|e| e.name == name || e.id == name)
             .map_or_default(|e| e.key.clone()),
     ) == crate::pairing::Access::ByHand
     {

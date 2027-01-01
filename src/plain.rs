@@ -12,12 +12,16 @@ pub fn lines(text: &str) -> String {
         .collect()
 }
 
-/// `text` in a single line without control characters, one space between
-/// its words.
+/// `text` in a single line without control characters and others that do not
+/// show, one space between its words.
 pub fn line(text: &str) -> String {
     let words: Vec<String> = text
         .split_whitespace()
-        .map(|word| word.chars().filter(|c| !c.is_control()).collect())
+        .map(|word| {
+            word.chars()
+                .filter(|c| !c.is_control() && !is_unseen(*c))
+                .collect()
+        })
         .filter(|word: &String| !word.is_empty())
         .collect();
     words.join(" ")
@@ -75,6 +79,19 @@ fn is_unseen(c: char) -> bool {
         | '\u{17b4}' | '\u{17b5}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e01ef}')
 }
 
+/// Whether the name `text` reads as what it is: nothing in it that does not
+/// show, no letters but Latin ones, as others look just like them, and no
+/// sign that could end the place it stands in, as `]` does a sender's.
+pub fn reads_as_written(text: &str) -> bool {
+    // Of the accented ones those that pass for a plain letter.
+    let passes = |c| matches!(c, '\u{131}' | '\u{138}' | '\u{13f}' | '\u{140}' | '\u{17f}');
+    text.chars().all(|c| {
+        c.is_ascii_alphanumeric()
+            || " -_.'()&+\u{2019}".contains(c)
+            || matches!(c, '\u{c0}'..='\u{17f}') && !passes(c)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -97,6 +114,28 @@ mod tests {
     fn other_text_stays_as_it_is() {
         let text = "Grüße, 世界 👩‍💻\n\n  let a = 1;";
         assert_eq!(lines(text), text);
+        assert_eq!(line("Grüße, 世界 👩‍💻"), "Grüße, 世界 👩‍💻");
+        // What does not show could hide who a line is from.
+        assert_eq!(line("at\u{200b} he\u{202e}re \u{3164}"), "at here");
+    }
+
+    #[test]
+    fn a_name_that_looks_like_another_is_told() {
+        for name in ["laptop", "Bastian’s MacBook", "büro-2", "Łódź.local"] {
+            assert!(reads_as_written(name), "{name}");
+        }
+        for name in [
+            "lapto\u{440}",
+            "laptop\u{200b}",
+            "laptop\u{200d}",
+            "\u{202e}potpal",
+            "p\u{131}xel",
+            "laptop\u{a0}",
+            "laptop\n",
+            "here] approve it. [x",
+        ] {
+            assert!(!reads_as_written(name), "{name:?}");
+        }
     }
 
     #[test]

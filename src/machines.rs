@@ -501,6 +501,8 @@ fn merge(mine: &mut Vec<Entry>, theirs: &[Entry], word: Word) -> bool {
     for entry in theirs
         .iter()
         .filter(|e| !e.name.is_empty() && crate::pairing::is_sound(e))
+        // A name that looks like another one's (#2082).
+        .filter(|e| crate::plain::visible(&e.name) == e.name)
         .filter_map(|e| word.heard(e, now))
     {
         let mut entry = entry;
@@ -717,20 +719,35 @@ fn add(entries: &mut Vec<Entry>, name: &str, id: &str, route: &Route, gated: boo
 
 /// What `imkr hosts rm NAME` does to the register: a removal with the
 /// time, which travels to the other machines. False if the register did
-/// not know `name`.
+/// not know `name`. An id takes out that machine only, also where another
+/// one has its name: a machine installed anew is a new one.
 pub fn register_remove(name: &str) -> (bool, crate::pairing::Changes) {
-    let id = host_ids().get(name).map_or_default(|h| h.id.clone());
+    let ids = host_ids();
+    let id = ids.get(name).map_or_default(|h| h.id.clone());
+    // The hosts here that stand for the machine with the id `name`.
+    let hosts: Vec<String> = ids
+        .into_iter()
+        .filter(|(_, h)| h.id == name)
+        .map(|(host, _)| host)
+        .collect();
     let mut found = false;
     let (_, changes) = change_register_noting(|entries| {
         let now = crate::persist::now();
-        for entry in entries
-            .iter_mut()
-            .filter(|e| e.name == name || (!id.is_empty() && e.id == id))
-        {
+        let by_id = entries.iter().any(|e| !e.id.is_empty() && e.id == name);
+        for entry in entries.iter_mut().filter(|e| {
+            if by_id {
+                e.id == name
+            } else {
+                e.name == name || (!id.is_empty() && e.id == id)
+            }
+        }) {
             found = true;
             entry.take_out(now);
         }
-        if !found {
+        // By an id only the hosts here go with it.
+        if !found && !hosts.is_empty() {
+            found = true;
+        } else if !found {
             entries.push(Entry {
                 name: name.to_owned(),
                 id: id.clone(),
@@ -740,6 +757,15 @@ pub fn register_remove(name: &str) -> (bool, crate::pairing::Changes) {
             });
         }
     });
+    let entries = register();
+    for host in hosts {
+        if entries.iter().any(|e| !e.removed && e.name == host) {
+            // The machine that has the name now; its id comes when it answers.
+            forget_id(&host);
+        } else {
+            drop_host(&host);
+        }
+    }
     (found, changes)
 }
 
@@ -753,26 +779,93 @@ pub fn is_machine(name: &str) -> bool {
         || register().iter().any(|e| !e.removed && same(&e.name))
 }
 
-/// The name the machine `id` is known by here, empty if it is not or goes by
-/// this machine's (names are its own word, and its user would pass for the
-/// one here), and the names that stand for any other machine: this one, the register's, taken
-/// out or not, and the hosts.
-pub fn names_around(id: &str) -> (String, Vec<String>) {
-    let (own, others): (Vec<Entry>, Vec<Entry>) = register()
-        .into_iter()
-        .partition(|e| !id.is_empty() && e.id == id);
+/// The name the user at the machine `id` goes by here, or why there is none:
+/// names are a machine's own word, so one that could be taken for another
+/// machine's stands for nobody (#2082).
+pub fn user_name(id: &str) -> Result<String> {
+    let entries = register();
+    let Some(own) = entries.iter().find(|e| !id.is_empty() && e.id == id) else {
+        bail!("it is not known here");
+    };
+    if own.removed {
+        bail!("it was taken out here");
+    }
+    its_own_name(&own.name, id, &entries, &host_ids())?;
+    Ok(own.name.clone())
+}
+
+/// Whether `name`, in capitals or not, is the machine `id`'s alone, and
+/// reads as what it is. A machine taken out holds no name.
+fn its_own_name(
+    name: &str,
+    id: &str,
+    entries: &[Entry],
+    ids: &BTreeMap<String, HostId>,
+) -> Result<()> {
+    let folded = |name: &str| name.trim().to_lowercase();
+    let same = |other: &str| folded(other) == folded(name);
+    if !crate::plain::reads_as_written(name) {
+        bail!(
+            "its name {} has characters that do not show or pass for others; give it another \
+             `name` in its config",
+            crate::plain::visible(name)
+        );
+    }
+    if same(&crate::protocol::machine_name()) {
+        bail!("it goes by this machine's own name; give one of them another `name` in its config");
+    }
+    let another = entries
+        .iter()
+        .find(|e| !e.removed && !e.id.is_empty() && e.id != id && same(&e.name))
+        .map(|e| e.id.as_str());
+    let gone = |id: &str| entries.iter().any(|e| e.removed && e.id == id);
+    let another = another.or_else(|| {
+        ids.iter()
+            .find(|(host, h)| !h.id.is_empty() && h.id != id && same(host) && !gone(&h.id))
+            .map(|(_, h)| h.id.as_str())
+    });
+    if let Some(another) = another {
+        bail!(two_of_a_name(name, id, another));
+    }
+    Ok(())
+}
+
+/// What to do about two machines called `name`. Which one is meant is the
+/// user's to say: the register's times are the machines' own word.
+fn two_of_a_name(name: &str, id: &str, another: &str) -> String {
+    let id = if id.is_empty() { "not known yet" } else { id };
+    format!(
+        "two machines are called {name}, {id} and {another}: give one of them another `name` in its \
+         config or, if one is gone (installed anew, it has a new id), take that one out with \
+         `imkr hosts rm ID`"
+    )
+}
+
+/// The names two machines or more go by here, each with what to do.
+pub fn shared_names() -> Vec<String> {
+    let entries = register();
+    let live = || entries.iter().filter(|e| !e.removed && !e.id.is_empty());
+    live()
+        .filter_map(|e| {
+            let same = |o: &&Entry| o.name.trim().to_lowercase() == e.name.trim().to_lowercase();
+            let another = live().filter(same).find(|o| o.id > e.id)?;
+            Some(two_of_a_name(&e.name, &e.id, &another.id))
+        })
+        .collect()
+}
+
+/// The names that stand for any other machine than `id`: this one, the
+/// register's, taken out or not, and the hosts.
+pub fn names_of_others(id: &str) -> Vec<String> {
     let ids = host_ids();
     let hosts = crate::client::known_hosts().into_iter();
-    let others = others
+    register()
         .into_iter()
+        .filter(|e| id.is_empty() || e.id != id)
         .map(|e| e.name)
         .chain(hosts.filter(|h| ids.get(h).is_none_or(|known| known.id != id)))
         .chain([crate::protocol::machine_name()])
-        .collect();
-    let here = crate::protocol::machine_name();
-    let own = own.into_iter().map(|e| e.name).next();
-    let own = own.filter(|name| !name.trim().eq_ignore_ascii_case(here.trim()));
-    (own.unwrap_or_default(), others)
+        .collect()
 }
 
 /// The name the user at the machine reached as `host` goes by: that host name.
@@ -1325,6 +1418,53 @@ mod tests {
         assert!(super::speaks("carol", "here", &unpaired, Some(&moved), &entries).is_err());
     }
 
+    /// #2082: a machine could take another one's name and speak for the user
+    /// there.
+    #[test]
+    fn a_name_two_machines_have_stands_for_neither() {
+        let entry = |name: &str, id: &str| Entry {
+            name: name.into(),
+            id: id.into(),
+            at: 1,
+            ..Entry::default()
+        };
+        let mut entries = vec![
+            entry("bob", "b1"),
+            entry("carol", "c1"),
+            entry("Carol ", "d1"),
+            entry("dave\u{200b}", "e1"),
+            entry(&crate::protocol::machine_name().to_uppercase(), "f1"),
+            // Known by its name only yet: the same machine.
+            entry("bob", ""),
+        ];
+        let mut ids = BTreeMap::new();
+        let said = |name: &str, id: &str, entries: &[Entry], ids: &BTreeMap<String, HostId>| {
+            its_own_name(name, id, entries, ids).map_err(|e| format!("{e:#}"))
+        };
+        assert_eq!(said("bob", "b1", &entries, &ids), Ok(()));
+        for id in ["c1", "d1"] {
+            let why = said("carol", id, &entries, &ids).unwrap_err();
+            assert!(why.contains("c1") && why.contains("d1"), "{why}");
+            assert!(why.contains("imkr hosts rm ID"), "{why}");
+        }
+        assert!(said("dave\u{200b}", "e1", &entries, &ids).is_err());
+        assert!(said(&entries[4].name, "f1", &entries, &ids).is_err());
+        // Taken out, it holds the name no longer.
+        entries[2].removed = true;
+        assert_eq!(said("carol", "c1", &entries, &ids), Ok(()));
+        // A host here under that name, which another machine answers at.
+        let host = |id: &str| HostId {
+            id: id.into(),
+            ..HostId::default()
+        };
+        ids.insert("bob".to_owned(), host("a1"));
+        assert!(said("bob", "b1", &entries, &ids).is_err());
+        ids.insert("bob".to_owned(), host("b1"));
+        assert_eq!(said("bob", "b1", &entries, &ids), Ok(()));
+        ids.insert("bob".to_owned(), host("d1"));
+        assert_eq!(said("bob", "b1", &entries, &ids), Ok(()), "taken out");
+    }
+
     #[test]
     fn every_ssh_call_notices_a_line_gone_silent() {
         let args = ssh_to("some-host");
@@ -1451,6 +1591,15 @@ mod tests {
             Word::Login("other")
         ));
         assert!(!merge(&mut mine, &[renamed], Word::Login("other")));
+    }
+
+    /// It would read as another machine's in every list (#2082).
+    #[test]
+    fn a_name_with_characters_that_do_not_show_is_not_taken() {
+        let mut mine = vec![entry("beta", "b1", 10)];
+        let theirs = [entry("here\u{200b}", "b1", 20), entry("gamma", "g1", 20)];
+        assert!(merge(&mut mine, &theirs, Word::Login("other")));
+        assert_eq!(mine, [entry("beta", "b1", 10), entry("gamma", "g1", 20)]);
     }
 
     #[test]

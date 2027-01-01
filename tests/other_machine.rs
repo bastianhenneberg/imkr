@@ -294,7 +294,8 @@ fn a_renamed_machine_is_heard_by_the_name_known_here() {
     ] {
         let (heard, said) = run(login, &["msg", "--from", from, "0", "hello"]);
         assert_eq!(heard, "", "{from}");
-        assert!(said.contains("speaks only for"), "{said}");
+        let refused = ["speaks only for", "speaks for no user here"];
+        assert!(refused.iter().any(|why| said.contains(why)), "{said}");
     }
     let (heard, _) = run(&bob, &["msg", "--from", "the user at robert", "0", "hello"]);
     assert!(heard.contains("\"from\":\"the user at bob\""), "{heard}");

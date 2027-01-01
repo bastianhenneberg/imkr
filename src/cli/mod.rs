@@ -75,9 +75,12 @@ pub(crate) fn own_address() -> String {
     let machine = protocol::machine_name();
     let Some(pane) = std::env::var("IMKR_PANE").ok() else {
         return match std::env::var(crate::pairing::GATED_ENV) {
-            Ok(id) => match crate::machines::names_around(&id).0 {
-                name if name.is_empty() => "a machine without a name of its own here".to_owned(),
-                name => format!("the user at {name}"),
+            Ok(id) => match crate::machines::user_name(&id) {
+                Ok(name) => format!("the user at {name}"),
+                Err(why) => {
+                    eprintln!("imkr: this does not count as its user's word here: {why:#}");
+                    "a machine without a name of its own here".to_owned()
+                }
             },
             Err(_) => format!("the user at {machine}"),
         };
@@ -105,16 +108,21 @@ pub(crate) fn take_from(args: &mut Vec<String>) -> Result<Option<String>> {
     let Some(from) = take_value(args, "--from")? else {
         return Ok(None);
     };
-    let login = std::env::var(crate::pairing::GATED_ENV).ok();
-    let (login, from) = match login.map(|id| crate::machines::names_around(&id)) {
-        Some((name, others)) => {
-            let from = at_its_known_name(&from, &name, &others).unwrap_or(from);
+    let (login, from) = match std::env::var(crate::pairing::GATED_ENV) {
+        Ok(id) => {
+            let name = crate::machines::user_name(&id).map_err(|why| format!("{why:#}"));
+            let others = crate::machines::names_of_others(&id);
+            let known = name.as_deref().unwrap_or_default();
+            let from = at_its_known_name(&from, known, &others).unwrap_or(from);
             (Some(name), from)
         }
-        None => (None, from),
+        Err(_) => (None, from),
     };
+    let login = login
+        .as_ref()
+        .map(|name| name.as_deref().map_err(String::as_str));
     let inside_a_pane = std::env::var_os("IMKR_PANE").is_some();
-    match not_the_user(&from, inside_a_pane, login.as_deref()) {
+    match not_the_user(&from, inside_a_pane, login) {
         Some(why) => bail!(why),
         None => Ok(Some(from)),
     }
@@ -156,8 +164,12 @@ pub(crate) fn claims_the_user(from: &str) -> bool {
 
 /// Why a message cannot be from the user as `from` says: a program in a
 /// pane is no user, and a machine let in through `imkr gate` (`login`, its
-/// name) speaks for the user sitting at it, nobody else's.
-fn not_the_user(from: &str, inside_a_pane: bool, login: Option<&str>) -> Option<String> {
+/// name, or why it has none) speaks for the user sitting at it, nobody else's.
+fn not_the_user(
+    from: &str,
+    inside_a_pane: bool,
+    login: Option<Result<&str, &str>>,
+) -> Option<String> {
     if !claims_the_user(from) {
         return None;
     }
@@ -166,8 +178,11 @@ fn not_the_user(from: &str, inside_a_pane: bool, login: Option<&str>) -> Option<
             "--from {from:?}: this is a pane, not the user. Leave --from out, then the message \
              says which pane it is from"
         )),
-        Some(name) if !name.is_empty() && from == format!("the user at {name}") => None,
-        Some(name) => Some(format!(
+        Some(Err(why)) => Some(format!(
+            "--from {from:?}: the machine it comes from speaks for no user here: {why}"
+        )),
+        Some(Ok(name)) if from == format!("the user at {name}") => None,
+        Some(Ok(name)) => Some(format!(
             "--from {from:?}: the machine {name:?} speaks only for \"the user at {name}\""
         )),
         None => None,
@@ -178,14 +193,7 @@ fn not_the_user(from: &str, inside_a_pane: bool, login: Option<&str>) -> Option<
 /// `None` without the gate, an error if it has no name of its own here.
 pub(crate) fn gated_name() -> Option<Result<String>> {
     let id = std::env::var(crate::pairing::GATED_ENV).ok()?;
-    let (name, _) = crate::machines::names_around(&id);
-    Some(if name.is_empty() {
-        Err(anyhow::anyhow!(
-            "this machine knows no name of its own for yours, so it takes nothing for your word"
-        ))
-    } else {
-        Ok(name)
-    })
+    Some(crate::machines::user_name(&id).context("this machine takes nothing for your word"))
 }
 
 /// Where the user's own words come from that a command passes on: the
@@ -401,16 +409,19 @@ mod tests {
             " \u{200b}the user",
         ] {
             assert!(refused(from, true, None), "{from:?} from a pane");
-            assert!(refused(from, false, Some("bob")), "{from:?} from bob");
-            assert!(refused(from, false, Some("")), "{from:?} from nobody known");
+            assert!(refused(from, false, Some(Ok("bob"))), "{from:?} from bob");
+            assert!(
+                refused(from, false, Some(Err("unknown"))),
+                "{from:?} from nobody known"
+            );
             assert!(!refused(from, false, None), "{from:?} from a terminal");
         }
-        assert!(!refused("the user at bob", false, Some("bob")));
-        assert!(refused("the user at ", false, Some("")));
+        assert!(!refused("the user at bob", false, Some(Ok("bob"))));
+        assert!(refused("the user at ", false, Some(Err("unknown"))));
         // A pane of a session that machine started here.
-        assert!(refused("the user at bob", true, Some("bob")));
+        assert!(refused("the user at bob", true, Some(Ok("bob"))));
         for from in ["claude@laptop:imkr/0", "imkr remote at laptop", "them"] {
-            assert!(!refused(from, true, None) && !refused(from, false, Some("bob")));
+            assert!(!refused(from, true, None) && !refused(from, false, Some(Ok("bob"))));
         }
     }
 
