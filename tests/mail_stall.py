@@ -44,7 +44,7 @@ def draw():
         if not shown: shown = '\x1b[2mAsk Codex to do anything\x1b[0m'
         # As Codex 0.175 draws a running turn: it counts above the input
         # line, or names the key below it while an answer comes in.
-        if mode == 'working': out += f'\x1b[{h-8};1H\x1b[2KWorking (5s • esc to interrupt)\x1b[{h-7};1H\x1b[2K'
+        if mode == 'working': out += f'\x1b[{h-8};1H\x1b[2KWorking \x1b[2m(5s • esc to interrupt)\x1b[0m\x1b[{h-7};1H\x1b[2K'
         status = f'\x1b[{h-3};1H\x1b[2K  GPT-6 · fake\x1b[{h-2};1H\x1b[2K  ? for shortcuts\x1b[{h-1};1H\x1b[2K\x1b[{h};1H\x1b[2K'
         if mode == 'pausing': status = f'\x1b[{h-3};1H\x1b[2K\x1b[{h-2};1H\x1b[2K\x1b[{h-1};1H  GPT-6 · fake\x1b[{h};1H  esc to interrupt'
         # Only while nothing is to be typed in: this fake reads no paste.

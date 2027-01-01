@@ -384,7 +384,8 @@ const CODEX_WAITING: [&str; 2] = ["• Messages to be", "• Queued follow-up"];
 /// that wait for the turn, or, while an answer comes in, at the start of the
 /// last status row below it. Nowhere else: the conversation may hold the same
 /// words, and so may the session's title in the status, which is the first
-/// prompt.
+/// prompt. An answer that is such a row may stand right above the input line:
+/// Codex draws the time of its own dim, and no answer.
 ///
 /// Measured with Codex 0.175 at 30, 48 and 200 columns. Both are gone once
 /// the turn is over or interrupted. While a list (`/`, `@`) or the help (`?`)
@@ -402,26 +403,33 @@ pub fn codex_works(screen: &crate::term::Parser) -> bool {
         .rfind(|row| !blank(row))
         .map_or("", |row| row.trim_start());
     let hint = hint.strip_prefix("← for agents · ").unwrap_or(hint);
-    above_waiting(&rows[..input]).is_some_and(codex_clock)
+    let dim = |row: usize| {
+        u16::try_from(row).is_ok_and(|row| {
+            let mut cells = (0..cols).filter_map(|col| screen.cell(row, col));
+            cells.any(|cell| cell.dim() && cell.contents() == "(")
+        })
+    };
+    above_waiting(&rows[..input]).is_some_and(|row| codex_clock(&rows[row]) && dim(row))
         || [CODEX_RUNS, CODEX_QUEUES]
             .iter()
             .any(|runs| hint.starts_with(runs))
 }
 
-/// The last of `rows` with something in it that is none of a list of messages
+/// The index of the last of `rows` with something in it that is none of a list of messages
 /// waiting for Codex's turn (`CODEX_WAITING`).
-fn above_waiting(rows: &[String]) -> Option<&str> {
-    let mut rows = rows.iter().rev().filter(|row| !row.trim().is_empty());
+fn above_waiting(rows: &[String]) -> Option<usize> {
+    let written = |(_, row): &(usize, &String)| !row.trim().is_empty();
+    let mut rows = rows.iter().enumerate().rev().filter(written);
     loop {
-        let last = rows.next()?;
+        let (at, last) = rows.next()?;
         // The rows of a list are indented, as those of an answer are.
         let first = if last.starts_with(' ') {
-            rows.find(|row| !row.starts_with(' '))?
+            rows.find(|(_, row)| !row.starts_with(' '))?.1
         } else {
             last
         };
         if !CODEX_WAITING.iter().any(|list| first.starts_with(list)) {
-            return Some(last);
+            return Some(at);
         }
     }
 }
@@ -654,7 +662,7 @@ pub fn past_its_turn(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A working agent's symbol is the resting frame of Claude Code's
@@ -859,6 +867,41 @@ mod tests {
         assert!(asks_question(trust.screen()));
     }
 
+    /// A Codex screen kept as text, each time in brackets dim as Codex draws
+    /// its clock's.
+    pub(crate) fn drawn(text: &str) -> String {
+        let dim = text.trim_end().replace(" (", " \x1b[2m(");
+        dim.replace('\n', "\x1b[22m\r\n")
+    }
+
+    /// Codex 0.175 as it drew itself: with its clock, moving and still, and
+    /// done, its whole answer being such a row.
+    #[test]
+    fn a_codex_that_only_says_what_its_clock_says_is_done() {
+        for (screen, cols, works) in [
+            (
+                &include_bytes!("fixtures/codex-0.175.0/clock-48.ansi")[..],
+                48,
+                true,
+            ),
+            (
+                &include_bytes!("fixtures/codex-0.175.0/clock-200.ansi")[..],
+                200,
+                true,
+            ),
+            (
+                &include_bytes!("fixtures/codex-0.175.0/clock-said-48.ansi")[..],
+                48,
+                false,
+            ),
+        ] {
+            let mut parser = crate::term::Parser::new(16, cols, 0);
+            parser.process(screen);
+            assert!(parser.contents().contains("s • esc to interrupt)"));
+            assert_eq!(codex_works(&parser), works, "{cols}");
+        }
+    }
+
     /// Codex 0.175 at work, as its screen was while it wrote nothing for
     /// seconds: thinking, running a command, and pausing in an answer. And
     /// the same panes after the turn and after an interruption.
@@ -866,7 +909,7 @@ mod tests {
     fn codex_at_work_is_read_off_its_screen() {
         let at = |text: &str, cols: u16| {
             let mut parser = crate::term::Parser::new(40, cols, 0);
-            parser.process(text.trim_end().replace('\n', "\r\n").as_bytes());
+            parser.process(drawn(text).as_bytes());
             codex_works(&parser)
         };
         for (name, screen, cols) in [

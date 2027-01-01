@@ -2490,7 +2490,7 @@ pub(crate) mod tests {
             let mut pane = codex_pane(&format!("codex-idle-{name}"), &[]);
             pane.reported = Some(AgentState::Idle);
             let mut parser = crate::term::Parser::new(40, cols, 0);
-            parser.process(screen.trim_end().replace('\n', "\r\n").as_bytes());
+            parser.process(agent::tests::drawn(screen).as_bytes());
             *pane.parser.lock_ok() = parser;
             assert_eq!(pane.agent_state(), Some(state), "{name}");
         }
