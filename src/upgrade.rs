@@ -17,7 +17,8 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use portable_pty::{Child, ChildKiller, ExitStatus, MasterPty, PtySize};
-use serde::{Deserialize, Serialize};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::agent::AgentState;
 use crate::layout::PaneId;
@@ -185,7 +186,7 @@ pub struct HandoverPane {
     #[serde(default)]
     pub codex: Option<crate::codex_turn::Turns>,
     /// Where its reader stopped, `None` from a server before that said so.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "if_readable")]
     pub cut: Option<crate::pane::Cut>,
     /// The rows of history there were. Rows above count from the first of
     /// them, and the next server may make more or fewer of `history`.
@@ -193,7 +194,7 @@ pub struct HandoverPane {
     pub history_rows: usize,
     /// Its images. They do not go along when a window moves to another
     /// session, which has given their ids to images of its own.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "if_readable")]
     pub images: Option<crate::graphics::handed::Handed>,
 }
 
@@ -249,6 +250,18 @@ pub fn shorten_begun(panes: &mut BTreeMap<PaneId, HandoverPane>, most: usize) {
             images.drop_unfinished();
         }
     }
+}
+
+/// What a pane can go on without: another version may have written it in a
+/// way not known here, which is not worth a session.
+fn if_readable<'de, D: Deserializer<'de>, T: DeserializeOwned>(
+    from: D,
+) -> Result<Option<T>, D::Error> {
+    let written = serde_json::Value::deserialize(from)?;
+    Ok(serde_json::from_value(written).unwrap_or_else(|e| {
+        eprintln!("update: part of a pane is left behind, it cannot be read: {e}");
+        None
+    }))
 }
 
 /// Bytes as a string, one character each: JSON has them as a list of
@@ -730,6 +743,22 @@ mod tests {
             }
         }
         assert!(graphics.fresh.is_empty() && graphics.replies.len() == 1);
+    }
+
+    /// Images another version wrote in a way not known here are not worth a
+    /// session.
+    #[test]
+    fn images_that_cannot_be_read_stay_behind() {
+        let written = serde_json::to_value(with_images()).unwrap();
+        for (part, field) in [("images", "kept"), ("cut", "graphics")] {
+            let mut handover = written.clone();
+            handover["panes"]["0"][part][field] = serde_json::json!([{ "later": true }]);
+            let read: Handover = serde_json::from_value(handover).unwrap();
+            let pane = &read.panes[&0];
+            assert_eq!(pane.screen, b"hi");
+            assert_eq!(pane.images.is_some(), part != "images");
+            assert_eq!(pane.cut.is_some(), part != "cut");
+        }
     }
 
     /// Both ways: this server takes over from 0.21.228, and that one, which
