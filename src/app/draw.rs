@@ -648,15 +648,24 @@ impl App {
         }
     }
 
+    /// The banner while it shows, see `draw_banner`.
+    fn shown_banner(&self) -> Option<&(String, crate::config::BannerAt, std::time::Instant)> {
+        self.banner
+            .as_ref()
+            .filter(|(_, _, since)| since.elapsed() < BANNER_FOR)
+    }
+
+    /// Whether the inbox is what was just drawn, with nothing over it.
+    pub(super) fn inbox_in_view(&self) -> bool {
+        matches!(self.mode, Mode::Inbox(_)) && self.shown_banner().is_none()
+    }
+
     /// The session's name in the middle of the screen for a moment after a
     /// client switched here (`Caps::banner`), over everything else.
     pub(super) fn draw_banner(&self, frame: &mut Frame) {
-        let Some((text, at, since)) = &self.banner else {
+        let Some((text, at, _)) = self.shown_banner() else {
             return;
         };
-        if since.elapsed() >= BANNER_FOR {
-            return;
-        }
         let t = theme::current();
         let area = frame.area();
         let label = format!("⬢ {text}");

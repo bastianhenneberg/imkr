@@ -1309,4 +1309,40 @@ mod tests {
         assert!(press(&mut app, 'y').contains("only just now"));
         assert_eq!(app.approvals.all().count(), 1);
     }
+
+    /// It stood there before, but not now: closed since, or under a banner.
+    #[test]
+    fn only_what_is_in_view_can_be_answered() {
+        use crate::app::Mode;
+        let (mut app, _asks) = looked_at("in-view", "touch a");
+        let one = terminal(&mut app, true, true);
+        let read = |app: &mut App| {
+            app.banner = None;
+            app.mode = Mode::Inbox(0);
+            app.render(true);
+            one.confirms(app);
+            one.looked_on(app);
+        };
+        read(&mut app);
+        app.mode = Mode::Normal;
+        app.render(true);
+        app.mode = Mode::Inbox(0);
+        assert!(
+            one.says_yes(&mut app)
+                .contains("no command to allow stands here")
+        );
+        read(&mut app);
+        app.banner = Some((
+            "one".into(),
+            crate::config::BannerAt::default(),
+            Instant::now(),
+        ));
+        app.render(true);
+        assert!(
+            one.says_yes(&mut app)
+                .contains("no command to allow stands here")
+        );
+        read(&mut app);
+        assert_eq!(one.says_yes(&mut app), "sent: allow once");
+    }
 }

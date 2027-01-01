@@ -1405,7 +1405,7 @@ impl App {
         }
         self.take_leave_of(client);
         let drawn = client.terminal.draw(|frame| self.draw(frame)).map(drop);
-        client.leave = self.inbox_leave.take();
+        client.leave = self.inbox_leave.take().filter(|_| self.inbox_in_view());
         drawn?;
         client.mark_leave()?;
         // The terminal window's title names the workspace and the pane.
