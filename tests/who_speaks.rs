@@ -1147,3 +1147,40 @@ fn a_machine_can_always_be_taken_out_by_its_id() {
         |e: &&serde_json::Value| (e["id"] == *own || e["name"] == "here") && e["removed"] == true;
     assert!(!entries.iter().any(|e| gone(&e)), "{register}");
 }
+
+/// #2082: a machine renamed long ago was taken out together with the next one
+/// of its old name, if this one had heard of the rename from others.
+#[test]
+fn a_renamed_machine_is_not_taken_out_by_its_old_name() {
+    let (caro, carol) = ("e".repeat(32), "f".repeat(32));
+    let world = World::with("old-name", &[], |dir| {
+        let entries = serde_json::json!([
+            { "name": "bob", "id": BOB, "at": 1 },
+            { "name": "carol", "id": caro, "at": 1 },
+        ]);
+        known_here(dir, &entries, &[]);
+        tells(dir, BOB, &serde_json::json!([]));
+        let news = serde_json::json!([
+            { "name": "caro", "id": caro, "at": now() },
+            { "name": "carol", "id": carol, "at": now() },
+        ]);
+        tells(dir, BOB, &news);
+    });
+    let gone = || {
+        let file = world.dir.join("state/imkr/machines/register.json");
+        let text = std::fs::read_to_string(file).unwrap();
+        let entries: Vec<serde_json::Value> = serde_json::from_str(&text).unwrap();
+        let gone = entries.iter().filter(|e| e["removed"] == true);
+        gone.map(|e| e["id"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let out = command(&world.dir, env!("CARGO_BIN_EXE_imkr"))
+        .args(["hosts", "rm", "carol"])
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(said.contains(&caro) && said.contains(&carol), "{said}");
+    assert_eq!(gone(), Vec::<String>::new());
+    world.imkr(&["hosts", "rm", &carol]);
+    assert_eq!(gone(), [carol]);
+}

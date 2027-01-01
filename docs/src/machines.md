@@ -211,7 +211,7 @@ as taken too, also while that host has not answered yet; one you added without a
 does not know the name either, goes to the machine of that name in the register if there is only one. A
 machine that logs in here with a new name frees its old one, unless a host here has that name. A machine
 you installed anew is a new one with its old name. The refusal and `imkr hosts` name the ids of both;
-take the old one out with `imkr hosts rm ID` (by its name both go, or imkr asks which you mean). A name
+take the old one out with `imkr hosts rm ID` (by its name both go, or imkr asks which you mean: also when one only had that name before). A name
 with characters that do not show, with signs such as `]` or `:`, or with letters outside the Latin
 alphabet, some of which look just like Latin ones, speaks for no user either, and its agents cannot
 write to yours: the name stands in front of what they write, where it could pass for a sender of its

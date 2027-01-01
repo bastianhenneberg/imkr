@@ -753,20 +753,27 @@ pub fn why_it_fetches_nothing(name: &str) -> Option<String> {
     }
 }
 
-/// The ids `name` may mean here where that is open: the machine first known by
-/// it and the one that answers at that host now, both still in and not both
-/// called that. A word that is an id is never open: a machine could take the
+/// The machines `name` may mean here where that is open: the one first known by
+/// it, and the one that answers at that host or goes by it now, both still in
+/// and not both called that. A word that is an id is never open: a machine could take the
 /// id of another one for its name and so keep it from being taken out.
 pub fn two_meanings(name: &str) -> Option<(Entry, Entry)> {
     let first = first_names().remove(&folded(name))?;
-    let now = host_ids().remove(name)?.id;
+    let host = host_ids().remove(name).map(|h| h.id);
     let entries = register();
     if entries.iter().any(|e| e.id == name) {
         return None;
     }
     let live = |id: &str| entries.iter().find(|e| !e.removed && e.id == id);
-    let (one, other) = (live(&first)?, live(&now)?);
-    (first != now && (one.name != name || other.name != name)).then(|| (one.clone(), other.clone()))
+    let other = host
+        .filter(|id| *id != first)
+        .and_then(|id| live(&id))
+        .or_else(|| {
+            let by_name = |e: &&Entry| !e.removed && e.name == name && !e.id.is_empty();
+            entries.iter().filter(by_name).find(|e| e.id != first)
+        })?;
+    let one = live(&first)?;
+    (one.name != name || other.name != name).then(|| (one.clone(), other.clone()))
 }
 
 /// What `imkr hosts rm NAME` does to the register: a removal with the
@@ -1012,7 +1019,8 @@ fn two_of_a_name(name: &str, id: &str, another: &str) -> String {
     format!(
         "two machines are or were called {name}, {id} and {another}: give one of them another `name` in its \
          config or, if one is gone (installed anew, it has a new id), take that one out with \
-         `imkr hosts rm ID`"
+         `imkr hosts rm ID`. If one only has another name now, pair the one that goes by this one \
+         with this machine (`imkr hosts pair`)"
     )
 }
 

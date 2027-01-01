@@ -168,8 +168,8 @@ fn remove_host(name: &str) -> Result<()> {
     }
     if let Some((first, now)) = crate::machines::two_meanings(name) {
         bail!(
-            "{name} may mean two machines: {} ({}) was first known by it here, and {} ({}) answers \
-             there now. Take out the one you mean with `imkr hosts rm ID`, both if it is one \
+            "{name} may mean two machines: {} ({}) was first known by it here, and {} ({}) is \
+             meant by it now. Take out the one you mean with `imkr hosts rm ID`, both if it is one \
              machine installed anew",
             first.id,
             first.name,
