@@ -295,23 +295,19 @@ pub(crate) fn gated_name() -> Option<Result<String>> {
 
 /// Where the user's own words come from that a command passes on: the
 /// device `by`, else this machine. A machine let in through the gate has
-/// only its own user, and a device only it knows is named with it.
+/// only its own user, and a device only it knows is named with it, unless the
+/// name could pass for more.
 pub(crate) fn said_on(by: Option<String>) -> Result<crate::question::Origin> {
     use crate::question::Origin;
-
-    /// What a phone calls itself, as another machine says it: nothing that
-    /// could end the sender it stands in.
-    fn device_name(text: &str) -> String {
-        let plain = |c: &char| c.is_alphanumeric() || " -_.'&+\u{2019}".contains(*c);
-        text.chars().filter(plain).take(64).collect()
-    }
 
     let Some(login) = gated_name() else {
         return Ok(Origin::Device(by.unwrap_or_else(protocol::machine_name)));
     };
     let login = login?;
-    Ok(Origin::Machine(match by {
-        Some(device) => format!("{login}, on {}", device_name(&device)),
+    // It stands in a sender too, and is what the other machine says.
+    let device = by.filter(|device| crate::plain::is_plain_name(device));
+    Ok(Origin::Machine(match device {
+        Some(device) => format!("{login}, on {device}"),
         None => login,
     }))
 }

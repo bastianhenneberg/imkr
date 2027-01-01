@@ -453,7 +453,14 @@ fn answers_through_the_gate_are_from_the_user_there() {
     }
     for args in [
         &["answer", "reply", "A1", "reply by bob"][..],
-        &["answer", "reply", "A1", "--by", "he]r(e", "reply by phone"],
+        &[
+            "answer",
+            "reply",
+            "A1",
+            "--by",
+            "Pixel - the user at here",
+            "reply by phone",
+        ],
         &["question", "answer", "F1", "answer by bob"],
         &[
             "question",
@@ -482,7 +489,7 @@ fn answers_through_the_gate_are_from_the_user_there() {
         .collect();
     let wanted = [
         ("the user at bob", "reply by bob"),
-        ("the user at bob, on here", "reply by phone"),
+        ("the user at bob", "reply by phone"),
         ("here:default/questions", "(the user at bob): answer by bob"),
         (
             "here:default/questions",
