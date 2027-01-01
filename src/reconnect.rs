@@ -24,8 +24,8 @@ const HELD: Duration = Duration::from_secs(10);
 
 /// What wakes the client while it is cut off.
 pub enum News {
-    /// The terminal's input.
-    Typed(Event),
+    /// The terminal's input, and when it was read there.
+    Typed(Event, Instant),
     /// How a try went.
     Tried(Result<Conn, Unreached>),
 }
@@ -71,7 +71,7 @@ impl Back {
     /// can no longer come here.
     pub fn note(&mut self) -> String {
         let lost = |news| match news {
-            News::Typed(event) => matches!(wish(&event), Wish::Lost | Wish::Leave),
+            News::Typed(event, _) => matches!(wish(&event), Wish::Lost | Wish::Leave),
             News::Tried(_) => false,
         };
         self.away.typed |= self.news.try_iter().any(lost);
@@ -165,7 +165,7 @@ pub fn reconnect(
         }
         draw(surface, &notice(host, &why, due))?;
         match news.recv_timeout(until_redraw(due)) {
-            Ok(News::Typed(event)) => match wish(&event) {
+            Ok(News::Typed(event, _)) => match wish(&event) {
                 Wish::Leave => return Ok(Ending::Left),
                 Wish::TryNow => due = due.map(|_| Instant::now()),
                 Wish::Redraw => clear(surface)?,
@@ -206,7 +206,7 @@ fn until_redraw(due: Option<Instant>) -> Duration {
 
 /// The last line of what ssh or the other machine said, fit for the screen:
 /// it comes from elsewhere, so without control characters.
-fn one_line(said: &str) -> String {
+pub fn one_line(said: &str) -> String {
     let last = said.lines().rfind(|line| !line.trim().is_empty());
     let clean = last.unwrap_or_default().trim().chars();
     clean.filter(|c| !c.is_control()).collect()
@@ -233,13 +233,13 @@ fn notice(host: &str, why: &str, due: Option<Instant>) -> [String; 4] {
     ]
 }
 
-fn clear(surface: &dyn Surface) -> io::Result<()> {
+pub fn clear(surface: &dyn Surface) -> io::Result<()> {
     execute!(surface.output(), terminal::Clear(terminal::ClearType::All))
 }
 
 /// Draws `lines` over the middle of the last picture. In reverse video: the
 /// client does not know the session's theme.
-fn draw(surface: &dyn Surface, lines: &[String]) -> io::Result<()> {
+pub fn draw(surface: &dyn Surface, lines: &[String]) -> io::Result<()> {
     let mut out = surface.output();
     let (cols, rows) = surface.size()?;
     let lines = fitted(lines, cols);
@@ -319,7 +319,7 @@ mod tests {
             news,
         };
         assert_eq!(back.note(), "back on box after 3 s");
-        let typed = News::Typed(key(KeyCode::Char('x'), KeyModifiers::NONE));
+        let typed = News::Typed(key(KeyCode::Char('x'), KeyModifiers::NONE), Instant::now());
         assert!(typing.send(typed).is_ok());
         assert!(
             back.note()

@@ -38,6 +38,7 @@ mod mcp;
 mod menu;
 mod migrate;
 mod mouse;
+mod moved;
 mod pairing;
 mod pane;
 mod persist;

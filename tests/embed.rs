@@ -297,6 +297,14 @@ fn finds_its_last_machine_out_of_reach() {
     // A user is told before they name a new one.
     let first = Window::answering(Some("home\n"));
     let client = show(&first, true);
+    // The name can come from keys meant for that machine.
+    eventually("it asks before it goes there", || {
+        first.shows("you are no longer on box")
+    });
+    eventually("Esc says yes", || {
+        first.does(Event::Key(KeyEvent::from(KeyCode::Esc)));
+        first.shows("now let go of the keys")
+    });
     eventually("the new session is shown", || first.shows("$"));
     let asked = first.asked.lock().unwrap().clone();
     let said = asked.find("box").zip(asked.find("Name for a new one"));
@@ -308,6 +316,13 @@ fn finds_its_last_machine_out_of_reach() {
     last("box:work");
     let second = Window::new();
     let other = show(&second, true);
+    eventually("it asks before it goes there", || {
+        second.shows("you are no longer on box")
+    });
+    eventually("Esc says yes", || {
+        second.does(Event::Key(KeyEvent::from(KeyCode::Esc)));
+        second.shows("now let go of the keys")
+    });
     let rows = Cell::new(30);
     eventually("it says why", || {
         // Drawn anew: only what changed is sent, which can be half a word.

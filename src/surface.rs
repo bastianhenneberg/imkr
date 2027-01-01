@@ -6,6 +6,7 @@ use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::thread;
+use std::time::Duration;
 
 use crossterm::cursor::Show;
 use crossterm::event::{
@@ -44,6 +45,13 @@ pub trait Surface: Send + Sync {
     /// Waits for what the user does next, a new size included. After an
     /// error it is not asked again.
     fn next_event(&self) -> io::Result<Event>;
+
+    /// Whether something the user did earlier still waits here, for
+    /// `next_event` to return it at once or together with what they do next.
+    /// Asked before each `next_event`, by the thread that calls that.
+    fn behind(&self) -> bool {
+        false
+    }
 
     /// Whether somebody is there to answer `ask`.
     fn can_ask(&self) -> bool;
@@ -152,6 +160,12 @@ impl Surface for Terminal {
 
     fn next_event(&self) -> io::Result<Event> {
         event::read()
+    }
+
+    /// crossterm reads 1024 bytes at a time. What is beyond them it leaves
+    /// in the terminal until something more is typed.
+    fn behind(&self) -> bool {
+        event::poll(Duration::ZERO).unwrap_or(false) || crate::platform::input_waits()
     }
 
     fn can_ask(&self) -> bool {

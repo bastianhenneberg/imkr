@@ -18,6 +18,14 @@
 - A server on another machine could send the terminal to a session whose name led out of imkr's folder:
   a file ending in `.sock` there was deleted and one ending in `.log` created (#2078). Session and host
   a server names are checked now, and `imkr --host` and `imkr hosts add` refuse what can be no host.
+- An imkr on another machine that is no longer yours could send your terminal to an agent waiting for
+  an answer here while you typed, and your next Enter answered it (#2094). Where another machine moves you
+  to a session elsewhere, by sending you on, ending its session or turning you away, imkr now says so
+  first: only `Esc` goes on, and the session shows once you have let go of the keys for a second. That
+  is so after leaving another machine on purpose too, as imkr cannot tell the two apart. Going from one
+  session of a machine to another stays as it was.
+- What a session on another machine left behind in the terminal, such as a part of the screen to scroll
+  in, no longer hides the next session.
 - Plain `imkr` whose last session is on a machine out of reach says so first, and starts a new session
   here only under a name you give it; with nobody to ask it starts none. Showing another session here
   instead, it stays there after an update of imkr, which brought up a new, empty one before (#2085).
