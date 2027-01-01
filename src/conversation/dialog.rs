@@ -41,9 +41,22 @@ pub fn shown<'a>(asked: &'a [Asks], screen: &Parser) -> Option<&'a Asks> {
         AskKind::Unknown => false,
     });
     let first = found.next()?;
-    // Two that end alike, the beginning off the screen.
-    let sure = first.kind != AskKind::Permission || found.next().is_none();
-    sure.then_some(first)
+    if first.kind != AskKind::Permission {
+        return Some(first);
+    }
+    // Others that end alike, the beginning off the screen, leave it open. The
+    // same one asked again does not: then it is the one with the words that
+    // stand in the dialog.
+    let mut told = first;
+    for other in found {
+        if !other.uses_the_same(first) {
+            return None;
+        }
+        if !rows.hold(&told.title) && rows.hold(&other.title) {
+            told = other;
+        }
+    }
+    Some(told)
 }
 
 /// What is on a screen, row by row and as one text.
@@ -302,6 +315,30 @@ mod tests {
         let asked = [bash(&format!("true; {end}"), ""), bash(&long, "")];
         assert!(asked[1].cut > 0);
         let screen = drawn(14, 40, &dialog(&long, "Run tests"));
+        assert_eq!(shown(&asked, &screen), None);
+        assert!(shown(&asked[..1], &screen).is_some(), "the instrument");
+    }
+
+    /// Asked again in other words, in a later turn or by another helper.
+    #[test]
+    fn a_command_asked_twice_is_told_in_the_words_of_the_dialog() {
+        let asked = ["Make the folder", "Try it again"].map(|words| bash("mkdir a", words));
+        for asks in &asked {
+            let screen = drawn(24, 60, &dialog("mkdir a", &asks.title));
+            assert_eq!(shown(&asked, &screen), Some(asks));
+        }
+        // No words in sight: the last one.
+        let screen = drawn(24, 60, &dialog("mkdir a", ""));
+        assert_eq!(shown(&asked, &screen), Some(&asked[1]));
+    }
+
+    /// The same as far as it was kept, but not the same.
+    #[test]
+    fn two_long_commands_that_begin_alike_are_not_one_asked_twice() {
+        let long = |end: &str| format!("echo {}{end}", "y".repeat(2000));
+        let asked = [bash(&long("; ls"), ""), bash(&long("; rm -r x"), "")];
+        assert_eq!(asked[0].input, asked[1].input);
+        let screen = drawn(60, 110, &dialog(&long("; ls"), "Run"));
         assert_eq!(shown(&asked, &screen), None);
         assert!(shown(&asked[..1], &screen).is_some(), "the instrument");
     }

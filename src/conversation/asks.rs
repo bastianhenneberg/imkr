@@ -149,6 +149,12 @@ impl Asks {
         self.kind == AskKind::Permission
     }
 
+    /// Whether `other` asks for the same, in whatever words: as far as it was
+    /// kept, and as much more.
+    pub fn uses_the_same(&self, other: &Self) -> bool {
+        (&self.tool, &self.input, self.cut) == (&other.tool, &other.input, other.cut)
+    }
+
     /// Whether 0.21.228 may have kept only the beginning of it: that one
     /// did not say what it cut.
     pub fn may_be_cut(&self) -> bool {
