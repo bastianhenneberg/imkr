@@ -270,12 +270,22 @@ impl World {
 
 impl Drop for World {
     fn drop(&mut self) {
-        // Only ever this world's server: the runtime directory is its own.
-        for session in ["work", "other", "default"] {
-            let _ = self
-                .command(env!("CARGO_BIN_EXE_imkr"))
-                .args(["-s", session, "kill-server"])
-                .output();
+        // Every server of this world, also one a failed test did not mean to
+        // start: the runtime directory is its own.
+        for socket in std::fs::read_dir(self.run.join("imkr"))
+            .into_iter()
+            .flatten()
+        {
+            let Ok(path) = socket.map(|s| s.path()) else {
+                continue;
+            };
+            if path.extension().is_some_and(|e| e == "sock") {
+                let _ = self
+                    .command(env!("CARGO_BIN_EXE_imkr"))
+                    .env("IMKR_SOCKET", &path)
+                    .arg("kill-server")
+                    .output();
+            }
         }
         let _ = std::fs::remove_dir_all(&self.root);
         let _ = std::fs::remove_dir_all(&self.run);
