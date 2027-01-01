@@ -58,7 +58,12 @@ impl Widget for ScreenView<'_> {
                     continue;
                 }
                 let target = &mut buf[(area.x + col, area.y + row)];
-                if cell.has_contents() {
+                // Of a wide character only its left half is in `area`, which
+                // may be narrower than the terminal.
+                let cut = col + 1 == area.width
+                    && (self.screen.cell(row, col + 1))
+                        .is_some_and(|next| next.is_wide_continuation());
+                if cell.has_contents() && !cut {
                     target.set_symbol(&cell.contents());
                 } else {
                     target.set_symbol(" ");
@@ -115,6 +120,21 @@ fn convert_color(color: crate::term::Color) -> Color {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A terminal has two columns also where its pane has one (#2097).
+    #[test]
+    fn a_wide_character_does_not_reach_over_the_edge_of_its_pane() {
+        let mut parser = crate::term::Parser::new(2, 1, 0);
+        parser.process("漢x".as_bytes());
+        let mut buf = Buffer::filled(Rect::new(0, 0, 2, 2), ratatui::buffer::Cell::new("|"));
+        ScreenView::new(&parser).render(Rect::new(0, 0, 1, 2), &mut buf);
+        let shown: Vec<_> = buf
+            .content()
+            .iter()
+            .map(ratatui::buffer::Cell::symbol)
+            .collect();
+        assert_eq!(shown, [" ", "|", "x", "|"]);
+    }
 
     #[test]
     fn renders_text_and_colors() {

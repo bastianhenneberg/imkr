@@ -677,8 +677,7 @@ impl Pane {
     /// from before a restart.
     pub fn spawn_after(spawn: Spawn, before: &[u8], events: Sender<AppEvent>) -> Result<Self> {
         let id = spawn.id;
-        let rows = spawn.rows.max(1);
-        let cols = spawn.cols.max(1);
+        let (rows, cols) = crate::term::at_least(spawn.rows, spawn.cols);
 
         let pair = native_pty_system()
             .openpty(PtySize {
@@ -796,9 +795,12 @@ impl Pane {
         use crate::upgrade::{AdoptedMaster, replay};
         // SAFETY: the descriptor was handed over for this pane only.
         let master = unsafe { AdoptedMaster::from_raw_fd(from.fd) };
-        let size = (from.rows.max(1), from.cols.max(1));
+        let size = crate::term::at_least(from.rows, from.cols);
         let before = replay(&from.history, &from.screen, size.0);
         let mut pane = Self::start(id, size, Box::new(master), child, &before, events)?;
+        if size != (from.rows, from.cols) {
+            pane.fit_pty()?;
+        }
         pane.reported = from.reported;
         pane.failure.clone_from(&from.failure);
         pane.asked = from.asked();
@@ -1186,7 +1188,7 @@ impl Pane {
     pub fn lay_out(&mut self, rows: u16, cols: u16) -> Result<()> {
         match &mut self.held_from {
             Some(own) => {
-                *own = (rows.max(1), cols.max(1));
+                *own = crate::term::at_least(rows, cols);
                 Ok(())
             }
             None => self.resize(rows, cols),
@@ -1991,8 +1993,7 @@ impl Pane {
 
     /// Resizes the pty and the VT screen. A no-op when the size is unchanged.
     pub fn resize(&mut self, rows: u16, cols: u16) -> Result<()> {
-        let rows = rows.max(1);
-        let cols = cols.max(1);
+        let (rows, cols) = crate::term::at_least(rows, cols);
         if self.size == (rows, cols) {
             return Ok(());
         }
@@ -2002,13 +2003,18 @@ impl Pane {
         // What watches sees the old size: it connects again for the new.
         self.taps.lock_ok().retain(|tap| !tap.watch);
         drop(parser);
+        self.fit_pty()
+    }
+
+    /// Gives the pty the pane's size.
+    fn fit_pty(&self) -> Result<()> {
+        let (rows, cols) = self.size;
         self.master.resize(PtySize {
             rows,
             cols,
             pixel_width: 0,
             pixel_height: 0,
-        })?;
-        Ok(())
+        })
     }
 }
 
@@ -2607,6 +2613,41 @@ pub(crate) mod tests {
             read.links[0],
             [crate::styled::LineLink(4, 12, url.to_owned())]
         );
+    }
+
+    /// A pane too narrow for a wide character, by its layout or taken over
+    /// from a server that let it be so (#2097): its terminal and its pty have
+    /// the same size.
+    #[test]
+    fn the_narrowest_pane_has_room_for_a_wide_character() {
+        let pty = |pane: &Pane| {
+            let size = pane.master.get_size().unwrap();
+            (size.rows, size.cols)
+        };
+        let mut pane = cat_pane();
+        pane.lay_out(5, 1).unwrap();
+        assert_eq!((pane.size(), pty(&pane)), ((5, 2), (5, 2)));
+        assert_eq!(pane.screen().size(), (5, 2));
+        pane.hold("phone", Some((40, 48)), Instant::now()).unwrap();
+        pane.lay_out(5, 1).unwrap();
+        pane.hold("phone", None, Instant::now()).unwrap();
+        assert_eq!(pane.size(), (5, 2));
+
+        pane.stop_reading();
+        let mut handed = pane.handover().unwrap();
+        handed.cols = 1;
+        let narrow = PtySize {
+            rows: 5,
+            cols: 1,
+            ..PtySize::default()
+        };
+        pane.master.resize(narrow).unwrap();
+        let (events, rx) = std::sync::mpsc::channel();
+        std::mem::forget(rx);
+        let next = Pane::adopt(4, &handed, events).unwrap();
+        assert_eq!((next.size(), pty(&next)), ((5, 2), (5, 2)));
+        // The process and its pty are the next one's now.
+        std::mem::forget(pane);
     }
 
     /// The layout changes while a phone holds the pane: the pane keeps the

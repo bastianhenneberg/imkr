@@ -115,6 +115,9 @@
   again under the same id loses its old places, as the kitty graphics protocol has it.
 - An image said to be 65535 columns wide is no longer shown across the whole terminal, and a size of
   0 columns or rows counts as none given (#2081).
+- A pane squeezed to one column with a wide character in it (an emoji, Chinese) no longer stops the
+  server: it ran without end and took all memory, as with a phone that shows eight panes side by side
+  (#2097). A pane's terminal has at least two columns now.
 
 ## 0.21.228 — 2026-12-31
 

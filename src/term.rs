@@ -162,6 +162,16 @@ impl Link {
     }
 }
 
+/// The fewest columns a terminal has: a wide character needs two.
+/// `alacritty_terminal` never ends shrinking a grid to less than that with
+/// one in it, and takes more memory all the while (#2097).
+const MIN_COLS: u16 = 2;
+
+/// `rows` and `cols`, or the smallest a terminal and its pty may have.
+pub fn at_least(rows: u16, cols: u16) -> (u16, u16) {
+    (rows.max(1), cols.max(MIN_COLS))
+}
+
 /// A terminal: what a program wrote, as cells, with its history.
 pub struct Parser {
     term: alacritty_terminal::Term<Listener>,
@@ -174,7 +184,7 @@ pub struct Cell<'a>(&'a alacritty_terminal::term::cell::Cell);
 
 impl Parser {
     pub fn new(rows: u16, cols: u16, scrollback: usize) -> Self {
-        let (rows, cols) = (rows.max(1), cols.max(1));
+        let (rows, cols) = at_least(rows, cols);
         let listener = Listener {
             answers: Arc::default(),
             title: Arc::default(),
@@ -245,7 +255,7 @@ impl Parser {
 
     /// New size; long lines wrap anew instead of being cut.
     pub fn set_size(&mut self, rows: u16, cols: u16) {
-        let (rows, cols) = (rows.max(1), cols.max(1));
+        let (rows, cols) = at_least(rows, cols);
         self.term.resize(Size {
             rows: usize::from(rows),
             cols: usize::from(cols),
@@ -687,6 +697,25 @@ impl Cell<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// As in a pane made one column wide (#2097). The size is looked at
+    /// before anything wide is written: without a least one this would not
+    /// fail but take all memory.
+    #[test]
+    fn a_wide_character_fits_in_the_narrowest_terminal() {
+        let mut narrow = Parser::new(3, 1, 100);
+        assert_eq!(narrow.size(), (3, 2));
+        narrow.process("漢字 🐝".as_bytes());
+        let mut wide = Parser::new(3, 20, 100);
+        wide.set_size(3, 1);
+        assert_eq!(wide.size(), (3, 2));
+        wide.set_size(3, 20);
+        wide.process("漢字漢字 🐝🐝".as_bytes());
+        wide.set_size(0, 0);
+        assert_eq!(wide.size(), (1, 2));
+        wide.set_size(3, 20);
+        assert_eq!(wide.contents().trim_end(), "漢字漢字 🐝🐝");
+    }
 
     #[test]
     fn text_colours_and_history() {
