@@ -149,9 +149,12 @@ imkr checkpoints restore api-3:4       # whose, when several agents have some
 A restore changes files, never the branch, the index or a commit, and loses nothing in silence:
 
 - The files as they are go into a commit of their own first, new ones too. The command ends with
-  the one that undoes it, e.g. `imkr checkpoints restore before-001`.
+  the one that undoes it, e.g. `imkr checkpoints restore before-001`, for the same paths if you
+  gave some.
 - It refuses while an agent works or asks something in this folder, and while a merge, rebase or
-  conflict is open. `--yes` only answers the question, it does not lift this.
+  conflict is open. `--yes` only answers the question, it does not lift this. If a session does
+  not answer, imkr cannot tell whether an agent works there: it says so before it asks, and with
+  `--yes` it refuses.
 - A file that changes in the meantime stops it; what is in the file stays.
 - Ignored files (an `.env`, a build folder) are in no checkpoint. Where one would be overwritten,
   the restore refuses and names it. What the checkpoint's own `.gitignore` ignored stays as it is,
@@ -160,6 +163,10 @@ A restore changes files, never the branch, the index or a commit, and loses noth
   a turn, takes it in.
 - The same for a folder that is a git repository of its own: a checkpoint holds only which commit
   it was at. It is never moved or removed, and neither is a submodule.
+
+Files come back the way git keeps them: of the permissions only whether a file can be run, so one
+that only you could read may be readable for others afterwards, and line ends as your
+`.gitattributes` has them.
 
 An editor that saves a file in the very moment it is written can still
 collide with the restore: close it first.

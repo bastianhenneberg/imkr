@@ -9,7 +9,7 @@ use crate::agent::AgentState;
 use crate::checkpoint::{self, Restore};
 use crate::client;
 use crate::plain::print_row;
-use crate::protocol::{self, Request};
+use crate::protocol;
 
 const USAGE: &str = "usage: imkr checkpoints [ls] | diff N [-- PATH...] | \
                      restore N [--yes] [-- PATH...]; with several agents NAME:N";
@@ -23,6 +23,10 @@ pub fn checkpoints(args: &[String]) -> Result<()> {
         Some(i) => (&args[..i], &args[i + 1..]),
         None => (args, &[][..]),
     };
+    // Meant was a path, `-- $FILE` with nothing in it: not all files.
+    if args.last().is_some_and(|last| last == "--") {
+        bail!("no path after --\n{USAGE}");
+    }
     let options: Vec<&str> = options.iter().map(String::as_str).collect();
     match options.as_slice() {
         [] | ["ls"] if paths.is_empty() => {
@@ -43,7 +47,7 @@ pub fn checkpoints(args: &[String]) -> Result<()> {
 fn restore(here: &Path, wanted: &str, paths: &[String], yes: bool) -> Result<()> {
     let checkpoint = checkpoint::find(here, wanted)?;
     let top = checkpoint::top_of(here)?;
-    refuse_busy(&top)?;
+    refuse_busy(&top, yes)?;
     let plan = Restore::plan(here, &checkpoint, paths)?;
     if plan.changes.is_empty() {
         print_row!("the files are as in {} already", checkpoint.label());
@@ -63,20 +67,30 @@ fn restore(here: &Path, wanted: &str, paths: &[String], yes: bool) -> Result<()>
         return Ok(());
     }
     // The question may have been open for a while.
-    refuse_busy(&top)?;
+    refuse_busy(&top, yes)?;
     let before = plan.run()?;
-    println!("done. To undo it: imkr checkpoints restore {before}");
+    // For the same paths: other files may have changed since.
+    let paths: Vec<String> = paths.iter().map(|p| client::sh_quote(p)).collect();
+    let only = if paths.is_empty() { "" } else { " -- " };
+    let paths = paths.join(" ");
+    print_row!("done. To undo it: imkr checkpoints restore {before}{only}{paths}");
     Ok(())
 }
 
 /// Refuses while an agent is in the middle of something in the checkout
 /// `top`, the one calling this too: it would go on with files that are not
-/// those it has read.
-fn refuse_busy(top: &Path) -> Result<()> {
+/// those it has read. Of a session that does not answer this cannot be
+/// told: the user may know, a script (`yes`) does not.
+fn refuse_busy(top: &Path, yes: bool) -> Result<()> {
     for session in protocol::sessions() {
-        let panes = protocol::session_socket(&session)
-            .and_then(|socket| client::request_at(&socket, Request::List));
+        let panes = protocol::session_socket(&session).and_then(|socket| client::panes_at(&socket));
         let Ok(panes) = panes else {
+            if yes {
+                bail!(
+                    "session {session} does not answer, so an agent may be working here. \
+                     Without --yes you are asked. Nothing was touched"
+                );
+            }
             eprintln!(
                 "session {session} does not answer: see yourself whether an agent works here"
             );
@@ -127,6 +141,18 @@ mod tests {
             assert!(!busy(Some(state)), "{state:?}");
         }
         assert!(!busy(None));
+    }
+
+    /// Run in this repository: it must not get as far as looking for it.
+    #[test]
+    fn an_empty_list_of_paths_is_not_all_files() {
+        for call in [
+            ["restore", "1", "--yes", "--"],
+            ["restore", "--yes", "1", "--"],
+        ] {
+            let error = checkpoints(&call.map(str::to_owned)).unwrap_err();
+            assert!(error.to_string().starts_with("no path after --"), "{error}");
+        }
     }
 
     #[test]

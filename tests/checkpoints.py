@@ -9,7 +9,9 @@ account. Takes about ten seconds.
 """
 import json
 import os
+import shlex
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -113,6 +115,20 @@ def run(binary):
             agent('idle')
             print('PASS: no restore while the agent works or asks, not with --yes either', flush=True)
 
+            # A session that takes the question and never answers.
+            with socket.socket(socket.AF_UNIX) as mute:
+                mute.bind(str(world / 'run/imkr/mute.sock'))
+                mute.listen(8)
+                start = time.monotonic()
+                refused = imkr('checkpoints', 'restore', '1', '--yes')
+                assert refused.returncode != 0 and 'mute does not answer' in refused.stderr, refused
+                asked = imkr('checkpoints', 'restore', '1')
+                assert 'mute does not answer' in asked.stderr and 'Bring the files back?' in asked.stdout, asked
+                assert time.monotonic() - start < 15
+                assert (repo / 'a.txt').read_text() == 'turn 2\n'
+            (world / 'run/imkr/mute.sock').unlink()
+            print('PASS: a session that does not answer: refused with --yes, said before the question', flush=True)
+
             asked = imkr('checkpoints', 'restore', '1')
             assert 'removes      mine.txt' in asked.stdout and 'nothing was touched' in asked.stdout, asked
             assert (repo / 'a.txt').read_text() == 'turn 2\n'
@@ -125,6 +141,14 @@ def run(binary):
             assert (repo / 'a.txt').read_text() == 'turn 2\n'
             assert (repo / 'mine.txt').read_text() == 'never committed\n'
             assert git('log', '--format=%s').split() == ['start']
+            (repo / 'b c.txt').write_text('later\n')
+            one = imkr('checkpoints', 'restore', '1', '--yes', '--', 'a.txt', 'b c.txt')
+            assert one.stdout.strip().endswith("-- a.txt 'b c.txt'"), one
+            (repo / 'mine.txt').write_text('changed since\n')
+            undone = imkr('checkpoints', 'restore', '--yes', *shlex.split(one.stdout.strip().split('restore ')[-1]))
+            assert undone.returncode == 0, undone.stderr
+            assert (repo / 'a.txt').read_text() == 'turn 2\n' and (repo / 'b c.txt').read_text() == 'later\n'
+            assert (repo / 'mine.txt').read_text() == 'changed since\n'
             print('PASS: asked, restored, undone; a new file came back, no commit on the branch', flush=True)
             assert not called.exists(), 'a desktop notification was sent'
         finally:

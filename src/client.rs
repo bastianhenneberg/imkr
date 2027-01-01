@@ -1431,6 +1431,12 @@ pub fn request_at(path: &Path, request: Request) -> Result<serde_json::Value> {
 /// How long a session may take to send its pane list.
 const LIST_WITHIN: Option<std::time::Duration> = Some(std::time::Duration::from_secs(2));
 
+/// The panes of the session at `path`, or an error soon: one that hangs is
+/// not waited for.
+pub fn panes_at(path: &Path) -> Result<serde_json::Value> {
+    request_within(path, Request::List, LIST_WITHIN)
+}
+
 /// `request_at`, given up after `within` without a reply (`None`: never).
 fn request_within(
     path: &Path,

@@ -500,7 +500,13 @@ pub fn find(dir: &Path, wanted: &str) -> Result<Checkpoint> {
 pub fn diff(dir: &Path, checkpoint: &Checkpoint, paths: &[String]) -> Result<()> {
     let now = now_beside(&top_of(dir)?, checkpoint)?.tree;
     let status = command(dir, None)
-        .args(["diff", &checkpoint.commit, &now, "--"])
+        .args([
+            "--literal-pathspecs",
+            "diff",
+            &checkpoint.commit,
+            &now,
+            "--",
+        ])
         .args(paths)
         .status()
         .context("could not run git")?;
@@ -542,35 +548,22 @@ impl Restore {
             let index = Scratch::new(&git_dir_of(&top)?);
             git(&top, Some(&index.0), &["read-tree", &now.tree])?;
             let source = format!("--source={}", checkpoint.commit);
-            let mut args = vec!["restore", "--staged", &source, "--"];
+            let mut args = vec!["--literal-pathspecs", "restore", "--staged", &source, "--"];
             args.extend(paths.iter().map(String::as_str));
             git(dir, Some(&index.0), &args)?;
             git(&top, Some(&index.0), &["write-tree"])?
         };
         refuse_to_overwrite(&top, &now.tree, &then)?;
-        let changes = git(
-            &top,
-            None,
-            &[
-                "diff-tree",
-                "-r",
-                "--no-renames",
-                "--name-status",
-                &now.tree,
-                &then,
-            ],
-        )?;
-        let changes = changes
-            .lines()
-            .filter_map(|line| {
-                let (kind, path) = line.split_once('\t')?;
-                Some(match kind {
-                    "A" => format!("brings back  {path}"),
-                    "D" => format!("removes      {path}"),
-                    _ => format!("changes      {path}"),
-                })
-            })
-            .collect();
+        let changes = changed(&top, &now.tree, &then)?;
+        let changes = changes.iter().filter(|entry| entry.file).map(|entry| {
+            let what = match entry {
+                Changed { new: true, .. } => "brings back",
+                Changed { gone: true, .. } => "removes",
+                _ => "changes",
+            };
+            format!("{what:<12} {}", String::from_utf8_lossy(&entry.path))
+        });
+        let changes = changes.collect();
         Ok(Self {
             top,
             label: checkpoint.label(),
@@ -699,6 +692,9 @@ struct Changed {
     new: bool,
     /// Not in the second one.
     gone: bool,
+    /// A file on one side at least. Of a repository inside this one a
+    /// checkpoint has the commit id alone: nothing to bring back.
+    file: bool,
     /// The first holds a repository here, the second something else.
     was_repository: bool,
 }
@@ -724,6 +720,9 @@ fn changed(top: &Path, now: &str, then: &str) -> Result<Vec<Changed>> {
             path: path.to_vec(),
             new: *kind == b"A",
             gone: *kind == b"D",
+            file: [was.strip_prefix(b":").unwrap_or(was), is]
+                .iter()
+                .any(|mode| ![REPOSITORY, b"000000"].contains(mode)),
             // Gone is fine: git leaves a folder that is not empty.
             was_repository: was.strip_prefix(b":") == Some(REPOSITORY)
                 && *is != REPOSITORY
@@ -1333,6 +1332,29 @@ mod tests {
         repo.restore("before-001").unwrap();
         assert_eq!(repo.read("a.txt").as_deref(), Some("three\n"));
         assert_eq!(repo.read("locked/new.txt").as_deref(), Some("x\n"));
+    }
+
+    /// What is listed is what happens, by the name the file has.
+    #[test]
+    fn a_path_is_no_pattern_and_names_are_shown_as_they_are() {
+        let repo = Repo::new("names");
+        for name in ["[i]", "i", "gr\u{fc}n"] {
+            repo.write(name, "two\n");
+        }
+        repo.turn("api-1");
+        for name in ["[i]", "i", "gr\u{fc}n"] {
+            repo.write(name, "three\n");
+        }
+        let plan = |paths: &[&str]| repo.plan("1", paths).unwrap();
+        assert_eq!(plan(&["[i]"]).changes, ["changes      [i]"]);
+        assert_eq!(plan(&["gr\u{fc}n"]).changes, ["changes      gr\u{fc}n"]);
+        // A repository made since stays, so it is not listed.
+        repo.write("lib/work.txt", "x\n");
+        let inner = |args: &[&str]| git(&repo.0.join("lib"), None, args).unwrap();
+        inner(&["init", "-q"]);
+        let id = ["-c", "user.name=t", "-c", "user.email=t@t"];
+        inner(&[&id[..], &["commit", "-q", "--allow-empty", "-m", "inner"]].concat());
+        assert!(plan(&[]).changes.iter().all(|line| !line.contains("lib")));
     }
 
     /// Two agents of one repository end their turns at once.
