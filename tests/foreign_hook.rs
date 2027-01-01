@@ -449,6 +449,11 @@ fn what_runs_in_a_shared_codex_server_is_of_its_own_pane() {
             "CODEX_THREAD_ID=B imkr note 'of B'\n".to_owned(),
             format!("CODEX_THREAD_ID=B IMKR_CONFIG='{root}/other.toml' imkr note 'of B'\n"),
             format!("CODEX_THREAD_ID=B imkr msg {SESSION}/0 MARKER_BY_B\n"),
+            // As `tmux`, with the shim on.
+            format!(
+                "CODEX_THREAD_ID=B TMUX_PANE=%0 '{root}/tmux' display-message -p '#{{pane_id}}' \
+                 > '{root}/tmux.out' 2>&1\n"
+            ),
             // Another pane or socket means another imkr, here none.
             format!(
                 "CODEX_THREAD_ID=B XDG_RUNTIME_DIR='{root}' IMKR_SOCKET='{root}/none' imkr list \
@@ -469,6 +474,7 @@ fn what_runs_in_a_shared_codex_server_is_of_its_own_pane() {
     });
     let world = &shared.world;
     std::fs::write(world.file("other.toml"), "notifications = \"off\"\n").unwrap();
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_imkr"), world.file("tmux")).unwrap();
     shared.send(0, "ask-a");
     shared.go("go-a");
     assert_eq!(shared.done("ask-a", "UserPromptSubmit"), "");
@@ -496,6 +502,7 @@ fn what_runs_in_a_shared_codex_server_is_of_its_own_pane() {
         assert!(pane["session"].is_null(), "{pane}");
     }
     assert_eq!(shared.notes(), [0, 2, 0, 0]);
+    assert_eq!(shared.read("tmux.out").trim(), "%1");
     assert!(shared.read("refused.out").contains("codex --no-daemon"));
     wait_until("it reads", || shared.read("read.out").contains(SESSION));
     assert!(!shared.read("own-world.out").contains("codex"));

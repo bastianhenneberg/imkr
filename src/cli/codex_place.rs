@@ -136,6 +136,10 @@ pub unsafe fn follow_codex(args: &[String]) -> Result<()> {
                 Some(session) => std::env::set_var("IMKR_SESSION", session),
                 None => std::env::remove_var("IMKR_SESSION"),
             }
+            // The same pane as the tmux shim names it.
+            if std::env::var_os("TMUX_PANE").is_some() {
+                std::env::set_var("TMUX_PANE", format!("%{}", place.pane));
+            }
         },
         // SAFETY: as above.
         Speaks::Unknown if needs_no_pane(args) => unsafe { std::env::remove_var("IMKR_PANE") },
@@ -191,6 +195,7 @@ fn needs_no_pane(args: &[String]) -> bool {
                 "ls",
                 ..
             ] | ["account" | "accounts", "ls" | "usage", ..]
+                | ["tmux", "-V"]
                 | ["account" | "accounts" | "hosts" | "archive"]
         )
 }
@@ -567,6 +572,7 @@ mod tests {
             assert!(goes_on(line), "{line}");
         }
         assert!(goes_on("msg --help") && goes_on("status working"));
+        assert!(goes_on("tmux -V") && !goes_on("tmux split-window"));
         for line in [
             "msg api/0 hello",
             "msg api/0 -- --help",
