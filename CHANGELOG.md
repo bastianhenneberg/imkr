@@ -116,6 +116,9 @@
   update after this one. An update from an earlier version in the middle of an image does not leave
   the rest of its data as text in the pane anymore. Other text of 512 or more characters that looks
   like such data (base64, hex) and comes right then goes with it.
+- After `imkr update` a program goes on behind a line that is exactly full, whose last character was
+  overwritten (#2098), and in the colour it had set. What it had asked its terminal within a screen
+  update is answered. Takes effect with the update after this one.
 - `imkr update` says so when it failed, with the reason and exit status 1. It said "updated" while
   the session went on with the old version.
 - `imkr update` no longer loses what programs write while it goes on (#2083): up to 21 of 1200 lines
