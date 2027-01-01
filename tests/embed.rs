@@ -261,6 +261,8 @@ fn goes_to_the_last_session() {
     assert!(!String::from_utf8_lossy(&listed).contains("default"));
     // Other threads may read the environment: it stays as it was.
     assert_eq!(std::env::var_os("IMKR_SESSION"), None);
+    // A client not attached yet is not told that the session ended.
+    eventually("the client is attached", || window.shows("$"));
     assert!(imkr(&["-s", "other", "kill-server"]).status.success());
     assert_eq!(client.join().unwrap().unwrap(), Ended::Exited);
 }
