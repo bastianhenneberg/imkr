@@ -5,9 +5,45 @@
 //! where every account on the machine reads it (`ps`).
 
 use std::io::{Read, Write};
+use std::net::IpAddr;
 use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result};
+
+/// Why nothing of the user's may go to `address`, if so: plain http only
+/// reaches this machine or one in the user's VPN. Anywhere else everyone on
+/// the way could read it. A name other than `localhost` does not say where
+/// it leads, so it takes https. The address is not in the message: it may
+/// be the secret itself.
+pub fn refuse_readable(address: &str) -> Result<(), &'static str> {
+    let Some((scheme, rest)) = address.split_once("://") else {
+        return Err("the address has to begin with https:// or http://");
+    };
+    if scheme.eq_ignore_ascii_case("https") {
+        return Ok(());
+    }
+    if !scheme.eq_ignore_ascii_case("http") {
+        return Err("the address is neither https:// nor http://");
+    }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = authority
+        .strip_prefix('[')
+        .and_then(|h| h.split_once(']').map(|(h, _)| h))
+        .unwrap_or_else(|| authority.rsplit_once(':').map_or(authority, |(h, _)| h));
+    let inside = host.eq_ignore_ascii_case("localhost")
+        || host.parse::<IpAddr>().is_ok_and(|ip| {
+            let ip = ip.to_canonical();
+            ip.is_loopback() || crate::machines::in_vpn(&ip.to_string())
+        });
+    // A user in front of the host hides which host it is.
+    if inside && !authority.contains('@') {
+        return Ok(());
+    }
+    Err(
+        "plain http goes only to this machine or into your VPN (100.64.0.0/10), elsewhere \
+         everyone on the way can read it: use https://, or that machine's 100.x address",
+    )
+}
 
 /// curl's exit code when `max-time` ran out.
 pub const TIMED_OUT: i32 = 28;

@@ -1141,32 +1141,10 @@ fn endpoint_allowed(endpoint: &str) -> bool {
     {
         return false;
     }
-    let (secure, rest) = if let Some(rest) = endpoint.strip_prefix("https://") {
-        (true, rest)
-    } else if let Some(rest) = endpoint.strip_prefix("http://") {
-        (false, rest)
-    } else {
-        return false;
-    };
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    if authority.is_empty() || authority.contains('@') {
-        return false;
-    }
-    if secure {
-        return true;
-    }
-    let host = authority
-        .strip_prefix('[')
-        .and_then(|h| h.split_once(']').map(|(h, _)| h))
-        .unwrap_or_else(|| authority.rsplit_once(':').map_or(authority, |(h, _)| h));
-    match host.parse::<IpAddr>().map(|ip| ip.to_canonical()) {
-        Ok(IpAddr::V4(v4)) => {
-            let [a, b, ..] = v4.octets();
-            v4.is_loopback() || (a == 100 && (64..128).contains(&b))
-        }
-        Ok(IpAddr::V6(v6)) => v6.is_loopback(),
-        Err(_) => false,
-    }
+    let authority = crate::push::host_of(endpoint);
+    !authority.is_empty()
+        && !authority.contains('@')
+        && crate::curl::refuse_readable(endpoint).is_ok()
 }
 
 /// `POST /api/push` from `device`: `{"endpoint": "https://…", "on": [kinds]}`
@@ -5277,12 +5255,12 @@ mod tests {
             "http://[::1]:80/up",
             "http://100.64.0.1/up",
             "http://100.127.255.254:2586/up",
+            "http://localhost/up",
         ] {
             assert!(endpoint_allowed(good), "{good}");
         }
         for bad in [
             "http://ntfy.sh/upAbc",
-            "http://localhost/up",
             "http://10.0.0.2/up",
             "http://100.128.0.1/up",
             "http://192.168.1.5:2586/up",

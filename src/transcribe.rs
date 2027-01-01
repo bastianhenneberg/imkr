@@ -347,6 +347,7 @@ impl Target {
         if host.is_empty() {
             return Err(format!("url {url:?} has no host"));
         }
+        crate::curl::refuse_readable(url).map_err(|why| format!("url: {why}"))?;
         let port = match port {
             Some(port) => port
                 .parse()
@@ -753,6 +754,8 @@ pub(crate) mod tests {
             "http://",
             "http://x:port/",
             "http://u:p@x/",
+            "http://192.168.1.5:8092/transcribe",
+            "http://gpu.tailnet.ts.net:8092/transcribe",
         ] {
             assert!(Target::parse(bad).is_err(), "{bad}");
         }
