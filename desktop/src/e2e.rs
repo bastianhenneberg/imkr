@@ -15,7 +15,7 @@ use gpui_kit::{
     ClipboardItem, KeyDownEvent, Keystroke, Modifiers, MouseButton, Pixels, Point, TestAppContext,
     VisualTestContext, WindowHandle, point, px, size,
 };
-use imkr::embed::Wanted;
+use imkr::embed::{Surface, Wanted};
 
 use crate::screen::Screen;
 use crate::settings::Settings;
