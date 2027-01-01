@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- A tab a program prints is a gap again (#2090): imkr passed it on to your terminal, which left old
+  text in the gap and moved the rest of the line, also after an update, in a window of another
+  machine and on the phone.
+
 ## 0.21.228 — 2026-12-31
 
 - `imkr conversation ADDRESS` (#12203): what an agent and its user said, what the agent did and what
