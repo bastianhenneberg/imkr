@@ -381,6 +381,7 @@ mod tests {
                 prompt: None,
                 agent: None,
                 asks: None,
+                turn: None,
             })
             .unwrap();
             hand_over(&mut app, event);

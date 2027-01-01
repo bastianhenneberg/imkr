@@ -92,6 +92,54 @@ transcript's path comes along too: imkr reads the model and context of the agent
 from its end and shows them as `opus 5.5 · 300k` in `Ctrl+B A`, the inbox, `imkr agents` and,
 for the focused agent, in the sidebar.
 
+All Codex of one `CODEX_HOME` share a background server (seen with 0.175), and the hooks and the
+commands a Codex runs are started by that server, with the environment of the Codex that started it
+first: `IMKR_PANE` may name another pane. imkr therefore goes only by what is proven. A turn is a
+pane's own if its prompt is, word for word, what was sent from that pane's input line, by hand or
+by imkr, or what stands on the command line of its Codex (`codex "PROMPT"`). Hooks of that turn and
+commands run in it then count for that pane.
+
+Where nothing proves it, imkr does not guess. The hook reports nothing and fetches no messages;
+the pane goes by its screen, as without hooks, and its messages are typed in when it is idle. What
+would do or say something through imkr (`imkr msg`, `spawn`, `note` …) is refused, as it would
+speak in another agent's name; a command that only reads (`imkr ls`, `agents`, `read ADDRESS` …)
+goes on. This is the case for:
+
+- the same text sent by hand or with `imkr send` in two panes at the same time (`imkr msg` names
+  the pane in the message, so the same one to several is told apart);
+- the same prompt on the command line of two Codex in one directory (`codex "PROMPT"`), until the
+  next prompt;
+- a turn no pane sent: `codex exec` run by a Codex, `codex queue`, the turn of a Codex that was
+  closed, or left running for another session (`← for agents`);
+- the rest of a turn in which something was chosen from a list, like that of `/model`: the list may
+  have opened another session;
+- a command that Codex makes another prompt of, like `/plan TEXT` and `/init`;
+- a prompt typed by hand that imkr could not read whole in the input line, as it is longer than the
+  input line shows: 600 characters are in a pane 80 columns wide, and too many in one of 40;
+- a session here that does not answer within two seconds, or still runs imkr 0.21.228 or older: the
+  same text may have been sent there. The refusal names it, and every Codex is known again with its
+  next prompt after that;
+- a Codex that runs outside imkr, or had its turn before `imkr update` from 0.21.228 or older: its
+  next prompt is recognised again.
+
+`codex --no-daemon` is the way out: it runs a Codex without the shared server, and its hooks and
+commands have the right pane from the start. In Codex's sandbox its commands need imkr's hooks as well:
+from in there it cannot be seen that no other Codex is meant.
+
+Its limits:
+
+- Without imkr's hooks for Codex (`imkr hooks --install`) no turn is known, so such commands are refused
+  in every Codex with the shared server.
+- In Codex's sandbox imkr is reached only with network access.
+- imkr does not see what is sent outside it, and not always what an input line holds: where the prompt
+  of such a Codex is at the same moment word for word what a pane sent, the turn counts for that
+  pane.
+- An environment changed on purpose, with another `IMKR_PANE` or `IMKR_SOCKET`, is left as it is.
+- A command that runs without any of imkr's variables, as Codex or the command took them out of its
+  environment, still counts as the user's, as one typed in a plain terminal does.
+- Two imkr worlds (another `XDG_STATE_HOME`, say) should not share one `CODEX_HOME`: what imkr keeps in
+  files, like the question board, may be written in the world of the Codex that started the server.
+
 An agent started by the pane's agent — a `codex exec` run by Claude Code, say — inherits
 `$IMKR_PANE`, and its hooks call `imkr status` for that pane too. They change nothing there: imkr
 compares the agent the hook speaks for (`--agent`, which Codex's hooks pass; Claude Code's name

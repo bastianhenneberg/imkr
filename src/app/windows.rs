@@ -239,7 +239,7 @@ impl App {
             match Pane::take_over(new, &moved.pane, self.events.clone()) {
                 Ok(mut pane) => {
                     pane.name = moved.name;
-                    pane.session = moved.session;
+                    pane.keep_session(moved.session, &moved.pane);
                     pane.notes = moved.notes;
                     self.panes.insert(new, pane);
                     self.number_moved_mail(new);

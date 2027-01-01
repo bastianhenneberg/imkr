@@ -614,6 +614,10 @@ pub enum Request {
         /// tells of it. An older server drops it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         asks: Option<Asks>,
+        /// The turn a Codex hook is of (`turn_id`): with `prompt` it begins
+        /// the pane's own, see `codex_turn`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        turn: Option<String>,
     },
     /// The conversation of the agent in a pane, or what changed of it since
     /// a cursor: answered with a `conversation::Shown`. An older server does
@@ -973,6 +977,29 @@ pub enum Request {
     /// `screen::Grant`, which the asking command reads. `what` is `see`
     /// or `drive`.
     ScreenAsk { who: String, what: String },
+    /// Which panes here are in a turn of one of `sessions` (none given: of
+    /// one of `terminals`), in `turn` if given: `own`. With `prompt`, which that turn begins
+    /// with, also which panes of `terminals` sent it: `sent`. Asked for a
+    /// hook or a command that runs in the server all Codex share, see
+    /// `codex_turn`.
+    CodexTurn {
+        sessions: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        turn: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prompt: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        terminals: Vec<CodexTerminal>,
+    },
+}
+
+/// A Codex on a terminal, for `Request::CodexTurn`.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CodexTerminal {
+    /// Its process group.
+    pub group: u32,
+    /// Whether the prompt asked for is on its command line.
+    pub given: bool,
 }
 
 /// Where `Request::Split` puts the new pane.
@@ -1841,6 +1868,7 @@ mod tests {
                     tool: "Bash".into(),
                     ..Asks::default()
                 }),
+                turn: Some("t1".into()),
             }),
             ClientMsg::Request(Request::Conversation {
                 pane: 4,
@@ -1859,6 +1887,7 @@ mod tests {
                 prompt: Some("do the thing".into()),
                 agent: None,
                 asks: None,
+                turn: None,
             }),
             ClientMsg::Request(Request::Notify {
                 text: "build finished".into(),

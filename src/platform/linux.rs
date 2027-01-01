@@ -69,6 +69,14 @@ pub fn parent_and_name(pid: u32) -> Option<(u32, String)> {
     Some((parent, comm.to_owned()))
 }
 
+/// The user `pid` runs as, by what it may do (the effective one). Read from
+/// its status: the files of a process that hides its memory belong to root.
+pub fn user(pid: u32) -> Option<u32> {
+    let status = fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+    let ids = status.lines().find_map(|line| line.strip_prefix("Uid:"))?;
+    ids.split_whitespace().nth(1)?.parse().ok()
+}
+
 /// The pid of a process named exactly `name`, as `pgrep -x` finds it.
 pub fn pid_named(name: &str) -> Option<u32> {
     pids().into_iter().find(|pid| {

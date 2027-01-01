@@ -1443,15 +1443,20 @@ impl App {
             let Some(pane) = self.panes.get_mut(&id) else {
                 continue;
             };
-            let mut bytes = Vec::new();
-            if pane.screen().screen().bracketed_paste() {
-                bytes.extend_from_slice(b"\x1b[200~");
-                bytes.extend_from_slice(mail.text.as_bytes());
-                bytes.extend_from_slice(b"\x1b[201~");
+            // What a Codex is sent proves whose its turn is (`codex_turn`), so
+            // no two may get the same.
+            let text = if pane.program().as_deref() == Some("codex") {
+                let place = format!("{}/{id}", protocol::session_name());
+                crate::conversation::told::for_pane(&mail.text, &place)
             } else {
-                bytes.extend_from_slice(mail.text.as_bytes());
-            }
-            if pane.write(&bytes).is_err() {
+                mail.text.clone()
+            };
+            let bytes = if pane.screen().screen().bracketed_paste() {
+                format!("\x1b[200~{text}\x1b[201~")
+            } else {
+                text.clone()
+            };
+            if pane.write(bytes.as_bytes()).is_err() {
                 // Refused whole, nothing typed: it stays, said as held.
                 if self.mail_held.insert(mail.seq) {
                     self.note_became(id, protocol::MailWhat::Held, Some(NOT_READING), mail.seq);
@@ -1460,9 +1465,9 @@ impl App {
                 self.mailbox.push(mail);
                 continue;
             }
-            let _ = pane.write_apart(b"\r");
+            let _ = pane.submit(&text);
             if agent {
-                self.watch_enter(id, &mail.text, mail.seq, &mail.from);
+                self.watch_enter(id, &text, mail.seq, &mail.from);
             }
             self.mail_sent.insert(id, Instant::now());
             self.mail_held.remove(&mail.seq);
@@ -1611,6 +1616,39 @@ mod tests {
         long_wait_note, mail_hold, may_yet_report, no_turn, prompt_taking, sender_place,
         shell_hold, stop_word, tells_keeper, waits_for_hook,
     };
+
+    /// A turn that begins with a message typed in by imkr is the pane's like one typed
+    /// by hand, although the screen does not show the text yet when Enter
+    /// goes in — also when another Codex gets the same message at that moment.
+    #[test]
+    fn a_message_typed_into_a_codex_proves_its_turn() {
+        let (mut app, _rx) = super::App::for_test();
+        for id in [7, 8] {
+            let pane = crate::pane::tests::idle_codex(&format!("codex-mail-{id}"));
+            app.panes.insert(id, pane);
+        }
+        let text = "[imkr message from a:one/0, answer with: imkr msg a:one/0 <text>] stop";
+        for id in [7, 8] {
+            app.post_mail(id, "a:one/0", "stop", text);
+        }
+        let start = std::time::Instant::now();
+        while !app.mailbox.is_empty() {
+            assert!(start.elapsed().as_secs() < 30, "never typed in");
+            app.deliver_mail();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let session = protocol::session_name();
+        for (id, other) in [(7, 8), (8, 7)] {
+            let sent = |id| {
+                let place = format!("{session}/{id}");
+                crate::conversation::told::for_pane(text, &place)
+            };
+            let pane = &app.panes[&id];
+            let group = pane.foreground_pid().unwrap();
+            assert!(pane.codex.has_sent(group, &sent(id), false), "{id}");
+            assert!(!pane.codex.has_sent(group, &sent(other), false), "{id}");
+        }
+    }
 
     /// Dropped in silence, the message of an agent that was still starting
     /// was lost without a word: its Enter gone, "[Pasted text]" on the

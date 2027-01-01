@@ -11,6 +11,7 @@ mod checkpoint;
 mod cli;
 mod client;
 mod clipboard;
+mod codex_turn;
 mod completions;
 mod config;
 mod contacts;
@@ -616,7 +617,12 @@ fn run() -> Result<()> {
         .next()
         .is_some_and(|argv0| argv0.rsplit('/').next() == Some("tmux"))
     {
-        std::process::exit(tmux::run(&std::env::args().skip(1).collect::<Vec<_>>()));
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        let whole = [&["tmux".to_owned()], args.as_slice()].concat();
+        // SAFETY: nothing else runs yet, no thread can read the environment
+        // while it changes.
+        unsafe { cli::follow_codex(&whole)? };
+        std::process::exit(tmux::run(&args));
     }
     // Settings and files of `imkr remote` from before it had that name.
     if let Err(e) = migrate::run() {
@@ -624,6 +630,9 @@ fn run() -> Result<()> {
     }
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let Placed { host, session } = take_placed(&mut args)?;
+    // SAFETY: nothing else runs yet, no thread can read the environment
+    // while it changes.
+    unsafe { cli::follow_codex(&args)? };
     // The session asked from, before `-s` changes it: a hosted window
     // shows up there, and `imkr new` marks the session it starts as that
     // pane's.

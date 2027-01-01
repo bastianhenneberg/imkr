@@ -274,6 +274,12 @@ pub fn parent_and_name(pid: u32) -> Option<(u32, String)> {
     Some((info.pbsi_ppid, name.to_string_lossy().into_owned()))
 }
 
+/// The user `pid` runs as, by what it may do (the effective one).
+pub fn user(pid: u32) -> Option<u32> {
+    let info: libc::proc_bsdshortinfo = pidinfo(pid, libc::PROC_PIDT_SHORTBSDINFO)?;
+    Some(info.pbsi_uid)
+}
+
 /// When `pid` started as Linux counts it (ticks since boot): only the Wabe
 /// asks, which runs on Linux alone.
 pub fn started_at(_pid: u32) -> Option<u64> {
