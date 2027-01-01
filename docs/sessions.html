@@ -324,9 +324,9 @@ imkr checkpoints restore api-3:4       # whose, when several agents have some
 <li>Ignored files (an <code>.env</code>, a build folder) are in no checkpoint. Where one would be overwritten,
   the restore refuses and names it. What the checkpoint's own <code>.gitignore</code> ignored stays as it is,
   even if the <code>.gitignore</code> of now does not name it. So does what was ignored before an earlier
-  restore, however often you go back. But after going back to an older <code>.gitignore</code>, a file that
-  only the newer one names is a new file for git: the next commit, or checkpoint after a turn,
-  takes it in.</li>
+  restore, however often you go back, and no later checkpoint takes it in until you <code>git add</code> it.
+  But after going back to an older <code>.gitignore</code>, a file that only the newer one names is a new
+  file for git: your next <code>git add .</code> takes it in.</li>
 <li>The same for a folder that is a git repository of its own: a checkpoint holds only which commit
   it was at. It is never moved or removed, and neither is a submodule. If it is no repository any
   more, its files stay as they are too.</li>

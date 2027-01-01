@@ -276,10 +276,6 @@ struct Now {
 }
 
 fn now_beside(top: &Path, checkpoint: &Checkpoint) -> Result<Now> {
-    let mut new = new_files(top, &index_of(top)?)?;
-    let held = listing(top, &checkpoint.commit)?;
-    let held: HashSet<&[u8]> = entries(&held).map(|(_, path)| path).collect();
-    new.retain(|path| !held.contains(bare(path)));
     // Itself, and for the state before a restore the commits by which that
     // one left files out, see `Restore::keep`.
     let parents = ["log", "-1", "--format=%P", &checkpoint.commit, "--"];
@@ -287,8 +283,27 @@ fn now_beside(top: &Path, checkpoint: &Checkpoint) -> Result<Now> {
     let parents = parents.split_whitespace().skip(1).map(str::to_owned);
     let mut by = vec![checkpoint.commit.clone()];
     by.extend(parents);
-    // A restore may have taken the `.gitignore` away that names a file. The
-    // state before it has it.
+    let (left, rules) = left_out(top, &checkpoint.commit, by)?;
+    Ok(Now {
+        tree: tree_now(top, &left)?,
+        left,
+        rules,
+    })
+}
+
+/// The new files that are not in `commit` and that the `.gitignore` files
+/// of one in `by` ignore, or those of a state before a restore: it may have
+/// taken the `.gitignore` away that names a file. Also the commits whose
+/// `.gitignore` files did it.
+fn left_out(
+    top: &Path,
+    commit: &str,
+    mut by: Vec<String>,
+) -> Result<(HashSet<Vec<u8>>, Vec<String>)> {
+    let mut new = new_files(top, &index_of(top)?)?;
+    let held = listing(top, commit)?;
+    let held: HashSet<&[u8]> = entries(&held).map(|(_, path)| path).collect();
+    new.retain(|path| !held.contains(bare(path)));
     by.extend(befores(top)?.into_iter().map(|before| before.commit));
     let mut left = HashSet::new();
     let mut rules = Vec::new();
@@ -309,11 +324,7 @@ fn now_beside(top: &Path, checkpoint: &Checkpoint) -> Result<Now> {
             rules.push(commit);
         }
     }
-    Ok(Now {
-        tree: tree_now(top, &left)?,
-        left,
-        rules,
-    })
+    Ok((left, rules))
 }
 
 /// Puts into `index` what the tree `now` has where `commit` has a repository
@@ -351,11 +362,11 @@ fn tree_of(top: &Path, commit: &str) -> Result<String> {
 /// Takes a checkpoint of the repository `dir` is in, as `name` (e.g.
 /// `api-3`), with `message`: a commit of every file there, new ones too,
 /// following the last checkpoint of that name, or the current commit for
-/// the first. `None` when nothing changed since the last one.
+/// the first. `None` when nothing changed since the last one. What was
+/// ignored before a restore is left out, unless the last one has it.
 pub fn take(dir: &Path, name: &str, message: &str) -> Result<Option<String>> {
     let top = top_of(dir)?;
     let head = git(&top, None, &["rev-parse", "--verify", "HEAD"])?;
-    let tree = tree_now(&top, &HashSet::new())?;
     let reference = format!("{REFS}/{name}");
     let parent = git(
         &top,
@@ -363,7 +374,10 @@ pub fn take(dir: &Path, name: &str, message: &str) -> Result<Option<String>> {
         &["rev-parse", "--verify", "--quiet", &reference],
     )
     .ok();
-    if tree == tree_of(&top, parent.as_deref().unwrap_or("HEAD"))? {
+    let last = parent.as_deref().unwrap_or(&head);
+    let (left, _) = left_out(&top, last, Vec::new())?;
+    let tree = tree_now(&top, &left)?;
+    if tree == tree_of(&top, last)? {
         return Ok(None);
     }
     let base = match &parent {
@@ -1501,6 +1515,46 @@ mod tests {
         }
         assert_eq!(repo.read(".env").as_deref(), Some("KEY=1\n"));
         assert_eq!(repo.git(&["log", "--all", "--format=%h", "--", ".env"]), "");
+    }
+
+    /// A turn after a restore that took the `.gitignore` away is no reason
+    /// to take the ignored files either.
+    #[test]
+    fn a_turn_after_going_back_leaves_ignored_files_out() {
+        let repo = Repo::new("turn-after");
+        repo.write("a.txt", "two\n");
+        repo.turn("api-1");
+        repo.write(".gitignore", "*.env\npkg/\n");
+        repo.write("sub/.env", "KEY=1\n");
+        repo.write("pkg/big.js", "x\n");
+        let before = repo.restore("1").unwrap();
+        // Its files and folders are new here; only the others are taken.
+        repo.write("sub/made.txt", "made\n");
+        repo.turn("api-1");
+        // The first one of another agent too, which follows HEAD.
+        repo.write("sub/more.txt", "more\n");
+        repo.turn("api-2");
+        for name in ["api-1", "api-2"] {
+            let tree = ["ls-tree", "-r", "--name-only", &format!("{REFS}/{name}")];
+            let held = repo.git(&tree);
+            assert!(held.contains("sub/made.txt"), "{held}");
+            assert!(!held.contains(".env") && !held.contains("pkg"), "{held}");
+        }
+        assert_eq!(
+            repo.git(&["log", "--all", "--format=%h", "--", "sub/.env"]),
+            ""
+        );
+        // Nothing else changed: no checkpoint.
+        repo.write("sub/.env", "KEY=2\n");
+        assert!(take(&repo.0, "api-2", "x").unwrap().is_none());
+        repo.restore(&before).unwrap();
+        assert_eq!(repo.read("sub/.env").as_deref(), Some("KEY=2\n"));
+        assert!(repo.read("pkg/big.js").is_some());
+        // Added by hand it is a file like any other.
+        repo.git(&["add", "-f", "sub/.env"]);
+        repo.turn("api-2");
+        let held = repo.git(&["ls-tree", "-r", "--name-only", &format!("{REFS}/api-2")]);
+        assert!(held.contains("sub/.env"), "{held}");
     }
 
     /// A repository of its own in `lib`, with a file it does not know.
