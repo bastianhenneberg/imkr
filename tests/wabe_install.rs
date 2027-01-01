@@ -713,8 +713,8 @@ mod install {
                 20,
                 answer("", "", ""),
                 1,
-                "none installed, it needs Linux with a systemd user session; \
-                 imkr runs without it"
+                "nothing installed, that needs a systemd user session and there is none in \
+                 this login; imkr runs without it"
                     .to_owned(),
             ),
             (
@@ -887,7 +887,7 @@ mod install {
         let out = world.install_wabe();
         assert_eq!(out.status.code(), Some(1), "{}", said(&out));
         assert!(
-            wabe_line(&out.stdout).contains("needs Linux with a systemd user session"),
+            wabe_line(&out.stdout).contains("needs a systemd user session"),
             "{}",
             said(&out)
         );
@@ -999,6 +999,34 @@ mod install {
         });
         let out = world.install_wabe();
         assert_eq!(world.installs().len(), 1, "{}", said(&out));
+    }
+
+    /// Without a systemd session a Wabe that is there is not "none": the
+    /// line names it, whether imkr sees that or only `install.sh` does.
+    #[test]
+    fn without_a_systemd_session_a_wabe_that_is_there_is_not_denied() {
+        let world = World::new("thereall");
+        world.believe_sums();
+        world.serve_bundle(20, &answer("", "", ""));
+        for systemctl in ["exit 1", "exit 0"] {
+            world.script("systemctl", systemctl);
+            for (version, exit, stays) in [
+                ("0.9.0", 0, "stays as it is"),
+                ("0.7.4", 1, "stays as it is, imkr needs 0.8.0 or later"),
+            ] {
+                world.wabe_at(&world.home().join(".local/bin/wabe"), version);
+                let out = world.install_wabe();
+                assert_eq!(
+                    wabe_line(&out.stdout),
+                    format!(
+                        "wabe: nothing installed, that needs a systemd user session and there is \
+                         none in this login; {version} (~/.local/bin/wabe) {stays}"
+                    )
+                );
+                assert_eq!(out.status.code(), Some(exit), "{}", said(&out));
+            }
+        }
+        assert_eq!(world.installs().len(), 2, "only with a session");
     }
 
     /// The comparison that guards the upload takes no pin it cannot read,

@@ -91,22 +91,23 @@ fn install() -> Result<Outcome> {
             home.display()
         );
     }
-    if let Installed::Fine(path, version) = installed()
+    let here = installed();
+    if let Installed::Fine(path, version) = &here
         && let Some(pinned) = Version::parse(&pin.version)
-        && version >= pinned
+        && *version >= pinned
         && running().is_some_and(|running| running >= pinned)
     {
         return Ok(Outcome {
             usable: true,
             line: format!(
                 "{version} ({}) is here and answers, nothing to install",
-                shown(&path)
+                shown(path)
             ),
         });
     }
     // Asked before the download: without it `install.sh` only ends with 20.
     if !crate::platform::user_services() {
-        return Ok(outcome(NOT_HERE, &Answer::default(), &pin.version, false));
+        return Ok(not_here(&here));
     }
 
     let dir = crate::persist::state_dir()?.join("wabe");
@@ -124,6 +125,9 @@ fn install() -> Result<Outcome> {
     let _ = remove(&bundle);
     drop(lock); // Held until here: the next run uses the same folder.
     let (code, answer) = result?;
+    if code == NOT_HERE {
+        return Ok(not_here(&here));
+    }
     let usable = match &answer.path {
         Some(path) if code == FOREIGN => {
             version_of(Path::new(path)).is_ok_and(|version| version >= NEEDED)
@@ -284,11 +288,6 @@ fn outcome(code: i32, answer: &Answer, pinned: &str, usable: bool) -> Outcome {
             false,
             "another install of it is running, try again when that is done".to_owned(),
         ),
-        NOT_HERE => (
-            false,
-            "none installed, it needs Linux with a systemd user session; imkr runs without it"
-                .to_owned(),
-        ),
         PACKAGE => (
             usable,
             format!("it belongs to pacman here, upgrade it there{too_old}"),
@@ -312,6 +311,29 @@ fn outcome(code: i32, answer: &Answer, pinned: &str, usable: bool) -> Outcome {
         ),
     };
     Outcome { usable, line }
+}
+
+/// What `NOT_HERE` means with the Wabe `here` that was there before and still
+/// is: one in a login systemd does not know of may well be running.
+fn not_here(here: &Installed) -> Outcome {
+    let stays = match here {
+        Installed::Missing => "imkr runs without it".to_owned(),
+        Installed::Fine(path, version) => format!("{version} ({}) stays as it is", shown(path)),
+        Installed::Old(path, version) => format!(
+            "{version} ({}) stays as it is, imkr needs {NEEDED} or later",
+            shown(path)
+        ),
+        Installed::Unreadable(path, _) => {
+            format!("{} stays as it is, it did not say its version", shown(path))
+        }
+    };
+    Outcome {
+        usable: here.usable(),
+        line: format!(
+            "nothing installed, that needs a systemd user session and there is none in this login; \
+             {stays}"
+        ),
+    }
 }
 
 #[cfg(test)]

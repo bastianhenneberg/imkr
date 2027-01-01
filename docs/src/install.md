@@ -58,7 +58,8 @@ up to you too, with `install.sh --back` from the Wabe's repository.
 
 It works on Linux on x86_64, glibc 2.34 or later, with `bash` and a systemd user session. On other
 processors the Wabe is not offered yet, and on macOS it does not run yet; the line says so. The exit
-code is 0 when a Wabe imkr can use is there afterwards, else 1.
+code is 0 when it is installed or the one left as it is will do for imkr, and 1 when there is none
+imkr can use or the installation failed, also with the old version back in place.
 
 With `hosts sync --wabe` the row of each machine ends with its `wabe:` line, also where it failed; the
 exit code of the sync is about imkr only. It needs your own ssh login there: a machine that is only
