@@ -575,7 +575,7 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::mail::mail_hold;
     use super::*;
 
@@ -586,27 +586,26 @@ mod tests {
     }
 
     /// An app with an agent in pane 7 that shows `screen` in `cols` columns,
-    /// its hooks having said blocked. It runs as `program`.
-    fn blocked_at(program: &str, cols: u16, screen: &str) -> App {
+    /// its hooks having said blocked. It runs as `program`, and keeps what is
+    /// typed into it (`typed_into`).
+    pub(in crate::app) fn blocked_at(program: &str, cols: u16, screen: &str) -> App {
         static MADE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let made = MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let folder = crate::testdir::root().join(format!("agent-blocked-{made}"));
         std::fs::create_dir_all(&folder).unwrap();
-        let script = folder.join(program);
-        std::fs::write(&script, "read x\n").unwrap();
+        let agent = folder.join(program);
+        std::os::unix::fs::symlink("/bin/sh", &agent).unwrap();
         let (rule, log) = ("─".repeat(40), folder.join("log"));
+        // Its own name in front, which `cat` would not have.
         let run = format!(
-            "printf '{rule}\\n❯ \\n{rule}\\n'; : > '{}'; exec sh '{}'",
-            log.display(),
-            script.display()
+            "cd '{}'; stty raw -echo; printf '{rule}\\r\\n❯ \\r\\n{rule}\\r\\n'; \
+             exec '{}' -c ': > log; cat >> log; :'",
+            folder.display(),
+            agent.display()
         );
         let mut pane = super::super::tests::running(run, &log);
         let until = Instant::now() + Duration::from_secs(10);
-        while !pane
-            .foreground_argv()
-            .iter()
-            .any(|arg| arg.ends_with(program))
-        {
+        while pane.program().as_deref() != Some(program) {
             assert!(Instant::now() < until, "{program} never ran");
             thread::sleep(Duration::from_millis(10));
         }
@@ -620,7 +619,7 @@ mod tests {
     }
 
     /// Draws `screen` afresh, the cursor in the last input line there.
-    fn show(pane: &Pane, screen: &str) {
+    pub(in crate::app) fn show(pane: &Pane, screen: &str) {
         let rows: Vec<&str> = screen.trim_end().lines().collect();
         let line = rows
             .iter()
@@ -633,7 +632,7 @@ mod tests {
         pane.show(format!("\x1b[?2004h\x1b[2J\x1b[H{rows}\x1b[{line};3H").as_bytes());
     }
 
-    fn hook(app: &mut App, agent: &str, state: AgentState) {
+    pub(in crate::app) fn hook(app: &mut App, agent: &str, state: AgentState) {
         app.request(Request::Status {
             pane: 7,
             state: Some(state),
@@ -658,7 +657,7 @@ mod tests {
         listed
     }
 
-    fn input_line(written: &str) -> String {
+    pub(in crate::app) fn input_line(written: &str) -> String {
         let line = "─".repeat(40);
         format!("● Interrupted\n\n{line}\n❯ {written}\n{line}\n  ? for shortcuts")
     }

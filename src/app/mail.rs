@@ -432,6 +432,23 @@ pub(super) fn mail_hold(
     }
 }
 
+/// Why a message waits for an agent that is at rest with a menu open.
+const MENU_OPEN: &str = "a menu or dialog is open there";
+
+/// Whether a menu or dialog in `pane` would take what is typed, whatever the
+/// state of its agent. A message typed into the open `/model` of Claude Code
+/// was lost, and the Enter after it changed the model of every new session
+/// (#2115).
+///
+/// Only where it is known to be Claude Code or Codex: of another agent the
+/// prompt of its shell above it, `❯`, can look like a chosen entry, and its
+/// mail would wait for good. One by another name is known by its hooks.
+fn takes_the_keys(pane: &Pane) -> bool {
+    let program = pane.program();
+    let known = matches!(program.as_deref(), Some("claude" | "codex")) || pane.takes_mail;
+    known && agent::in_dialog(program.as_deref(), &pane.screen())
+}
+
 /// How long a message for an agent that fetches its own mail waits before
 /// it is typed in after all, in seconds.
 ///
@@ -1095,8 +1112,10 @@ impl App {
         let queues = program.as_deref().is_some_and(agent::queues_input) || self.fetches_mail(id);
         // Codex may run without hooks: a redraw can start a turn between
         // ticks. Do not type into it based on the previous tick's cached Idle.
-        let state = if program.as_deref() == Some("codex") {
-            pane.agent_state()
+        // And a question may have come up since in any of them.
+        let now = pane.agent_state();
+        let state = if program.as_deref() == Some("codex") || now == Some(AgentState::Blocked) {
+            now
         } else {
             self.agent_now(id)
         };
@@ -1119,6 +1138,7 @@ impl App {
             state,
             queues,
         )
+        .or_else(|| takes_the_keys(pane).then_some(MENU_OPEN))
     }
 
     /// The agent state to go by when handing messages over. Right after a
@@ -1616,6 +1636,71 @@ mod tests {
         long_wait_note, mail_hold, may_yet_report, no_turn, prompt_taking, sender_place,
         shell_hold, stop_word, tells_keeper, waits_for_hook,
     };
+
+    /// The `/model` of Claude Code took a message as keys, and its Enter as the
+    /// choice of a model for every new session (#2115).
+    #[test]
+    fn no_message_is_typed_into_an_open_menu_or_dialog() {
+        use super::super::agents::tests::{blocked_at, hook, input_line, show};
+        let menus = [
+            (
+                "claude",
+                110,
+                include_str!("../fixtures/claude-2.1.357/model.txt"),
+            ),
+            (
+                "claude",
+                110,
+                include_str!("../fixtures/claude-2.1.357/config.txt"),
+            ),
+            (
+                "claude",
+                110,
+                include_str!("../fixtures/claude-2.1.357/trust-home.txt"),
+            ),
+            // Held back: the next key may bring it up.
+            (
+                "claude",
+                120,
+                include_str!("../fixtures/claude-2.1.358/held-question.txt"),
+            ),
+        ];
+        for (program, cols, screen) in menus {
+            let mut app = blocked_at(program, cols, &input_line(""));
+            hook(&mut app, program, AgentState::Idle);
+            // No hook of its own fetches it: it would be typed in at once.
+            app.panes.get_mut(&7).unwrap().takes_mail = false;
+            app.update_agents();
+            assert_eq!(app.mail_waits_for(7), None);
+            // It opens after the last look at the agents' states.
+            show(&app.panes[&7], screen);
+            app.post_mail(7, "a:one/0", "hallo", "hallo");
+            app.deliver_mail();
+            assert_eq!(app.mailbox.len(), 1, "typed into: {screen}");
+            let held = app.mail_log.last().unwrap();
+            assert_eq!(held.what, protocol::MailWhat::Held);
+            assert!(held.why.is_some(), "{screen}");
+            show(&app.panes[&7], &input_line(""));
+            app.deliver_mail();
+            assert!(app.mailbox.is_empty(), "{:?}", app.mail_waits_for(7));
+        }
+        let mut app = blocked_at("claude", 110, menus[0].2);
+        hook(&mut app, "claude", AgentState::Idle);
+        app.update_agents();
+        assert_eq!(app.mail_waits_for(7), Some(super::MENU_OPEN));
+    }
+
+    /// What another agent shows can look like a menu of Claude Code: its mail
+    /// must not wait for good.
+    #[test]
+    fn a_menu_is_only_looked_for_where_it_is_known() {
+        use super::super::agents::tests::{blocked_at, hook};
+        let menu = include_str!("../fixtures/claude-2.1.357/model.txt");
+        let mut app = blocked_at("aider", 110, menu);
+        hook(&mut app, "aider", AgentState::Idle);
+        app.update_agents();
+        assert_ne!(app.mail_waits_for(7), Some(super::MENU_OPEN));
+    }
 
     /// A turn that begins with a message typed in by imkr is the pane's like one typed
     /// by hand, although the screen does not show the text yet when Enter
