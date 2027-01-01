@@ -178,10 +178,6 @@ impl Surface for Screen {
     fn ask(&self, _question: &str) -> io::Result<Option<String>> {
         Ok(None)
     }
-
-    /// Nothing opens yet: a click that leaves the window comes with a
-    /// question of its own, which is not there.
-    fn open_url(&self, _url: &str) {}
 }
 
 /// Gathers what the client writes until the picture is whole.

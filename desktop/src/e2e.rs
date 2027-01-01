@@ -334,19 +334,23 @@ fn shows_a_session(cx: &mut TestAppContext) {
         user.clipboard().as_deref() == Some("mark-me")
     });
 
-    // A link in the session opens nothing: not in this version.
+    // A link clicked with Ctrl opens, as in a terminal, and by itself none.
     user.types("echo https://example.com/in-the-session");
     user.sees("the link", |user| {
         user.text().matches("in-the-session").count() > 1
     });
     let link = user.finds("https://");
-    user.cx.simulate_click(link, Modifiers::control());
+    let opened = PathBuf::from(std::env::var_os("HOME").unwrap()).join("opened");
+    user.cx.simulate_click(link, Modifiers::default());
     // Typed after it and drawn: the click was answered before.
     user.types("echo after$((1+1))clicked");
     user.reads("after2clicked");
-    std::thread::sleep(Duration::from_millis(300));
-    let home = PathBuf::from(std::env::var_os("HOME").unwrap());
-    assert!(!home.join("opened").exists(), "a link was opened");
+    assert!(!opened.exists(), "opened by a click without Ctrl");
+    user.cx.simulate_click(link, Modifiers::control());
+    user.sees("the link opened", |_| {
+        std::fs::read_to_string(&opened)
+            .is_ok_and(|url| url == "https://example.com/in-the-session\n")
+    });
 
     // imkr's own keys.
     assert_eq!(panes(), 1);

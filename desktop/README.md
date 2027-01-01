@@ -24,7 +24,8 @@ target/release/imkr-desktop
 | `--host HOST` | a session on another machine, through ssh. Needs a key that asks for nothing, and no imkr here |
 
 `Ctrl+Shift+V` or `Shift+Insert` pastes, up to 16 MB. What you mark with the mouse is copied, as in a
-terminal, and so can a program in a pane.
+terminal, and so can a program in a pane. A click with `Ctrl` opens a link. What you type or click
+before the session shows goes nowhere.
 
 ## Settings
 
@@ -39,7 +40,7 @@ Colours are those of the Omarchy theme imkr follows, or of the theme set in imkr
 
 ## Not there yet
 
-Input methods, opening links, pictures, a question asked before the session starts (which one, or
+Input methods, pictures, a question asked before the session starts (which one, or
 ssh's for a password), more than one window. With `notifications = "terminal"` nothing is shown, as
 there is no terminal to do it; `"system"` works.
 
@@ -53,7 +54,7 @@ The client is imkr's: `imkr::embed`.
 | `src/screen.rs` | what the client draws on, and where it gets keys from |
 | `src/view.rs` | the window: paints, and hands on what the user does |
 | `src/runs.rs`, `src/boxes.rs`, `src/palette.rs` | a row of the grid as text, lines and colours |
-| `src/fonts.rs` | which font draws what the window's own lacks |
+| `src/fonts.rs`, `src/fontconfig.rs` | which font draws what the window's own lacks |
 | `src/keys.rs`, `src/mouse.rs`, `src/clipboard.rs` | what the user does, as a terminal would tell it |
 | `src/e2e.rs` | the window on a real server, in a world of its own |
 
