@@ -111,6 +111,9 @@
   sent along is passed on. A program that asks is told so and can send the data instead. The same
   went through a copy to the clipboard (OSC 52), as did any other escape sequence and a question
   for what the clipboard holds: only the text to copy passes now.
+  sent along is passed on. A program that asks is told so and can send the data instead.
+- `imkr update` no longer loses what programs write while it goes on (#2083): up to 21 of 1200 lines
+  were missing after it, in one place or two. Takes effect with the update after this one.
 - Two panes that send images at the same time no longer mix them up, and an image a program sends
   again under the same id loses its old places, as the kitty graphics protocol has it.
 - An image said to be 65535 columns wide is no longer shown across the whole terminal, and a size of

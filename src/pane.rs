@@ -543,6 +543,8 @@ pub struct Pane {
     events: Sender<AppEvent>,
     /// The thread reading the pty, while it runs.
     reader: Option<Reader>,
+    /// Where the last reader stopped.
+    cut: Cut,
     /// The process went to another session with the pty: it is not ended
     /// with the pane.
     released: bool,
@@ -658,7 +660,18 @@ pub enum Prompt {
 struct Reader {
     /// Written to, or closed, to stop the thread.
     stop: File,
-    thread: JoinHandle<()>,
+    thread: JoinHandle<Cut>,
+}
+
+/// What the reader has seen the start of but not the end: the next one goes
+/// on with it.
+#[derive(Default)]
+struct Cut {
+    graphics: Scanner,
+    copies: crate::clipboard::Osc52Scanner,
+    hyperlinks: crate::links::LinkScanner,
+    /// The hyperlink what is written now belongs to, and where it started.
+    open: Option<(String, (usize, u16))>,
 }
 
 /// What to run in a new pane and where.
@@ -853,13 +866,14 @@ impl Pane {
     /// What `imkr update` hands over for this pane: the pty, the process
     /// and what the screen shows. `None` if the pty has no descriptor.
     ///
-    /// Stops writing its input first (`read_on` starts it again if the
-    /// handover does not happen), and gives the descriptor back blocking,
-    /// the way older servers read it.
+    /// Stops reading and writing first (`read_on` starts both again if the
+    /// handover does not happen): what was read after the screen was taken
+    /// would be lost, left in the pty it is the next server's to read. Gives
+    /// the descriptor back blocking, the way older servers read it.
     pub fn handover(&mut self) -> Option<crate::upgrade::HandoverPane> {
         let fd = self.master.as_raw_fd()?;
         let pid = self.child.process_id()?;
-        self.stop_writing();
+        self.stop_reading();
         if let Err(e) = input::set_nonblocking(fd, false) {
             eprintln!("pane {}: its pty stays non-blocking: {e}", self.id);
         }
@@ -948,6 +962,7 @@ impl Pane {
             handed: Vec::new(),
             events,
             reader: None,
+            cut: Cut::default(),
             released: false,
             taps: Arc::default(),
             holds: Vec::new(),
@@ -998,21 +1013,18 @@ impl Pane {
         let reader_taps = Arc::clone(&self.taps);
         let reader_remote = Arc::clone(&self.remote);
         let events = self.events.clone();
+        let mut cut = std::mem::take(&mut self.cut);
         let thread = thread::Builder::new()
             .name("pty-reader".into())
             .spawn(move || {
                 let mut buf = [0u8; 8192];
-                let mut scanner = Scanner::default();
-                let mut copies = crate::clipboard::Osc52Scanner::default();
-                let mut hyperlinks = crate::links::LinkScanner::default();
-                let mut open: Option<(String, (usize, u16))> = None;
                 loop {
                     // Stopped: the pty is someone else's from here on, not a
                     // byte more is read.
                     if let Some(pty) = pty
                         && !wait_readable(pty, wake.as_raw_fd())
                     {
-                        return;
+                        return cut;
                     }
                     match reader.read(&mut buf) {
                         // The master does not block (see `input`): there
@@ -1024,11 +1036,11 @@ impl Pane {
                             ) => {}
                         Ok(0) | Err(_) => break,
                         Ok(n) => {
-                            for copy in copies.feed(&buf[..n]) {
+                            for copy in cut.copies.feed(&buf[..n]) {
                                 let _ = events.send(AppEvent::Clipboard(copy));
                             }
                             let mut parser = reader_parser.lock_ok();
-                            for chunk in scanner.feed(&buf[..n]) {
+                            for chunk in cut.graphics.feed(&buf[..n]) {
                                 match chunk {
                                     Chunk::Text(text) => {
                                         // Clearing the screen clears its images.
@@ -1037,7 +1049,7 @@ impl Pane {
                                             let history = history_len(&mut parser);
                                             reader_graphics.lock_ok().clear_screen(history, all);
                                         }
-                                        for piece in hyperlinks.feed(&text) {
+                                        for piece in cut.hyperlinks.feed(&text) {
                                             let cursor = |parser: &mut crate::term::Parser| {
                                                 let history = history_len(parser);
                                                 let (row, col) = parser.screen().cursor_position();
@@ -1050,11 +1062,11 @@ impl Pane {
                                                 crate::links::Piece::Start(url) => {
                                                     // The cells keep it too: the apps read it there.
                                                     parser.set_link(Some(&url));
-                                                    open = Some((url, cursor(&mut parser)));
+                                                    cut.open = Some((url, cursor(&mut parser)));
                                                 }
                                                 crate::links::Piece::End => {
                                                     parser.set_link(None);
-                                                    let Some((url, from)) = open.take() else {
+                                                    let Some((url, from)) = cut.open.take() else {
                                                         continue;
                                                     };
                                                     let to = cursor(&mut parser);
@@ -1117,7 +1129,7 @@ impl Pane {
                             }
                             *reader_last_output.lock_ok() = Instant::now();
                             if events.send(AppEvent::PtyOutput).is_err() {
-                                return;
+                                return cut;
                             }
                         }
                     }
@@ -1128,6 +1140,7 @@ impl Pane {
                     let _ = tap.send(&[]);
                 }
                 let _ = events.send(AppEvent::PtyExited(id));
+                cut
             })?;
         self.reader = Some(Reader { stop, thread });
         Ok(())
@@ -1240,7 +1253,7 @@ impl Pane {
     pub fn stop_reading(&mut self) {
         if let Some(Reader { mut stop, thread }) = self.reader.take() {
             let _ = stop.write_all(&[1]);
-            let _ = thread.join();
+            self.cut = thread.join().unwrap_or_default();
         }
         self.stop_writing();
     }
@@ -2490,6 +2503,65 @@ pub(crate) mod tests {
         ));
         assert!(!works("• ACK\r\n\r\n  Worked for 4s\r\n\r\n› \r\n"));
         assert!(!works("› what is (4s • esc to interrupt)\r\n"));
+    }
+
+    /// `pane` as the next server takes it over, after all a server does
+    /// between the handover and that. `old` goes on as it would until then.
+    fn taken_over(pane: &mut Pane) -> Pane {
+        let mut handed = pane.handover().unwrap();
+        // SAFETY: an open descriptor; the copy is the new pane's own.
+        handed.fd = unsafe { libc::dup(handed.fd) };
+        assert!(handed.fd >= 0);
+        thread::sleep(Duration::from_millis(200));
+        // The exec ends whatever still reads.
+        pane.stop_reading();
+        let (events, rx) = std::sync::mpsc::channel();
+        std::mem::forget(rx);
+        Pane::adopt(1, &handed, events).unwrap()
+    }
+
+    fn wait_for(pane: &Pane, text: &str) -> Vec<String> {
+        let start = Instant::now();
+        loop {
+            let rows = pane.rows_text();
+            if rows.iter().any(|row| row.contains(text)) {
+                return rows;
+            }
+            assert!(start.elapsed().as_secs() < 20, "no {text}: {rows:?}");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// What a program writes while an update goes on is the next server's to
+    /// read (#2083): of every 1200 lines up to 21 were missing.
+    #[test]
+    fn nothing_written_during_a_handover_is_lost() {
+        let script = "stty -echo; printf ready; read go; i=0; while [ $i -lt 1500 ]; do echo \"line $i.\"; i=$((i+1)); \
+                      [ $((i % 5)) = 0 ] && sleep 0.002; done; echo over; exec sleep 60";
+        let mut pane = ready_pane(script);
+        pane.write(b"\n").unwrap();
+        wait_for(&pane, "line 300.");
+        let next = taken_over(&mut pane);
+        let rows = wait_for(&next, "over");
+        let missing: Vec<u32> = (0..1500)
+            .filter(|n| !rows.iter().any(|row| row.ends_with(&format!("line {n}."))))
+            .collect();
+        assert_eq!(missing, Vec::<u32>::new());
+    }
+
+    /// An update that did not happen, in the middle of an image: what comes
+    /// then is the rest of it and no text.
+    #[test]
+    fn a_pane_that_reads_on_goes_on_within_a_command() {
+        let script = "stty -echo; printf 'ready\\033_Ga=t,f=24,i=1;QUJD'; read go; \
+                      printf 'REVG\\033\\\\over'; exec sleep 60";
+        let mut pane = ready_pane(script);
+        thread::sleep(Duration::from_millis(100));
+        pane.handover().unwrap();
+        pane.read_on().unwrap();
+        pane.write(b"\n").unwrap();
+        let rows = wait_for(&pane, "over");
+        assert_eq!(rows[0].trim_end(), "readyover");
     }
 
     /// No hook tells of an open question again while the agent waits.
