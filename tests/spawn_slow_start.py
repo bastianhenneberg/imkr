@@ -64,6 +64,8 @@ while select.select([0], [], [], 0)[0]:
 def draw(note=''):
     # Like Claude Code: the input line wraps, and its box grows with it.
     h, w = os.get_terminal_size(0).lines, os.get_terminal_size(0).columns
+    if mode == 'hidden':
+        sys.stdout.write('\x1b[2J\x1b[1;1H Showing detailed transcript'); sys.stdout.flush(); return
     rule = '─' * (w - 1)
     width = w - 4
     rows = [buf[i:i + width] for i in range(0, len(buf), width)] or ['']
@@ -242,6 +244,13 @@ def run(binary, runs):
             while time.monotonic() < deadline:
                 seen.add(state('deaf'))
                 time.sleep(0.5)
+            # No input line in sight: nothing is typed in, and spawn says that
+            # instead of sending its reader to press Enter there.
+            result = spawn('hidden', 'hidden', 0.5, began=False)
+            assert 'nothing was typed in' in result.stderr, result.stderr
+            assert 'imkr mail' in result.stderr and 'send --pane' not in result.stderr, result.stderr
+            assert observed('hidden') == {'accepted': [], 'lost': 0, 'input': ''}, observed('hidden')
+            print('PASS: spawn says that a briefing held back was not typed in', flush=True)
             got = observed('deaf')
             assert not got['accepted'], got
             assert 'Read your briefing' in got['input'], got

@@ -32,6 +32,8 @@
   and Codex now wait while a menu or a dialog is open, and while their input line is not in sight, as
   in the transcript view or a pane too low for it: nobody can tell there what an Enter does. `imkr
   mail` says why.
+- `imkr spawn` no longer says that a briefing was typed in when it was held back, and no longer
+  advises to send an Enter then. It says that the briefing waits, and where to see why.
 
 ## 0.21.229 — 2027-01-01
 

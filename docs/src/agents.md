@@ -1055,7 +1055,9 @@ says where the bee waits and what to send, as for a question (below). Typed in i
 either: spawn prints the bee's address only once its agent took the briefing — its prompt
 carried it, or it says it works (an agent without hooks: its input line emptied). A briefing
 that stays in the input line for 40 seconds, Enter sent again included, ends spawn with exit 1
-and `has not begun`, where to look and the Enter to send; the session runs on (#1814). `--account NAME` starts the bee in that account — a used-up default
+and `has not begun`, where to look and the Enter to send; the session runs on (#1814). If imkr
+held the briefing back instead, because no input line was in sight for example, spawn says that
+nothing was typed in, and it goes in by itself later. `--account NAME` starts the bee in that account — a used-up default
 account does not stop the keeper from starting the next bee.
 
 A script that starts bees gives each call an ID of its own: `--request-id nightly-42`. When the

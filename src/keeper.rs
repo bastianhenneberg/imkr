@@ -272,15 +272,19 @@ pub enum Start {
     /// Its briefing was typed in, and it has not taken it within
     /// `BEGIN_WITHIN` (`not_begun`).
     Unsent,
+    /// Its briefing was held back that long, and nothing typed in (`held_back`).
+    Held,
 }
 
 impl Start {
-    /// As passed on from another machine (`spawn --json`): `asking` and
-    /// `unsent`. An imkr there that is older says neither when the bee
+    /// As passed on from another machine (`spawn --json`): `asking`,
+    /// `unsent` and `held`. An imkr there that is older says neither when the bee
     /// did not ask, and it is taken at its word.
     fn from_json(value: &serde_json::Value) -> Self {
         if value["asking"].as_bool() == Some(true) {
             Self::Asking
+        } else if value["held"].as_bool() == Some(true) {
+            Self::Held
         } else if value["unsent"].as_bool() == Some(true) {
             Self::Unsent
         } else {
@@ -747,14 +751,14 @@ fn waits_for_answer(address: &str, then: &str) -> anyhow::Error {
 const BEGIN_WITHIN: Duration = Duration::from_secs(40);
 
 /// Waits until the bee in `pane` has taken its briefing, message `seq`
-/// (`began`), at most `BEGIN_WITHIN`. False if it has not.
+/// (`began`), at most `BEGIN_WITHIN`, and says how that ended.
 ///
 /// The briefing typed in was taken as begun, and was not. Bug #1814:
 /// two bees, started right after an `imkr upgrade` with the machine under
 /// load, took its text into their input line and lost the Enter after
 /// it; spawn said they had started, `imkr agents` showed them idle, and
 /// nothing told the keeper until it looked.
-fn wait_began(socket: &Path, pane: PaneId, seq: u64) -> Result<bool> {
+fn wait_began(socket: &Path, pane: PaneId, seq: u64) -> Result<Start> {
     let start = Instant::now();
     let mut emptied = 0;
     loop {
@@ -783,10 +787,10 @@ fn wait_began(socket: &Path, pane: PaneId, seq: u64) -> Result<bool> {
             0
         };
         if began(notes, seq, reported, prompts, emptied >= 4) {
-            return Ok(true);
+            return Ok(Start::Began);
         }
         if start.elapsed() > BEGIN_WITHIN {
-            return Ok(false);
+            return Ok(if typed { Start::Unsent } else { Start::Held });
         }
         std::thread::sleep(Duration::from_millis(300));
     }
@@ -834,6 +838,17 @@ fn not_begun(address: &str, send: &str) -> anyhow::Error {
          see it:  imkr read {address}\n\
          then:    {send}",
         BEGIN_WITHIN.as_secs()
+    )
+}
+
+/// A bee whose briefing imkr held back (`App::mail_waits_for`): there is no
+/// Enter to send, it would go into whatever stands there.
+fn held_back(address: &str) -> anyhow::Error {
+    anyhow::anyhow!(
+        "{address} has not begun: its briefing waits, nothing was typed in. It goes in by \
+         itself once its agent can take it.\n\
+         why:     imkr mail {address}\n\
+         see it:  imkr read {address}"
     )
 }
 
@@ -1297,7 +1312,9 @@ fn finish_spawn(spawn: &Spawn, spawned: Spawned, again: bool) -> Result<()> {
             .and_then(|p| p.parse::<u64>().ok())
             .into();
         value["asking"] = (start == Start::Asking).into();
-        value["unsent"] = (start == Start::Unsent).into();
+        // Also said as unsent, for an older imkr at the other end.
+        value["unsent"] = matches!(start, Start::Unsent | Start::Held).into();
+        value["held"] = (start == Start::Held).into();
         if mine {
             value["agent_from"] = (*agent_from).into();
         }
@@ -1321,6 +1338,9 @@ fn finish_spawn(spawn: &Spawn, spawned: Spawned, again: bool) -> Result<()> {
             bee.name
         );
         return Err(not_begun(&bee.address, &send));
+    }
+    if start == Start::Held {
+        return Err(held_back(&bee.address));
     }
     if start == Start::Asking {
         let then = format!(
@@ -1657,11 +1677,7 @@ fn spawn_here(spawn: &Spawn) -> Result<Spawned> {
         let seq = sent["seq"]
             .as_u64()
             .context("no message number for the briefing")?;
-        if wait_began(&socket, pane, seq)? {
-            Start::Began
-        } else {
-            Start::Unsent
-        }
+        wait_began(&socket, pane, seq)?
     };
     let bee = Bee {
         name: name.to_owned(),
@@ -1971,6 +1987,10 @@ mod tests {
             Start::Began
         );
         assert_eq!(start(serde_json::json!({ "asking": false })), Start::Began);
+        assert_eq!(
+            start(serde_json::json!({ "asking": false, "unsent": true, "held": true })),
+            Start::Held
+        );
     }
 
     #[test]
