@@ -136,8 +136,30 @@ imkr fleet speed --diff                            # what each one committed and
 With *Git checkpoint after each agent turn* on in the settings, imkr keeps the state of an
 agent's repository each time it finishes a turn: a commit of every file, new ones too, on
 `refs/imkr/checkpoints/<session>-<pane>`, only when something changed. Your branch, index and
-files stay as they are. `imkr checkpoints` lists them; `git diff <id>` shows what changed since
-one and `git restore --source=<id> -- <path>` brings a file back as it was.
+files stay as they are. All worktrees of a repository share them.
+
+```bash
+imkr checkpoints                       # each agent's, numbered from its oldest: a number never changes
+imkr checkpoints diff 4                # what changed since checkpoint 4, new files too
+imkr checkpoints restore 4             # shows what would change, asks, brings the files back
+imkr checkpoints restore 4 -- src      # only this folder
+imkr checkpoints restore api-3:4       # whose, when several agents have some
+```
+
+A restore changes files, never the branch, the index or a commit, and loses nothing in silence:
+
+- The files as they are go into a commit of their own first, new ones too. The command ends with
+  the one that undoes it, e.g. `imkr checkpoints restore before-001`.
+- It refuses while an agent works or asks something in this folder, and while a merge, rebase or
+  conflict is open. `--yes` only answers the question, it does not lift this.
+- A file that changes in the meantime stops it; what is in the file stays.
+- Ignored files (an `.env`, a build folder) are in no checkpoint. Where one would be overwritten,
+  the restore refuses and names it.
+- The same for a folder that is a git repository of its own: a checkpoint holds only which commit
+  it was at. It is never moved or removed, and neither is a submodule.
+
+An editor that saves a file in the very moment it is written can still
+collide with the restore: close it first.
 
 | Key | Action |
 |---|---|

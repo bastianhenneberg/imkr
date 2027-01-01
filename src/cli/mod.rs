@@ -3,6 +3,7 @@
 
 mod account;
 mod agents;
+mod checkpoints;
 mod connect;
 mod conversation;
 mod hive;
@@ -26,6 +27,7 @@ mod worktree;
 
 pub use account::account;
 pub use agents::{agents, subscribe};
+pub use checkpoints::checkpoints;
 pub use connect::connect;
 pub use conversation::conversation;
 pub use hive::{

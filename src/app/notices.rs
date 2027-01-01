@@ -25,7 +25,7 @@ impl App {
             self.pane_who(id).unwrap_or_default()
         );
         let time = protocol::chrono_like(unix_now()).unwrap_or_default();
-        let message = format!("imkr: {who}, turn done at {time}");
+        let message = crate::checkpoint::subject(&who, &time);
         thread::spawn(move || {
             if let Err(e) = crate::checkpoint::take(&cwd, &name, &message)
                 && !e.to_string().contains("not a git repository")

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `imkr checkpoints` numbers each agent's checkpoints, `diff N` shows what changed since one and
+  `restore N` brings the files back (#766). A restore keeps the state before and says how to undo
+  it, refuses while an agent works there or a merge is open, and never overwrites an ignored file
+  or a git repository inside this one.
+- A checkpoint no longer misses a file changed in the same second as the last git command and as
+  long as before.
 - A Codex without hooks that works but writes nothing counts as working (#2086): with
   `tui.animations = false` it is silent while an answer pauses, and imkr typed messages into its
   turn and told its keeper it was done.
