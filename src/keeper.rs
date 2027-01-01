@@ -1059,6 +1059,14 @@ fn set_mark(session: Option<String>, mark: bool, host: Option<&str>) -> Result<(
         Some(name) => (protocol::session_socket(&name)?, name),
         None => (protocol::socket_path()?, protocol::session_name()),
     };
+    if let Ok(id) = std::env::var(crate::pairing::GATED_ENV) {
+        let panes = client::request_at(&socket, Request::List)
+            .with_context(|| format!("no session {name} running here"))?;
+        let by = panes[0]["by"].as_str().unwrap_or_default();
+        if !crate::cli::is_pane_at(&id, by) {
+            bail!("{name} was not started for a pane of yours: mark it on this machine itself");
+        }
+    }
     client::request_at(
         &socket,
         Request::Keeper {
@@ -1165,6 +1173,12 @@ pub fn spawn(args: &[String], host: Option<String>) -> Result<()> {
     let request = take_value(&mut rest, "--request-id")?;
     // Passed on from the keeper's machine: it keeps the record.
     let given = crate::cli::take_from(&mut rest)?;
+    if given.is_none() && std::env::var_os(crate::pairing::GATED_ENV).is_some() {
+        bail!(
+            "a paired machine says with --from for whom it starts the bee and keeps the record \
+             itself: no keeper here has started it"
+        );
+    }
     // Without --account a bee runs the agent its role suggests, else that
     // of whoever starts it: a codex keeper's bees are codex, a claude
     // keeper's claude. Passed on, the keeper's machine has decided this
@@ -1255,7 +1269,13 @@ fn start_bee(spawn: &Spawn, host: Option<&str>) -> Result<Spawned> {
 /// Starts the bee unless a call with the same request `id` did.
 fn start_once(spawn: &Spawn, host: Option<&str>, id: &str) -> Result<()> {
     let name = &spawn.name;
-    let claim = Claim::take(&crate::persist::state_dir()?, id, name)?;
+    let mut state = crate::persist::state_dir()?;
+    // The same id from a paired machine is another request: a keeper here
+    // would take that one's bee for its own.
+    if let Ok(machine) = std::env::var(crate::pairing::GATED_ENV) {
+        state = state.join("paired").join(machine);
+    }
+    let claim = Claim::take(&state, id, name)?;
     if let Some(spawned) = claim.spawned() {
         eprintln!("request {id} started this bee before: nothing started now");
         return finish_spawn(spawn, spawned.clone(), true);

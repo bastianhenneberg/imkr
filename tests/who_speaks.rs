@@ -1359,11 +1359,15 @@ fn a_machine_starts_sessions_for_its_own_panes_only() {
     let start = |by: &'static str| {
         [
             vec!["new", "--by", by, "--", "true"],
-            vec!["spawn", "bee", "--brief", "/no/such", "--by", by],
+            vec![
+                "spawn", "bee", "--brief", "/no/such", "--from", "bob:x/0", "--by", by,
+            ],
         ]
     };
-    // No name of its own here, and no address: nothing starts.
-    let nobody = start("x/0").map(|args| (NOBODY, args));
+    // No name of its own here, and no address: nothing starts. For the first
+    // one not even `--from` is taken, so `new` shows it.
+    let [new, _] = start("x/0");
+    let nobody = [(NOBODY, new)];
     let words = start("0").map(|args| (BOB, args));
     for (login, args) in nobody.into_iter().chain(words) {
         let out = world.gated(login, &args);
@@ -1404,6 +1408,114 @@ fn a_machine_starts_sessions_for_its_own_panes_only() {
     // What is said here stands as it is.
     world.imkr(&["set-parent", "laptop:x/1"]);
     assert_eq!(by(), "laptop:x/1");
+}
+
+/// What works here later, when this user does something: a paired machine
+/// stored a hive, made it the sessions closed here and brought one back as a
+/// bee of the keeper here, had a bee noted as that keeper's, and had git log
+/// in to a third machine with the password stored here.
+#[test]
+fn a_machine_leaves_nothing_here_for_later() {
+    let world = World::new("for-later", &[]);
+    let dir = &world.dir;
+    let imkr = dir.join("home/.cargo/bin/imkr");
+    std::fs::create_dir_all(imkr.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_imkr"), imkr).unwrap();
+    // A login shell without the system's profile, which may put its own
+    // folders before the stand-ins.
+    let git = format!("echo \"$*\" >> {}; exit 1", dir.join("git.asked").display());
+    for (tool, script) in [("login", "exec /bin/sh -c \"$2\""), ("git", &git)] {
+        let path = dir.join("bin").join(tool);
+        std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    // As sshd runs imkr's line in `authorized_keys`.
+    let asked = |line: &str, input: &str| {
+        let line = format!(
+            "exec \"${{SHELL:-sh}}\" -lc 'PATH=$HOME/.cargo/bin:$HOME/.local/bin:$PATH exec imkr {line}'"
+        );
+        let mut gate = command(dir, env!("CARGO_BIN_EXE_imkr"))
+            .args(["gate", BOB])
+            .env("SHELL", dir.join("bin/login"))
+            .env("SSH_ORIGINAL_COMMAND", line)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let _ = gate.stdin.take().unwrap().write_all(input.as_bytes());
+        let out = gate.wait_with_output().unwrap();
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        (out.status.success(), said)
+    };
+    let mut hive: serde_json::Value =
+        serde_json::from_str(&world.imkr(&["hive", "snapshot"])).unwrap();
+    let mut session = hive["sessions"]["default"].clone();
+    session["layout"]["by"] = "here:default/0".into();
+    let mut own = session.clone();
+    own["layout"]["by"] = "bob:x/1".into();
+    hive["sessions"] = serde_json::json!({ "bee": session, "own": own });
+    let hives = serde_json::json!({ "x": hive, "LAST": hive }).to_string();
+    let (taken, said) = asked("hive import", &hives);
+    assert!(taken, "{said}");
+    let saves = world.imkr(&["hive", "ls"]);
+    assert!(saves.contains('x') && !saves.contains("LAST"), "{saves}");
+    let saved = std::fs::read_to_string(dir.join("state/imkr/saves/x.json")).unwrap();
+    let keeps = ["here:default/0", "bob:x/1"].map(|by| saved.contains(by));
+    assert_eq!(keeps, [false, true], "{saved}");
+
+    for line in ["hive rm last", "hive rename x last"] {
+        let (ran, said) = asked(line, "");
+        assert!(!ran && said.contains("login of your own"), "{line}: {said}");
+    }
+    asked("revive bee", "");
+    let sessions = world.imkr(&["ls", "--json"]);
+    assert!(!sessions.contains("\"bee\""), "{sessions}");
+
+    for line in [
+        "spawn b --keeper default --brief /no/such",
+        "-s default spawn b --brief /no/such",
+    ] {
+        let (ran, said) = asked(line, "");
+        assert!(!ran && said.contains("--from"), "{line}: {said}");
+    }
+    // A request of its own is none of the user's here with the same id.
+    asked(
+        "spawn b --from bob:x/0 --request-id r-1 --dir /no/such --brief -",
+        "Look.",
+    );
+    let request = |dir: &Path| dir.join("spawn-requests/r-1.json").exists();
+    let state = dir.join("state/imkr");
+    assert!(!request(&state) && request(&state.join("paired").join(BOB)));
+    // The session of the user here, for whom it runs and what it is.
+    let session = || {
+        let panes: serde_json::Value =
+            serde_json::from_str(&world.imkr(&["list", "--json"])).unwrap();
+        (panes[0]["by"].clone(), panes[0]["keeper"] == true)
+    };
+    for (stands, its) in [("here:k/0", false), ("bobby:x/1", false), ("bob:x/1", true)] {
+        world.imkr(&["set-parent", stands]);
+        for (line, why) in [
+            ("-s default set-parent bob:k/0", "login of your own"),
+            ("-s default set-parent --none", "login of your own"),
+            ("-s default new --by bob:k/0 -- true", "starts anew"),
+            ("-s default new --start --by bob:k/0 -- true", "starts anew"),
+            (
+                "-s off new --start --resume --by bob:k/0 -- true",
+                "starts anew",
+            ),
+        ] {
+            let (ran, said) = asked(line, "");
+            assert!(!ran && said.contains(why), "{line}: {said}");
+        }
+        for (change, marked) in [("--mark", its), ("--unmark", false)] {
+            let (ran, said) = asked(&format!("keeper {change} default"), "");
+            assert_eq!(ran, its, "{stands} {change}: {said}");
+            assert_eq!(session(), (stands.into(), marked));
+        }
+    }
+    let (ran, said) = asked("plugin add --yes https://far/x.git", "");
+    assert!(!ran && !dir.join("git.asked").exists(), "{said}");
 }
 
 /// A machine installed anew: with the name letter for letter both go.

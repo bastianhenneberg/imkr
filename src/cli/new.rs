@@ -57,6 +57,13 @@ pub fn new(args: &[String]) -> Result<()> {
         bail!("--new and --resume go with --start");
     }
     let mut socket = protocol::socket_path()?;
+    // A session that is there stays whose it is (#2106).
+    if by.is_some() && std::env::var_os(crate::pairing::GATED_ENV).is_some() {
+        let runs = std::os::unix::net::UnixStream::connect(&socket).is_ok();
+        if !start || reuse == Some(Reuse::Resume) || (runs && reuse.is_none()) {
+            bail!("--by: a paired machine says that only of a session it starts anew");
+        }
+    }
     let fresh = start && start_session(&mut socket, reuse, dir.as_deref())?;
     if let Some(unknown) = options.first() {
         bail!("unknown option {unknown:?}, put the command after --");
