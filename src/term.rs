@@ -585,6 +585,9 @@ impl Parser {
         if !mode.contains(TermMode::SHOW_CURSOR) {
             out.extend_from_slice(b"\x1b[?25l");
         }
+        if !mode.contains(TermMode::LINE_WRAP) {
+            out.extend_from_slice(b"\x1b[?7l");
+        }
         out
     }
 }
@@ -726,6 +729,7 @@ mod tests {
             "ab\x1b[1;32;44m",
             "12345678\x1b[3m",
             "12345678\x1b[1;8H",
+            "\x1b[?7l123456789",
         ] {
             let mut whole = Parser::new(3, 8, 0);
             whole.process(before.as_bytes());

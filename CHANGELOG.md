@@ -117,7 +117,8 @@
   the rest of its data as text in the pane anymore. Other text of 512 or more characters that looks
   like such data (base64, hex) and comes right then goes with it.
 - After `imkr update` a program goes on behind a line that is exactly full, whose last character was
-  overwritten (#2098), and in the colour it had set. What it had asked its terminal within a screen
+  overwritten (#2098), in the colour it had set and, where it had turned that off, without a line
+  break at the edge. What it had asked its terminal within a screen
   update is answered. Takes effect with the update after this one.
 - `imkr update` says so when it failed, with the reason and exit status 1. It said "updated" while
   the session went on with the old version.
