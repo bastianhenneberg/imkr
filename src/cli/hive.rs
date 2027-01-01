@@ -221,7 +221,9 @@ pub fn hive(args: &[String]) -> Result<()> {
         }
         [cmd] if cmd == "import" => {
             let hives = serde_json::from_reader(std::io::stdin())?;
-            let taken = crate::persist::import_hives(hives)?;
+            let gated = std::env::var(crate::pairing::GATED_ENV).ok();
+            let may = |by: &str| gated.as_ref().is_none_or(|id| super::is_pane_at(id, by));
+            let taken = crate::persist::import_hives(hives, may)?;
             if !taken.is_empty() {
                 eprintln!("took {}", taken.join(", "));
             }

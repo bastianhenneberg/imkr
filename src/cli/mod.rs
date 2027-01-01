@@ -307,14 +307,26 @@ fn at_machine(address: &str, machine: std::result::Result<&str, &anyhow::Error>)
 /// every list, so from a machine let in through the gate it is always one
 /// there (#2106).
 pub(crate) fn started_for(by: &str) -> Result<String> {
-    let Ok(id) = std::env::var(crate::pairing::GATED_ENV) else {
-        return Ok(by.to_owned());
-    };
+    match std::env::var(crate::pairing::GATED_ENV) {
+        Ok(id) => pane_at(&id, by),
+        Err(_) => Ok(by.to_owned()),
+    }
+}
+
+/// The address `by` as one at the machine `id`.
+fn pane_at(id: &str, by: &str) -> Result<String> {
     let Some(address) = as_address(by) else {
         bail!("{by:?}: say machine:session/pane");
     };
-    let machine = crate::machines::name_before_agents(&id);
+    let machine = crate::machines::name_before_agents(id);
     at_machine(&address, machine.as_deref())
+}
+
+/// Whether `by` is a pane at the machine `id`. Only for such a one do
+/// sessions count that it says itself were started for somebody: in a hive
+/// or an archive of its own.
+pub(crate) fn is_pane_at(id: &str, by: &str) -> bool {
+    pane_at(id, by).is_ok_and(|at| at == by)
 }
 
 /// The name of the machine let in through `imkr gate` that this runs for;

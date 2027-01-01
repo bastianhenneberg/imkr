@@ -1971,7 +1971,15 @@ pub fn push_hive(name: &str, hive: &crate::persist::Hive) -> Vec<String> {
 /// names taken.
 pub fn pull_hives(host: &str) -> Result<Vec<String>> {
     let hives = remote_output(host, &["hive", "export"], "")?;
-    crate::persist::import_hives(serde_json::from_str(&hives)?)
+    let id = id_of(host);
+    let may = |by: &str| crate::cli::is_pane_at(&id, by);
+    crate::persist::import_hives(serde_json::from_str(&hives)?, may)
+}
+
+/// The machine id `host` answered with last, empty without one.
+fn id_of(host: &str) -> String {
+    let mut ids = crate::machines::host_ids();
+    ids.remove(host).map_or_default(|known| known.id)
 }
 
 /// Fetches the archive of `host` (`imkr archive export`) and keeps it here,
@@ -1991,7 +1999,13 @@ pub fn pull_archive(host: &str) -> Result<()> {
         }
     }
     let archive = remote_output(host, &["archive", "export"], "")?;
-    crate::persist::store_replica(host, serde_json::from_str(&archive)?)
+    let mut archive: Vec<crate::persist::Archived> = serde_json::from_str(&archive)?;
+    let id = id_of(host);
+    for entry in &mut archive {
+        let by = entry.layout.by.take();
+        entry.layout.by = by.filter(|by| crate::cli::is_pane_at(&id, by));
+    }
+    crate::persist::store_replica(host, archive)
 }
 
 /// Brings hive `name` back, as a map of every machine in it: this

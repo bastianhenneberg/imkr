@@ -1204,10 +1204,17 @@ pub fn shared_hives() -> BTreeMap<String, Hive> {
 
 /// Takes in hives from another machine, each only if it is newer than the
 /// one here of that name. Returns the names taken.
-pub fn import_hives(hives: BTreeMap<String, Hive>) -> Result<Vec<String>> {
+///
+/// Their sessions stay started for the panes that `may` allows, and for
+/// nobody else: brought back here, that pane would get their reports.
+pub fn import_hives(
+    hives: BTreeMap<String, Hive>,
+    may: impl Fn(&str) -> bool,
+) -> Result<Vec<String>> {
     let mut taken = Vec::new();
-    for (name, hive) in hives {
-        if name == LAST {
+    for (name, mut hive) in hives {
+        // In any spelling: on macOS it is the same file.
+        if name.eq_ignore_ascii_case(LAST) {
             continue;
         }
         let newer = match load_hive(&name)? {
@@ -1215,6 +1222,12 @@ pub fn import_hives(hives: BTreeMap<String, Hive>) -> Result<Vec<String>> {
             None => true,
         };
         if newer {
+            let others = hive.machines.iter_mut().map(|m| &mut m.sessions);
+            for sessions in std::iter::once(&mut hive.sessions).chain(others) {
+                for session in sessions.values_mut() {
+                    session.layout.by = session.layout.by.take().filter(|by| may(by));
+                }
+            }
             write_hive(&name, &hive)?;
             taken.push(name);
         }

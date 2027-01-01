@@ -66,9 +66,12 @@ impl World {
              case \"$asked\" in\n\
              *outbox*returned*) cat >> {outbox}.returned;;\n\
              *outbox*) mv {outbox} {outbox}.taken 2>/dev/null && cat {outbox}.taken;;\n\
+             *archive*export*) cat {archive};;\n*hive*export*) cat {hives};;\n\
              *ls*) case \" $* \" in *\" 100.64.0.9 \"*) cat {ls} 2>/dev/null || echo '[]';;\n\
              *) echo '[]';; esac;;\n*) exit 1;;\nesac",
-            ls = dir.join("ls").display()
+            ls = dir.join("ls").display(),
+            hives = dir.join("hives").display(),
+            archive = dir.join("archive").display(),
         );
         for (tool, script) in [("notify-send", "exit 0"), ("ssh", &ssh)] {
             let path = dir.join("bin").join(tool);
@@ -1022,6 +1025,42 @@ fn a_paired_machine_does_not_move_another_one() {
     assert!(!hosts().contains("zoe"), "{}", hosts());
     // As imkr itself asks.
     assert!(known("bob") && hosts().contains("bob"), "{}", hosts());
+}
+
+/// This machine fetches the hives and the archive of the others by itself.
+/// A session in there said it was started for the keeper here.
+#[test]
+fn what_is_fetched_from_a_machine_is_for_its_own_panes_only() {
+    let world = World::with("fetched", &[], |dir| {
+        let session = |by: &str| {
+            let layout = serde_json::json!({
+                "version": 1, "active": 1, "workspaces": {}, "panes": {}, "by": by,
+            });
+            serde_json::json!({ "saved_at": now(), "layout": layout })
+        };
+        let hive = serde_json::json!({
+            "machine": "laptop",
+            "sessions": { "a": session("here:default/0"), "b": session("laptop:x/1") },
+            "machines": [{
+                "name": "here", "hostname": "here", "sessions": { "c": session("here:default/0") },
+            }],
+        });
+        let ended = ["here:default/0", "laptop:x/1"].map(|by| {
+            let mut entry = session(by);
+            entry["name"] = by[..4].into();
+            entry
+        });
+        let hives = serde_json::json!({ "theirs": hive }).to_string();
+        std::fs::write(dir.join("hives"), hives).unwrap();
+        std::fs::write(dir.join("archive"), serde_json::json!(ended).to_string()).unwrap();
+    });
+    let saves = world.dir.join("state/imkr/saves");
+    for file in ["theirs.json", ".archive.far.json"] {
+        until(file, || saves.join(file).exists());
+        let text = std::fs::read_to_string(saves.join(file)).unwrap();
+        let ours = text.contains("here:default/0");
+        assert!(!ours && text.contains("laptop:x/1"), "{file}: {text}");
+    }
 }
 
 /// #2082: the name of a host that has not answered yet, and one only this
