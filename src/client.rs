@@ -3189,6 +3189,15 @@ fn is_ctrl_v(event: &Event) -> bool {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    /// There it would run under another name than the one asked for.
+    #[test]
+    fn no_other_machine_is_asked_for_a_refused_name() {
+        let none = std::collections::BTreeMap::new();
+        let layout = crate::persist::Saved::new(1, none, std::collections::BTreeMap::new());
+        let said = super::start_from_on("-nowhere", "contacts", layout).unwrap_err();
+        assert!(said.to_string().contains("contacts"), "{said:#}");
+    }
+
     /// A switch ends what an entry of the hive does not have: with this
     /// machine in it twice, all of it, and the question named none of them.
     #[test]

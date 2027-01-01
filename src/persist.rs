@@ -2150,6 +2150,16 @@ mod tests {
         // A hive's session comes back under the name it has here already.
         assert_eq!(name_for_refused("marks", "newest", &[]), "marks-2");
         assert_eq!(name_for_refused("marks", "another", &[]), "marks-3");
+        // One of that id the user calls otherwise is none of the hive's.
+        for name in ["work-2", "marks-old"] {
+            fs::copy(file_of("marks-2").unwrap(), file_of(name).unwrap()).unwrap();
+        }
+        fs::rename(file_of("marks-2").unwrap(), dir.join("away")).unwrap();
+        assert_eq!(name_for_refused("marks", "newest", &[]), "marks-2");
+        fs::rename(dir.join("away"), file_of("marks-2").unwrap()).unwrap();
+        for name in ["work-2", "marks-old"] {
+            fs::remove_file(file_of(name).unwrap()).unwrap();
+        }
         fs::rename(file_of("marks-2").unwrap(), file_of("marks-3").unwrap()).unwrap();
         assert_eq!(name_for_refused("marks", "newest", &[]), "marks-3");
         assert_eq!(name_for_refused("marks", "another", &[]), "marks-2");

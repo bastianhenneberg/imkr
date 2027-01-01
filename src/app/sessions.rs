@@ -1731,6 +1731,47 @@ mod tests {
         );
     }
 
+    /// `contacts` came back as `contacts-2`, its name being refused: a switch
+    /// keeps that one, here and elsewhere. A number behind any other name is
+    /// another session.
+    #[test]
+    fn a_switch_keeps_what_came_back_with_a_number() {
+        let running = |names: &[&str]| -> Vec<protocol::SessionInfo> {
+            let info = |name: &&str| protocol::SessionInfo {
+                name: (*name).into(),
+                ..protocol::SessionInfo::default()
+            };
+            names.iter().map(info).collect()
+        };
+        let run = ["contacts-2", "contacts-old", "web", "web-2"];
+        let places = super::Places {
+            local: running(&run).into(),
+            hosts: vec![("desktop".to_owned(), Ok(running(&run)))].into(),
+            ..super::Places::default()
+        };
+        let has = |name: &str| {
+            let session = crate::persist::HiveSession {
+                saved_at: 0,
+                layout: layout("a", None),
+            };
+            (name.to_owned(), session)
+        };
+        let machine = super::persist::HiveMachine {
+            sessions: [has("contacts"), has("web")].into(),
+            ..super::persist::HiveMachine::default()
+        };
+        let machines = [(None, machine.clone()), (Some("desktop".into()), machine)];
+        assert_eq!(
+            super::switch_ends(&machines, "contacts-3", &places),
+            [
+                "contacts-old",
+                "web-2",
+                "desktop: contacts-old",
+                "desktop: web-2"
+            ]
+        );
+    }
+
     #[test]
     fn only_sessions_not_running_are_old() {
         // Running, its agents quiet for days: stays.

@@ -1755,6 +1755,12 @@ fn a_refused_name_in_a_hive_holds_up_no_other_session() {
         let all = serde_json::json!({ "sessions": hive(names), "machines": [far] });
         std::fs::write(saves.join(format!("{name}.json")), all.to_string()).unwrap();
     };
+    // One of an older imkr still runs under its name.
+    let old = UnixListener::bind(world.dir.join("run/imkr/contacts.sock")).unwrap();
+    save("old", &["contacts", "default"]);
+    let beside_old = imkr(&["hive", "restore", "old"]);
+    drop(old);
+    std::fs::remove_file(world.dir.join("run/imkr/contacts.sock")).unwrap();
     save("team", &["api", "contacts", "contacts-2", "default", "web"]);
     let back = ["api", "contacts-2", "contacts-3", "web"];
     let first = imkr(&["hive", "restore", "team"]);
@@ -1774,7 +1780,7 @@ fn a_refused_name_in_a_hive_holds_up_no_other_session() {
     let before = asked();
     let broken = imkr(&["hive", "restore", "broken"]);
     let broken_ran = running();
-    assert_eq!((before, asked()), (3, 4), "the other machine, each time");
+    assert_eq!((before, asked()), (4, 5), "the other machine, each time");
     end(&["api", "web"]);
     // Another machine that brings it back here.
     let sent = hive(&["api", "contacts", "web"]).to_string();
@@ -1782,6 +1788,8 @@ fn a_refused_name_in_a_hive_holds_up_no_other_session() {
     let gated_ran = running();
     end(&["api", "contacts-3", "web"]);
 
+    let said = String::from_utf8_lossy(&beside_old.stdout);
+    assert!(said.contains("here: all running"), "{beside_old:?}");
     assert!(first.status.success(), "{first:?}");
     assert!(
         String::from_utf8_lossy(&first.stdout).contains("contacts as contacts-3"),
@@ -1807,6 +1815,61 @@ fn a_refused_name_in_a_hive_holds_up_no_other_session() {
     assert!(out.status.success(), "{out:?}");
     assert_eq!(gated_ran, ["api", "contacts-3", "web"]);
     assert_eq!(std::fs::read_to_string(&contacts).unwrap(), "[]");
+}
+
+/// A session in the archive whose name is refused since comes back with a
+/// number, picked there (#2110).
+#[test]
+fn an_archived_session_of_a_refused_name_comes_back_with_a_number() {
+    let world = World::with("arch", &[], |dir| {
+        let pane = serde_json::json!({ "0": { "cwd": dir } });
+        let window = serde_json::json!({
+            "layout": { "root": { "Leaf": 0 } }, "floats": [], "focus": 0,
+            "last_tiled": 0, "name": "old", "zoomed": null,
+        });
+        let layout = serde_json::json!({
+            "version": 1, "active": 1, "workspaces": { "1": window }, "panes": pane, "id": "abc",
+        });
+        let old = serde_json::json!([{ "name": "marks", "saved_at": 7, "layout": layout }]);
+        let saves = dir.join("state/imkr/saves");
+        std::fs::create_dir_all(&saves).unwrap();
+        std::fs::write(saves.join(".archive.json"), old.to_string()).unwrap();
+    });
+    let (mut client, mut reader, mut writer) =
+        world.at_terminal(&[], &[("TERM", "xterm-256color")]);
+    let shown = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let seen = std::sync::Arc::clone(&shown);
+    std::thread::spawn(move || {
+        let mut buf = [0; 4096];
+        while let Ok(n @ 1..) = reader.read(&mut buf) {
+            seen.lock()
+                .unwrap()
+                .push_str(&String::from_utf8_lossy(&buf[..n]));
+        }
+    });
+    let shows = |what: &str| until(what, || shown.lock().unwrap().contains(what));
+    shows("here");
+    writer.write_all(b"\x02sa").unwrap();
+    shows("marks");
+    writer.write_all(b"\r").unwrap();
+    let back = || {
+        let mut ls = command(&world.dir, env!("CARGO_BIN_EXE_imkr"));
+        let out = ls
+            .env_remove("IMKR_SOCKET")
+            .args(["ls", "--json"])
+            .output()
+            .unwrap();
+        let all: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
+        all.iter()
+            .any(|s| s["name"] == "marks-2" && s["dormant"].is_null())
+    };
+    until("it runs as marks-2", back);
+    let _ = command(&world.dir, env!("CARGO_BIN_EXE_imkr"))
+        .env_remove("IMKR_SOCKET")
+        .args(["-s", "marks-2", "kill-server"])
+        .output();
+    let _ = client.kill();
+    let _ = client.wait();
 }
 
 /// A new machine fetches a hive from one it has not asked anything before:
