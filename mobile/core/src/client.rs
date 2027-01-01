@@ -1256,7 +1256,7 @@ mod wire {
             Self {
                 id: r.id,
                 question: r.question,
-                blocks: crate::markdown::blocks(&r.text),
+                blocks: crate::markdown::blocks(&r.text, crate::talk::prose),
                 text: r.text,
                 at: r.at,
             }
