@@ -27,7 +27,8 @@ hosts = ["workstation"]   # as ssh knows them, e.g. from ~/.ssh/config
 `imkr --host server` goes straight to a session there (`-s NAME` picks one), and remembers the
 host. Plain `imkr` goes back to the session used last, wherever it was; with *Session list on
 start* in the settings it opens the session list there first. If the machine is out of reach, it
-starts here and says why.
+shows a session that runs here and says why in the bar. If none runs here, it says why and asks for
+the name of a new one; without a terminal to ask in, it ends and starts none.
 
 It runs `ssh -C server imkr proxy` through a login shell, with `~/.cargo/bin` and `~/.local/bin`
 added to the PATH, so ssh should log in without a password (keys, an agent or `ControlMaster`).
