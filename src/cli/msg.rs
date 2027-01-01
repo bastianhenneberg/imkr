@@ -496,7 +496,10 @@ fn confirm_arrival(socket: &std::path::Path, pane: PaneId, seq: u64, wait: bool)
 pub fn outbox(args: &[String]) -> Result<()> {
     match args {
         [cmd, machine] if cmd == "take" => {
-            println!("{}", serde_json::to_string(&client::take_outbox(machine))?);
+            // Through the gate a machine gets its own, whatever it asked
+            // for: its name there can be news here.
+            let machine = super::gated_name().unwrap_or_else(|| Ok(machine.clone()))?;
+            println!("{}", serde_json::to_string(&client::take_outbox(&machine))?);
             Ok(())
         }
         // From the machine that picked it up, the message on stdin.

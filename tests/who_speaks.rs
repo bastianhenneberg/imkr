@@ -472,3 +472,32 @@ fn answers_through_the_gate_are_from_the_user_there() {
     world.imkr(&["answer", "reply", "A1", "by hand"]);
     assert!(world.imkr(&["mail"]).contains("the user on here (for"));
 }
+
+/// #2082: a machine named another one and got what was held for that.
+#[test]
+fn a_machine_takes_its_own_messages_out_of_the_outbox_only() {
+    let world = World::new("take", &[]);
+    let dir = world.dir.join("state/imkr/outbox");
+    std::fs::create_dir_all(&dir).unwrap();
+    let at = now();
+    for to in ["laptop", "bob"] {
+        let message = serde_json::json!({
+            "machine": to, "session": null, "who": "0",
+            "text": format!("for {to}"), "from": "claude@here:x/0", "at": at,
+        });
+        std::fs::write(dir.join(format!("{to}.json")), message.to_string()).unwrap();
+    }
+    let take = |login, name| {
+        let out = world.gated(login, &["outbox", "take", name]);
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    assert_eq!(take(NOBODY, "laptop"), "");
+    // Also asked under a name that is news here.
+    let got = take(BOB, "laptop");
+    assert!(
+        got.contains("for bob") && !got.contains("for laptop"),
+        "{got}"
+    );
+    let got = take(&"c".repeat(32), "laptop");
+    assert!(got.contains("for laptop"), "{got}");
+}
