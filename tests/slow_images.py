@@ -2,8 +2,9 @@
 """End to end for images on a slow line (task #12237): the screen stays usable while they come.
 
 The worlds, the fake ssh and the guard are those of `far_line.py`. The program in the session
-shows six images on `S` and the last key typed; the line lets 256 KB a second through. Each
-client's terminal is a stand-in that takes the images as the kitty graphics protocol has it.
+shows six images on `S`, then `#########` (`%%%%%%%%%` the second time), and the last key typed;
+the line lets 256 KB a second through. Each client's terminal is a stand-in that takes the images
+as the kitty graphics protocol has it.
 
   attached    a client attaches over the slow line to a session that holds the images: keys
               show at once, and then every image is there, byte for byte
@@ -11,6 +12,8 @@ client's terminal is a stand-in that takes the images as the kitty graphics prot
               does not wait for the rest of one
   broken      the line breaks in the middle of an image: the terminal waits for no more of it,
               and once the line is back every image comes
+  hanging     a client that stands still in the middle of the images holds up nobody, and has
+              them all once it goes on
   local       clients on the same machine: every image too, and how long that takes
   strict      a server that knows no marks gets no message it does not know from the client
 
@@ -24,7 +27,7 @@ With `--old PATH`, an imkr from before the marks (0.21.228):
 Run: cargo build && python3 tests/slow_images.py [--old PATH] [--size KIB] [CASE...]
 `--size` is that of one image, 512 KiB if not given: 3 MiB in all, 12 s on the slow line.
 """
-import argparse, base64, concurrent.futures, os, random, shutil, socket, struct, sys, time, traceback
+import argparse, base64, concurrent.futures, os, random, shutil, signal, socket, struct, sys, time, traceback
 from pathlib import Path
 
 from far_line import REPO, Client, Worlds
@@ -43,7 +46,7 @@ def image(n):
     for i, chunk in enumerate(chunks):
         keys = b'a=T,f=24,s=3,v=3,i=%d,' % (100 + n) if i == 0 else b''
         out(b'\x1b[%d;1H\x1b_G' % (5 + n) + keys + b'm=%d;' % (i < len(chunks) - 1) + chunk + b'\x1b\\')
-n = 0
+n = rounds = 0
 out(b'\x1b[2Jkey[-]')
 while True:
     n += 1
@@ -52,7 +55,8 @@ while True:
             if c == 'S':
                 for i in range(IMAGES):
                     image(i)
-                out(b'\x1b[2;1Hshown-all')
+                rounds += 1
+                out(b'\x1b[2;1H' + b' #%'[rounds:rounds + 1] * 9)
             if c.isupper():
                 out(f'\x1b[1;1Hkey[{c}]'.encode())
     out(f'\x1b[4;1Hcount {n}'.encode())
@@ -177,7 +181,7 @@ class World(Worlds):
         local = self.kitty(self.box, '-s', 'work')
         start = time.monotonic()
         local.type('S')
-        assert local.shows('shown-all', start, 40) is not None
+        assert local.shows('#' * 9, start, 40) is not None
         return local, start
 
     def connections(self):
@@ -237,6 +241,22 @@ def broken(w, check):
     far.type('\r')
     check('back, every image comes', far.has_all(w.size) is not None, len(far.placed))
     check('sent as the protocol has it', not far.wrong, far.wrong[:5])
+
+
+def hanging(w, check):
+    local, _ = w.holding()
+    w.flag('slow')
+    far = w.far_kitty()
+    time.sleep(1)
+    far.proc.send_signal(signal.SIGSTOP)
+    try:
+        took = echoes(local, 'QWXYZJVQWX')
+    finally:
+        far.proc.send_signal(signal.SIGCONT)
+    check(f'the other client sees its keys: {ms(took)}', took[0] < .25)
+    check('in the middle of the images', len(far.whole_at) < IMAGES, len(far.whole_at))
+    w.flag('slow', False)
+    check('going on, every image comes', far.has_all(w.size) is not None, len(far.placed))
 
 
 def local(w, check):
@@ -331,9 +351,15 @@ def updated(w, check, new, old):
     time.sleep(5)
     for name, client in clients.items():
         check(f'the {name} client is still there', client.proc.poll() is None, client.since(start)[-200:])
-        check(f'its terminal waits for no more of an image', client.loading is None)
+        # The program may be sending the next one right now.
+        ends = any(client.loading is None or time.sleep(.01) for _ in range(1000))
+        check('its terminal does not wait for the rest of an image', ends)
         print(f'     {name}: {len(client.placed)} images shown after the update, connections in all: {w.connections()}')
+    again = time.monotonic()
     clients['new'].type('S')
+    # The program may still be at the images from before the update.
+    for client in clients.values():
+        assert client.shows('%' * 9, again, 40) is not None
     for name, client in clients.items():
         check(f'the {name} client gets what shows from now on', client.has_all(w.size) is not None,
               f'{len(client.images)} images, {len(client.placed)} shown')
@@ -342,7 +368,7 @@ def updated(w, check, new, old):
         check(f'and the {name} one its keys', client.shows({'new': 'Q', 'old': 'Z'}[name], typed) is not None)
 
 
-NEW = (attached, left, broken, local, strict)
+NEW = (attached, left, broken, hanging, local, strict)
 WITH_OLD = (old_client, old_server, updated)
 
 
