@@ -921,6 +921,8 @@ mod install {
             return; // Run as root, which `/` belongs to.
         }
         world.serve_bundle(10, &answer("", "0.15.0", ""));
+        // That user's programs do not run as root either.
+        world.wabe_at(&world.root.join("bin/wabe"), "0.7.4");
         let out = Command::new(env!("CARGO_BIN_EXE_imkr"))
             .args(["wabe", "install"])
             .env_clear()
@@ -935,6 +937,7 @@ mod install {
             said(&out)
         );
         assert!(!world.asked_for_a_bundle());
+        assert_eq!(world.wabe_asked(), Vec::<String>::new());
     }
 
     /// As new as the pinned one and answering: nothing to do. Installed but

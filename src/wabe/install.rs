@@ -83,6 +83,14 @@ fn install() -> Result<Outcome> {
         }
     };
     let pin = Pin::compiled_in()?;
+    // Before anything of that home runs, `wabe --version` included.
+    let home = PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?);
+    if !crate::platform::owned_by_us(&home) {
+        bail!(
+            "{} belongs to another user; run it as that user, without sudo",
+            home.display()
+        );
+    }
     if let Installed::Fine(path, version) = installed()
         && Version::parse(&pin.version).is_some_and(|pinned| version >= pinned)
         && greets()
@@ -94,13 +102,6 @@ fn install() -> Result<Outcome> {
                 shown(&path)
             ),
         });
-    }
-    let home = PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?);
-    if !crate::platform::owned_by_us(&home) {
-        bail!(
-            "{} belongs to another user; run it as that user, without sudo",
-            home.display()
-        );
     }
     // Asked before the download: without it `install.sh` only ends with 20.
     if !crate::platform::user_services() {
@@ -117,8 +118,10 @@ fn install() -> Result<Outcome> {
     let bundle = dir.join("bundle");
     remove(&bundle)?;
     std::fs::create_dir(&bundle)?;
-    let result = fetch(&pin, system, &bundle).and_then(|()| run_install_sh(&bundle, lock));
+    let result =
+        fetch(&pin, system, &bundle).and_then(|()| run_install_sh(&bundle, lock.try_clone()?));
     let _ = remove(&bundle);
+    drop(lock); // Held until here: the next run uses the same folder.
     let (code, answer) = result?;
     let usable = match &answer.path {
         Some(path) if code == FOREIGN => {
