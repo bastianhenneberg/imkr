@@ -229,6 +229,11 @@ impl App {
                     self.answer(at, &c.to_string(), false);
                 }
             }
+            KeyCode::Char('y' | 'n')
+                if key.modifiers == KeyModifiers::CONTROL && !self.inbox_answer.is_empty() =>
+            {
+                self.flash = Some("an answer is typed here: Esc drops it, nothing sent".into());
+            }
             KeyCode::Char(c @ ('y' | 'n')) if key.modifiers == KeyModifiers::CONTROL => {
                 let pane = match agent_at {
                     Some(AgentAt::Here(id)) => Some(id),
@@ -812,7 +817,9 @@ impl App {
         let cut = tail.len() + 1 > rows;
         let kept = rows.saturating_sub(2);
         let first = kept.div_ceil(2).max(card.min(kept));
-        let leave = leave.filter(|_| self.inbox_keys && !cut);
+        // Beside a typed answer the keys are not offered.
+        let offered = self.inbox_keys && self.inbox_answer.is_empty();
+        let leave = leave.filter(|_| offered && !cut);
         let keys = leave.is_some();
         self.show_leave(leave);
         let t = theme::current();

@@ -1295,4 +1295,18 @@ mod tests {
         assert_eq!(one.says_yes(&mut app), "sent: allow once");
         drop(one.end);
     }
+
+    /// Its keys are not offered then either.
+    #[test]
+    fn a_yes_beside_a_typed_answer_does_nothing() {
+        let (mut app, _asks) = looked_at("typed-text", "touch a");
+        app.inbox_answer = "no, never".into();
+        assert!(press(&mut app, 'y').contains("an answer is typed here"));
+        assert!(!inbox(&app, 110, 40).contains("Ctrl+Y allow once ·"));
+        app.inbox_answer.clear();
+        assert!(press(&mut app, 'y').contains("nothing sent"));
+        inbox(&app, 110, 40);
+        assert!(press(&mut app, 'y').contains("only just now"));
+        assert_eq!(app.approvals.all().count(), 1);
+    }
 }
