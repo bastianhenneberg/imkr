@@ -409,6 +409,8 @@ pub struct PaneGraphics {
     pub cell: (u16, u16),
     /// The program's image ids and numbers mapped to the client's ids.
     ids: HashMap<u32, u32>,
+    /// The same the other way round.
+    names: HashMap<u32, u32>,
     unfinished: Option<Unfinished>,
     pub placements: Vec<Placement>,
     /// Images that are new since the main thread last looked.
@@ -417,6 +419,10 @@ pub struct PaneGraphics {
     pub replies: Vec<Vec<u8>>,
     /// The images kept to send again, oldest first.
     pub kept: Vec<Arc<Transmission>>,
+    /// Images may have left `known` since the main thread last looked.
+    /// Finding out which takes as long as there are images, so it does so
+    /// only then.
+    pub dropped: bool,
 }
 
 /// What handling a command did to the cursor: move it past an image.
@@ -497,7 +503,7 @@ impl PaneGraphics {
                 if let Some(reply) = reply(&cmd, "OK") {
                     self.replies.push(reply);
                 }
-                self.place(image, &cmd, &first, cursor)
+                self.place(image, &cmd, &first, cursor, true)
             }
             "d" => {
                 self.delete(&cmd);
@@ -511,7 +517,11 @@ impl PaneGraphics {
     /// or one without an id.
     fn image_for(&mut self, cmd: &Command) -> u32 {
         match cmd.number("i").or(cmd.number("I").map(|n| n | 1 << 31)) {
-            Some(id) => *self.ids.entry(id).or_insert_with(next_id),
+            Some(id) => {
+                let image = *self.ids.entry(id).or_insert_with(next_id);
+                self.names.insert(image, id);
+                image
+            }
             None => next_id(),
         }
     }
@@ -538,7 +548,7 @@ impl PaneGraphics {
         if let Some(reply) = reply(&first, "OK") {
             self.replies.push(reply);
         }
-        show.then(|| self.place(image, &first, &first, cursor))
+        show.then(|| self.place(image, &first, &first, cursor, false))
             .flatten()
     }
 
@@ -551,7 +561,8 @@ impl PaneGraphics {
         self.kept.retain(|t| t.image != image);
         self.kept.push(Arc::clone(&transmission));
         if self.kept.len() > KEEP_IMAGES {
-            self.kept.remove(0);
+            let oldest = self.kept.remove(0);
+            self.dropped |= !self.names.contains_key(&oldest.image);
         }
         self.fresh.push(transmission);
     }
@@ -571,13 +582,16 @@ impl PaneGraphics {
     }
 
     /// Shows `image` at the cursor, sized from `place` or else from the
-    /// image data in `data`. Returns how far the cursor moves past it.
+    /// image data in `data`. Returns how far the cursor moves past it. One
+    /// that just came has no place yet: looking for it takes as long as
+    /// there are places.
     fn place(
         &mut self,
         image: u32,
         place: &Command,
         data: &Command,
         cursor: (usize, u16),
+        may_have_one: bool,
     ) -> Option<Advance> {
         let pixels = pixel_size(data);
         let given = |key| place.number(key).is_some_and(|n| n > 0);
@@ -588,8 +602,10 @@ impl PaneGraphics {
         };
         let (cols, rows) = cell_size(size_from, pixels, self.cell)?;
         let id = place.number("p").unwrap_or(1);
-        self.placements
-            .retain(|p| !(p.image == image && p.id == id));
+        if may_have_one {
+            self.placements
+                .retain(|p| !(p.image == image && p.id == id));
+        }
         self.placements.push(Placement {
             image,
             id,
@@ -604,6 +620,7 @@ impl PaneGraphics {
     /// `a=d`: removes placements, by image or all. Capital letters free the
     /// image data too.
     fn delete(&mut self, cmd: &Command) {
+        self.dropped = true;
         let what = cmd.get("d").unwrap_or("a");
         match what {
             "i" | "I" => {
@@ -643,7 +660,9 @@ impl PaneGraphics {
     }
 
     fn forget(&mut self, image: u32) {
-        self.ids.retain(|_, id| *id != image);
+        if let Some(id) = self.names.remove(&image) {
+            self.ids.remove(&id);
+        }
         self.kept.retain(|t| t.image != image);
     }
 
@@ -919,9 +938,16 @@ mod tests {
         g.handle(b"a=p,i=7,p=3,c=0,r=5", (0, 0));
         let sizes: Vec<_> = g.placements.iter().map(|p| (p.cols, p.rows)).collect();
         assert_eq!(sizes, [(4, 2), (4, 2), (4, 5)]);
+        // A place with a size replaces the one before, one without does not.
+        g.handle(b"a=p,i=7,p=3,c=2,r=2", (0, 0));
+        g.handle(b"a=t,f=32,i=9;AAAA", (0, 0));
+        g.handle(b"a=p,i=9,c=1,r=1", (0, 0));
+        g.handle(b"a=p,i=9", (0, 0));
+        let sizes: Vec<_> = g.placements.iter().map(|p| (p.cols, p.rows)).collect();
+        assert_eq!(sizes, [(4, 2), (4, 2), (2, 2), (1, 1)]);
         // An image of no size shows nowhere.
         assert!(g.handle(b"a=T,f=24,s=0,v=0,i=8;AAAA", (0, 0)).is_none());
-        assert_eq!(g.placements.len(), 3);
+        assert_eq!(g.placements.len(), 4);
     }
 
     #[test]

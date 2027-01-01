@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::graphics::{PaneGraphics, Placement, Transmission};
@@ -16,17 +16,19 @@ pub(super) struct ImagesNow {
     pub(super) fresh: Vec<Arc<Transmission>>,
     /// The images kept for clients that have none of them.
     pub(super) kept: Vec<Arc<Transmission>>,
-    /// Every image a program can still show. The others are gone.
-    pub(super) known: HashSet<u32>,
+    /// Every image a program can still show, the others are gone. Only if
+    /// some may have gone since the last look.
+    pub(super) known: Option<HashSet<u32>>,
     placements: HashMap<PaneId, Vec<Placement>>,
 }
 
 impl ImagesNow {
-    /// Takes in the images of one pane, but for where they are.
-    pub(super) fn add(&mut self, graphics: &mut PaneGraphics) {
+    /// Takes in the images of one pane, but for where they are. Whether
+    /// some of it may be gone.
+    pub(super) fn add(&mut self, graphics: &mut PaneGraphics) -> bool {
         self.fresh.append(&mut graphics.fresh);
         self.kept.extend(graphics.kept.iter().cloned());
-        self.known.extend(graphics.known());
+        std::mem::take(&mut graphics.dropped)
     }
 }
 
@@ -67,15 +69,23 @@ impl App {
     }
 
     /// The panes' images as they are now.
-    pub(super) fn images_now(&self) -> ImagesNow {
+    pub(super) fn images_now(&mut self) -> ImagesNow {
         let mut now = ImagesNow::default();
+        let panes: BTreeSet<PaneId> = self.panes.keys().copied().collect();
+        let before = std::mem::replace(&mut self.looked_at, panes);
+        let mut dropped = !before.is_subset(&self.looked_at);
         for (&id, pane) in &self.panes {
             // Locked once for all of it: the pane's reader takes images in
             // meanwhile, and one whose data came after its place, or twice,
             // would not be seen.
             let mut graphics = pane.graphics.lock_ok();
-            now.add(&mut graphics);
+            dropped |= now.add(&mut graphics);
             now.placements.insert(id, graphics.placements.clone());
+        }
+        if dropped {
+            // What comes or goes meanwhile is seen with the next look.
+            let panes = self.panes.values();
+            now.known = Some(panes.flat_map(|p| p.graphics.lock_ok().known()).collect());
         }
         now
     }
@@ -83,7 +93,7 @@ impl App {
     /// Where the images of the shown window go. Images show only in panes
     /// nothing is drawn over.
     pub(super) fn image_places(&self, now: &ImagesNow) -> Placements {
-        let mut wanted: Placements = HashMap::new();
+        let mut wanted = Placements::new();
         // Nothing may be drawn over them, a popup included.
         let quiet = matches!(self.mode, Mode::Normal | Mode::Repeat(..) | Mode::Copy)
             && self.shown_popup().is_none();

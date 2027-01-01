@@ -37,7 +37,7 @@ mod starts;
 mod wabe;
 mod windows;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{self, Write};
 use std::os::fd::{OwnedFd, RawFd};
 use std::os::unix::net::UnixStream;
@@ -930,7 +930,7 @@ const INBOX_LINES: usize = 12;
 
 /// Where images are placed, by (image, placement): column, row, columns
 /// and rows.
-type Placements = HashMap<(u32, u32), (u16, u16, u16, u16)>;
+type Placements = BTreeMap<(u32, u32), (u16, u16, u16, u16)>;
 
 /// An attached client. Rendering goes through a ratatui terminal whose
 /// output is sent to the client instead of being written to a tty.
@@ -1168,6 +1168,8 @@ impl ShellLine {
 pub struct App {
     desktop: crate::desktop::Queue,
     panes: HashMap<PaneId, Pane>,
+    /// The panes there were when `images_now` last looked.
+    looked_at: BTreeSet<PaneId>,
     /// The active workspace.
     ws: Workspace,
     /// The number of the active workspace.
@@ -2584,6 +2586,20 @@ mod tests {
         let sent = output(&messages_to(&mut far_end));
         assert!(sent.contains("DONE") && !sent.contains("\x1b_G"), "{sent}");
         assert_eq!(app.clients.len(), 1);
+    }
+
+    /// With its pane an image goes from the terminal too.
+    #[test]
+    fn the_images_of_a_closed_pane_leave_the_terminal() {
+        let (mut app, mut far_end) = confirming("image-pane-closed");
+        shows_an_image(&app);
+        app.render(true);
+        assert!(output(&messages_to(&mut far_end)).contains("a=p,"));
+        app.render(true);
+        assert!(!output(&messages_to(&mut far_end)).contains("a=d,d=I"));
+        app.panes.remove(&0);
+        app.render(true);
+        assert!(output(&messages_to(&mut far_end)).contains("a=d,d=I"));
     }
 
     /// The setting off takes effect at once, also for an image on its way,

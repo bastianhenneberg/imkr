@@ -241,6 +241,7 @@ impl App {
         App {
             desktop: crate::desktop::Queue::default(),
             panes: HashMap::new(),
+            looked_at: std::collections::BTreeSet::new(),
             ws: Workspace::empty(),
             workspace: 1,
             hidden: BTreeMap::new(),

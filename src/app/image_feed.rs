@@ -23,6 +23,9 @@ use super::images::ImagesNow;
 /// the newest first. What the pane keeps is shared with it.
 const ONLY_HERE: usize = 4 << 20;
 
+/// The same as a number of images: tiny ones are work too.
+const ONLY_HERE_IMAGES: usize = 4096;
+
 /// How long an image that should show is missing before the screen says so.
 const SAY_AFTER: Duration = Duration::from_secs(1);
 
@@ -53,6 +56,8 @@ pub(super) struct ImageFeed {
     shown: Placements,
     /// What it should show.
     wanted: Placements,
+    /// `shown` is not what it should be.
+    differs: bool,
     /// Since when images that should show are still to come.
     missing: HashMap<u32, Instant>,
 }
@@ -63,6 +68,7 @@ impl ImageFeed {
         *self = Self {
             reset: true,
             refill: true,
+            differs: true,
             waits: self.waits,
             wanted: std::mem::take(&mut self.wanted),
             missing: std::mem::take(&mut self.missing),
@@ -90,62 +96,78 @@ impl ImageFeed {
             self.queue = now.kept.iter().cloned().collect();
             return;
         }
-        let known = |image: u32| now.known.contains(&image);
-        if let Some((image, _)) = self.sending.take_if(|(t, _)| !known(t.image)) {
-            self.gone.push(image.image);
+        let known = |image: u32| now.known.as_ref().is_none_or(|k| k.contains(&image));
+        if now.known.is_some() {
+            if let Some((image, _)) = self.sending.take_if(|(t, _)| !known(t.image)) {
+                self.gone.push(image.image);
+            }
+            self.gone
+                .extend(self.held.extract_if(|&image| !known(image)));
+            self.queue.retain(|t| known(t.image));
         }
-        self.gone
-            .extend(self.held.extract_if(|&image| !known(image)));
-        self.queue.retain(|t| known(t.image));
         if now.fresh.is_empty() {
             return;
         }
-        for new in now.fresh.iter().filter(|t| known(t.image)) {
-            self.queue.retain(|t| t.image != new.image);
-            self.queue.push_back(Arc::clone(new));
-        }
-        let mut only_here = 0;
-        for i in (0..self.queue.len()).rev() {
-            let image = &self.queue[i];
-            if !now.kept.iter().any(|k| Arc::ptr_eq(k, image)) {
-                only_here += image.len();
-                if only_here > ONLY_HERE {
-                    self.queue.remove(i);
+        // Of each image only the newest, and only so many.
+        let kept: HashMap<u32, _> = now.kept.iter().map(|t| (t.image, t)).collect();
+        let (mut images, mut bytes, mut number) = (HashSet::new(), 0, 0);
+        let newest_first = self.queue.drain(..).chain(now.fresh.iter().cloned()).rev();
+        let mut queue: VecDeque<_> = newest_first
+            .filter(|t| known(t.image) && images.insert(t.image))
+            .filter(|t| {
+                if kept.get(&t.image).is_some_and(|k| Arc::ptr_eq(k, t)) {
+                    return true;
                 }
-            }
-        }
+                bytes += t.len();
+                number += 1;
+                bytes <= ONLY_HERE && number <= ONLY_HERE_IMAGES
+            })
+            .collect();
+        queue.make_contiguous().reverse();
+        self.queue = queue;
     }
 
     /// Where images go in the window the client shows.
     pub(super) fn want(&mut self, wanted: Placements, now: Instant) {
+        self.differs |= self.wanted != wanted;
         self.wanted = wanted;
-        let missing: HashSet<u32> = self.wanted.keys().map(|&(image, _)| image).collect();
-        self.missing
-            .retain(|image, _| missing.contains(image) && !self.held.contains(image));
-        for image in missing {
-            if self.progress(image).is_some() {
+        let images = self.wanted.keys().map(|&(image, _)| image);
+        let missing: HashSet<u32> = images.filter(|i| !self.held.contains(i)).collect();
+        self.missing.retain(|image, _| missing.contains(image));
+        if missing.is_empty() {
+            return;
+        }
+        for (image, _) in self.coming() {
+            if missing.contains(&image) {
                 self.missing.entry(image).or_insert(now);
             }
         }
+        // What should show comes before the others.
+        let shows = |t: &Arc<Transmission>| missing.contains(&t.image);
+        if self.queue.iter().skip_while(|t| shows(t)).any(shows) {
+            let (first, then): (VecDeque<_>, VecDeque<_>) = self.queue.drain(..).partition(shows);
+            self.queue = first.into_iter().chain(then).collect();
+        }
     }
 
-    /// How much of an image still to come was sent, of how much.
-    fn progress(&self, image: u32) -> Option<(usize, usize)> {
-        if let Some((sending, at)) = self.sending.as_ref().filter(|(t, _)| t.image == image) {
-            return Some((*at, sending.len()));
-        }
-        if self.held.contains(&image) {
-            return None;
-        }
-        let queued = self.queue.iter().find(|t| t.image == image)?;
-        Some((0, queued.len()))
+    /// The images still to come, and how much of each was sent, of how much.
+    fn coming(&self) -> HashMap<u32, (usize, usize)> {
+        let queued = self.queue.iter().map(|t| (t.image, (0, t.len())));
+        let sending = self.sending.iter().map(|(t, at)| (t.image, (*at, t.len())));
+        // Of one that is there twice what is sent now counts.
+        queued.chain(sending).collect()
     }
 
     /// What to say in the place of each image that is long in coming.
     pub(super) fn notes(&self, now: Instant) -> Vec<(Rect, String)> {
+        let is_late = |since: &Instant| now - *since >= SAY_AFTER;
+        if !self.missing.values().any(is_late) {
+            return Vec::new();
+        }
+        let coming = self.coming();
         let late = |image| {
             let since = self.missing.get(image)?;
-            (now - *since >= SAY_AFTER).then(|| self.progress(*image))?
+            is_late(since).then(|| coming.get(image).copied())?
         };
         let places = self.wanted.iter();
         places
@@ -192,24 +214,28 @@ impl ImageFeed {
                 if self.waits {
                     return out;
                 }
-                self.held.insert(image.image);
-                self.broken_off.take_if(|broken| *broken == image.image);
+                let image = image.image;
+                self.held.insert(image);
+                self.broken_off.take_if(|broken| *broken == image);
                 self.sending = None;
+                self.place_image(image, &mut out);
             }
-            for image in self.gone.drain(..) {
+            for image in std::mem::take(&mut self.gone) {
                 out.extend(graphics::delete_image(image));
-                self.shown.retain(|&(shown, _), _| shown != image);
+                self.lost_its_places(image);
             }
-            self.place(&mut out);
+            if std::mem::take(&mut self.differs) {
+                self.place(&mut out);
+            }
             if out.len() >= room {
                 return out;
             }
-            let Some(next) = self.next_image() else {
+            let Some(next) = self.queue.pop_front() else {
                 return out;
             };
             // With its new data an image loses its places.
             self.held.remove(&next.image);
-            self.shown.retain(|&(shown, _), _| shown != next.image);
+            self.lost_its_places(next.image);
             self.sending = Some((next, 0));
         }
     }
@@ -239,37 +265,36 @@ impl ImageFeed {
         }
     }
 
-    /// The image to send next: one that should show before the others.
-    fn next_image(&mut self) -> Option<Arc<Transmission>> {
-        let wanted: HashSet<u32> = self.wanted.keys().map(|&(image, _)| image).collect();
-        let shows = self.queue.iter().position(|t| wanted.contains(&t.image));
-        self.queue.remove(shows.unwrap_or(0))
-    }
-
     /// Moves the images the terminal has to where they should be.
     fn place(&mut self, out: &mut Vec<u8>) {
-        let mut wanted = self.wanted.clone();
-        wanted.retain(|(image, _), _| self.held.contains(image));
-        for &(image, id) in self.shown.keys() {
-            if !wanted.contains_key(&(image, id)) {
+        let (wanted, held) = (&self.wanted, &self.held);
+        self.shown.retain(|&(image, id), _| {
+            let stays = wanted.contains_key(&(image, id)) && held.contains(&image);
+            if !stays {
                 out.extend(format!("\x1b_Ga=d,d=i,i={image},p={id},q=2\x1b\\").into_bytes());
             }
-        }
-        for (key, at) in &wanted {
-            if self.shown.get(key) != Some(at) {
-                let (&(image, id), &(x, y, cols, rows)) = (key, at);
-                // Save the cursor, place the image without moving it, restore.
-                out.extend(
-                    format!(
-                        "\x1b7\x1b[{};{}H\x1b_Ga=p,i={image},p={id},c={cols},r={rows},C=1,q=2\x1b\\\x1b8",
-                        y + 1,
-                        x + 1
-                    )
-                    .into_bytes(),
-                );
+            stays
+        });
+        for (&key, &at) in wanted.iter().filter(|((image, _), _)| held.contains(image)) {
+            if self.shown.insert(key, at) != Some(at) {
+                out.extend(put(key, at));
             }
         }
-        self.shown = wanted;
+    }
+
+    /// Shows an image that just came where it should be.
+    fn place_image(&mut self, image: u32, out: &mut Vec<u8>) {
+        for (&key, &at) in self.wanted.range(places_of(image)) {
+            out.extend(put(key, at));
+            self.shown.insert(key, at);
+        }
+    }
+
+    fn lost_its_places(&mut self, image: u32) {
+        let places = self.shown.range(places_of(image));
+        for key in places.map(|(&key, _)| key).collect::<Vec<_>>() {
+            self.shown.remove(&key);
+        }
     }
 
     #[cfg(test)]
@@ -284,6 +309,21 @@ impl ImageFeed {
         self.sending = None;
         std::mem::take(&mut self.waits).then_some(graphics::ABORT)
     }
+}
+
+/// The keys of an image's places.
+fn places_of(image: u32) -> std::ops::RangeInclusive<(u32, u32)> {
+    (image, 0)..=(image, u32::MAX)
+}
+
+/// Saves the cursor, places the image without moving it, and restores it.
+fn put((image, id): (u32, u32), (x, y, cols, rows): (u16, u16, u16, u16)) -> Vec<u8> {
+    format!(
+        "\x1b7\x1b[{};{}H\x1b_Ga=p,i={image},p={id},c={cols},r={rows},C=1,q=2\x1b\\\x1b8",
+        y + 1,
+        x + 1
+    )
+    .into_bytes()
 }
 
 /// `image: 1.2 of 3.0 MB`.
@@ -404,7 +444,9 @@ mod tests {
 
         fn frame(&mut self) {
             let mut now = ImagesNow::default();
-            now.add(&mut self.program);
+            if now.add(&mut self.program) {
+                now.known = Some(self.program.known());
+            }
             self.feed.take_in(&now);
             let places = self.program.placements.iter().filter(|_| self.open);
             let wanted = places.map(|p| ((p.image, p.id), (p.col, 0, p.cols, p.rows)));
@@ -647,6 +689,61 @@ mod tests {
         let waiting: usize = w.feed.queue.iter().map(|t| t.len()).sum();
         let kept: usize = w.program.kept.iter().map(|t| t.len()).sum();
         assert!(waiting <= kept + ONLY_HERE, "{} MiB", waiting >> 20);
+    }
+
+    /// Tiny images cost next to no bytes, but each is looked at.
+    #[test]
+    fn the_number_of_images_that_wait_for_this_client_is_bounded() {
+        let mut w = World::new();
+        w.program.cell = (1, 1);
+        for id in 1..=20_000 {
+            w.program
+                .handle(format!("a=t,f=24,s=1,v=1,i={id};AAAA").as_bytes(), (0, 0));
+        }
+        let start = Instant::now();
+        for _ in 0..50 {
+            w.frame();
+        }
+        assert!(w.feed.queue.len() <= ONLY_HERE_IMAGES + w.program.kept.len());
+        assert_eq!(
+            w.feed.queue.back().unwrap().image,
+            w.program.kept.last().unwrap().image
+        );
+        // One after the other took minutes.
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            start.elapsed()
+        );
+    }
+
+    /// An image nobody can show anymore leaves the terminal, and only a look
+    /// after something went has to find out which.
+    #[test]
+    fn what_a_program_can_no_longer_show_is_looked_for_only_when_something_went() {
+        let mut w = World::new();
+        let first = w.shows(1, b"AAAA");
+        for id in 2..=40 {
+            w.shows(id, b"BBBB");
+        }
+        let mut now = ImagesNow::default();
+        assert!(!now.add(&mut w.program), "still named by their ids");
+        w.program.fresh = now.fresh;
+        w.all();
+        assert!(w.terminal.images.contains_key(&first));
+        w.program.handle(b"a=d,d=I,i=1", (0, 0));
+        w.all();
+        assert!(!w.terminal.images.contains_key(&first));
+        // Without an id it goes once it is neither kept nor shown.
+        w.program.handle(b"a=t,f=24,s=10,v=10;CCCC", (0, 0));
+        let nameless = w.program.kept.last().unwrap().image;
+        w.all();
+        assert!(w.terminal.images.contains_key(&nameless));
+        for id in 100..=140 {
+            w.shows(id, b"DDDD");
+        }
+        w.all();
+        assert!(!w.terminal.images.contains_key(&nameless));
     }
 
     #[test]
