@@ -746,6 +746,24 @@ mod tests {
         assert!(!w.terminal.images.contains_key(&nameless));
     }
 
+    /// Without an id, no longer kept, and its last place cleared with the
+    /// screen: nobody can show it anymore.
+    #[test]
+    fn an_image_whose_last_place_is_cleared_leaves_the_terminal() {
+        let mut w = World::new();
+        w.program.handle(b"a=T,f=24,s=10,v=10;AAAA", (0, 0));
+        let nameless = w.program.placements[0].image;
+        for id in 1..=40 {
+            w.program
+                .handle(format!("a=t,f=24,s=10,v=10,i={id};BBBB").as_bytes(), (0, 0));
+        }
+        w.all();
+        assert!(w.terminal.images.contains_key(&nameless));
+        w.program.clear_screen(0, true);
+        w.all();
+        assert!(!w.terminal.images.contains_key(&nameless));
+    }
+
     #[test]
     fn an_image_long_in_coming_is_told_with_how_far_it_is() {
         let mut w = World::new();

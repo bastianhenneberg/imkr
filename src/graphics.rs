@@ -699,7 +699,13 @@ impl PaneGraphics {
     /// Removes placements on the screen when it is cleared. `history` is the
     /// number of lines above the screen, `all` includes the history.
     pub fn clear_screen(&mut self, history: usize, all: bool) {
-        self.placements.retain(|p| !all && p.row < history);
+        let names = &self.names;
+        let dropped = &mut self.dropped;
+        self.placements.retain(|p| {
+            let stays = !all && p.row < history;
+            *dropped |= !stays && !names.contains_key(&p.image);
+            stays
+        });
     }
 }
 
