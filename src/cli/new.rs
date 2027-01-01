@@ -31,12 +31,15 @@ pub fn new(args: &[String]) -> Result<()> {
     let focus = take_flag(&mut options, "--focus");
     let name = take_value(&mut options, "--name")?;
     // `--by ADDRESS`: who this session works for.
-    let by = take_value(&mut options, "--by")?;
-    if let Some(by) = &by {
-        // It is an address others answer to: say so now, not when a list
-        // tries to find the pane it names.
-        parse_address(by).with_context(|| format!("--by {by}"))?;
-    }
+    let by = match take_value(&mut options, "--by")? {
+        Some(by) => {
+            // It is an address others answer to: say so now, not when a list
+            // tries to find the pane it names.
+            parse_address(&by).with_context(|| format!("--by {by}"))?;
+            Some(super::started_for(&by).with_context(|| format!("--by {by}"))?)
+        }
+        None => None,
+    };
     // `--start`: the session is started first if it does not run.
     // `--new` / `--resume` say what happens when a session that does not
     // run has the name: never silently the old one.

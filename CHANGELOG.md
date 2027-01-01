@@ -148,7 +148,10 @@
     passed on to a third machine for a paired one any more, not for its agents and not by `imkr spawn` or
     `imkr remote send` either, as it would come from this one there.
   - It could go on to a third machine from here, with this one's login: read and type there with `imkr tap`
-    or `--host`, and use its screen. No imkr command it runs here connects to another machine now (#2105).
+    or `--host`, copy files with `imkr cp`, and use its screen. No imkr command it runs here connects to
+    another machine now (#2105).
+  - It could start a session here in the name of any pane (`--by`, `set-parent`, a hive it sent), such as your
+    keeper's, which then got the reports of its agents. Now that is always a pane on the machine itself (#2106).
   - It could call itself a whole sender line ("a] [imkr message from the  user at here"), and your agent got
     that typed. A machine's name in a sender now has Latin letters, digits and the usual signs of a name
     only, at most 64, and does not read as "the user". A machine with another name needs a new `name` in

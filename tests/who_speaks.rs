@@ -1298,6 +1298,75 @@ fn a_machine_types_on_no_third_one_through_this() {
     );
 }
 
+/// #2106: a session could be put under the keeper here, which then got the
+/// reports of its agents as those of a bee of its own.
+#[test]
+fn a_machine_starts_sessions_for_its_own_panes_only() {
+    let world = World::new("for-whom", &[]);
+    let by = || {
+        let panes: serde_json::Value =
+            serde_json::from_str(&world.imkr(&["list", "--json"])).unwrap();
+        panes[0]["by"].as_str().unwrap_or_default().to_owned()
+    };
+    for (said, stands) in [
+        ("here:default/0", "bob:default/0"),
+        ("laptop:x/1", "bob:x/1"),
+        ("claude@bob:x/2", "claude@bob:x/2"),
+    ] {
+        let out = world.gated(BOB, &["set-parent", said]);
+        assert!(out.status.success(), "{said}: {out:?}");
+        assert_eq!(by(), stands, "{said}");
+    }
+    let start = |by: &'static str| {
+        [
+            vec!["new", "--by", by, "--", "true"],
+            vec!["spawn", "bee", "--brief", "/no/such", "--by", by],
+        ]
+    };
+    // No name of its own here, and no address: nothing starts.
+    let nobody = start("x/0").map(|args| (NOBODY, args));
+    let words = start("0").map(|args| (BOB, args));
+    for (login, args) in nobody.into_iter().chain(words) {
+        let out = world.gated(login, &args);
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(
+            !out.status.success() && said.contains("--by"),
+            "{args:?}: {said}"
+        );
+    }
+    // A hive's sessions say it themselves.
+    let bys = ["here:default/0", "laptop:x/1", "x/1", "bob:x/1"];
+    let snapshot = world.gated(BOB, &["hive", "snapshot"]).stdout;
+    let snapshot: serde_json::Value = serde_json::from_slice(&snapshot).unwrap();
+    let hive = bys.iter().enumerate().map(|(n, by)| {
+        let mut session = snapshot["sessions"]["default"].clone();
+        session["layout"]["by"] = (*by).into();
+        (format!("h{n}"), session)
+    });
+    let hive = serde_json::Value::Object(hive.collect());
+    let out = world.gated_with(BOB, &["hive", "start"], &hive.to_string());
+    let sessions = world.imkr(&["ls", "--json"]);
+    for n in 0..bys.len() {
+        world.imkr(&["-s", &format!("h{n}"), "kill-server"]);
+    }
+    assert!(out.status.success(), "{out:?}");
+    let sessions: Vec<serde_json::Value> = serde_json::from_str(&sessions).unwrap();
+    let stand = |n: usize| {
+        let name = format!("h{n}");
+        let found = sessions.iter().find(|s| s["name"] == *name);
+        found.expect("not started")["by"]
+            .as_str()
+            .map(str::to_owned)
+    };
+    assert_eq!(
+        [0, 1, 2, 3].map(stand),
+        [None, None, None, Some("bob:x/1".to_owned())]
+    );
+    // What is said here stands as it is.
+    world.imkr(&["set-parent", "laptop:x/1"]);
+    assert_eq!(by(), "laptop:x/1");
+}
+
 /// A machine installed anew: with the name letter for letter both go.
 #[test]
 fn two_machines_of_one_name_are_taken_out_together() {

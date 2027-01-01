@@ -171,18 +171,7 @@ pub(crate) fn from_machine(
     // Of a pane's own words (`from_pane`) only the address counts.
     if let Some(address) = as_address(address_in(from)) {
         refuse_the_board(&address)?;
-        let machine = machine.map_err(|why| {
-            anyhow::anyhow!(
-                "the sender {from:?}: the machine it comes from has no name that could stand in \
-                 front of its agents here: {why:#}"
-            )
-        })?;
-        let (program, at) = match address.rsplit_once('@') {
-            Some((program, at)) => (format!("{program}@"), at),
-            None => (String::new(), address.as_str()),
-        };
-        let place = at.split_once(':').map_or(at, |(_, place)| place);
-        return Ok(format!("{program}{machine}:{place}"));
+        return at_machine(&address, machine).with_context(|| format!("the sender {from:?}"));
     }
     if from.starts_with(REMOTE) {
         return Ok(format!("{REMOTE}{}", name.unwrap_or(NAMELESS)));
@@ -295,6 +284,37 @@ pub(crate) fn claims_the_user(from: &str) -> bool {
     let said = crate::plain::line(from).to_lowercase();
     said.trim_start_matches(|c: char| !c.is_alphanumeric())
         .starts_with("the user")
+}
+
+/// The `address` as one at `machine`, whatever machine it names.
+fn at_machine(address: &str, machine: std::result::Result<&str, &anyhow::Error>) -> Result<String> {
+    let machine = machine.map_err(|why| {
+        anyhow::anyhow!(
+            "the machine it comes from has no name that could stand in front of its agents here: \
+             {why:#}"
+        )
+    })?;
+    let (program, at) = match address.rsplit_once('@') {
+        Some((program, at)) => (format!("{program}@"), at),
+        None => (String::new(), address),
+    };
+    let place = at.split_once(':').map_or(at, |(_, place)| place);
+    Ok(format!("{program}{machine}:{place}"))
+}
+
+/// The address `by` of the pane a session is started for, as the caller may
+/// give it. That pane gets the reports of its agents and has it under it in
+/// every list, so from a machine let in through the gate it is always one
+/// there (#2106).
+pub(crate) fn started_for(by: &str) -> Result<String> {
+    let Ok(id) = std::env::var(crate::pairing::GATED_ENV) else {
+        return Ok(by.to_owned());
+    };
+    let Some(address) = as_address(by) else {
+        bail!("{by:?}: say machine:session/pane");
+    };
+    let machine = crate::machines::name_before_agents(&id);
+    at_machine(&address, machine.as_deref())
 }
 
 /// The name of the machine let in through `imkr gate` that this runs for;

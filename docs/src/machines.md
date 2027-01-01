@@ -204,9 +204,12 @@ that name, whatever `--from` says, and only if that name is its own (see below):
 third machine, which would take it for the word of the user or an agent here: send it there from where
 it comes from. From the outbox a machine gets only what is held for it.
 
-Nor does it get on to a third machine from here with imkr: `imkr tap`, `read` and `mail` with an address
-there, `--host` and `imkr agents --all` are refused or leave the other machines out, as it would come there with this
-machine's login.
+Nor does it get on to a third machine from here with imkr: `imkr tap`, `read`, `mail` and `cp` with an
+address there, `--host`, a plugin over ssh and `imkr agents --all` are refused or leave the other machines
+out, as it would come there with this machine's login. A session it starts here (`imkr new --by`,
+`imkr spawn`) or marks (`imkr set-parent`) is always for a pane on that machine, whatever address it names:
+the pane gets the reports of the agents in it. One it brings back here from a hive stays under its keeper
+only if that one is on the same machine; put it back with `imkr set-parent`.
 
 **Two machines of one name** speak for no user here, neither of them, and nor does a machine that goes
 by this one's name: give one of them another `name` in its config. A name also stays with the machine

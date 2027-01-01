@@ -32,7 +32,7 @@ pub fn set_parent(args: &[String]) -> Result<()> {
                     if !machine.is_empty() && protocol::valid_session_name(&session) => {}
                 _ => bail!("{address}: say machine:session/pane, e.g. laptop:imker/0"),
             }
-            address.clone()
+            super::started_for(address)?
         }
         _ => bail!("usage: imkr set-parent MACHINE:SESSION/PANE | --none"),
     };

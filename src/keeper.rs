@@ -1182,7 +1182,10 @@ pub fn spawn(args: &[String], host: Option<String>) -> Result<()> {
         _ => account,
     };
     // The keeper's pane, so lists show the bee under it.
-    let by = take_value(&mut rest, "--by")?.or_else(protocol::caller);
+    let by = match take_value(&mut rest, "--by")? {
+        Some(by) => Some(crate::cli::started_for(&by).with_context(|| format!("--by {by}"))?),
+        None => protocol::caller(),
+    };
     let [name] = rest.as_slice() else {
         bail!(USAGE);
     };

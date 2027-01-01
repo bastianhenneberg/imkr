@@ -2476,11 +2476,18 @@ pub fn restore_sessions(
 }
 
 /// `restore_sessions` for one session: false when it runs already.
-fn restore_session(session: &str, saved: crate::persist::HiveSession) -> Result<bool> {
+fn restore_session(session: &str, mut saved: crate::persist::HiveSession) -> Result<bool> {
     let socket = session_socket(session)?;
     if UnixStream::connect(&socket).is_ok() {
         return Ok(false);
     }
+    // A layout says itself for whom it runs. From a paired machine that
+    // counts for its own panes only, and is not made one of them as with
+    // `--by`: in a hive it may well name a pane of another machine.
+    saved.layout.by = saved
+        .layout
+        .by
+        .filter(|by| crate::cli::started_for(by).is_ok_and(|at| at == *by));
     // Resolve on the destination machine, before writing a layout or
     // starting a server. Pane spawning itself never creates directories.
     for pane in saved.layout.panes.values() {

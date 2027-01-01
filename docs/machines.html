@@ -365,9 +365,12 @@ that name, whatever <code>--from</code> says, and only if that name is its own (
 <code>laptop:imkr/0</code>, and from the outbox of a host under the name of that host. No message is passed on to a
 third machine, which would take it for the word of the user or an agent here: send it there from where
 it comes from. From the outbox a machine gets only what is held for it.</p>
-<p>Nor does it get on to a third machine from here with imkr: <code>imkr tap</code>, <code>read</code> and <code>mail</code> with an address
-there, <code>--host</code> and <code>imkr agents --all</code> are refused or leave the other machines out, as it would come there with this
-machine's login.</p>
+<p>Nor does it get on to a third machine from here with imkr: <code>imkr tap</code>, <code>read</code>, <code>mail</code> and <code>cp</code> with an
+address there, <code>--host</code>, a plugin over ssh and <code>imkr agents --all</code> are refused or leave the other machines
+out, as it would come there with this machine's login. A session it starts here (<code>imkr new --by</code>,
+<code>imkr spawn</code>) or marks (<code>imkr set-parent</code>) is always for a pane on that machine, whatever address it names:
+the pane gets the reports of the agents in it. One it brings back here from a hive stays under its keeper
+only if that one is on the same machine; put it back with <code>imkr set-parent</code>.</p>
 <p><strong>Two machines of one name</strong> speak for no user here, neither of them, and nor does a machine that goes
 by this one's name: give one of them another <code>name</code> in its config. A name also stays with the machine
 first known by it here: any paired machine can say that another one is gone or has a new name, so that
