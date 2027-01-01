@@ -88,6 +88,8 @@
   other, as every other settings file does. With an imkr up to 0.21.228 on the other machine, a config
   that one does not send, because it is a link or unreadable, is named and left alone. If a config of yours lost settings in a sync, the old one
   is in `.sync-backup/` next to it.
+- imkr writes its config, templates and saved layouts whole (#2093): a crash or a full disk in the middle
+  of it left an empty or half a file. A config that is a link into your dotfiles stays one.
 - **Changed:** `[push] ntfy`, `[push] webhook` and `[transcribe] url` take plain `http://` only to the
   machine itself (`localhost`, `127.0.0.1`) or an address in your VPN (100.64.0.0/10). To any other
   address, one in your home network included, what your agents ask, your recordings and the API key

@@ -152,11 +152,7 @@ pub fn save(name: &str, shape: Shape) -> Result<()> {
     let path = path().context("no config directory")?;
     let mut all = saved();
     all.insert(name.to_owned(), shape);
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    std::fs::write(&path, serde_json::to_string_pretty(&all)? + "\n")?;
-    Ok(())
+    crate::config::replace(&path, &(serde_json::to_string_pretty(&all)? + "\n"))
 }
 
 /// Removes the saved layout `name`; false if there is none.
@@ -166,7 +162,7 @@ pub fn remove(name: &str) -> Result<bool> {
     if all.remove(name).is_none() {
         return Ok(false);
     }
-    std::fs::write(&path, serde_json::to_string_pretty(&all)? + "\n")?;
+    crate::config::replace(&path, &(serde_json::to_string_pretty(&all)? + "\n"))?;
     Ok(true)
 }
 

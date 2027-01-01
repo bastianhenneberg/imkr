@@ -926,11 +926,76 @@ impl Config {
         if let Some(why) = read(path)?.and_then(|text| tolerant::parse(&text).0.unread) {
             bail!("{}: {why}; repair it first", path.display());
         }
-        if let Some(dir) = path.parent() {
-            fs::create_dir_all(dir)?;
+        replace(path, &toml::to_string_pretty(self)?)
+    }
+}
+
+/// Writes the settings file at `path` through a new one beside it: a crash on
+/// the way leaves the old one, never an empty one, which reads like a config
+/// whose settings were all taken out (#2093). A link into the user's dotfiles
+/// stays a link, and the file keeps its mode and group. One that may not be
+/// written is an error, as the rename alone would not ask.
+pub fn replace(path: &Path, text: &str) -> Result<()> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    replace_file(path, text).with_context(|| format!("failed to write {}", path.display()))
+}
+
+fn replace_file(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::{ErrorKind, Write};
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt, fchown};
+
+    let target = fs::canonicalize(path).unwrap_or_else(|_| match fs::read_link(path) {
+        // A link to a file that is not there yet.
+        Ok(to) => path.parent().unwrap_or(path).join(to),
+        Err(_) => path.to_path_buf(),
+    });
+    let old = match fs::OpenOptions::new().write(true).open(&target) {
+        Ok(file) => Some(file.metadata()?),
+        Err(e) if e.kind() == ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    // Nothing to put a file in the place of, such as /dev/null.
+    if old.as_ref().is_some_and(|m| !m.is_file()) {
+        return fs::write(&target, text);
+    }
+    let name = target.file_name().unwrap_or_default().to_string_lossy();
+    // Never into a file that is there: every session writes the same config,
+    // and one cut off may have left its own.
+    let (part, mut file) = (0..100)
+        .map(|n| target.with_file_name(format!(".{name}.{}-{n}.part", std::process::id())))
+        .find_map(|part| {
+            let opened = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(if old.is_some() { 0o600 } else { 0o666 })
+                .open(&part);
+            match opened {
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => None,
+                opened => Some(opened.map(|file| (part, file))),
+            }
+        })
+        .unwrap_or_else(|| Err(ErrorKind::AlreadyExists.into()))?;
+    let written = (|| {
+        if let Some(old) = &old {
+            let same_group =
+                file.metadata()?.gid() == old.gid() || fchown(&file, None, Some(old.gid())).is_ok();
+            // What the old group might read is not for another one.
+            let mode = old.mode() & if same_group { 0o777 } else { 0o700 };
+            file.set_permissions(fs::Permissions::from_mode(mode))?;
         }
-        fs::write(path, toml::to_string_pretty(self)?)
-            .with_context(|| format!("failed to write {}", path.display()))
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+        fs::rename(&part, &target)
+    })();
+    if written.is_err() {
+        let _ = fs::remove_file(&part);
+    }
+    match written {
+        // Mounted by itself, into a container say, it cannot be replaced.
+        Err(e) if e.kind() == ErrorKind::ResourceBusy => fs::write(&target, text),
+        written => written,
     }
 }
 
@@ -1368,6 +1433,62 @@ mod tests {
         let (config, said) = Config::load_from(&path);
         assert!(said.is_some());
         config.save_to(&path).unwrap();
+    }
+
+    /// #2093: cut off before it was written, the config was empty after a
+    /// crash at the wrong moment.
+    #[test]
+    fn a_config_is_replaced_whole_and_stays_what_it_was() {
+        use std::io::Read;
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let dir = crate::testdir::root().join("config-replaced");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("dotfiles")).unwrap();
+        let (path, kept) = (dir.join("config.toml"), dir.join("dotfiles/imkr.toml"));
+        symlink("dotfiles/imkr.toml", &path).unwrap();
+        // The link's file is not there yet.
+        replace(&path, "theme = \"old\"\n").unwrap();
+        fs::set_permissions(&kept, fs::Permissions::from_mode(0o640)).unwrap();
+
+        // Whoever has the old file open still has all of it.
+        let mut open = fs::File::open(&path).unwrap();
+        Config::default().save_to(&path).unwrap();
+        let mut old = String::new();
+        open.read_to_string(&mut old).unwrap();
+        assert_eq!(old, "theme = \"old\"\n");
+        assert!(fs::read_to_string(&kept).unwrap().len() > old.len());
+        assert!(fs::symlink_metadata(&path).unwrap().is_symlink());
+        let mode = fs::metadata(&kept).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o640);
+
+        // Not over one that is not to be written, nor into what somebody
+        // else put at the name of the new one.
+        let guarded = dir.join("guarded.toml");
+        fs::write(&guarded, "theme = \"mine\"\n").unwrap();
+        fs::set_permissions(&guarded, fs::Permissions::from_mode(0o444)).unwrap();
+        let root = fs::OpenOptions::new().write(true).open(&guarded).is_ok();
+        assert!(root || replace(&guarded, "x").is_err());
+        let trap = dir.join(format!(".new.toml.{}-0.part", std::process::id()));
+        symlink(&kept, &trap).unwrap();
+        let before = fs::read(&kept).unwrap();
+        replace(&dir.join("new.toml"), "theme = \"new\"\n").unwrap();
+        assert_eq!(fs::read(&kept).unwrap(), before);
+        fs::remove_file(trap).unwrap();
+        // A device stays one; root would lose it for good if not.
+        if !root {
+            replace(Path::new("/dev/null"), "x").unwrap();
+        }
+        assert!(replace(&dir, "x").is_err());
+        for folder in [&dir, &dir.join("dotfiles")] {
+            let left = fs::read_dir(folder).unwrap().flatten();
+            let left: Vec<_> = left
+                .map(|e| e.file_name().into_string().unwrap())
+                .filter(|name| name.contains(".part"))
+                .collect();
+            assert!(left.is_empty(), "{left:?}");
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

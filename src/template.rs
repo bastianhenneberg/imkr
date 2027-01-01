@@ -437,7 +437,6 @@ pub fn load() -> (Vec<Template>, Vec<Broken>) {
 pub fn write(template: &Template) -> anyhow::Result<PathBuf> {
     use anyhow::Context;
     let dir = dir().context("no config directory")?;
-    std::fs::create_dir_all(&dir)?;
     let path = dir.join(format!("{}.toml", template.name));
     let text = toml::to_string_pretty(&Template {
         name: String::new(),
@@ -445,7 +444,7 @@ pub fn write(template: &Template) -> anyhow::Result<PathBuf> {
     })?;
     // The name comes from the file, not from a line in it.
     let text = text.trim_start_matches("name = \"\"\n").to_owned();
-    std::fs::write(&path, text)?;
+    crate::config::replace(&path, &text)?;
     Ok(path)
 }
 

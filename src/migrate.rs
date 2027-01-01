@@ -38,8 +38,7 @@ fn web_to_remote(config: &Path, state: &Path) -> Result<()> {
     if let Ok(text) = fs::read_to_string(config)
         && let Some(renamed) = renamed_keys(&text)
     {
-        fs::write(config, renamed)
-            .with_context(|| format!("failed to write {}", config.display()))?;
+        crate::config::replace(config, &renamed)?;
     }
     for (old, new) in FILES {
         let (old, new) = (state.join(old), state.join(new));

@@ -451,11 +451,7 @@ fn apply_in(dir: &Path, config: &Path, items: &[Item]) -> Result<Vec<String>> {
             fs::copy(&target, &copy)
                 .with_context(|| format!("could not back up {}", target.display()))?;
         }
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::write(&target, text)
-            .with_context(|| format!("could not write {}", target.display()))?;
+        crate::config::replace(&target, &text)?;
         let when = UNIX_EPOCH + Duration::from_secs(item.modified);
         if let Ok(file) = fs::File::options().write(true).open(&target) {
             let _ = file.set_modified(when);
