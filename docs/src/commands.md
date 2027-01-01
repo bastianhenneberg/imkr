@@ -144,8 +144,18 @@ For scripts and agents:
                 named keys for a menu or dialog: up down left right enter
                 esc tab shift-tab space home end pageup pagedown 0-9; none
                 while the pane asks for rights
-  checkpoints   the checkpoints of the repository here: its state after
-                each agent turn, with the setting on
+  checkpoints [ls]
+                the checkpoints of the repository here: its state after
+                each agent turn, with the setting on, numbered per agent
+  checkpoints diff N [-- PATH...]
+                what changed in the files since checkpoint N, new ones
+                too; NAME:N when several agents have some
+  checkpoints restore N [--yes] [-- PATH...]
+                bring the files back as they were at checkpoint N, after a
+                question or with --yes. Keeps the state before and says
+                how to undo it. Refuses while an agent works here or a
+                merge is open, and never overwrites an ignored file;
+                branch, index and commits stay as they are
   run [--pane N] [--timeout S] -- command
                 type command into the pane's shell, wait until it ends,
                 print its output and exit with its code

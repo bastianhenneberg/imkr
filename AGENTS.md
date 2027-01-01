@@ -91,6 +91,21 @@ The workspace builds big test binaries; on a shared machine cap the jobs
 - Demo GIF: `vhs docs/demo/demo.tape` (its own test world from `docs/demo/setup.sh`).
 - License: MIT OR Apache-2.0.
 
+## Phone apps: parity and connections
+
+**Client parity.** A feature of the phone view lands on Android and iPhone in the same change;
+what both need goes into `mobile/core`. If one has to wait, the change says which and why, and a
+task exists for it.
+
+**Connections.** Check for every change to them. This is the goal; not all of it holds today:
+
+- A better route is connected first and replaces the old one only once it answers.
+- Reading may be repeated. What changes something (send, answer, close, mark) is never repeated
+  by itself: when its answer is lost, the app says that it does not know whether it arrived.
+- What the user typed survives a lost connection.
+- A refused pairing or a wrong certificate ends the attempts; only a lost connection is tried
+  again, with growing pauses.
+
 ## Android app: skills and gates
 
 The Android app (`android/`, Kotlin + Jetpack Compose) is a thin view over the Rust core

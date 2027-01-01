@@ -284,8 +284,8 @@ const COMMANDS: &[Command] = &[
     ),
     cmd(
         "checkpoints",
-        "the agent checkpoints of this repository",
-        &[],
+        "the agent checkpoints of this repository: list, diff, restore",
+        &["ls", "diff", "restore", "--yes"],
         Nothing,
     ),
     cmd(

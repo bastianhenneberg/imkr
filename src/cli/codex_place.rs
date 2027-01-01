@@ -200,7 +200,6 @@ fn needs_no_pane(args: &[String]) -> bool {
                     | "explain"
                     | "operator"
                     | "builds"
-                    | "checkpoints"
                     | "roles"
                     | "skill"
                     | "--skill"
@@ -221,9 +220,10 @@ fn needs_no_pane(args: &[String]) -> bool {
                 "question" | "frage" | "answer" | "antwort" | "worktree" | "hive",
                 "ls",
                 ..
-            ] | ["account" | "accounts", "ls" | "usage", ..]
+            ] | ["checkpoints", "ls" | "diff", ..]
+                | ["account" | "accounts", "ls" | "usage", ..]
                 | ["tmux", "-V"]
-                | ["account" | "accounts" | "hosts" | "archive"]
+                | ["account" | "accounts" | "hosts" | "archive" | "checkpoints"]
         )
 }
 
@@ -676,7 +676,15 @@ mod tests {
             let args: Vec<String> = line.split(' ').map(str::to_owned).collect();
             needs_no_pane(&args)
         };
-        for line in ["ls --json", "read api/0", "question ls", "account usage"] {
+        for line in [
+            "ls --json",
+            "read api/0",
+            "question ls",
+            "account usage",
+            "checkpoints",
+            "checkpoints ls",
+            "checkpoints diff 2 -- src",
+        ] {
             assert!(goes_on(line), "{line}");
         }
         assert!(goes_on("msg --help") && goes_on("status working"));
@@ -695,6 +703,7 @@ mod tests {
             "answer add --q a b",
             "account switch claude:b",
             "run make",
+            "checkpoints restore 2 --yes",
         ] {
             assert!(!goes_on(line), "{line}");
         }

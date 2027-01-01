@@ -136,8 +136,42 @@ imkr fleet speed --diff                            # what each one committed and
 With *Git checkpoint after each agent turn* on in the settings, imkr keeps the state of an
 agent's repository each time it finishes a turn: a commit of every file, new ones too, on
 `refs/imkr/checkpoints/<session>-<pane>`, only when something changed. Your branch, index and
-files stay as they are. `imkr checkpoints` lists them; `git diff <id>` shows what changed since
-one and `git restore --source=<id> -- <path>` brings a file back as it was.
+files stay as they are. All worktrees of a repository share them.
+
+```bash
+imkr checkpoints                       # each agent's, numbered from its oldest: a number never changes
+imkr checkpoints diff 4                # what changed since checkpoint 4, new files too
+imkr checkpoints restore 4             # shows what would change, asks, brings the files back
+imkr checkpoints restore 4 -- src      # only this folder
+imkr checkpoints restore api-3:4       # whose, when several agents have some
+```
+
+A restore changes files, never the branch, the index or a commit, and loses nothing in silence:
+
+- The files as they are go into a commit of their own first, new ones too. The command ends with
+  the one that undoes it, e.g. `imkr checkpoints restore before-001`, for the same paths if you
+  gave some.
+- It refuses while an agent works or asks something in this folder, and while a merge, rebase or
+  conflict is open. `--yes` only answers the question, it does not lift this. If a session does
+  not answer, imkr cannot tell whether an agent works there: it says so before it asks, and with
+  `--yes` it refuses.
+- A file that changes in the meantime stops it; what is in the file stays.
+- Ignored files (an `.env`, a build folder) are in no checkpoint. Where one would be overwritten,
+  the restore refuses and names it. What the checkpoint's own `.gitignore` ignored stays as it is,
+  even if the `.gitignore` of now does not name it. So does what was ignored before an earlier
+  restore, however often you go back, and no later checkpoint takes it in until you `git add` it.
+  But after going back to an older `.gitignore`, a file that only the newer one names is a new
+  file for git: your next `git add .` takes it in.
+- The same for a folder that is a git repository of its own: a checkpoint holds only which commit
+  it was at. It is never moved or removed, and neither is a submodule. If it is no repository any
+  more, its files stay as they are too.
+
+Files come back the way git keeps them: of the permissions only whether a file can be run, so one
+that only you could read may be readable for others afterwards, and line ends as your
+`.gitattributes` has them.
+
+An editor that saves a file in the very moment it is written can still
+collide with the restore: close it first.
 
 | Key | Action |
 |---|---|

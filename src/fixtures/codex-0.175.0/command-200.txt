@@ -1,0 +1,40 @@
+
+  >_ OpenAI Codex (v0.175.0)
+     /var/tmp/some-folder/work-abcde/work
+  permissions: YOLO mode
+
+
+› MARKER_TOOL_200
+
+
+    ▸ Running sleep 8.0
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Working (8s • esc to interrupt) · 1 background terminal running · /ps to view · /stop to close
+
+
+› Ask Codex to do anything
+
+  fake default · /var/tmp/some-folder/work-abcde/work · MARKER_TOOL_200
+  ← for agents · ? for shortcuts                                                                                                                                               ⚠ 1 warning · f2 to view

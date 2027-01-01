@@ -1348,6 +1348,9 @@ impl Pane {
             asking && (name.as_deref() == Some("codex") || !self.answered.get()),
             failed,
         )?;
+        let state = agent::quiet_codex(state, self.reported, name.as_deref(), || {
+            agent::codex_works(&self.screen())
+        });
         // Only an idle or blocked one is looked at again: reading its
         // screen costs.
         if !matches!(state, AgentState::Idle | AgentState::Blocked) {
@@ -1432,6 +1435,8 @@ impl Pane {
             )
         } else if since < agent::ACTIVE {
             format!("it wrote output {} ms ago: working", since.as_millis())
+        } else if state == Some(AgentState::Working) {
+            "quiet, but Codex's screen says `esc to interrupt`: working".to_owned()
         } else if phrase.is_some() && !self.answered.get() {
             "quiet, and a question is on the screen: blocked".to_owned()
         } else if phrase.is_some() {

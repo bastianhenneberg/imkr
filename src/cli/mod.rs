@@ -3,6 +3,7 @@
 
 mod account;
 mod agents;
+mod checkpoints;
 mod codex_place;
 mod connect;
 mod conversation;
@@ -27,6 +28,7 @@ mod worktree;
 
 pub use account::account;
 pub use agents::{agents, subscribe};
+pub use checkpoints::checkpoints;
 pub use codex_place::follow_codex;
 pub use connect::connect;
 pub use conversation::conversation;
