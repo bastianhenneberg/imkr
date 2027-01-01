@@ -285,6 +285,39 @@ fn breaks_on_the_way() {
     });
 }
 
+/// The program, at a server that reads no further than the start of a large
+/// paste, then lets the client go without hanging up.
+#[test]
+#[ignore = "run as a program of its own by a_client_ends_while_its_input_is_stuck"]
+fn ends_with_its_input_stuck() {
+    let sockets = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap()).join("imkr");
+    let listener = UnixListener::bind(sockets.join("work.sock")).unwrap();
+    let window = Window::new();
+    let client = show(&window, false);
+    let mut stream = listener.accept().unwrap().0;
+    let mut pasted = false;
+    let mut head = [0; 5];
+    loop {
+        stream.read_exact(&mut head).unwrap();
+        let len = u32::from_be_bytes(head[1..].try_into().unwrap()) as usize;
+        if len > PASTE {
+            break;
+        }
+        stream.read_exact(&mut vec![0; len]).unwrap();
+        // It attached: what is typed from now on goes to the session.
+        if !std::mem::replace(&mut pasted, true) {
+            window.does(Event::Paste("x".repeat(PASTE)));
+        }
+    }
+    const DETACHED: [u8; 5] = [2, 0, 0, 0, 0];
+    stream.write_all(&DETACHED).unwrap();
+    eventually("the client ended", || client.is_finished());
+    assert_eq!(client.join().unwrap().unwrap(), Ended::Detached);
+}
+
+/// More than a socket holds.
+const PASTE: usize = 8 * 1024 * 1024;
+
 /// Its own home, runtime directory and settings.
 struct World {
     root: PathBuf,
@@ -450,6 +483,16 @@ fn a_client_hangs_up_when_its_surface_breaks() {
     let mut program = world.command(std::env::current_exe().unwrap());
     program.env("IMKR_SESSION", "work");
     run(program, "breaks_on_the_way");
+    std::fs::remove_dir_all(sockets).unwrap();
+}
+
+#[test]
+fn a_client_ends_while_its_input_is_stuck() {
+    let world = World::new("stuck");
+    let sockets = world.sockets();
+    let mut program = world.command(std::env::current_exe().unwrap());
+    program.env("IMKR_SESSION", "work");
+    run(program, "ends_with_its_input_stuck");
     std::fs::remove_dir_all(sockets).unwrap();
 }
 

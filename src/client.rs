@@ -65,6 +65,8 @@ pub struct Conn {
     ssh: Option<Child>,
     /// The server's socket, when it is on this machine.
     socket: Option<PathBuf>,
+    /// The connection to it, hung up with this one.
+    stream: Option<UnixStream>,
 }
 
 impl Conn {
@@ -73,6 +75,7 @@ impl Conn {
     pub fn local(stream: UnixStream, socket: &Path) -> Result<Self> {
         Ok(Conn {
             socket: Some(socket.to_owned()),
+            stream: Some(stream.try_clone()?),
             writer: Box::new(stream.try_clone()?),
             reader: Box::new(stream),
             ssh: None,
@@ -139,6 +142,7 @@ impl Conn {
             writer: Box::new(writer),
             ssh: Some(ssh),
             socket: None,
+            stream: None,
         })
     }
 }
@@ -317,6 +321,11 @@ impl Drop for Conn {
         if let Some(ssh) = &mut self.ssh {
             let _ = ssh.kill();
             let _ = ssh.wait();
+        }
+        // The input thread may still write to a server that reads nothing
+        // any more: that fails now, or the client would wait for it.
+        if let Some(stream) = &self.stream {
+            let _ = stream.shutdown(std::net::Shutdown::Both);
         }
     }
 }
