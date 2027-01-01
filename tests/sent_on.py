@@ -143,7 +143,7 @@ class World:
         self.root, self.binary, self.case = root, binary, case
         if case == "updated":  # one of its own, as it is replaced
             self.binary = f"{binary}-{root.name}"
-            subprocess.run(["cp", "--reflink=auto", binary, self.binary], check=True)
+            shutil.copy(binary, self.binary)
         for d in ["home", "config/imkr", "state", "run", "bin"]:
             (root / d).mkdir(parents=True)
         (root / "run").chmod(0o700)
@@ -197,7 +197,7 @@ class World:
 
     def replace(self):
         """Puts a new file in place of the client's, as an update does."""
-        subprocess.run(["cp", "--reflink=auto", self.binary, self.binary + ".new"], check=True)
+        shutil.copy(self.binary, self.binary + ".new")
         os.replace(self.binary + ".new", self.binary)
 
     def types(self, text):
