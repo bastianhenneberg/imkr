@@ -84,7 +84,7 @@ laptop that reaches the desktop shows up on the desktop as well.
 
 **What a machine is called, where it is, its login and its key change only by its own word**, or by
 what you do on this machine (`imkr hosts add NAME ADDRESS`, a pairing). Other machines introduce new
-ones and fill in a missing address, nothing more: otherwise one that was taken over could give its own
+ones and fill in a missing address, an IP address and no name, nothing more: otherwise one that was taken over could give its own
 address for another, and the session you open there, `imkr send` and `imkr msg` would go to it (up to
 0.21.229 they did). Its own word is a login here, or an answer from where that machine is known to be:
 a host's name alone does not prove it, as any paired machine can bring a host of any name here. Its
@@ -94,6 +94,8 @@ address is the one the connection came from or went to, not the one it claims. T
   each minute as long as a session runs on it. Others do not pass the address on. Where it does not
   get to (no session runs on it, or it cannot reach that machine), type `imkr hosts add NAME ADDRESS`
   there. The same goes for an address you typed with `hosts add`: it holds on that machine only.
+- Where you typed a **name for an address** (`imkr hosts add nas nas.example.org`), your other machines
+  do not take it over, as it could be anything in their ssh config: add the machine on each of them.
 - A new **name** of a machine is likewise known where it logs in or is asked itself. Until then it goes
   by the old name here, also for `imkr hosts rm`. With two machines of one name that takes out neither
   and names their ids: give the one you mean.
@@ -253,8 +255,9 @@ it comes from. From the outbox a machine gets only what is held for it.
 
 Nor does it get on to a third machine from here with imkr: `imkr tap`, `read`, `mail` and `cp` with an
 address there and `--host` are refused, as it would come there with this machine's login. With `hosts
-add` it makes only itself known here, and not by a name your `~/.ssh/config` has anything for, be it a user or a port alone. A
-session it starts here (`imkr new --by`, `imkr spawn`) is always for a pane on that machine, whatever
+add` it makes only itself known here, and not by a name your `~/.ssh/config` has anything for, be it a user or a port alone.
+
+A session it starts here (`imkr new --by`, `imkr spawn`) is always for a pane on that machine, whatever
 address it names: the pane gets the reports of the agents in it. One it brings back here from a hive
 stays under its keeper only if that one is on the same machine, or if this machine has noted the same
 keeper for it, in the session or in its own copy of the hive; put it back with `imkr set-parent`, on

@@ -60,8 +60,8 @@ impl World {
         let outbox = dir.join("outbox").display().to_string();
         let ssh = format!(
             "if [ \"$1\" = -G ]; then for host; do :; done\n\
-             case \"$host\" in *\";\"*) exit 255;; carol|zoe|bob|Port|q7-*|1.2.3.4) ;;\n\
-             port) echo 'port 2222';; *) host=far;; esac; echo \"hostname $host\"; exit 0; fi\n\
+             case \"$host\" in *\";\"*) exit 255;; prod|mallory) host=$host.example.org;;\n\
+             port) echo 'port 2222';; esac; echo \"hostname $host\"; exit 0; fi\n\
              case \" $* \" in *\" bob \"*) exit 255;; esac\nfor asked; do :; done\n\
              echo \"$*\" >> {ls}.asked\n\
              case \"$asked\" in\n\
@@ -1198,6 +1198,38 @@ fn a_machine_called_like_another_one_is_asked_where_it_is() {
     let said = String::from_utf8_lossy(&out.stderr);
     assert!(said.contains("is an address"), "{out:?}");
     assert!(!read(&world, "hosts").contains("1.2.3.4"));
+}
+
+/// What others say of where a machine is counts as an address only. A name
+/// there had this one log in at whatever the ssh config has for it (#2105).
+#[test]
+fn a_register_brings_no_names_for_addresses() {
+    let world = World::with("reg-addr", &[], |dir| {
+        let entries = serde_json::json!([
+            { "name": "bob", "id": BOB, "at": 1 },
+            // Typed here: the user's own.
+            { "name": "attic", "id": "a".repeat(32), "at": 1, "address": "attic.example.org" },
+        ]);
+        known_here(dir, &entries, &[]);
+        let told = serde_json::json!([
+            { "name": "one", "id": "", "at": now(), "address": "prod", "user": "root" },
+            { "name": "two", "id": "2".repeat(32), "at": now(), "address": "prod" },
+            { "name": "three", "id": "3".repeat(32), "at": now(), "address": "100.64.0.7" },
+        ]);
+        tells(dir, BOB, &told);
+    });
+    let asked = || std::fs::read_to_string(world.dir.join("ls.asked")).unwrap_or_default();
+    until("the server asked the new one and the user's", || {
+        asked().contains(" 100.64.0.7 ") && asked().contains(" attic.example.org ")
+    });
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!asked().contains(" prod "), "{}", asked());
+    let register = world.dir.join("state/imkr/machines/register.json");
+    let register = std::fs::read_to_string(register).unwrap();
+    assert!(
+        register.contains("\"two\"") && !register.contains("prod"),
+        "{register}"
+    );
 }
 
 /// Nor does a host taken from the register go by such a name as long as the

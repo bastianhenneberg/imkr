@@ -73,11 +73,14 @@
     passed on to a third machine for a paired one any more, not for its agents and not by `imkr spawn` or
     `imkr remote send` either, as it would come from this one there.
   - It could go on to a third machine from here, with this one's login: read and type there with `imkr tap`
-    or `--host`, copy files with `imkr cp`, and use its screen. imkr here now opens no ssh connection to
-    another machine for it (#2105). A bee it starts here in a new worktree still has git fetch from that
+    or `--host`, copy files with `imkr cp`, and use its screen. None of its commands now opens an ssh
+    connection from here to another machine (#2105). A bee it starts here in a new worktree still has git fetch from that
     repository's own remote, and `imkr upgrade` still downloads the release.
     Nor does it lead imkr there by its name: one that calls itself like a third machine is asked where its
     login comes from, not by that name, and a name that is an address is refused.
+  - In the register other machines can no longer give a name for an address, only an IP address (#2105): a name
+    could be one of your ssh config. If you typed one (`imkr hosts add nas nas.example.org`), add the machine
+    on each of your machines. Addresses already known stay.
   - It could start a session here in the name of any pane (`--by`, `set-parent`, a hive it brought back), such
     as your keeper's, which then got the reports of its agents. Now that is always a pane on the machine itself,
     and only for a session it starts anew (#2106). In a hive or an archive that comes from another machine,

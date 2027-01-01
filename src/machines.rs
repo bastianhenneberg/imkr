@@ -597,6 +597,11 @@ impl Word<'_> {
             Word::Answer(_) => true,
         };
         entry.spoke = !entry.id.is_empty() && self.is_own(&entry.id);
+        // A name there could be one of the user's ssh config, or lead
+        // anywhere: what is taken from others is an address (#2105).
+        if entry.address.parse::<IpAddr>().is_err() {
+            entry.address.clear();
+        }
         entry.hearsay = !entry.address.is_empty();
         entry.dropped.clear();
         entry.typed.clear();
@@ -2536,6 +2541,40 @@ mod tests {
             user: "alice".into(),
             ..entry("beta", "b1", 10)
         }
+    }
+
+    #[test]
+    fn a_name_is_an_address_only_by_the_users_word() {
+        let at = |address: &str, word: Word| {
+            let mut mine = Vec::new();
+            let said = Entry {
+                address: address.into(),
+                ..beta()
+            };
+            merge(&mut mine, &[said], word);
+            mine.pop().map(|e| (e.address, e.hearsay))
+        };
+        let others = [
+            Word::Login("h1"),
+            Word::Answer("h1"),
+            Word::Answer("b1"),
+            Word::Paired("h1"),
+        ];
+        for word in others {
+            for name in [
+                "prod",
+                "nas.example.org",
+                "0x7f000001",
+                "127.1",
+                "a@1.2.3.4",
+            ] {
+                assert_eq!(at(name, word), Some((String::new(), false)), "{name}");
+            }
+            for address in ["100.64.0.7", "fd00::7"] {
+                assert_eq!(at(address, word), Some((address.into(), true)));
+            }
+        }
+        assert_eq!(at("prod", Word::Here), Some(("prod".into(), false)));
     }
 
     /// #2095: a machine taken over sent what was meant for beta to itself.

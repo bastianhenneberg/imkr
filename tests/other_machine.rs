@@ -27,8 +27,8 @@ impl World {
             (
                 "ssh",
                 format!(
-                    "[ \"$1\" = -G ] && {{ echo \"hostname far\"; exit 0; }}\n\
-                     for asked; do :; done\necho \"$asked\" >> {asked}\n{far}"
+                    "for asked; do :; done\n\
+                     [ \"$1\" = -G ] && {{ echo \"hostname $asked\"; exit 0; }}\necho \"$asked\" >> {asked}\n{far}"
                 ),
             ),
             ("scp", format!("echo \"$*\" >> {asked}; exit 1")),
