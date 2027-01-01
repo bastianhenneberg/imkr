@@ -367,7 +367,7 @@ third machine, which would take it for the word of the user or an agent here: se
 it comes from. From the outbox a machine gets only what is held for it.</p>
 <p>Nor does it get on to a third machine from here with imkr: <code>imkr tap</code>, <code>read</code>, <code>mail</code> and <code>cp</code> with an
 address there and <code>--host</code> are refused, as it would come there with this machine's login. With <code>hosts
-add</code> it makes only itself known here, and not by a name that is another host in your <code>~/.ssh/config</code>. A
+add</code> it makes only itself known here, and not by a name your <code>~/.ssh/config</code> has anything for, be it a user or a port alone. A
 session it starts here (<code>imkr new --by</code>, <code>imkr spawn</code>) is always for a pane on that machine, whatever
 address it names: the pane gets the reports of the agents in it. One it brings back here from a hive
 stays under its keeper only if that one is on the same machine, or if this machine has noted the same

@@ -311,17 +311,51 @@ fn ssh_knows(host: &str) -> bool {
     knows
 }
 
-/// The host name and user `ssh -G` gives for `host`.
-fn ssh_config(host: &str) -> (Option<String>, Option<String>) {
-    let Ok(output) = Command::new("ssh")
+/// What `ssh -G` says of `host`: its settings, a line each.
+fn ssh_says(host: &str) -> Option<String> {
+    let output = Command::new("ssh")
         .args(["-G", "--", host])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
-    else {
-        return (None, None);
+        .ok()?;
+    let text = String::from_utf8_lossy(&output.stdout).into_owned();
+    Some(text).filter(|text| !text.is_empty())
+}
+
+/// A name that stands in nobody's ssh config.
+const IN_NO_SSH_CONFIG: &str = "imkr-in-no-ssh-config";
+
+/// Whether the user's ssh config says anything of `host`, be it a user or a
+/// port alone, which is no other host name for `ssh_knows`. Also if ssh
+/// does not answer.
+fn in_ssh_config(host: &str) -> bool {
+    let (Some(said), Some(of_none)) = (ssh_says(host), ssh_says(IN_NO_SSH_CONFIG)) else {
+        return true;
     };
-    let text = String::from_utf8_lossy(&output.stdout);
+    differs_from_none(host, &said, &of_none)
+}
+
+/// Whether ssh `said` of `host` something else than `of_none`, what it says
+/// of `IN_NO_SSH_CONFIG`, or leads to another host by its name. The latter
+/// alone shows with `HostName %h.example.com` for every host.
+fn differs_from_none(host: &str, said: &str, of_none: &str) -> bool {
+    // ssh writes the host name in small letters, and may have a hash of it
+    // in the path of its control socket.
+    let settings = |text: &str| -> std::collections::BTreeSet<String> {
+        text.lines()
+            .filter(|line| !line.starts_with("controlpath "))
+            .map(str::to_lowercase)
+            .collect()
+    };
+    let leads_to = said.lines().find_map(|line| line.strip_prefix("hostname "));
+    !leads_to.is_some_and(|at| at.trim().eq_ignore_ascii_case(host))
+        || settings(said) != settings(&of_none.replace(IN_NO_SSH_CONFIG, host))
+}
+
+/// The host name and user `ssh -G` gives for `host`.
+fn ssh_config(host: &str) -> (Option<String>, Option<String>) {
+    let text = ssh_says(host).unwrap_or_default();
     let value = |key: &str| {
         text.lines().find_map(|line| {
             let (k, v) = line.split_once(' ')?;
@@ -909,7 +943,8 @@ pub fn user_name(id: &str) -> Result<String> {
 pub fn is_its_own(name: &str, id: &str) -> bool {
     let is_it = |known: &HostId| !id.is_empty() && known.id == id;
     name_in(&register(), id).is_ok_and(|own| folded(own) == folded(name))
-        && (host_ids().get(name).is_some_and(is_it) || !ssh_knows(name))
+        && (host_ids().get(name).is_some_and(is_it)
+            || !(in_ssh_config(name) || in_ssh_config(&folded(name))))
 }
 
 /// What the machine `id` calls itself, by `entries`.
@@ -1927,6 +1962,36 @@ mod tests {
         for (name, id) in [("dave's mac", "b1"), ("Dave\u{2019}s  Mac", "b1")] {
             assert!(its_own_name(name, id, &[], &ids, &first("d1")).is_err());
             assert!(its_own_name(name, id, &[], &ids, &first("b1")).is_ok());
+        }
+    }
+
+    /// As the real ssh writes it (OpenSSH 10): an entry with a user or a port
+    /// alone counts, what merely has the name in it does not.
+    #[test]
+    fn a_name_is_in_the_ssh_config_by_any_setting() {
+        let of = |name: &str, more: &str| {
+            let host = name.to_lowercase();
+            format!(
+                "host {name}\nhostname {host}\nport 22\naddressfamily any\nbatchmode yes\n\
+                 setenv X={name}\nidentityfile ~/.ssh/id_rsa\n\
+                 controlpath /home/me/.ssh/{:x}\n{more}",
+                name.len()
+            )
+        };
+        let none = of(IN_NO_SSH_CONFIG, "user me\n");
+        for name in ["prod", "Prod", "s", "yes", "imkr", "me"] {
+            let said = of(name, "user me\n");
+            assert!(!differs_from_none(name, &said, &none), "{name}");
+            for entry in ["user root\n", "user me\nproxyjump gw\n", ""] {
+                let said = of(name, entry);
+                assert!(differs_from_none(name, &said, &none), "{name}: {entry}");
+            }
+            let said = of(name, "user me\n").replace("port 22", "port 2222");
+            assert!(differs_from_none(name, &said, &none), "{name}");
+            // `HostName %h.lan` for every host.
+            let lan = |said: &str| said.replace("\nport 22", ".lan\nport 22");
+            let said = lan(&of(name, "user me\n"));
+            assert!(differs_from_none(name, &said, &lan(&none)), "{name}");
         }
     }
 

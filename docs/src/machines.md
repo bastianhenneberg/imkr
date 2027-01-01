@@ -206,7 +206,7 @@ it comes from. From the outbox a machine gets only what is held for it.
 
 Nor does it get on to a third machine from here with imkr: `imkr tap`, `read`, `mail` and `cp` with an
 address there and `--host` are refused, as it would come there with this machine's login. With `hosts
-add` it makes only itself known here, and not by a name that is another host in your `~/.ssh/config`. A
+add` it makes only itself known here, and not by a name your `~/.ssh/config` has anything for, be it a user or a port alone. A
 session it starts here (`imkr new --by`, `imkr spawn`) is always for a pane on that machine, whatever
 address it names: the pane gets the reports of the agents in it. One it brings back here from a hive
 stays under its keeper only if that one is on the same machine, or if this machine has noted the same
