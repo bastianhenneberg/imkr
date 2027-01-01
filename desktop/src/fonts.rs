@@ -434,6 +434,32 @@ pub fn installed(font: &str, system: &TextSystem) -> Option<Installed> {
     (!installed.0.is_empty()).then_some(installed)
 }
 
+/// What GPUI takes for a font it does not have (`TextSystem::new`). It panics
+/// if none of these is there.
+const INSTEAD: [&str; 8] = [
+    "Helvetica",
+    "Segoe UI",
+    "Ubuntu",
+    "Adwaita Sans",
+    "Cantarell",
+    "Noto Sans",
+    "DejaVu Sans",
+    "Arial",
+];
+
+/// Whether GPUI has a font called `name`. It lists one name of each font and
+/// goes by the others too, so it is asked for one not listed: a font it does
+/// not have becomes the same as any such.
+pub fn knows(system: &TextSystem, name: &str) -> bool {
+    let listed = system.all_font_names();
+    let is_listed = |name: &str| listed.iter().any(|there| there == name);
+    if name.is_empty() || is_listed(name) {
+        return !name.is_empty();
+    }
+    let taken = |name: &str| system.resolve_font(&gpui_kit::font(name.to_owned()));
+    INSTEAD.into_iter().any(is_listed) && taken(name) != taken("no font is called this")
+}
+
 /// Reads fontconfig's list. A font goes by the first of its names GPUI
 /// `knows`.
 fn listed(said: &str, knows: impl Fn(&str) -> bool) -> Installed {

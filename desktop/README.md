@@ -29,7 +29,8 @@ before the session shows goes nowhere.
 
 ## Settings
 
-`desktop.toml` beside imkr's `config.toml`. What is wrong in it is said in the window.
+`desktop.toml` beside imkr's `config.toml`. What is wrong in it is said in the
+window, a font that is not installed too.
 
 ```toml
 font = "JetBrainsMono Nerd Font"   # else the system's monospace font

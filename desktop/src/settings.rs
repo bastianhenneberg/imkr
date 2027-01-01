@@ -36,16 +36,17 @@ pub fn path() -> Option<PathBuf> {
 }
 
 /// The settings in the file at `path`, and what in it could not be used.
-/// None at all is no problem, and a problem with one leaves the others.
-pub fn load(path: &Path) -> (Settings, Vec<String>) {
+/// None at all is no problem, and a problem with one leaves the others. A
+/// font counts only if the system `knows` it.
+pub fn load(path: &Path, knows: impl Fn(&str) -> bool) -> (Settings, Vec<String>) {
     match std::fs::read_to_string(path) {
-        Ok(text) => parse(&text),
+        Ok(text) => parse(&text, knows),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Settings::default(), Vec::new()),
         Err(e) => (Settings::default(), vec![format!("cannot be read: {e}")]),
     }
 }
 
-fn parse(text: &str) -> (Settings, Vec<String>) {
+fn parse(text: &str, knows: impl Fn(&str) -> bool) -> (Settings, Vec<String>) {
     let mut settings = Settings::default();
     let table: toml::Table = match toml::from_str(text) {
         Ok(table) => table,
@@ -55,7 +56,11 @@ fn parse(text: &str) -> (Settings, Vec<String>) {
     for (key, value) in &table {
         match key.as_str() {
             "font" => match value.as_str().map(str::trim) {
-                Some(name) if !name.is_empty() => settings.font = Some(name.to_owned()),
+                Some(name) if knows(name) => settings.font = Some(name.to_owned()),
+                Some(name) if !name.is_empty() => problems.push(format!(
+                    "font: no font here is called \"{name}\", so the system's is used. Capital \
+                     letters count."
+                )),
                 _ => problems.push("font: the name of a font, in quotes".to_owned()),
             },
             "font_size" => match number(value) {
@@ -122,7 +127,7 @@ fn monospace_of(fc_match: &mut Command) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Settings, family, load, monospace_of, parse};
+    use super::{Settings, family, load, monospace_of};
     use std::path::Path;
     use std::process::Command;
     use std::time::{Duration, Instant};
@@ -154,6 +159,20 @@ mod tests {
         assert_eq!(set, "Hack");
     }
 
+    fn parse(text: &str) -> (Settings, Vec<String>) {
+        super::parse(text, |name| name == "Victor Mono")
+    }
+
+    /// GPUI took a font for text in its place, and nothing said why the
+    /// letters ran into each other.
+    #[test]
+    fn a_font_that_is_not_there_is_said_and_left_out() {
+        let (settings, problems) = parse("font = \"Viktor Mono\"\nfont_size = 14");
+        assert_eq!((settings.font, settings.font_size), (None, 14.));
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].contains("\"Viktor Mono\""), "{problems:?}");
+    }
+
     #[test]
     fn a_setting_that_cannot_be_used_leaves_the_others() {
         let (settings, problems) = parse("font = \"Victor Mono\"\nfont_size = 14\n");
@@ -179,8 +198,8 @@ mod tests {
     #[test]
     fn no_file_is_no_problem() {
         let gone = Path::new("/nonexistent/desktop.toml");
-        assert_eq!(load(gone), (Settings::default(), Vec::new()));
-        let (_, problems) = load(Path::new("/"));
+        assert_eq!(load(gone, |_| true), (Settings::default(), Vec::new()));
+        let (_, problems) = load(Path::new("/"), |_| true);
         assert_eq!(problems.len(), 1, "a folder in its place");
     }
 }

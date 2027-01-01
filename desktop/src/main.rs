@@ -161,7 +161,8 @@ fn client(wanted: Wanted) -> Start {
 fn open(start: Start, cx: &mut App) {
     let (settings, problems) = match settings::path() {
         Some(path) => {
-            let (settings, problems) = settings::load(&path);
+            let (settings, problems) =
+                settings::load(&path, |font| fonts::knows(cx.text_system(), font));
             (settings, Some((path, problems)))
         }
         None => Default::default(),
