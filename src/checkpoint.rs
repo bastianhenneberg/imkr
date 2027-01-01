@@ -613,9 +613,38 @@ impl Restore {
             ],
         )
         .with_context(|| {
-            format!("git did not bring all files back; those from before are in {kept}")
+            format!(
+                "git did not bring all files back. The files from before: \
+                 imkr checkpoints restore {kept}"
+            )
         })?;
+        let there = self.not_removed()?;
+        ensure!(
+            there.is_empty(),
+            "these files could not be removed and are still there: {}. All others are as in {}. \
+             To undo it: imkr checkpoints restore {kept}",
+            there.join(", "),
+            self.label,
+        );
         Ok(kept)
+    }
+
+    /// The files that should be gone and are not. git only warns about one
+    /// it cannot remove, in a folder that is write-protected; a file it
+    /// cannot write is an error.
+    fn not_removed(&self) -> Result<Vec<String>> {
+        let mut there = Vec::new();
+        for entry in changed(&self.top, &self.now.tree, &self.then)? {
+            let path = Path::new(OsStr::from_bytes(&entry.path));
+            // A file or link that took the place of its folder is another.
+            let mut folders = path.ancestors().skip(1);
+            let gone = folders.any(|at| self.top.join(at).is_symlink());
+            let found = self.top.join(path).symlink_metadata();
+            if entry.gone && !gone && found.is_ok_and(|found| !found.is_dir()) {
+                there.push(crate::plain::visible(&path.to_string_lossy()));
+            }
+        }
+        Ok(there)
     }
 
     /// Keeps the files as they are, as a commit under a name not used yet.
@@ -668,6 +697,8 @@ struct Changed {
     path: Vec<u8>,
     /// New in the second one.
     new: bool,
+    /// Not in the second one.
+    gone: bool,
     /// The first holds a repository here, the second something else.
     was_repository: bool,
 }
@@ -692,6 +723,7 @@ fn changed(top: &Path, now: &str, then: &str) -> Result<Vec<Changed>> {
         found.push(Changed {
             path: path.to_vec(),
             new: *kind == b"A",
+            gone: *kind == b"D",
             // Gone is fine: git leaves a folder that is not empty.
             was_repository: was.strip_prefix(b":") == Some(REPOSITORY)
                 && *is != REPOSITORY
@@ -1275,6 +1307,32 @@ mod tests {
         repo.restore(&before).unwrap();
         assert!(repo.0.join("conf").is_symlink());
         assert_eq!(away.read("x").as_deref(), Some("elsewhere\n"));
+    }
+
+    /// git only warns about a file it cannot remove, and ends well.
+    #[test]
+    fn a_file_that_could_not_be_removed_is_said() {
+        use std::os::unix::fs::PermissionsExt;
+        let repo = Repo::new("removed");
+        repo.write("a.txt", "two\n");
+        repo.turn("api-1");
+        repo.write("a.txt", "three\n");
+        repo.write("locked/new.txt", "x\n");
+        let locked = repo.0.join("locked");
+        let mode = |m| fs::set_permissions(&locked, fs::Permissions::from_mode(m)).unwrap();
+        mode(0o555);
+        // Root writes everywhere.
+        let writes = fs::write(locked.join("probe"), "").is_ok();
+        let done = (!writes).then(|| repo.restore("1"));
+        mode(0o755);
+        let Some(done) = done else { return };
+        let error = format!("{:#}", done.unwrap_err());
+        assert!(error.contains("locked/new.txt"), "{error}");
+        assert!(error.contains("restore before-001"), "{error}");
+        // It works as said.
+        repo.restore("before-001").unwrap();
+        assert_eq!(repo.read("a.txt").as_deref(), Some("three\n"));
+        assert_eq!(repo.read("locked/new.txt").as_deref(), Some("x\n"));
     }
 
     /// Two agents of one repository end their turns at once.
