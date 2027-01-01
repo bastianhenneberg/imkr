@@ -6,17 +6,19 @@ use std::sync::mpsc::channel;
 use std::thread;
 use std::time::Duration;
 
-/// It answers in a tenth of a second. On the first start after fonts were
-/// installed it reads them all before, which takes some. Longer than this
-/// something is wrong, such as a folder of fonts on a machine that is away.
-const PATIENCE: Duration = Duration::from_secs(10);
+/// How long it may take beside the window. It answers in a tenth of a second.
+/// On the first start after fonts were installed it reads them all before,
+/// which takes some. Longer than this something is wrong, such as a folder of
+/// fonts on a machine that is away.
+pub const PATIENCE: Duration = Duration::from_secs(10);
 
-/// What `command` prints, or `None` if it cannot or takes too long.
-pub fn said(command: &mut Command) -> Option<Vec<u8>> {
-    said_within(command, PATIENCE)
-}
+/// How long it may take while there is no window yet. Reading 2400 fonts anew
+/// took 3 seconds: given up before, the window would have another font.
+pub const PATIENCE_AT_START: Duration = Duration::from_secs(5);
 
-fn said_within(command: &mut Command, patience: Duration) -> Option<Vec<u8>> {
+/// What `command` prints, or `None` if it cannot or takes longer than
+/// `patience`. It is gone afterwards.
+pub fn said_within(command: &mut Command, patience: Duration) -> Option<Vec<u8>> {
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -31,9 +33,8 @@ fn said_within(command: &mut Command, patience: Duration) -> Option<Vec<u8>> {
         let _ = tell.send(out.read_to_end(&mut said).is_ok().then_some(said));
     });
     let said = told.recv_timeout(patience).ok().flatten();
-    if said.is_none() {
-        let _ = child.kill();
-    }
+    // Also when it said all: it may have closed its output and go on.
+    let _ = child.kill();
     let _ = child.wait();
     said
 }
@@ -60,6 +61,9 @@ mod tests {
         let began = Instant::now();
         let never = shell("echo half; exec sleep 50", Duration::from_millis(300));
         assert_eq!(never, None);
+        // It said all there is, and stays.
+        let stays = shell("echo fonts; exec sleep 50 >&-", long).unwrap();
+        assert_eq!(stays, b"fonts\n");
         assert!(began.elapsed() < Duration::from_secs(30));
         assert_eq!(said_within(&mut Command::new("/nonexistent"), long), None);
     }

@@ -86,16 +86,32 @@ pub fn monospace() -> Option<String> {
     if cfg!(target_os = "macos") {
         return Some("Menlo".to_owned());
     }
-    let asked = ["--format", "%{family[0]}", "monospace"];
-    let said = fontconfig::said(Command::new("fc-match").args(asked))?;
+    monospace_of(&mut Command::new("fc-match"))
+}
+
+fn monospace_of(fc_match: &mut Command) -> Option<String> {
+    let asked = fc_match.args(["--format", "%{family[0]}", "monospace"]);
+    let said = fontconfig::said_within(asked, fontconfig::PATIENCE_AT_START)?;
     let name = String::from_utf8(said).ok()?;
     Some(name.trim().to_owned()).filter(|name| !name.is_empty())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Settings, load, parse};
+    use super::{Settings, load, monospace_of, parse};
     use std::path::Path;
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+
+    /// There is no window before it is answered.
+    #[test]
+    fn the_monospace_font_is_not_waited_for_long() {
+        let answer = |script: &str| monospace_of(Command::new("/bin/sh").args(["-c", script]));
+        assert_eq!(answer("echo Mono").as_deref(), Some("Mono"));
+        let began = Instant::now();
+        assert_eq!(answer("exec sleep 50"), None);
+        assert!(began.elapsed() < Duration::from_secs(8));
+    }
 
     #[test]
     fn a_setting_that_cannot_be_used_leaves_the_others() {
