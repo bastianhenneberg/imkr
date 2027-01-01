@@ -334,8 +334,14 @@ pub fn works_unasked(screen: &crate::term::Parser) -> bool {
 
 /// `imkr explain`'s reason for an agent whose hooks reported `reported`
 /// and that is shown `state`: the hooks win unless its screen says
-/// otherwise (`agent::past_its_turn`).
-fn hooks_why(reported: AgentState, state: Option<AgentState>) -> String {
+/// otherwise (`agent::past_its_turn`). `ended_unsaid`: its screen did already
+/// (`Pane::end_question`).
+fn hooks_why(reported: AgentState, state: Option<AgentState>, ended_unsaid: bool) -> String {
+    if ended_unsaid && state == Some(AgentState::Idle) {
+        return "its hooks reported blocked (`imkr status`), but its input line is empty and no \
+                dialog is open: idle"
+            .into();
+    }
     let said = format!("its hooks reported {} (`imkr status`)", reported.name());
     match state {
         Some(AgentState::Working) if reported != AgentState::Working => {
@@ -459,9 +465,11 @@ pub struct Pane {
     shell: Arc<Mutex<Shell>>,
     /// The agent state the program reported with `imkr status`.
     pub reported: Option<AgentState>,
-    /// Since when its agent, blocked by what its hooks said, is seen at its
-    /// input line with no dialog (`App::watch_input_lines`).
-    pub at_input_since: Option<Instant>,
+    /// Since when its agent, blocked by what its hooks said, is seen with
+    /// nothing open and nothing begun (`App::end_questions`).
+    pub rests_since: Option<Instant>,
+    /// It is not its hooks that said idle, but its screen (`end_question`).
+    pub ended_unsaid: bool,
     /// How often the agent has said it took an input line (its
     /// `UserPromptSubmit` hook). Counts up only; the one proof that what
     /// imkr typed here really went off.
@@ -962,7 +970,8 @@ impl Pane {
             links: Arc::new(Mutex::new(Vec::new())),
             shell: Arc::new(Mutex::new(Shell::default())),
             reported: None,
-            at_input_since: None,
+            rests_since: None,
+            ended_unsaid: false,
             failure: None,
             session: None,
             session_reports: 0,
@@ -1386,6 +1395,14 @@ impl Pane {
         })
     }
 
+    /// The question its hooks told of is over, and none of them said so: what
+    /// they reported last counts no more.
+    pub fn end_question(&mut self) {
+        self.reported = Some(AgentState::Idle);
+        self.ended_unsaid = true;
+        self.rests_since = None;
+    }
+
     /// What the agent in this pane is doing, `None` without an agent.
     pub fn agent_state(&self) -> Option<AgentState> {
         if let Some((_, state)) = self.remote_agent() {
@@ -1486,7 +1503,7 @@ impl Pane {
         } else if found.as_ref().is_some_and(|(name, _)| name == "codex") && phrase.is_some() {
             "Codex shows live dialog controls: blocked, including while redrawing".to_owned()
         } else if let Some(reported) = self.reported {
-            hooks_why(reported, state)
+            hooks_why(reported, state, self.ended_unsaid)
         } else if found.is_none() {
             let name = argv[0].rsplit('/').next().unwrap_or(&argv[0]);
             format!(
@@ -3192,12 +3209,12 @@ pub(crate) mod tests {
     #[test]
     fn explain_says_when_the_screen_beats_the_hooks() {
         assert_eq!(
-            hooks_why(AgentState::Blocked, Some(AgentState::Working)),
+            hooks_why(AgentState::Blocked, Some(AgentState::Working), false),
             "its hooks reported blocked (`imkr status`), but its spinner runs above its \
              input line: working"
         );
         assert_eq!(
-            hooks_why(AgentState::Idle, Some(AgentState::Background)),
+            hooks_why(AgentState::Idle, Some(AgentState::Background), false),
             "its hooks reported idle (`imkr status`), but it names jobs of its own still \
              running: background"
         );
@@ -3205,8 +3222,13 @@ pub(crate) mod tests {
             (AgentState::Blocked, AgentState::Blocked),
             (AgentState::Working, AgentState::Working),
         ] {
-            assert!(hooks_why(reported, Some(state)).ends_with(", that wins"));
+            assert!(hooks_why(reported, Some(state), false).ends_with(", that wins"));
         }
+        assert_eq!(
+            hooks_why(AgentState::Idle, Some(AgentState::Idle), true),
+            "its hooks reported blocked (`imkr status`), but its input line is empty and no \
+             dialog is open: idle"
+        );
     }
 
     /// Bug #1820, with Claude Code 2.1.341's own screens at 120 columns.

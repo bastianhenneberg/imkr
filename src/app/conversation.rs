@@ -1,7 +1,6 @@
 //! Answering `Request::Conversation`.
 
 use std::thread;
-use std::time::{Duration, Instant};
 
 use anyhow::Result;
 
@@ -12,20 +11,7 @@ use crate::layout::PaneId;
 use crate::pane::{Pane, input_box};
 use crate::plain;
 
-/// How long an agent is seen at its input line before it waits no more though
-/// its hooks said so: they tell of a question before its dialog comes up.
-const ANSWERED_AFTER: Duration = Duration::from_secs(2);
-
 impl App {
-    /// Notes since when each agent that waits, as its hooks have it, is at its
-    /// input line again. Esc ends a question of Claude Code and no hook says so.
-    pub(super) fn watch_input_lines(&mut self, now: Instant) {
-        for pane in self.panes.values_mut() {
-            let back = pane.reported == Some(AgentState::Blocked) && at_input_line(pane);
-            pane.at_input_since = back.then(|| pane.at_input_since.unwrap_or(now));
-        }
-    }
-
     /// Whether the agent in `pane` waits for the user, as its conversation
     /// tells it (`converse`).
     pub(super) fn waits(&self, pane: PaneId) -> bool {
@@ -109,22 +95,12 @@ fn shows_input_line(pane: &Pane) -> bool {
     input_standing(input_box(&screen), program.as_deref(), &screen).is_some()
 }
 
-/// Whether the agent in `pane` stands at its input line with no dialog. Of an
-/// agent whose dialogs imkr does not know that cannot be told.
-fn at_input_line(pane: &Pane) -> bool {
-    let program = pane.program();
-    agent::dialogs_known(program.as_deref())
-        && !agent::in_dialog(program.as_deref(), &pane.screen())
-        && shows_input_line(pane)
-}
-
 /// The state of the agent in `pane`, and what it waits for if its dialog
 /// proves it. Its hooks told of `state`, but a dialog on the screen outweighs
 /// them (#2099): of two helper agents one asks and the other goes on, or the
 /// agent itself stops, and no hook says that the first waits still. Whoever
 /// shows a conversation does not show that dialog, and a key from there
-/// would answer it unseen. The other way round one that is back at its input
-/// line for a while (`ANSWERED_AFTER`) waits for nothing.
+/// would answer it unseen. So does a menu the user opened there.
 fn at_its_dialog(pane: &Pane, state: Option<AgentState>) -> (Option<AgentState>, Option<&Asks>) {
     // No agent, no dialog of one.
     if state.is_none() {
@@ -136,14 +112,7 @@ fn at_its_dialog(pane: &Pane, state: Option<AgentState>) -> (Option<AgentState>,
     if asks.is_some() || agent::in_dialog(program.as_deref(), &screen) {
         return (Some(AgentState::Blocked), asks);
     }
-    drop(screen);
-    let answered = state == Some(AgentState::Blocked)
-        && at_input_line(pane)
-        && (pane.at_input_since).is_some_and(|since| since.elapsed() >= ANSWERED_AFTER);
-    (
-        state.map(|s| if answered { AgentState::Idle } else { s }),
-        None,
-    )
+    (state, None)
 }
 
 /// What the agent in `pane` waits for, if its dialog proves it.
@@ -243,6 +212,7 @@ mod tests {
     use crate::protocol::{MailWhat, Request, ServerMsg};
     use std::os::unix::net::UnixStream;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
 
     /// An app with a stand-in agent in pane 7 that ended a turn, as its
     /// transcript has it but not its screen.
@@ -566,9 +536,10 @@ mod tests {
             let pane = app.panes.get_mut(&7).unwrap();
             pane.reported = Some(AgentState::Blocked);
             pane.show(format!("\x1b[2J\x1b[H{rule}\r\n❯ \r\n{rule}").as_bytes());
-            app.agents.insert(7, (AgentState::Blocked, Instant::now()));
-            app.watch_input_lines(ago(3));
-            assert_eq!(app.waits(7), name == "aider", "{name}");
+            app.end_questions(ago(3));
+            app.end_questions(Instant::now());
+            let open = app.panes[&7].reported == Some(AgentState::Blocked);
+            assert_eq!(open, name == "aider", "{name}");
         }
     }
 
@@ -627,68 +598,26 @@ mod tests {
         assert_eq!(typed(&mut app, true), [Ok(()), Ok(())]);
     }
 
-    /// Esc ends a question of Claude Code and no hook says so: back at its
-    /// input line it waits no more, but not at once, as the hook of a
-    /// question comes before its dialog.
+    /// The pane tells when a question is over (`App::end_questions`); the
+    /// conversation goes by it, and a dialog there waits all the same.
     #[test]
-    fn an_agent_back_at_its_input_line_waits_no_more_after_a_while() {
+    fn a_question_that_is_over_leaves_the_conversation_free() {
         let (mut app, _events) = App::for_test();
         let line = "─".repeat(40);
         let input = format!("\x1b[2J\x1b[H* Ready\r\n{line}\r\n❯ \r\n{line}");
         let command = "touch sub-one.txt";
-        let pane = blocked_on(bash(command), input.as_bytes());
+        let mut pane = blocked_on(bash(command), input.as_bytes());
+        pane.reported = Some(AgentState::Blocked);
         app.panes.insert(7, pane);
-        let hook = |app: &mut App| {
-            app.request(Request::Status {
-                pane: 7,
-                state: Some(AgentState::Blocked),
-                session: None,
-                transcript: None,
-                reason: None,
-                event: Some("PermissionRequest".into()),
-                prompt: None,
-                agent: Some("claude".into()),
-                asks: None,
-                turn: None,
-            })
-            .unwrap();
-            app.agents.insert(7, (AgentState::Blocked, Instant::now()));
-        };
-        let state = |app: &mut App| asked(app, 7).unwrap().state.unwrap();
-        hook(&mut app);
-        app.watch_input_lines(ago(1));
+        app.update_agents();
         assert!(app.waits(7), "its dialog may come up yet");
-        // Seen there since three seconds, each look in between included.
-        hook(&mut app);
-        for seconds in [3, 2, 1] {
-            app.watch_input_lines(ago(seconds));
-        }
+        app.panes.get_mut(&7).unwrap().rests_since = Some(ago(3));
+        app.update_agents();
         assert!(!app.waits(7));
-        assert_eq!(state(&mut app), "idle");
+        assert_eq!(asked(&mut app, 7).unwrap().state.unwrap(), "idle");
         assert_eq!(typed(&mut app, true), [Ok(()), Ok(())]);
-        // The next question, and its dialog, which ends the time there.
-        hook(&mut app);
-        assert!(app.waits(7), "the next one waits at once");
-        app.watch_input_lines(ago(3));
         app.panes.get_mut(&7).unwrap().show(&dialog(command));
-        assert!(
-            app.waits(7),
-            "a dialog waits however long it was at its line"
-        );
-        app.watch_input_lines(ago(3));
-        app.panes.get_mut(&7).unwrap().show(input.as_bytes());
-        assert!(app.waits(7));
-        // A menu under the input line ends the time there too.
-        let menu = format!("{input}\r\n ❯ 1. Yes\r\n   2. No\r\n Esc to cancel");
-        app.panes.get_mut(&7).unwrap().show(menu.as_bytes());
-        assert!(shows_input_line(&app.panes[&7]));
-        app.watch_input_lines(ago(3));
-        app.panes.get_mut(&7).unwrap().show(input.as_bytes());
-        assert!(app.waits(7));
-        // Neither dialog nor input line in sight: nothing is known.
-        app.panes.get_mut(&7).unwrap().show(b"\x1b[2J\x1b[H?");
-        app.watch_input_lines(ago(3));
-        assert!(app.waits(7));
+        assert!(app.waits(7), "a dialog waits however long it was at rest");
     }
 
     /// A question of an MCP server in Claude Code 2.1.357, in a pane of 8

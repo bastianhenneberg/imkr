@@ -9,11 +9,33 @@ use crate::agent::{self, AgentState};
 use crate::config::Notifications;
 use crate::layout::{Axis, PaneId};
 use crate::menu;
+use crate::pane::{Pane, input_box, shows_working};
 use crate::protocol::{self, RenameTarget, Request};
 
 use super::{
-    AgentStart, App, INBOX_LINES, Mode, Place, digit_char, imkr_path, set_account, unix_now,
+    AgentStart, App, INBOX_LINES, Mode, Place, digit_char, imkr_path, input_standing, set_account,
+    unix_now,
 };
+
+/// How long an agent its hooks called blocked is seen at rest (`at_rest`)
+/// before its question is over. Claude Code 2.1.233 and Codex 0.175 hold a
+/// dialog back while the user types; it came up to 1.7 s after the last key.
+pub(super) const OVER_AFTER: Duration = Duration::from_millis(2500);
+
+/// Whether nothing is open and nothing begun in `pane`: the input line of its
+/// agent is in sight and empty, with no dialog, and no turn runs. Text in it
+/// says nothing: an agent may hold its dialog back for that. Nor can it be told
+/// of an agent whose dialogs imkr does not know.
+fn at_rest(pane: &Pane) -> bool {
+    let program = pane.program();
+    let program = program.as_deref();
+    let screen = pane.screen();
+    agent::dialogs_known(program)
+        && input_standing(input_box(&screen), program, &screen).is_some_and(|line| line.is_empty())
+        && !agent::in_dialog(program, &screen)
+        && !shows_working(&screen)
+        && !(program == Some("codex") && agent::codex_works(&screen))
+}
 
 /// Whether an agent that was `was` and is `now` has finished: quiet after
 /// work. One that waited for a job in the background finishes only when
@@ -36,6 +58,28 @@ fn on_path(program: &str) -> bool {
 }
 
 impl App {
+    /// Ends the questions that are over though no hook says so: Esc takes a
+    /// dialog of Claude Code or Codex away, and nothing is told of it until the
+    /// next prompt. Everything that shows or asks an agent's state goes by what
+    /// its pane has as reported, so it is put right there.
+    ///
+    /// A dialog comes up after its hook, and late while somebody types. So the
+    /// agent has to be `at_rest` for `OVER_AFTER` without a break, and nothing
+    /// may have gone into its pane in that time.
+    pub(super) fn end_questions(&mut self, now: Instant) {
+        for pane in self.panes.values_mut() {
+            if pane.reported != Some(AgentState::Blocked) || !at_rest(pane) {
+                pane.rests_since = None;
+                continue;
+            }
+            let seen = *pane.rests_since.get_or_insert(now);
+            let since = pane.touched().map_or(seen, |touched| seen.max(touched));
+            if now.saturating_duration_since(since) >= OVER_AFTER {
+                pane.end_question();
+            }
+        }
+    }
+
     /// See `Request::CodexTurn`.
     pub(super) fn codex_turn(
         &mut self,
@@ -90,6 +134,7 @@ impl App {
             self.carried.clear();
             self.carried_until = None;
         }
+        self.end_questions(now);
         let mut seen = HashMap::new();
         for (&id, pane) in &self.panes {
             let Some(state) = pane.agent_state() else {
@@ -112,7 +157,6 @@ impl App {
             let working = seen.get(id).is_some_and(|(s, _)| *s == AgentState::Working);
             pane.codex.expire(working, unix_now());
         }
-        self.watch_input_lines(now);
         if self.config.notifications == Notifications::System {
             let live: HashSet<_> = self
                 .panes
@@ -532,7 +576,187 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use super::super::mail::mail_hold;
     use super::*;
+
+    fn ago(millis: u64) -> Instant {
+        Instant::now()
+            .checked_sub(Duration::from_millis(millis))
+            .unwrap()
+    }
+
+    /// An app with an agent in pane 7 that shows `screen` in `cols` columns,
+    /// its hooks having said blocked. It runs as `program`.
+    fn blocked_at(program: &str, cols: u16, screen: &str) -> App {
+        static MADE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let made = MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let folder = crate::testdir::root().join(format!("agent-blocked-{made}"));
+        std::fs::create_dir_all(&folder).unwrap();
+        let script = folder.join(program);
+        std::fs::write(&script, "read x\n").unwrap();
+        let (rule, log) = ("─".repeat(40), folder.join("log"));
+        let run = format!(
+            "printf '{rule}\\n❯ \\n{rule}\\n'; : > '{}'; exec sh '{}'",
+            log.display(),
+            script.display()
+        );
+        let mut pane = super::super::tests::running(run, &log);
+        let until = Instant::now() + Duration::from_secs(10);
+        while !pane
+            .foreground_argv()
+            .iter()
+            .any(|arg| arg.ends_with(program))
+        {
+            assert!(Instant::now() < until, "{program} never ran");
+            thread::sleep(Duration::from_millis(10));
+        }
+        pane.resize(40, cols).unwrap();
+        show(&pane, screen);
+        let (mut app, _events) = App::for_test();
+        app.ws = crate::workspace::Workspace::new(7);
+        app.panes.insert(7, pane);
+        hook(&mut app, program, AgentState::Blocked);
+        app
+    }
+
+    /// Draws `screen` afresh, the cursor in the last input line there.
+    fn show(pane: &Pane, screen: &str) {
+        let rows: Vec<&str> = screen.trim_end().lines().collect();
+        let line = rows
+            .iter()
+            .rposition(|row| row.starts_with(['›', '❯']))
+            .map_or(1, |row| row + 1);
+        let hint = "Ask Codex to do anything";
+        let rows = rows
+            .join("\r\n")
+            .replace(hint, &format!("\x1b[2m{hint}\x1b[22m"));
+        pane.show(format!("\x1b[?2004h\x1b[2J\x1b[H{rows}\x1b[{line};3H").as_bytes());
+    }
+
+    fn hook(app: &mut App, agent: &str, state: AgentState) {
+        app.request(Request::Status {
+            pane: 7,
+            state: Some(state),
+            session: None,
+            transcript: None,
+            reason: None,
+            event: None,
+            prompt: None,
+            agent: Some(agent.into()),
+            asks: None,
+            turn: None,
+        })
+        .unwrap();
+    }
+
+    /// The state in the list: of `imkr agents`, the phone, other machines. The
+    /// sidebar and the inbox have the same (`shown_state`).
+    fn listed(app: &mut App) -> String {
+        app.update_agents();
+        let listed = app.list()[0]["state"].as_str().unwrap().to_owned();
+        assert_eq!(app.shown_state(7).unwrap().name(), listed);
+        listed
+    }
+
+    fn input_line(written: &str) -> String {
+        let line = "─".repeat(40);
+        format!("● Interrupted\n\n{line}\n❯ {written}\n{line}\n  ? for shortcuts")
+    }
+
+    /// Looked at twice, the first time `millis` ago.
+    fn listed_after(app: &mut App, millis: u64) -> String {
+        app.panes.get_mut(&7).unwrap().rests_since = None;
+        app.end_questions(ago(millis));
+        listed(app)
+    }
+
+    /// Esc ends a question and no hook says so (#12321).
+    #[test]
+    fn a_question_ended_with_esc_is_over_in_every_list() {
+        let interrupted = include_str!("../fixtures/codex-0.175.0/interrupted-200.txt");
+        for (program, cols, screen) in [
+            ("claude", 80, &*input_line("")),
+            ("codex", 200, interrupted),
+        ] {
+            let mut app = blocked_at(program, cols, screen);
+            assert_eq!(listed(&mut app), "blocked", "{program}: not at once");
+            let held = |app: &App| mail_hold(false, false, false, app.agent_now(7), true);
+            assert_eq!(held(&app), Some("asking something"), "{program}");
+            assert_eq!(listed_after(&mut app, 2600), "idle", "{program}");
+            assert_eq!(held(&app), None, "{program}");
+            let why = app.panes[&7].explain()["why"].to_string();
+            assert!(why.contains("no dialog is open"), "{program}: {why}");
+            // The next question begins anew.
+            hook(&mut app, program, AgentState::Blocked);
+            assert_eq!(listed_after(&mut app, 2000), "blocked", "{program}");
+        }
+    }
+
+    /// A dialog comes up after its hook, and later still while the user types.
+    #[test]
+    fn a_question_that_may_come_up_yet_is_not_over() {
+        macro_rules! held {
+            ($name:literal) => {
+                include_str!(concat!("../fixtures/claude-2.1.358/held-", $name, ".txt"))
+            };
+        }
+        let working = input_line("").replace("● Interrupted", "✢ Pondering… (6s · thinking)");
+        for (program, cols, screen) in [
+            ("claude", 120, held!("command")),
+            ("claude", 120, held!("command-low")),
+            ("claude", 120, held!("command-narrow")),
+            ("claude", 120, held!("question")),
+            ("claude", 120, held!("file")),
+            (
+                "claude",
+                120,
+                include_str!("../fixtures/claude-2.1.357/mcp-low.txt"),
+            ),
+            // Claude Code 2.1.233 shows nothing of a dialog it holds back.
+            ("claude", 80, &*input_line("a line begun")),
+            ("claude", 80, "no input line in sight"),
+            ("aider", 80, &input_line("")),
+            // Nor does Codex, whose turn runs on.
+            (
+                "codex",
+                30,
+                include_str!("../fixtures/codex-0.175.0/draft-30.txt"),
+            ),
+            (
+                "codex",
+                200,
+                include_str!("../fixtures/codex-0.175.0/idle-draft-200.txt"),
+            ),
+            (
+                "codex",
+                200,
+                include_str!("../fixtures/codex-0.175.0/pause-200.txt"),
+            ),
+        ] {
+            let mut app = blocked_at(program, cols, screen);
+            assert_eq!(
+                listed_after(&mut app, 60_000),
+                "blocked",
+                "{program}: {screen}"
+            );
+        }
+        // It works: the spinner says so, and with it gone the question is open.
+        let mut app = blocked_at("claude", 80, &working);
+        assert_eq!(listed_after(&mut app, 60_000), "working");
+        show(&app.panes[&7], &input_line(""));
+        assert_eq!(listed(&mut app), "blocked");
+        // Deleted again: the dialog comes up a moment after the last key.
+        let mut app = blocked_at("claude", 80, &input_line(""));
+        app.panes.get_mut(&7).unwrap().write(b"\x7f").unwrap();
+        assert_eq!(listed_after(&mut app, 60_000), "blocked");
+        // What was seen in between ends the time too.
+        let mut app = blocked_at("claude", 80, &input_line(""));
+        app.end_questions(ago(60_000));
+        show(&app.panes[&7], held!("command"));
+        app.end_questions(ago(50_000));
+        show(&app.panes[&7], &input_line(""));
+        assert_eq!(listed(&mut app), "blocked");
+    }
 
     /// A tool server of a Codex names no session: another Codex's turn, of
     /// another account say, is not taken for its own.

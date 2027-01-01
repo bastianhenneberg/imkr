@@ -1004,7 +1004,10 @@ pub(crate) mod tests {
         let says = "Send or clear your message to answer · ctrl+s to stash";
         for text in [
             format!("● {says}\n\n✻ Worked for 3s\n\n{}", input("")),
-            format!("● {says}, and then much more of the answer that comes\n\n{}", input("")),
+            format!(
+                "● {says}, and then much more of the answer that comes\n\n{}",
+                input("")
+            ),
             format!("● Ready\n\n{}", input(says)),
             format!("● {says}"),
         ] {
