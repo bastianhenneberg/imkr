@@ -974,7 +974,11 @@ pub fn settle() -> Vec<String> {
         let same =
             |n: &String| !entry.id.is_empty() && ids.get(n).is_some_and(|h| h.id == entry.id);
         if entry.removed {
-            for name in remembered.iter().filter(|n| **n == entry.name || same(n)) {
+            let stands_for = |n: &str| ids.get(n).map_or("", |h| h.id.as_str());
+            for name in remembered
+                .iter()
+                .filter(|n| goes_with(entry, n, stands_for(n), &entries))
+            {
                 drop_host(name);
             }
             continue;
@@ -1154,6 +1158,16 @@ fn note_host_keys(address: &str, keys: &[String]) {
 
 /// Takes `name` out of the hosts here, with its address, without a new
 /// removal in the register (it came from there).
+/// Whether the host `name`, which the machine `id` answered as (empty if none
+/// did yet), goes out with the removed `entry`. Not when another machine has
+/// that name by now, as one installed anew and paired again does.
+fn goes_with(entry: &Entry, name: &str, id: &str, entries: &[Entry]) -> bool {
+    if !entry.id.is_empty() && !id.is_empty() {
+        return entry.id == id;
+    }
+    entry.name == name && !entries.iter().any(|e| !e.removed && e.name == name)
+}
+
 fn drop_host(name: &str) {
     crate::client::forget_host(name);
     forget_id(name);
@@ -1407,6 +1421,27 @@ mod tests {
             Word::Login("other")
         ));
         assert!(!merge(&mut mine, &[renamed], Word::Login("other")));
+    }
+
+    #[test]
+    fn a_host_goes_with_its_own_machine_only() {
+        let mut old = entry("carol", "c1", 10);
+        old.take_out(20);
+        let (new, other) = (entry("carol", "c2", 30), entry("beta", "b1", 10));
+        let alone = [old.clone(), other.clone()];
+        let anew = [old.clone(), other, new];
+        assert!(goes_with(&old, "carol", "c1", &anew));
+        assert!(goes_with(&old, "under another name", "c1", &anew));
+        assert!(!goes_with(&old, "carol", "c2", &anew));
+        assert!(!goes_with(&old, "carol", "c2", &alone), "not in yet");
+        assert!(!goes_with(&old, "beta", "b1", &anew));
+        // No machine answered as that host yet.
+        assert!(goes_with(&old, "carol", "", &alone));
+        assert!(!goes_with(&old, "carol", "", &anew));
+        // Taken out by a name alone.
+        old.id.clear();
+        assert!(goes_with(&old, "carol", "c1", &alone));
+        assert!(!goes_with(&old, "carol", "c2", &anew));
     }
 
     #[test]

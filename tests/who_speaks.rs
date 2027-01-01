@@ -5,7 +5,7 @@
 use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -21,13 +21,33 @@ impl World {
     /// `far` answers with no session, and once with the outbox in the file
     /// `outbox`.
     fn new(name: &str, env: &[(&str, &str)]) -> World {
-        World::beside(name, env, &[])
+        World::with(name, env, |_| {})
     }
 
     /// The same, with machines called `names` in the register besides. If one
     /// is called `far`, the host of that name is reached where the register
     /// says.
     fn beside(name: &str, env: &[(&str, &str)], names: &[&str]) -> World {
+        World::with(name, env, |dir| {
+            let state = dir.join("state/imkr");
+            let file = state.join("machines/register.json");
+            let text = std::fs::read_to_string(&file).unwrap();
+            let mut register: Vec<serde_json::Value> = serde_json::from_str(&text).unwrap();
+            for (n, name) in names.iter().enumerate() {
+                let id = format!("{n:032}");
+                register.push(serde_json::json!({ "name": name, "id": id, "at": 1 }));
+            }
+            std::fs::write(file, serde_json::to_string(&register).unwrap()).unwrap();
+            if names.contains(&"far") {
+                let routes = serde_json::json!({ "far": { "address": "100.64.0.9" } });
+                std::fs::write(state.join("host-routes.json"), routes.to_string()).unwrap();
+            }
+        })
+    }
+
+    /// The same, with the files `prepare` changes before the server starts.
+    /// The machine `bob` is never reached.
+    fn with(name: &str, env: &[(&str, &str)], prepare: impl FnOnce(&Path)) -> World {
         // Short, as it holds the socket.
         let dir = PathBuf::from(format!("/tmp/imkr-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -38,7 +58,8 @@ impl World {
         std::fs::set_permissions(dir.join("run"), mode(0o700)).unwrap();
         let outbox = dir.join("outbox").display().to_string();
         let ssh = format!(
-            "[ \"$1\" = -G ] && {{ echo \"hostname far\"; exit 0; }}\nfor asked; do :; done\n\
+            "[ \"$1\" = -G ] && {{ echo \"hostname far\"; exit 0; }}\n\
+             case \" $* \" in *\" bob \"*) exit 255;; esac\nfor asked; do :; done\n\
              case \"$asked\" in\n\
              *outbox*returned*) cat >> {outbox}.returned;;\n\
              *outbox*) mv {outbox} {outbox}.taken 2>/dev/null && cat {outbox}.taken;;\n\
@@ -54,22 +75,16 @@ impl World {
             "name = \"here\"\nnotifications = \"off\"\nhosts = [\"far\"]\nbrain_inbox = false\n",
         )
         .unwrap();
-        let mut register = vec![
-            serde_json::json!({ "name": "bob", "id": BOB, "at": 1 }),
-            serde_json::json!({ "name": "laptop", "id": "c".repeat(32), "at": 1 }),
-        ];
-        for (n, name) in names.iter().enumerate() {
-            register.push(serde_json::json!({ "name": name, "id": format!("{n:032}"), "at": 1 }));
-        }
+        let register = serde_json::json!([
+            { "name": "bob", "id": BOB, "at": 1 },
+            { "name": "laptop", "id": "c".repeat(32), "at": 1 },
+        ]);
         // What `far` answered last: the id of `laptop`, as its own.
         let ids = serde_json::json!({ "far": { "id": "c".repeat(32) } });
-        if names.contains(&"far") {
-            let routes = serde_json::json!({ "far": { "address": "100.64.0.9" } });
-            std::fs::write(dir.join("state/imkr/host-routes.json"), routes.to_string()).unwrap();
-        }
         std::fs::write(dir.join("state/imkr/machines/ids.json"), ids.to_string()).unwrap();
         let register_file = dir.join("state/imkr/machines/register.json");
-        std::fs::write(register_file, serde_json::to_string(&register).unwrap()).unwrap();
+        std::fs::write(register_file, register.to_string()).unwrap();
+        prepare(&dir);
         for tool in ["notify-send", "ssh"] {
             let found = command(&dir, "sh")
                 .args(["-c", "command -v $0", tool])
@@ -350,4 +365,31 @@ fn a_session_too_old_for_the_note_still_does_not_get_the_message() {
     assert!(!world.imkr(&["mail"]).contains("the user at far"));
     let log = std::fs::read_to_string(world.dir.join("log")).unwrap();
     assert!(log.contains("its session could not note it"), "{log}");
+}
+
+/// A machine installed anew, its old self taken out and paired again, was
+/// dropped within a minute, and with it that it had proved its address.
+#[test]
+fn a_machine_taken_out_leaves_the_host_to_the_one_that_has_its_name() {
+    let anew = "e".repeat(32);
+    let world = World::with("taken", &[], |dir| {
+        let state = dir.join("state/imkr");
+        let register = serde_json::json!([
+            { "name": "bob", "id": BOB, "at": 1, "removed": true },
+            { "name": "bob", "id": anew, "at": 2 },
+            { "name": "gone", "id": "a".repeat(32), "at": 1, "removed": true },
+        ]);
+        std::fs::write(state.join("machines/register.json"), register.to_string()).unwrap();
+        let ids = serde_json::json!({ "bob": { "id": anew, "paired": "100.64.0.2" } });
+        std::fs::write(state.join("machines/ids.json"), ids.to_string()).unwrap();
+        std::fs::write(state.join("hosts"), "bob\ngone\n").unwrap();
+    });
+    let state = world.dir.join("state/imkr");
+    let hosts = || std::fs::read_to_string(state.join("hosts")).unwrap();
+    until("the server has looked at the register", || {
+        !hosts().contains("gone")
+    });
+    assert!(hosts().contains("bob"), "{}", hosts());
+    let ids = std::fs::read_to_string(state.join("machines/ids.json")).unwrap();
+    assert!(ids.contains("100.64.0.2"), "{ids}");
 }

@@ -36,6 +36,8 @@
   the sender's pane or sessions say so. Both machines need this version.
 - A machine installed anew could not be paired under its old name, not even after `imkr hosts rm`. Now
   it can once the old one is out. A name that another machine has here is refused in any spelling.
+- A machine taken out of the register took the host of its name along, also when another machine had the
+  name by then, such as the same one installed anew and paired again.
 - A `config.toml` that cannot be read, such as one that is not UTF-8, passed for no config at all, and the
   next change in the settings menu wrote the defaults over it (#2077). imkr now says so and never
   saves over such a file; reloading it keeps the settings that apply. `imkr account add`, `rename`,
