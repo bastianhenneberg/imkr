@@ -1,21 +1,35 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
-use crate::graphics::Placement;
+use crate::graphics::{PaneGraphics, Placement, Transmission};
 use crate::layout::PaneId;
 use crate::locks::Recover;
 use crate::protocol::Caps;
 
-use super::{App, Client, Mode, Placements, pane_inner, placements};
+use super::{App, Mode, Placements, pane_inner};
 
 /// What the panes' programs show as images, all of one moment.
 #[derive(Default)]
 pub(super) struct ImagesNow {
-    /// The data that is new since the last look, for every client that
-    /// shows images: see `Client::keep_images`.
-    pub(super) fresh: Vec<u8>,
-    /// All the data kept, if it was asked for.
-    every: Vec<u8>,
+    /// The images that are new since the last look, for every client that
+    /// shows images: see `ImageFeed::take_in`.
+    pub(super) fresh: Vec<Arc<Transmission>>,
+    /// The images kept for clients that have none of them.
+    pub(super) kept: Vec<Arc<Transmission>>,
+    /// Every image a program can still show, the others are gone. Only if
+    /// some may have gone since the last look.
+    pub(super) known: Option<HashSet<u32>>,
     placements: HashMap<PaneId, Vec<Placement>>,
+}
+
+impl ImagesNow {
+    /// Takes in the images of one pane, but for where they are. Whether
+    /// some of it may be gone.
+    pub(super) fn add(&mut self, graphics: &mut PaneGraphics) -> bool {
+        self.fresh.append(&mut graphics.fresh);
+        self.kept.extend(graphics.kept.iter().cloned());
+        std::mem::take(&mut graphics.dropped)
+    }
 }
 
 impl App {
@@ -54,47 +68,32 @@ impl App {
         }
     }
 
-    /// The panes' images as they are now, with `every` for a client that
-    /// needs all of them again.
-    pub(super) fn images_now(&self, every: bool) -> ImagesNow {
+    /// The panes' images as they are now.
+    pub(super) fn images_now(&mut self) -> ImagesNow {
         let mut now = ImagesNow::default();
+        let panes: BTreeSet<PaneId> = self.panes.keys().copied().collect();
+        let before = std::mem::replace(&mut self.looked_at, panes);
+        let mut dropped = !before.is_subset(&self.looked_at);
         for (&id, pane) in &self.panes {
             // Locked once for all of it: the pane's reader takes images in
             // meanwhile, and one whose data came after its place, or twice,
             // would not be seen.
             let mut graphics = pane.graphics.lock_ok();
-            if every {
-                let sent = graphics.sent();
-                sent.for_each(|c| now.every.extend_from_slice(c));
-            }
-            let fresh = graphics.outbox.drain(..);
-            fresh.for_each(|c| now.fresh.extend_from_slice(&c));
+            dropped |= now.add(&mut graphics);
             now.placements.insert(id, graphics.placements.clone());
+        }
+        if dropped {
+            // What comes or goes meanwhile is seen with the next look.
+            let panes = self.panes.values();
+            now.known = Some(panes.flat_map(|p| p.graphics.lock_ok().known()).collect());
         }
         now
     }
 
-    /// What `client` needs for the images after a frame: the data it was
-    /// not sent yet, or every image, and where they go in the shown window.
-    pub(super) fn images_for(&self, client: &mut Client, now: &ImagesNow) -> Vec<u8> {
-        let mut out = std::mem::take(&mut client.images);
-        if std::mem::take(&mut client.resend_images) {
-            // An image sent again loses its places, so they go first.
-            let shown = std::mem::take(&mut client.shown_images);
-            out.clear();
-            placements(&mut out, &shown, &Placements::new());
-            out.extend_from_slice(&now.every);
-        }
-        let wanted = self.image_places(now);
-        placements(&mut out, &client.shown_images, &wanted);
-        client.shown_images = wanted;
-        out
-    }
-
-    /// Where the images of the shown window go, see `placements`. Images
-    /// show only in panes nothing is drawn over.
-    fn image_places(&self, now: &ImagesNow) -> Placements {
-        let mut wanted: Placements = HashMap::new();
+    /// Where the images of the shown window go. Images show only in panes
+    /// nothing is drawn over.
+    pub(super) fn image_places(&self, now: &ImagesNow) -> Placements {
+        let mut wanted = Placements::new();
         // Nothing may be drawn over them, a popup included.
         let quiet = matches!(self.mode, Mode::Normal | Mode::Repeat(..) | Mode::Copy)
             && self.shown_popup().is_none();
@@ -115,7 +114,7 @@ impl App {
                     let row = i64::try_from(p.row).unwrap_or(i64::MAX) - top;
                     let fits = row >= 0
                         && row + i64::from(p.rows) <= i64::from(inner.height)
-                        && p.col + p.cols <= inner.width;
+                        && u32::from(p.col) + u32::from(p.cols) <= u32::from(inner.width);
                     if fits {
                         #[expect(
                             clippy::cast_possible_truncation,
