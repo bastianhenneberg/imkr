@@ -963,4 +963,116 @@ mod tests {
         unpack(&mut pictures);
         assert_eq!(shown(&pictures), [Ok([2, 2, 2, 255])]);
     }
+
+    /// Numbers that look random and are the same in every run.
+    struct Dice(u64);
+
+    impl Dice {
+        fn below(&mut self, most: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            usize::try_from(self.0 % u64::try_from(most).unwrap()).unwrap()
+        }
+
+        fn one<T: Copy>(&mut self, of: &[T]) -> T {
+            of[self.below(of.len())]
+        }
+    }
+
+    /// A command as a program might send it, often nearly right.
+    fn nearly_right(dice: &mut Dice, kinds: &[(&str, Vec<u8>)]) -> Vec<u8> {
+        const KEYS: &[u8] = b"atfisvopcrdmqCz";
+        const VALUES: &[&str] = &[
+            "0",
+            "1",
+            "2",
+            "3",
+            "24",
+            "32",
+            "100",
+            "40",
+            "30",
+            "z",
+            "d",
+            "f",
+            "a",
+            "A",
+            "I",
+            "i",
+            "p",
+            "t",
+            "T",
+            "65535",
+            "65536",
+            "8192",
+            "8193",
+            "4294967295",
+            "-1",
+            "99999999999",
+        ];
+        let (keys, data) = &kinds[dice.below(kinds.len())];
+        let mut command = (*keys).to_owned();
+        if dice.below(3) > 0 {
+            command += dice.one(&["i=1,", "i=2,", "i=3,", "i=4,", "i=5,"]);
+        }
+        for _ in 0..dice.below(5) {
+            command.push(char::from(dice.one(KEYS)));
+            command.push('=');
+            command.push_str(dice.one(VALUES));
+            command.push(',');
+        }
+        let mut data = data.clone();
+        if dice.below(2) == 0 {
+            let at = dice.below(data.len());
+            data[at] = u8::try_from(dice.below(256)).unwrap();
+        }
+        if dice.below(4) == 0 {
+            data.truncate(dice.below(data.len()));
+        }
+        let keys = command.trim_end_matches(',');
+        [keys, ";", &BASE64.encode(data)].concat().into_bytes()
+    }
+
+    /// Also what imkr's server would not let through: no panic, and no place
+    /// without its picture.
+    #[test]
+    fn whatever_is_sent_nothing_breaks() {
+        let kinds = [
+            ("", png(40, 30)),
+            ("a=t,f=100,", png(40, 30)),
+            ("a=t,f=100,o=z,", zlib(&png(40, 30))),
+            ("a=t,f=32,s=40,v=30,o=z,", zlib(&[7; 4 * 40 * 30])),
+        ];
+        let rounds = std::env::var("ROUNDS").map_or(3000, |n| n.parse().unwrap());
+        let seed = std::env::var("SEED").map_or(1, |n| n.parse().unwrap());
+        let mut dice = Dice(seed);
+        let mut pictures = Pictures::default();
+        let (mut shown, mut refused) = (0, 0);
+        for round in 0..rounds {
+            let at = [0, 3, 23, u16::MAX];
+            let at = (dice.one(&at), dice.one(&at));
+            pictures.command(&nearly_right(&mut dice, &kinds), at);
+            if dice.below(3) == 0 {
+                put(&mut pictures, dice.one(&[1, 2, 3, 4, 5]));
+            }
+            if dice.below(40) == 0 {
+                pictures.cleared();
+            }
+            unpack(&mut pictures);
+            let size = dice.one(&[(0, 0), (1, 1), SCREEN, (u16::MAX, u16::MAX)]);
+            for (_, what) in pictures.shown(size) {
+                match what {
+                    Shown::Picture(_) => shown += 1,
+                    Shown::Refused(_) => refused += 1,
+                }
+            }
+            let mut placed = pictures.places.keys();
+            assert!(
+                placed.all(|(image, _)| pictures.here.contains_key(image)),
+                "round {round}"
+            );
+        }
+        assert!(shown > 100 && refused > 100, "{shown} {refused}");
+    }
 }
