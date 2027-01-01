@@ -505,7 +505,9 @@ pub struct Entry {
     /// Where the user here said it is (`imkr hosts add NAME ADDRESS`). Its own
     /// login may put another one into `address`, as over the VPN for one typed
     /// with its address at home, and it is the same machine at both. Of this
-    /// register only.
+    /// register only. That nobody else answers there in its place rests on ssh,
+    /// which refuses another host key than the one known for the address
+    /// (`by_address`); one of the VPN never reached yet has none.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub typed: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
