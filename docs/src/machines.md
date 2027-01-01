@@ -209,7 +209,9 @@ address there, `--host`, a plugin over ssh and `imkr agents --all` are refused o
 out, as it would come there with this machine's login. A session it starts here (`imkr new --by`,
 `imkr spawn`) or marks (`imkr set-parent`) is always for a pane on that machine, whatever address it names:
 the pane gets the reports of the agents in it. One it brings back here from a hive stays under its keeper
-only if that one is on the same machine; put it back with `imkr set-parent`.
+only if that one is on the same machine; put it back with `imkr set-parent`. A hive it only stores here
+(`imkr hive import`, as hives travel between your machines) keeps the keepers it names, and they count once
+you restore it yourself.
 
 **Two machines of one name** speak for no user here, neither of them, and nor does a machine that goes
 by this one's name: give one of them another `name` in its config. A name also stays with the machine
