@@ -231,7 +231,8 @@ fn as_address(from: &str) -> Option<String> {
 /// user in a terminal is no pane.
 pub(crate) fn message_header(from: &str) -> String {
     if from.contains(':') {
-        let to = address_in(from);
+        // A machine's name may have signs the shell would act on.
+        let to = client::sh_quote(address_in(from));
         format!("[imkr message from {from}, answer with: imkr msg {to} <text>]")
     } else {
         format!("[imkr message from {from}]")
@@ -544,6 +545,12 @@ mod tests {
             "{header}"
         );
         assert_eq!(address_in("the user at here"), "the user at here");
+        // As a command that can be typed as it stands.
+        let header = message_header("claude@a & b's:x/0");
+        assert!(
+            header.contains(r"imkr msg 'claude@a & b'\''s:x/0' <text>"),
+            "{header}"
+        );
         for own in ["claude@Mac (2):x/0", "here:x/0"] {
             assert_eq!(address_in(&format!("bee (two) ({own})")), own);
         }
