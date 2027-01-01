@@ -19,6 +19,7 @@ use crate::markdown::TextBlock;
 use crate::notice::{NoticeKind, PushTarget};
 use crate::screen::PaneScreen;
 use crate::sessions::Machine;
+use crate::talk::TalkWhole;
 
 const LIMITS: Limits = Limits {
     connect: Duration::from_secs(5),
@@ -507,6 +508,18 @@ impl ImkrClient {
         pane_screen(&self.call("api/read", Some(&body))?)
     }
 
+    /// What stands at `order` in the conversation of a pane, whole: a row
+    /// or a step of a `Talk` shows only its beginning.
+    pub fn talk_entry(
+        &self,
+        host: Option<String>,
+        session: &str,
+        pane: u64,
+        order: u64,
+    ) -> Result<TalkWhole, ClientError> {
+        crate::talk_watch::whole(self, host, session, pane, order)
+    }
+
     /// Gives a pane read with `fit` its own size back: this device no
     /// longer shows it.
     pub fn release(
@@ -788,6 +801,11 @@ impl ImkrClient {
 }
 
 impl ImkrClient {
+    /// What the machine answers at `path`, a query included.
+    pub(crate) fn get(&self, path: &str) -> Result<String, ClientError> {
+        newer(self.call(path, None))
+    }
+
     fn call(&self, path: &str, body: Option<&serde_json::Value>) -> Result<String, ClientError> {
         request(
             &Asking {
@@ -1238,7 +1256,7 @@ mod wire {
             Self {
                 id: r.id,
                 question: r.question,
-                blocks: crate::markdown::blocks(&r.text),
+                blocks: crate::markdown::blocks(&r.text, crate::talk::prose),
                 text: r.text,
                 at: r.at,
             }

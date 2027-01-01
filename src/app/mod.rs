@@ -786,7 +786,9 @@ fn type_keys(p: &mut Pane, text: &str, enter: bool) -> Result<(), String> {
     // was seen empty — and nobody began a line by hand that the screen may
     // not show yet — or was imkr's already.
     let program = p.program();
-    let ours = match input_standing(p.input_line(), program.as_deref(), &p.screen()) {
+    let standing = input_standing(p.input_line(), program.as_deref(), &p.screen());
+    let whole = format!("{}{text}", standing.as_deref().unwrap_or_default());
+    let ours = match standing {
         Some(standing) if standing.trim().is_empty() => !p.drafting(),
         Some(_) => imkrs_line(p.filled(), p.last_typed()),
         None => false,
@@ -811,7 +813,7 @@ fn type_keys(p: &mut Pane, text: &str, enter: bool) -> Result<(), String> {
     if enter {
         // A separate write, so programs see Enter as a key and
         // not as part of a paste.
-        p.write_apart(b"\r").map_err(|e| e.to_string())?;
+        p.submit(&whole).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -865,7 +867,11 @@ const CODEX_STATUS_ROWS: usize = 4;
 /// must keep the conservative hold, and must never cause an extra Enter.
 fn codex_composer(screen: &crate::term::Parser) -> Option<String> {
     let (_, cols) = screen.size();
-    let rows: Vec<_> = screen.rows(0, cols).collect();
+    let mut rows: Vec<_> = screen.rows(0, cols).collect();
+    // In a fresh Codex the pane is not full: nothing stands below its
+    // status block yet.
+    let written = rows.iter().rposition(|r| !r.trim().is_empty())?;
+    rows.truncate(written + 1);
     let (cursor, column) = screen.cursor_position();
     let cursor = usize::from(cursor);
     let start = rows.iter().rposition(|r| r == "›" || r.starts_with("› "))?;
@@ -919,6 +925,22 @@ fn codex_composer(screen: &crate::term::Parser) -> Option<String> {
         String::new()
     } else {
         rows[start..end].join("\n")
+    })
+}
+
+/// What an Enter sends off from Codex's composer. Also in a Codex that still
+/// starts: it takes input before it draws its status block, and its composer
+/// is the last thing on the screen then (measured at 0.175). That is enough here,
+/// where the text has to be the prompt Codex names, not for typing into it.
+pub(crate) fn codex_sends(screen: &crate::term::Parser) -> Option<String> {
+    codex_composer(screen).or_else(|| {
+        let (_, cols) = screen.size();
+        let rows: Vec<_> = screen.rows(0, cols).collect();
+        let end = rows.iter().rposition(|row| !row.trim().is_empty())? + 1;
+        let start = rows[..end].iter().rposition(|row| row.starts_with("› "))?;
+        let whole = rows[start + 1..end].iter().all(|row| row.starts_with("  "));
+        let cursor = usize::from(screen.cursor_position().0);
+        (whole && (start..end).contains(&cursor)).then(|| rows[start..end].join("\n"))
     })
 }
 
@@ -2007,6 +2029,28 @@ mod tests {
             );
             assert!(codex_composer(&screen).is_none());
         }
+    }
+
+    /// Codex 0.175 as it starts (40x21): the pane is not full, and the
+    /// status block comes only once its session is there.
+    #[test]
+    fn a_starting_codex_shows_what_it_sends() {
+        let draw = |below: &str| {
+            let mut screen = crate::term::Parser::new(21, 40, 100);
+            let text = format!(
+                "  >_ OpenAI Codex (v0.175.0)\r\n     /work/c\r\n\r\n\r\n\r\n› go on{below}\x1b[6;8H\x1b[?2004h"
+            );
+            screen.process(text.as_bytes());
+            screen
+        };
+        let started = draw("\r\n\r\n  test default · /work/c");
+        assert_eq!(codex_composer(&started).as_deref(), Some("› go on"));
+        assert_eq!(codex_sends(&started).as_deref(), Some("› go on"));
+        let starting = draw("");
+        assert_eq!(codex_composer(&starting), None);
+        assert_eq!(codex_sends(&starting).as_deref(), Some("› go on"));
+        // No composer: an old prompt above something else.
+        assert_eq!(codex_sends(&draw("\r\n\r\n• ACK")), None);
     }
 
     /// Codex 0.170 in a 21x48 pane after its first turn, as

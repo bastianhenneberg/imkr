@@ -6,6 +6,7 @@ use anyhow::Result;
 
 use crate::agent::{self, AgentState};
 use crate::bindings::Command;
+use crate::conversation::Asks;
 use crate::layout::{Axis, PaneId};
 use crate::locks::Recover;
 use crate::pane::Pane;
@@ -376,6 +377,7 @@ impl App {
                 prompt,
                 agent,
                 asks,
+                turn,
             } => {
                 // An agent in a pane that moved on still reports here.
                 if let Some((socket, there)) = self.moved.get(&pane).cloned() {
@@ -389,6 +391,7 @@ impl App {
                         prompt,
                         agent,
                         asks,
+                        turn,
                     };
                     thread::spawn(move || crate::client::request_at(&socket, request));
                     return Ok(serde_json::json!({ "pane": pane, "moved": true }));
@@ -399,10 +402,18 @@ impl App {
                 let p = self.panes.get_mut(&pane).ok_or(format!("no pane {pane}"))?;
                 p.reported = state;
                 p.failure = reason;
-                // Said once when it begins to ask; another hook while it
-                // waits says only that it is blocked.
-                if asks.is_some() || state != Some(AgentState::Blocked) {
-                    p.asks = asks;
+                // Said once when it begins to ask. Which of them waits its
+                // dialog says: helper agents ask side by side, one goes on
+                // or the agent itself stops while another waits, and no
+                // hook tells of an answer. A prompt does not end them either:
+                // Claude Code sends one by itself when a helper is through,
+                // and the dialog of the next one stands there still.
+                if let Some(asks) = asks {
+                    p.note_asked(asks);
+                } else if state.is_none() {
+                    p.asked.clear();
+                } else if event.as_deref() == Some(PROMPT_EVENT) {
+                    p.asked.retain(Asks::is_permission);
                 }
                 // The agent took an input line: the only proof that what
                 // was typed there really went off. What it took is
@@ -412,6 +423,11 @@ impl App {
                     p.fresh_start = true;
                 }
                 if event.as_deref() == Some(PROMPT_EVENT) {
+                    if let (Some("codex"), Some(session), Some(turn)) =
+                        (agent.as_deref(), &session, &turn)
+                    {
+                        p.begin_codex_turn(session, turn, prompt.as_deref().unwrap_or_default());
+                    }
                     p.note_prompt(prompt);
                 }
                 match event.as_deref() {
@@ -442,6 +458,12 @@ impl App {
                 Ok(serde_json::json!({ "notified": true }))
             }
             Request::List => Ok(self.list()),
+            Request::CodexTurn {
+                sessions,
+                turn,
+                prompt,
+                terminals,
+            } => Ok(self.codex_turn(&sessions, turn.as_deref(), prompt.as_deref(), &terminals)),
             Request::Rename { target, name } => self.rename(target, name),
             Request::Note { pane, text } => self.note(pane, text),
             Request::Popup {
@@ -1251,6 +1273,7 @@ mod tests {
             prompt: None,
             agent: None,
             asks: None,
+            turn: None,
         };
         app.request(status(Some(AgentState::Idle), "SessionStart"))
             .unwrap();

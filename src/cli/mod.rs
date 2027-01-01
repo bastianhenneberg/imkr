@@ -3,6 +3,7 @@
 
 mod account;
 mod agents;
+mod codex_place;
 mod connect;
 mod conversation;
 mod hive;
@@ -26,6 +27,7 @@ mod worktree;
 
 pub use account::account;
 pub use agents::{agents, subscribe};
+pub use codex_place::follow_codex;
 pub use connect::connect;
 pub use conversation::conversation;
 pub use hive::{

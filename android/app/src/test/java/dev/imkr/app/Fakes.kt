@@ -51,6 +51,7 @@ import uniffi.imkr_mobile.Session
 import uniffi.imkr_mobile.SessionBoard
 import uniffi.imkr_mobile.StartedSession
 import uniffi.imkr_mobile.State
+import uniffi.imkr_mobile.TalkWhole
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.LinkedBlockingQueue
@@ -494,6 +495,14 @@ class FakeClient : Client {
 
     /** What `send` and `keys` typed, text or keys, in the order they were called. */
     val inOrder = mutableListOf<Any>()
+
+    /** No screen of the app asks for an entry of a conversation yet. */
+    override fun talkEntry(
+        host: String?,
+        session: String,
+        pane: ULong,
+        order: ULong,
+    ): TalkWhole = error("no conversation here")
 
     override fun state(): State {
         calls++

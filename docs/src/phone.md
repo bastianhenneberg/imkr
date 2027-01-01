@@ -165,9 +165,9 @@ POST /api/read   {"session", "pane", "lines"?, "host"?, "fit"?: {"cols", "rows"}
 GET  /api/watch?session=S&pane=N[&host=H][&lines=N][&cols=C&rows=R][&as_shown=1]   (Server-Sent Events)
               →  event: screen   data: {"drop", "keep", "tail", "lines": [[text, [run, …]], …], "cursor", "screen"?}
               →  event: problem  data: {"error": "…"}
-GET  /api/conversation?session=S&pane=N[&host=H][&since=CURSOR][&before=N | &entry=N][&limit=N]
+GET  /api/conversation?session=S&pane=N[&host=H][&since=CURSOR][&before=N | &entry=N][&limit=N][&brief=1]
               →  as `imkr conversation --json` prints it
-GET  /api/conversation/live?session=S&pane=N[&host=H][&since=CURSOR][&limit=N]   (Server-Sent Events)
+GET  /api/conversation/live?session=S&pane=N[&host=H][&since=CURSOR][&limit=N][&brief=1]   (Server-Sent Events)
               →  event: conversation  data: the same, later only what changed
               →  event: problem       data: {"error": "…"}
 POST /api/release {"session", "pane", "host"?}
@@ -181,6 +181,13 @@ POST /api/later     {"session", "set": true | false, "host"?}   →  {"later": {
 POST /api/notes     {"session", "pane", "host"?, "edit"?: {"op": "add", "text"}
                      | {"op": "send" | "remove", "index", "text"}}   →  {"pane", "notes": [{"text", "sent"}]}
 ```
+
+With `brief=1` `/api/conversation` leaves out what a list does not show: what the tools gave back
+and the changed lines of files, of a tool's input all but the first 300 bytes, of each text all but
+the first 16 KiB. It gives at most 60 entries at once, and `answer` only for an agent without a
+transcript, where it is all there is. `cut` counts the bytes left out of an entry;
+`brief=1&entry=N` gives that one with up to 256 KiB of each text. An older imkr ignores `brief`
+and sends everything.
 
 `/api/questions` reads a keeper's [question board](agents.md#the-question-board): its open
 questions, the oldest first, the last ten you answered and the keeper's last ten answers, the

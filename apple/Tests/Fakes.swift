@@ -337,6 +337,10 @@ final class FakeClient: ImkrClientProtocol, @unchecked Sendable {
         laters.update { $0.append((session, on)) }
         try laterResult.get.get()
     }
+    /// No screen of the app asks for an entry of a conversation yet.
+    func talkEntry(host: String?, session: String, pane: UInt64, order: UInt64) throws -> TalkWhole {
+        throw ClientError.TooOld
+    }
     func setPush(target: PushTarget?, kinds: [NoticeKind]) throws -> [NoticeKind] { throw ClientError.TooOld }
     /// What was asked to close, of which session.
     let shutTargets = Locked<[CloseTarget]>([])

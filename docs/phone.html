@@ -330,9 +330,9 @@ POST /api/read   {&quot;session&quot;, &quot;pane&quot;, &quot;lines&quot;?, &qu
 GET  /api/watch?session=S&amp;pane=N[&amp;host=H][&amp;lines=N][&amp;cols=C&amp;rows=R][&amp;as_shown=1]   (Server-Sent Events)
               →  event: screen   data: {&quot;drop&quot;, &quot;keep&quot;, &quot;tail&quot;, &quot;lines&quot;: [[text, [run, …]], …], &quot;cursor&quot;, &quot;screen&quot;?}
               →  event: problem  data: {&quot;error&quot;: &quot;…&quot;}
-GET  /api/conversation?session=S&amp;pane=N[&amp;host=H][&amp;since=CURSOR][&amp;before=N | &amp;entry=N][&amp;limit=N]
+GET  /api/conversation?session=S&amp;pane=N[&amp;host=H][&amp;since=CURSOR][&amp;before=N | &amp;entry=N][&amp;limit=N][&amp;brief=1]
               →  as `imkr conversation --json` prints it
-GET  /api/conversation/live?session=S&amp;pane=N[&amp;host=H][&amp;since=CURSOR][&amp;limit=N]   (Server-Sent Events)
+GET  /api/conversation/live?session=S&amp;pane=N[&amp;host=H][&amp;since=CURSOR][&amp;limit=N][&amp;brief=1]   (Server-Sent Events)
               →  event: conversation  data: the same, later only what changed
               →  event: problem       data: {&quot;error&quot;: &quot;…&quot;}
 POST /api/release {&quot;session&quot;, &quot;pane&quot;, &quot;host&quot;?}
@@ -346,6 +346,12 @@ POST /api/later     {&quot;session&quot;, &quot;set&quot;: true | false, &quot;h
 POST /api/notes     {&quot;session&quot;, &quot;pane&quot;, &quot;host&quot;?, &quot;edit&quot;?: {&quot;op&quot;: &quot;add&quot;, &quot;text&quot;}
                      | {&quot;op&quot;: &quot;send&quot; | &quot;remove&quot;, &quot;index&quot;, &quot;text&quot;}}   →  {&quot;pane&quot;, &quot;notes&quot;: [{&quot;text&quot;, &quot;sent&quot;}]}
 </code></pre>
+<p>With <code>brief=1</code> <code>/api/conversation</code> leaves out what a list does not show: what the tools gave back
+and the changed lines of files, of a tool's input all but the first 300 bytes, of each text all but
+the first 16 KiB. It gives at most 60 entries at once, and <code>answer</code> only for an agent without a
+transcript, where it is all there is. <code>cut</code> counts the bytes left out of an entry;
+<code>brief=1&amp;entry=N</code> gives that one with up to 256 KiB of each text. An older imkr ignores <code>brief</code>
+and sends everything.</p>
 <p><code>/api/questions</code> reads a keeper's <a href="agents.html#the-question-board">question board</a>: its open
 questions, the oldest first, the last ten you answered and the keeper's last ten answers, the
 latest first, each as <code>imkr question ls --json</code> and <code>imkr answer ls --json</code> list them.

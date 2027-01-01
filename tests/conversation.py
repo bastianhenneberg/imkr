@@ -33,7 +33,8 @@ root.mkdir(exist_ok=True)
 imkr = os.environ['TALK_TEST_IMKR']
 transcript = None if 'mute' in name else root / 'transcript.jsonl'
 tty.setraw(0)
-buf, screen, asked, latest, lines = '', ['Fake Claude ready'], [], None, 0
+# TALK_TEST_AFTER: the last row of a conversation the test wrote before.
+buf, screen, asked, asks_for, latest, lines = '', ['Fake Claude ready'], [], None, os.environ.get('TALK_TEST_AFTER'), 0
 def row(kind, after=None, **fields):
     """Adds a line to the transcript and returns its id."""
     global latest, lines
@@ -59,7 +60,16 @@ def hook(state, event, **more):
         told = told.get('reason') or told['hookSpecificOutput']['additionalContext']
         with (root / 'raw').open('ab') as file:
             file.write(told.encode())
+def dialog():
+    """As Claude Code draws it; it stays until something is typed."""
+    w = os.get_terminal_size(0).columns
+    line, dashes = '─' * w, '╌' * w
+    sys.stdout.write(f'\x1b[2J\x1b[H{line} Bash command\r\n{dashes} {asks_for}\r\n{dashes}'
+                     ' Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No\r\n')
+    sys.stdout.flush()
 def draw():
+    if asks_for:
+        return dialog()
     h, w = os.get_terminal_size(0).lines, os.get_terminal_size(0).columns
     out = '\x1b[2J\x1b[H'
     for line in screen[-3:]:
@@ -71,7 +81,8 @@ def draw():
     out += f'\x1b[{h-3};{3 + len(buf)}H'
     sys.stdout.write(out); sys.stdout.flush()
 def turn(text):
-    after = None
+    global asks_for
+    asks_for = after = None
     if 'REWIND' in text:
         after = asked.pop()
     before = after or latest
@@ -82,6 +93,13 @@ def turn(text):
     if 'ASK' in text:
         tool = {'command': 'rm -r build', 'description': 'Clean up'}
         block(type='tool_use', id='call-ask', name='Bash', input=tool)
+        asks_for = tool['command']
+        draw()
+        # Two helper agents ask at once: the dialog has the first, the last hook is the second's.
+        if 'TWO' in text:
+            hook('blocked', 'PermissionRequest', tool_name='Bash', tool_input=tool)
+            tool = {'command': 'mkdir second', 'description': 'Second helper'}
+            hook('working', 'PreToolUse', tool_name='Bash', tool_input=tool)
         hook('blocked', 'PermissionRequest', tool_name='Bash', tool_input=tool)
         return
     call = f'call-{lines}'
@@ -257,10 +275,17 @@ def run(binary):
             check('and is not in the conversation any more',
                   said(whole, 'prompt') == ['please build one', 'REWIND and build three'], whole)
 
-            tell(bee, 'ASK about four')
+            tell(bee, 'ASK TWO about four')
             asks = until(lambda: talk(bee).get('asks'), 10)
-            check('an open question is told while it is open', asks == {
-                'kind': 'permission', 'tool': 'Bash', 'title': 'Clean up', 'input': 'rm -r build'}, asks)
+            check('of two that ask at once it is the one in the dialog', asks == {
+                'kind': 'permission', 'tool': 'Bash', 'title': 'Clean up', 'input': 'rm -r build', 'cut': 0}, asks)
+
+            def keeper_heard():
+                raw = (root / 'keeper' / 'raw')
+                return raw.exists() and 'may it use Bash: `rm -r build` (Clean up)' in raw.read_text(errors='replace')
+            # Ten seconds blocked, then the keeper's own hook or its quiet: up to half a minute.
+            check('the keeper hears the command, which is not on the screen', until(keeper_heard, 45),
+                  cli('-s', 'keeper', 'mail').stdout)
 
             updated = cli('-s', 'bee', 'update')
             asks = until(lambda: talk(bee).get('asks'), 5)
@@ -269,7 +294,7 @@ def run(binary):
 
             text = cli('conversation', bee, '--last', '40').stdout
             check('for people it is printed as text', '▸ the user:' in text and '✓ Bash Build one' in text
-                  and '? may it use Bash Clean up' in text, text)
+                  and '? may it use Bash: Clean up' in text, text)
 
             def followed():
                 shown = [json.loads(line) for line in follow.read_text().splitlines()]

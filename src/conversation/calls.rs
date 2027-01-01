@@ -28,7 +28,7 @@ impl Call {
         let title = TITLES.iter().find_map(|key| input[key].as_str());
         Self {
             tool: first_line(name.as_str().unwrap_or_default()),
-            title: first_line(title.or(input.as_str()).unwrap_or_default()),
+            title: title_of(title.or(input.as_str()).unwrap_or_default()),
             input: input_text(input),
             state: CallState::Running,
             ended: None,
@@ -44,6 +44,16 @@ impl Call {
 pub fn first_line(text: &str) -> String {
     let line = text.trim().lines().next().unwrap_or_default();
     line.chars().take(TITLE).collect()
+}
+
+/// The first line of `text` as a title: that it goes on is seen, in the
+/// line or below it.
+fn title_of(text: &str) -> String {
+    let mut title = first_line(text);
+    if title.len() < text.trim().len() {
+        title.push('…');
+    }
+    title
 }
 
 /// What a tool was given: a command alone as it is, everything else as JSON.

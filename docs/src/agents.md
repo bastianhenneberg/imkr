@@ -92,6 +92,54 @@ transcript's path comes along too: imkr reads the model and context of the agent
 from its end and shows them as `opus 5.5 · 300k` in `Ctrl+B A`, the inbox, `imkr agents` and,
 for the focused agent, in the sidebar.
 
+All Codex of one `CODEX_HOME` share a background server (seen with 0.175), and the hooks and the
+commands a Codex runs are started by that server, with the environment of the Codex that started it
+first: `IMKR_PANE` may name another pane. imkr therefore goes only by what is proven. A turn is a
+pane's own if its prompt is, word for word, what was sent from that pane's input line, by hand or
+by imkr, or what stands on the command line of its Codex (`codex "PROMPT"`). Hooks of that turn and
+commands run in it then count for that pane.
+
+Where nothing proves it, imkr does not guess. The hook reports nothing and fetches no messages;
+the pane goes by its screen, as without hooks, and its messages are typed in when it is idle. What
+would do or say something through imkr (`imkr msg`, `spawn`, `note` …) is refused, as it would
+speak in another agent's name; a command that only reads (`imkr ls`, `agents`, `read ADDRESS` …)
+goes on. This is the case for:
+
+- the same text sent by hand or with `imkr send` in two panes at the same time (`imkr msg` names
+  the pane in the message, so the same one to several is told apart);
+- the same prompt on the command line of two Codex in one directory (`codex "PROMPT"`), until the
+  next prompt;
+- a turn no pane sent: `codex exec` run by a Codex, `codex queue`, the turn of a Codex that was
+  closed, or left running for another session (`← for agents`);
+- the rest of a turn in which something was chosen from a list, like that of `/model`: the list may
+  have opened another session;
+- a command that Codex makes another prompt of, like `/plan TEXT` and `/init`;
+- a prompt typed by hand that imkr could not read whole in the input line, as it is longer than the
+  input line shows: 600 characters are in a pane 80 columns wide, and too many in one of 40;
+- a session here that does not answer within two seconds, or still runs imkr 0.21.228 or older: the
+  same text may have been sent there. The refusal names it, and every Codex is known again with its
+  next prompt after that;
+- a Codex that runs outside imkr, or had its turn before `imkr update` from 0.21.228 or older: its
+  next prompt is recognised again.
+
+`codex --no-daemon` is the way out: it runs a Codex without the shared server, and its hooks and
+commands have the right pane from the start. In Codex's sandbox its commands need imkr's hooks as well:
+from in there it cannot be seen that no other Codex is meant.
+
+Its limits:
+
+- Without imkr's hooks for Codex (`imkr hooks --install`) no turn is known, so such commands are refused
+  in every Codex with the shared server.
+- In Codex's sandbox imkr is reached only with network access.
+- imkr does not see what is sent outside it, and not always what an input line holds: where the prompt
+  of such a Codex is at the same moment word for word what a pane sent, the turn counts for that
+  pane.
+- An environment changed on purpose, with another `IMKR_PANE` or `IMKR_SOCKET`, is left as it is.
+- A command that runs without any of imkr's variables, as Codex or the command took them out of its
+  environment, still counts as the user's, as one typed in a plain terminal does.
+- Two imkr worlds (another `XDG_STATE_HOME`, say) should not share one `CODEX_HOME`: what imkr keeps in
+  files, like the question board, may be written in the world of the Codex that started the server.
+
 An agent started by the pane's agent — a `codex exec` run by Claude Code, say — inherits
 `$IMKR_PANE`, and its hooks call `imkr status` for that pane too. They change nothing there: imkr
 compares the agent the hook speaks for (`--agent`, which Codex's hooks pass; Claude Code's name
@@ -775,8 +823,9 @@ With `--json` the answer is one object:
 - `older` says there is more before the first entry: `--before` with its `order` gives it. Long
   texts are cut, a tool's early, words only past 256 KB; `cut` then says how many bytes are left
   out, also of the `answer`. `--entry ORDER` gives one entry with its texts whole.
-- `asks` is there while the agent waits: for a permission, an answer to its questions with their
-  options, or a word on its plan.
+- `asks` is there while the agent waits and its dialog is on the screen: for a permission, an
+  answer to its questions with their options, or a word on its plan. Its `cut` says how many
+  characters are missing. `"state": "blocked"` without `asks`: only the screen knows what it asks.
 - What only a newer imkr on another machine knows reads `unknown`: a `kind`, a `state`, a `by`.
 
 An agent without hooks, or one that names no transcript (pi), has `"source": "screen"`, no entries
@@ -785,6 +834,22 @@ transcript changed; one thread of its own reads what was added to it.
 
 A keeper's note about a bee that is done and the inbox (`Ctrl+B i`) take a finished agent's
 last words from here too.
+
+A blocked agent's question comes from its hook, the same way for both and for `imkr
+conversation`: what it wants to use and the command, or the question with its numbered options,
+also where the pane is too narrow for it. It is told only when the dialog on the screen proves it:
+the command there is this command from end to end, or the question stands above its options. Two
+helper agents can ask at once, and Esc takes a dialog away without a hook, so what a hook told last
+may not be what a `1` allows. In any other case, as for an edit or a tool of an MCP server, and
+without a hook, it is the screen alone.
+
+Characters that would hide something in a command or turn it around are written out, and what else
+changes it (`dangerouslyDisableSandbox`) stands before it. Each text is kept up to 2000 characters;
+what was longer says how much is missing, and then only the terminal shows all of it. The note to a
+keeper is one line, with the command marked off and a line break in it written as `\n`. There and
+in the inbox a long command has its beginning and its end, and between them how much is left out.
+The inbox shows the end of the screen under a permission, as the answers to choose from stand only
+there; what its box has no room for is left out of the middle, with the number of rows.
 
 A transcript holds whatever the agent read, secrets included. Whoever may read a pane may read
 its conversation: your own account, your [paired machines](machines.md) and your

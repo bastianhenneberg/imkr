@@ -143,9 +143,12 @@ pub struct HandoverPane {
     /// Why the agent failed, see `Pane::failure`.
     #[serde(default)]
     pub failure: Option<String>,
-    /// What the agent waits for the user to say, see `Pane::asks`: no hook
-    /// says it again while it waits.
+    /// What the agent asked, see `Pane::asked`: no hook says it again while
+    /// it waits.
     #[serde(default)]
+    pub asked: Vec<crate::conversation::Asks>,
+    /// The last of it, as 0.21.228 handed it over.
+    #[serde(default, skip_serializing)]
     pub asks: Option<crate::conversation::Asks>,
     /// The agent's transcript, see `Pane::transcript`.
     #[serde(default)]
@@ -172,6 +175,20 @@ pub struct HandoverPane {
     /// twice — which is said out loud.
     #[serde(default)]
     pub handed: Vec<crate::protocol::Mail>,
+    /// What tells which turn of a shared Codex server is this pane's. `None`
+    /// from a server of before 0.21.229, which went by the environment: what its Codex
+    /// hooks said may be another pane's.
+    #[serde(default)]
+    pub codex: Option<crate::codex_turn::Turns>,
+}
+
+impl HandoverPane {
+    /// What its agent asked, as far as it can be told.
+    pub fn asked(&self) -> Vec<crate::conversation::Asks> {
+        // What 0.21.228 cut it did not say.
+        let before = self.asks.iter().filter(|asks| !asks.may_be_cut());
+        self.asked.iter().chain(before).cloned().collect()
+    }
 }
 
 /// The handover left by the server this process was before, if any. The

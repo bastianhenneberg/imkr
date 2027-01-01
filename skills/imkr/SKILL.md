@@ -48,7 +48,8 @@ Claude Code with imkr's hooks gets the message without anything being typed: its
 hands it over at the end of a turn or with the user's next prompt. Every other agent gets it
 typed in once it is idle, never into a question it is asking and never into a line the user
 has begun and not sent. Every message starts with
-`[imkr message from <address>, answer with: imkr msg <address> <text>]`.
+`[imkr message from <address>, answer with: imkr msg <address> <text>]`; typed into a Codex it also
+names that Codex's own pane, after the sender: `for pane <session>/<pane>`.
 
 `imkr mail` shows what a session's messages did — what came in, what waits and why, and what
 reached its agent; `imkr mail --follow` keeps showing it, which is what a keeper's second pane

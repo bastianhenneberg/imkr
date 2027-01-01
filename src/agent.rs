@@ -506,7 +506,9 @@ pub fn state(
 /// job they started in the background ends, they take it up without a
 /// prompt and without a hook saying so — and after a question is answered,
 /// and they draw a spinner while they work. Codex has background terminals
-/// too, but polls them within its turn and does not wake up for them.
+/// too, but polls them within its turn and does not wake up for them. An idle
+/// Codex is looked at for its spinner only: the hooks of a turn that cannot be
+/// told to be this pane's say nothing (`codex_turn`).
 const READ_PAST_HOOKS: &[&str] = &["claude"];
 
 /// What an `Idle` or `Blocked` agent named `agent` is doing past what its
@@ -532,13 +534,17 @@ pub fn past_its_turn(
     spinner: impl FnOnce() -> bool,
     jobs: impl FnOnce() -> bool,
 ) -> AgentState {
-    let looked_at = matches!(state, AgentState::Idle | AgentState::Blocked)
-        && agent.is_some_and(|a| READ_PAST_HOOKS.contains(&a));
+    let wakes = agent.is_some_and(|a| READ_PAST_HOOKS.contains(&a));
+    let looked_at = match state {
+        AgentState::Idle => wakes || agent == Some("codex"),
+        AgentState::Blocked => wakes,
+        _ => false,
+    };
     if !looked_at {
         state
     } else if spinner() {
         AgentState::Working
-    } else if state == AgentState::Idle && jobs() {
+    } else if wakes && state == AgentState::Idle && jobs() {
         AgentState::Background
     } else {
         state
@@ -563,7 +569,7 @@ mod tests {
 
     /// Only Claude Code wakes for its jobs: an idle one naming jobs waits
     /// in the background, one whose spinner runs works again (no hook says
-    /// so), Codex and the others stay idle. A blocked one whose spinner
+    /// so), Codex works while its spinner runs, the others stay idle. A blocked one whose spinner
     /// runs works (its question was answered, Bug #1820), its jobs never
     /// looked at; other reported states are never looked at.
     #[test]
@@ -581,9 +587,12 @@ mod tests {
             AgentState::Working
         );
         assert_eq!(past_its_turn(idle, Some("claude"), no, no), idle);
-        for agent in [Some("codex"), Some("pi"), None] {
+        for agent in [Some("pi"), None] {
             assert_eq!(past_its_turn(idle, agent, never, never), idle, "{agent:?}");
         }
+        let codex = |spinner: fn() -> bool| past_its_turn(idle, Some("codex"), spinner, never);
+        assert_eq!(codex(no), idle);
+        assert_eq!(codex(yes), AgentState::Working);
         let blocked = AgentState::Blocked;
         assert_eq!(
             past_its_turn(blocked, Some("claude"), yes, never),

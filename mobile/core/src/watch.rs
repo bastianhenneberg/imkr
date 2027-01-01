@@ -327,7 +327,7 @@ pub(crate) fn not_understood(status: u16) -> ClientError {
 }
 
 /// `text` for a query: what is not a letter, digit or `-._~` as `%XX`.
-fn encode(text: &str) -> String {
+pub(crate) fn encode(text: &str) -> String {
     let mut out = String::new();
     for byte in text.bytes() {
         if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {

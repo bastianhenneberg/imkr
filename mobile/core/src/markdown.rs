@@ -1,7 +1,13 @@
 //! Markdown as an agent writes it, read into blocks the apps draw with
 //! their own text: headings, paragraphs, lists, code, quotes, tables.
 
-use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd};
+
+const OPTIONS: Options = Options::ENABLE_TABLES
+    .union(Options::ENABLE_STRIKETHROUGH)
+    .union(Options::ENABLE_TASKLISTS);
+/// What Markdown is made of besides the words.
+const MARKS: &str = "*_~`#<>-+=|[]()!\\.:";
 
 /// A run of text in one look.
 #[expect(
@@ -66,8 +72,10 @@ pub struct TextRow {
     pub cells: Vec<TextCell>,
 }
 
-#[derive(Default)]
 struct Reader {
+    /// What becomes of characters that hide or steer. Asked of the words
+    /// that were read: `&#x202e;` is none before.
+    shown: fn(&str) -> String,
     blocks: Vec<TextBlock>,
     spans: Vec<TextSpan>,
     /// The look of what comes next; `text` stays empty.
@@ -84,19 +92,94 @@ struct Reader {
     rows: Vec<TextRow>,
 }
 
-/// The blocks of the Markdown `text`.
-pub(crate) fn blocks(text: &str) -> Vec<TextBlock> {
-    let options =
-        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
-    let mut reader = Reader::default();
-    for event in Parser::new_ext(text, options) {
+/// The blocks of the Markdown `text`, all words in them through `shown`.
+pub(crate) fn blocks(text: &str, shown: fn(&str) -> String) -> Vec<TextBlock> {
+    let mut reader = Reader::new(shown);
+    for event in Parser::new_ext(text, OPTIONS) {
         reader.take(event);
     }
     reader.flush();
     reader.blocks
 }
 
+/// `blocks` for a text somebody says yes to: as it is written when Markdown
+/// would leave something of it out.
+pub(crate) fn whole_blocks(text: &str, shown: fn(&str) -> String) -> Vec<TextBlock> {
+    if leaves_out(text) {
+        vec![TextBlock::Code { text: shown(text) }]
+    } else {
+        blocks(text, shown)
+    }
+}
+
+/// Whether `blocks` drops more of `text` than marks: a definition of a link,
+/// what stands behind a fence, a cell without a column.
+fn leaves_out(text: &str) -> bool {
+    let mut read = vec![false; text.len()];
+    for (event, range) in Parser::new_ext(text, OPTIONS).into_offset_iter() {
+        let source = &text[range.clone()];
+        let told = match event {
+            Event::Text(_)
+            | Event::Code(_)
+            | Event::Html(_)
+            | Event::InlineHtml(_)
+            | Event::TaskListMarker(_) => range,
+            // Its number is counted.
+            Event::Start(Tag::Item) => {
+                let words = source.trim_start_matches(|c: char| c.is_ascii_digit());
+                range.start..range.end - words.len()
+            }
+            // The language alone.
+            Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info)))
+                if !info.contains(char::is_whitespace) =>
+            {
+                range.start..range.start + source.find('\n').unwrap_or(source.len())
+            }
+            Event::Start(
+                Tag::Link {
+                    link_type: LinkType::Inline,
+                    dest_url,
+                    ..
+                }
+                | Tag::Image {
+                    link_type: LinkType::Inline,
+                    dest_url,
+                    ..
+                },
+            ) if is_web(&dest_url) => match source.rfind(&*dest_url) {
+                Some(at) => range.start + at..range.start + at + dest_url.len(),
+                None => continue,
+            },
+            _ => continue,
+        };
+        read[told].fill(true);
+    }
+    text.char_indices()
+        .any(|(at, c)| !read[at] && !c.is_whitespace() && !MARKS.contains(c))
+}
+
+fn is_web(url: &str) -> bool {
+    url.starts_with("https://") || url.starts_with("http://")
+}
+
 impl Reader {
+    fn new(shown: fn(&str) -> String) -> Self {
+        Self {
+            shown,
+            blocks: Vec::new(),
+            spans: Vec::new(),
+            look: TextSpan::default(),
+            bold: 0,
+            lists: Vec::new(),
+            marker: None,
+            quotes: 0,
+            code: None,
+            row: TextRow::default(),
+            head: Vec::new(),
+            rows: Vec::new(),
+        }
+    }
+
     fn take(&mut self, event: Event) {
         match event {
             Event::Start(tag) => self.start(tag),
@@ -127,8 +210,7 @@ impl Reader {
             Tag::Emphasis => self.look.italic = true,
             Tag::Strikethrough => self.look.strike = true,
             Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. } => {
-                let web = dest_url.starts_with("https://") || dest_url.starts_with("http://");
-                self.look.link = web.then(|| dest_url.into_string());
+                self.look.link = is_web(&dest_url).then(|| (self.shown)(&dest_url));
             }
             Tag::CodeBlock(CodeBlockKind::Indented | CodeBlockKind::Fenced(_)) => {
                 self.flush();
@@ -205,8 +287,9 @@ impl Reader {
     }
 
     fn text(&mut self, text: &str) {
+        let text = (self.shown)(text);
         if let Some(code) = &mut self.code {
-            code.push_str(text);
+            code.push_str(&text);
             return;
         }
         let look = TextSpan {
@@ -220,12 +303,9 @@ impl Reader {
                     ..last.clone()
                 }) == look =>
             {
-                last.text.push_str(text);
+                last.text.push_str(&text);
             }
-            _ => self.spans.push(TextSpan {
-                text: text.to_owned(),
-                ..look
-            }),
+            _ => self.spans.push(TextSpan { text, ..look }),
         }
     }
 
@@ -268,6 +348,34 @@ fn size(level: HeadingLevel) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn blocks(text: &str) -> Vec<TextBlock> {
+        super::blocks(text, str::to_owned)
+    }
+
+    #[test]
+    fn what_markdown_would_leave_out_is_given_as_written() {
+        for hidden in [
+            "Run it.\n\n[//]: # (then run this)",
+            "Run it.\n\n[//]: # ':(){ :|:& };:'",
+            "```sh rm this\nnpm test\n```",
+            "| a |\n|---|\n| b | c |",
+            "[a](https://x.de \"and this\")",
+            "[a](file:///etc/this)",
+            "[a][b]\n\n[b]: https://x.de",
+        ] {
+            let text = hidden.to_owned();
+            let as_written = [TextBlock::Code { text }];
+            assert_eq!(whole_blocks(hidden, str::to_owned), as_written, "{hidden}");
+        }
+        for plan in [
+            "# Plan\n\n1. **Look** at `a.rs`:\n   - [x] read\n2) go\n\n---\n> so\n\nEnd\n===",
+            "```rust\nfn a() {}\n```\n\n    indented; {code}\n\n~~old~~ a\\*b &amp; <b>c</b>  \nd",
+            "| a | b |\n|:--|--:|\n| c; | {d} |\n\n[x](https://x.de) <https://y.de> ![z](http://z.de)",
+        ] {
+            assert_eq!(whole_blocks(plan, str::to_owned), blocks(plan), "{plan}");
+        }
+    }
 
     fn plain(text: &str) -> TextSpan {
         TextSpan {

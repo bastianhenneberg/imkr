@@ -36,6 +36,43 @@ fn on_path(program: &str) -> bool {
 }
 
 impl App {
+    /// See `Request::CodexTurn`.
+    pub(super) fn codex_turn(
+        &mut self,
+        sessions: &[String],
+        turn: Option<&str>,
+        prompt: Option<&str>,
+        terminals: &[protocol::CodexTerminal],
+    ) -> serde_json::Value {
+        if let (Some(turn), Some(_)) = (turn, prompt) {
+            for pane in self.panes.values_mut() {
+                for session in sessions {
+                    pane.codex.another_began(session, turn);
+                }
+            }
+        }
+        let (mut own, mut sent) = (Vec::new(), Vec::new());
+        for (id, pane) in &self.panes {
+            let Some(group) = pane.foreground_pid() else {
+                continue;
+            };
+            let listed = terminals.iter().find(|t| t.group == group);
+            // Without a session the asking one goes by its Codex, in front here.
+            if sessions.is_empty() && listed.is_none() {
+                continue;
+            }
+            if pane.codex.is_own(group, sessions, turn) {
+                own.push(id);
+            } else if let Some(prompt) = prompt
+                && let Some(terminal) = listed
+                && pane.codex.has_sent(group, prompt, terminal.given)
+            {
+                sent.push(id);
+            }
+        }
+        serde_json::json!({ "own": own, "sent": sent, "name": protocol::session_name() })
+    }
+
     pub(super) fn update_agents(&mut self) {
         self.finish_switches();
         self.check_resumed();
@@ -43,6 +80,7 @@ impl App {
         self.check_near_limit();
         for pane in self.panes.values_mut() {
             pane.refresh_meta();
+            pane.forget_closed_codex();
         }
         self.name_accounts();
         self.watch_logins();
@@ -69,6 +107,10 @@ impl App {
                 _ => now,
             };
             seen.insert(id, (state, since));
+        }
+        for (id, pane) in &mut self.panes {
+            let working = seen.get(id).is_some_and(|(s, _)| *s == AgentState::Working);
+            pane.codex.expire(working, unix_now());
         }
         if self.config.notifications == Notifications::System {
             let live: HashSet<_> = self
@@ -488,6 +530,29 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A tool server of a Codex names no session: another Codex's turn, of
+    /// another account say, is not taken for its own.
+    #[test]
+    fn without_a_session_only_the_asking_codex_is_found() {
+        let (mut app, _rx) = App::for_test();
+        let log = crate::testdir::root().join("asking-codex.log");
+        let mut pane = super::super::tests::stand_in("❯ ", &log);
+        pane.begin_codex_turn("S", "T", "go on");
+        let group = pane.foreground_pid().unwrap();
+        app.panes.insert(7, pane);
+        let mut own = |sessions: &[String], group| {
+            let terminal = protocol::CodexTerminal {
+                group,
+                given: false,
+            };
+            app.codex_turn(sessions, None, None, &[terminal])["own"].clone()
+        };
+        assert_eq!(own(&[], group), serde_json::json!([7]));
+        assert_eq!(own(&[], group + 1), serde_json::json!([]));
+        // In the sandbox no terminal can be seen: the session is enough.
+        assert_eq!(own(&["S".to_owned()], group + 1), serde_json::json!([7]));
+    }
 
     /// An agent that stops to wait for a job in the background is not
     /// done (Bug #1804: it showed green while its tests still ran); it is

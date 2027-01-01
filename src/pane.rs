@@ -17,7 +17,9 @@ use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system}
 
 use crate::agent::{self, AgentState};
 use crate::app::AppEvent;
+use crate::codex_turn::{self, Turns};
 use crate::conversation::{Asks, Live};
+use crate::feed::unix_now;
 use crate::graphics::{Advance, Chunk, PaneGraphics, Scanner};
 use crate::layout::PaneId;
 
@@ -220,6 +222,9 @@ fn input_box_in(text: &[String]) -> Option<(usize, usize, String)> {
     })
 }
 
+/// How many questions of a turn are kept: more than ever wait at once.
+const ASKED_KEPT: usize = 16;
+
 /// How much of what an agent last said `last_said` passes on.
 const LAST_SAID: usize = 240;
 
@@ -285,6 +290,30 @@ pub fn shows_working(screen: &crate::term::Parser) -> bool {
         .first()
         .and_then(|p| status_rest(&p[0]))
         .is_some_and(|rest| rest.starts_with('…') || rest.starts_with("..."))
+}
+
+/// How far up from the bottom Codex's spinner is looked for: its composer, the
+/// messages queued for the turn and the status rows are below it.
+const CODEX_SPINNER_ROWS: usize = 24;
+
+/// Whether `screen` shows Codex at work: `• Working (3s • esc to interrupt)`,
+/// which it takes away when the turn ends. Where a turn cannot be told to
+/// be this pane's, its hooks say nothing, and what they said before is old.
+fn codex_works(screen: &crate::term::Parser) -> bool {
+    let (_, cols) = screen.size();
+    let rows: Vec<String> = screen.rows(0, cols).collect();
+    let from = rows.len().saturating_sub(CODEX_SPINNER_ROWS);
+    rows[from..].iter().enumerate().any(|(i, row)| {
+        // A narrow pane wraps it.
+        let next = rows[from..].get(i + 1).map_or("", |next| next.trim());
+        (row.starts_with("• ") || row.starts_with("◦ "))
+            && format!("{} {next}", row.trim_end()).contains("s • esc to interrupt)")
+    })
+}
+
+/// What stands in a composer, without its mark.
+fn bare(composer: &str) -> &str {
+    composer.strip_prefix('›').unwrap_or(composer).trim()
 }
 
 /// Whether a blocked agent on `screen` works again: its spinner runs
@@ -464,8 +493,9 @@ pub struct Pane {
     pub transcript: Option<PathBuf>,
     pub conversation: Live,
     meta: Option<crate::agent::Meta>,
-    /// What the agent waits for the user to say, from its hooks.
-    pub asks: Option<Asks>,
+    /// What its agent asked in this turn, by its hooks, the last one last;
+    /// `conversation::shown` has the one that waits.
+    pub asked: Vec<Asks>,
     /// A name the user gave the pane, shown instead of the program.
     pub name: Option<String>,
     /// Whether the question on the screen was answered: input came while it
@@ -501,6 +531,8 @@ pub struct Pane {
     /// own hook (`Request::TakeMail`): then nothing is ever typed in. Set
     /// by the first hook call that asked, cleared when its session ends.
     pub takes_mail: bool,
+    /// What it sent to a Codex in it, and the turn that is its own.
+    pub codex: Turns,
     /// Messages handed to this pane's agent through its own hook that it
     /// has not yet shown it acted on. `take_mail` takes them out
     /// of the mailbox — that is what makes the delivery exactly once — so
@@ -788,7 +820,7 @@ impl Pane {
         let mut pane = Self::start(id, size, Box::new(master), child, &before, events)?;
         pane.reported = from.reported;
         pane.failure.clone_from(&from.failure);
-        pane.asks.clone_from(&from.asks);
+        pane.asked = from.asked();
         pane.transcript.clone_from(&from.transcript);
         pane.turns = from.turns;
         pane.failed_turn = from.failed_turn;
@@ -796,6 +828,11 @@ impl Pane {
         // `takes_mail`: dropping it would drop a message.
         pane.handed.clone_from(&from.handed);
         pane.came_over = true;
+        match &from.codex {
+            Some(codex) => pane.codex.clone_from(codex),
+            None if pane.shows_codex() => pane.forget_reports(),
+            None => {}
+        }
         pane.addressed.set(true);
         pane.parser.lock_ok().set_title(from.title.clone());
         (*pane.remote.lock_ok()).clone_from(&from.remote);
@@ -805,6 +842,12 @@ impl Pane {
             *pane.last_output.lock_ok() = long_ago;
         }
         Ok(pane)
+    }
+
+    /// Takes the session `from`'s server knew. Before 0.21.229 a Codex's could
+    /// be that of another pane (#2079): its next prompt tells the right one.
+    pub fn keep_session(&mut self, session: Option<String>, from: &crate::upgrade::HandoverPane) {
+        self.session = session.filter(|_| from.codex.is_some() || !self.shows_codex());
     }
 
     /// What `imkr update` hands over for this pane: the pty, the process
@@ -841,7 +884,8 @@ impl Pane {
             screen,
             reported: self.reported,
             failure: self.failure.clone(),
-            asks: self.asks.clone(),
+            asks: None,
+            asked: self.asked.clone(),
             transcript: self.transcript.clone(),
             turns: self.turns,
             failed_turn: self.failed_turn,
@@ -849,6 +893,7 @@ impl Pane {
             remote: self.remote_agent(),
             takes_mail: self.takes_mail,
             handed: self.handed.clone(),
+            codex: Some(self.codex.clone()),
         })
     }
 
@@ -883,7 +928,7 @@ impl Pane {
             transcript: None,
             conversation: Live::default(),
             meta: None,
-            asks: None,
+            asked: Vec::new(),
             name: None,
             answered: Cell::new(false),
             prompts: 0,
@@ -899,6 +944,7 @@ impl Pane {
             filled: Cell::new(None),
             came_over: false,
             takes_mail: false,
+            codex: Turns::default(),
             handed: Vec::new(),
             events,
             reader: None,
@@ -1312,6 +1358,7 @@ impl Pane {
             state,
             name.as_deref(),
             || match state {
+                _ if name.as_deref() == Some("codex") => codex_works(&screen),
                 AgentState::Blocked => works_unasked(&screen),
                 _ => shows_working(&screen),
             },
@@ -1834,7 +1881,15 @@ impl Pane {
         self.transcript = None;
         self.conversation = Live::default();
         self.meta = None;
-        self.asks = None;
+        self.asked.clear();
+    }
+
+    /// Notes what a hook of its agent says it asks, the last one last.
+    pub fn note_asked(&mut self, asks: Asks) {
+        self.asked.retain(|known| *known != asks);
+        self.asked.push(asks);
+        let over = self.asked.len().saturating_sub(ASKED_KEPT);
+        self.asked.drain(..over);
     }
 
     /// What the agent's transcript told last.
@@ -1851,9 +1906,16 @@ impl Pane {
         self.parser.lock_ok()
     }
 
+    /// Puts `bytes` on the screen as if its program had written them.
+    #[cfg(test)]
+    pub fn show(&self, bytes: &[u8]) {
+        self.parser.lock_ok().process(bytes);
+    }
+
     /// Types `bytes` into the pane: queued for its program, all or
     /// nothing, never waiting for it to read (see `input`).
     pub fn write(&mut self, bytes: &[u8]) -> std::result::Result<(), NotTaken> {
+        self.note_sent(bytes);
         self.input.push(bytes)
     }
 
@@ -1863,7 +1925,82 @@ impl Pane {
     /// to the program, not the paste's last line — however long the paste or
     /// however slowly the program reads it (#9379).
     pub fn write_apart(&mut self, bytes: &[u8]) -> std::result::Result<(), NotTaken> {
+        self.note_sent(bytes);
         self.input.push_apart(bytes, KEY_APART)
+    }
+
+    /// Enter, apart, after `text` was typed: what goes off is known, while
+    /// the screen may not show all of it yet.
+    pub fn submit(&mut self, text: &str) -> std::result::Result<(), NotTaken> {
+        if let Some(group) = self.codex_group() {
+            self.codex.sent(group, text, unix_now());
+        }
+        self.input.push_apart(b"\r", KEY_APART)
+    }
+
+    fn shows_codex(&self) -> bool {
+        self.program().as_deref() == Some("codex")
+    }
+
+    /// The Codex in front, by its process group.
+    fn codex_group(&self) -> Option<u32> {
+        self.foreground_pid().filter(|_| self.shows_codex())
+    }
+
+    /// Notes what `bytes` send off from Codex's composer, if they do. An
+    /// Enter where no composer is, nor a dialog of the turn, may open another
+    /// session ("← for agents"): what the turn says is no longer this
+    /// pane's.
+    fn note_sent(&mut self, bytes: &[u8]) {
+        let queues = bytes == b"\t";
+        let typed = codex_turn::before_enter(bytes);
+        if typed.is_none() && !queues {
+            return;
+        }
+        let Some(group) = self.codex_group() else {
+            return;
+        };
+        let (composer, asks, queues) = {
+            let screen = self.screen();
+            (
+                crate::app::codex_sends(&screen),
+                agent::codex_dialog(&screen).is_some(),
+                queues && agent::tail(&screen, 4).contains("tab to queue message"),
+            )
+        };
+        let now = unix_now();
+        match (composer, typed) {
+            (Some(text), Some(typed)) => {
+                self.codex
+                    .sent(group, &format!("{}{typed}", bare(&text)), now);
+            }
+            (Some(text), None) if queues => self.codex.sent(group, bare(&text), now),
+            (None, Some(_)) if !asks && self.codex.left() => self.forget_reports(),
+            _ => {}
+        }
+    }
+
+    /// Its Codex begins a turn that is this pane's own.
+    pub fn begin_codex_turn(&mut self, session: &str, turn: &str, prompt: &str) {
+        if let Some(group) = self.foreground_pid() {
+            self.codex.begins(group, session, turn, prompt);
+        }
+    }
+
+    /// The Codex whose turn was this pane's is not in front any more: its
+    /// turn may run on unseen, and says nothing about what is here now.
+    pub fn forget_closed_codex(&mut self) {
+        if self.codex.is_of_another(self.foreground_pid()) && self.codex.left() {
+            self.forget_reports();
+        }
+    }
+
+    /// Goes by the screen again, as without hooks.
+    fn forget_reports(&mut self) {
+        self.reported = None;
+        self.failure = None;
+        self.asked.clear();
+        self.takes_mail = false;
     }
 
     /// Resizes the pty and the VT screen. A no-op when the size is unchanged.
@@ -1985,7 +2122,7 @@ fn wait_readable(pty: RawFd, wake: RawFd) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A pane of 12 rows and 60 columns running `cat`.
@@ -2044,9 +2181,14 @@ mod tests {
 
     /// A pane running `sh -c script`, once it printed `ready`.
     fn ready_pane(script: &str) -> Pane {
+        ready_pane_of("sh", script)
+    }
+
+    /// The same with `shell`, a link to `sh` that names the agent it plays.
+    fn ready_pane_of(shell: &str, script: &str) -> Pane {
         let (events, rx) = std::sync::mpsc::channel();
         std::mem::forget(rx);
-        let command = ["sh".to_owned(), "-c".to_owned(), script.to_owned()];
+        let command = [shell.to_owned(), "-c".to_owned(), script.to_owned()];
         let pane = Pane::spawn(
             Spawn {
                 id: 3,
@@ -2225,6 +2367,126 @@ mod tests {
         assert_eq!(flags() & libc::O_NONBLOCK, 0, "handed over non-blocking");
     }
 
+    /// A Codex that waits for a prompt and never shows what it is typed.
+    pub(crate) fn idle_codex(name: &str) -> Pane {
+        codex_showing(name, "\\033[2mready to ask\\033[0m", 3, &[])
+    }
+
+    /// A Codex with a draft that shows `screens`, each after a key.
+    fn codex_pane(name: &str, screens: &[&str]) -> Pane {
+        codex_showing(name, "ready go", 11, screens)
+    }
+
+    /// A Codex with `composer` in its input line, the cursor in `column`.
+    fn codex_showing(name: &str, composer: &str, column: u16, screens: &[&str]) -> Pane {
+        let dir = crate::testdir::root().join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        let codex = dir.join("codex");
+        std::os::unix::fs::symlink("/bin/sh", &codex).unwrap();
+        let next: Vec<String> = screens
+            .iter()
+            .map(|screen| format!("head -c1 >/dev/null; printf '\\033[2J\\033[H{screen}'; "))
+            .collect();
+        let script = format!(
+            "stty raw -echo; \
+             printf '\\033[?2004h› {composer}\\r\\n\\r\\n  test · /w\\033[1;{column}H'; \
+             {} while :; do sleep 0.1; done",
+            next.concat()
+        );
+        let pane = ready_pane_of(codex.to_str().unwrap(), &script);
+        assert!(pane.shows_codex());
+        pane
+    }
+
+    /// Writes an Enter and waits until the pane shows `next`.
+    fn enter_shows(pane: &mut Pane, next: &str) {
+        pane.write(b"\r").unwrap();
+        let start = Instant::now();
+        while !pane.read(None).contains(next) {
+            assert!(start.elapsed().as_secs() < 10, "never showed {next}");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// A Codex whose turn `T` of session `S` is known, as of its hooks.
+    fn known(pane: &mut Pane) -> u32 {
+        let group = pane.foreground_pid().unwrap();
+        pane.begin_codex_turn("S", "T", "ready go");
+        pane.reported = Some(AgentState::Working);
+        pane.takes_mail = true;
+        pane.note_asked(Asks::default());
+        group
+    }
+
+    /// What goes off from a Codex's composer proves whose turn it begins. An Enter
+    /// on a dialog of the turn changes nothing; one on a list, as Codex's
+    /// "← for agents" shows, may have opened another session: the turn runs
+    /// on unseen, and is not of what the pane shows now.
+    #[test]
+    fn a_codex_turn_is_the_panes_until_it_shows_something_else() {
+        let mut pane = codex_pane(
+            "codex-left",
+            &[
+                "Run it?\\r\\nPress enter to confirm or esc to cancel",
+                "Agents\\r\\n  other session",
+                "opened",
+            ],
+        );
+        enter_shows(&mut pane, "Run it?");
+        let group = pane.foreground_pid().unwrap();
+        assert!(pane.codex.has_sent(group, "ready go", false));
+        assert!(!pane.codex.has_sent(group, "something else", false));
+        known(&mut pane);
+        let own = |pane: &Pane| pane.codex.is_own(group, &["S".to_owned()], Some("T"));
+        assert!(own(&pane));
+        enter_shows(&mut pane, "Agents");
+        assert!(own(&pane) && pane.takes_mail, "a dialog's answer left it");
+        enter_shows(&mut pane, "opened");
+        assert!(!own(&pane));
+        assert_eq!((pane.reported, pane.takes_mail), (None, false));
+        assert!(pane.asked.is_empty(), "asked by what is not shown any more");
+    }
+
+    /// Servers before 0.21.229 told a Codex's reports and session by its
+    /// environment, which may have been another pane's (#2079).
+    #[test]
+    fn what_an_older_server_knew_of_a_codex_is_not_taken_over() {
+        for (name, older) in [("codex-older", true), ("codex-same", false)] {
+            let mut pane = codex_pane(name, &[]);
+            known(&mut pane);
+            pane.stop_reading();
+            let mut handed = pane.handover().unwrap();
+            if older {
+                handed.codex = None;
+            }
+            let (events, rx) = std::sync::mpsc::channel();
+            std::mem::forget(rx);
+            let mut next = Pane::adopt(4, &handed, events).unwrap();
+            next.keep_session(Some("S".into()), &handed);
+            let expected = (!older).then_some(AgentState::Working);
+            assert_eq!(next.reported, expected, "{name}");
+            assert_eq!(next.session.is_some(), !older, "{name}");
+            // The process and its pty are the next one's now.
+            std::mem::forget(pane);
+        }
+    }
+
+    /// Codex 0.175, wide and in a narrow pane, where it breaks the line.
+    #[test]
+    fn a_codex_at_work_is_known_by_its_spinner() {
+        let works = |text: &str| {
+            let mut screen = crate::term::Parser::new(12, 40, 100);
+            screen.process(text.as_bytes());
+            codex_works(&screen)
+        };
+        assert!(works("• Working (4s • esc to interrupt)\r\n\r\n› \r\n"));
+        assert!(works(
+            "◦ Working (1m 2s •\r\n  esc to interrupt)\r\n\r\n› \r\n"
+        ));
+        assert!(!works("• ACK\r\n\r\n  Worked for 4s\r\n\r\n› \r\n"));
+        assert!(!works("› what is (4s • esc to interrupt)\r\n"));
+    }
+
     /// No hook tells of an open question again while the agent waits.
     #[test]
     fn an_open_question_goes_on_to_the_next_server() {
@@ -2233,17 +2495,25 @@ mod tests {
             tool: "Bash".into(),
             ..Asks::default()
         };
-        pane.asks = Some(asks.clone());
+        pane.asked = vec![asks.clone()];
         pane.stop_reading();
         let handed = serde_json::to_value(pane.handover().unwrap()).unwrap();
         // A server from before says nothing of it.
         let mut before = handed.clone();
-        before.as_object_mut().unwrap().remove("asks");
+        before.as_object_mut().unwrap().remove("asked");
         let taken = |handed| {
             let handed: crate::upgrade::HandoverPane = serde_json::from_value(handed).unwrap();
-            handed.asks
+            handed.asked()
         };
-        assert_eq!((taken(handed), taken(before)), (Some(asks), None));
+        assert_eq!((taken(handed), taken(before.clone())), (vec![asks], vec![]));
+        // 0.21.228 has one, and does not say when it cut it: then the
+        // screen alone tells.
+        let mut told = |length: usize| {
+            before["asks"] = serde_json::json!({"kind": "permission", "tool": "Bash",
+                "title": "Test", "input": "x".repeat(length)});
+            taken(before.clone()).len()
+        };
+        assert_eq!((told(1999), told(2000)), (1, 0));
     }
 
     /// A phone's size holds the pane while its lease lasts; two phones

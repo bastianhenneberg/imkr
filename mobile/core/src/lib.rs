@@ -14,6 +14,8 @@ mod notice;
 mod screen;
 mod sessions;
 mod state_watch;
+mod talk;
+mod talk_watch;
 mod watch;
 
 pub use client::{
@@ -27,6 +29,11 @@ pub use notice::{Notice, NoticeError, NoticeKind, PushTarget, parse_notice};
 pub use screen::{PaneCells, PaneLink, PaneScreen, PaneSpan};
 pub use sessions::{AgentDot, AgentState, LaterMark, Machine, Pane, Session};
 pub use state_watch::StateWatch;
+pub use talk::{
+    AskKind, LineKind, StepState, Talk, TalkAsk, TalkBefore, TalkBy, TalkFile, TalkLine, TalkLog,
+    TalkNote, TalkOption, TalkQuestion, TalkRow, TalkStep, TalkWhat, TalkWhole,
+};
+pub use talk_watch::{TalkUpdate, TalkWatch};
 pub use watch::{PaneUpdate, PaneWatch};
 
 /// A pairing link as `imkr remote pair` shows it in its QR code:

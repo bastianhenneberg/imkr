@@ -21,7 +21,7 @@ pub enum AgentState {
 
 impl AgentState {
     /// The state `name` names, `None` for a pane without an agent.
-    fn from_name(name: &str) -> Option<Self> {
+    pub(crate) fn from_name(name: &str) -> Option<Self> {
         match name {
             "working" => Some(Self::Working),
             "blocked" => Some(Self::Blocked),

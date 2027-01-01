@@ -9,7 +9,7 @@ use anyhow::{Context, Result, bail};
 use super::pane::pane_here;
 use super::{parse_address, take_flag, take_value, wants_help};
 use crate::conversation::{
-    AskKind, Asks, By, Call, CallState, Entry, NoteKind, Place, Query, Shown, Source, What,
+    Asks, By, Call, CallState, Entry, NoteKind, Place, Query, Room, Shown, Source, What,
 };
 use crate::protocol;
 
@@ -228,24 +228,16 @@ fn call_lines(time: &str, call: &Call, lines: usize) -> Vec<String> {
 }
 
 fn asks_lines(asks: &Asks) -> Vec<String> {
-    let mut found = vec![match asks.kind {
-        AskKind::Permission => clean(&format!("? may it use {} {}", asks.tool, asks.title)),
-        AskKind::Question | AskKind::Unknown => "? it asks:".to_owned(),
-        AskKind::Plan => "? is this plan good:".to_owned(),
-    }];
-    found.extend(texts("  ", &asks.input, LINES));
-    for question in &asks.questions {
-        found.extend(texts("  ", &question.text, LINES));
-        for (n, option) in question.options.iter().enumerate() {
-            found.push(clean(&format!(
-                "  {}. {} {}",
-                n + 1,
-                option.label,
-                option.text
-            )));
-        }
+    let room = Room {
+        lines: LINES,
+        line: usize::MAX,
+        option: usize::MAX,
+    };
+    let mut lines = asks.lines(room);
+    if let Some(first) = lines.first_mut() {
+        *first = format!("? {}", first.trim_start());
     }
-    found
+    lines
 }
 
 /// The first `most` lines of `text`, each after `indent`.

@@ -57,6 +57,29 @@
   next change in the settings menu wrote the defaults over it (#2077). imkr now says so and never
   saves over such a file; reloading it keeps the settings that apply. `imkr account add`, `rename`,
   `rm` and `default` no longer replace a list of accounts they could not read.
+- What a blocked agent asks is told from its hook in the inbox (`Ctrl+B i`), in the report to its
+  keeper and in `imkr conversation` (#12302): the command it wants to run, or the question with its
+  numbered options, also where the pane is too narrow for it. Until now the inbox and the keeper got
+  the end of the screen. That stays where the dialog on the screen does not prove what is asked:
+  with two helper agents asking at once, `imkr conversation` could name the command of the other
+  one. What is left out says how much it is: a long command keeps its end, and the inbox leaves
+  rows out of the middle of its box, no longer at the top without a word.
+- `GET /api/conversation` and `/api/conversation/live` take `brief=1` for the apps: without tool
+  results and changed lines, at most 60 entries at once; `entry=N` gives one of them whole.
+- Several Codex at once report for the right pane (#2079). Since 0.175 they share a background
+  server, and its hooks name the pane of the Codex that started it: that pane took the other's
+  session, looked done while it worked, and its messages went to the other Codex. A turn now counts
+  for a pane only if its prompt is what that pane sent, by hand or as a message imkr typed in. Where that
+  is not proven, such as with the same text typed in two panes at once, imkr goes by the screen as
+  without hooks. A message typed into a Codex names its pane in its first line (`for pane api/1`), so
+  the same one to several is told apart.
+- What such a Codex does through imkr (`imkr msg`, `spawn`, `note`, the tmux shim …) counts as done
+  by its own pane (#2084); until now it may have spoken as the Codex that started the shared
+  server. In a turn that is not proven to be a pane's the command is refused and says why, with the
+  session that does not answer if that is it, and the way out: imkr's hooks, or `codex --no-daemon`
+  outside Codex's sandbox. Commands that only read go on.
+- After `imkr update` a Codex pane's session and state are learned anew with its next prompt, as what
+  an older imkr knew may be another pane's.
 
 ## 0.21.228 — 2026-12-31
 

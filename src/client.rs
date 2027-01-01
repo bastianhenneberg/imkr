@@ -806,8 +806,7 @@ pub fn local_sessions() -> Vec<SessionInfo> {
             };
             // A session that hangs is listed without its panes, after a
             // while: it must not hold up the list of all the others.
-            let reply = session_socket(&name)
-                .and_then(|path| request_within(&path, Request::List, LIST_WITHIN));
+            let reply = session_socket(&name).and_then(|path| panes_at(&path));
             if let Ok(panes) = reply {
                 let panes = panes.as_array().cloned().unwrap_or_default();
                 let mut windows: Vec<u64> = panes
@@ -1460,6 +1459,17 @@ pub fn request_at(path: &Path, request: Request) -> Result<serde_json::Value> {
 
 /// How long a session may take to send its pane list.
 const LIST_WITHIN: Option<std::time::Duration> = Some(std::time::Duration::from_secs(2));
+
+/// The panes of the server at `path`, given up when it hangs.
+fn panes_at(path: &Path) -> Result<serde_json::Value> {
+    request_within(path, Request::List, LIST_WITHIN)
+}
+
+/// What the server at `path` knows of a Codex turn (`Request::CodexTurn`),
+/// given up when it hangs.
+pub fn codex_turn_at(path: &Path, asked: Request) -> Result<serde_json::Value> {
+    request_within(path, asked, LIST_WITHIN)
+}
 
 /// `request_at`, given up after `within` without a reply (`None`: never).
 fn request_within(
@@ -2562,6 +2572,8 @@ fn is_agent_session_var(name: &str) -> bool {
         || name.starts_with("CLAUDE_CODE_")
         || name == "CLAUDE_PID"
         || name == "CLAUDE_EFFORT"
+        || name == "CODEX_SESSION_ID"
+        || name == "CODEX_THREAD_ID"
 }
 
 /// Whether `path`, the socket a new server is waited for on, is the one
@@ -3128,10 +3140,17 @@ mod tests {
             "CLAUDE_CODE_CHILD_SESSION",
             "CLAUDE_CODE_SESSION_ID",
             "CLAUDE_PID",
+            "CODEX_THREAD_ID",
         ] {
             assert!(is_agent_session_var(name), "{name}");
         }
-        for name in ["CLAUDE_CONFIG_DIR", "HOME", "IMKR_SESSION", "PATH"] {
+        for name in [
+            "CLAUDE_CONFIG_DIR",
+            "CODEX_HOME",
+            "HOME",
+            "IMKR_SESSION",
+            "PATH",
+        ] {
             assert!(!is_agent_session_var(name), "{name}");
         }
     }

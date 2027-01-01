@@ -839,16 +839,16 @@ impl App {
                 let spec = saved.panes.get(&id).cloned().unwrap_or_default();
                 match handed
                     .remove(&id)
-                    .map(|p| Pane::adopt(id, &p, self.events.clone()))
+                    .map(|p| (Pane::adopt(id, &p, self.events.clone()), p))
                 {
-                    Some(Ok(mut pane)) => {
-                        pane.session = spec.session;
+                    Some((Ok(mut pane), from)) => {
+                        pane.keep_session(spec.session, &from);
                         pane.name = spec.name;
                         pane.accounts = spec.accounts;
                         pane.notes = spec.notes;
                         self.panes.insert(id, pane);
                     }
-                    Some(Err(e)) => {
+                    Some((Err(e), _)) => {
                         eprintln!("update: could not take over pane {id}: {e:#}");
                         ws.remove(id);
                     }
