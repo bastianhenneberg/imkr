@@ -42,7 +42,7 @@ while i < len(args):
 
 if show_config:
     known = CONFIG.get(dest, {"hostname": dest, "port": 22})
-    print(f"hostname {known['hostname']}\nport {known['port']}\nuser {os.environ.get('USER', 'x')}")
+    print(f"hostname {known['hostname']}\nport {known['port']}\nuser {known.get('user', os.environ.get('USER', 'x'))}")
     sys.exit(0)
 
 if dest and "@" in dest:

@@ -313,48 +313,6 @@ fn ssh_knows(host: &str) -> bool {
     knows
 }
 
-/// What `ssh -G` says of `host`: its settings, a line each.
-fn ssh_says(host: &str) -> Option<String> {
-    let output = Command::new("ssh")
-        .args(["-G", "--", host])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    let text = String::from_utf8_lossy(&output.stdout).into_owned();
-    Some(text).filter(|text| !text.is_empty())
-}
-
-/// A name that stands in nobody's ssh config.
-const IN_NO_SSH_CONFIG: &str = "imkr-in-no-ssh-config";
-
-/// Whether the user's ssh config says anything of `host`, be it a user or a
-/// port alone, which is no other host name for `ssh_knows`. Also if ssh
-/// does not answer.
-fn in_ssh_config(host: &str) -> bool {
-    let (Some(said), Some(of_none)) = (ssh_says(host), ssh_says(IN_NO_SSH_CONFIG)) else {
-        return true;
-    };
-    differs_from_none(host, &said, &of_none)
-}
-
-/// Whether ssh `said` of `host` something else than `of_none`, what it says
-/// of `IN_NO_SSH_CONFIG`, or leads to another host by its name. The latter
-/// alone shows with `HostName %h.example.com` for every host.
-fn differs_from_none(host: &str, said: &str, of_none: &str) -> bool {
-    // ssh writes the host name in small letters, and may have a hash of it
-    // in the path of its control socket.
-    let settings = |text: &str| -> std::collections::BTreeSet<String> {
-        text.lines()
-            .filter(|line| !line.starts_with("controlpath "))
-            .map(str::to_lowercase)
-            .collect()
-    };
-    let leads_to = said.lines().find_map(|line| line.strip_prefix("hostname "));
-    !leads_to.is_some_and(|at| at.trim().eq_ignore_ascii_case(host))
-        || settings(said) != settings(&of_none.replace(IN_NO_SSH_CONFIG, host))
-}
-
 /// What `ssh -G` says of a host.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct SshConfig {
@@ -384,6 +342,64 @@ impl SshConfig {
 
 fn ssh_config(host: &str) -> SshConfig {
     SshConfig::parse(&ssh_says(host).unwrap_or_default())
+}
+
+/// What `ssh -G` prints for a host, `None` if it refuses, as with a mistake in
+/// the config.
+fn ssh_says(host: &str) -> Option<String> {
+    let output = Command::new("ssh")
+        .args(["-G", "--", host])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&output.stdout).into_owned();
+    output.status.success().then_some(text)
+}
+
+/// A name no ssh config has an entry of its own for.
+const NOBODY: &str = "q7-names-no-host-7q";
+
+static SSH_NAMES: Mutex<BTreeMap<String, (Instant, bool)>> = Mutex::new(BTreeMap::new());
+
+/// Whether the user's ssh config has something to say of `host`: with a host
+/// name of its own (`ssh_knows`), or only a login, a port or a key, where the
+/// DNS has the name. An entry that says nothing but what goes for every host is
+/// not seen. Nor is one meant for `prod` by asking for `Prod`, so the small
+/// spelling is asked for too. What ssh does not tell counts as the user's.
+fn ssh_names(host: &str) -> bool {
+    if let Some((at, names)) = SSH_NAMES.lock_ok().get(host)
+        && at.elapsed() < SSH_KNOWS_FOR
+    {
+        return *names;
+    }
+    let nobodys = ssh_says(NOBODY);
+    let names = [host, &folded(host)].into_iter().any(|host| {
+        let its = ssh_says(host);
+        its.zip(nobodys.as_deref())
+            .is_none_or(|(its, nobodys)| says_more(host, &its, nobodys))
+    });
+    SSH_NAMES
+        .lock_ok()
+        .insert(host.to_owned(), (Instant::now(), names));
+    names
+}
+
+/// Whether `its`, what `ssh -G` prints for `host`, is more than `nobodys`, what
+/// it prints for `NOBODY`, with the one name for the other (`%h`), or leads to
+/// another host. That alone shows with `HostName %h.example.com` for every host.
+fn says_more(host: &str, its: &str, nobodys: &str) -> bool {
+    // ssh writes names small in places. A `ControlPath` with `%C`, a hash of
+    // the name, is another one for every host.
+    let lines = |text: &str| -> Vec<String> {
+        text.lines()
+            .map(str::to_lowercase)
+            .filter(|line| !line.starts_with("controlpath "))
+            .collect()
+    };
+    let leads_to = its.lines().find_map(|line| line.strip_prefix("hostname "));
+    !leads_to.is_some_and(|at| at.trim().eq_ignore_ascii_case(host))
+        || lines(its) != lines(&nobodys.replace(NOBODY, host))
 }
 
 /// What was noted for `host`, where ssh does not know it by name.
@@ -1221,8 +1237,7 @@ pub fn user_name(id: &str) -> Result<String> {
 pub fn is_its_own(name: &str, id: &str) -> bool {
     let is_it = |known: &HostId| !id.is_empty() && known.id == id;
     name_in(&register(), id).is_ok_and(|own| folded(own) == folded(name))
-        && (host_ids().get(name).is_some_and(is_it)
-            || !(in_ssh_config(name) || in_ssh_config(&folded(name))))
+        && (host_ids().get(name).is_some_and(is_it) || !ssh_names(name))
 }
 
 /// What the machine `id` calls itself, by `entries`.
@@ -1405,7 +1420,7 @@ fn is_free(entry: &Entry) -> bool {
 /// machine would ask, with the user's login, whatever the user has there.
 pub fn is_of_ssh(entry: &Entry) -> bool {
     let is_it = |known: &HostId| !entry.id.is_empty() && known.id == entry.id;
-    !host_ids().get(&entry.name).is_some_and(is_it) && ssh_knows(&entry.name)
+    !host_ids().get(&entry.name).is_some_and(is_it) && ssh_names(&entry.name)
 }
 
 /// Any machine can give another one a new name or say it is gone: what is
@@ -2341,36 +2356,6 @@ mod tests {
         }
     }
 
-    /// As the real ssh writes it (OpenSSH 10): an entry with a user or a port
-    /// alone counts, what merely has the name in it does not.
-    #[test]
-    fn a_name_is_in_the_ssh_config_by_any_setting() {
-        let of = |name: &str, more: &str| {
-            let host = name.to_lowercase();
-            format!(
-                "host {name}\nhostname {host}\nport 22\naddressfamily any\nbatchmode yes\n\
-                 setenv X={name}\nidentityfile ~/.ssh/id_rsa\n\
-                 controlpath /home/me/.ssh/{:x}\n{more}",
-                name.len()
-            )
-        };
-        let none = of(IN_NO_SSH_CONFIG, "user me\n");
-        for name in ["prod", "Prod", "s", "yes", "imkr", "me"] {
-            let said = of(name, "user me\n");
-            assert!(!differs_from_none(name, &said, &none), "{name}");
-            for entry in ["user root\n", "user me\nproxyjump gw\n", ""] {
-                let said = of(name, entry);
-                assert!(differs_from_none(name, &said, &none), "{name}: {entry}");
-            }
-            let said = of(name, "user me\n").replace("port 22", "port 2222");
-            assert!(differs_from_none(name, &said, &none), "{name}");
-            // `HostName %h.lan` for every host.
-            let lan = |said: &str| said.replace("\nport 22", ".lan\nport 22");
-            let said = lan(&of(name, "user me\n"));
-            assert!(differs_from_none(name, &said, &lan(&none)), "{name}");
-        }
-    }
-
     #[test]
     fn every_ssh_call_notices_a_line_gone_silent() {
         let args = ssh_to("some-host").unwrap();
@@ -2983,6 +2968,38 @@ mod tests {
         ] {
             assert!(detour(other), "{other}");
         }
+    }
+
+    /// An entry with a login or a port only did not count as the user's, and
+    /// one that goes for every host is nobody's.
+    #[test]
+    fn a_host_of_the_ssh_config_shows_by_more_than_another_host_name() {
+        let says = |host: &str, more: &str| {
+            format!("user me\nhostname {host}\nport 22\n{more}identityfile ~/.ssh/id_rsa\n")
+        };
+        let more = |host: &str, its: &str| says_more(host, its, &says(NOBODY, ""));
+        assert!(!more("box", &says("box", "")));
+        assert!(!more("Box", &says("box", "")));
+        assert!(more(
+            "prod",
+            &says("prod", "").replace("user me", "user root")
+        ));
+        assert!(more(
+            "prod",
+            &says("prod", "").replace("port 22", "port 2222")
+        ));
+        assert!(more("prod", &says("prod", "proxyjump bastion\n")));
+        // `Host *` with `%h`, and with `%C`.
+        let all = |host: &str, hash: &str| {
+            says(
+                host,
+                &format!("controlpath /cm/{hash}\nhostkeyalias {host}\n"),
+            )
+        };
+        assert!(!says_more("box", &all("box", "1a"), &all(NOBODY, "2b")));
+        // `HostName %h.lan` for every host leads elsewhere all the same.
+        let lan = |host: &str| says(&format!("{host}.lan"), "");
+        assert!(says_more("box", &lan("box"), &lan(NOBODY)));
     }
 
     /// One machine added with two logins: the one that answered last got

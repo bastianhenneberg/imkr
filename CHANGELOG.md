@@ -204,7 +204,9 @@
     as it later, and get a key of its own in as the other one's. Now the address has to fit too, and
     `imkr hosts add NAME ADDRESS` puts such a key out again.
   - A paired machine could give a third machine's address as its own, by what it said of itself or with
-    `hosts add`, and this one then logged in there. Now only the address it connects from counts.
+    `hosts add`, and this one then logged in there. Now only the address it connects from counts for it.
+    That is not so for a machine it only tells of: one not known here yet is still asked at the address and
+    with the login it came with (#12331).
   - **Changed:** a machine from the register no longer becomes a host by itself under a name your
     `~/.ssh/config` has, as it picks that name itself. `imkr hosts` says so; `imkr hosts add NAME` adds it.
   - **Changed:** `imkr hosts add NAME ADDRESS` with two machines of that name changes neither and names

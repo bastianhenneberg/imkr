@@ -60,7 +60,7 @@ impl World {
         let outbox = dir.join("outbox").display().to_string();
         let ssh = format!(
             "if [ \"$1\" = -G ]; then for host; do :; done\n\
-             case \"$host\" in *\";\"*) exit 255;; carol|zoe|bob|Port|imkr-in-no-ssh-config) ;;\n\
+             case \"$host\" in *\";\"*) exit 255;; carol|zoe|bob|Port|q7-*) ;;\n\
              port) echo 'port 2222';; *) host=far;; esac; echo \"hostname $host\"; exit 0; fi\n\
              case \" $* \" in *\" bob \"*) exit 255;; esac\nfor asked; do :; done\n\
              echo \"$*\" >> {ls}.asked\n\

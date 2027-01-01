@@ -608,13 +608,14 @@ def typed_at_home(w, known_before):
     return None if good else f"beta does not count as itself: {ids.get('beta')} {went} key {key_in} {line}"
 
 
-def takes_a_name_of_ssh_config(w):
+def takes_a_name_of_ssh_config(w, prod=None, stage=None):
     """`prod` and `stage` are the user's own in ~/.ssh/config, and no hosts
     here. hotel, a host from the register, names itself prod and brings a new
     machine stage: neither makes alpha ask the user's. A name that is nobody's
-    here it gets."""
+    here it gets. `prod` and `stage`: what the entries say, if not where it is."""
     w.reset()
-    w.configure({**{n: {"hostname": "10.0.0.7", "port": 22, "world": "beta"} for n in ["prod", "stage"]},
+    elsewhere = {"hostname": "10.0.0.7", "port": 22}
+    w.configure({"prod": {**(prod or elsewhere), "world": "beta"}, "stage": {**(stage or elsewhere), "world": "beta"},
                  "den": {"hostname": "10.0.0.9", "port": 22, "world": "hotel"}})
     file = os.path.join(w.home("alpha"), ".local/state/imkr/machines/ids.json")
     ids = json.load(open(file))
@@ -623,7 +624,7 @@ def takes_a_name_of_ssh_config(w):
     hosts = lambda: open(os.path.join(w.home("alpha"), ".local/state/imkr/hosts")).read().split()
     me = lambda name: {"name": name, "id": "id-hotel", "address": ADDR["hotel"], "user": "alice",
                        "at": int(time.time()) + 60}
-    stage = {**me("stage"), "id": "id-stage"}
+    new = {**me("stage"), "id": "id-stage"}
     def asked():
         lines = map(json.loads, open(os.path.join(w.base, "ssh.log")))
         return {l["to"] for l in lines if l["at"] >= since and l["from"] == ADDR["alpha"]}
@@ -631,7 +632,7 @@ def takes_a_name_of_ssh_config(w):
         r = w.login_from_hotel({"IMKR_HOSTS_TOO": json.dumps(entries), "IMKR_CALLER": "id-hotel"},
                                "ls", "--json")
         assert r.returncode == 0, r.stderr
-    says(me("prod"), stage)
+    says(me("prod"), new)
     assert w.known("id-hotel")[0][0] == "prod" and w.known("id-stage"), w.known("id-hotel")
     since = time.time()
     w.start("alpha")
@@ -788,6 +789,8 @@ CASES["typed wrong first"] = typed_wrong_first
 CASES["typed at home, new here"] = lambda w: typed_at_home(w, False)
 CASES["typed at home, known here"] = lambda w: typed_at_home(w, True)
 CASES["takes a name of ssh's config"] = takes_a_name_of_ssh_config
+CASES["takes a name of ssh's config without a host name"] = lambda w: takes_a_name_of_ssh_config(
+    w, {"hostname": "prod", "port": 22, "user": "root"}, {"hostname": "stage", "port": 2222})
 CASES["a host of ssh's config at another address"] = at_two_addresses
 CASES["was beta's name first"] = lambda w: was_first(w, False)
 CASES["answered as beta before beta came"] = lambda w: was_first(w, True)
