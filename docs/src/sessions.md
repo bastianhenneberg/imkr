@@ -39,7 +39,8 @@ does not run, imkr asks (Enter: new and empty, the old one goes into the archive
 one back), and the name of a running one gets a number (`work-2`). Picking a session in the list
 or in the archive is what brings one back.
 A few names are refused, as imkr keeps files of its own by them beside the sessions' layouts:
-`session`, `contacts`, `marks`, `remote-devices` and the like.
+`session`, `contacts`, `marks`, `remote-devices` and the like. A session an older imkr saved under one comes
+back as `contacts-2`, by `imkr revive contacts` as well as with its hive.
 A message to an ended session names that destination and says whether it was *stopped*
 (crash or reboot) or *closed* deliberately, with `imkr revive NAME` to bring it back.
 A remote session's rejection is returned directly; only transport failures queue the message.

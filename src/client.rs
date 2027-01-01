@@ -2031,6 +2031,8 @@ pub fn pull_archive(host: &str) -> Result<()> {
 /// `take` names a machine of the hive whose sessions come back here instead
 /// of there. Of the machines not known here (`unknown_in_hive`) only the
 /// `agreed` ones are reached: any machine may have brought the hive.
+///
+/// A session here that cannot start is an error, after all the others.
 pub fn restore_hive(name: &str, take: Option<&str>, agreed: &[String]) -> Result<Vec<String>> {
     needs_names()?;
     let Some(hive) = crate::persist::load_hive(name)? else {
@@ -2046,28 +2048,26 @@ pub fn restore_hive(name: &str, take: Option<&str>, agreed: &[String]) -> Result
     {
         bail!("hive {name} has no machine {take}");
     }
-    let mut report = Vec::new();
+    let (mut report, mut failed) = (Vec::new(), Vec::new());
     for machine in machines {
         let taken = take.is_some_and(|t| machine.name == t || machine.hostname == t);
-        if taken {
-            let started = restore_sessions(machine.sessions)?;
-            report.push(format!(
-                "⌂ {here} takes over {}: started {}",
-                machine.name,
-                if started.is_empty() {
-                    "nothing new".to_owned()
-                } else {
-                    started.join(", ")
+        if taken || is_this_machine(&machine) {
+            match restore_sessions(machine.sessions) {
+                Ok(started) if taken => report.push(format!(
+                    "⌂ {here} takes over {}: started {}",
+                    machine.name,
+                    if started.is_empty() {
+                        "nothing new".to_owned()
+                    } else {
+                        started.join(", ")
+                    }
+                )),
+                Ok(started) if started.is_empty() => {
+                    report.push(format!("⌂ {here}: all running"));
                 }
-            ));
-            continue;
-        }
-        if is_this_machine(&machine) {
-            let started = restore_sessions(machine.sessions)?;
-            report.push(match started.as_slice() {
-                [] => format!("⌂ {here}: all running"),
-                started => format!("⌂ {here}: started {}", started.join(", ")),
-            });
+                Ok(started) => report.push(format!("⌂ {here}: started {}", started.join(", "))),
+                Err(e) => failed.push(format!("⌂ {here}: {e:#}")),
+            }
             continue;
         }
         let Some(host) = reached_as(&machine, agreed) else {
@@ -2093,8 +2093,14 @@ pub fn restore_hive(name: &str, take: Option<&str>, agreed: &[String]) -> Result
         report.push(match restored {
             Ok(started) if started.is_empty() => format!("⇄ {host}: all running"),
             Ok(started) => format!("⇄ {host}: started {}", started.join(", ")),
+            // It names the machine itself.
+            Err(e) if e.is::<RemoteRejected>() => format!("⇄ not all started at {e:#}"),
             Err(_) => format!("⇄ {host}: offline, shown as such"),
         });
+    }
+    if !failed.is_empty() {
+        failed.extend(report);
+        bail!("{}", failed.join("; "));
     }
     Ok(report)
 }
@@ -2230,7 +2236,9 @@ pub fn hive_outsiders(name: &str, agreed: &[String]) -> Result<Vec<(Option<Strin
             },
         };
         for session in running {
-            if session.dormant.is_none() && !machine.sessions.contains_key(&session.name) {
+            if session.dormant.is_none()
+                && !crate::persist::of_hive(&machine.sessions, &session.name)
+            {
                 outsiders.push((host.clone(), session.name));
             }
         }
@@ -2577,23 +2585,50 @@ pub fn fetch_outbox(host: &str) -> Vec<String> {
 }
 
 /// Starts each of `sessions` that does not run here, from its layout.
-/// Returns those started.
+/// Returns those started. One that cannot start holds up none of the others:
+/// the error comes after them, and says what was started.
 pub fn restore_sessions(
     sessions: std::collections::BTreeMap<String, crate::persist::HiveSession>,
 ) -> Result<Vec<String>> {
-    let mut started = Vec::new();
-    for (session, saved) in sessions {
-        // Every failure names its session: the flash that says it is
-        // read by someone who started several, or from another machine.
-        if restore_session(&session, saved).map_err(|e| failed_start(&session, e))? {
-            started.push(session);
+    let (mut started, mut failed) = (Vec::new(), Vec::new());
+    let names: Vec<String> = sessions.keys().cloned().collect();
+    for (session, mut saved) in sessions {
+        let runs = || session_socket(&session).is_ok_and(|s| UnixStream::connect(s).is_ok());
+        // It was saved before its name was refused (#2110).
+        let (name, said) = if crate::persist::kept_name(&session) && !runs() {
+            // One from before ids gets the same each time.
+            let id = format!("{session}-{}", saved.saved_at);
+            let id = saved.layout.id.get_or_insert(id);
+            let name = crate::persist::name_for_refused(&session, id, &names);
+            let said = format!("{session} as {name}");
+            (name, said)
+        } else {
+            (session.clone(), session)
+        };
+        match restore_session(&name, saved) {
+            Ok(true) => started.push(said),
+            Ok(false) => {}
+            Err(e) => failed.push(format!("{e:#}")),
         }
     }
-    Ok(started)
+    if failed.is_empty() {
+        return Ok(started);
+    }
+    if !started.is_empty() {
+        failed.push(format!("started {}", started.join(", ")));
+    }
+    bail!("{}", failed.join("; "))
 }
 
-/// `restore_sessions` for one session: false when it runs already.
-fn restore_session(session: &str, mut saved: crate::persist::HiveSession) -> Result<bool> {
+/// Starts `session` from its layout: false when it runs already.
+///
+/// Every failure names its session: the flash that says it is read by someone
+/// who started several, or from another machine.
+fn restore_session(session: &str, saved: crate::persist::HiveSession) -> Result<bool> {
+    start_saved(session, saved).map_err(|e| failed_start(session, e))
+}
+
+fn start_saved(session: &str, mut saved: crate::persist::HiveSession) -> Result<bool> {
     let socket = session_socket(session)?;
     if UnixStream::connect(&socket).is_ok() {
         return Ok(false);
@@ -2643,7 +2678,7 @@ fn restore_session(session: &str, mut saved: crate::persist::HiveSession) -> Res
     Ok(true)
 }
 
-/// What a failed `restore_session` says: always with the session's name,
+/// What a failed `start_saved` says: always with the session's name,
 /// and "did not start" only where that is certain.
 fn failed_start(session: &str, e: anyhow::Error) -> anyhow::Error {
     if never_started(&e) {
@@ -2688,12 +2723,13 @@ pub fn start_from(name: &str, layout: crate::persist::Saved) -> Result<bool> {
         saved_at: crate::persist::now(),
         layout,
     };
-    let started = restore_sessions([(name.to_owned(), session)].into())?;
-    Ok(!started.is_empty())
+    restore_session(name, session)
 }
 
 /// Has `host` start session `name` with `layout`, unless it runs there.
 pub fn start_from_on(host: &str, name: &str, layout: crate::persist::Saved) -> Result<bool> {
+    // A hive's session would get another name there than the one asked for.
+    crate::persist::check_name(name)?;
     let session = crate::persist::HiveSession {
         saved_at: crate::persist::now(),
         layout,

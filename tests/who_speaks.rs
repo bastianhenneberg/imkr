@@ -1556,6 +1556,109 @@ fn a_machine_starts_sessions_for_its_own_panes_only() {
     assert_eq!(by(), "laptop:x/1");
 }
 
+/// A session of a hive whose name is refused since held up all after it: they
+/// never came back (#2110).
+#[test]
+fn a_refused_name_in_a_hive_holds_up_no_other_session() {
+    let world = World::new("hv", &[]);
+    let imkr = |args: &[&str]| {
+        let mut imkr = command(&world.dir, env!("CARGO_BIN_EXE_imkr"));
+        imkr.env_remove("IMKR_SOCKET").args(args).output().unwrap()
+    };
+    let hive = |names: &[&str]| {
+        let sessions = names.iter().map(|name| {
+            let pane = serde_json::json!({ "0": { "cwd": world.dir.join(name) } });
+            let window = serde_json::json!({
+                "layout": { "root": { "Leaf": 0 } }, "floats": [], "focus": 0,
+                "last_tiled": 0, "name": name, "zoomed": null,
+            });
+            let layout = serde_json::json!({
+                "version": 1, "active": 1, "workspaces": { "1": window }, "panes": pane,
+            });
+            let session = serde_json::json!({ "saved_at": 7, "layout": layout });
+            ((*name).to_owned(), session)
+        });
+        serde_json::Value::Object(sessions.collect())
+    };
+    let running = || {
+        let said = imkr(&["ls", "--json"]).stdout;
+        let said: Vec<serde_json::Value> = serde_json::from_slice(&said).unwrap();
+        let runs = said.iter().filter(|s| s["dormant"].is_null());
+        runs.map(|s| s["name"].as_str().unwrap().to_owned())
+            .filter(|name| name != "default")
+            .collect::<Vec<_>>()
+    };
+    let end = |names: &[&str]| {
+        for name in names {
+            imkr(&["-s", name, "kill-server"]);
+        }
+    };
+    let contacts = world.dir.join("state/imkr/contacts.json");
+    std::fs::write(&contacts, "[]").unwrap();
+    let saves = world.dir.join("state/imkr/saves");
+    std::fs::create_dir_all(&saves).unwrap();
+    let save = |name: &str, names: &[&str]| {
+        // And another machine, which comes after this one.
+        let far = serde_json::json!({
+            "name": "far", "hostname": "far", "id": "c".repeat(32), "sessions": hive(&["x"]),
+        });
+        let all = serde_json::json!({ "sessions": hive(names), "machines": [far] });
+        std::fs::write(saves.join(format!("{name}.json")), all.to_string()).unwrap();
+    };
+    save("team", &["api", "contacts", "contacts-2", "default", "web"]);
+    let back = ["api", "contacts-2", "contacts-3", "web"];
+    let first = imkr(&["hive", "restore", "team"]);
+    let first_ran = running();
+    // Once more, and by a switch: it is the same session.
+    let again = imkr(&["hive", "restore", "team"]);
+    let switched = imkr(&["hive", "switch", "team", "--yes"]);
+    let then_ran = running();
+    end(&back);
+    // One that cannot start at all: its directory is a file.
+    std::fs::write(world.dir.join("bad"), "").unwrap();
+    save("broken", &["api", "bad", "default", "web"]);
+    let asked = || {
+        let asked = std::fs::read_to_string(world.dir.join("ls.asked")).unwrap();
+        asked.lines().filter(|l| l.contains("hive start")).count()
+    };
+    let before = asked();
+    let broken = imkr(&["hive", "restore", "broken"]);
+    let broken_ran = running();
+    assert_eq!((before, asked()), (3, 4), "the other machine, each time");
+    end(&["api", "web"]);
+    // Another machine that brings it back here.
+    let sent = hive(&["api", "contacts", "web"]).to_string();
+    let out = world.gated_with(BOB, &["hive", "start"], &sent);
+    let gated_ran = running();
+    end(&["api", "contacts-3", "web"]);
+
+    assert!(first.status.success(), "{first:?}");
+    assert!(
+        String::from_utf8_lossy(&first.stdout).contains("contacts as contacts-3"),
+        "{first:?}"
+    );
+    assert_eq!(first_ran, back);
+    for out in [&again, &switched] {
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && said.contains("all running"),
+            "{out:?}"
+        );
+    }
+    assert_eq!(then_ran, back);
+    let said = String::from_utf8_lossy(&broken.stderr);
+    assert!(
+        !broken.status.success()
+            && said.contains("session bad: cannot create directory")
+            && said.contains("started api, web"),
+        "{said}"
+    );
+    assert_eq!(broken_ran, ["api", "web"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(gated_ran, ["api", "contacts-3", "web"]);
+    assert_eq!(std::fs::read_to_string(&contacts).unwrap(), "[]");
+}
+
 /// A new machine fetches a hive from one it has not asked anything before:
 /// not knowing which it was, it left out the keepers there.
 #[test]
@@ -1704,7 +1807,7 @@ fn a_hive_reaches_no_machine_unknown_here_unasked() {
     for how in [&["restore", "theirs"][..], &["switch", "theirs", "--yes"]] {
         let said = world.imkr(&[&["hive"], how].concat());
         assert!(said.contains("prod: left alone"), "{said}");
-        assert!(said.contains("far: offline"), "{said}");
+        assert!(said.contains("not all started at far"), "{said}");
         assert!(!reached("prod", "") && !reached("desk", ""), "{said}");
     }
     assert!(reached("far", "hive start"));

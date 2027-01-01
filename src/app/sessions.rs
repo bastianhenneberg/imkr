@@ -320,7 +320,10 @@ fn switch_ends(
     places: &Places,
 ) -> Vec<String> {
     let mine = machines.iter().filter(|(host, _)| host.is_none());
-    let in_hive_here = |name: &str| mine.clone().any(|(_, m)| m.sessions.contains_key(name));
+    let in_hive_here = |name: &str| {
+        mine.clone()
+            .any(|(_, m)| persist::of_hive(&m.sessions, name))
+    };
     let mut ends = Vec::new();
     if !in_hive_here(own) {
         ends.push(format!("{own} (this one)"));
@@ -336,7 +339,7 @@ fn switch_ends(
             continue;
         };
         for session in running.iter().filter(|s| s.dormant.is_none()) {
-            if !machine.sessions.contains_key(&session.name) {
+            if !persist::of_hive(&machine.sessions, &session.name) {
                 ends.push(format!("{host}: {}", session.name));
             }
         }
@@ -1490,7 +1493,9 @@ impl App {
         // One that ran before its name was refused (#2110).
         if place.host.is_none()
             && persist::kept_name(&place.name)
-            && self.dormant_of(place).is_some()
+            && (self.dormant_of(place).is_some()
+                || !self.session_exists(place)
+                    && persist::archived().iter().any(|a| a.name == place.name))
         {
             match persist::rename_refused(&place.name) {
                 Ok(name) => self.switch_session(

@@ -386,21 +386,58 @@ pub fn unsaved() -> Option<String> {
     ))
 }
 
-/// Gives a session that stopped or was closed under a name that is refused
-/// now one that is free, and says which. Its layout leaves imkr's file.
+/// Gives a session that stopped, was closed or is in the archive under a name
+/// that is refused now one that is free, and says which. Its layout leaves
+/// imkr's file.
 pub fn rename_refused(name: &str) -> Result<String> {
+    let in_archive = || {
+        let named = archived().into_iter().filter(|a| a.name == name);
+        named.max_by_key(|a| a.saved_at).map(|a| a.id())
+    };
     let id = set_aside(name)?
         .pop()
+        .or_else(in_archive)
         .with_context(|| format!("no stopped or closed session {name}, see `imkr ls`"))?;
-    let taken = |n: &str| {
-        crate::protocol::sessions().iter().any(|s| s == n)
-            || dormant_sessions(&[]).iter().any(|d| d.name == n)
-            // Also a layout that cannot be read.
-            || file_of(n).is_ok_and(|path| path.exists())
-    };
-    let free = crate::keeper::free_name(name, taken);
+    let free = crate::keeper::free_name(name, in_use);
     revive_archived(&id, &free)?;
     Ok(free)
+}
+
+/// Whether a session here has the name `name`, running or not.
+fn in_use(name: &str) -> bool {
+    crate::protocol::sessions().iter().any(|s| s == name)
+        || dormant_sessions(&[]).iter().any(|d| d.name == name)
+        // Also a layout that cannot be read.
+        || file_of(name).is_ok_and(|path| path.exists())
+}
+
+/// The name the session `id` of a hive comes back under when its own, `name`,
+/// is refused now: the one it has here since it did so before, or a free one
+/// that none of `others` has, the hive's sessions.
+pub fn name_for_refused(name: &str, id: &str, others: &[String]) -> String {
+    let has_id = |layout: &Saved| layout.id.as_deref() == Some(id);
+    let running = crate::protocol::sessions().into_iter().filter(|n| {
+        file_of(n).is_ok_and(|path| matches!(load(&path), Ok(Some(saved)) if has_id(&saved)))
+    });
+    let dormant = dormant_sessions(&[]).into_iter();
+    let dormant = dormant.filter(|d| has_id(&d.layout)).map(|d| d.name);
+    let free = |n: &str| !in_use(n) && !others.iter().any(|other| other == n);
+    running
+        .chain(dormant)
+        .find(|n| is_another(name, n))
+        .unwrap_or_else(|| crate::keeper::free_name(name, |n| !free(n)))
+}
+
+/// Whether `name` is `base-2`, `base-3`, … (`keeper::free_name`).
+fn is_another(base: &str, name: &str) -> bool {
+    let number = name.strip_prefix(base).and_then(|n| n.strip_prefix('-'));
+    number.is_some_and(|n| n.parse::<u32>().is_ok())
+}
+
+/// Whether the running session `name` is one of `sessions`, a hive's: also
+/// one that came back as `contacts-2`, its own name being refused.
+pub fn of_hive(sessions: &BTreeMap<String, HiveSession>, name: &str) -> bool {
+    sessions.contains_key(name) || sessions.keys().any(|n| kept_name(n) && is_another(n, name))
 }
 
 /// Where session `name` is saved, without the overrides of `path`. An error
@@ -2094,6 +2131,29 @@ mod tests {
         assert_eq!(load(&back).unwrap().unwrap().by, newer.by);
         assert!(!file_of("contacts").unwrap().exists());
         assert!(load(&file_of("contacts-2").unwrap()).is_err());
+        // Only in the archive, where the newest of the name is meant.
+        let old = |id: &str, saved_at| {
+            let mut layout = sample();
+            layout.id = Some(id.into());
+            Archived {
+                name: "marks".into(),
+                hive: None,
+                saved_at,
+                layout,
+            }
+        };
+        archive(vec![old("newest", 9), old("oldest", 8)]).unwrap();
+        assert_eq!(rename_refused("marks").unwrap(), "marks-2");
+        let back = load(&file_of("marks-2").unwrap()).unwrap().unwrap();
+        assert_eq!(back.id.as_deref(), Some("newest"));
+        assert!(forget_archived("oldest").unwrap());
+        // A hive's session comes back under the name it has here already.
+        assert_eq!(name_for_refused("marks", "newest", &[]), "marks-2");
+        assert_eq!(name_for_refused("marks", "another", &[]), "marks-3");
+        fs::rename(file_of("marks-2").unwrap(), file_of("marks-3").unwrap()).unwrap();
+        assert_eq!(name_for_refused("marks", "newest", &[]), "marks-3");
+        assert_eq!(name_for_refused("marks", "another", &[]), "marks-2");
+        fs::remove_file(file_of("marks-3").unwrap()).unwrap();
         // The default session's layout is none of a session `session`.
         put("default", &to_json(&newer).unwrap());
         assert!(layout_over_kept("session").is_none() && rename_refused("session").is_err());

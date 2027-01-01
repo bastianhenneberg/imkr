@@ -154,6 +154,10 @@
   What was overwritten **before** the update is gone: pair your contacts again. A session that still runs
   under such a name goes on, but is no longer saved, and it says so. Its end leaves the file as it is. Give it
   another name with `imkr rename-session`; once it has stopped, `imkr revive NAME` brings it back as `NAME-2`.
+  A hive that has such a session brings it back as `NAME-2` too.
+- A session of a hive that cannot start holds up no other: the rest comes back, and `imkr hive restore`
+  ends with an error that names it. A machine that could not start all of its sessions is no longer called
+  offline.
 - The commands imkr shows you to type quote the name of a machine when it needs it. One from a paired
   machine could have been a command of its own: `imkr hosts add x; …`.
 
