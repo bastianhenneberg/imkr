@@ -8,7 +8,7 @@ use std::os::fd::FromRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStderr, ChildStdout, Command, Stdio};
-use std::sync::{Arc, Mutex, TryLockError, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -525,8 +525,7 @@ struct Client {
     /// The session shown, for coming back to it after an update.
     session: Mutex<String>,
     line: Mutex<Line>,
-    /// The last `ServerMsg::Mark` the session has no answer to yet, see
-    /// `confirm`.
+    /// The last `ServerMsg::Mark` the session has no answer to yet.
     marked: Mutex<Option<u32>>,
 }
 
@@ -542,32 +541,14 @@ impl Client {
         }
     }
 
-    /// Does something with the line, from a thread that hears nothing of the
-    /// session.
-    fn with_line<T>(&self, work: impl FnOnce(&mut Line) -> T) -> T {
-        let done = work(&mut self.line.lock_ok());
-        self.confirm();
-        done
-    }
-
-    /// Answers the last `Mark`, and with it those before. Never waits for the
-    /// line: who has it may be stuck writing to a server that reads nothing,
-    /// and the client must still hear that it ends. Whoever had it confirms
-    /// once done (`with_line`).
+    /// Answers the last `Mark`, and with it those before. Waits for the line,
+    /// and for a server that reads nothing.
     fn confirm(&self) {
-        // Looked at again after every answer: a mark that came while this
-        // had the line was left to it.
-        while self.marked.lock_ok().is_some() {
-            let mut line = match self.line.try_lock() {
-                Ok(line) => line,
-                Err(TryLockError::Poisoned(e)) => e.into_inner(),
-                Err(TryLockError::WouldBlock) => return,
-            };
-            let mark = self.marked.lock_ok().take();
-            if let Some((mark, server)) = mark.zip(line.server()) {
-                // If it cannot be told, the next read says so.
-                let _ = ClientMsg::Marked(mark).write_to(server);
-            }
+        let mut line = self.line.lock_ok();
+        let mark = self.marked.lock_ok().take();
+        if let Some((mark, server)) = mark.zip(line.server()) {
+            // If it cannot be told, the next read says so.
+            let _ = ClientMsg::Marked(mark).write_to(server);
         }
     }
 
@@ -1191,6 +1172,16 @@ fn stay(
         }
     })?;
 
+    // Marks are answered beside the thread that hears the session: a server
+    // that reads nothing any more can still say that the client ends.
+    let (marked, marks) = mpsc::sync_channel(1);
+    let confirming = Arc::clone(client);
+    thread::Builder::new().name("marks".into()).spawn(move || {
+        while marks.recv().is_ok() {
+            confirming.confirm();
+        }
+    })?;
+
     // On another machine, its server learns every few seconds what runs
     // here, for its sidebar.
     let telling = Arc::downgrade(client);
@@ -1204,7 +1195,7 @@ fn stay(
                     return;
                 };
                 // The updated client would not get there either, and end.
-                if client.with_line(|line| matches!(line, Line::Down(_))) {
+                if matches!(&*client.line.lock_ok(), Line::Down(_)) {
                     continue;
                 }
                 client.surface.follow_update(&client.place());
@@ -1212,11 +1203,9 @@ fn stay(
                     continue;
                 }
                 let caps = caps(&client);
-                client.with_line(|line| {
-                    if let Some(stream) = line.server() {
-                        let _ = ClientMsg::Caps(caps).write_to(stream);
-                    }
-                });
+                if let Some(stream) = client.line.lock_ok().server() {
+                    let _ = ClientMsg::Caps(caps).write_to(stream);
+                }
             }
         })?;
 
@@ -1227,7 +1216,7 @@ fn stay(
     loop {
         let started = Instant::now();
         let shown = session(
-            client,
+            (client, &marked),
             conn,
             alone,
             hello.take(),
@@ -1354,7 +1343,7 @@ fn paste_image((bytes, ending): (Vec<u8>, &str)) -> Request {
 /// goes now. It stays locked over all of it, so an event never falls between
 /// two lines.
 fn pass_on_input(client: &Client, event: Event, image: Option<Request>) {
-    client.with_line(|line| match line {
+    match &mut *client.line.lock_ok() {
         Line::None => {}
         Line::Down(news) => {
             let _ = news.send(News::Typed(event));
@@ -1368,7 +1357,7 @@ fn pass_on_input(client: &Client, event: Event, image: Option<Request>) {
                 let _ = ClientMsg::Caps(caps(client)).write_to(server);
             }
         }
-    });
+    }
 }
 
 /// Tries to reach session `name` on `host` again, with the terminal's input
@@ -1604,12 +1593,12 @@ enum Hello {
 }
 
 /// Shows the session behind `conn` until it ends. Dropping `conn` at the
-/// end also ends its ssh, if any.
+/// end also ends its ssh, if any. `marked` wakes the thread that confirms.
 /// With `hello`, the session is greeted with more than its first picture.
 /// With `reveal`, that pane is shown and focused there.
 /// With `banner`, the server shows it for a moment, where it says.
 fn session(
-    client: &Client,
+    (client, marked): (&Client, &mpsc::SyncSender<()>),
     mut conn: Conn,
     alone: bool,
     hello: Option<Hello>,
@@ -1675,7 +1664,8 @@ fn session(
             Ok(Some(ServerMsg::Open(url))) => open_url(&*client.surface, &url),
             Ok(Some(ServerMsg::Mark(mark))) => {
                 *client.marked.lock_ok() = Some(mark);
-                client.confirm();
+                // Full, it is still to wake up and finds this one.
+                let _ = marked.try_send(());
             }
             Ok(None) | Err(_) => {
                 if graphics {
@@ -3005,7 +2995,7 @@ mod tests {
             unreachable!()
         }
         fn size(&self) -> io::Result<(u16, u16)> {
-            unreachable!()
+            Ok((80, 24))
         }
         fn cell(&self) -> Option<(u16, u16)> {
             unreachable!()
@@ -3107,30 +3097,23 @@ mod tests {
         ));
     }
 
-    /// A part of an image comes while the input has the line, and may never
-    /// give it back: that holds up nobody, and is confirmed once it does.
+    /// An older server lets a client go that says what it does not know.
     #[test]
-    fn a_mark_waits_for_the_line_but_the_client_does_not() {
-        let client = Client::new(Arc::new(Terminal::new()), None, "work");
-        let sent = Arc::new(Mutex::new(Vec::new()));
-        *client.line.lock_ok() = Line::Up(Box::new(Kept(Arc::clone(&sent))));
-        let typed = Event::Paste("x".into());
-        client.with_line(|line| {
-            for mark in [7, 8] {
-                *client.marked.lock_ok() = Some(mark);
-                client.confirm();
-            }
-            assert!(sent.lock_ok().is_empty());
-            let event = ClientMsg::Event(typed.clone());
-            event.write_to(line.server().unwrap()).unwrap();
-        });
-        let bytes = sent.lock_ok().clone();
-        let mut read = bytes.as_slice();
-        let mut next = || ClientMsg::read_from(&mut read).unwrap();
-        assert_eq!(next(), Some(ClientMsg::Event(typed)));
-        // The last one stands for all.
-        assert_eq!(next(), Some(ClientMsg::Marked(8)));
-        assert_eq!(next(), None);
+    fn a_mark_is_answered_to_the_server_that_sent_it() {
+        let client = Client::new(Arc::new(Asked::default()), None, "work");
+        *client.marked.lock_ok() = Some(7);
+        let (ours, mut server) = UnixStream::pair().unwrap();
+        let mut conn = Conn::local(ours, Path::new("work.sock")).unwrap();
+        assert!(greet(&client, &mut conn, &mut client.line.lock_ok(), false, &[]).unwrap());
+        client.confirm();
+        *client.marked.lock_ok() = Some(8);
+        client.confirm();
+        client.confirm();
+        drop(conn);
+        let told: Vec<_> =
+            std::iter::from_fn(|| ClientMsg::read_from(&mut server).unwrap()).collect();
+        assert_eq!(told.len(), 3, "{told:?}");
+        assert_eq!(told[2], ClientMsg::Marked(8));
     }
 
     /// Keeps what is written to it.

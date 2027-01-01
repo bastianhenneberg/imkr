@@ -395,6 +395,27 @@ fn ends_with_its_input_stuck() {
     assert_eq!(client.join().unwrap().unwrap(), Ended::Detached);
 }
 
+/// The program, at a server that reads nothing once the client attached, has
+/// it confirm more parts of images than the line takes, and lets it go.
+#[test]
+#[ignore = "run as a program of its own by a_client_ends_while_its_line_is_full"]
+fn ends_with_its_line_full() {
+    let sockets = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap()).join("imkr");
+    let listener = UnixListener::bind(sockets.join("work.sock")).unwrap();
+    let client = show(&Window::new(), false);
+    let mut stream = listener.accept().unwrap().0;
+    stream.read_exact(&mut [0; 5]).unwrap();
+    let marks =
+        (0..20_000_u32).flat_map(|n| [[7, 0, 0, 0, 4].as_slice(), &n.to_be_bytes()].concat());
+    let mut all: Vec<u8> = marks.collect();
+    all.extend([2, 0, 0, 0, 0]);
+    // It may be stuck as well, when the client is.
+    let telling = std::thread::spawn(move || stream.write_all(&all).map(|()| stream));
+    eventually("the client ended", || client.is_finished());
+    assert_eq!(client.join().unwrap().unwrap(), Ended::Detached);
+    telling.join().unwrap().unwrap();
+}
+
 /// More than a socket holds.
 const PASTE: usize = 8 * 1024 * 1024;
 
@@ -588,6 +609,16 @@ fn a_machine_out_of_reach_is_said() {
     world.fake("ssh", "echo 'No route to host' >&2\nexit 255");
     let program = world.command(std::env::current_exe().unwrap());
     run(program, "finds_its_last_machine_out_of_reach");
+}
+
+#[test]
+fn a_client_ends_while_its_line_is_full() {
+    let world = World::new("full");
+    let sockets = world.sockets();
+    let mut program = world.command(std::env::current_exe().unwrap());
+    program.env("IMKR_SESSION", "work");
+    run(program, "ends_with_its_line_full");
+    std::fs::remove_dir_all(sockets).unwrap();
 }
 
 #[test]
