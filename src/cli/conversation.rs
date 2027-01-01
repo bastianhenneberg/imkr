@@ -337,6 +337,9 @@ mod tests {
         };
         let refused = crate::client::RemoteRejected("box: no pane 3".into()).into();
         assert!(!place.may_answer_yet(&refused));
+        // Nor one that would print without end again.
+        let endless = crate::client::PrintedTooMuch("box: it printed more".into()).into();
+        assert!(!place.may_answer_yet(&endless));
         assert!(place.may_answer_yet(&anyhow::anyhow!("box: no route to host")));
     }
 

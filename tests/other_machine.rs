@@ -100,6 +100,50 @@ fn err(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
+/// #2069: the message may have arrived, the bee may have started. It was
+/// said of neither, and of the bee that imkr there is too old.
+#[test]
+fn an_answer_cut_off_leaves_open_what_happened_there() {
+    let world = World::new("endless", "exec cat /dev/zero");
+    for args in [
+        &["msg", "far:work/0", "hello"][..],
+        &["msg", "--wait", "far:work/0", "hello"],
+    ] {
+        let sent = world.imkr(args);
+        assert!(!sent.status.success());
+        let said = err(&sent);
+        assert!(
+            said.contains("not known whether the message arrived"),
+            "{said}"
+        );
+    }
+    // Sent again from the outbox it could come twice.
+    assert!(!world.dir.join("state/imkr/outbox").exists());
+
+    let brief = world.dir.join("brief.md");
+    std::fs::write(&brief, "Look at it.\n").unwrap();
+    let brief = brief.display().to_string();
+    let spawned = world.imkr(&[
+        "spawn",
+        "bee",
+        "--host",
+        "far",
+        "--role",
+        "reviewer",
+        "--commits",
+        "HEAD",
+        "--brief",
+        &brief,
+    ]);
+    assert!(!spawned.status.success());
+    let said = err(&spawned);
+    assert!(
+        said.contains("not known whether bee started there"),
+        "{said}"
+    );
+    assert!(!said.contains("too old"), "{said}");
+}
+
 /// #2067: a config on either side that is not TOML passed for one without
 /// any setting, and the sync took them all out on the other.
 #[test]

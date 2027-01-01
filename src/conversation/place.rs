@@ -44,7 +44,9 @@ impl Place {
     pub fn may_answer_yet(&self, e: &anyhow::Error) -> bool {
         match self {
             Self::Here(..) => client::cut_off(e),
-            Self::There { .. } => e.downcast_ref::<client::RemoteRejected>().is_none(),
+            Self::There { .. } => {
+                !e.is::<client::RemoteRejected>() && !e.is::<client::PrintedTooMuch>()
+            }
         }
     }
 

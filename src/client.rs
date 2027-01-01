@@ -2192,6 +2192,23 @@ impl std::fmt::Display for TookTooLong {
 }
 impl std::error::Error for TookTooLong {}
 
+/// Another machine was cut off because it printed more than `MAX_OUTPUT`:
+/// it ran what it was asked to, how far is not known.
+#[derive(Debug)]
+pub struct PrintedTooMuch(pub String);
+impl std::fmt::Display for PrintedTooMuch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for PrintedTooMuch {}
+
+/// Whether `e` leaves open if the other machine did what it was asked to:
+/// then it is neither refused nor to be asked again some other way.
+pub fn may_have_happened(e: &anyhow::Error) -> bool {
+    e.is::<TookTooLong>() || e.is::<PrintedTooMuch>()
+}
+
 /// How long another machine may take for what is quick there. ssh itself
 /// notices a connection that is gone, not an imkr that hangs or a machine
 /// that keeps one waiting.
@@ -2224,8 +2241,7 @@ pub fn remote_ended(
         .args(crate::machines::ssh_to(host))
         .arg(remote_command(args));
     output_within(command, input, within).map_err(|e| match e.kind() {
-        // It ran there: not an error to try another way after.
-        std::io::ErrorKind::FileTooLarge => RemoteRejected(format!("{host}: {e}")).into(),
+        std::io::ErrorKind::FileTooLarge => PrintedTooMuch(format!("{host}: {e}")).into(),
         _ => anyhow::Error::new(e).context("could not run ssh"),
     })
 }
@@ -2806,6 +2822,19 @@ mod tests {
         assert!(reply.is_err());
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
         drop(listener);
+    }
+
+    /// #2069: a machine cut off at the deadline may have done it.
+    #[test]
+    fn only_a_machine_cut_off_may_have_done_what_it_was_asked() {
+        let late = TookTooLong {
+            host: "box".into(),
+            within: STARTS_WITHIN,
+        };
+        assert!(may_have_happened(&late.into()));
+        assert!(may_have_happened(&PrintedTooMuch("box".into()).into()));
+        assert!(!may_have_happened(&RemoteRejected("box".into()).into()));
+        assert!(!may_have_happened(&anyhow::anyhow!("box: no route")));
     }
 
     /// #2064: a machine that never stops printing or never ends.

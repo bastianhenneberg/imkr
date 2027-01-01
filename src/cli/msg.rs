@@ -311,12 +311,7 @@ fn msg_elsewhere(
         Ok(()) => {}
         Err(e) if e.downcast_ref::<client::RemoteRejected>().is_some() => return Err(e),
         // It may have arrived: queued, it could come twice.
-        Err(e) if e.downcast_ref::<client::TookTooLong>().is_some() => {
-            bail!(
-                "{e}, so it is not known whether the message arrived. It is not sent again: \
-                 `imkr read {to}` shows the agent"
-            )
-        }
+        Err(e) if client::may_have_happened(&e) => return Err(may_have_arrived(&e, to)),
         // Out of reach from here, e.g. a laptop seen from a server: it
         // picks the message up when it next asks this machine.
         Err(e) => {
@@ -342,11 +337,19 @@ fn msg_elsewhere(
     Ok(())
 }
 
+/// What to say when `e` leaves open whether the message for `to` arrived.
+fn may_have_arrived(e: &anyhow::Error, to: &str) -> anyhow::Error {
+    anyhow::anyhow!(
+        "{e}, so it is not known whether the message arrived. It is not sent again: \
+         `imkr read {to}` shows the agent"
+    )
+}
+
 /// Runs `imkr msg --wait` (`args`) on `machine` and ends as it does there:
 /// what it printed, and its exit code.
 ///
-/// An error other than `RemoteRejected` means the message never got there
-/// and can go another way. One that did must not: when the connection
+/// An error other than `RemoteRejected`, unless it `may_have_happened`,
+/// means the message never got there and can go another way. One that did must not: when the connection
 /// breaks while waiting, the message has arrived and would come twice.
 fn answer_elsewhere(machine: &str, args: &[&str], to: &str, text: &str) -> Result<()> {
     let taken = |why: &str| {
