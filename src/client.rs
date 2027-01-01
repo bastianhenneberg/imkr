@@ -2727,8 +2727,43 @@ mod tests {
         assert!(unheard.again().is_some());
         unheard.until = Some(Instant::now());
         assert!(unheard.again().is_none());
+        // Gone with its socket: a child that a test beside this one has just
+        // forked holds the listener until its exec, and takes connections.
         drop(server);
+        std::fs::remove_file(&socket).unwrap();
+        assert!(Unheard::new(socket.clone()).again().is_none());
+        // Killed, it leaves its socket, which refuses.
+        let _left = refusing_socket(&socket);
+        let refused = UnixStream::connect(&socket).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::ConnectionRefused);
         assert!(Unheard::new(socket).again().is_none());
+    }
+
+    /// A socket at `path` that refuses everyone, like one whose server was
+    /// killed. Nothing ever listens on it, so it does so too while a child
+    /// of another test holds it.
+    fn refusing_socket(path: &Path) -> std::os::fd::OwnedFd {
+        use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+        use std::os::unix::ffi::OsStrExt;
+        // SAFETY: takes no pointers.
+        let fd = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0) };
+        assert!(fd >= 0, "{}", io::Error::last_os_error());
+        // SAFETY: just made, and nothing else owns it.
+        let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+        // SAFETY: plain numbers, for which all zeroes is a value.
+        let mut address: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+        address.sun_family = libc::sa_family_t::try_from(libc::AF_UNIX).unwrap();
+        let path = path.as_os_str().as_bytes();
+        assert!(path.len() < address.sun_path.len());
+        for (to, from) in address.sun_path.iter_mut().zip(path) {
+            *to = libc::c_char::from_ne_bytes([*from]);
+        }
+        let size = libc::socklen_t::try_from(std::mem::size_of_val(&address)).unwrap();
+        // SAFETY: `address` is a whole `sockaddr_un` of `size` bytes, its
+        // path ends with a zero, and it lives through the call.
+        let bound = unsafe { libc::bind(fd.as_raw_fd(), (&raw const address).cast(), size) };
+        assert_eq!(bound, 0, "{}", io::Error::last_os_error());
+        fd
     }
 
     /// The one that answers next is there already: `Place::Here` and `imkr

@@ -1002,6 +1002,21 @@ impl Client {
         }
     }
 
+    /// The frame it was just drawn stays that recent, however long the
+    /// machine keeps the test from going on.
+    #[cfg(test)]
+    fn stays_just_drawn(&mut self) {
+        assert!(self.drawn_at.is_some());
+        // An instant to come counts as no time ago.
+        self.drawn_at = Some(Instant::now() + Duration::from_secs(3600));
+    }
+
+    /// As if `FAR_FRAME` had passed since its last frame.
+    #[cfg(test)]
+    fn next_frame_is_due(&mut self) {
+        self.drawn_at = Instant::now().checked_sub(FAR_FRAME);
+    }
+
     /// Whether it gets a frame now. Not while it has not read what came
     /// before, and after program output only once its next frame is due.
     fn takes_frame(&mut self, at_once: bool) -> bool {
@@ -2386,21 +2401,39 @@ mod tests {
         );
     }
 
-    /// All that was sent to the client at the other end of `far_end`, which
-    /// ends on a message it cannot read.
-    fn sent_to(far_end: &mut std::os::unix::net::UnixStream) -> String {
+    /// Sends client 1 what `read_to_mark` ends on, however much waits.
+    fn mark(app: &App) {
+        let client = app.clients.iter().find(|c| c.id == 1).unwrap();
+        let mark = crate::protocol::ServerMsg::Reply(Ok(serde_json::Value::Null));
+        client.outbox.push_control(&mark).unwrap();
+    }
+
+    /// All output for the client at `far_end` up to the next `mark`. How
+    /// long nothing comes tells no end: on a busy machine the thread that
+    /// writes may not run for that long. After a minute it is broken.
+    fn read_to_mark(far_end: &mut std::os::unix::net::UnixStream) -> String {
         use crate::protocol::ServerMsg;
-        far_end
-            .set_read_timeout(Some(std::time::Duration::from_millis(500)))
-            .unwrap();
+        let broken = Some(std::time::Duration::from_secs(60));
+        far_end.set_read_timeout(broken).unwrap();
         let mut all = Vec::new();
         loop {
-            match ServerMsg::read_from(far_end) {
-                Ok(Some(ServerMsg::Output(bytes))) => all.extend(bytes),
-                Err(e) if e.kind() != std::io::ErrorKind::WouldBlock => panic!("{e}"),
-                _ => return String::from_utf8_lossy(&all).into_owned(),
+            match ServerMsg::read_from(far_end).unwrap() {
+                Some(ServerMsg::Output(bytes)) => all.extend(bytes),
+                Some(ServerMsg::Reply(_)) => return String::from_utf8_lossy(&all).into_owned(),
+                other => panic!("{other:?} before the mark"),
             }
         }
+    }
+
+    /// All that was sent to client 1, at the other end of `far_end`, since
+    /// the last time. It is not behind after that.
+    fn sent_to(app: &App, far_end: &mut std::os::unix::net::UnixStream) -> String {
+        mark(app);
+        let sent = read_to_mark(far_end);
+        let client = app.clients.iter().find(|c| c.id == 1).unwrap();
+        // All is read, which the thread that writes has yet to note.
+        assert!(client.outbox.drain(std::time::Duration::from_secs(10)));
+        sent
     }
 
     /// An app with one pane and a client that shows images attached.
@@ -2461,7 +2494,7 @@ mod tests {
         app.render(true);
         shows_an_image(&app);
         app.render(false);
-        assert!(sent_to(&mut far_end).contains("QUJDRA=="));
+        assert!(sent_to(&app, &mut far_end).contains("QUJDRA=="));
     }
 
     /// The frame an image came with is held back for a client on another
@@ -2471,12 +2504,13 @@ mod tests {
         let (mut app, mut far_end) = with_images("image-held");
         app.clients[0].caps.origin = Some(crate::protocol::Origin::default());
         app.render(true);
+        app.clients[0].stays_just_drawn();
         shows_an_image(&app);
         app.render(false);
         assert!(app.clients[0].held);
-        std::thread::sleep(FAR_FRAME);
+        app.clients[0].next_frame_is_due();
         app.render(false);
-        assert!(sent_to(&mut far_end).contains("QUJDRA=="));
+        assert!(sent_to(&app, &mut far_end).contains("QUJDRA=="));
     }
 
     /// The same for a client that had not read what came before.
@@ -2488,9 +2522,9 @@ mod tests {
         app.clients[0].send(&large).unwrap();
         shows_an_image(&app);
         app.render(false);
-        sent_to(&mut far_end);
+        sent_to(&app, &mut far_end);
         app.render(false);
-        assert!(sent_to(&mut far_end).contains("QUJDRA=="));
+        assert!(sent_to(&app, &mut far_end).contains("QUJDRA=="));
     }
 
     /// More image data than is kept for a client: it gets every image again.
@@ -2500,13 +2534,13 @@ mod tests {
         app.render(true);
         shows_an_image(&app);
         app.render(true);
-        sent_to(&mut far_end);
+        sent_to(&app, &mut far_end);
         for _ in 0..2 {
             app.clients[0].keep_images(&vec![b'x'; IMAGES_KEPT], false);
         }
         assert_eq!(app.clients[0].images.len(), 0);
         app.render(true);
-        let sent = sent_to(&mut far_end);
+        let sent = sent_to(&app, &mut far_end);
         assert!(sent.contains("QUJDRA==") && sent.contains("a=p"), "{sent}");
     }
 
@@ -2525,11 +2559,11 @@ mod tests {
         stuck.caps.graphics = true;
         stuck.send(&large).unwrap();
         app.render(true);
-        sent_to(&mut far_end);
+        sent_to(&app, &mut far_end);
         for _ in 0..5 {
             app.render(true);
         }
-        assert_eq!(sent_to(&mut far_end).matches("QUJDRA==").count(), 0);
+        assert_eq!(sent_to(&app, &mut far_end).matches("QUJDRA==").count(), 0);
     }
 
     fn shows_large_image(app: &App, n: usize, bytes: usize) {
@@ -2546,16 +2580,16 @@ mod tests {
     fn images_sent_again_fit_the_protocol() {
         let (mut app, mut far_end) = with_images("image-frame");
         app.render(true);
-        sent_to(&mut far_end);
+        sent_to(&app, &mut far_end);
         let large = crate::protocol::ServerMsg::Output(vec![b'x'; 1 << 20]);
         app.clients[0].send(&large).unwrap();
         for n in 0..6 {
             shows_large_image(&app, n, 3 << 20);
             app.render(true);
         }
-        sent_to(&mut far_end);
+        sent_to(&app, &mut far_end);
         app.render(true);
-        let sent = sent_to(&mut far_end);
+        let sent = sent_to(&app, &mut far_end);
         assert!((0..6).all(|n| sent.contains(&format!("IMG{n:02}"))));
     }
 
@@ -2565,16 +2599,16 @@ mod tests {
     fn images_kept_and_a_new_one_go_with_the_same_frame() {
         let (mut app, mut far_end) = with_images("image-due");
         app.render(true);
-        sent_to(&mut far_end);
+        sent_to(&app, &mut far_end);
         let large = crate::protocol::ServerMsg::Output(vec![b'x'; 1 << 20]);
         app.clients[0].send(&large).unwrap();
         shows_large_image(&app, 0, 3 << 20);
         app.render(true);
         assert!(app.clients[0].images.len() > 3 << 20);
-        sent_to(&mut far_end);
+        sent_to(&app, &mut far_end);
         shows_large_image(&app, 1, 3 << 20);
         app.render(true);
-        let sent = sent_to(&mut far_end);
+        let sent = sent_to(&app, &mut far_end);
         assert!(sent.contains("IMG00") && sent.contains("IMG01"));
     }
 
@@ -2585,7 +2619,7 @@ mod tests {
         shows_large_image(&app, 0, 6 << 20);
         app.render(true);
         assert_eq!(app.clients.len(), 1);
-        let sent = sent_to(&mut far_end);
+        let sent = sent_to(&app, &mut far_end);
         assert!(sent.contains("IMG00") && sent.contains("\x1b]2;"));
     }
 
@@ -2596,7 +2630,7 @@ mod tests {
         const IMAGES: u32 = 500;
         let (mut app, mut far_end) = with_images("image-race");
         app.render(true);
-        sent_to(&mut far_end);
+        sent_to(&app, &mut far_end);
         let graphics = std::sync::Arc::clone(&app.panes[&0].graphics);
         let writer = std::thread::spawn(move || {
             use crate::locks::Recover;
@@ -2606,7 +2640,7 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(1));
             }
         });
-        let reader = std::thread::spawn(move || sent_to(&mut far_end));
+        let reader = std::thread::spawn(move || read_to_mark(&mut far_end));
         while !writer.is_finished() {
             app.clients[0].resend_images = true;
             app.render(true);
@@ -2615,6 +2649,7 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(1));
             }
         }
+        mark(&app);
         let sent = reader.join().unwrap();
         for n in 1..=IMAGES {
             let Some(at) = sent.rfind(&format!("N{n:04}\x1b\\")) else {
