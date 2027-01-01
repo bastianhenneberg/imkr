@@ -1,6 +1,6 @@
 # Commands
 
-Every command, as `imkr --help` prints it. Generated from `src/main.rs`.
+Every command, as `imkr --help` prints it. Generated from `src/lib.rs`.
 
 ```text
 Usage: imkr [-s NAME] [command]

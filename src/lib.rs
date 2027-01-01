@@ -580,7 +580,8 @@ pub(crate) fn take_placed(args: &mut Vec<String>) -> Result<Placed> {
     Ok(Placed { host, session })
 }
 
-fn main() -> std::process::ExitCode {
+/// The `imkr` program: runs the command on this process's command line.
+pub fn main() -> std::process::ExitCode {
     match run() {
         Ok(()) => std::process::ExitCode::SUCCESS,
         // It may quote another machine or a program.
@@ -797,7 +798,7 @@ mod tests {
     #[test]
     fn docs_commands_are_current() {
         let want = format!(
-            "# Commands\n\nEvery command, as `imkr --help` prints it. Generated from `src/main.rs`.\n\n```text\n{}\n```\n",
+            "# Commands\n\nEvery command, as `imkr --help` prints it. Generated from `src/lib.rs`.\n\n```text\n{}\n```\n",
             super::USAGE.trim_end()
         );
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/docs/src/commands.md");

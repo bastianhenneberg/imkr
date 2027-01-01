@@ -908,7 +908,7 @@ mod tests {
 
     #[test]
     fn every_command_is_offered() {
-        let main = include_str!("main.rs");
+        let main = include_str!("lib.rs");
         let mut missing = Vec::new();
         for line in main.lines() {
             let line = line.trim_start();
