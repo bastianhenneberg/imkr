@@ -1517,6 +1517,26 @@ mod tests {
         assert_eq!(repo.git(&["log", "--all", "--format=%h", "--", ".env"]), "");
     }
 
+    /// Each of two earlier restores took rules away that name one of them.
+    #[test]
+    fn rules_of_several_restores_count_together() {
+        let repo = Repo::new("several");
+        repo.write("a.txt", "two\n");
+        repo.turn("api-1");
+        for (rule, file) in [(".env\n", ".env"), ("pkg/\n", "pkg/big.js")] {
+            repo.write(".gitignore", rule);
+            repo.write(file, "mine\n");
+            repo.restore("1").unwrap();
+        }
+        repo.write("a.txt", "three\n");
+        repo.turn("api-1");
+        repo.restore("1").unwrap();
+        for file in [".env", "pkg/big.js"] {
+            assert_eq!(repo.read(file).as_deref(), Some("mine\n"));
+            assert_eq!(repo.git(&["log", "--all", "--format=%h", "--", file]), "");
+        }
+    }
+
     /// A turn after a restore that took the `.gitignore` away is no reason
     /// to take the ignored files either.
     #[test]
