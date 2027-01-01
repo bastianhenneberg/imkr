@@ -43,7 +43,7 @@ pub fn status(args: &[String]) -> Result<()> {
         match speaks_for(hook.as_ref()) {
             Speaks::AsItsEnvironmentSays => {}
             Speaks::For(place) => (pane, socket) = (place.pane, Some(place.socket)),
-            Speaks::Unknown => return Ok(()),
+            Speaks::Unknown(_) => return Ok(()),
         }
     }
     let request = |request| match &socket {

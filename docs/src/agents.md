@@ -105,17 +105,26 @@ would do or say something through imkr (`imkr msg`, `spawn`, `note` …) is refu
 speak in another agent's name; a command that only reads (`imkr ls`, `agents`, `read ADDRESS` …)
 goes on. This is the case for:
 
-- the same text sent in two panes at the same time;
+- the same text sent by hand or with `imkr send` in two panes at the same time (`imkr msg` names
+  the pane in the message, so the same one to several is told apart);
+- the same prompt on the command line of two Codex in one directory (`codex "PROMPT"`), until the
+  next prompt;
 - a turn no pane sent: `codex exec` run by a Codex, `codex queue`, the turn of a Codex that was
   closed, or left running for another session (`← for agents`);
-- a prompt imkr could not read whole in the input line, such as one longer than the pane is high;
+- the rest of a turn in which something was chosen from a list, like that of `/model`: the list may
+  have opened another session;
+- a command that Codex makes another prompt of, like `/plan TEXT` and `/init`;
+- a prompt typed by hand that imkr could not read whole in the input line, as it is longer than the
+  input line shows: 600 characters are in a pane 80 columns wide, and too many in one of 40;
 - a session here that does not answer within two seconds, or still runs imkr 0.21.228 or older: the
-  same text may have been sent there;
+  same text may have been sent there. The refusal names it, and every Codex is known again with its
+  next prompt after that;
 - a Codex that runs outside imkr, or had its turn before `imkr update` from 0.21.228 or older: its
   next prompt is recognised again.
 
 `codex --no-daemon` is the way out: it runs a Codex without the shared server, and its hooks and
-commands have the right pane from the start.
+commands have the right pane from the start. In Codex's sandbox its commands need imkr's hooks as well:
+from in there it cannot be seen that no other Codex is meant.
 
 Its limits:
 

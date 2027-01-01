@@ -51,8 +51,9 @@ pub(super) enum Speaks {
     AsItsEnvironmentSays,
     For(Place),
     /// It cannot be told. Saying nothing leaves imkr with what it sees on
-    /// the screen; a guess would hand one agent's mail to another.
-    Unknown,
+    /// the screen; a guess would hand one agent's mail to another. With the
+    /// session that kept it open by not answering, if one did.
+    Unknown(Option<String>),
 }
 
 /// A process, as far as it matters here.
@@ -81,12 +82,12 @@ enum Above {
 pub(super) fn speaks_for(hook: Option<&Value>) -> Speaks {
     let server = match codex_above() {
         Above::Nothing | Above::Own => return Speaks::AsItsEnvironmentSays,
-        Above::Nested => return Speaks::Unknown,
+        Above::Nested => return Speaks::Unknown(None),
         Above::Shared(server) => server,
     };
     let word = |name: &str| hook.and_then(|hook| hook[name].as_str());
     let (Some(session), Some(turn)) = (word("session_id"), word("turn_id")) else {
-        return Speaks::Unknown;
+        return Speaks::Unknown(None);
     };
     // A subagent's prompt is the agent's own.
     let prompt = word("prompt").filter(|_| {
@@ -117,7 +118,7 @@ pub(super) fn speaks_for(hook: Option<&Value>) -> Speaks {
     answers
         .one("own")
         .or_else(|| answers.only("sent"))
-        .map_or(Speaks::Unknown, Speaks::For)
+        .map_or(Speaks::Unknown(None), Speaks::For)
 }
 
 /// Puts a command that a Codex runs, `imkr ARGS`, into that Codex's own
@@ -152,16 +153,32 @@ pub unsafe fn follow_codex(args: &[String]) -> Result<()> {
             }
         },
         // SAFETY: as above.
-        Speaks::Unknown if needs_no_pane(args) => unsafe { std::env::remove_var("IMKR_PANE") },
-        Speaks::Unknown => bail!(
-            "imkr cannot tell which pane this Codex turn is of, and does not act in another \
-             agent's name: all Codex share one background server, and no pane is known to have \
-             sent the prompt this turn began with. Let imkr's hooks run in it \
-             (`imkr hooks --install`) and send a new prompt, or start it with \
-             `codex --no-daemon`"
-        ),
+        Speaks::Unknown(_) if needs_no_pane(args) => unsafe { std::env::remove_var("IMKR_PANE") },
+        Speaks::Unknown(silent) => bail!(refusal(silent.as_deref())),
     }
     Ok(())
+}
+
+/// Why a command of an unknown pane is refused, and the way out.
+fn refusal(silent: Option<&str>) -> String {
+    let (why, way_out) = match silent {
+        Some(session) => (
+            format!(
+                "the imkr session {session} does not answer, or runs imkr 0.21.228 or older, and \
+                 may be the one that sent its prompt"
+            ),
+            "Try again once it answers, or is updated with `imkr update`, with a new prompt",
+        ),
+        None => (
+            "no pane is known to have sent the prompt this turn began with".to_owned(),
+            "Let imkr's hooks run in it (`imkr hooks --install`) and send a new prompt",
+        ),
+    };
+    format!(
+        "imkr cannot tell which pane this Codex turn is of, and does not act in another agent's \
+         name: all Codex share one background server, and {why}. {way_out}. Or start it with \
+         `codex --no-daemon`; in Codex's sandbox that needs imkr's hooks too"
+    )
 }
 
 /// Whether `imkr ARGS` only reads or looks after imkr itself: it does
@@ -219,7 +236,7 @@ fn runs_for() -> Speaks {
         .filter_map(mine)
         .collect();
     let (server, terminals) = match codex_above() {
-        Above::Nested => return Speaks::Unknown,
+        Above::Nested => return Speaks::Unknown(None),
         Above::Own => return Speaks::AsItsEnvironmentSays,
         Above::Nothing => {
             // In Codex's sandbox on Linux, which has processes of its own, or
@@ -232,7 +249,7 @@ fn runs_for() -> Speaks {
             }
             // Without a pane it would count as the user.
             if mine("IMKR_PANE").is_none() {
-                return Speaks::Unknown;
+                return Speaks::Unknown(None);
             }
             (None, Vec::new())
         }
@@ -246,7 +263,7 @@ fn runs_for() -> Speaks {
             let terminals = terminals_of(&server);
             // A tool server Codex started is for all of them.
             if sessions.is_empty() && terminals.len() != 1 {
-                return Speaks::Unknown;
+                return Speaks::Unknown(None);
             }
             (Some(server), terminals)
         }
@@ -257,9 +274,11 @@ fn runs_for() -> Speaks {
         prompt: None,
         terminals: shown(&terminals, |_| false),
     };
-    ask(&sockets(server.as_ref(), &terminals), asked)
-        .only("own")
-        .map_or(Speaks::Unknown, Speaks::For)
+    let answers = ask(&sockets(server.as_ref(), &terminals), asked);
+    match answers.only("own") {
+        Some(place) => Speaks::For(place),
+        None => Speaks::Unknown(answers.silent),
+    }
 }
 
 /// `terminals`, as the servers are asked about them.
@@ -303,9 +322,9 @@ fn sockets(server: Option<&Process>, terminals: &[Process]) -> Vec<PathBuf> {
 /// What the servers said to a `Request::CodexTurn`.
 struct Answers {
     given: Vec<(PathBuf, Value)>,
-    /// One did not answer: a pane there may be the one, or another that
-    /// sent the same.
-    some_silent: bool,
+    /// A session that did not answer: a pane there may be the one, or
+    /// another that sent the same.
+    silent: Option<String>,
 }
 
 /// What each of `sockets` answers to `asked`, all at once: a session that
@@ -322,7 +341,7 @@ fn ask(sockets: &[PathBuf], asked: impl Fn() -> Request + Sync) -> Answers {
     });
     let mut all = Answers {
         given: Vec::new(),
-        some_silent: false,
+        silent: None,
     };
     for (socket, answer) in sockets.iter().zip(answers) {
         match answer {
@@ -333,7 +352,10 @@ fn ask(sockets: &[PathBuf], asked: impl Fn() -> Request + Sync) -> Answers {
                     .filter_map(|e| e.downcast_ref::<std::io::Error>())
                     .any(|e| matches!(e.kind(), ConnectionRefused | NotFound)) => {}
             // Also one of before 0.21.229, which hangs up.
-            _ => all.some_silent = true,
+            _ => {
+                let name = socket.file_stem().unwrap_or(socket.as_os_str());
+                all.silent = Some(name.to_string_lossy().into_owned());
+            }
         }
     }
     all
@@ -363,7 +385,7 @@ impl Answers {
         let owned = |(_, answer): &(PathBuf, Value)| {
             answer["own"].as_array().is_some_and(|own| !own.is_empty())
         };
-        if self.some_silent || (which != "own" && self.given.iter().any(owned)) {
+        if self.silent.is_some() || (which != "own" && self.given.iter().any(owned)) {
             return None;
         }
         self.one(which)
@@ -551,9 +573,10 @@ mod tests {
             let answer = serde_json::json!({ "own": own, "sent": sent, "name": session });
             (PathBuf::from(format!("/run/{session}.sock")), answer)
         };
-        let found = |which: &str, given: &[(PathBuf, Value)], some_silent| {
+        let found = |which: &str, given: &[(PathBuf, Value)], is_silent: bool| {
             let given = given.to_vec();
-            let place = Answers { given, some_silent }.only(which)?;
+            let silent = is_silent.then(|| "two".to_owned());
+            let place = Answers { given, silent }.only(which)?;
             Some((place.session.unwrap(), place.pane))
         };
         let here = Some(("one".to_owned(), 1));
@@ -591,11 +614,17 @@ mod tests {
         std::fs::create_dir(&dir).unwrap();
         let (gone, left) = (dir.join("gone.sock"), dir.join("left.sock"));
         drop(std::os::unix::net::UnixListener::bind(&left).unwrap());
-        assert!(!ask(&[gone.clone(), left], asked).some_silent);
+        assert_eq!(ask(&[gone.clone(), left], asked).silent, None);
         let old = dir.join("old.sock");
         let server = std::os::unix::net::UnixListener::bind(&old).unwrap();
         let hangs_up = std::thread::spawn(move || drop(server.accept()));
-        assert!(ask(&[gone, old], asked).some_silent);
+        let silent = ask(&[gone, old], asked).silent;
+        assert_eq!(silent.as_deref(), Some("old"));
+        assert!(refusal(silent.as_deref()).contains("session old does not answer"));
+        // Nobody is silent: only the hooks help in Codex's sandbox.
+        let unknown = refusal(None);
+        assert!(!unknown.contains("does not answer"), "{unknown}");
+        assert!(unknown.ends_with("in Codex's sandbox that needs imkr's hooks too"));
         hangs_up.join().unwrap();
     }
 
