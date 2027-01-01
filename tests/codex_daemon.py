@@ -206,6 +206,16 @@ try:
               if b'--managed-daemon' in Path(f'/proc/{p}/cmdline').read_bytes()]
     assert len(shared) == 1, f'expected the one shared server, found {shared}'
 
+    # The first turn of two begins with the same message, typed in by imkr at the
+    # same moment: each of them may act, as itself.
+    for place in (b, c):
+        run(place[0], 'msg', '--from', 'box:keeper/0', f'{place[0]}/{place[1]}',
+            'RUN_IT imkr note typed; echo "exit $?" END_RUN')
+    for place, name in ((b, 'b'), (c, 'c')):
+        until(lambda: 'exit ' in told[name].split('END_RUN')[-1], f'the message to {name}', 40)
+        check(panes(place[0])[place[1]].get('notes') == 1, f"{name} acts in a message's turn",
+              told[name][-300:])
+
     # A works, and a message waits for its hook.
     prompt(a, 'HOLD_A')
     until(lambda: 'HOLD_A' in told['a'], 'the turn of a')
@@ -213,6 +223,7 @@ try:
     # Meanwhile B, in the same session, and C, in another, take a turn each.
     for place, name in ((b, 'b'), (c, 'c')):
         prompt(place, f'hello {name}')
+        until(lambda: f'hello {name}' in told[name], f'the prompt of {name}')
         until(lambda: 'ACK' in screen(place), f'answer to {name}')
     time.sleep(1)
     for name in 'bc':

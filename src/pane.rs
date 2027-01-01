@@ -2103,7 +2103,7 @@ fn wait_readable(pty: RawFd, wake: RawFd) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A pane of 12 rows and 60 columns running `cat`.
@@ -2348,8 +2348,18 @@ mod tests {
         assert_eq!(flags() & libc::O_NONBLOCK, 0, "handed over non-blocking");
     }
 
-    /// A Codex that shows `screens`, each after a key, in its composer first.
+    /// A Codex that waits for a prompt and never shows what it is typed.
+    pub(crate) fn idle_codex(name: &str) -> Pane {
+        codex_showing(name, "\\033[2mready to ask\\033[0m", 3, &[])
+    }
+
+    /// A Codex with a draft that shows `screens`, each after a key.
     fn codex_pane(name: &str, screens: &[&str]) -> Pane {
+        codex_showing(name, "ready go", 11, screens)
+    }
+
+    /// A Codex with `composer` in its input line, the cursor in `column`.
+    fn codex_showing(name: &str, composer: &str, column: u16, screens: &[&str]) -> Pane {
         let dir = crate::testdir::root().join(name);
         std::fs::create_dir_all(&dir).unwrap();
         let codex = dir.join("codex");
@@ -2360,7 +2370,7 @@ mod tests {
             .collect();
         let script = format!(
             "stty raw -echo; \
-             printf '\\033[?2004h› ready go\\r\\n\\r\\n  test · /w\\033[1;11H'; \
+             printf '\\033[?2004h› {composer}\\r\\n\\r\\n  test · /w\\033[1;{column}H'; \
              {} while :; do sleep 0.1; done",
             next.concat()
         );

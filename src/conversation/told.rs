@@ -4,6 +4,10 @@ use super::model::{By, What};
 
 /// How a message begins that `imkr msg` delivered.
 const MESSAGE: &str = "[imkr message from ";
+/// What follows the sender where it can be answered.
+const ANSWER: &str = ", answer with";
+/// What of a header names the pane it was typed into (`for_pane`).
+const FOR_PANE: &str = " for pane ";
 /// What imkr's hooks put before the messages they hand over (`cli::status`).
 pub const HANDED: &str = "Messages came in for you through imkr";
 /// What Claude Code puts before the words of a `Stop` hook.
@@ -85,6 +89,23 @@ fn starts(handed: &str) -> impl Iterator<Item = &str> {
     })
 }
 
+/// The message `text` with the pane `place` (`SESSION/PANE`) named in its
+/// header: the same message typed into two panes is not the same prompt then.
+/// Without a header it stays as it is.
+pub fn for_pane(text: &str, place: &str) -> String {
+    let Some(header) = text
+        .strip_prefix(MESSAGE)
+        .and_then(|rest| rest.split_once(']'))
+        .map(|(header, _)| header)
+        .filter(|header| !header.contains(FOR_PANE))
+    else {
+        return text.to_owned();
+    };
+    let from = header.split(ANSWER).next().unwrap_or(header);
+    let (before, after) = text.split_at(MESSAGE.len() + from.len());
+    format!("{before}{FOR_PANE}{place}{after}")
+}
+
 /// A single message, its header taken off.
 fn message_of(text: &str, by: By) -> Told {
     let text = text.trim();
@@ -97,7 +118,8 @@ fn message_of(text: &str, by: By) -> Told {
     else {
         return Told::new(by, text);
     };
-    let from = header.split(", answer with").next().unwrap_or(header);
+    let from = header.split(ANSWER).next().unwrap_or(header);
+    let from = from.split(FOR_PANE).next().unwrap_or(from);
     if from.starts_with("the user ") {
         return Told::new(By::User, words);
     }
@@ -127,6 +149,21 @@ mod tests {
         assert_eq!(messages(phone, By::User), [Told::new(By::User, "go on")]);
         let own = "[imkr] bee a (box:a/0) is done";
         assert_eq!(messages(own, By::User), [Told::new(By::Imkr, own)]);
+    }
+
+    #[test]
+    fn the_pane_a_message_is_for_changes_nothing_else() {
+        for text in [
+            "[imkr message from claude@box:bee/0, answer with: imkr msg claude@box:bee/0 <text>] stop",
+            "[imkr message from the user on pixel] stop, please",
+        ] {
+            let there = for_pane(text, "one/1");
+            assert!(there.contains(" for pane one/1"), "{there}");
+            assert_ne!(there, for_pane(text, "one/2"));
+            assert_eq!(for_pane(&there, "one/1"), there);
+            assert_eq!(messages(&there, By::User), messages(text, By::User));
+        }
+        assert_eq!(for_pane("a note of mine", "one/1"), "a note of mine");
     }
 
     #[test]
