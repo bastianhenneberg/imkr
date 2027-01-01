@@ -9,7 +9,7 @@
 //! while that stays near the shortest seen, and shrinks once parts queue up.
 
 use std::collections::VecDeque;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// The window at the start, and never less: 64 ms of a line of 256 KB/s.
 const SMALLEST: usize = 16 << 10;
@@ -46,14 +46,24 @@ pub(super) struct Pace {
     last_sent: Option<Instant>,
 }
 
+/// The first mark. Not always the same: after an update a client still
+/// confirms marks of the server before, which are not to be taken for ours.
+fn first_mark() -> u32 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let micros = now.map_or(0, |now| now.as_micros());
+    // Far from where marks start over.
+    u32::try_from(micros & 0x3fff_ffff).unwrap_or(0)
+}
+
 impl Default for Pace {
     fn default() -> Self {
+        let first = first_mark();
         Self {
             window: SMALLEST,
             shortest: None,
             unconfirmed: VecDeque::new(),
-            next: 0,
-            judged_from: 0,
+            next: first,
+            judged_from: first,
             last_sent: None,
         }
     }
@@ -216,7 +226,29 @@ mod tests {
         while let Some(bytes) = pace.room(now) {
             pace.sent(bytes, now);
         }
-        pace.confirmed(500, now);
+        pace.confirmed(pace.next, now);
+        assert_eq!(pace.room(now), None);
+    }
+
+    /// An update: the client confirms to this server what the one before
+    /// sent it.
+    #[test]
+    fn a_mark_of_the_server_before_says_nothing() {
+        let now = Instant::now();
+        let filled = || {
+            let mut pace = Pace::default();
+            let mut marks = Vec::new();
+            while let Some(bytes) = pace.room(now) {
+                marks.push(pace.sent(bytes, now));
+            }
+            (pace, marks)
+        };
+        let (_, before) = filled();
+        std::thread::sleep(Duration::from_millis(5));
+        let (mut pace, _) = filled();
+        for mark in before {
+            pace.confirmed(mark, now + Duration::from_secs(5));
+        }
         assert_eq!(pace.room(now), None);
     }
 }

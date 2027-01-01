@@ -6,7 +6,7 @@
 //! asks for (kitty's "remote client" section): between the first and the
 //! last command of an image there is text, but no other graphics command.
 //! So what else there is to do waits for the end of an image, or ends it
-//! early: any command that deletes aborts it, and it starts again later.
+//! early (`graphics::ABORT`), and it starts again later.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;

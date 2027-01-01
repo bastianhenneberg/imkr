@@ -267,6 +267,8 @@ hide while a menu or a floating pane covers them. In other terminals, and inside
 changes: programs hear no answer and fall back to text. `IMKR_GRAPHICS=1` or `0` overrides
 the detection, the setting `images = false` turns it off.
 
+A pane keeps the newest 4096 places where images show, its scrollback included.
+
 Programs have to send the image data along. One that names a file or shared memory instead is told
 that this does not work: your terminal would open it on your machine, while the program may run on
 another.
