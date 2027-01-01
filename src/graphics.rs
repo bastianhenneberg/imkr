@@ -151,7 +151,7 @@ impl Command {
 
     /// Whether more chunks of this transmission follow.
     pub fn more(&self) -> bool {
-        self.get("m") == Some("1")
+        self.number("m").is_some_and(|m| m != 0)
     }
 
     /// The command again, with the given keys replaced or added and the
@@ -331,10 +331,10 @@ impl Transmission {
     /// carry. Each of the program's is split on its own, never joined with
     /// the next: it may be padded at its end.
     fn add(&mut self, cmd: &Command) {
-        if cmd.payload.len() <= MAX_PAYLOAD {
-            return self.push(&cmd.encode(&[]));
-        }
         let more = |more: bool| Some(u8::from(more).to_string());
+        if cmd.payload.len() <= MAX_PAYLOAD {
+            return self.push(&cmd.encode(&[("m", more(cmd.more()))]));
+        }
         let pieces = cmd.payload.chunks(MAX_PAYLOAD);
         let last = pieces.len() - 1;
         for (i, piece) in pieces.enumerate() {
@@ -787,6 +787,23 @@ mod tests {
         let mut g = enabled();
         g.handle(b"a=T,t=d,f=24,s=10,v=10,i=7;AAAA", (0, 0));
         assert_eq!((g.fresh.len(), g.placements.len()), (1, 1));
+    }
+
+    /// Terminals wait for more at any `m` but 0. One that waits takes the
+    /// next image, of another pane perhaps, for the rest of this one.
+    #[test]
+    fn the_terminal_waits_for_more_exactly_as_long_as_imkr_does() {
+        let sent = |g: &PaneGraphics| String::from_utf8(g.fresh[0].bytes.clone()).unwrap();
+        let mut g = enabled();
+        g.handle(b"a=t,f=24,i=1,m=2;AAAA", (0, 0));
+        assert_eq!(g.fresh.len(), 0);
+        g.handle(b"m=0;BBBB", (0, 0));
+        assert!(sent(&g).contains("m=1") && sent(&g).contains("m=0;BBBB"));
+        for odd in ["m=x", "m=-1", "m=99999999999"] {
+            let mut g = enabled();
+            g.handle(format!("a=t,f=24,i=1,{odd};AAAA").as_bytes(), (0, 0));
+            assert!(sent(&g).contains("m=0"), "{}", sent(&g));
+        }
     }
 
     /// Ghostty goes by the keys of a later chunk too.
