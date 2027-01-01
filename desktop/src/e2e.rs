@@ -317,6 +317,13 @@ fn shows_a_session(cx: &mut TestAppContext) {
     user.sees("the line it prints", |user| {
         user.text().matches("mark-me-now").count() > 1
     });
+    // Programs that draw pictures ask for the pixels of the screen.
+    let cells = user
+        .window
+        .update(&mut user.cx, |view, _, _| view.cells())
+        .unwrap();
+    let width = f32::from(user.screen.cell().unwrap().0);
+    assert!((width - cells.cell.width / px(1.) * 1.5).abs() < 0.5);
     let from = user.finds("mark-me-now");
     let cell = user.finds("ark-me-now").x - from.x;
     user.drags(from, from + point(cell * 6., px(0.)));

@@ -216,5 +216,7 @@ mod tests {
         assert_eq!(press("", "f99", None), Pressed::Nothing);
         assert_eq!(press("", "find", None), Pressed::Nothing);
         assert_eq!(press("c", "ä", None), Pressed::Nothing);
+        // Composed text is text, whatever the input method makes of it.
+        assert_eq!(press("", "a", Some("\x1b\u{9b}")), Pressed::Nothing);
     }
 }
