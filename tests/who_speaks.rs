@@ -1420,6 +1420,38 @@ fn a_machine_starts_sessions_for_its_own_panes_only() {
     assert_eq!(by(), "laptop:x/1");
 }
 
+/// A new machine fetches a hive from one it has not asked anything before:
+/// not knowing which it was, it left out the keepers there.
+#[test]
+fn a_hive_keeps_its_keepers_on_a_new_machine() {
+    let carol = "e".repeat(32);
+    let world = World::with("new-here", &[], |dir| {
+        // No other host, which would bring the hive along by itself.
+        let config = std::fs::read_to_string(dir.join("config.toml")).unwrap();
+        let config = config.replace("hosts = [\"far\"]", "hosts = []");
+        std::fs::write(dir.join("config.toml"), config).unwrap();
+        known_here(dir, &serde_json::json!([]), &[]);
+        let routes = serde_json::json!({ "carol": { "address": "100.64.0.9" } });
+        let file = dir.join("state/imkr/host-routes.json");
+        std::fs::write(file, routes.to_string()).unwrap();
+        let register = serde_json::json!([{ "name": "laptop", "id": carol, "at": now() }]);
+        answers_as(dir, &carol, &register);
+        let layout = serde_json::json!({
+            "version": 1, "active": 1, "workspaces": {}, "panes": {}, "by": "laptop:x/1",
+        });
+        let hive = serde_json::json!({
+            "machine": "laptop", "machine_id": carol,
+            "sessions": { "bee": { "saved_at": now(), "layout": layout } },
+        });
+        let hives = serde_json::json!({ "theirs": hive }).to_string();
+        std::fs::write(dir.join("hives"), hives).unwrap();
+    });
+    world.imkr(&["hive", "restore", "theirs", "--from", "carol"]);
+    let saved = world.dir.join("state/imkr/saves/theirs.json");
+    let saved = std::fs::read_to_string(saved).unwrap();
+    assert!(saved.contains("laptop:x/1"), "{saved}");
+}
+
 /// What works here later, when this user does something: a paired machine
 /// stored a hive, made it the sessions closed here and brought one back as a
 /// bee of the keeper here, had a bee noted as that keeper's, and had git log
