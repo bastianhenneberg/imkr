@@ -890,7 +890,6 @@ impl Pane {
         if let Err(e) = input::set_nonblocking(fd, false) {
             eprintln!("pane {}: its pty stays non-blocking: {e}", self.id);
         }
-        self.parser.lock_ok().show_held();
         let history_len = self.history_len();
         let (rows, cols) = self.size;
         let history = if history_len == 0 {
@@ -1274,8 +1273,23 @@ impl Pane {
         if let Some(Reader { mut stop, thread }) = self.reader.take() {
             let _ = stop.write_all(&[1]);
             self.cut = thread.join().unwrap_or_default();
+            self.show_held();
         }
         self.stop_writing();
+    }
+
+    /// Shows what the program held back for the end of a screen update, and
+    /// answers what it asked there.
+    fn show_held(&mut self) {
+        let mut parser = self.parser.lock_ok();
+        parser.show_held();
+        let answers = parser.answers();
+        drop(parser);
+        // As the reader does: a tapped pane's terminal answers itself, and a
+        // program that reads nothing misses nothing.
+        if !self.tapped() {
+            let _ = self.input.push(&answers);
+        }
     }
 
     /// Stops writing the pane's input, see `stop_reading`.
@@ -2737,6 +2751,22 @@ pub(crate) mod tests {
         next.screen().abs_row_styled(row, &mut text, &mut cells);
         let linked = |col: usize| cells[col].2.as_ref().map(crate::term::Link::uri);
         assert_eq!((linked(9), linked(11)), (Some("https://a.example"), None));
+    }
+
+    /// What a program asks within a screen update that is not over yet is
+    /// answered once that is shown, and then the pane is handed over.
+    #[test]
+    fn a_question_held_back_is_answered_before_a_handover() {
+        let script = r"stty raw -echo; printf 'ready\033[?2026h\033[6n'
+                       head -c 6 | tr '\033' E; printf over; exec sleep 60";
+        let mut pane = ready_pane(script);
+        thread::sleep(Duration::from_millis(100));
+        let next = taken_over(&mut pane);
+        let rows = wait_for(&next, "over");
+        assert!(
+            rows.iter().any(|row| row.contains("E[1;6Rover")),
+            "{rows:?}"
+        );
     }
 
     /// An update that did not happen, in the middle of an image: what comes
