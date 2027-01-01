@@ -3171,6 +3171,7 @@ pub(crate) mod tests {
         answers: Mutex<Vec<&'static str>>,
         questions: Mutex<Vec<String>>,
         opened: Mutex<Vec<String>>,
+        in_sight: bool,
     }
 
     impl Surface for Asked {
@@ -3187,10 +3188,13 @@ pub(crate) mod tests {
             Ok((80, 24))
         }
         fn cell(&self) -> Option<(u16, u16)> {
-            unreachable!()
+            None
         }
         fn graphics(&self) -> bool {
-            unreachable!()
+            false
+        }
+        fn in_sight(&self) -> bool {
+            self.in_sight
         }
         fn next_event(&self) -> io::Result<Event> {
             unreachable!()
@@ -3204,6 +3208,18 @@ pub(crate) mod tests {
         }
         fn open_url(&self, url: &str) {
             self.opened.lock_ok().push(url.to_owned());
+        }
+    }
+
+    /// A yes counts only from a client that says so.
+    #[test]
+    fn a_client_says_whether_its_surface_is_in_sight() {
+        for in_sight in [true, false] {
+            let surface = Arc::new(Asked {
+                in_sight,
+                ..Asked::default()
+            });
+            assert_eq!(caps(&Client::new(surface, None, "one")).in_sight, in_sight);
         }
     }
 

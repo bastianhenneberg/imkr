@@ -262,7 +262,7 @@ class Client:
 
     def start(self, *way):
         self.tmux('new-session', '-d', '-x', '130', '-y', '50', BINARY, *way, '-s', 'one')
-        check(until(lambda: 'made' not in self.screen() and ' one ' in self.screen()), 'a client is attached', self.screen())
+        check(until(lambda: (way or 'made' not in self.screen()) and ' one ' in self.screen()), 'a client is attached', self.screen())
 
     def screen(self):
         return self.tmux('capture-pane', '-p')
