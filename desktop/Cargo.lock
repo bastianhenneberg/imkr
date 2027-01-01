@@ -4020,6 +4020,7 @@ dependencies = [
  "futures",
  "gpui-kit",
  "imkr",
+ "skrifa 0.50.0",
  "toml 1.2.3+spec-1.1.0",
 ]
 

@@ -19,6 +19,8 @@ futures = { version = "0.3", default-features = false, features = ["std"] }
 gpui-kit = { version = "=1.2.0", default-features = false, features = ["gpui-pre", "x11"] }
 imkr = { path = ".." }
 toml = "1"
+# Reads which characters a font has. GPUI brings it along.
+skrifa = "0.50"
 
 [dev-dependencies]
 gpui-kit = { version = "=1.2.0", default-features = false, features = ["test-support"] }

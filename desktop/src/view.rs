@@ -10,20 +10,21 @@ use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
 use gpui_kit::{
     BorderStyle, Bounds, ClipboardItem, ContentMask, Context, Corners, Edges, FocusHandle, Font,
-    FontId, FontStyle, FontWeight, Hsla, InteractiveElement, IntoElement, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point,
-    Render, ScrollEvent, Styled, TextRun, Window, canvas, div, fill, outline, point, px, quad, rgb,
-    size, transparent_black,
+    FontId, FontWeight, Hsla, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render,
+    ScrollEvent, Styled, TextRun, Window, canvas, div, fill, outline, point, px, quad, rgb, size,
+    transparent_black,
 };
 use imkr::embed::event::{Event, KeyEventKind, MouseEventKind};
 use imkr::embed::grid::{FollowedColours, Rgb, TerminalColours};
 use imkr::embed::plain;
 
 use crate::boxes::{self, Shape, Turn};
+use crate::fonts::{self, Fonts};
 use crate::keys::{Pressed, pressed};
 use crate::mouse::{Cells, Wheel};
 use crate::palette::Palette;
-use crate::runs::{self, Drawn, Face, Row};
+use crate::runs::{self, Drawn, Row, Span};
 use crate::screen::{Room, Screen, Told};
 use crate::settings::Settings;
 use crate::times::{self, Times};
@@ -56,6 +57,7 @@ pub struct View {
     start: Option<StartClient>,
     focus: FocusHandle,
     font: FontChoice,
+    fonts: Rc<RefCell<Fonts>>,
     colours: FollowedColours,
     palette: Palette,
     cells: Cells,
@@ -104,22 +106,6 @@ impl FontChoice {
             font: gpui_kit::font(family),
             // Points, 72 to an inch, in pixels, 96 to one.
             size: px(settings.font_size * 96. / 72.),
-        }
-    }
-
-    fn face(&self, face: Face) -> Font {
-        Font {
-            weight: if face.bold {
-                FontWeight::BOLD
-            } else {
-                FontWeight::NORMAL
-            },
-            style: if face.italic {
-                FontStyle::Italic
-            } else {
-                FontStyle::Normal
-            },
-            ..self.font.clone()
         }
     }
 
@@ -177,6 +163,8 @@ impl View {
         };
         Self::listen(told, window, cx);
         Self::follow_theme(cx);
+        let font = FontChoice::of(settings);
+        Self::find_fonts(font.font.family.to_string(), cx);
         let times = Times::from_env().map(|times| Rc::new(RefCell::new(times)));
         if let Some(times) = &times {
             keep_times(times, window, cx);
@@ -185,7 +173,8 @@ impl View {
             screen,
             start,
             focus,
-            font: FontChoice::of(settings),
+            fonts: Rc::new(RefCell::new(Fonts::new(font.font.clone()))),
+            font,
             colours,
             palette,
             cells: Cells::default(),
@@ -236,6 +225,41 @@ impl View {
                     return;
                 }
             }
+        })
+        .detach();
+    }
+
+    fn find_fonts(own: String, cx: &mut Context<Self>) {
+        let system = Arc::clone(cx.text_system());
+        let found = cx
+            .background_executor()
+            .spawn(async move { fonts::installed(&own, &system) });
+        cx.spawn(async move |this, cx| {
+            let found = found.await;
+            let _ = this.update(cx, |this, cx| {
+                this.fonts.borrow_mut().found(found);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Has the fonts the last picture lacked made ready, and paints again.
+    fn ready_fonts(&mut self, cx: &mut Context<Self>) {
+        let Some(order) = self.fonts.borrow_mut().order() else {
+            return;
+        };
+        let system = Arc::clone(cx.text_system());
+        let own = self.font.font.clone();
+        let made = cx
+            .background_executor()
+            .spawn(async move { fonts::make_ready(&order, &own, &system) });
+        cx.spawn(async move |this, cx| {
+            let made = made.await;
+            let _ = this.update(cx, |this, cx| {
+                this.fonts.borrow_mut().ready(&made);
+                cx.notify();
+            });
         })
         .detach();
     }
@@ -477,6 +501,7 @@ impl Render for View {
         let picture = Picture {
             screen: Arc::clone(&self.screen),
             font,
+            fonts: Rc::clone(&self.fonts),
             palette: self.palette,
             active: window.is_window_active(),
             times: self.times.clone(),
@@ -484,9 +509,10 @@ impl Render for View {
         let shown = self.over.is_none().then(|| {
             canvas(
                 |_, _, _| (),
-                move |bounds, (), window, _| {
+                move |bounds, (), window, cx| {
                     hear_mouse(&this, window);
                     picture.paint(bounds.origin, window);
+                    this.update(cx, Self::ready_fonts);
                 },
             )
             .absolute()
@@ -547,6 +573,7 @@ fn hear_mouse(view: &gpui_kit::Entity<View>, window: &mut Window) {
 struct Picture {
     screen: Arc<Screen>,
     font: Measured,
+    fonts: Rc<RefCell<Fonts>>,
     palette: Palette,
     active: bool,
     times: Option<Rc<RefCell<Times>>>,
@@ -556,13 +583,19 @@ impl Picture {
     fn paint(&self, window_at: Point<Pixels>, window: &mut Window) {
         let began = Instant::now();
         let origin = window_at + point(self.font.margin, self.font.margin);
+        let system = Arc::clone(window.text_system());
+        let mut fonts = self.fonts.borrow_mut();
+        fonts.fit(self.font.choice.size, self.font.cell.width);
         let (rows, cursor, drawn) = self.screen.look(|grid, drawn| {
             let cursor = (!grid.hide_cursor()).then(|| grid.cursor_position());
             let (count, _) = grid.size();
             let rows: Vec<Row> = (0..count)
                 .map(|row| {
                     let here = cursor.filter(|at| self.active && at.0 == row);
-                    runs::row(grid, row, &self.palette, here.map(|at| at.1))
+                    let here = here.map(|at| at.1);
+                    runs::row(grid, row, &self.palette, here, |text, room, face| {
+                        fonts.pick(text, room, face, &*system)
+                    })
                 })
                 .collect();
             (rows, cursor, drawn)
@@ -570,7 +603,7 @@ impl Picture {
         let cell = self.font.cell;
         for (i, row) in (0u16..).zip(&rows) {
             let at = point(origin.x, origin.y + cell.height * f32::from(i));
-            self.paint_row(row, at, window);
+            self.paint_row(row, at, &fonts, window);
         }
         // Without the keyboard the cursor is a frame.
         if let Some((row, col)) = cursor.filter(|_| !self.active) {
@@ -589,7 +622,7 @@ impl Picture {
         }
     }
 
-    fn paint_row(&self, row: &Row, at: Point<Pixels>, window: &mut Window) {
+    fn paint_row(&self, row: &Row, at: Point<Pixels>, fonts: &Fonts, window: &mut Window) {
         let Measured {
             choice,
             baseline,
@@ -615,15 +648,18 @@ impl Picture {
         for drawn in &row.drawn {
             self.paint_drawn(drawn, point(left(drawn.col), at.y), window);
         }
+        for span in &row.missing {
+            self.paint_missing(*span, point(left(span.from), at.y), window);
+        }
         if row.text.is_empty() {
             return;
         }
         let runs: Vec<TextRun> = row
-            .faces()
-            .into_iter()
-            .map(|(len, face)| TextRun {
-                len,
-                font: choice.face(face),
+            .pieces
+            .iter()
+            .map(|(len, style)| TextRun {
+                len: *len,
+                font: fonts.face(style.font, style.face),
                 color: Hsla::default(),
                 background_color: None,
                 underline: None,
@@ -647,19 +683,41 @@ impl Picture {
                 };
                 start = Some((character.at, first));
                 let place = point(
-                    left(character.col) + (glyph.position.x - first),
-                    at.y + *baseline + glyph.position.y,
+                    left(character.col) + (glyph.position.x - first) * character.scale,
+                    at.y + *baseline + glyph.position.y * character.scale,
                 );
                 paint_glyph(
                     glyph,
                     run.font_id,
                     place,
-                    choice.size,
+                    choice.size * character.scale,
                     character.colour,
                     window,
                 );
             }
         }
+    }
+
+    /// A box for a character no font has.
+    fn paint_missing(&self, span: Span, at: Point<Pixels>, window: &mut Window) {
+        let Measured { stroke, cell, .. } = &self.font;
+        let edge = *stroke * 2.;
+        let room = size(cell.width * f32::from(span.to - span.from), cell.height);
+        let frame = Bounds::new(
+            at + point(edge, edge),
+            size(
+                (room.width - edge * 2.).max(*stroke),
+                (room.height - edge * 2.).max(*stroke),
+            ),
+        );
+        window.paint_quad(quad(
+            frame,
+            px(0.),
+            transparent_black(),
+            *stroke,
+            colour(span.colour),
+            BorderStyle::Solid,
+        ));
     }
 
     fn paint_drawn(&self, drawn: &Drawn, at: Point<Pixels>, window: &mut Window) {

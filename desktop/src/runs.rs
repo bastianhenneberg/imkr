@@ -8,13 +8,22 @@
 use imkr::embed::grid::{Cell, Parser, Rgb};
 
 use crate::boxes;
+use crate::fonts::{OWN, Pick, Room, Written};
 use crate::palette::{Palette, faint};
 
 /// Which of a font's four faces.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Face {
     pub bold: bool,
     pub italic: bool,
+}
+
+/// What a piece of the text is written in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Style {
+    pub face: Face,
+    /// The number `fonts` gives it.
+    pub font: usize,
 }
 
 /// Neighbouring columns of one colour: behind the text, or a line under it.
@@ -27,12 +36,13 @@ pub struct Span {
 }
 
 /// One character, its combining marks included.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Glyph {
     /// Where it starts in the row's text.
     pub at: usize,
     pub col: u16,
-    pub face: Face,
+    /// How much smaller than the text it is, to fit its cells.
+    pub scale: f32,
     pub colour: Rgb,
 }
 
@@ -44,15 +54,19 @@ pub struct Drawn {
     pub colour: Rgb,
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq)]
 pub struct Row {
     pub grounds: Vec<Span>,
     pub underlines: Vec<Span>,
     /// One blank for any number of them, or for what is drawn: enough that a
     /// font does not join `!=` and `=>` beyond it to one sign.
     pub text: String,
+    /// The pieces of the text that share a style, as their lengths.
+    pub pieces: Vec<(usize, Style)>,
     pub glyphs: Vec<Glyph>,
     pub drawn: Vec<Drawn>,
+    /// Characters no font has.
+    pub missing: Vec<Span>,
 }
 
 impl Row {
@@ -62,24 +76,38 @@ impl Row {
         self.glyphs.get(after.checked_sub(1)?)
     }
 
-    /// The pieces of the text that share a face, as their lengths.
-    pub fn faces(&self) -> Vec<(usize, Face)> {
-        let mut faces: Vec<(usize, Face)> = Vec::new();
-        for (i, glyph) in self.glyphs.iter().enumerate() {
-            let end = self.glyphs.get(i + 1).map_or(self.text.len(), |g| g.at);
-            let len = end - glyph.at;
-            match faces.last_mut() {
-                Some((sum, face)) if *face == glyph.face => *sum += len,
-                _ => faces.push((len, glyph.face)),
-            }
+    fn write(&mut self, text: &str, style: Style) {
+        self.text.push_str(text);
+        match self.pieces.last_mut() {
+            Some((len, last)) if *last == style => *len += text.len(),
+            _ => self.pieces.push((text.len(), style)),
         }
-        faces
+    }
+
+    /// Keeps what follows apart from the text so far. In the own font: not
+    /// every other one has a blank.
+    fn blank(&mut self) {
+        let face = self.pieces.last().map(|(_, style)| style.face);
+        self.write(
+            " ",
+            Style {
+                face: face.unwrap_or_default(),
+                font: OWN,
+            },
+        );
     }
 }
 
 /// Row `row` of `screen`. A block cursor at column `cursor` turns the colours
-/// of the character under it around.
-pub fn row(screen: &Parser, row: u16, palette: &Palette, cursor: Option<u16>) -> Row {
+/// of the character under it around. `pick` says what draws a character in
+/// the room it has.
+pub fn row(
+    screen: &Parser,
+    row: u16,
+    palette: &Palette,
+    cursor: Option<u16>,
+    mut pick: impl FnMut(&str, Room, Face) -> Pick,
+) -> Row {
     let (_, cols) = screen.size();
     let mut out = Row::default();
     // The right half of a wide character looks like the left one.
@@ -113,20 +141,40 @@ pub fn row(screen: &Parser, row: u16, palette: &Palette, cursor: Option<u16>) ->
             out.drawn.push(Drawn { what, col, colour });
             continue;
         }
+        let face = Face {
+            bold: cell.bold(),
+            italic: cell.italic(),
+        };
+        let next = screen.cell(row, col + 1);
+        let room = match next {
+            Some(next) if next.is_wide_continuation() => Room::Wide,
+            Some(next) if next.has_contents() && next.contents() != " " => Room::Cell,
+            Some(_) => Room::CellAndBlank,
+            None => Room::Cell,
+        };
+        let Written { font, scale, text } = match pick(&contents, room, face) {
+            Pick::Written(written) => written,
+            Pick::Missing => {
+                out.missing.push(Span {
+                    from: col,
+                    to: col + 1 + u16::from(room == Room::Wide),
+                    colour,
+                });
+                continue;
+            }
+            Pick::Later => continue,
+        };
         if end < col && !out.text.is_empty() {
-            out.text.push(' ');
+            out.blank();
         }
         end = col + 1;
         out.glyphs.push(Glyph {
             at: out.text.len(),
             col,
-            face: Face {
-                bold: cell.bold(),
-                italic: cell.italic(),
-            },
+            scale,
             colour,
         });
-        out.text.push_str(&contents);
+        out.write(text.as_deref().unwrap_or(&contents), Style { face, font });
     }
     out
 }
@@ -163,7 +211,8 @@ fn extend(spans: &mut Vec<Span>, col: u16, colour: Rgb) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Drawn, Face, Row, Span, row};
+    use super::{Drawn, Face, Row, Span, Style, row};
+    use crate::fonts::{OWN, Pick, Room, Written};
     use crate::palette::Palette;
     use imkr::embed::grid::{Parser, TerminalColours};
 
@@ -176,7 +225,9 @@ mod tests {
     fn drawn_with(written: &str, cursor: Option<u16>) -> Row {
         let mut screen = Parser::new(2, 20, 0);
         screen.process(written.as_bytes());
-        row(&screen, 0, &Palette(COLOURS), cursor)
+        row(&screen, 0, &Palette(COLOURS), cursor, |_, _, _| {
+            Pick::Written(Written::PLAIN)
+        })
     }
 
     /// Each character with its column.
@@ -243,9 +294,12 @@ mod tests {
     #[test]
     fn bold_and_italic_pick_the_face() {
         let row = drawn("ab\x1b[1mcd\x1b[3me\x1b[0mf");
-        let face = |bold, italic| Face { bold, italic };
+        let face = |bold, italic| Style {
+            face: Face { bold, italic },
+            font: OWN,
+        };
         assert_eq!(
-            row.faces(),
+            row.pieces,
             [
                 (2, face(false, false)),
                 (2, face(true, false)),
@@ -253,6 +307,54 @@ mod tests {
                 (1, face(false, false))
             ]
         );
+    }
+
+    /// Each character is in the font picked for it, and those with none are
+    /// not in the text at all.
+    #[test]
+    fn every_character_is_in_its_font() {
+        let mut screen = Parser::new(2, 20, 0);
+        screen.process("a漢\u{301}b?~ 🐝✳ ✳".as_bytes());
+        let mut asked = Vec::new();
+        let row = row(&screen, 0, &Palette(COLOURS), None, |text, room, _| {
+            asked.push((text.to_owned(), room));
+            let other = |font, text: Option<&str>| {
+                Pick::Written(Written {
+                    font,
+                    scale: 0.5,
+                    text: text.map(|text| text.to_owned().into()),
+                })
+            };
+            match text {
+                "漢\u{301}" => other(1, Some("漢")),
+                "🐝" => other(2, None),
+                "?" => Pick::Missing,
+                "~" => Pick::Later,
+                _ => Pick::Written(Written::PLAIN),
+            }
+        });
+        let with = |room| -> Vec<&str> {
+            let asked = asked.iter().filter(|(_, had)| *had == room);
+            asked.map(|(text, _)| text.as_str()).collect()
+        };
+        assert_eq!(with(Room::Wide), ["漢\u{301}", "🐝"]);
+        assert_eq!(with(Room::Cell), ["a", "b", "?"]);
+        // Nothing is beside these: the second `✳` ends the line.
+        assert_eq!(with(Room::CellAndBlank), ["~", "✳", "✳"]);
+        assert_eq!(row.text, "a漢b 🐝✳ ✳");
+        let pieces: Vec<_> = row.pieces.iter().map(|(len, s)| (*len, s.font)).collect();
+        // The blank is not left to a font that may have none.
+        assert_eq!(pieces, [(1, OWN), (3, 1), (2, OWN), (4, 2), (7, OWN)]);
+        let columns: Vec<u16> = row.glyphs.iter().map(|glyph| glyph.col).collect();
+        assert_eq!(columns, [0, 1, 3, 7, 9, 11]);
+        let scales: Vec<f32> = row.glyphs.iter().map(|glyph| glyph.scale).collect();
+        assert_eq!(scales, [1., 0.5, 1., 0.5, 1., 1.]);
+        let missing: Vec<_> = row
+            .missing
+            .iter()
+            .map(|span| (span.from, span.to))
+            .collect();
+        assert_eq!(missing, [(4, 5)]);
     }
 
     #[test]

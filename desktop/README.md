@@ -50,6 +50,7 @@ The client is imkr's: `imkr::embed`.
 | `src/screen.rs` | what the client draws on, and where it gets keys from |
 | `src/view.rs` | the window: paints, and hands on what the user does |
 | `src/runs.rs`, `src/boxes.rs`, `src/palette.rs` | a row of the grid as text, lines and colours |
+| `src/fonts.rs` | which font draws what the window's own lacks |
 | `src/keys.rs`, `src/mouse.rs`, `src/clipboard.rs` | what the user does, as a terminal would tell it |
 | `src/e2e.rs` | the window on a real server, in a world of its own |
 
