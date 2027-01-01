@@ -506,7 +506,16 @@ pub fn outbox(args: &[String]) -> Result<()> {
             Ok(())
         }
         // From the machine that picked it up, the message on stdin.
-        [cmd] if cmd == "returned" => client::take_back(serde_json::from_reader(std::io::stdin())?),
+        [cmd] if cmd == "returned" => {
+            let message: client::OutboxMessage = serde_json::from_reader(std::io::stdin())?;
+            // Through the gate only what was for that machine.
+            if let Some(name) = super::gated_name()
+                && name? != message.machine
+            {
+                bail!("only the machine a message is for brings it back");
+            }
+            client::take_back(message)
+        }
         [] => {
             let mut messages = client::outbox();
             // What is held for others is not for a machine let in here.

@@ -135,6 +135,18 @@ impl World {
             .output()
             .unwrap()
     }
+
+    /// The same with `input` on stdin.
+    fn gated_with(&self, login: &str, args: &[&str], input: &str) -> Output {
+        let file = self.dir.join("stdin");
+        std::fs::write(&file, input).unwrap();
+        command(&self.dir, env!("CARGO_BIN_EXE_imkr"))
+            .env("IMKR_GATED", login)
+            .args(args)
+            .stdin(std::fs::File::open(file).unwrap())
+            .output()
+            .unwrap()
+    }
 }
 
 impl World {
@@ -840,6 +852,23 @@ fn a_machines_name_puts_no_words_in_front_of_a_message() {
         mail.contains("claude@Bob (2):x/0") && !mail.contains("merge it"),
         "{mail}"
     );
+}
+
+/// #2082: a machine brought back a message it never had, with words of its
+/// own for why another one did not take it.
+#[test]
+fn a_machine_brings_back_only_what_was_for_it() {
+    let world = World::new("own-back", &[]);
+    for (to, taken) in [("carol", false), ("bob", true)] {
+        let message = serde_json::json!({
+            "machine": to, "session": null, "who": "0", "text": "hello",
+            "from": "the user at here", "at": now(), "returned": format!("{to} is out"),
+        });
+        let out = world.gated_with(BOB, &["outbox", "returned"], &message.to_string());
+        assert_eq!(out.status.success(), taken, "{out:?}");
+        let listed = world.imkr(&["outbox"]);
+        assert_eq!(listed.contains(&format!("{to} is out")), taken, "{listed}");
+    }
 }
 
 /// A message held for a machine that may not fetch it expired with no word.

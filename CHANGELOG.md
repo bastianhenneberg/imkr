@@ -137,6 +137,7 @@
     that typed. A machine's name in a sender now has Latin letters, digits and the usual signs of a name
     only, at most 64, and does not read as "the user". A machine with another name needs a new `name` in
     its config before its agents can write to other machines.
+  - It could bring back a message that was for another machine, with a reason of its own.
   - An answer given in the dialog on a screen shown over ssh was one from a terminal on this machine.
   - It could read and fetch what was held in the outbox for another machine, which then never got it.
     `imkr msg` says when it holds a message for a machine that cannot fetch it.
