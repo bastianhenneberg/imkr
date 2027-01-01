@@ -43,8 +43,9 @@ you start a session on another machine (`Ctrl+B s n`), by their MagicDNS name.
 ### A machine that does not answer
 
 A machine that takes the connection but never answers is given up after a minute. Typing a password or
-confirming a new host key takes as long as you need; only what a jump host asks counts towards it. With
-a `ConnectTimeout` of your own in `~/.ssh/config`, yours holds.
+confirming a new host key takes as long as you need; only what a jump host or a `ProxyCommand` asks
+counts towards it. With a `ConnectTimeout` of your own in `~/.ssh/config`, yours holds; `0` there
+waits without an end, while `none` is the same to ssh as no setting.
 
 ### When the connection breaks
 

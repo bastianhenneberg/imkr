@@ -229,8 +229,9 @@ Tailscale, the machines of your tailnet that are online and not used yet show as
 you start a session on another machine (<code>Ctrl+B s n</code>), by their MagicDNS name.</p>
 <h3 id="a-machine-that-does-not-answer">A machine that does not answer</h3>
 <p>A machine that takes the connection but never answers is given up after a minute. Typing a password or
-confirming a new host key takes as long as you need; only what a jump host asks counts towards it. With
-a <code>ConnectTimeout</code> of your own in <code>~/.ssh/config</code>, yours holds.</p>
+confirming a new host key takes as long as you need; only what a jump host or a <code>ProxyCommand</code> asks
+counts towards it. With a <code>ConnectTimeout</code> of your own in <code>~/.ssh/config</code>, yours holds; <code>0</code> there
+waits without an end, while <code>none</code> is the same to ssh as no setting.</p>
 <h3 id="when-the-connection-breaks">When the connection breaks</h3>
 <p>A session on another machine runs on when the line to it breaks: Wi-Fi changed, the laptop asleep, a
 VPN gone for a moment. Your terminal says so over the last picture and tries again by itself, at once
