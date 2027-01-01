@@ -271,8 +271,8 @@ first known by it here: any paired machine can say that another one is gone or h
 alone does not free the old one. What frees it is `imkr hosts rm` on this machine, or pairing the new
 one with it, so after installing a machine anew do one of the two on every machine where it is to speak
 for you again; a removal that only came with the register is not enough. The name of a host here counts
-as taken too, also while that host has not answered yet; one you added without an address, where ssh
-does not know the name either, goes to the machine of that name in the register if there is only one. A
+as taken too, also while that host has not answered yet; one you added without an address, where your
+ssh config has nothing for the name either, goes to the machine of that name in the register if there is only one. A
 machine that logs in here with a new name frees its old one, unless a host here has that name. A machine
 you installed anew is a new one with its old name. The refusal and `imkr hosts` name the ids of both;
 take the old one out with `imkr hosts rm ID`. By the name none goes: imkr asks which you mean, also when one

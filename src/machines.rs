@@ -1967,6 +1967,7 @@ pub fn settle() -> Vec<String> {
                 // Not reached yet.
                 _ => {
                     !routes().contains_key(&entry.name)
+                        && !is_of_ssh(entry)
                         && is_only_one(entry, &entries)
                         && first
                             .get(&folded(&entry.name))

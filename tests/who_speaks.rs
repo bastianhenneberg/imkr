@@ -1232,6 +1232,28 @@ fn a_register_brings_no_names_for_addresses() {
     );
 }
 
+/// A host the user added, whose ssh config entry has only a port or a login,
+/// went to the next machine of that name in the register.
+#[test]
+fn a_host_of_the_ssh_config_gets_no_way_from_the_register() {
+    let world = World::with("alias-port", &[], |dir| {
+        let entries = serde_json::json!([
+            { "name": "port", "id": BOB, "at": 1, "address": "100.64.0.9" },
+            { "name": "zoe", "id": "a".repeat(32), "at": 1, "address": "100.64.0.7" },
+        ]);
+        known_here(dir, &entries, &[]);
+        std::fs::write(dir.join("state/imkr/hosts"), "port").unwrap();
+    });
+    let asked = || std::fs::read_to_string(world.dir.join("ls.asked")).unwrap_or_default();
+    until("the register was gone through", || {
+        asked().contains(" 100.64.0.7 ") && asked().contains(" port ")
+    });
+    std::thread::sleep(Duration::from_millis(500));
+    let routes = world.dir.join("state/imkr/host-routes.json");
+    let routes = std::fs::read_to_string(routes).unwrap_or_default();
+    assert!(!routes.contains("100.64.0.9"), "{routes}");
+}
+
 /// Nor does a host taken from the register go by such a name as long as the
 /// register does not say where it is: another machine may have said both.
 #[test]

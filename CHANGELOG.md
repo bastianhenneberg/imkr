@@ -80,7 +80,8 @@
     login comes from, not by that name, and a name that is an address is refused.
   - In the register other machines can no longer give a name for an address, only an IP address (#2105): a name
     could be one of your ssh config. If you typed one (`imkr hosts add nas nas.example.org`), add the machine
-    on each of your machines. Addresses already known stay.
+    on each of your machines. Addresses already known stay. A host you added whose ssh config entry
+    has only a login or a port no longer goes to the address the register has for that name.
   - It could start a session here in the name of any pane (`--by`, `set-parent`, a hive it brought back), such
     as your keeper's, which then got the reports of its agents. Now that is always a pane on the machine itself,
     and only for a session it starts anew (#2106). In a hive or an archive that comes from another machine,
