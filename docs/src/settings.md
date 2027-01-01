@@ -171,6 +171,12 @@ about *this* machine and would be wrong anywhere else, so they never go either w
 | `transcribe` | the speech-to-text service for dictation in the app — see [a Whisper service for dictation](phone.md#a-whisper-service-for-dictation) |
 | `computer_use`, `computer_use_monitor` | whether agents may use this screen, and which one — see [seeing and driving the screen](computer-use.md) |
 
+Of the others, a sync started elsewhere brings only these to a [paired machine](machines.md), which are
+about how imkr looks and what its keys do: `bars`, `images`, `marks_on_alt`, `nerd_font`, `new_agent_in`,
+`notes_at`, `own_window_per_client`, `renumber_windows`, `session_banner`, `session_banner_at`,
+`sessions_on_start`, `shared_borders`, `sidebar`, `spacing`, `theme` and `which_key`. The rest, your own
+plugins and templates with commands in them come only with a sync started on the machine that gets them.
+
 A machine nobody sits at can stand on `computer_use = "on"` for good while your laptop keeps
 asking, and a sync between them changes neither. `Ctrl+B s e` steps that setting on the machine
 you are looking at, and `Ctrl+B s E` gives the half hour right away — both stay there too.

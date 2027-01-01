@@ -86,7 +86,7 @@ laptop that reaches the desktop shows up on the desktop as well.
 what you do on this machine (`imkr hosts add NAME ADDRESS`, a pairing). Other machines introduce new
 ones and fill in a missing address, nothing more: otherwise one that was taken over could give its own
 address for another, and the session you open there, `imkr send` and `imkr msg` would go to it (up to
-0.21.228 they did). Its own word is a login here, or an answer from where that machine is known to be:
+0.21.229 they did). Its own word is a login here, or an answer from where that machine is known to be:
 a host's name alone does not prove it, as any paired machine can bring a host of any name here. Its
 address is the one the connection came from or went to, not the one it claims. This has a price:
 
@@ -114,15 +114,16 @@ address is the one the connection came from or went to, not the one it claims. T
 - A **name of your `~/.ssh/config`** is yours, also if you only gave it a login or a port there: no machine from the register becomes a host here by one, be
   it new or renamed to it, as a machine picks its own name. A renamed one stays under the name it had here. For
   a new one `imkr hosts` says so; if it is the machine you have there, `imkr hosts add NAME` once.
+  An entry that only repeats what ssh assumes anyway cannot be told from none, so such a name is not protected.
 
-A wrong address an imkr up to 0.21.228 took in stays after the update. Look through `imkr hosts`
+A wrong address an imkr up to 0.21.229 took in stays after the update. Look through `imkr hosts`
 once: *the same machine as NAME* behind a host you did not add under two names means that the
 other machine answers in its place. `imkr hosts add NAME ADDRESS` with the right address mends it: that is the machine called NAME, whatever
 answered under it so far. If two machines go by that name, it changes neither, names their ids and asks you
 to take one out first, or to give one another name. The key known for
 that machine until then lets nobody in here any more, as another machine may have brought it; its own
 one comes back when this machine asks it, within a minute or two. If only the address is wrong, a login of the machine itself over your VPN mends it too. Versions up to
-0.21.228 still believe what others say of a machine, so update all of yours.
+0.21.229 still believe what others say of a machine, so update all of yours.
 
 A machine from the register shows as a host once ssh got in from here, without prompting, and
 imkr answered there; until then `imkr hosts` lists it as *in the register, not reached yet*, and
@@ -338,8 +339,7 @@ sync`, `hosts sync` and the phones need. Everything else needs a login of your o
 `wabe install`. So if you call imkr on that machine yourself (`ssh -i ~/.ssh/imkr-… laptop 'imkr …'`), use your own key for it.
 So a paired machine gets no shell, no `scp`/`sftp`, no tunnel into your network through this one, and
 cannot pair further machines here. It is **not** a sandbox: `imkr send` and `imkr new -- CMD` type into
-panes and start programs, which is what imkr is for, and the config it can bring with `settings sync`
-may name some too, so a paired machine can do what you can do
+panes and start programs, which is what imkr is for, so a paired machine can do what you can do
 in a pane. Pair only machines that are yours. A machine that was taken over before you revoked it
 may have handed on keys of its own in the meantime: check `imkr hosts` afterwards.
 
@@ -410,7 +410,11 @@ Accounts are joined: each machine gets the ones it lacks, a subscription shows t
 in until `imkr account login NAME`, and its default counts once it is logged in. An account with a
 provider (its own server, key or model) and the default only come along when the sync is started on
 the machine that gets them: a paired machine cannot bring them by itself, as agents there would send
-their work to that server. The sync names the accounts left out. Logins never travel: two machines
+their work to that server. The same goes for most settings: by itself a paired
+machine brings only how imkr looks and what its keys do ([the list](settings.md#settings-that-stay-on-their-machine)),
+layouts, and templates without commands. Nothing that runs a command, picks a program or an account, or
+names an address comes, such as `[push]`, `[[hooks]]`, `[agent_commands]` and plugins. The sync names what
+was left out. To bring a change to those to a paired machine, start the sync there. Logins never travel: two machines
 renewing one login would log each other out.
 
 A single window can run on another machine too, in the session you are in: `Ctrl+B w h` asks

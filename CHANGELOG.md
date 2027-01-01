@@ -40,89 +40,12 @@
   that it cannot see the line, or that what the status line shows stood in it.
 - `imkr spawn` no longer says that a briefing was typed in when it was held back, and no longer
   advises to send an Enter then. It says that the briefing waits, and where to see why.
-
-## 0.21.229 — 2027-01-01
-
-- **Before you update:** imkr on your machines first, the phone app after it (#12302). The update **to**
-  this version still runs the old code (#2089): on a machine with several accounts use the installer or
-  `TMPDIR=~ imkr upgrade` once. More on both below.
-- The phone apps could answer a permission dialog they did not show (#2099): while one of Claude Code's
-  helper agents asked, a hook of another made the conversation say that nothing waits, and Enter there
-  said yes. A dialog on the agent's screen now outweighs its hooks in `imkr conversation` and
-  `/api/conversation`, known by its form and not by a list of questions: overwriting a file, changing a
-  notebook, leaving plan mode, an MCP server's question, a menu, Codex's "Implement this plan?". An agent
-  that only says "Do you want to proceed?" does not wait, and a question that was answered is not shown
-  again because the agent repeats it. One ended with `Esc`, of which no hook tells, counts as over once
-  Claude Code or Codex has been back at its input line for two seconds.
-- `imkr send` typed into some permission dialogs for an agent, which it refuses everywhere else (#2099):
-  overwriting a file, adding or deleting a notebook cell, trusting a repository together with the home
-  folder, any whose question is broken in two rows in a narrow pane, and any at all while somebody had
-  scrolled up in that pane.
-- imkr is now a library with a thin program, and its client can show a session on something other than a
-  terminal: the base for the desktop app (#12303). Nothing changes in use.
-- A server on another machine could send the terminal to a session whose name led out of imkr's folder:
-  a file ending in `.sock` there was deleted and one ending in `.log` created (#2078). Session and host
-  a server names are checked now, and `imkr --host` and `imkr hosts add` refuse what can be no host.
-- An imkr on another machine that is no longer yours could send your terminal to an agent waiting for
-  an answer here while you typed, and your next Enter answered it (#2094). Where another machine moves you
-  to a session elsewhere, by sending you on, ending its session or turning you away, imkr now says so
-  first: only `Esc` goes on, and the session shows once you have let go of the keys for a second. That
-  is so after leaving another machine on purpose too, as imkr cannot tell the two apart. Going from one
-  session of a machine to another stays as it was.
-- What a session on another machine left behind in the terminal, such as a part of the screen to scroll
-  in, no longer hides the next session.
-- Plain `imkr` whose last session is on a machine out of reach says so first, and starts a new session
-  here only under a name you give it; with nobody to ask it starts none. Showing another session here
-  instead, it stays there after an update of imkr, which brought up a new, empty one before (#2085).
-- `imkr hosts add NAME ADDRESS --user USER` refuses an address or user no machine can have, and
-  bringing back a hive leaves out a machine whose name can be none: a line break in one added more
-  hosts to the list.
-- At "Install the latest release there? [Y/n]" the end of input no longer counts as yes.
-- A tab a program prints is a gap again (#2090): imkr passed it on to your terminal, which left old
-  text in the gap and moved the rest of the line. The same for the screen an update or a window of
-  another machine starts with. Lines further up in the history still move there.
-- `imkr settings sync` no longer empties the other machine's config when the one here has a broken line
-  or cannot be read, nor the one here when the other is broken (#2067). Left out of the comparison,
-  such a file passed for one whose settings you had all taken out. Now the sync stops before anything
-  is written and names the file and the line. A config that is gone on one side comes back from the
-  other, as every other settings file does. With an imkr up to 0.21.228 on the other machine, a config
-  that one does not send, because it is a link or unreadable, is named and left alone. If a config of yours lost settings in a sync, the old one
-  is in `.sync-backup/` next to it.
 - `imkr settings sync` takes a config with nothing in it for a missing one (#2093): it gets the settings of
   the other machine back instead of taking them out there. The same goes for one in which a setting was
   saved since: it says only what was set, not every default, and its first line says why. An empty
   `layouts.json`, template or plugin file counts as missing too.
 - imkr writes its config, templates and saved layouts whole (#2093): a crash or a full disk in the middle
   of it left an empty or half a file. A config that is a link into your dotfiles stays one.
-- **Changed:** `[push] ntfy`, `[push] webhook` and `[transcribe] url` take plain `http://` only to the
-  machine itself (`localhost`, `127.0.0.1`) or an address in your VPN (100.64.0.0/10). To any other
-  address, one in your home network included, what your agents ask, your recordings and the API key
-  went out readable. Such an address stays in the config, but nothing is sent there: a running session
-  and `imkr settings check` name its line. Use `https://` or the machine's 100.x address. An address
-  without `http://` in front, which curl used to guess, is not used either. Plain `http://` now goes past
-  a proxy set in the environment (`http_proxy`), which could read it.
-- A mistake in the config kept a running `imkr remote` from following the VPN or a changed
-  `remote_listen`. Now only one in the lines that say where to serve does.
-- `imkr spawn --host` and `imkr msg` say so when it is not known whether the bee started or the message
-  arrived (#2069): the other machine took too long or never stopped printing. A review bee's start used
-  to fail with "imkr there may be too old".
-- After you renamed a machine, its answers from the inbox were refused until the other side heard of
-  the new name (#2069). They now arrive, under the name known there. A machine still speaks only for
-  the user sitting at it.
-- A paired machine can no longer lock another one out by telling your machines its key under a second
-  id, or as its own (#2066): a key stays with the first machine known with it.
-- A paired machine could still write to your agents as the user of this machine (#2065): by leaving
-  `--from` out, by calling itself by this machine's name, or from a pane of a session it had started
-  here. Its messages now count as that machine's user's, or as nobody's.
-- A machine this one asks for messages could hand over one in the name of any user, this machine's
-  included (#2076). It now counts as that of the user there, under the name you reach the machine by.
-- A message that another machine picked up from the outbox and could not deliver was gone, while its
-  sender had read "nothing more to do". It now comes back: `imkr outbox` shows it with the reason, and
-  the sender's pane or sessions say so. Both machines need this version.
-- A machine installed anew could not be paired under its old name, not even after `imkr hosts rm`. Now
-  it can once the old one is out. A name that another machine has here is refused in any spelling.
-- A machine taken out of the register took the host of its name along, also when another machine had the
-  name by then, such as the same one installed anew and paired again.
 - More ways are closed in which a paired machine could pass for somebody else (#2082):
   - `imkr answer reply` from there told the keeper it was the user at this machine. It is now the user
     there, `the user at laptop, on Pixel 9`, so a machine named like a phone of yours does not pass for it.
@@ -166,6 +89,11 @@
   - **Changed:** with `imkr settings sync` it could bring an account with its own server and make it the
     default here, and agents started later sent their work there. Such accounts and the default now only
     come with a sync started on the machine that gets them; one started elsewhere names what it left out.
+  - **Changed:** the same goes for most settings. A sync it started could bring commands for your agents,
+    hooks, a `[push]` address, menu commands, a plugin that ran here by itself seconds later, and templates.
+    By itself it now brings only settings about how imkr looks and what its keys do, layouts, and templates
+    without commands. So a change to `[push]`, `[[hooks]]`, `[agent_commands]`, `[worktree]`, plugins and the
+    like reaches a paired machine only when you start the sync there. The sync names what it left out.
   - **Changed:** a hive it brought could name a third machine, which this one connected to when you restored
     the hive. `imkr hive restore` and `hive switch` now ask before they connect to a machine not known
     here. Without a terminal, and from `Ctrl+B H`, it is left alone and named.
@@ -219,6 +147,92 @@
     with the right address mends it. Update all your machines, older ones still believe it.
   - `imkr hosts add NAME` lets no other machine back in that had called itself NAME and was taken out.
   - `imkr hosts` shows when a host answers as another machine than the one it is known for.
+- A session named like a file that imkr keeps for itself was saved over that file, and ending the session
+  deleted it (#2110): after `imkr -s contacts new --start` your contacts and their keys were gone, and so
+  it was with `remote-devices` and `marks`. One called `session` shared its layout with the session
+  `default`. Such names are refused now, and no session is saved over a file that is no session's.
+  What was overwritten **before** the update is gone: pair your contacts again. A session that still runs
+  under such a name goes on, but is no longer saved, and it says so. Its end leaves the file as it is. Give it
+  another name with `imkr rename-session`; once it has stopped, `imkr revive NAME` brings it back as `NAME-2`.
+- The commands imkr shows you to type quote the name of a machine when it needs it. One from a paired
+  machine could have been a command of its own: `imkr hosts add x; …`.
+
+## 0.21.229 — 2027-01-01
+
+- **Before you update:** imkr on your machines first, the phone app after it (#12302). The update **to**
+  this version still runs the old code (#2089): on a machine with several accounts use the installer or
+  `TMPDIR=~ imkr upgrade` once. More on both below.
+- The phone apps could answer a permission dialog they did not show (#2099): while one of Claude Code's
+  helper agents asked, a hook of another made the conversation say that nothing waits, and Enter there
+  said yes. A dialog on the agent's screen now outweighs its hooks in `imkr conversation` and
+  `/api/conversation`, known by its form and not by a list of questions: overwriting a file, changing a
+  notebook, leaving plan mode, an MCP server's question, a menu, Codex's "Implement this plan?". An agent
+  that only says "Do you want to proceed?" does not wait, and a question that was answered is not shown
+  again because the agent repeats it. One ended with `Esc`, of which no hook tells, counts as over once
+  Claude Code or Codex has been back at its input line for two seconds.
+- `imkr send` typed into some permission dialogs for an agent, which it refuses everywhere else (#2099):
+  overwriting a file, adding or deleting a notebook cell, trusting a repository together with the home
+  folder, any whose question is broken in two rows in a narrow pane, and any at all while somebody had
+  scrolled up in that pane.
+- imkr is now a library with a thin program, and its client can show a session on something other than a
+  terminal: the base for the desktop app (#12303). Nothing changes in use.
+- A server on another machine could send the terminal to a session whose name led out of imkr's folder:
+  a file ending in `.sock` there was deleted and one ending in `.log` created (#2078). Session and host
+  a server names are checked now, and `imkr --host` and `imkr hosts add` refuse what can be no host.
+- An imkr on another machine that is no longer yours could send your terminal to an agent waiting for
+  an answer here while you typed, and your next Enter answered it (#2094). Where another machine moves you
+  to a session elsewhere, by sending you on, ending its session or turning you away, imkr now says so
+  first: only `Esc` goes on, and the session shows once you have let go of the keys for a second. That
+  is so after leaving another machine on purpose too, as imkr cannot tell the two apart. Going from one
+  session of a machine to another stays as it was.
+- What a session on another machine left behind in the terminal, such as a part of the screen to scroll
+  in, no longer hides the next session.
+- Plain `imkr` whose last session is on a machine out of reach says so first, and starts a new session
+  here only under a name you give it; with nobody to ask it starts none. Showing another session here
+  instead, it stays there after an update of imkr, which brought up a new, empty one before (#2085).
+- `imkr hosts add NAME ADDRESS --user USER` refuses an address or user no machine can have, and
+  bringing back a hive leaves out a machine whose name can be none: a line break in one added more
+  hosts to the list.
+- At "Install the latest release there? [Y/n]" the end of input no longer counts as yes.
+- A tab a program prints is a gap again (#2090): imkr passed it on to your terminal, which left old
+  text in the gap and moved the rest of the line. The same for the screen an update or a window of
+  another machine starts with. Lines further up in the history still move there.
+- `imkr settings sync` no longer empties the other machine's config when the one here has a broken line
+  or cannot be read, nor the one here when the other is broken (#2067). Left out of the comparison,
+  such a file passed for one whose settings you had all taken out. Now the sync stops before anything
+  is written and names the file and the line. A config that is gone on one side comes back from the
+  other, as every other settings file does. With an imkr up to 0.21.228 on the other machine, a config
+  that one does not send, because it is a link or unreadable, is named and left alone. If a config of yours lost settings in a sync, the old one
+  is in `.sync-backup/` next to it.
+- **Changed:** `[push] ntfy`, `[push] webhook` and `[transcribe] url` take plain `http://` only to the
+  machine itself (`localhost`, `127.0.0.1`) or an address in your VPN (100.64.0.0/10). To any other
+  address, one in your home network included, what your agents ask, your recordings and the API key
+  went out readable. Such an address stays in the config, but nothing is sent there: a running session
+  and `imkr settings check` name its line. Use `https://` or the machine's 100.x address. An address
+  without `http://` in front, which curl used to guess, is not used either. Plain `http://` now goes past
+  a proxy set in the environment (`http_proxy`), which could read it.
+- A mistake in the config kept a running `imkr remote` from following the VPN or a changed
+  `remote_listen`. Now only one in the lines that say where to serve does.
+- `imkr spawn --host` and `imkr msg` say so when it is not known whether the bee started or the message
+  arrived (#2069): the other machine took too long or never stopped printing. A review bee's start used
+  to fail with "imkr there may be too old".
+- After you renamed a machine, its answers from the inbox were refused until the other side heard of
+  the new name (#2069). They now arrive, under the name known there. A machine still speaks only for
+  the user sitting at it.
+- A paired machine can no longer lock another one out by telling your machines its key under a second
+  id, or as its own (#2066): a key stays with the first machine known with it.
+- A paired machine could still write to your agents as the user of this machine (#2065): by leaving
+  `--from` out, by calling itself by this machine's name, or from a pane of a session it had started
+  here. Its messages now count as that machine's user's, or as nobody's.
+- A machine this one asks for messages could hand over one in the name of any user, this machine's
+  included (#2076). It now counts as that of the user there, under the name you reach the machine by.
+- A message that another machine picked up from the outbox and could not deliver was gone, while its
+  sender had read "nothing more to do". It now comes back: `imkr outbox` shows it with the reason, and
+  the sender's pane or sessions say so. Both machines need this version.
+- A machine installed anew could not be paired under its old name, not even after `imkr hosts rm`. Now
+  it can once the old one is out. A name that another machine has here is refused in any spelling.
+- A machine taken out of the register took the host of its name along, also when another machine had the
+  name by then, such as the same one installed anew and paired again.
 - A `config.toml` that cannot be read, such as one that is not UTF-8, passed for no config at all, and the
   next change in the settings menu wrote the defaults over it (#2077). imkr now says so and never
   saves over such a file; reloading it keeps the settings that apply. `imkr account add`, `rename`,
