@@ -27,6 +27,10 @@ use crate::protocol::Caps;
 /// Set for the new binary: the path of the handover file.
 const ENV: &str = "IMKR_UPGRADE";
 
+/// The most of an unfinished command or copy that goes along where room is
+/// short.
+pub const MOST_CUT: usize = 256 << 10;
+
 /// Everything the new server needs besides the open file descriptors.
 #[derive(Serialize, Deserialize)]
 pub struct Handover {
@@ -180,6 +184,13 @@ pub struct HandoverPane {
     /// hooks said may be another pane's.
     #[serde(default)]
     pub codex: Option<crate::codex_turn::Turns>,
+    /// Where its reader stopped, `None` from a server before that said so.
+    #[serde(default)]
+    pub cut: Option<crate::pane::Cut>,
+    /// The rows of history there were. Rows above count from the first of
+    /// them, and the next server may make more or fewer of `history`.
+    #[serde(default)]
+    pub history_rows: usize,
 }
 
 impl HandoverPane {
@@ -188,6 +199,46 @@ impl HandoverPane {
         // What 0.21.228 cut it did not say.
         let before = self.asks.iter().filter(|asks| !asks.may_be_cut());
         self.asked.iter().chain(before).cloned().collect()
+    }
+}
+
+/// Bytes as a string, one character each: JSON has them as a list of
+/// numbers otherwise, which takes four times the room.
+pub mod as_text {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(bytes: &[u8], to: S) -> Result<S::Ok, S::Error> {
+        let text: String = bytes.iter().copied().map(char::from).collect();
+        to.serialize_str(&text)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<u8>, D::Error> {
+        String::deserialize(from).map(|text| bytes(&text))
+    }
+
+    /// A character no byte was written as is not worth losing a session for.
+    pub(super) fn bytes(text: &str) -> Vec<u8> {
+        text.chars()
+            .map(|c| u8::try_from(c).unwrap_or(b'?'))
+            .collect()
+    }
+}
+
+/// `as_text` for bytes that may not be there.
+pub mod as_text_if_any {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    #[expect(clippy::ref_option, reason = "what serde calls it with")]
+    pub fn serialize<S: Serializer>(bytes: &Option<Vec<u8>>, to: S) -> Result<S::Ok, S::Error> {
+        match bytes {
+            Some(bytes) => super::as_text::serialize(bytes, to),
+            None => to.serialize_none(),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Vec<u8>>, D::Error> {
+        let text = Option::<String>::deserialize(from)?;
+        Ok(text.map(|text| super::as_text::bytes(&text)))
     }
 }
 

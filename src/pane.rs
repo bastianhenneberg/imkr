@@ -20,10 +20,13 @@ use crate::app::AppEvent;
 use crate::codex_turn::{self, Turns};
 use crate::conversation::{Asks, Live};
 use crate::feed::unix_now;
-use crate::graphics::{Advance, Chunk, PaneGraphics, Scanner};
+use crate::graphics::{Advance, Chunk, PaneGraphics};
 use crate::layout::PaneId;
 
+mod cut;
 mod input;
+
+pub use self::cut::Cut;
 pub use input::NotTaken;
 
 const SCROLLBACK_LINES: usize = 10_000;
@@ -663,17 +666,6 @@ struct Reader {
     thread: JoinHandle<Cut>,
 }
 
-/// What the reader has seen the start of but not the end: the next one goes
-/// on with it.
-#[derive(Default)]
-struct Cut {
-    graphics: Scanner,
-    copies: crate::clipboard::Osc52Scanner,
-    hyperlinks: crate::links::LinkScanner,
-    /// The hyperlink what is written now belongs to, and where it started.
-    open: Option<(String, (usize, u16))>,
-}
-
 /// What to run in a new pane and where.
 pub struct Spawn<'a> {
     pub id: PaneId,
@@ -792,8 +784,9 @@ impl Pane {
         // Drop our copy of the slave side, so the reader sees EOF once the
         // child exits.
         drop(pair.slave);
-        let mut pane = Self::start(id, (rows, cols), pair.master, child, before, events)?;
+        let mut pane = Self::new(id, (rows, cols), pair.master, child, before, events)?;
         pane.accounts = accounts;
+        pane.read_on()?;
         Ok(pane)
     }
 
@@ -830,7 +823,9 @@ impl Pane {
         let master = unsafe { AdoptedMaster::from_raw_fd(from.fd) };
         let size = (from.rows.max(1), from.cols.max(1));
         let before = replay(&from.history, &from.screen, size.0);
-        let mut pane = Self::start(id, size, Box::new(master), child, &before, events)?;
+        let mut pane = Self::new(id, size, Box::new(master), child, &before, events)?;
+        pane.cut = from.cut.clone().unwrap_or_default();
+        pane.go_on_within(from.history_rows);
         pane.reported = from.reported;
         pane.failure.clone_from(&from.failure);
         pane.asked = from.asked();
@@ -854,6 +849,8 @@ impl Pane {
         if let Some(long_ago) = Instant::now().checked_sub(Duration::from_secs(60)) {
             *pane.last_output.lock_ok() = long_ago;
         }
+        // Last: what it reads goes on from all of the above.
+        pane.read_on()?;
         Ok(pane)
     }
 
@@ -861,6 +858,18 @@ impl Pane {
     /// be that of another pane (#2079): its next prompt tells the right one.
     pub fn keep_session(&mut self, session: Option<String>, from: &crate::upgrade::HandoverPane) {
         self.session = session.filter(|_| from.codex.is_some() || !self.shows_codex());
+    }
+
+    /// Brings the terminal state to where `cut` left off. That counted its
+    /// rows with `history_rows` above the screen.
+    fn go_on_within(&mut self, history_rows: usize) {
+        let mut parser = self.parser.lock_ok();
+        parser.process(self.cut.sequence.bytes());
+        let now = history_len(&mut parser);
+        if let Some((url, (row, _))) = &mut self.cut.open {
+            parser.set_link(Some(url));
+            *row = (*row + now).saturating_sub(history_rows);
+        }
     }
 
     /// What `imkr update` hands over for this pane: the pty, the process
@@ -877,6 +886,7 @@ impl Pane {
         if let Err(e) = input::set_nonblocking(fd, false) {
             eprintln!("pane {}: its pty stays non-blocking: {e}", self.id);
         }
+        self.parser.lock_ok().show_held();
         let history_len = self.history_len();
         let (rows, cols) = self.size;
         let history = if history_len == 0 {
@@ -908,12 +918,14 @@ impl Pane {
             takes_mail: self.takes_mail,
             handed: self.handed.clone(),
             codex: Some(self.codex.clone()),
+            cut: Some(self.cut.clone()),
+            history_rows: history_len,
         })
     }
 
-    /// Reads the pty in the background into the terminal state, which starts
-    /// with `before` fed in.
-    fn start(
+    /// A pane whose terminal state starts with `before` fed in. Nothing
+    /// reads its pty until `read_on`.
+    fn new(
         id: PaneId,
         (rows, cols): (u16, u16),
         master: Box<dyn MasterPty + Send>,
@@ -923,7 +935,7 @@ impl Pane {
     ) -> Result<Self> {
         let mut parser = crate::term::Parser::new(rows, cols, SCROLLBACK_LINES);
         parser.process(before);
-        let mut pane = Self {
+        Ok(Self {
             id,
             parser: Arc::new(Mutex::new(parser)),
             master,
@@ -971,9 +983,7 @@ impl Pane {
             accounts: std::collections::BTreeMap::default(),
             shown_account: None,
             notes: Vec::new(),
-        };
-        pane.read_on()?;
-        Ok(pane)
+        })
     }
 
     /// Starts the thread that reads the pty into the terminal state. It
@@ -1057,6 +1067,7 @@ impl Pane {
                                             };
                                             match piece {
                                                 crate::links::Piece::Text(text) => {
+                                                    cut.sequence.feed(&text);
                                                     parser.process(&text);
                                                 }
                                                 crate::links::Piece::Start(url) => {
@@ -2508,7 +2519,15 @@ pub(crate) mod tests {
     /// `pane` as the next server takes it over, after all a server does
     /// between the handover and that. `old` goes on as it would until then.
     fn taken_over(pane: &mut Pane) -> Pane {
+        taken_over_with(pane, |_| {})
+    }
+
+    fn taken_over_with(
+        pane: &mut Pane,
+        change: impl Fn(&mut crate::upgrade::HandoverPane),
+    ) -> Pane {
         let mut handed = pane.handover().unwrap();
+        change(&mut handed);
         // SAFETY: an open descriptor; the copy is the new pane's own.
         handed.fd = unsafe { libc::dup(handed.fd) };
         assert!(handed.fd >= 0);
@@ -2547,6 +2566,63 @@ pub(crate) mod tests {
             .filter(|n| !rows.iter().any(|row| row.ends_with(&format!("line {n}."))))
             .collect();
         assert_eq!(missing, Vec::<u32>::new());
+    }
+
+    /// An update in the middle of a sequence: the next server goes on with
+    /// it, where it showed the rest as text before, or never what was held
+    /// back for the end of a synchronized update.
+    #[test]
+    fn the_next_server_goes_on_within_a_sequence() {
+        let cases = [
+            (r"\033[3", r"1mred\033[m", "readyred"),
+            (r"\033]0;tit", r"le\007text", "readytext"),
+            (r"\033_Ga=t,f=24;QUJD", r"REVG\033\\text", "readytext"),
+            (
+                r"\033]8;;https://a",
+                r".example\007link\033]8;;\007",
+                "readylink",
+            ),
+            (r"\342\202", r"\254", "ready€"),
+            (r"\033[?2026hheld", r" back\033[?2026l", "readyheld back"),
+        ];
+        for (before, after, shown) in cases {
+            let script = format!(
+                "stty -echo; printf 'ready{before}'; read go; printf '{after}\\nover'; \
+                 exec sleep 60"
+            );
+            let mut pane = ready_pane(&script);
+            thread::sleep(Duration::from_millis(100));
+            let mut next = taken_over(&mut pane);
+            next.write(b"\n").unwrap();
+            let rows = wait_for(&next, "over");
+            let text: Vec<_> = rows.iter().filter(|row| !row.is_empty()).collect();
+            assert_eq!(text, [shown, "over"], "{before}");
+        }
+    }
+
+    /// A hyperlink opened before an update and closed after it is one.
+    #[test]
+    fn a_hyperlink_goes_on_over_a_handover() {
+        let script = r"stty -echo; i=0; while [ $i -lt 30 ]; do echo $i; i=$((i+1)); done
+                       printf 'ready \033]8;;https://a.example\007li'; read go
+                       printf 'nk\033]8;;\007 over'; exec sleep 60";
+        let mut pane = ready_pane(script);
+        // The next server may make fewer rows of the history.
+        let mut next = taken_over_with(&mut pane, |handed| handed.history = "one".into());
+        next.write(b"\n").unwrap();
+        wait_for(&next, "over");
+        let row = next.history_len() + 11;
+        let links = next.links.lock_ok();
+        let found: Vec<_> = links
+            .iter()
+            .map(|l| (l.url.as_str(), l.from, l.to))
+            .collect();
+        assert_eq!(found, [("https://a.example", (row, 6), (row, 10))]);
+        // The cells have it too.
+        let (mut text, mut cells) = (String::new(), Vec::new());
+        next.screen().abs_row_styled(row, &mut text, &mut cells);
+        let linked = |col: usize| cells[col].2.as_ref().map(crate::term::Link::uri);
+        assert_eq!((linked(9), linked(11)), (Some("https://a.example"), None));
     }
 
     /// An update that did not happen, in the middle of an image: what comes

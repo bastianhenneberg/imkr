@@ -1,0 +1,218 @@
+//! Where a pane's reader stopped: what it has seen the start of but not the
+//! end. The next one goes on with it, in this server or the one it becomes.
+
+use serde::{Deserialize, Serialize};
+
+use crate::clipboard::Osc52Scanner;
+use crate::graphics::Scanner;
+use crate::links::LinkScanner;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Cut {
+    pub graphics: Scanner,
+    pub copies: Osc52Scanner,
+    pub hyperlinks: LinkScanner,
+    /// The hyperlink what is written now belongs to, and where it started.
+    pub open: Option<(String, (usize, u16))>,
+    pub sequence: Begun,
+}
+
+impl Cut {
+    /// Keeps at most `most` bytes of an image command and of a copy. Of a
+    /// longer one the rest is still known as such and not shown as text.
+    pub fn shorten(&mut self, most: usize) {
+        self.graphics.shorten(most);
+        self.copies.shorten(most);
+    }
+}
+
+/// The longest start of a sequence kept. Only a title or the like gets
+/// there, which is cut short then.
+const MOST_BEGUN: usize = 8 << 10;
+
+/// The escape sequence, or the character of several bytes, that the terminal
+/// state has the start of. That state cannot be asked for it, and another
+/// one without it would take the rest for text.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Begun {
+    #[serde(with = "crate::upgrade::as_text")]
+    bytes: Vec<u8>,
+    within: Within,
+}
+
+/// What the bytes so far are the start of.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+enum Within {
+    /// Nothing, or a character.
+    #[default]
+    Text,
+    /// `ESC`, and what may come before the byte that says what it is.
+    Escape,
+    /// `ESC [`
+    Csi,
+    /// `ESC ]`
+    Osc,
+    /// `ESC P` up to the byte that ends its parameters, and what follows.
+    Dcs,
+    DcsData,
+    /// `ESC X`, `ESC ^` and `ESC _`
+    Ignored,
+}
+
+impl Within {
+    /// Where `byte` leads, `ESC` aside: that starts anew from anywhere.
+    fn after(self, byte: u8) -> Self {
+        match (self, byte) {
+            (Self::Escape, b'[') => Self::Csi,
+            (Self::Escape, b']') => Self::Osc,
+            (Self::Escape, b'P') => Self::Dcs,
+            (Self::Escape, b'X' | b'^' | b'_') => Self::Ignored,
+            (Self::Dcs, 0x40..=0x7e) => Self::DcsData,
+            // Its last byte, after those above, or one that breaks it off.
+            (Self::Escape, 0x30..=0x7e)
+            | (Self::Csi, 0x40..=0x7e)
+            | (Self::Osc, 0x07)
+            | (Self::DcsData, 0x9c)
+            | (_, 0x18 | 0x1a) => Self::Text,
+            _ => self,
+        }
+    }
+}
+
+impl Begun {
+    /// Takes note of `text`, which the terminal state is given.
+    pub fn feed(&mut self, text: &[u8]) {
+        let mut rest = text;
+        if let Some(at) = text.iter().rposition(|&b| b == 0x1b) {
+            self.bytes = vec![0x1b];
+            self.within = Within::Escape;
+            rest = &text[at + 1..];
+        }
+        while self.within != Within::Text {
+            let Some((&byte, after)) = rest.split_first() else {
+                return;
+            };
+            rest = after;
+            self.within = self.within.after(byte);
+            if self.within == Within::Text {
+                self.bytes.clear();
+            } else if byte >= b' ' && self.bytes.len() < MOST_BEGUN {
+                // Control characters within one took effect already.
+                self.bytes.push(byte);
+            }
+        }
+        self.bytes
+            .extend_from_slice(&rest[rest.len().saturating_sub(3)..]);
+        let character = (self.bytes.len().saturating_sub(3)..self.bytes.len()).find(|&at| {
+            std::str::from_utf8(&self.bytes[at..])
+                .is_err_and(|e| e.valid_up_to() == 0 && e.error_len().is_none())
+        });
+        self.bytes.drain(..character.unwrap_or(self.bytes.len()));
+    }
+
+    /// What brings another terminal state to the same point.
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::term::Parser;
+
+    /// Everything the terminal takes in several bytes, text in between.
+    const ALL: &[u8] = "a\x1b[1;31mred\x1b[m ü€😀 \x1b(B\x1b]0;title\x07b\x1b]2;other\x1b\\c\
+        \x1b[3\n1mx\x1bP1;2qdata\x1b\\d\x1b_ignored\x07 too\x1b\\e\x1b^pm\x18f\x1b[38;5;\x1b[4mg\
+        \x1b]0;cut\x1ah\x1b[?25l\x1b[2;5Hhere\x1b7\x1b#3€"
+        .as_bytes();
+
+    /// Cut anywhere, a terminal given what had begun goes on as one that saw
+    /// it all, and nothing is left over between sequences.
+    #[test]
+    fn output_cut_anywhere_goes_on_as_if_it_was_not() {
+        // The second ends with a byte that is no text.
+        for all in [ALL, b"\x1bP1qdata\x9ctext"] {
+            cut_anywhere(all);
+        }
+    }
+
+    fn cut_anywhere(all: &[u8]) {
+        for first in 0..all.len() {
+            // In one read and byte by byte.
+            let mut begun = Begun::default();
+            begun.feed(&all[..first]);
+            let mut slowly = Begun::default();
+            for byte in &all[..first] {
+                slowly.feed(std::slice::from_ref(byte));
+            }
+            assert_eq!(begun, slowly, "{first}");
+
+            // A state without the start of a sequence, as `replay` leaves
+            // one: the same up to there, then ended.
+            let mut whole = Parser::new(4, 20, 10);
+            whole.process(&all[..first]);
+            let mut next = Parser::new(4, 20, 10);
+            let clean = (0..=first)
+                .rev()
+                .find(|&n| {
+                    let mut at = Begun::default();
+                    at.feed(&all[..n]);
+                    at.bytes().is_empty()
+                })
+                .unwrap();
+            next.process(&all[..clean]);
+            // Control characters take effect at once, also within one.
+            let begun_here = &all[clean..first];
+            if begun_here.contains(&b'\n') {
+                next.process(b"\n");
+            }
+            next.process(begun.bytes());
+            whole.process(&all[first..]);
+            next.process(&all[first..]);
+            assert_eq!(
+                (next.screen().state_formatted(), next.title()),
+                (whole.screen().state_formatted(), whole.title()),
+                "cut at {first}, after {:?}",
+                String::from_utf8_lossy(&all[..first])
+            );
+        }
+        let mut whole = Begun::default();
+        whole.feed(all);
+        assert_eq!(whole, Begun::default());
+    }
+
+    #[test]
+    fn an_endless_sequence_does_not_eat_all_memory() {
+        let mut begun = Begun::default();
+        begun.feed(b"\x1b]52;c;");
+        for _ in 0..100 {
+            begun.feed(&[b'A'; 4096]);
+        }
+        assert_eq!(begun.bytes().len(), MOST_BEGUN);
+        begun.feed(b"\x07text");
+        assert_eq!(begun, Begun::default());
+    }
+
+    /// A command too long to go along is still one when its end comes.
+    #[test]
+    fn a_shortened_command_is_not_shown_as_text() {
+        let mut cut = Cut::default();
+        cut.graphics.feed(b"\x1b_Ga=t,f=24;");
+        cut.graphics.feed(&[b'A'; 900]);
+        cut.copies.feed(b"\x1b]52;c;");
+        cut.copies.feed(&[b'A'; 900]);
+        let whole = cut.clone();
+        cut.shorten(1000);
+        assert_eq!(cut, whole);
+        cut.shorten(100);
+        assert!(serde_json::to_string(&cut).unwrap().len() < 300);
+        assert_eq!(
+            cut.graphics.feed(b"AAAA\x1b\\text").last(),
+            Some(&crate::graphics::Chunk::Text(b"text".to_vec()))
+        );
+        assert_eq!(cut.copies.feed(b"AAAA\x07"), Vec::<Vec<u8>>::new());
+    }
+}

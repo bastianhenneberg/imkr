@@ -9,6 +9,8 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use serde::{Deserialize, Serialize};
+
 /// One piece of a pane's output: plain terminal output, or the body of a
 /// kitty graphics command (what is between `ESC _ G` and `ESC \`).
 #[derive(Debug, PartialEq, Eq)]
@@ -19,9 +21,11 @@ pub enum Chunk {
 
 /// Splits output into text and graphics commands. Commands may arrive in
 /// pieces across reads, the scanner keeps what it has seen of one.
-#[derive(Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Scanner {
-    /// Bytes of a command started but not finished, `ESC _ G` included.
+    /// What has come of a command, or the first bytes of its `ESC _ G`.
+    #[serde(with = "crate::upgrade::as_text")]
     pending: Vec<u8>,
     in_command: bool,
 }
@@ -83,6 +87,14 @@ impl Scanner {
             out.push(Chunk::Text(text));
         }
         out
+    }
+
+    /// Forgets a command of more than `most` bytes so far, but not that one
+    /// is being read.
+    pub fn shorten(&mut self, most: usize) {
+        if self.pending.len() > most {
+            self.pending = Vec::new();
+        }
     }
 }
 

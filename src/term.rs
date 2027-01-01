@@ -207,6 +207,14 @@ impl Parser {
         self.processor.advance(&mut self.term, bytes);
     }
 
+    /// Shows what was held back for the end of a synchronized update
+    /// (`CSI ? 2026 h`), which would be missing from the state otherwise.
+    pub fn show_held(&mut self) {
+        if self.processor.sync_bytes_count() > 0 {
+            self.processor.stop_sync(&mut self.term);
+        }
+    }
+
     /// From here on what is written is part of a hyperlink to `uri`, or
     /// with `None` of none: the program's OSC 8, which `links::LinkScanner`
     /// takes out of the output.

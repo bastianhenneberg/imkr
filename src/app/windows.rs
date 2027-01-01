@@ -111,6 +111,10 @@ impl App {
         for id in &ids {
             let handed = self.panes.get_mut(id).and_then(|pane| {
                 let mut handed = pane.handover()?;
+                // It goes in one message, which has a limit.
+                if let Some(cut) = &mut handed.cut {
+                    cut.shorten(upgrade::MOST_CUT);
+                }
                 fds.push(handed.fd);
                 handed.fd = (fds.len() - 1) as RawFd;
                 Some(upgrade::MovedPane {
