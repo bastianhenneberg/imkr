@@ -31,7 +31,8 @@ ARGS = ARGS.parse_args()
 BINARY = str(Path(ARGS.binary).resolve())
 DIALOG = 'Do you want to'
 KEYS = 'Ctrl+Y allow once ·'
-AGENTS = ['yes', 'no', 'hand', 'send', 'esc', 'file', 'subs', 'update'] + ['long'] * ARGS.long
+# A window each, and there are nine: with --long its agent takes the place of `file`.
+AGENTS = ['yes', 'no', 'hand', 'send', 'esc', 'long' if ARGS.long else 'file', 'subs', 'update']
 
 ROOT = Path(tempfile.mkdtemp(prefix='imkr-lv-', dir='/var/tmp'))
 print('Evidence:', ROOT, flush=True)
@@ -63,6 +64,8 @@ def reply_to(body):
     if found := re.search(r'^SUBS (.+)$', text, re.M):
         return [('Agent', {'description': 'p', 'prompt': 'RUN ' + command.strip(), 'subagent_type': 'general-purpose'})
                 for command in found[1].split(';;')]
+    if found := re.search(r'^EXACTLY (".+")$', text, re.M):
+        return [('Bash', {'command': json.loads(found[1]), 'description': 'Runs the probe'})]
     if found := re.search(r'^RUN (.+)$', text, re.M):
         return [('Bash', {'command': found[1].strip(), 'description': 'Runs the probe'})]
     if found := re.search(r'^WRITE (.+)$', text, re.M):
@@ -130,7 +133,7 @@ threading.Thread(target=endpoint.serve_forever, daemon=True).start()
 
 ENV = {key: value for key, value in os.environ.items()
        if not key.startswith(('IMKR', 'CODEX', 'CLAUDE', 'ANTHROPIC', 'OPENAI', 'DBUS_', 'TMUX'))
-       and key not in ('DISPLAY', 'WAYLAND_DISPLAY', 'XAUTHORITY', 'NO_COLOR')}
+       and key not in ('DISPLAY', 'WAYLAND_DISPLAY', 'XAUTHORITY', 'NO_COLOR', 'SSH_CLIENT', 'SSH_CONNECTION', 'SSH_TTY')}
 ENV.update(HOME=f'{ROOT}/home', XDG_CONFIG_HOME=f'{ROOT}/config', XDG_STATE_HOME=f'{ROOT}/state',
            XDG_RUNTIME_DIR=f'{ROOT}/run', IMKR_CONFIG=f'{ROOT}/imkr.toml', IMKR_HOSTNAME='leave-test',
            SHELL='/bin/bash', TERM='xterm-256color', PATH=f'{ROOT}/bin:/usr/bin:/bin',
@@ -234,8 +237,11 @@ class Agent:
 class Client:
     """A terminal with imkr in it, as a user has it."""
 
+    def __init__(self, name='tmux', **env):
+        self.socket, self.env = ROOT / name, {**ENV, **env}
+
     def tmux(self, *command):
-        return subprocess.run(['tmux', '-S', f'{ROOT}/tmux', '-f', '/dev/null', *command], env=ENV, text=True,
+        return subprocess.run(['tmux', '-S', str(self.socket), '-f', '/dev/null', *command], env=self.env, text=True,
                               capture_output=True, check=True, cwd=ROOT).stdout
 
     def start(self):
@@ -247,6 +253,10 @@ class Client:
 
     def press(self, *keys):
         self.tmux('send-keys', *keys)
+
+    def resize(self, columns, rows):
+        self.tmux('resize-window', '-x', str(columns), '-y', str(rows))
+        time.sleep(1)
 
     def inbox(self, shows):
         """Opens the inbox at the agent that shows `shows`."""
@@ -262,7 +272,7 @@ class Client:
 
     def answer(self, key):
         """Presses `key` once what stands there was there to read."""
-        time.sleep(1.2)
+        time.sleep(1.5)
         self.press(key)
         time.sleep(.3)
         return self.screen()
@@ -277,8 +287,10 @@ def of_all_every_request_is_held():
     asking = [Agent(name) for name in AGENTS if name not in ('file', 'subs')]
     for agent in asking:
         agent.ask(f'RUN touch made-{agent.name}')
-    Agent('file').ask(f'WRITE {ROOT}/work/file/made-file')
-    for agent in [*asking, Agent('file')]:
+    files = [Agent(name) for name in AGENTS if name == 'file']
+    for agent in files:
+        agent.ask(f'WRITE {ROOT}/work/file/made-file')
+    for agent in asking + files:
         check(until(agent.asks), f'{agent.name}: its dialog is up', agent.screen())
     time.sleep(2)
     for agent in asking:
@@ -331,7 +343,7 @@ def in_the_terminal(name, decide, runs):
     check(f'pane {agent.pane}: a' not in mail(), f'{name}: nothing is said to be allowed', mail())
 
 
-def not_by_a_key():
+def not_a_changed_file():
     agent = Agent('file')
     check(not agent.hooks(), 'file: no hook waits for a changed file')
     check(client.inbox('made-file'), 'file: it stands in the inbox', client.screen())
@@ -339,6 +351,9 @@ def not_by_a_key():
     check(KEYS not in shown and 'nothing sent' in shown and not agent.made(), 'file: but has no key', shown)
     agent.type('1')
     check(until(agent.made), 'file: the terminal decides', agent.screen())
+
+
+def not_a_helper():
     agent = Agent('subs')
     agent.ask('SUBS touch s1 ;; touch s2')
     for count in (1, 2):
@@ -378,6 +393,64 @@ def update():
     check(until(agent.made), 'update: which it is', agent.screen())
 
 
+def what_hides_something():
+    """Claude Code warns beside a command, and a command that looks like imkr's own words."""
+    agent = Agent('yes')
+    hidden = 'echo ok\u00a0# ' + 'harmless words ' * 12 + '; touch made-nbsp'
+    agent.ask('EXACTLY ' + json.dumps(hidden))
+    check(until(agent.asks) and client.inbox('made-nbsp'), 'hidden: it asks', agent.screen())
+    shown = client.screen()
+    flat = re.sub(r'[\s│]+', ' ', shown)
+    check(KEYS in shown and 'invisible space' in flat and '\\u{a0}' in shown, 'hidden: the warning stands there', shown)
+    client.resize(80, 24)
+    until(lambda: 'made-nbsp' in client.screen(), 5)
+    shown = client.answer('C-y')
+    check(KEYS not in shown and 'nothing sent' in shown and not agent.made('made-nbsp'),
+          'hidden: with no room for it there are no keys', shown)
+    client.resize(130, 50)
+    # Claude Code goes on showing only the end of a dialog it once cut.
+    agent.type('\x1b')
+    check(until(lambda: not agent.asks()) and not agent.made('made-nbsp'), 'hidden: nothing ran', agent.screen())
+
+    agent = Agent('no')
+    agent.ask('EXACTLY ' + json.dumps('{"a":"$(touch made-json)"}\necho second'))
+    check(until(agent.asks) and client.inbox('│ {"a":"$(touch made-json)"}'), 'json: shown as the command', client.screen())
+    shown = client.screen()
+    check('with {' not in shown and '│ echo second' in shown, 'json: not as a setting', shown)
+    client.answer('C-n')
+    check(until(lambda: not agent.asks()) and not agent.made('made-json'), 'json: denied', agent.screen())
+
+
+def behind_ssh():
+    """What its client wrote may not have arrived."""
+    agent, far = Agent('yes'), Client('far', SSH_CLIENT='192.0.2.1 50000 22')
+    agent.ask('RUN touch made-far')
+    check(until(agent.asks), 'ssh: it asks', agent.screen())
+    far.start()
+    check(far.inbox('│ touch made-far'), 'ssh: the command stands in the inbox', far.screen())
+    shown = far.answer('C-y')
+    check(KEYS not in shown and 'not from this terminal' in shown and not agent.made('made-far'),
+          'ssh: but has no key there', shown)
+    shown = client.answer('C-y')
+    check('sent: allow once' in shown and until(lambda: agent.made('made-far')), 'ssh: and is allowed beside it', shown)
+    far.tmux('kill-server')
+
+
+def without_a_dialog():
+    """`claude -p` in a pane waits for its hook, and nobody can answer it."""
+    (ROOT / 'work/print').mkdir()
+    pane = {'IMKR': '1', 'IMKR_PANE': '0', 'IMKR_SESSION': 'one', 'IMKR_SOCKET': str(next((ROOT / 'run').rglob('one.sock')))}
+    took = []
+    for env in (ENV, {**ENV, **pane}):
+        begun = time.monotonic()
+        out = subprocess.run(['claude', '-p', 'RUN touch made-print'], env=env, cwd=ROOT / 'work/print', text=True,
+                             capture_output=True, stdin=subprocess.DEVNULL, timeout=60)
+        took.append(time.monotonic() - begun)
+        check('RESULT SEEN' in out.stdout, 'print: it ends by itself', out.stdout + out.stderr)
+    check(took[1] - took[0] < 1.5, f'print: in {took[1]:.1f} s in a pane, {took[0]:.1f} s elsewhere')
+    check(not (ROOT / 'work/print/made-print').exists(), 'print: and nothing ran')
+
+
 def nobody_answers(since):
     agent = Agent('long')
     check(until(lambda: not agent.hooks(), 620), 'long: the hook was let go')
@@ -411,15 +484,21 @@ try:
     in_the_terminal('hand', lambda agent: agent.type('1'), True)
     in_the_terminal('send', lambda agent: request(cmd='send', pane=agent.pane, text='1', enter=False), True)
     in_the_terminal('esc', lambda agent: agent.type('\x1b'), False)
-    not_by_a_key()
+    if not ARGS.long:
+        not_a_changed_file()
+    not_a_helper()
     over_the_socket()
+    what_hides_something()
+    behind_ssh()
     if ARGS.long:
         nobody_answers(asked)
     update()
+    without_a_dialog()
     check(not (ROOT / 'notify.log').exists(), 'no desktop notification')
 finally:
     subprocess.run([BINARY, '-s', 'one', 'kill-server'], env=ENV, capture_output=True)
-    subprocess.run(['tmux', '-S', f'{ROOT}/tmux', 'kill-server'], env=ENV, capture_output=True)
+    for name in ('tmux', 'far'):
+        subprocess.run(['tmux', '-S', f'{ROOT}/{name}', 'kill-server'], env=ENV, capture_output=True)
     time.sleep(.5)
     for process in Path('/proc').iterdir():
         try:
