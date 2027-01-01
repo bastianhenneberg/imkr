@@ -703,6 +703,8 @@ pub(super) mod tests {
         for (program, cols, screen) in [
             ("claude", 120, held!("command")),
             ("claude", 120, held!("command-low")),
+            // Emptied, and not yet drawn anew.
+            ("claude", 120, &held!("question").replace("xxxxxxxxx", "")),
             ("claude", 120, held!("command-narrow")),
             ("claude", 120, held!("question")),
             ("claude", 120, held!("file")),

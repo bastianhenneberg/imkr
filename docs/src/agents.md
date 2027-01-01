@@ -88,6 +88,24 @@ thinks; imkr goes by its screen then: while its spinner runs right above its inp
 the dialog replaces, and nothing on its screen asks, it is `● working`. A dialog that shows keeps
 it blocked, spinner or not. `imkr explain` says so. Checked with Claude Code 2.1.341.
 
+`Esc` takes a question of Claude Code or Codex away, and no hook says so. So imkr takes it for over
+once the agent has been at rest for two and a half seconds: its input line in sight and empty, no
+dialog there, no turn running and nothing typed into its pane in that time. Then it is no longer
+blocked anywhere, in the sidebar, the inbox, `imkr agents`, on the phone and on other machines, and
+messages that waited go in after five seconds of quiet. `imkr explain` says that it went by the
+screen. The other way round a question the agent's hooks told of keeps it `◆ blocked` for as long as
+its dialog is there, whatever a hook says after it: of two helper agents one asks and the other goes
+on. Checked with Claude Code 2.1.233 and 2.1.358 and with Codex 0.175.
+
+- With something written in its input line the agent stays blocked after `Esc`, until you send or
+  empty that line. Claude Code and Codex hold a question back while you write, some without a word
+  of it on the screen, and imkr cannot tell that from one that is over.
+- A menu you open yourself, `/model` say, does not make the agent blocked. Messages wait all the same
+  (`a menu or dialog is open there`) until it is closed: they would be taken for your choice.
+- In a pane so low that neither the dialog nor the input line can be made out (a question of an MCP
+  server in 30 columns and 8 rows), only the hook tells of the question. A message that comes in the
+  moment before it can still be typed in there.
+
 The hooks call `imkr status working|blocked|idle|clear`, which knows its pane from
 `$IMKR_PANE` and does nothing outside imkr. It reads the hook's JSON from stdin: a subagent
 finishing does not mark the agent done, and the session id is kept to resume the agent later. The

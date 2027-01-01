@@ -272,6 +272,24 @@ until the agent's next tool starts, which can be minutes away while the command 
 thinks; imkr goes by its screen then: while its spinner runs right above its input line, which
 the dialog replaces, and nothing on its screen asks, it is <code>● working</code>. A dialog that shows keeps
 it blocked, spinner or not. <code>imkr explain</code> says so. Checked with Claude Code 2.1.341.</p>
+<p><code>Esc</code> takes a question of Claude Code or Codex away, and no hook says so. So imkr takes it for over
+once the agent has been at rest for two and a half seconds: its input line in sight and empty, no
+dialog there, no turn running and nothing typed into its pane in that time. Then it is no longer
+blocked anywhere, in the sidebar, the inbox, <code>imkr agents</code>, on the phone and on other machines, and
+messages that waited go in after five seconds of quiet. <code>imkr explain</code> says that it went by the
+screen. The other way round a question the agent's hooks told of keeps it <code>◆ blocked</code> for as long as
+its dialog is there, whatever a hook says after it: of two helper agents one asks and the other goes
+on. Checked with Claude Code 2.1.233 and 2.1.358 and with Codex 0.175.</p>
+<ul>
+<li>With something written in its input line the agent stays blocked after <code>Esc</code>, until you send or
+  empty that line. Claude Code and Codex hold a question back while you write, some without a word
+  of it on the screen, and imkr cannot tell that from one that is over.</li>
+<li>A menu you open yourself, <code>/model</code> say, does not make the agent blocked. Messages wait all the same
+  (<code>a menu or dialog is open there</code>) until it is closed: they would be taken for your choice.</li>
+<li>In a pane so low that neither the dialog nor the input line can be made out (a question of an MCP
+  server in 30 columns and 8 rows), only the hook tells of the question. A message that comes in the
+  moment before it can still be typed in there.</li>
+</ul>
 <p>The hooks call <code>imkr status working|blocked|idle|clear</code>, which knows its pane from
 <code>$IMKR_PANE</code> and does nothing outside imkr. It reads the hook's JSON from stdin: a subagent
 finishing does not mark the agent done, and the session id is kept to resume the agent later. The

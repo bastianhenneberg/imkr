@@ -19,6 +19,19 @@
   whether the agent took it. Run `imkr hooks --install` once more for it. Changed files, MCP tools,
   subagents and Codex are answered in the terminal as before, and there is no way to allow anything
   over the socket.
+- A question of Claude Code or Codex that you end with `Esc` is over everywhere within about three
+  seconds (#12321): the sidebar, the inbox, `imkr agents`, the phone and other machines showed the
+  agent as blocked until its next prompt, and messages for it waited as long. They now go in a few
+  seconds later. With something written in its input line it stays blocked until you send or empty
+  that line: Claude Code and Codex may hold a question back while you write.
+- An agent whose question is on the screen is blocked in every list, whatever a hook said after it
+  (#12321): while one helper agent of Claude Code asked and another went on, the lists said done. The
+  dialog that Claude Code 2.1.358 draws over a line you have begun is known too.
+- A message for an agent was typed into a menu that was open there (#2115): with `/model` of Claude Code
+  it was lost, and its Enter changed the model of every new session. Messages now wait until the menu
+  is closed, and `imkr mail` says why. Left open: in a pane so low that neither the dialog nor the
+  input line can be made out (an MCP server's question in 30 columns and 8 rows) a message that comes
+  just before the agent's hook can still be typed in.
 
 ## 0.21.229 — 2027-01-01
 

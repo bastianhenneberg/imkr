@@ -1688,6 +1688,11 @@ mod tests {
         hook(&mut app, "claude", AgentState::Idle);
         app.update_agents();
         assert_eq!(app.mail_waits_for(7), Some(super::MENU_OPEN));
+        // A question told of since the last look, its dialog not up yet.
+        show(&app.panes[&7], &input_line(""));
+        assert_eq!(app.mail_waits_for(7), None);
+        app.panes.get_mut(&7).unwrap().reported = Some(AgentState::Blocked);
+        assert_eq!(app.mail_waits_for(7), Some("asking something"));
     }
 
     /// What another agent shows can look like a menu of Claude Code: its mail
