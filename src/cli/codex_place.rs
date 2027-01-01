@@ -68,6 +68,7 @@ pub(super) enum Speaks {
 /// A process, as far as it matters here.
 #[derive(Clone, Debug, Default)]
 struct Process {
+    user: u32,
     argv: Vec<String>,
     env: Vec<(String, String)>,
     cwd: PathBuf,
@@ -236,8 +237,9 @@ fn only(panes: Vec<(Place, String)>, sessions: &[&str]) -> Option<Place> {
 
 /// The shared server this process runs under.
 fn shared_server() -> Option<Process> {
+    let own = platform::user(std::process::id())?;
     ancestors()
-        .filter_map(Process::of)
+        .filter_map(|pid| Process::of(pid, own))
         .find(Process::is_shared_server)
 }
 
@@ -245,7 +247,7 @@ fn shared_server() -> Option<Process> {
 fn terminals_of(server: &Process) -> Vec<Process> {
     platform::pids()
         .into_iter()
-        .filter_map(Process::of)
+        .filter_map(|pid| Process::of(pid, server.user))
         .filter(|process| process.is_terminal_of(server))
         .collect()
 }
@@ -366,8 +368,12 @@ fn resolved(path: &Path) -> PathBuf {
 }
 
 impl Process {
-    /// Codex only: of any other program nothing but its arguments is read.
-    fn of(pid: u32) -> Option<Self> {
+    /// A Codex of `user`: of any other program nothing but its arguments is
+    /// read, and root, who may read them all, goes by nobody else's.
+    fn of(pid: u32, user: u32) -> Option<Self> {
+        if platform::user(pid)? != user {
+            return None;
+        }
         let words = |raw: &[u8]| -> Vec<String> {
             platform::parts(raw)
                 .map(|word| String::from_utf8_lossy(word).into_owned())
@@ -383,7 +389,12 @@ impl Process {
             .map(|(name, value)| (name.to_owned(), value.to_owned()))
             .collect();
         let cwd = platform::cwd(pid)?;
-        Some(Self { argv, env, cwd })
+        Some(Self {
+            user,
+            argv,
+            env,
+            cwd,
+        })
     }
 
     fn var(&self, name: &str) -> Option<&str> {
@@ -454,6 +465,7 @@ mod tests {
             env.push(("IMKR_SOCKET".to_owned(), "/run/one.sock".to_owned()));
         }
         Process {
+            user: 1000,
             argv: std::iter::once("/usr/bin/codex")
                 .chain(args.iter().copied())
                 .map(str::to_owned)
@@ -609,6 +621,32 @@ mod tests {
             found(vec![pane(0, "mine"), pane(1, "mine")], &["mine"]),
             None
         );
+    }
+
+    /// Root sees everybody's processes; anyone can call one `codex`.
+    #[test]
+    fn a_codex_of_another_user_does_not_count() {
+        use std::os::unix::process::CommandExt;
+        let mut child = std::process::Command::new("/bin/sh")
+            .arg0("codex")
+            .args(["-c", "echo; read x"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        // Its first output: now it is the shell, no longer this process.
+        let mut line = [0];
+        let out = child.stdout.as_mut().unwrap();
+        std::io::Read::read_exact(out, &mut line).unwrap();
+        let own = platform::user(std::process::id()).unwrap();
+        let (mine, others) = (
+            Process::of(child.id(), own),
+            Process::of(child.id(), own + 1),
+        );
+        drop(child.stdin.take());
+        child.wait().unwrap();
+        assert!(mine.is_some_and(|codex| codex.user == own));
+        assert!(others.is_none());
     }
 
     #[test]

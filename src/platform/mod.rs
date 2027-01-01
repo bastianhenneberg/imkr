@@ -287,6 +287,17 @@ mod tests {
     use super::*;
     use std::os::fd::AsRawFd;
 
+    /// Process 1 is root's, here as in a container; this one and what it
+    /// starts are the same user's.
+    #[test]
+    fn a_process_runs_as_its_user() {
+        // SAFETY: geteuid has no preconditions and cannot fail.
+        let own = unsafe { libc::geteuid() };
+        assert_eq!(user(std::process::id()), Some(own));
+        assert_eq!(user(1), Some(0));
+        assert_eq!(user(u32::MAX / 2), None);
+    }
+
     /// A pty pair with the slave in raw mode: what is written to the
     /// master reaches the slave byte for byte.
     fn raw_pty() -> (std::os::fd::OwnedFd, std::fs::File) {
