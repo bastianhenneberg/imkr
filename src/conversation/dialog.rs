@@ -97,6 +97,16 @@ fn is_name(row: &str) -> bool {
             .is_some_and(|(n, of)| number(n) && number(of))
 }
 
+/// The command `asks` is for. 0.21.228 kept one without saying that it is
+/// one: enough to find its dialog after an update, not to allow it.
+fn command_of(asks: &Asks) -> Option<&str> {
+    let before = || {
+        let kept = asks.is_permission() && asks.command_at.is_none();
+        (kept && !asks.input.is_empty() && !asks.input.starts_with('{')).then_some(&*asks.input)
+    };
+    asks.command().or_else(before)
+}
+
 /// What is on a screen, row by row and as one text.
 struct Rows {
     rows: Vec<String>,
@@ -154,7 +164,7 @@ impl Rows {
 
     /// Whether the dialog is for the command of `asks`, one of `all`.
     fn show_command(&self, asks: &Asks, all: &[Asks]) -> bool {
-        let Some(asked) = asks.command().map(bare) else {
+        let Some(asked) = command_of(asks).map(bare) else {
             return false;
         };
         let seen = match self.command() {
@@ -163,7 +173,7 @@ impl Rows {
             Some(Command::End(seen)) => {
                 // The end of a command that was too long to keep is not known:
                 // this may be it, whatever else ends the same.
-                let mut commands = all.iter().filter(|asks| asks.command().is_some());
+                let mut commands = all.iter().filter(|asks| command_of(asks).is_some());
                 return commands.all(|asks| asks.cut == 0)
                     && seen.chars().count() >= ENOUGH
                     && asked.ends_with(&seen);
@@ -270,7 +280,7 @@ fn drawn_by_another(asks: &Asks, all: &[Asks]) -> bool {
     let mut others = all.iter().filter(|other| !other.uses_the_same(asks));
     others.any(|other| {
         let draws = |command: &str| bare(command).contains(&bare(CODEX_ASKS));
-        other.command().is_some_and(|c| other.cut > 0 || draws(c))
+        command_of(other).is_some_and(|c| other.cut > 0 || draws(c))
     })
 }
 
@@ -680,5 +690,15 @@ mod tests {
         let asks = bash("touch a", says);
         let told = beside(&asks, &drawn(24, 60, &dialog("touch a", says)));
         assert!(told.is_none_or(|rows| !rows.iter().any(|r| r.contains("is safe"))));
+    }
+
+    /// 0.21.228 did not say where the command begins.
+    #[test]
+    fn a_question_of_before_an_update_is_still_told() {
+        let mut old = serde_json::to_value(bash("touch a", "Makes a file")).unwrap();
+        old.as_object_mut().unwrap().remove("command_at");
+        let asks: Asks = serde_json::from_value(old).unwrap();
+        let screen = drawn(24, 60, &dialog("touch a", "Makes a file"));
+        assert!(shown(std::slice::from_ref(&asks), &screen).is_some());
     }
 }
