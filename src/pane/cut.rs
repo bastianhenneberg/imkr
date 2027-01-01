@@ -16,14 +16,69 @@ pub struct Cut {
     /// The hyperlink what is written now belongs to, and where it started.
     pub open: Option<(String, (usize, u16))>,
     pub sequence: Begun,
+    pub leftover: Leftover,
 }
 
 impl Cut {
+    /// Where the reader of a server stopped that did not say.
+    pub fn unknown() -> Self {
+        Self {
+            leftover: Leftover::Unknown,
+            ..Self::default()
+        }
+    }
+
     /// Keeps at most `most` bytes of an image command and of a copy. Of a
     /// longer one the rest is still known as such and not shown as text.
     pub fn shorten(&mut self, most: usize) {
         self.graphics.shorten(most);
         self.copies.shorten(most);
+    }
+}
+
+/// Whether what is read first may be the rest of a sequence whose start only
+/// the server before saw: up to 0.21.228 an update in the middle of an image
+/// left the rest of its data as text in the pane.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Leftover {
+    #[default]
+    None,
+    /// The first read will tell.
+    Unknown,
+    /// It is the data of an image, which has not ended yet.
+    Image,
+}
+
+/// So much base64 in one piece is taken for the data of an image before its
+/// end is seen. Nobody types that much at once.
+const SURELY_IMAGE: usize = 512;
+
+impl Leftover {
+    /// What of `read` is not such a rest. Nothing is ever held back: what
+    /// does not show at once that it is one is passed on.
+    pub fn strip<'a>(&mut self, read: &'a [u8]) -> &'a [u8] {
+        let before = std::mem::take(self);
+        if before == Self::None {
+            return read;
+        }
+        // An end without a start: all before it belongs to what it ends.
+        if let Some(at) = read.iter().position(|&b| b == 0x1b)
+            && read[at..].starts_with(b"\x1b\\")
+        {
+            return &read[at + 2..];
+        }
+        let data = read
+            .iter()
+            .take_while(|b| b.is_ascii_alphanumeric() || b"+/=".contains(b))
+            .count();
+        if data == read.len() && (before == Self::Image || data >= SURELY_IMAGE) {
+            *self = Self::Image;
+        }
+        match before {
+            _ if *self == Self::Image => &[],
+            Self::Image => &read[data..],
+            _ => read,
+        }
     }
 }
 
@@ -194,6 +249,50 @@ mod tests {
         assert_eq!(begun.bytes().len(), MOST_BEGUN);
         begun.feed(b"\x07text");
         assert_eq!(begun, Begun::default());
+    }
+
+    /// The first output after an update from a version that did not say where
+    /// it stopped, as it may be read.
+    #[test]
+    fn the_rest_of_an_image_is_told_from_text() {
+        let data = "QUJD".repeat(300);
+        let after = |reads: &[&str]| -> String {
+            let mut leftover = Cut::unknown().leftover;
+            let passed = reads.iter().map(|read| leftover.strip(read.as_bytes()));
+            String::from_utf8(passed.collect::<Vec<_>>().concat()).unwrap()
+        };
+        // The rest of a command, short or long, and of its keys.
+        assert_eq!(after(&["QUJD\x1b\\text"]), "text");
+        assert_eq!(after(&["f=24,m=1;QUJD\x1b\\text"]), "text");
+        assert_eq!(
+            after(&[&data, &data, "QQ==\x1b\\text", "more\x1b\\"]),
+            "textmore\x1b\\"
+        );
+        assert_eq!(after(&[&data, "\x1b\\text"]), "text");
+        // `ESC \\` alone shows nothing.
+        assert_eq!(after(&[&data, "QQ==\x1b", "\\text"]), "\x1b\\text");
+        // It never ended: text goes on where it is no data.
+        assert_eq!(after(&[&data, "QQ==\r\n$ "]), "\r\n$ ");
+        // No rest: all of it is there, and at once.
+        for read in [
+            "l",
+            "ls",
+            "QUJD",
+            "line\r\n",
+            "\x1b[31mred\x1b[m",
+            "a\x1b]0;title\x1b\\b",
+            "a\x1b_Ga=q,i=1;AAAA\x1b\\b",
+            &format!("{data}\r\n"),
+        ] {
+            assert_eq!(after(&[read]), read);
+            assert_eq!(after(&[read, &data]), format!("{read}{data}"));
+        }
+        // From a version that says where it stopped nothing is taken.
+        let rest = format!("{data}\x1b\\");
+        assert_eq!(
+            Cut::default().leftover.strip(rest.as_bytes()),
+            rest.as_bytes()
+        );
     }
 
     /// A command too long to go along is still one when its end comes.

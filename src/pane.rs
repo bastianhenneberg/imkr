@@ -824,7 +824,7 @@ impl Pane {
         let size = (from.rows.max(1), from.cols.max(1));
         let before = replay(&from.history, &from.screen, size.0);
         let mut pane = Self::new(id, size, Box::new(master), child, &before, events)?;
-        pane.cut = from.cut.clone().unwrap_or_default();
+        pane.cut = from.cut.clone().unwrap_or_else(Cut::unknown);
         pane.go_on_within(from.history_rows);
         if let Some(images) = &from.images {
             let history = pane.history_len();
@@ -1051,11 +1051,12 @@ impl Pane {
                             ) => {}
                         Ok(0) | Err(_) => break,
                         Ok(n) => {
-                            for copy in cut.copies.feed(&buf[..n]) {
+                            let read = cut.leftover.strip(&buf[..n]);
+                            for copy in cut.copies.feed(read) {
                                 let _ = events.send(AppEvent::Clipboard(copy));
                             }
                             let mut parser = reader_parser.lock_ok();
-                            for chunk in cut.graphics.feed(&buf[..n]) {
+                            for chunk in cut.graphics.feed(read) {
                                 match chunk {
                                     Chunk::Text(text) => {
                                         // Clearing the screen clears its images.
@@ -1132,7 +1133,8 @@ impl Pane {
                             // everything after the screen it was sent.
                             let tapped = {
                                 let mut taps = reader_taps.lock_ok();
-                                taps.retain(|tap| tap.send(&buf[..n]));
+                                // Empty would tell them that the pane ended.
+                                taps.retain(|tap| read.is_empty() || tap.send(read));
                                 taps.iter().any(|tap| !tap.watch)
                             };
                             drop(parser);
@@ -2637,6 +2639,46 @@ pub(crate) mod tests {
         assert_eq!(places, [(row, 5), (row, 11)]);
         let answers = [6, 7].map(|i| format!("\x1b_Gi={i};OK\x1b\\").into_bytes());
         assert_eq!(graphics.replies, answers);
+    }
+
+    /// An update from a version that did not say where it stopped, in the
+    /// middle of an image: its rest is no text, and who watches the pane is
+    /// not told that it ended.
+    #[test]
+    fn the_rest_of_an_image_from_a_version_before_is_dropped() {
+        let handed_over = crate::testdir::root().join("rest-of-an-image-handed-over");
+        let written = crate::testdir::root().join("rest-of-an-image-written");
+        let data = "QUJD".repeat(300);
+        let script = format!(
+            r"stty -echo; printf 'ready\033_Ga=t,f=24;QUJD'
+              while [ ! -e '{}' ]; do sleep 0.02; done; printf {data}; : > '{}'
+              read go; printf {data}; read go; printf 'QQ==\033\\over'; exec sleep 60",
+            handed_over.display(),
+            written.display()
+        );
+        let mut pane = ready_pane(&script);
+        thread::sleep(Duration::from_millis(100));
+        let mut next = taken_over_with(&mut pane, |handed| {
+            handed.cut = None;
+            std::fs::write(&handed_over, "").unwrap();
+            while !written.exists() {
+                thread::sleep(Duration::from_millis(10));
+            }
+        });
+        let (_, watching) = next.tap(1, true);
+        for _ in 0..2 {
+            thread::sleep(Duration::from_millis(200));
+            next.write(b"\n").unwrap();
+        }
+        wait_for(&next, "over");
+        let mut watched = Vec::new();
+        while !watched.ends_with(b"over") {
+            let chunk = watching.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert!(!chunk.is_empty(), "told that the pane ended");
+            watched.extend(chunk);
+        }
+        assert_eq!(watched, b"over");
+        assert_eq!(next.rows_text().concat(), "readyover");
     }
 
     /// A hyperlink opened before an update and closed after it is one.

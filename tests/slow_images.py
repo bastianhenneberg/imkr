@@ -24,7 +24,8 @@ With `--old PATH`, an imkr from before the marks (0.21.228):
   old_client  that one as the client: every image, on one connection
   old_server  that one as the server: the same
   updated     `imkr update` from that one to this in the middle of the images, with a client
-              of each version attached: both stay, and get what the program shows from then on
+              of each version attached: both stay, and get what the program shows from then on;
+              the rest of the image sent just then, whose start the old one saw, is no text
 
 Run: cargo build && python3 tests/slow_images.py [--old PATH] [--size KIB] [CASE...]
 `--size` is that of one image, 512 KiB if not given: 3 MiB in all, 12 s on the slow line.
@@ -388,8 +389,10 @@ def updated(w, check, new, old):
     shutil.copy(old, w.root / 'old/bin/imkr')
     clients = {'new': w.far_kitty(), 'old': w.far_kitty(program=w.root / 'old')}
     w.flag('slow')
-    clients['new'].type('S')
-    time.sleep(3)
+    clients['new'].type('P')
+    while not (w.root / 'box/stopped').exists():
+        time.sleep(.02)
+    time.sleep(1)
     there = w.root / 'box/bin'
     shutil.copy(new, there / 'imkr.new')
     (there / 'imkr.new').replace(there / 'imkr')
@@ -406,6 +409,7 @@ def updated(w, check, new, old):
         ends = any(client.loading is None or time.sleep(.01) for _ in range(1000))
         check('its terminal does not wait for the rest of an image', ends)
         print(f'     {name}: {len(client.placed)} images shown after the update, connections in all: {w.connections()}')
+    check('the rest of an image does not show as text', not leftover(w), str(leftover(w))[:60])
     again = time.monotonic()
     clients['new'].type('S')
     # The program may still be at the images from before the update.

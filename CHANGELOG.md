@@ -113,7 +113,8 @@
   for what the clipboard holds: only the text to copy passes now.
 - `imkr update` keeps the images of all panes, also one that a program is in the middle of sending
   (#2080), up to 64 MiB. They were gone until the program showed them again. Takes effect with the
-  update after this one.
+  update after this one. An update from an earlier version in the middle of an image does not leave
+  the rest of its data as text in the pane anymore.
 - `imkr update` no longer loses what programs write while it goes on (#2083): up to 21 of 1200 lines
   were missing after it, in one place or two. Takes effect with the update after this one.
   An escape sequence or a screen update the program was in the middle of goes on after it, and its
