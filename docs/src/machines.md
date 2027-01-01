@@ -205,13 +205,13 @@ third machine, which would take it for the word of the user or an agent here: se
 it comes from. From the outbox a machine gets only what is held for it.
 
 Nor does it get on to a third machine from here with imkr: `imkr tap`, `read`, `mail` and `cp` with an
-address there, `--host`, a plugin over ssh and `imkr agents --all` are refused or leave the other machines
-out, as it would come there with this machine's login. A session it starts here (`imkr new --by`,
-`imkr spawn`) or marks (`imkr set-parent`) is always for a pane on that machine, whatever address it names:
-the pane gets the reports of the agents in it. One it brings back here from a hive stays under its keeper
-only if that one is on the same machine; put it back with `imkr set-parent`. A hive it only stores here
-(`imkr hive import`, as hives travel between your machines) keeps the keepers it names, and they count once
-you restore it yourself.
+address there and `--host` are refused, as it would come there with this machine's login. With
+`hosts add` it makes only itself known here. A session it starts here (`imkr new --by`, `imkr spawn`) is
+always for a pane on that machine, whatever address it names: the pane gets the reports of the agents in it. One it brings back here from a hive stays under its keeper
+only if that one is on the same machine; put it back with `imkr set-parent`, on this machine itself. The
+same holds for the hives and the archive this machine takes over from it. A session that is there stays
+whose it is: a paired machine changes neither for whom it runs nor, unless it was started for a pane of
+its own, whether it is marked as a keeper's.
 
 **Two machines of one name** speak for no user here, neither of them, and nor does a machine that goes
 by this one's name: give one of them another `name` in its config. A name also stays with the machine
@@ -283,14 +283,14 @@ restrict,pty,command="/home/you/.local/bin/imkr gate MACHINE-ID" ssh-ed25519 AAA
 `restrict` turns off port, agent and X11 forwarding and the user's `~/.ssh/rc`; `pty` is allowed
 again because hosted windows (`imkr --host H new`) attach with a terminal. `imkr gate` runs a
 command only if it is exactly in the form imkr itself sends over ssh (a login shell running
-`imkr …` with the variables imkr sets), checked by building it again, and refuses the few
-commands that change who gets in or hand out logins (`hosts` other than `add`, `account`,
-`connect`, `remote pair|devices|forget|rotate-cert`, `screen allow|refuse`, `gate`) or install a
-service beside imkr (`wabe install`), read as imkr
-reads a line: `-s`, `--session` and `--host` may stand anywhere. So a paired machine gets no
-shell, no `scp`/`sftp`, no tunnel into your network through this one, and cannot pair further
-machines here. It is **not** a sandbox: `imkr send`, `imkr run` and `imkr new -- CMD` type into
-panes and start programs, which is what imkr is for, so a paired machine can do what you can do
+`imkr …` with the variables imkr sets), checked by building it again, and only the commands imkr
+sends by itself: what the lists, messages, hosted windows, `imkr --host`, `spawn`, hives, `settings
+sync`, `hosts sync` and the phones need. Everything else needs a login of your own there, such as
+`account`, `hosts rm`, `plugin`, `hive rename`, `connect`, `remote`, `run`, `screen allow` or
+`wabe install`. So if you call imkr on that machine yourself (`ssh -i ~/.ssh/imkr-… laptop 'imkr …'`), use your own key for it.
+So a paired machine gets no shell, no `scp`/`sftp`, no tunnel into your network through this one, and
+cannot pair further machines here. It is **not** a sandbox: `imkr send` and `imkr new -- CMD` type into
+panes and start programs, and the config it can bring with `settings sync` may name some too, which is what imkr is for, so a paired machine can do what you can do
 in a pane. Pair only machines that are yours. A machine that was taken over before you revoked it
 may have handed on keys of its own in the meantime: check `imkr hosts` afterwards.
 
