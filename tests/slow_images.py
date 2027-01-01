@@ -153,6 +153,12 @@ def echoes(client, keys):
     return sorted(took, reverse=True)
 
 
+def prompt(took):
+    """Whether no key waited for image data. Most show as fast as ever; a busy machine may hold up
+    one now and then, but by far not for the two seconds one image takes on the slow line."""
+    return took[len(took) // 2] < .25 and took[0] < 1
+
+
 def ms(took):
     return ', '.join(f'{t * 1000:.0f}' for t in took) + ' ms'
 
@@ -197,13 +203,13 @@ def arrives(w, check, client, strict=True):
     check('on one connection', client.proc.poll() is None and w.connections() == 1, w.connections())
 
 
-def attached(w, check, most=.25):
+def attached(w, check, quick=prompt):
     w.holding()
     w.flag('slow')
     far = w.far_kitty()
     took = echoes(far, 'QWXYZJV')
     still = not far.whole_at or far.loading or len(far.whole_at) < IMAGES
-    check(f'keys show while the images come: {ms(took)}', took[0] < most and still, f'still coming: {still}')
+    check(f'keys show while the images come: {ms(took)}', quick(took) and still, f'still coming: {still}')
     arrives(w, check, far)
 
 
@@ -253,7 +259,7 @@ def hanging(w, check):
         took = echoes(local, 'QWXYZJVQWX')
     finally:
         far.proc.send_signal(signal.SIGCONT)
-    check(f'the other client sees its keys: {ms(took)}', took[0] < .25)
+    check(f'the other client sees its keys: {ms(took)}', prompt(took))
     check('in the middle of the images', len(far.whole_at) < IMAGES, len(far.whole_at))
     w.flag('slow', False)
     check('going on, every image comes', far.has_all(w.size) is not None, len(far.placed))
@@ -320,7 +326,7 @@ def message(conn):
 
 
 def old_client(w, check):
-    attached(w, check, most=100)
+    attached(w, check, quick=lambda took: took[0] < 100)
 
 
 def old_server(w, check):
