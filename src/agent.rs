@@ -477,7 +477,10 @@ const CODEX_WAITING: [&str; 2] = ["• Messages to be", "• Queued follow-up"];
 /// turn runs, and it is not seen here.
 pub fn codex_works(screen: &crate::term::Parser) -> bool {
     let (_, cols) = screen.size();
-    let rows: Vec<String> = screen.rows(0, cols).collect();
+    let rows: Vec<String> = screen
+        .live_rows()
+        .map(|(row, _)| row.trim_end().to_owned())
+        .collect();
     let blank = |row: &&String| row.trim().is_empty();
     let Some(input) = rows.iter().rposition(|r| r == "›" || r.starts_with("› ")) else {
         return false;
@@ -489,7 +492,7 @@ pub fn codex_works(screen: &crate::term::Parser) -> bool {
     let hint = hint.strip_prefix("← for agents · ").unwrap_or(hint);
     let dim = |row: usize| {
         u16::try_from(row).is_ok_and(|row| {
-            let mut cells = (0..cols).filter_map(|col| screen.cell(row, col));
+            let mut cells = (0..cols).filter_map(|col| screen.live_cell(row, col));
             cells.any(|cell| cell.dim() && cell.contents() == "(")
         })
     };
@@ -1095,9 +1098,17 @@ pub(crate) mod tests {
     #[test]
     fn codex_at_work_is_read_off_its_screen() {
         let at = |text: &str, cols: u16| {
-            let mut parser = crate::term::Parser::new(40, cols, 0);
+            let mut parser = crate::term::Parser::new(40, cols, 100);
+            parser.process("before\r\n".repeat(100).as_bytes());
+            parser.process(b"\x1b[H\x1b[2J");
             parser.process(drawn(text).as_bytes());
-            codex_works(&parser)
+            let works = codex_works(&parser);
+            // Also while the user has scrolled up, as in a Codex started
+            // with `--no-alt-screen`.
+            parser.set_scrollback(60);
+            assert!(parser.rows(0, 6).all(|row| row == "before"));
+            assert_eq!(codex_works(&parser), works, "scrolled up");
+            works
         };
         for (name, screen, cols) in [
             (

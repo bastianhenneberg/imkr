@@ -98,6 +98,8 @@
   words, here and in the answers, shows its address before it opens.
 - `GET /api/conversation` and `/api/conversation/live` take `brief=1` for the apps: without tool
   results and changed lines, at most 60 entries at once; `entry=N` gives one of them whole.
+- A Codex without hooks, started with `--no-alt-screen`, still counts as working while you have scrolled
+  up in its pane.
 - Several Codex at once report for the right pane (#2079). Since 0.175 they share a background
   server, and its hooks name the pane of the Codex that started it: that pane took the other's
   session, looked done while it worked, and its messages went to the other Codex. A turn now counts
