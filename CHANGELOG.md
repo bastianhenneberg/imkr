@@ -105,10 +105,11 @@
   while the whole command and all its dialog says stand in the inbox of a terminal that confirms
   what it shows, and exactly this dialog is on the pane's screen; whatever is typed in the pane goes
   first. So there are none in a client with an older imkr, in an imkr started in an ssh login (with
-  `imkr --host` there are), in the whole session on a phone, and for a dialog taller than its pane: these are answered in the
-  terminal. `imkr mail` keeps who answered what, and whether the agent took it. Run
-  `imkr hooks --install` once more for it. Changed files, MCP tools, subagents and Codex are
-  answered in the terminal as before, and there is no way to allow anything over the socket.
+  `imkr --host` there are) or in a pane of imkr, in the whole session on a phone, and for a dialog
+  taller than its pane: these are answered in the terminal. `imkr mail` keeps who answered what, and
+  whether the agent took it. Run `imkr hooks --install` once more for it. Changed files, MCP tools,
+  subagents and Codex are answered in the terminal as before, and there is no way to allow anything
+  over the socket.
 - `GET /api/conversation` and `/api/conversation/live` take `brief=1` for the apps: without tool
   results and changed lines, at most 60 entries at once; `entry=N` gives one of them whole.
 - A Codex without hooks, started with `--no-alt-screen`, still counts as working while you have scrolled

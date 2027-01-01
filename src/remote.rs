@@ -4577,7 +4577,8 @@ mod tests {
     fn the_client_for_a_browser_says_that_it_is_relayed() {
         for host in [None, Some("server")] {
             let cmd = client_for_a_browser(Path::new("imkr"), "one", host);
-            assert!(cmd.get_env(crate::surface::RELAYED).is_some());
+            let set = cmd.get_env(crate::surface::RELAYED);
+            assert_eq!(set.and_then(|set| set.to_str()), Some("1"));
             assert!(cmd.get_env("IMKR_PANE").is_none());
         }
     }

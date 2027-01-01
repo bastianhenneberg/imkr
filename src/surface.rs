@@ -101,17 +101,21 @@ pub const RELAYED: &str = "IMKR_RELAYED";
 
 /// Whether a terminal with the variables `is_set` knows may be read by a
 /// program that passes it on: that takes all at once, whatever arrives.
-/// An ssh login, a pane of imkr, `RELAYED`.
+/// An ssh login, a pane of imkr (`IMKR`: who nests one there unsets
+/// `IMKR_PANE`), `RELAYED`. Set to what does not matter.
 fn passed_on(is_set: impl Fn(&str) -> bool) -> bool {
-    [
-        "SSH_CLIENT",
-        "SSH_CONNECTION",
-        "SSH_TTY",
-        "IMKR_PANE",
-        RELAYED,
-    ]
-    .into_iter()
-    .any(is_set)
+    ["SSH_CLIENT", "SSH_CONNECTION", "SSH_TTY", "IMKR", RELAYED]
+        .into_iter()
+        .any(is_set)
+}
+
+/// Whether the program named like this one started this process: an
+/// `imkr remote` from before `RELAYED` starts the binary that replaced it.
+fn started_by_its_like() -> bool {
+    use crate::platform::parent_and_name;
+    parent_and_name(std::process::id())
+        .and_then(|(parent, own)| Some(parent_and_name(parent)?.1 == own))
+        .unwrap_or_default()
 }
 
 /// The terminal this process runs in.
@@ -185,7 +189,7 @@ impl Surface for Terminal {
     }
 
     fn in_sight(&self) -> bool {
-        !passed_on(|name| std::env::var_os(name).is_some())
+        !passed_on(|name| std::env::var_os(name).is_some()) && !started_by_its_like()
     }
 
     fn next_event(&self) -> io::Result<Event> {
@@ -238,7 +242,7 @@ mod tests {
         assert!(!passed_on(
             |name| ["TERM", "HOME", "DISPLAY"].contains(&name)
         ));
-        for name in ["SSH_CLIENT", "SSH_TTY", "IMKR_PANE", RELAYED] {
+        for name in ["SSH_CLIENT", "SSH_TTY", "IMKR", RELAYED] {
             assert!(passed_on(|set| set == name), "{name}");
         }
     }
