@@ -1021,7 +1021,7 @@ impl Client {
         if !self.caps.graphics || !self.cleared {
             return Ok(());
         }
-        loop {
+        while !self.outbox.full() {
             let now = Instant::now();
             let room = if self.caps.marks {
                 self.pace.room(now)
@@ -1042,6 +1042,7 @@ impl Client {
                 self.send(&ServerMsg::Mark(mark))?;
             }
         }
+        Ok(())
     }
 
     /// The last message to a client that leaves. Its terminal must not wait
@@ -2553,6 +2554,46 @@ mod tests {
             _ => None,
         });
         outputs.collect()
+    }
+
+    /// Whether the server hung up on the client at `far_end`, all it was
+    /// sent read.
+    fn hung_up(far_end: &mut std::os::unix::net::UnixStream) -> bool {
+        use std::io::Read;
+        let wait = std::time::Duration::from_millis(500);
+        far_end.set_read_timeout(Some(wait)).unwrap();
+        let mut some = vec![0; 1 << 16];
+        loop {
+            match far_end.read(&mut some) {
+                Ok(0) => return true,
+                Ok(_) => {}
+                Err(_) => return false,
+            }
+        }
+    }
+
+    /// A copy of more than may wait for a client goes out while an image
+    /// does: the client confirms a part of that, and must not be let go.
+    #[test]
+    fn a_large_copy_while_an_image_comes_does_not_end_the_client() {
+        use crate::protocol::{ClientMsg, ServerMsg};
+        let (mut app, mut far_end) = confirming("image-large-copy");
+        shows_large_image(&app, 0, 6 << 20);
+        app.render(true);
+        let sent = messages_to(&mut far_end);
+        let mark = sent.iter().find_map(|msg| match msg {
+            ServerMsg::Mark(mark) => Some(*mark),
+            _ => None,
+        });
+        let copy = format!("\x1b]52;c;{}\x07", "QUJD".repeat(3 << 19));
+        app.send_active(copy.as_bytes());
+        let confirmed = ClientMsg::Marked(mark.expect("no part was marked"));
+        app.handle(super::AppEvent::ClientMsg(1, confirmed));
+        assert!(!hung_up(&mut far_end));
+        // The image goes on once the copy is through.
+        app.render(true);
+        let sent = messages_to(&mut far_end);
+        assert!(sent.iter().any(|msg| matches!(msg, ServerMsg::Mark(_))));
     }
 
     /// The finding of #12237: with 6 MiB of images on the way, what is

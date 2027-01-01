@@ -148,6 +148,16 @@ impl Outbox {
         behind
     }
 
+    /// Whether so much waits that `push` takes nothing more: no reason to
+    /// give the client up, which may just have been sent a large copy.
+    /// `ready` is called once it can be drawn for again.
+    pub(super) fn full(&self) -> bool {
+        let mut waiting = self.flow.waiting.lock_ok();
+        let full = waiting.bytes > LIMIT && !waiting.broken;
+        waiting.skipped |= full;
+        full
+    }
+
     /// Waits until everything queued is written, at most `within`. Whether
     /// it is.
     pub(super) fn drain(&self, within: Duration) -> bool {
@@ -282,6 +292,23 @@ mod tests {
         // Once: with the outbox its thread ends, and with it the channel.
         drop(outbox);
         assert!(called.recv().is_err());
+    }
+
+    /// What was held back for a full outbox would else never come.
+    #[test]
+    fn a_client_whose_outbox_was_full_is_drawn_for_again() {
+        let (mut client, server) = UnixStream::pair().unwrap();
+        let (ready, called) = channel();
+        let outbox = Outbox::new(server, move || ready.send(()).unwrap()).unwrap();
+        assert!(!outbox.full());
+        let sent = std::iter::repeat_with(|| outbox.push(&large()).unwrap());
+        sent.take_while(|()| !outbox.full()).count();
+        assert!(outbox.push(&large()).is_err());
+        let reading = std::thread::spawn(move || client.read_to_end(&mut Vec::new()));
+        assert!(called.recv_timeout(Duration::from_secs(10)).is_ok());
+        assert!(!outbox.full());
+        drop(outbox);
+        reading.join().unwrap().unwrap();
     }
 
     #[test]
