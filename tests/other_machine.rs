@@ -186,6 +186,7 @@ fn a_renamed_machine_is_heard_by_the_name_known_here() {
     let register = serde_json::json!([
         { "name": "bob", "id": bob, "at": 1 },
         { "name": "carol", "id": "c".repeat(32), "at": 1 },
+        { "name": "Here", "id": "e".repeat(32), "at": 1 },
     ]);
     let dir = world.dir.join("state/imkr/machines");
     std::fs::create_dir_all(&dir).unwrap();
@@ -219,6 +220,9 @@ fn a_renamed_machine_is_heard_by_the_name_known_here() {
         ("the user at here", &bob),
         ("the user on robert", &bob),
         ("the user at robert", &"d".repeat(32)),
+        // A machine that calls itself by this one's name.
+        ("the user at Here", &"e".repeat(32)),
+        ("the user at robert", &"e".repeat(32)),
     ] {
         let (heard, said) = run(login, &["msg", "--from", from, "0", "hello"]);
         assert_eq!(heard, "", "{from}");
@@ -226,6 +230,23 @@ fn a_renamed_machine_is_heard_by_the_name_known_here() {
     }
     let (heard, _) = run(&bob, &["msg", "--from", "the user at robert", "0", "hello"]);
     assert!(heard.contains("\"from\":\"the user at bob\""), "{heard}");
+
+    // Left out, the sender is that machine's user as well: it was the one
+    // here. `send` and `msg` ask the session apart.
+    for (login, sender) in [
+        (&bob, "the user at bob"),
+        (&"d".repeat(32), "a machine without a name of its own here"),
+        (&"e".repeat(32), "a machine without a name of its own here"),
+    ] {
+        for args in [
+            &["msg", "0", "hello"][..],
+            &["send", "--pane", "0", "hello"],
+        ] {
+            let (heard, _) = run(login, args);
+            let from = format!("\"from\":\"{sender}\"");
+            assert!(heard.contains(&from), "{args:?}: {heard}");
+        }
+    }
 
     let brief = world.dir.join("brief.md");
     std::fs::write(&brief, "Look at it.\n").unwrap();

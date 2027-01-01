@@ -56,6 +56,14 @@ const MARK: &str = "imkr:";
 /// Set by `imkr gate` for the command it lets through: the paired machine
 /// that logged in, as its key says, not as it tells.
 pub const GATED_ENV: &str = "IMKR_GATED";
+
+/// Takes `GATED_ENV` out of a server's environment: a session that a machine
+/// started through the gate is one of this machine, and its panes and what
+/// the server runs are not that machine's word.
+pub fn leave_gate() {
+    // SAFETY: called before the server starts any thread.
+    unsafe { std::env::remove_var(GATED_ENV) };
+}
 /// The file `authorized_keys` is copied to before imkr first changes it.
 const BACKUP: &str = "authorized_keys.imkr-backup";
 

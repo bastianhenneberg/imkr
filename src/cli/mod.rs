@@ -64,11 +64,19 @@ use crate::layout::PaneId;
 use crate::protocol::{self, Request};
 
 /// This pane's address for answers: `machine:session/pane`, with the
-/// program in front when it is known (`claude@laptop:imkr/3`).
+/// program in front when it is known (`claude@laptop:imkr/3`). Outside a
+/// pane it is the user: the one here, or the one at the machine that was let
+/// in through `imkr gate`.
 pub(crate) fn own_address() -> String {
     let machine = protocol::machine_name();
     let Some(pane) = std::env::var("IMKR_PANE").ok() else {
-        return format!("the user at {machine}");
+        return match std::env::var(crate::pairing::GATED_ENV) {
+            Ok(id) => match crate::machines::names_around(&id).0 {
+                name if name.is_empty() => "a machine without a name of its own here".to_owned(),
+                name => format!("the user at {name}"),
+            },
+            Err(_) => format!("the user at {machine}"),
+        };
     };
     let session = protocol::session_name();
     let program = client::request(Request::List).ok().and_then(|panes| {
@@ -136,7 +144,7 @@ pub(crate) fn refuse_to_pass_on(from: &str) -> Result<()> {
 }
 
 /// Whether a reader could take `from` for the user.
-fn claims_the_user(from: &str) -> bool {
+pub(crate) fn claims_the_user(from: &str) -> bool {
     let said = crate::plain::line(from).to_lowercase();
     said.trim_start_matches(|c: char| !c.is_alphanumeric())
         .starts_with("the user")
@@ -150,13 +158,13 @@ fn not_the_user(from: &str, inside_a_pane: bool, login: Option<&str>) -> Option<
         return None;
     }
     match login {
+        _ if inside_a_pane => Some(format!(
+            "--from {from:?}: this is a pane, not the user. Leave --from out, then the message \
+             says which pane it is from"
+        )),
         Some(name) if !name.is_empty() && from == format!("the user at {name}") => None,
         Some(name) => Some(format!(
             "--from {from:?}: the machine {name:?} speaks only for \"the user at {name}\""
-        )),
-        None if inside_a_pane => Some(format!(
-            "--from {from:?}: this is a pane, not the user. Leave --from out, then the message \
-             says which pane it is from"
         )),
         None => None,
     }
@@ -367,6 +375,8 @@ mod tests {
         }
         assert!(!refused("the user at bob", false, Some("bob")));
         assert!(refused("the user at ", false, Some("")));
+        // A pane of a session that machine started here.
+        assert!(refused("the user at bob", true, Some("bob")));
         for from in ["claude@laptop:imkr/0", "imkr remote at laptop", "them"] {
             assert!(!refused(from, true, None) && !refused(from, false, Some("bob")));
         }

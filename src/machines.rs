@@ -723,8 +723,9 @@ pub fn is_machine(name: &str) -> bool {
         || register().iter().any(|e| !e.removed && same(&e.name))
 }
 
-/// The name the machine `id` is known by here, empty if it is not, and the
-/// names that stand for any other machine: this one, the register's, taken
+/// The name the machine `id` is known by here, empty if it is not or goes by
+/// this machine's (names are its own word, and its user would pass for the
+/// one here), and the names that stand for any other machine: this one, the register's, taken
 /// out or not, and the hosts.
 pub fn names_around(id: &str) -> (String, Vec<String>) {
     let (own, others): (Vec<Entry>, Vec<Entry>) = register()
@@ -738,7 +739,10 @@ pub fn names_around(id: &str) -> (String, Vec<String>) {
         .chain(hosts.filter(|h| ids.get(h).is_none_or(|known| known.id != id)))
         .chain([crate::protocol::machine_name()])
         .collect();
-    (own.into_iter().next().map_or_default(|e| e.name), others)
+    let here = crate::protocol::machine_name();
+    let own = own.into_iter().map(|e| e.name).next();
+    let own = own.filter(|name| !name.trim().eq_ignore_ascii_case(here.trim()));
+    (own.unwrap_or_default(), others)
 }
 
 /// What a host name here stands for.
