@@ -2650,7 +2650,8 @@ pub(crate) mod tests {
     fn the_rest_of_an_image_from_a_version_before_is_dropped() {
         let handed_over = crate::testdir::root().join("rest-of-an-image-handed-over");
         let written = crate::testdir::root().join("rest-of-an-image-written");
-        let data = "QUJD".repeat(300);
+        // Nobody reads the first of it: less than a pty holds on macOS, 1 KiB.
+        let data = "QUJD".repeat(150);
         let script = format!(
             r"stty -echo; printf 'ready\033_Ga=t,f=24;QUJD'
               while [ ! -e '{}' ]; do sleep 0.02; done; printf {data}; : > '{}'
@@ -2663,7 +2664,9 @@ pub(crate) mod tests {
         let mut next = taken_over_with(&mut pane, |handed| {
             handed.cut = None;
             std::fs::write(&handed_over, "").unwrap();
+            let start = Instant::now();
             while !written.exists() {
+                assert!(start.elapsed().as_secs() < 20, "the rest was not written");
                 thread::sleep(Duration::from_millis(10));
             }
         });
