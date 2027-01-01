@@ -114,6 +114,8 @@ pub fn row(
     let mut look = (palette.0.foreground, None, false);
     // The column behind the last character of the text.
     let mut end = 0;
+    // The column of a flag's second letter, written with the first.
+    let mut flag = None;
     for col in 0..cols {
         let Some(cell) = screen.cell(row, col) else {
             break;
@@ -129,14 +131,14 @@ pub fn row(
         if underlined {
             extend(&mut out.underlines, col, colour);
         }
-        if right_half {
+        if right_half || flag == Some(col) {
             end += u16::from(end == col);
             continue;
         }
         if !cell.has_contents() {
             continue;
         }
-        let contents = cell.contents();
+        let mut contents = cell.contents();
         if let Some(what) = contents.chars().next().filter(|c| boxes::drawn(*c)) {
             out.drawn.push(Drawn { what, col, colour });
             continue;
@@ -146,12 +148,20 @@ pub fn row(
             italic: cell.italic(),
         };
         let next = screen.cell(row, col + 1);
+        let second = next.as_ref().filter(|_| is_letter_of_a_flag(&contents));
+        let second = second.map(Cell::contents);
+        let second = second.filter(|second| is_letter_of_a_flag(second));
         let room = match next {
+            _ if second.is_some() => Room::Wide,
             Some(next) if next.is_wide_continuation() => Room::Wide,
             Some(next) if next.has_contents() && next.contents() != " " => Room::Cell,
             Some(_) => Room::CellAndBlank,
             None => Room::Cell,
         };
+        if let Some(second) = second {
+            contents.push_str(&second);
+            flag = Some(col + 1);
+        }
         let Written { font, scale, text } = match pick(&contents, room, face) {
             Pick::Written(written) => written,
             Pick::Missing => {
@@ -177,6 +187,13 @@ pub fn row(
         out.write(text.as_deref().unwrap_or(&contents), Style { face, font });
     }
     out
+}
+
+/// Two of these side by side are a flag. Each has a cell of its own, and a
+/// font draws one picture for both.
+fn is_letter_of_a_flag(text: &str) -> bool {
+    let mut chars = text.chars();
+    matches!(chars.next(), Some('\u{1f1e6}'..='\u{1f1ff}')) && chars.next().is_none()
 }
 
 /// A cell's text colour, the colour behind it where it is not the window's,
@@ -267,6 +284,34 @@ mod tests {
             8
         );
         assert_eq!(Row::default().glyph_at(0), None);
+    }
+
+    /// Each letter was made small enough for its cell, and the flag with it.
+    #[test]
+    fn a_flag_has_the_cells_of_both_its_letters() {
+        let mut screen = Parser::new(1, 20, 0);
+        screen.process("🇩🇪🇫🇷a🇩 🇪🇩\u{301}".as_bytes());
+        let mut asked = Vec::new();
+        // The cursor is on the second letter.
+        let row = row(&screen, 0, &Palette(COLOURS), Some(1), |text, room, _| {
+            asked.push((text.to_owned(), room));
+            Pick::Written(Written::PLAIN)
+        });
+        assert_eq!(
+            places(&row),
+            [
+                ("🇩🇪", 0),
+                ("🇫🇷", 2),
+                ("a", 4),
+                ("🇩", 5),
+                ("🇪", 7),
+                ("🇩\u{301}", 8)
+            ]
+        );
+        let wide = asked.iter().map(|(_, room)| *room == Room::Wide);
+        let wide: Vec<_> = wide.collect();
+        assert_eq!(wide, [true, true, false, false, false, false]);
+        assert_eq!((row.grounds[0].from, row.grounds[0].to), (1, 2));
     }
 
     /// Without the blank between them a font made one sign of two.
