@@ -43,6 +43,14 @@ pub fn pressed(stroke: &Keystroke) -> Pressed {
         return Pressed::Keys(vec![KeyEvent::new(code, modifiers)]);
     }
     if held.control {
+        // For a key whose character is not ASCII, GPUI names the one an
+        // American keyboard has in its place: `[` for a German `ü`, and with
+        // Ctrl that would be Esc. A letter stays: Ctrl+C has to work with a
+        // Russian layout too.
+        let typed = stroke.key_char.as_deref().unwrap_or_default();
+        if !typed.is_ascii() && !stroke.key.bytes().all(|b| b.is_ascii_alphabetic()) {
+            return Pressed::Nothing;
+        }
         return with_control(&stroke.key, modifiers);
     }
     // What the layout makes of it: AltGr, dead keys and compose are in
@@ -205,6 +213,27 @@ mod tests {
         assert_eq!(press("cs", "c", None), Pressed::Nothing);
         assert_eq!(press("c", "insert", None), Pressed::Nothing);
         assert_eq!(press("c", "c", None), one(KeyCode::Char('c'), M::CONTROL));
+    }
+
+    /// As GPUI reports them on a German, French and Russian keyboard: Ctrl
+    /// with `ü` came as Ctrl and `[`, which is Esc and stops an agent.
+    #[test]
+    fn ctrl_goes_by_what_is_on_the_key() {
+        for (held, key, text) in [
+            ("c", "[", "ü"),
+            ("ca", "[", "ü"),
+            ("c", ";", "ö"),
+            ("c", "'", "ä"),
+            ("c", "-", "ß"),
+            ("c", "2", "é"),
+            ("c", "[", "х"),
+        ] {
+            assert_eq!(press(held, key, Some(text)), Pressed::Nothing, "{text}");
+        }
+        // AltGr+8 on a German keyboard is a `[`.
+        assert_eq!(press("c", "[", None), one(KeyCode::Esc, M::NONE));
+        let stop = one(KeyCode::Char('c'), M::CONTROL);
+        assert_eq!(press("c", "c", Some("с")), stop, "a Cyrillic letter");
     }
 
     #[test]
