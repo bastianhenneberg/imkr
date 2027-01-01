@@ -104,7 +104,7 @@ impl App {
                     let row = i64::try_from(p.row).unwrap_or(i64::MAX) - top;
                     let fits = row >= 0
                         && row + i64::from(p.rows) <= i64::from(inner.height)
-                        && p.col + p.cols <= inner.width;
+                        && u32::from(p.col) + u32::from(p.cols) <= u32::from(inner.width);
                     if fits {
                         #[expect(
                             clippy::cast_possible_truncation,

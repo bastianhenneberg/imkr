@@ -2665,6 +2665,29 @@ mod tests {
         assert_eq!(sent.iter().filter(marks).count(), 0);
     }
 
+    /// An image wider than any terminal (#2081) shows nowhere, and the server
+    /// goes on.
+    #[test]
+    fn an_image_larger_than_can_be_is_not_shown() {
+        use crate::locks::Recover;
+        let (mut app, mut far_end) = confirming("image-wide");
+        let places = [
+            ("c=65535,r=1", (0, 5)),
+            ("c=1,r=65535", (5, 0)),
+            ("c=4294967295,r=1", (0, 9)),
+        ];
+        for (n, (size, cursor)) in places.iter().enumerate() {
+            let command = format!("a=T,f=24,s=10,v=10,i={},{size};AAAA", n + 1);
+            app.panes[&0]
+                .graphics
+                .lock_ok()
+                .handle(command.as_bytes(), *cursor);
+        }
+        app.render(true);
+        let sent = output(&messages_to(&mut far_end));
+        assert!(sent.contains("a=t") && !sent.contains("a=p"), "{sent}");
+    }
+
     /// The terminal must not go on waiting for the rest of an image: what
     /// the next program there shows would be taken for it.
     #[test]

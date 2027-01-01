@@ -226,7 +226,7 @@ pub fn pixel_size(cmd: &Command) -> Option<(u32, u32)> {
 }
 
 /// How many cells an image covers: the `c`/`r` keys, or its pixel size
-/// over the cell size.
+/// over the cell size. 0 is the same as not given.
 pub fn cell_size(
     cmd: &Command,
     pixels: Option<(u32, u32)>,
@@ -234,8 +234,12 @@ pub fn cell_size(
 ) -> Option<(u16, u16)> {
     let (cw, ch) = (u32::from(cell.0.max(1)), u32::from(cell.1.max(1)));
     let from_pixels = pixels.map(|(w, h)| (w.div_ceil(cw), h.div_ceil(ch)));
-    let cols = cmd.number("c").or(from_pixels.map(|p| p.0))?;
-    let rows = cmd.number("r").or(from_pixels.map(|p| p.1))?;
+    let given = |key| cmd.number(key).filter(|&n| n > 0);
+    let cols = given("c").or(from_pixels.map(|p| p.0))?;
+    let rows = given("r").or(from_pixels.map(|p| p.1))?;
+    if cols == 0 || rows == 0 {
+        return None;
+    }
     Some((
         u16::try_from(cols).unwrap_or(u16::MAX),
         u16::try_from(rows).unwrap_or(u16::MAX),
@@ -573,7 +577,8 @@ impl PaneGraphics {
         cursor: (usize, u16),
     ) -> Option<Advance> {
         let pixels = pixel_size(data);
-        let size_from = if place.get("c").is_some() || place.get("r").is_some() {
+        let given = |key| place.number(key).is_some_and(|n| n > 0);
+        let size_from = if given("c") || given("r") {
             place
         } else {
             data
@@ -898,6 +903,22 @@ mod tests {
         assert!(g.placements.is_empty(), "{:?}", g.placements);
         // The first was only hidden, the second is freed.
         assert_eq!(g.known(), [g.ids[&1]].into());
+    }
+
+    /// 0 columns or rows are as if not given (#2081), also when the image is
+    /// placed later.
+    #[test]
+    fn a_size_of_zero_cells_is_none_given() {
+        let mut g = enabled();
+        g.cell = (10, 20);
+        g.handle(b"a=T,f=24,s=40,v=40,i=7,c=0,r=0;AAAA", (0, 0));
+        g.handle(b"a=p,i=7,p=2,c=0,r=0", (0, 0));
+        g.handle(b"a=p,i=7,p=3,c=0,r=5", (0, 0));
+        let sizes: Vec<_> = g.placements.iter().map(|p| (p.cols, p.rows)).collect();
+        assert_eq!(sizes, [(4, 2), (4, 2), (4, 5)]);
+        // An image of no size shows nowhere.
+        assert!(g.handle(b"a=T,f=24,s=0,v=0,i=8;AAAA", (0, 0)).is_none());
+        assert_eq!(g.placements.len(), 3);
     }
 
     #[test]
