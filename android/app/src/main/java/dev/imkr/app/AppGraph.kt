@@ -32,6 +32,8 @@ import dev.imkr.app.sessions.FoldStore
 import dev.imkr.app.sessions.PreferencesAnswersButton
 import dev.imkr.app.sessions.PreferencesFoldStore
 import dev.imkr.app.start.Launches
+import dev.imkr.app.talk.PreferencesTalkChoice
+import dev.imkr.app.talk.TalkChoice
 import dev.imkr.app.update.Download
 import dev.imkr.app.update.SessionInstaller
 import dev.imkr.app.update.Updater
@@ -80,6 +82,9 @@ class AppGraph(
 
     /** What was written for a pane and not sent. */
     val drafts: Drafts = PreferencesDrafts(context)
+
+    /** Which panes show the conversation instead of the terminal. */
+    val talks: TalkChoice = PreferencesTalkChoice(context)
 
     /** The notification choice and push target, kept between starts. */
     val notices: NoticeStore = PreferencesNoticeStore(context)

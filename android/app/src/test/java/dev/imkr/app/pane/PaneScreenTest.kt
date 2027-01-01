@@ -2,6 +2,7 @@ package dev.imkr.app.pane
 
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -113,6 +114,10 @@ class PaneScreenTest {
                 asked += if (on) "phone size on" else "phone size off"
             }
 
+            override fun talk(on: Boolean) {
+                asked += if (on) "talk on" else "talk off"
+            }
+
             override fun showLayout(on: Boolean) {
                 asked += if (on) "layout on" else "layout off"
             }
@@ -159,6 +164,34 @@ class PaneScreenTest {
             val heading = PaneHeading("claude in android-fenster", session, pane.toULong(), shown)
             PaneScreen(heading, PaneUiState(text = "$ "), draft, switching)
         }
+    }
+
+    @Test
+    fun `where an agent runs the conversation is one tap away, elsewhere not`() {
+        var pane by mutableStateOf(0)
+        compose.setContent {
+            PaneScreen(PaneHeading("work", SPLIT, pane.toULong()), PaneUiState(text = "$ "), draft, actions)
+        }
+        compose.onNodeWithContentDescription("Conversation").assertIsOff().performClick()
+        assertEquals(listOf<Any>("talk on"), asked)
+        pane = 1
+        compose.onNodeWithContentDescription("Conversation").assertDoesNotExist()
+    }
+
+    @Test
+    fun `the conversation is in the terminal's place, typing stays`() {
+        val state = PaneUiState(text = "the terminal", talk = true, readProblem = Problem.TooOld)
+        compose.setContent {
+            // The agent ended meanwhile: the way back stays.
+            PaneScreen(PaneHeading("work", SPLIT, 1u), state, draft, actions) { Text("the conversation", it) }
+        }
+        compose.onNodeWithText("the conversation").assertExists()
+        compose.onNodeWithContentDescription("Phone size").assertDoesNotExist()
+        compose.onNodeWithText("Not up to date", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Text for the pane").performTextInput("go on")
+        compose.onNodeWithContentDescription("Send").performClick()
+        compose.onNodeWithContentDescription("Conversation").assertIsOn().performClick()
+        assertEquals(listOf<Any>("send", "talk off"), asked)
     }
 
     @Test

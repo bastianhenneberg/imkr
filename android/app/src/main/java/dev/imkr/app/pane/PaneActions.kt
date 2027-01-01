@@ -25,6 +25,9 @@ interface PaneActions :
     /** "Phone size" switched [on] or off. */
     fun phoneSize(on: Boolean)
 
+    /** The conversation ([on]) or the terminal. */
+    fun talk(on: Boolean)
+
     /** The window's layout of panes shown ([on]) or folded away. */
     fun showLayout(on: Boolean)
 

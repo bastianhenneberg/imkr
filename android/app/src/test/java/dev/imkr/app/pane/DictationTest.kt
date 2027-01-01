@@ -14,6 +14,7 @@ import dev.imkr.app.FakeClient
 import dev.imkr.app.FakeDrafts
 import dev.imkr.app.FakeMicrophone
 import dev.imkr.app.FakePhoneSizeStore
+import dev.imkr.app.FakeTalkChoice
 import dev.imkr.app.FakeWatch
 import dev.imkr.app.MainDispatcherRule
 import dev.imkr.app.core.Problem
@@ -48,7 +49,15 @@ class DictationTest {
     private fun paneViewModel(): PaneViewModel {
         val leaving = CoroutineScope(SupervisorJob() + main.dispatcher)
         val at = PaneAddress(null, "work", 1u)
-        val phone = OnThePhone(FakePhoneSizeStore(), microphone, DICTATION_BYTES, SavedStateHandle(), FakeDrafts())
+        val phone =
+            OnThePhone(
+                FakePhoneSizeStore(),
+                microphone,
+                DICTATION_BYTES,
+                SavedStateHandle(),
+                FakeDrafts(),
+                FakeTalkChoice(),
+            )
         return PaneViewModel(client, main.dispatcher, at, phone, leaving)
     }
 

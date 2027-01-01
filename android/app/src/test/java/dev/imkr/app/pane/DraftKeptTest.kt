@@ -14,6 +14,7 @@ import dev.imkr.app.FakeClient
 import dev.imkr.app.FakeDrafts
 import dev.imkr.app.FakeMicrophone
 import dev.imkr.app.FakePhoneSizeStore
+import dev.imkr.app.FakeTalkChoice
 import dev.imkr.app.FakeWatch
 import dev.imkr.app.MainDispatcherRule
 import kotlinx.coroutines.CoroutineScope
@@ -64,6 +65,7 @@ class DraftKeptTest {
                             DICTATION_BYTES,
                             createSavedStateHandle(),
                             drafts,
+                            FakeTalkChoice(),
                         )
                     PaneViewModel(client, main.dispatcher, at, phone, leaving)
                 }
@@ -93,7 +95,15 @@ class DraftKeptTest {
     /** The pane opened, [use]d and left. */
     private fun TestScope.visit(use: (PaneViewModel) -> Unit) {
         val store = ViewModelStore()
-        val phone = OnThePhone(FakePhoneSizeStore(), FakeMicrophone(), DICTATION_BYTES, SavedStateHandle(), drafts)
+        val phone =
+            OnThePhone(
+                FakePhoneSizeStore(),
+                FakeMicrophone(),
+                DICTATION_BYTES,
+                SavedStateHandle(),
+                drafts,
+                FakeTalkChoice(),
+            )
         val vm = PaneViewModel(client, main.dispatcher, at, phone, CoroutineScope(SupervisorJob() + main.dispatcher))
         store.put("pane", vm)
         runCurrent()
@@ -121,7 +131,15 @@ class DraftKeptTest {
             // The screen goes while the call is under way: what follows it there never runs.
             val store = ViewModelStore()
             client.typing = { store.clear() }
-            val phone = OnThePhone(FakePhoneSizeStore(), FakeMicrophone(), DICTATION_BYTES, SavedStateHandle(), drafts)
+            val phone =
+                OnThePhone(
+                    FakePhoneSizeStore(),
+                    FakeMicrophone(),
+                    DICTATION_BYTES,
+                    SavedStateHandle(),
+                    drafts,
+                    FakeTalkChoice(),
+                )
             val leaving = CoroutineScope(SupervisorJob() + main.dispatcher)
             val vm = PaneViewModel(client, main.dispatcher, at, phone, leaving)
             store.put("pane", vm)

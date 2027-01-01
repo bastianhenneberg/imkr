@@ -13,6 +13,8 @@ import uniffi.imkr_mobile.PaneWatch
 import uniffi.imkr_mobile.PaneWatchInterface
 import uniffi.imkr_mobile.StateWatch
 import uniffi.imkr_mobile.StateWatchInterface
+import uniffi.imkr_mobile.TalkWatch
+import uniffi.imkr_mobile.TalkWatchInterface
 
 /**
  * What the app asks of the Rust core outside a client: an interface, so the
@@ -75,6 +77,16 @@ interface Client :
 
     /** The machine's state watched live; it connects at its first `next()`. The caller closes it. */
     fun watchState(): StateFeed
+
+    /**
+     * What the agent in [pane] of [session] and its user said, followed live; it
+     * connects at its first `next()`. The caller closes it.
+     */
+    fun watchTalk(
+        host: String?,
+        session: String,
+        pane: ULong,
+    ): TalkFeed
 }
 
 /** A pane watched live, holding the core's object until closed. */
@@ -86,6 +98,14 @@ interface Watch :
 interface StateFeed :
     StateWatchInterface,
     AutoCloseable
+
+/** A conversation followed live, holding the core's object until closed. */
+interface TalkFeed :
+    TalkWatchInterface,
+    AutoCloseable {
+    /** A feed that goes on where this one is, also once this one is stopped. The caller closes it. */
+    fun goOn(): TalkFeed
+}
 
 /** The live connection to a machine, holding the core's object until closed. */
 interface Live :
@@ -130,6 +150,20 @@ private class RustClient(
     ): Watch = RustWatch(PaneWatch(paired, host, session, pane, fit))
 
     override fun watchState(): StateFeed = RustStateFeed(StateWatch(paired))
+
+    override fun watchTalk(
+        host: String?,
+        session: String,
+        pane: ULong,
+    ): TalkFeed = RustTalkFeed(TalkWatch(paired, host, session, pane))
+}
+
+private class RustTalkFeed(
+    private val watch: TalkWatch,
+) : TalkFeed,
+    TalkWatchInterface by watch,
+    AutoCloseable by watch {
+    override fun goOn(): TalkFeed = RustTalkFeed(watch.again())
 }
 
 private class RustStateFeed(

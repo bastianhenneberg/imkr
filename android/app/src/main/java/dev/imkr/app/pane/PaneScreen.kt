@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -20,6 +21,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SmallFloatingActionButton
@@ -27,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,11 +55,13 @@ import dev.imkr.app.ui.Honey
 import dev.imkr.app.ui.Tipped
 import dev.imkr.app.ui.problemText
 import uniffi.imkr_mobile.CloseTarget
+import uniffi.imkr_mobile.Session
 
 /**
  * A pane's text, and what to type into it; over it, once its session is known,
  * the session's windows and the layout of its window ([Switcher]) to go to
- * another pane.
+ * another pane, and where an agent runs the switch between the terminal and
+ * the conversation ([TalkSwitch]). [PaneUiState.talk] shows the [conversation] in the text's place.
  */
 @Composable
 fun PaneScreen(
@@ -64,12 +69,10 @@ fun PaneScreen(
     state: PaneUiState,
     draft: TextFieldState,
     actions: PaneActions,
-    modifier: Modifier = Modifier,
+    conversation: @Composable (Modifier) -> Unit = {},
 ) {
     val view = rememberPaneView()
     var asked by remember { mutableStateOf<CloseTarget?>(null) }
-    // Read in the draw phase while the text moves: only coming to or leaving the end recomposes.
-    val readingBack by remember(view) { derivedStateOf { view.up > 0f } }
     val session = heading.session
     asked?.let { target ->
         if (session != null) {
@@ -80,8 +83,7 @@ fun PaneScreen(
         }
     }
     Scaffold(
-        modifier = modifier,
-        topBar = { PaneBar(heading, state.phoneSize, view, actions) { asked = it } },
+        topBar = { PaneBar(heading, state, view, actions) { asked = it } },
     ) { padding ->
         Column(
             Modifier
@@ -90,33 +92,23 @@ fun PaneScreen(
                 .consumeWindowInsets(padding)
                 .imePadding(),
         ) {
-            heading.session?.let { Switcher(it, heading.pane, heading.layout, actions::switchTo) }
-            val text = state.text
-            if (text == null) {
-                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                }
-            } else {
-                val shown = state.rememberShown(text)
-                Box(Modifier.weight(1f).fillMaxWidth()) {
-                    PaneText(shown, view, actions::fit, actions::wheel, Modifier.fillMaxSize())
-                    // Read above the end, here or in the program: one tap back.
-                    if (readingBack || state.scrolledBack > 0) {
-                        ToEnd(
-                            onClick = {
-                                view.toEnd()
-                                actions.toEnd()
-                            },
-                            modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp),
-                        )
-                    }
+            heading.session?.let { session ->
+                Row {
+                    Switcher(session, heading.pane, heading.layout, actions::switchTo, Modifier.weight(1f))
+                    // Once chosen it stays, or there would be no way back when the agent ends.
+                    if (state.talk || session.hasAgent(heading.pane)) TalkSwitch(state.talk, actions::talk)
                 }
             }
+            val place = Modifier.weight(1f).fillMaxWidth()
+            if (state.talk) conversation(place) else Terminal(state, view, actions, place)
             Column(
                 Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                state.readProblem?.let { Problem(stringResource(R.string.pane_stale, problemText(it))) }
+                // Of the terminal, which is not read while the conversation shows.
+                state.readProblem?.takeIf { !state.talk }?.let {
+                    Problem(stringResource(R.string.pane_stale, problemText(it)))
+                }
                 state.sendProblem?.let { Problem(problemText(it)) }
                 state.scrollProblem?.let { Problem(stringResource(R.string.pane_not_scrolled, problemText(it))) }
                 heading.change.problem?.let { Problem(stringResource(R.string.pane_not_changed, problemText(it))) }
@@ -128,18 +120,49 @@ fun PaneScreen(
     }
 }
 
+/** The pane's text, or that it is on its way; read above its end, one tap leads back there. */
+@Composable
+private fun Terminal(
+    state: PaneUiState,
+    view: PaneView,
+    actions: PaneActions,
+    modifier: Modifier,
+) {
+    val text = state.text
+    if (text == null) {
+        Box(modifier, contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        return
+    }
+    // Read in the draw phase while the text moves: only coming to or leaving the end recomposes.
+    val readingBack by remember(view) { derivedStateOf { view.up > 0f } }
+    val shown = state.rememberShown(text)
+    Box(modifier) {
+        PaneText(shown, view, actions::fit, actions::wheel, Modifier.fillMaxSize())
+        // Above the end here or in the program.
+        if (readingBack || state.scrolledBack > 0) {
+            ToEnd(
+                onClick = {
+                    view.toEnd()
+                    actions.toEnd()
+                },
+                modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp),
+            )
+        }
+    }
+}
+
 /**
  * The pane's title and how many other sessions wait for the person
  * ([WaitingCount]), back, the switch that shows the window's layout (when
  * the window has more than one pane), the notepad with its number of notes,
- * the phone size switch and the menu that splits and closes ([PaneMenu]), in
+ * the terminal's phone size switch and the menu that splits and closes ([PaneMenu]), in
  * a low bar; closing asks first ([onAsk]).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PaneBar(
     heading: PaneHeading,
-    phoneSizeOn: Boolean,
+    state: PaneUiState,
     view: PaneView,
     actions: PaneActions,
     onAsk: (CloseTarget) -> Unit,
@@ -174,23 +197,44 @@ private fun PaneBar(
             val split = remember(session, heading.pane) { session != null && splitAt(session, heading.pane) }
             if (split) {
                 val layout = stringResource(R.string.pane_layout)
-                BarToggle(R.drawable.ic_layout, layout, heading.layout, actions::showLayout)
+                BarToggle(R.drawable.ic_layout, layout, heading.layout, onChange = actions::showLayout)
             }
             NotesButton(heading.notes, actions::notes)
-            val phoneSize = stringResource(R.string.pane_phone_size)
-            BarToggle(R.drawable.ic_phone_size, phoneSize, phoneSizeOn) { on ->
-                // The place in the text means something else at the other size: start over.
-                view.reset()
-                actions.phoneSize(on)
+            if (!state.talk) {
+                val phoneSize = stringResource(R.string.pane_phone_size)
+                BarToggle(R.drawable.ic_phone_size, phoneSize, state.phoneSize) { on ->
+                    // The place in the text means something else at the other size: start over.
+                    view.reset()
+                    actions.phoneSize(on)
+                }
             }
             PaneMenu(heading, actions::answers, { actions.change(PaneChange.Split(it)) }, onAsk)
         },
     )
 }
 
-/** Back to the end of the pane's text, under the thumb. */
+/** Whether an agent runs in [pane]. */
+private fun Session.hasAgent(pane: ULong): Boolean = panes.any { it.id == pane && it.agent != null }
+
+/** Between the terminal and the conversation, beside the windows: the bar above keeps its room for the title. */
 @Composable
-private fun ToEnd(
+private fun TalkSwitch(
+    on: Boolean,
+    onChange: (Boolean) -> Unit,
+) {
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides SWITCHER_ROW) {
+        Box(Modifier.height(SWITCHER_ROW).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+            BarToggle(R.drawable.ic_talk, stringResource(R.string.pane_talk), on, Modifier.size(TALK_SWITCH), onChange)
+        }
+    }
+}
+
+/** A ring inside the windows' row. */
+private val TALK_SWITCH = 34.dp
+
+/** Back to the end of what the pane shows, under the thumb. */
+@Composable
+internal fun ToEnd(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {

@@ -13,6 +13,7 @@ import dev.imkr.app.FakeClient
 import dev.imkr.app.FakeDrafts
 import dev.imkr.app.FakeMicrophone
 import dev.imkr.app.FakePhoneSizeStore
+import dev.imkr.app.FakeTalkChoice
 import dev.imkr.app.FakeWatch
 import dev.imkr.app.MainDispatcherRule
 import dev.imkr.app.core.Problem
@@ -57,7 +58,7 @@ class PaneViewModelTest {
             client,
             main.dispatcher,
             at,
-            OnThePhone(sizes, FakeMicrophone(), DICTATION_BYTES, SavedStateHandle(), drafts),
+            OnThePhone(sizes, FakeMicrophone(), DICTATION_BYTES, SavedStateHandle(), drafts, FakeTalkChoice()),
             leaving,
             pollEvery = 2.seconds,
         )
