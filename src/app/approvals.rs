@@ -291,12 +291,16 @@ impl App {
     /// selected there; what to tell the user.
     pub(super) fn answer_shown(&mut self, pane: Option<PaneId>, allow: bool) -> String {
         let shown = self.inbox_leave.take();
-        let Some(shown) = shown.filter(|shown| Some(shown.pane) == pane) else {
+        let Some(mut shown) = shown.filter(|shown| Some(shown.pane) == pane) else {
             return "no command to allow stands here, nothing sent".into();
         };
         let (pane, id) = (shown.pane, shown.id.clone());
         let read = matches!(shown.there, There::Since(at) if at.elapsed() >= LOOKED_AT);
         if !read {
+            // A key held down goes on for what stood there before.
+            if let There::Since(at) = &mut shown.there {
+                *at = Instant::now();
+            }
             self.inbox_leave.replace(Some(shown));
             return "that came up only just now: read it first, nothing sent".into();
         }
@@ -1269,5 +1273,26 @@ mod tests {
         wait(&mut app, UNSEEN);
         app.check_approvals();
         assert!(told(&mut drawn).is_null());
+    }
+
+    /// A key that repeats was pressed for what stood there before.
+    #[test]
+    fn a_key_held_down_does_not_answer_the_next_one() {
+        let (mut app, _asks) = looked_at("held-key", "touch a");
+        let one = terminal(&mut app, true, true);
+        app.render(true);
+        one.confirms(&mut app);
+        one.looked_on(&mut app);
+        assert_eq!(one.says_yes(&mut app), "sent: allow once");
+        let _second = hook(&mut app, "touch b");
+        app.render(true);
+        one.confirms(&mut app);
+        for _ in 0..40 {
+            assert!(one.says_yes(&mut app).contains("only just now"));
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        one.looked_on(&mut app);
+        assert_eq!(one.says_yes(&mut app), "sent: allow once");
+        drop(one.end);
     }
 }
