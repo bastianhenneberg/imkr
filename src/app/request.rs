@@ -723,14 +723,18 @@ impl App {
                 self.follow_rename(&from, &to);
                 Ok(serde_json::json!({ "by": self.by }))
             }
-            Request::Upgrade { exe } => {
-                if !exe.is_file() {
-                    return Err(format!("{} does not exist", exe.display()));
-                }
-                self.upgrade_to = Some(exe);
-                Ok(serde_json::json!({ "panes": self.panes.len() }))
-            }
+            Request::Upgrade { .. } => Err("an update is asked for on its own connection".into()),
         }
+    }
+
+    /// `imkr update` on connection `id`: becomes `exe` once this is
+    /// answered. The connection ends with that, or is told why it failed.
+    pub(super) fn ask_upgrade(&mut self, id: super::ClientId, exe: std::path::PathBuf) -> Reply {
+        if !exe.is_file() {
+            return Err(format!("{} does not exist", exe.display()));
+        }
+        self.upgrade_to = Some((exe, id));
+        Ok(serde_json::json!({ "panes": self.panes.len() }))
     }
 
     /// `imkr note`: adds `text` to the notepad of pane `pane`, the

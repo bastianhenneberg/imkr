@@ -217,6 +217,14 @@ impl Parser {
         self.processor.advance(&mut self.term, bytes);
     }
 
+    /// Shows what was held back for the end of a synchronized update
+    /// (`CSI ? 2026 h`), which would be missing from the state otherwise.
+    pub fn show_held(&mut self) {
+        if self.processor.sync_bytes_count() > 0 {
+            self.processor.stop_sync(&mut self.term);
+        }
+    }
+
     /// From here on what is written is part of a hyperlink to `uri`, or
     /// with `None` of none: the program's OSC 8, which `links::LinkScanner`
     /// takes out of the output.
@@ -524,8 +532,8 @@ impl Parser {
     }
 
     /// The screen (not the history) as escape codes that draw it again in a
-    /// fresh terminal of the same size, with the cursor and the modes
-    /// programs set: what `imkr update` hands over.
+    /// fresh terminal of the same size, with the cursor, the colours printed
+    /// in next and the modes programs set: what `imkr update` hands over.
     pub fn state_formatted(&self) -> Vec<u8> {
         let mut out = Vec::new();
         let mode = *self.term.mode();
@@ -551,16 +559,25 @@ impl Parser {
                     out.extend_from_slice(sgr.as_bytes());
                     last = sgr;
                 }
-                let mut text = shown(cell).to_string();
-                if let Some(extra) = cell.zerowidth() {
-                    text.extend(extra);
-                }
-                out.extend_from_slice(text.as_bytes());
+                out.extend_from_slice(text(cell).as_bytes());
             }
             out.extend_from_slice(b"\x1b[0m");
         }
         let (row, col) = self.cursor_position();
         out.extend_from_slice(format!("\x1b[{};{}H", row + 1, col + 1).as_bytes());
+        let cursor = &self.term.grid().cursor;
+        if cursor.input_needs_wrap {
+            // Behind the last column, where only a character printed there
+            // takes it.
+            let line = &self.term.grid()[cursor.point.line];
+            let mut at = cursor.point.column;
+            if line[at].flags.contains(Flags::WIDE_CHAR_SPACER) {
+                at -= 1;
+                out.push(b'\x08');
+            }
+            out.extend_from_slice((sgr(&line[at]) + &text(&line[at])).as_bytes());
+        }
+        out.extend_from_slice(sgr(&cursor.template).as_bytes());
         for (flag, code) in [
             (TermMode::BRACKETED_PASTE, "2004"),
             (TermMode::APP_CURSOR, "1"),
@@ -578,8 +595,19 @@ impl Parser {
         if !mode.contains(TermMode::SHOW_CURSOR) {
             out.extend_from_slice(b"\x1b[?25l");
         }
+        if !mode.contains(TermMode::LINE_WRAP) {
+            out.extend_from_slice(b"\x1b[?7l");
+        }
         out
     }
+}
+
+/// What is printed to get `cell`, see `shown`.
+fn text(cell: &alacritty_terminal::term::cell::Cell) -> String {
+    let extra = cell.zerowidth().unwrap_or_default();
+    std::iter::once(shown(cell))
+        .chain(extra.iter().copied())
+        .collect()
 }
 
 /// What a cell looks like. A tab stays in the cell it was printed to: sent
@@ -715,6 +743,33 @@ mod tests {
         assert_eq!(wide.size(), (1, 2));
         wide.set_size(3, 20);
         assert_eq!(wide.contents().trim_end(), "漢字漢字 🐝🐝");
+    }
+
+    /// What a program goes on with after an update looks as if there had been
+    /// none: after a line that is exactly full, and in the colour it had set.
+    #[test]
+    fn a_program_goes_on_where_and_how_it_was() {
+        for before in [
+            "12345678",
+            "1234567\u{e9}",
+            "123456\u{4e2d}",
+            "1234567e\u{301}",
+            "\x1b[31m12345678",
+            "ab\x1b[1;32;44m",
+            "12345678\x1b[3m",
+            "12345678\x1b[1;8H",
+            "\x1b[?7l123456789",
+        ] {
+            let mut whole = Parser::new(3, 8, 0);
+            whole.process(before.as_bytes());
+            let mut next = Parser::new(3, 8, 0);
+            next.process(&whole.state_formatted());
+            for parser in [&mut whole, &mut next] {
+                parser.process(b"xy");
+            }
+            let shown = |p: &Parser| String::from_utf8(p.state_formatted()).unwrap();
+            assert_eq!(shown(&next), shown(&whole), "{before:?}");
+        }
     }
 
     #[test]

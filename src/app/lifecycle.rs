@@ -13,6 +13,7 @@ use ratatui::layout::Rect;
 use crate::agent::{self, AgentState};
 use crate::config::{self, Config, Notifications};
 use crate::filetree::FileTree;
+use crate::graphics::handed;
 use crate::layout::PaneId;
 use crate::locks::Recover;
 use crate::pane::{Pane, Spawn};
@@ -841,6 +842,7 @@ impl App {
             self.session_id.clone_from(id);
         }
         let mut handed = handover.panes;
+        handed::keep_ids_free(handed.values().filter_map(|pane| pane.images.as_ref()));
         let mut workspaces = saved.workspaces;
         for ws in workspaces.values_mut() {
             for id in ws.panes() {
@@ -971,17 +973,25 @@ impl App {
     }
 
     /// Becomes the binary at `exe` with the session kept, see `upgrade`.
-    /// Returns only if that fails.
-    pub(super) fn upgrade(&mut self, exe: &std::path::Path) {
+    /// Returns only if that fails, and tells connection `asked` why.
+    fn upgrade(&mut self, exe: &std::path::Path, asked: ClientId) {
+        let why = format!("update failed: {:#}", self.become_binary(exe));
+        self.write_on();
+        eprintln!("{why}");
+        // Gone by now if it did not wait to hear of it.
+        let _ = self.reply(asked, Err(why.clone()));
+        self.flash = Some(why);
+    }
+
+    /// Hands everything over and becomes `exe`; returns why not.
+    fn become_binary(&mut self, exe: &std::path::Path) -> anyhow::Error {
         // The next binary starts with nothing queued: the agents still
         // running are reported again, what ended is not.
         self.wabe.flush(crate::wabe::FLUSH);
         let mut panes = BTreeMap::new();
         for (&id, pane) in &mut self.panes {
             let Some(handed) = pane.handover() else {
-                self.write_on();
-                self.flash = Some(format!("update: pane {id} cannot be handed over"));
-                return;
+                return anyhow::anyhow!("pane {id} cannot be handed over");
             };
             panes.insert(id, handed);
         }
@@ -1004,7 +1014,8 @@ impl App {
                 workspace: c.workspace,
             })
             .collect();
-        let handover = Handover {
+        self.hand_images(&mut panes);
+        let mut handover = Handover {
             listener: self.listener,
             client: clients.first().map(|c| c.fd),
             screen: (self.screen.width, self.screen.height),
@@ -1044,10 +1055,33 @@ impl App {
             saved: self.saved(),
             panes,
         };
-        let e = upgrade::exec(exe, &self.socket, &handover);
-        self.write_on();
-        eprintln!("update failed: {e:#}");
-        self.flash = Some(format!("update failed: {e:#}"));
+        upgrade::exec(exe, &self.socket, &mut handover)
+    }
+
+    /// Adds the images to `panes`, which were all handed over: nothing
+    /// reads them anymore.
+    fn hand_images(&self, panes: &mut BTreeMap<PaneId, upgrade::HandoverPane>) {
+        // Commands read in part are as large as the images they bring.
+        let (room, dropped) = upgrade::shorten_begun(panes, handed::MOST);
+        let mut handed: Vec<_> = panes
+            .iter_mut()
+            .filter_map(|(id, pane)| Some((id, self.panes.get(id)?.graphics.lock_ok(), pane)))
+            .collect();
+        let sources: Vec<_> = handed
+            .iter()
+            .map(|(id, graphics, pane)| handed::Source {
+                graphics,
+                history: pane.history_rows,
+                broken_off: dropped.contains(*id),
+            })
+            .collect();
+        let (images, left_out) = handed::hand_over(&sources, room);
+        for ((.., pane), images) in handed.iter_mut().zip(images) {
+            pane.images = Some(images);
+        }
+        if left_out > 0 {
+            eprintln!("update: {left_out} images are too much to go along");
+        }
     }
 
     /// Writes the panes' input again after an update that did not happen
@@ -1265,8 +1299,8 @@ impl App {
                 at_once = true;
             }
             self.keep_mail_or_log();
-            if let Some(exe) = self.upgrade_to.take() {
-                self.upgrade(&exe);
+            if let Some((exe, asked)) = self.upgrade_to.take() {
+                self.upgrade(&exe, asked);
             }
         }
     }
@@ -1511,6 +1545,51 @@ mod tests {
         app.write_clients_out();
         let left: Vec<_> = app.clients.iter().map(|c| c.id).collect();
         assert_eq!(left, [2]);
+    }
+
+    /// A command too long to go along takes no room from the images of the
+    /// other panes: it is dropped.
+    #[test]
+    fn a_command_that_is_dropped_leaves_the_room_to_the_images() {
+        use crate::locks::Recover;
+
+        let (mut app, _rx) = super::App::for_test();
+        let mut handed = std::collections::BTreeMap::new();
+        for id in [1, 2] {
+            let mut pane = super::Pane::spawn(
+                super::Spawn {
+                    id,
+                    rows: 12,
+                    cols: 60,
+                    cwd: None,
+                    command: &["sleep".to_owned(), "60".to_owned()],
+                    socket: std::path::Path::new("/nonexistent/imkr-test.sock"),
+                    accounts: &std::collections::BTreeMap::default(),
+                },
+                app.events.clone(),
+            )
+            .unwrap();
+            pane.graphics.lock_ok().enabled = true;
+            pane.graphics.lock_ok().cell = (10, 20);
+            handed.insert(id, pane.handover().unwrap());
+            app.panes.insert(id, pane);
+        }
+        let image = b"a=T,f=24,s=10,v=20,i=1;AAAA";
+        app.panes[&1].graphics.lock_ok().handle(image, (0, 0));
+        let begun = b"a=t,f=24,s=10,v=20,i=2,m=1;AAAA";
+        app.panes[&2].graphics.lock_ok().handle(begun, (0, 0));
+        // 12 MiB of control characters, six times that in the file.
+        let cut = handed.get_mut(&2).unwrap().cut.as_mut().unwrap();
+        cut.graphics.feed(b"\x1b_G");
+        cut.graphics.feed(&vec![1; 12 << 20]);
+        app.hand_images(&mut handed);
+        assert_eq!(handed[&2].cut.as_ref().unwrap().room(), 0);
+        let known = |id| {
+            let images = handed[&id].images.as_ref().unwrap();
+            images.graphics(0, 0).known().len()
+        };
+        assert_eq!(known(1), 1, "the image of the other pane is gone");
+        assert_eq!(known(2), 0, "an image that cannot be finished goes along");
     }
 
     /// A queue that never runs dry, as from a client whose input never

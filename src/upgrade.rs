@@ -4,7 +4,7 @@
 //! and hands over the rest in a file. The shells and agents never notice,
 //! they are still the children of the same process.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::os::fd::{AsRawFd, FromRawFd, RawFd};
@@ -17,7 +17,8 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use portable_pty::{Child, ChildKiller, ExitStatus, MasterPty, PtySize};
-use serde::{Deserialize, Serialize};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::agent::AgentState;
 use crate::layout::PaneId;
@@ -26,6 +27,10 @@ use crate::protocol::Caps;
 
 /// Set for the new binary: the path of the handover file.
 const ENV: &str = "IMKR_UPGRADE";
+
+/// The most of an unfinished command or copy that goes along where room is
+/// short.
+pub const MOST_CUT: usize = 256 << 10;
 
 /// Everything the new server needs besides the open file descriptors.
 #[derive(Serialize, Deserialize)]
@@ -180,6 +185,42 @@ pub struct HandoverPane {
     /// hooks said may be another pane's.
     #[serde(default)]
     pub codex: Option<crate::codex_turn::Turns>,
+    /// Where its reader stopped, `None` from a server before that said so.
+    #[serde(default, deserialize_with = "if_readable")]
+    pub cut: Option<crate::pane::Cut>,
+    /// The rows of history there were. Rows above count from the first of
+    /// them, and the next server may make more or fewer of `history`.
+    #[serde(default)]
+    pub history_rows: usize,
+    /// Its images. They do not go along when a window moves to another
+    /// session, which has given their ids to images of its own.
+    #[serde(default, deserialize_with = "if_readable")]
+    pub images: Option<crate::graphics::handed::Handed>,
+}
+
+impl Handover {
+    /// Everything but the images and what has come of one.
+    fn drop_images(&mut self) {
+        for pane in self.panes.values_mut() {
+            if let Some(images) = &mut pane.images {
+                images.drop_images();
+            }
+            if let Some(cut) = &mut pane.cut {
+                cut.shorten(MOST_CUT);
+            }
+        }
+    }
+
+    /// Gives `write` the handover. Should that fail the images stay behind:
+    /// they may be what there is no room for, and an update goes on without.
+    fn write(&mut self, mut write: impl FnMut(&[u8]) -> io::Result<()>) -> Result<()> {
+        let Err(e) = write(&serde_json::to_vec(self)?) else {
+            return Ok(());
+        };
+        eprintln!("update: the handover cannot be written, again without images: {e}");
+        self.drop_images();
+        Ok(write(&serde_json::to_vec(self)?)?)
+    }
 }
 
 impl HandoverPane {
@@ -188,6 +229,93 @@ impl HandoverPane {
         // What 0.21.228 cut it did not say.
         let before = self.asks.iter().filter(|asks| !asks.may_be_cut());
         self.asked.iter().chain(before).cloned().collect()
+    }
+}
+
+/// Keeps what the panes' readers have the start of to `most` bytes in the
+/// file together. A program can have one of them read up to 64 MiB, and as
+/// control characters that is six times as much there. The room that is left,
+/// and the panes that lost theirs.
+pub fn shorten_begun(
+    panes: &mut BTreeMap<PaneId, HandoverPane>,
+    most: usize,
+) -> (usize, HashSet<PaneId>) {
+    let mut left = most;
+    let mut dropped = HashSet::new();
+    for (&id, pane) in panes {
+        let Some(cut) = &mut pane.cut else { continue };
+        let room = cut.room();
+        if room <= left {
+            left -= room;
+            continue;
+        }
+        eprintln!("update: pane {id} is in the middle of too long a command, it is dropped");
+        cut.shorten(0);
+        dropped.insert(id);
+    }
+    (left, dropped)
+}
+
+/// What a pane can go on without: another version may have written it in a
+/// way not known here, which is not worth a session.
+fn if_readable<'de, D: Deserializer<'de>, T: DeserializeOwned>(
+    from: D,
+) -> Result<Option<T>, D::Error> {
+    let written = serde_json::Value::deserialize(from)?;
+    Ok(serde_json::from_value(written).unwrap_or_else(|e| {
+        eprintln!("update: part of a pane is left behind, it cannot be read: {e}");
+        None
+    }))
+}
+
+/// Bytes as a string, one character each: JSON has them as a list of
+/// numbers otherwise, which takes four times the room.
+pub mod as_text {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(bytes: &[u8], to: S) -> Result<S::Ok, S::Error> {
+        let text: String = bytes.iter().copied().map(char::from).collect();
+        to.serialize_str(&text)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<u8>, D::Error> {
+        String::deserialize(from).map(|text| bytes(&text))
+    }
+
+    /// How long `bytes` get in the file: JSON has six characters for one
+    /// control character.
+    pub fn room(bytes: &[u8]) -> usize {
+        let room = |&b: &u8| match b {
+            0..=0x1f => 6,
+            b'"' | b'\\' | 0x80.. => 2,
+            _ => 1,
+        };
+        bytes.iter().map(room).sum()
+    }
+
+    /// A character no byte was written as is not worth losing a session for.
+    pub(super) fn bytes(text: &str) -> Vec<u8> {
+        text.chars()
+            .map(|c| u8::try_from(c).unwrap_or(b'?'))
+            .collect()
+    }
+}
+
+/// `as_text` for bytes that may not be there.
+pub mod as_text_if_any {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    #[expect(clippy::ref_option, reason = "what serde calls it with")]
+    pub fn serialize<S: Serializer>(bytes: &Option<Vec<u8>>, to: S) -> Result<S::Ok, S::Error> {
+        match bytes {
+            Some(bytes) => super::as_text::serialize(bytes, to),
+            None => to.serialize_none(),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Vec<u8>>, D::Error> {
+        let text = Option::<String>::deserialize(from)?;
+        Ok(text.map(|text| super::as_text::bytes(&text)))
     }
 }
 
@@ -214,7 +342,7 @@ pub fn take() -> Option<Handover> {
 /// Writes `handover` next to the socket, lets its descriptors survive the
 /// exec and becomes `exe`. Returns only when that fails, with everything
 /// as it was.
-pub fn exec(exe: &Path, socket: &Path, handover: &Handover) -> anyhow::Error {
+pub fn exec(exe: &Path, socket: &Path, handover: &mut Handover) -> anyhow::Error {
     let path = socket.with_extension("upgrade.json");
     let fds: Vec<RawFd> = handover
         .panes
@@ -227,14 +355,15 @@ pub fn exec(exe: &Path, socket: &Path, handover: &Handover) -> anyhow::Error {
         if !exe.is_file() {
             bail!("{} does not exist", exe.display());
         }
-        let json = serde_json::to_vec(handover)?;
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&path)?;
-        file.write_all(&json)?;
+        handover.write(|json| {
+            OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(&path)?
+                .write_all(json)
+        })?;
         for &fd in &fds {
             set_cloexec(fd, false)?;
         }
@@ -518,6 +647,132 @@ pub fn replay(history: &str, screen: &[u8], rows: u16) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A handover as 0.21.228 writes it, of one pane.
+    fn from_before() -> serde_json::Value {
+        serde_json::json!({
+            "listener": 3, "client": null, "screen": [80, 24], "caps": Caps::default(),
+            "focus_mode": false,
+            "saved": { "version": 1, "active": 1, "workspaces": {}, "panes": {} },
+            "panes": { "0": {
+                "fd": 4, "pid": 5, "rows": 24, "cols": 80, "history": "", "screen": [104, 105],
+                "reported": null,
+            } },
+        })
+    }
+
+    /// A handover with an image, one in part and a command in part.
+    fn with_images() -> Handover {
+        let mut graphics = crate::graphics::PaneGraphics::default();
+        graphics.enabled = true;
+        for body in ["a=t,i=1,f=24,s=1,v=1;AAAA", "a=t,i=2,f=24,s=1,v=1,m=1;AAAA"] {
+            graphics.handle(body.as_bytes(), (0, 0));
+        }
+        let images = crate::graphics::handed::hand_over(
+            &[crate::graphics::handed::Source {
+                graphics: &graphics,
+                history: 0,
+                broken_off: false,
+            }],
+            usize::MAX,
+        );
+        let mut cut = crate::pane::Cut::default();
+        cut.graphics.feed(b"\x1b_G");
+        cut.graphics.feed(&vec![b'A'; MOST_CUT + 1]);
+        let mut handover: Handover = serde_json::from_value(from_before()).unwrap();
+        let pane = handover.panes.get_mut(&0).unwrap();
+        pane.cut = Some(cut);
+        pane.images = images.0.into_iter().next();
+        handover
+    }
+
+    /// No room for the images does not stop an update.
+    #[test]
+    fn a_handover_that_cannot_be_written_goes_without_images() {
+        let whole = serde_json::to_vec(&with_images()).unwrap().len();
+        let mut written = Vec::new();
+        let mut room_for = |most: usize| {
+            with_images().write(|json| {
+                written = json.to_vec();
+                if json.len() > most {
+                    return Err(io::ErrorKind::StorageFull.into());
+                }
+                Ok(())
+            })
+        };
+        room_for(whole).unwrap();
+        assert!(room_for(100).is_err());
+        room_for(whole - 1).unwrap();
+        let next: Handover = serde_json::from_slice(&written).unwrap();
+        let pane = &next.panes[&0];
+        let graphics = pane.images.as_ref().unwrap().graphics(0, 0);
+        assert!(graphics.enabled);
+        assert_eq!(graphics.known().len(), 0);
+        // The rest of the command is still no text, nor part of an image.
+        let mut scanner = pane.cut.clone().unwrap().graphics;
+        assert_eq!(scanner.room(), 0);
+        let rest = scanner.feed(b"AAAA\x1b\\text");
+        let text = crate::graphics::Chunk::Text(b"text".to_vec());
+        assert_eq!((rest.len(), rest.last()), (2, Some(&text)));
+    }
+
+    /// What a pane is in the middle of may be as large as all images.
+    #[test]
+    fn what_has_begun_in_all_panes_together_is_bounded() {
+        let mut panes = BTreeMap::new();
+        for id in 0..3 {
+            let mut pane = with_images().panes.remove(&0).unwrap();
+            pane.images = None;
+            let cut = pane.cut.as_mut().unwrap();
+            cut.graphics.feed(&vec![1; 10_000]);
+            cut.copies.feed(b"\x1b]52;c;QUJD");
+            panes.insert(id, pane);
+        }
+        let room = panes[&0].cut.as_ref().unwrap().room();
+        let written = |cut: &Option<crate::pane::Cut>| serde_json::to_vec(cut).unwrap().len();
+        let size = written(&panes[&0].cut);
+        assert!((room..room + 400).contains(&size), "{room}, written {size}");
+
+        let (left, dropped) = shorten_begun(&mut panes, 2 * room + 7);
+        assert_eq!((left, dropped), (7, HashSet::from([2])));
+        assert!(written(&panes[&1].cut) == size && written(&panes[&2].cut) < 400);
+        // The rest of it is no text.
+        let mut scanner = panes.remove(&2).unwrap().cut.unwrap().graphics;
+        let text = crate::graphics::Chunk::Text(b"text".to_vec());
+        assert_eq!(scanner.feed(b"AAAA\x1b\\text").last(), Some(&text));
+    }
+
+    /// Images another version wrote in a way not known here are not worth a
+    /// session.
+    #[test]
+    fn images_that_cannot_be_read_stay_behind() {
+        let written = serde_json::to_value(with_images()).unwrap();
+        for (part, field) in [("images", "kept"), ("cut", "graphics")] {
+            let mut handover = written.clone();
+            handover["panes"]["0"][part][field] = serde_json::json!([{ "later": true }]);
+            let read: Handover = serde_json::from_value(handover).unwrap();
+            let pane = &read.panes[&0];
+            assert_eq!(pane.screen, b"hi");
+            assert_eq!(pane.images.is_some(), part != "images");
+            assert_eq!(pane.cut.is_some(), part != "cut");
+        }
+    }
+
+    /// Both ways: this server takes over from 0.21.228, and that one, which
+    /// reads only the fields it knows, from this.
+    #[test]
+    fn a_handover_goes_from_and_to_a_version_without_images() {
+        let old: Handover = serde_json::from_value(from_before()).unwrap();
+        let pane = &old.panes[&0];
+        assert!(pane.images.is_none() && pane.cut.is_none());
+        assert_eq!(pane.screen, b"hi");
+
+        let new = serde_json::to_value(with_images()).unwrap();
+        let before = from_before();
+        for (key, value) in before["panes"]["0"].as_object().unwrap() {
+            assert_eq!(&new["panes"]["0"][key], value, "{key}");
+        }
+    }
 
     #[test]
     fn replay_restores_history_and_screen() {

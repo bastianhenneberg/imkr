@@ -50,13 +50,7 @@ pub fn update_to(exe: std::path::PathBuf, only: Option<String>) -> Result<()> {
 /// Hands the server at `socket` over to `exe` and waits until it answers
 /// again. The number of panes it kept.
 fn update_at(socket: &std::path::Path, exe: &std::path::Path) -> Result<u64> {
-    let reply = client::request_at(
-        socket,
-        Request::Upgrade {
-            exe: exe.to_path_buf(),
-        },
-    )?;
-    let panes = reply["panes"].as_u64().unwrap_or(0);
+    let panes = client::upgrade_at(socket, exe)?;
     // The new server takes the socket over; wait until it answers.
     for _ in 0..100 {
         std::thread::sleep(std::time::Duration::from_millis(50));

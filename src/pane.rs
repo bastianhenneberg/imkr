@@ -20,10 +20,13 @@ use crate::app::AppEvent;
 use crate::codex_turn::{self, Turns};
 use crate::conversation::{Asks, Live};
 use crate::feed::unix_now;
-use crate::graphics::{Advance, Chunk, PaneGraphics, Scanner};
+use crate::graphics::{Advance, Chunk, PaneGraphics};
 use crate::layout::PaneId;
 
+mod cut;
 mod input;
+
+pub use self::cut::Cut;
 pub use input::NotTaken;
 
 const SCROLLBACK_LINES: usize = 10_000;
@@ -524,6 +527,8 @@ pub struct Pane {
     events: Sender<AppEvent>,
     /// The thread reading the pty, while it runs.
     reader: Option<Reader>,
+    /// Where the last reader stopped.
+    cut: Cut,
     /// The process went to another session with the pty: it is not ended
     /// with the pane.
     released: bool,
@@ -639,7 +644,7 @@ pub enum Prompt {
 struct Reader {
     /// Written to, or closed, to stop the thread.
     stop: File,
-    thread: JoinHandle<()>,
+    thread: JoinHandle<Cut>,
 }
 
 /// What to run in a new pane and where.
@@ -759,8 +764,9 @@ impl Pane {
         // Drop our copy of the slave side, so the reader sees EOF once the
         // child exits.
         drop(pair.slave);
-        let mut pane = Self::start(id, (rows, cols), pair.master, child, before, events)?;
+        let mut pane = Self::new(id, (rows, cols), pair.master, child, before, events)?;
         pane.accounts = accounts;
+        pane.read_on()?;
         Ok(pane)
     }
 
@@ -797,9 +803,15 @@ impl Pane {
         let master = unsafe { AdoptedMaster::from_raw_fd(from.fd) };
         let size = crate::term::at_least(from.rows, from.cols);
         let before = replay(&from.history, &from.screen, size.0);
-        let mut pane = Self::start(id, size, Box::new(master), child, &before, events)?;
+        let mut pane = Self::new(id, size, Box::new(master), child, &before, events)?;
         if size != (from.rows, from.cols) {
             pane.fit_pty()?;
+        }
+        pane.cut = from.cut.clone().unwrap_or_else(Cut::unknown);
+        pane.go_on_within(from.history_rows);
+        if let Some(images) = &from.images {
+            let history = pane.history_len();
+            pane.graphics = Arc::new(Mutex::new(images.graphics(from.history_rows, history)));
         }
         pane.reported = from.reported;
         pane.failure.clone_from(&from.failure);
@@ -824,6 +836,8 @@ impl Pane {
         if let Some(long_ago) = Instant::now().checked_sub(Duration::from_secs(60)) {
             *pane.last_output.lock_ok() = long_ago;
         }
+        // Last: what it reads goes on from all of the above.
+        pane.read_on()?;
         Ok(pane)
     }
 
@@ -833,16 +847,29 @@ impl Pane {
         self.session = session.filter(|_| from.codex.is_some() || !self.shows_codex());
     }
 
+    /// Brings the terminal state to where `cut` left off. That counted its
+    /// rows with `history_rows` above the screen.
+    fn go_on_within(&mut self, history_rows: usize) {
+        let mut parser = self.parser.lock_ok();
+        parser.process(self.cut.sequence.bytes());
+        let now = history_len(&mut parser);
+        if let Some((url, (row, _))) = &mut self.cut.open {
+            parser.set_link(Some(url));
+            *row = (*row + now).saturating_sub(history_rows);
+        }
+    }
+
     /// What `imkr update` hands over for this pane: the pty, the process
     /// and what the screen shows. `None` if the pty has no descriptor.
     ///
-    /// Stops writing its input first (`read_on` starts it again if the
-    /// handover does not happen), and gives the descriptor back blocking,
-    /// the way older servers read it.
+    /// Stops reading and writing first (`read_on` starts both again if the
+    /// handover does not happen): what was read after the screen was taken
+    /// would be lost, left in the pty it is the next server's to read. Gives
+    /// the descriptor back blocking, the way older servers read it.
     pub fn handover(&mut self) -> Option<crate::upgrade::HandoverPane> {
         let fd = self.master.as_raw_fd()?;
         let pid = self.child.process_id()?;
-        self.stop_writing();
+        self.stop_reading();
         if let Err(e) = input::set_nonblocking(fd, false) {
             eprintln!("pane {}: its pty stays non-blocking: {e}", self.id);
         }
@@ -877,12 +904,15 @@ impl Pane {
             takes_mail: self.takes_mail,
             handed: self.handed.clone(),
             codex: Some(self.codex.clone()),
+            cut: Some(self.cut.clone()),
+            history_rows: history_len,
+            images: None,
         })
     }
 
-    /// Reads the pty in the background into the terminal state, which starts
-    /// with `before` fed in.
-    fn start(
+    /// A pane whose terminal state starts with `before` fed in. Nothing
+    /// reads its pty until `read_on`.
+    fn new(
         id: PaneId,
         (rows, cols): (u16, u16),
         master: Box<dyn MasterPty + Send>,
@@ -892,7 +922,7 @@ impl Pane {
     ) -> Result<Self> {
         let mut parser = crate::term::Parser::new(rows, cols, SCROLLBACK_LINES);
         parser.process(before);
-        let mut pane = Self {
+        Ok(Self {
             id,
             parser: Arc::new(Mutex::new(parser)),
             master,
@@ -931,6 +961,7 @@ impl Pane {
             handed: Vec::new(),
             events,
             reader: None,
+            cut: Cut::default(),
             released: false,
             taps: Arc::default(),
             holds: Vec::new(),
@@ -939,9 +970,7 @@ impl Pane {
             accounts: std::collections::BTreeMap::default(),
             shown_account: None,
             notes: Vec::new(),
-        };
-        pane.read_on()?;
-        Ok(pane)
+        })
     }
 
     /// Starts the thread that reads the pty into the terminal state. It
@@ -981,21 +1010,18 @@ impl Pane {
         let reader_taps = Arc::clone(&self.taps);
         let reader_remote = Arc::clone(&self.remote);
         let events = self.events.clone();
+        let mut cut = std::mem::take(&mut self.cut);
         let thread = thread::Builder::new()
             .name("pty-reader".into())
             .spawn(move || {
                 let mut buf = [0u8; 8192];
-                let mut scanner = Scanner::default();
-                let mut copies = crate::clipboard::Osc52Scanner::default();
-                let mut hyperlinks = crate::links::LinkScanner::default();
-                let mut open: Option<(String, (usize, u16))> = None;
                 loop {
                     // Stopped: the pty is someone else's from here on, not a
                     // byte more is read.
                     if let Some(pty) = pty
                         && !wait_readable(pty, wake.as_raw_fd())
                     {
-                        return;
+                        return cut;
                     }
                     match reader.read(&mut buf) {
                         // The master does not block (see `input`): there
@@ -1007,11 +1033,12 @@ impl Pane {
                             ) => {}
                         Ok(0) | Err(_) => break,
                         Ok(n) => {
-                            for copy in copies.feed(&buf[..n]) {
+                            let read = cut.leftover.strip(&buf[..n]);
+                            for copy in cut.copies.feed(read) {
                                 let _ = events.send(AppEvent::Clipboard(copy));
                             }
                             let mut parser = reader_parser.lock_ok();
-                            for chunk in scanner.feed(&buf[..n]) {
+                            for chunk in cut.graphics.feed(read) {
                                 match chunk {
                                     Chunk::Text(text) => {
                                         // Clearing the screen clears its images.
@@ -1020,7 +1047,7 @@ impl Pane {
                                             let history = history_len(&mut parser);
                                             reader_graphics.lock_ok().clear_screen(history, all);
                                         }
-                                        for piece in hyperlinks.feed(&text) {
+                                        for piece in cut.hyperlinks.feed(&text) {
                                             let cursor = |parser: &mut crate::term::Parser| {
                                                 let history = history_len(parser);
                                                 let (row, col) = parser.screen().cursor_position();
@@ -1028,16 +1055,17 @@ impl Pane {
                                             };
                                             match piece {
                                                 crate::links::Piece::Text(text) => {
+                                                    cut.sequence.feed(&text);
                                                     parser.process(&text);
                                                 }
                                                 crate::links::Piece::Start(url) => {
                                                     // The cells keep it too: the apps read it there.
                                                     parser.set_link(Some(&url));
-                                                    open = Some((url, cursor(&mut parser)));
+                                                    cut.open = Some((url, cursor(&mut parser)));
                                                 }
                                                 crate::links::Piece::End => {
                                                     parser.set_link(None);
-                                                    let Some((url, from)) = open.take() else {
+                                                    let Some((url, from)) = cut.open.take() else {
                                                         continue;
                                                     };
                                                     let to = cursor(&mut parser);
@@ -1076,8 +1104,10 @@ impl Pane {
                                         if let Some(Advance { cols, rows }) = advance {
                                             let down =
                                                 "\n".repeat(usize::from(rows.saturating_sub(1)));
-                                            parser
-                                                .process(format!("{down}\x1b[{cols}C").as_bytes());
+                                            let moves = format!("{down}\x1b[{cols}C");
+                                            // It breaks off what had begun.
+                                            cut.sequence.feed(moves.as_bytes());
+                                            parser.process(moves.as_bytes());
                                         }
                                     }
                                 }
@@ -1087,7 +1117,8 @@ impl Pane {
                             // everything after the screen it was sent.
                             let tapped = {
                                 let mut taps = reader_taps.lock_ok();
-                                taps.retain(|tap| tap.send(&buf[..n]));
+                                // Empty would tell them that the pane ended.
+                                taps.retain(|tap| read.is_empty() || tap.send(read));
                                 taps.iter().any(|tap| !tap.watch)
                             };
                             drop(parser);
@@ -1100,7 +1131,7 @@ impl Pane {
                             }
                             *reader_last_output.lock_ok() = Instant::now();
                             if events.send(AppEvent::PtyOutput).is_err() {
-                                return;
+                                return cut;
                             }
                         }
                     }
@@ -1111,6 +1142,7 @@ impl Pane {
                     let _ = tap.send(&[]);
                 }
                 let _ = events.send(AppEvent::PtyExited(id));
+                cut
             })?;
         self.reader = Some(Reader { stop, thread });
         Ok(())
@@ -1223,9 +1255,24 @@ impl Pane {
     pub fn stop_reading(&mut self) {
         if let Some(Reader { mut stop, thread }) = self.reader.take() {
             let _ = stop.write_all(&[1]);
-            let _ = thread.join();
+            self.cut = thread.join().unwrap_or_default();
+            self.show_held();
         }
         self.stop_writing();
+    }
+
+    /// Shows what the program held back for the end of a screen update, and
+    /// answers what it asked there.
+    fn show_held(&mut self) {
+        let mut parser = self.parser.lock_ok();
+        parser.show_held();
+        let answers = parser.answers();
+        drop(parser);
+        // As the reader does: a tapped pane's terminal answers itself, and a
+        // program that reads nothing misses nothing.
+        if !self.tapped() {
+            let _ = self.input.push(&answers);
+        }
     }
 
     /// Stops writing the pane's input, see `stop_reading`.
@@ -2507,6 +2554,251 @@ pub(crate) mod tests {
             *pane.parser.lock_ok() = parser;
             assert_eq!(pane.agent_state(), Some(state), "{name}");
         }
+    }
+
+    /// `pane` as the next server takes it over, after all a server does
+    /// between the handover and that. `old` goes on as it would until then.
+    fn taken_over(pane: &mut Pane) -> Pane {
+        taken_over_with(pane, |_| {})
+    }
+
+    fn taken_over_with(
+        pane: &mut Pane,
+        change: impl Fn(&mut crate::upgrade::HandoverPane),
+    ) -> Pane {
+        let mut handed = pane.handover().unwrap();
+        change(&mut handed);
+        // SAFETY: an open descriptor; the copy is the new pane's own.
+        handed.fd = unsafe { libc::dup(handed.fd) };
+        assert!(handed.fd >= 0);
+        thread::sleep(Duration::from_millis(200));
+        // The exec ends whatever still reads.
+        pane.stop_reading();
+        let (events, rx) = std::sync::mpsc::channel();
+        std::mem::forget(rx);
+        Pane::adopt(1, &handed, events).unwrap()
+    }
+
+    fn wait_for(pane: &Pane, text: &str) -> Vec<String> {
+        let start = Instant::now();
+        loop {
+            let rows = pane.rows_text();
+            if rows.iter().any(|row| row.contains(text)) {
+                return rows;
+            }
+            assert!(start.elapsed().as_secs() < 20, "no {text}: {rows:?}");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// What a program writes while an update goes on is the next server's to
+    /// read (#2083): of every 1200 lines up to 21 were missing.
+    #[test]
+    fn nothing_written_during_a_handover_is_lost() {
+        let script = "stty -echo; printf ready; read go; i=0; while [ $i -lt 1500 ]; do echo \"line $i.\"; i=$((i+1)); \
+                      [ $((i % 5)) = 0 ] && sleep 0.002; done; echo over; exec sleep 60";
+        let mut pane = ready_pane(script);
+        pane.write(b"\n").unwrap();
+        wait_for(&pane, "line 300.");
+        let next = taken_over(&mut pane);
+        let rows = wait_for(&next, "over");
+        let missing: Vec<u32> = (0..1500)
+            .filter(|n| !rows.iter().any(|row| row.ends_with(&format!("line {n}."))))
+            .collect();
+        assert_eq!(missing, Vec::<u32>::new());
+    }
+
+    /// An update in the middle of a sequence: the next server goes on with
+    /// it, where it showed the rest as text before, or never what was held
+    /// back for the end of a synchronized update.
+    #[test]
+    fn the_next_server_goes_on_within_a_sequence() {
+        let cases = [
+            (r"\033[3", r"1mred\033[m", "readyred"),
+            (r"\033]0;tit", r"le\007text", "readytext"),
+            (r"\033_Ga=t,f=24;QUJD", r"REVG\033\\text", "readytext"),
+            (
+                r"\033]8;;https://a",
+                r".example\007link\033]8;;\007",
+                "readylink",
+            ),
+            (r"\342\202", r"\254", "ready€"),
+            (r"\033[?2026hheld", r" back\033[?2026l", "readyheld back"),
+        ];
+        for (before, after, shown) in cases {
+            let script = format!(
+                "stty -echo; printf 'ready{before}'; read go; printf '{after}\\nover'; \
+                 exec sleep 60"
+            );
+            let mut pane = ready_pane(&script);
+            thread::sleep(Duration::from_millis(100));
+            let mut next = taken_over(&mut pane);
+            next.write(b"\n").unwrap();
+            let rows = wait_for(&next, "over");
+            let text: Vec<_> = rows.iter().filter(|row| !row.is_empty()).collect();
+            assert_eq!(text, [shown, "over"], "{before}");
+        }
+    }
+
+    /// The program is in the middle of sending an image, and sends the rest
+    /// at once: the next server has to know of it before it reads.
+    #[test]
+    fn an_image_sent_in_part_is_whole_after_a_handover() {
+        let script = r"stty -echo; i=0; while [ $i -lt 30 ]; do echo $i; i=$((i+1)); done
+                       printf 'ready'; read go
+                       printf '\033_Ga=T,f=24,s=1,v=1,c=2,r=1,i=6;QUJD\033\\'
+                       printf '\033_Ga=T,f=24,s=1,v=1,c=2,r=1,i=7,m=1;QUJD\033\\half'; read go
+                       printf '\033_Gm=0;REVG\033\\over'; exec sleep 60";
+        let mut pane = ready_pane(script);
+        pane.graphics.lock_ok().enabled = true;
+        pane.write(b"\n").unwrap();
+        wait_for(&pane, "half");
+        pane.write(b"\n").unwrap();
+        pane.stop_reading();
+        let graphics = std::mem::take(&mut *pane.graphics.lock_ok());
+        let next = taken_over_with(&mut pane, |handed| {
+            handed.history = "one".into();
+            let of_all = crate::graphics::handed::hand_over(
+                &[crate::graphics::handed::Source {
+                    graphics: &graphics,
+                    history: handed.history_rows,
+                    broken_off: false,
+                }],
+                crate::graphics::handed::MOST,
+            );
+            handed.images = of_all.0.into_iter().next();
+        });
+        wait_for(&next, "over");
+        let row = next.history_len() + 11;
+        let graphics = next.graphics.lock_ok();
+        assert_eq!(graphics.kept.len(), 2);
+        let places: Vec<_> = graphics.placements.iter().map(|p| (p.row, p.col)).collect();
+        assert_eq!(places, [(row, 5), (row, 11)]);
+        let answers = [6, 7].map(|i| format!("\x1b_Gi={i};OK\x1b\\").into_bytes());
+        assert_eq!(graphics.replies, answers);
+    }
+
+    /// An update from a version that did not say where it stopped, in the
+    /// middle of an image: its rest is no text, and who watches the pane is
+    /// not told that it ended.
+    #[test]
+    fn the_rest_of_an_image_from_a_version_before_is_dropped() {
+        let handed_over = crate::testdir::root().join("rest-of-an-image-handed-over");
+        let written = crate::testdir::root().join("rest-of-an-image-written");
+        // Nobody reads the first of it: less than a pty holds on macOS, 1 KiB.
+        let data = "QUJD".repeat(150);
+        let script = format!(
+            r"stty -echo; printf 'ready\033_Ga=t,f=24;QUJD'
+              while [ ! -e '{}' ]; do sleep 0.02; done; printf {data}; : > '{}'
+              read go; printf {data}; read go; printf 'QQ==\033\\over'; exec sleep 60",
+            handed_over.display(),
+            written.display()
+        );
+        let mut pane = ready_pane(&script);
+        thread::sleep(Duration::from_millis(100));
+        let mut next = taken_over_with(&mut pane, |handed| {
+            handed.cut = None;
+            std::fs::write(&handed_over, "").unwrap();
+            let start = Instant::now();
+            while !written.exists() {
+                assert!(start.elapsed().as_secs() < 20, "the rest was not written");
+                thread::sleep(Duration::from_millis(10));
+            }
+        });
+        let (_, watching) = next.tap(1, true);
+        for _ in 0..2 {
+            thread::sleep(Duration::from_millis(200));
+            next.write(b"\n").unwrap();
+        }
+        wait_for(&next, "over");
+        let mut watched = Vec::new();
+        while !watched.ends_with(b"over") {
+            let chunk = watching.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert!(!chunk.is_empty(), "told that the pane ended");
+            watched.extend(chunk);
+        }
+        assert_eq!(watched, b"over");
+        assert_eq!(next.rows_text().concat(), "readyover");
+    }
+
+    /// A title broken off by an image is none that goes on after an update.
+    #[test]
+    fn what_an_image_broke_off_does_not_swallow_text_after_a_handover() {
+        let mut pane = ready_pane(
+            r"stty -echo; printf ready; read go
+              printf '\033]0;abc\033_Ga=T,f=24,s=1,v=1;AAAA\033\\'
+              read go; printf text; exec sleep 60",
+        );
+        {
+            let mut graphics = pane.graphics.lock_ok();
+            graphics.enabled = true;
+            graphics.cell = (10, 20);
+        }
+        pane.write(b"\n").unwrap();
+        let start = Instant::now();
+        while pane.graphics.lock_ok().placements.is_empty() {
+            assert!(start.elapsed() < Duration::from_secs(10));
+            thread::sleep(Duration::from_millis(10));
+        }
+        let mut next = taken_over(&mut pane);
+        next.write(b"\n").unwrap();
+        wait_for(&next, "text");
+    }
+
+    /// A hyperlink opened before an update and closed after it is one.
+    #[test]
+    fn a_hyperlink_goes_on_over_a_handover() {
+        let script = r"stty -echo; i=0; while [ $i -lt 30 ]; do echo $i; i=$((i+1)); done
+                       printf 'ready \033]8;;https://a.example\007li'; read go
+                       printf 'nk\033]8;;\007 over'; exec sleep 60";
+        let mut pane = ready_pane(script);
+        // The next server may make fewer rows of the history.
+        let mut next = taken_over_with(&mut pane, |handed| handed.history = "one".into());
+        next.write(b"\n").unwrap();
+        wait_for(&next, "over");
+        let row = next.history_len() + 11;
+        let links = next.links.lock_ok();
+        let found: Vec<_> = links
+            .iter()
+            .map(|l| (l.url.as_str(), l.from, l.to))
+            .collect();
+        assert_eq!(found, [("https://a.example", (row, 6), (row, 10))]);
+        // The cells have it too.
+        let (mut text, mut cells) = (String::new(), Vec::new());
+        next.screen().abs_row_styled(row, &mut text, &mut cells);
+        let linked = |col: usize| cells[col].2.as_ref().map(crate::term::Link::uri);
+        assert_eq!((linked(9), linked(11)), (Some("https://a.example"), None));
+    }
+
+    /// What a program asks within a screen update that is not over yet is
+    /// answered once that is shown, and then the pane is handed over.
+    #[test]
+    fn a_question_held_back_is_answered_before_a_handover() {
+        let script = r"stty raw -echo; printf 'ready\033[?2026h\033[6n'
+                       head -c 6 | tr '\033' E; printf over; exec sleep 60";
+        let mut pane = ready_pane(script);
+        thread::sleep(Duration::from_millis(100));
+        let next = taken_over(&mut pane);
+        let rows = wait_for(&next, "over");
+        assert!(
+            rows.iter().any(|row| row.contains("E[1;6Rover")),
+            "{rows:?}"
+        );
+    }
+
+    /// An update that did not happen, in the middle of an image: what comes
+    /// then is the rest of it and no text.
+    #[test]
+    fn a_pane_that_reads_on_goes_on_within_a_command() {
+        let script = "stty -echo; printf 'ready\\033_Ga=t,f=24,i=1;QUJD'; read go; \
+                      printf 'REVG\\033\\\\over'; exec sleep 60";
+        let mut pane = ready_pane(script);
+        thread::sleep(Duration::from_millis(100));
+        pane.handover().unwrap();
+        pane.read_on().unwrap();
+        pane.write(b"\n").unwrap();
+        let rows = wait_for(&pane, "over");
+        assert_eq!(rows[0].trim_end(), "readyover");
     }
 
     /// No hook tells of an open question again while the agent waits.

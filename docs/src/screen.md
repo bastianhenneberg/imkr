@@ -277,4 +277,7 @@ On a slow line, images come in parts, those you see first, and the screen is dra
 you type shows at once, and `Ctrl+B d` leaves without waiting for them. Where an image takes longer
 than a second, a dim line in its place says how far it is (`image: 1.2 of 3.0 MB`). That needs this
 version on both machines; with an older imkr on your side, keys show after a second or so while
-images come. `imkr update` does not keep images: they are back once the program shows them again.
+images come.
+
+`imkr update` keeps the images, also one a program is still sending, up to 64 MiB in all: what shows
+first, then the newest. They do not go along when a window moves to another session.

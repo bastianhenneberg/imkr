@@ -1503,21 +1503,62 @@ fn request_within(
     request: Request,
     within: Option<std::time::Duration>,
 ) -> Result<serde_json::Value> {
-    let stream = UnixStream::connect(path).with_context(|| unavailable_session(path))?;
-    ask(stream, request, within)
+    let mut stream = UnixStream::connect(path).with_context(|| unavailable_session(path))?;
+    ask(&mut stream, request, within)
+}
+
+/// Has the server at `path` become the binary at `exe` and returns once it
+/// has ended for that: the number of panes it hands over. An error if it
+/// stayed the one it is.
+pub fn upgrade_at(path: &Path, exe: &Path) -> Result<u64> {
+    upgrade_within(path, exe, UPGRADE_WITHIN)
+}
+
+/// How long a server may take to hand over before it is asked whether it is
+/// still there. One of before 0.21.229 does not say that it failed.
+const UPGRADE_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
+
+fn upgrade_within(path: &Path, exe: &Path, within: std::time::Duration) -> Result<u64> {
+    let mut stream = UnixStream::connect(path).with_context(|| unavailable_session(path))?;
+    let exe = exe.to_path_buf();
+    let reply = ask(&mut stream, Request::Upgrade { exe }, None)?;
+    if !ended(&mut stream, within)? {
+        // It answers only once it is through with the update, however long
+        // that takes. An error is the one it was ending right now.
+        let _ = request_at(path, Request::List);
+        if !ended(&mut stream, within.min(std::time::Duration::from_secs(1)))? {
+            bail!("the update failed, see the server's log next to its socket");
+        }
+    }
+    Ok(reply["panes"].as_u64().unwrap_or(0))
+}
+
+/// Whether the server at the other end has ended `within`; an error if it
+/// says why it has not.
+fn ended(stream: &mut UnixStream, within: std::time::Duration) -> Result<bool> {
+    use std::io::ErrorKind::{TimedOut, WouldBlock};
+    timeout_set(stream.set_read_timeout(Some(within)))?;
+    loop {
+        match ServerMsg::read_from(stream) {
+            Ok(Some(ServerMsg::Reply(Err(why)))) => bail!(why),
+            Ok(Some(_)) => {}
+            Err(e) if matches!(e.kind(), TimedOut | WouldBlock) => return Ok(false),
+            Ok(None) | Err(_) => return Ok(true),
+        }
+    }
 }
 
 /// `request_within` on a connection made for it.
 fn ask(
-    mut stream: UnixStream,
+    stream: &mut UnixStream,
     request: Request,
     within: Option<std::time::Duration>,
 ) -> Result<serde_json::Value> {
     timeout_set(stream.set_read_timeout(within))?;
     timeout_set(stream.set_write_timeout(within))?;
-    ClientMsg::Request(request).write_to(&mut stream)?;
+    ClientMsg::Request(request).write_to(stream)?;
     loop {
-        match ServerMsg::read_from(&mut stream)? {
+        match ServerMsg::read_from(stream)? {
             Some(ServerMsg::Reply(Ok(value))) => return Ok(value),
             Some(ServerMsg::Reply(Err(message))) => bail!(message),
             Some(_) => {}
@@ -2969,10 +3010,45 @@ pub(crate) mod tests {
     #[test]
     fn a_server_that_hangs_up_before_it_is_asked_has_cut_off() {
         for within in [None, LIST_WITHIN] {
-            let (stream, server) = UnixStream::pair().unwrap();
+            let (mut stream, server) = UnixStream::pair().unwrap();
             drop(server);
-            let refused = ask(stream, Request::List, within).unwrap_err();
+            let refused = ask(&mut stream, Request::List, within).unwrap_err();
             assert!(cut_off(&refused), "{refused:#}");
+        }
+    }
+
+    /// A server of before 0.21.229 that could not become the next one is
+    /// told by answering on, one that could by its end, also when that takes
+    /// long.
+    #[test]
+    fn an_update_is_over_when_the_server_that_was_asked_is_gone() {
+        for (name, becomes) in [("upgrade-stays", false), ("upgrade-goes", true)] {
+            let dir = crate::testdir::root().join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("s.sock");
+            let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+            let server = thread::spawn(move || {
+                let answer = |stream: &mut UnixStream| {
+                    ClientMsg::read_from(stream).unwrap();
+                    let reply = Ok(serde_json::json!({ "panes": 2 }));
+                    ServerMsg::Reply(reply).write_to(stream).unwrap();
+                };
+                let (mut asked, _) = listener.accept().unwrap();
+                answer(&mut asked);
+                // Asked again, as it takes longer than `within`.
+                let (mut again, _) = listener.accept().unwrap();
+                if becomes {
+                    drop((asked, again));
+                } else {
+                    answer(&mut again);
+                    // Until the client gives up.
+                    let _ = ClientMsg::read_from(&mut asked);
+                }
+            });
+            let within = std::time::Duration::from_millis(50);
+            let kept = upgrade_within(&path, Path::new("/bin/true"), within);
+            assert_eq!(kept.ok(), becomes.then_some(2), "{name}");
+            server.join().unwrap();
         }
     }
 

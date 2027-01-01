@@ -9,6 +9,10 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use serde::{Deserialize, Serialize};
+
+pub mod handed;
+
 /// One piece of a pane's output: plain terminal output, or the body of a
 /// kitty graphics command (what is between `ESC _ G` and `ESC \`).
 #[derive(Debug, PartialEq, Eq)]
@@ -19,9 +23,11 @@ pub enum Chunk {
 
 /// Splits output into text and graphics commands. Commands may arrive in
 /// pieces across reads, the scanner keeps what it has seen of one.
-#[derive(Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Scanner {
-    /// Bytes of a command started but not finished, `ESC _ G` included.
+    /// What has come of a command, or the first bytes of its `ESC _ G`.
+    #[serde(with = "crate::upgrade::as_text")]
     pending: Vec<u8>,
     in_command: bool,
 }
@@ -83,6 +89,19 @@ impl Scanner {
             out.push(Chunk::Text(text));
         }
         out
+    }
+
+    /// What a command read in part takes up in the handover.
+    pub fn room(&self) -> usize {
+        crate::upgrade::as_text::room(&self.pending)
+    }
+
+    /// Forgets a command of more than `most` bytes so far, but not that one
+    /// is being read.
+    pub fn shorten(&mut self, most: usize) {
+        if self.pending.len() > most {
+            self.pending = Vec::new();
+        }
     }
 }
 
@@ -157,6 +176,14 @@ impl Command {
     /// The command again, with the given keys replaced or added and the
     /// ones set to `None` removed, as a complete APC string.
     pub fn encode(&self, changes: &[(&str, Option<String>)]) -> Vec<u8> {
+        let mut out = b"\x1b_G".to_vec();
+        out.extend(self.body(changes));
+        out.extend_from_slice(b"\x1b\\");
+        out
+    }
+
+    /// What `encode` makes without the start and end: what `parse` reads.
+    fn body(&self, changes: &[(&str, Option<String>)]) -> Vec<u8> {
         let mut keys = self.keys.clone();
         for (key, value) in changes {
             match value {
@@ -171,13 +198,11 @@ impl Command {
             .map(|(k, v)| format!("{k}={v}"))
             .collect::<Vec<_>>()
             .join(",");
-        let mut out = b"\x1b_G".to_vec();
-        out.extend_from_slice(control.as_bytes());
+        let mut out = control.into_bytes();
         if !self.payload.is_empty() {
             out.push(b';');
             out.extend_from_slice(&self.payload);
         }
-        out.extend_from_slice(b"\x1b\\");
         out
     }
 }
@@ -281,7 +306,7 @@ fn next_id() -> u32 {
 }
 
 /// Where an image is shown in a pane.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Placement {
     /// The image on the client's terminal.
     pub image: u32,
@@ -369,6 +394,11 @@ impl Transmission {
 
     pub fn len(&self) -> usize {
         self.bytes.len()
+    }
+
+    /// What it takes up in the handover.
+    fn room(&self) -> usize {
+        crate::upgrade::as_text::room(&self.bytes)
     }
 
     /// Whole commands from `at` on, as many as fit `room`, but at least one.

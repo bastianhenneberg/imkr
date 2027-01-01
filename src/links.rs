@@ -1,6 +1,8 @@
 //! Links in pane output: hyperlinks programs mark with OSC 8, and URLs
 //! that are plain text. `Ctrl`+click opens one on the user's machine.
 
+use serde::{Deserialize, Serialize};
+
 /// What `LinkScanner` splits pane output into.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Piece {
@@ -22,9 +24,11 @@ pub enum Piece {
 /// Finds hyperlinks, `ESC ] 8 ; params ; URI`, and shell marks,
 /// `ESC ] 133 ; X [; exit]`, ended by BEL or `ESC \`, in pane output, also
 /// across reads.
-#[derive(Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct LinkScanner {
     /// The start of a sequence that the last read cut off.
+    #[serde(with = "crate::upgrade::as_text")]
     pending: Vec<u8>,
 }
 

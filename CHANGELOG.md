@@ -116,6 +116,21 @@
   sent along is passed on. A program that asks is told so and can send the data instead. The same
   went through a copy to the clipboard (OSC 52), as did any other escape sequence and a question
   for what the clipboard holds: only the text to copy passes now.
+- `imkr update` keeps the images of all panes, also one that a program is in the middle of sending
+  (#2080), up to 64 MiB. They were gone until the program showed them again. Takes effect with the
+  update after this one. An update from an earlier version in the middle of an image does not leave
+  the rest of its data as text in the pane anymore. Other text of 512 or more characters that looks
+  like such data (base64, hex) and comes right then goes with it.
+- After `imkr update` a program goes on behind a line that is exactly full, whose last character was
+  overwritten (#2098), in the colour it had set and, where it had turned that off, without a line
+  break at the edge. What it had asked its terminal within a screen
+  update is answered. Takes effect with the update after this one.
+- `imkr update` says so when it failed, with the reason and exit status 1. It said "updated" while
+  the session went on with the old version.
+- `imkr update` no longer loses what programs write while it goes on (#2083): up to 21 of 1200 lines
+  were missing after it, in one place or two. An escape sequence or a screen update the program was in
+  the middle of goes on after it, and its rest does not show as text. Takes effect with the update
+  after this one.
 - Two panes that send images at the same time no longer mix them up, and an image a program sends
   again under the same id loses its old places, as the kitty graphics protocol has it.
 - An image said to be 65535 columns wide is no longer shown across the whole terminal, and a size of

@@ -462,7 +462,9 @@ another.</p>
 you type shows at once, and <code>Ctrl+B d</code> leaves without waiting for them. Where an image takes longer
 than a second, a dim line in its place says how far it is (<code>image: 1.2 of 3.0 MB</code>). That needs this
 version on both machines; with an older imkr on your side, keys show after a second or so while
-images come. <code>imkr update</code> does not keep images: they are back once the program shows them again.</p></article>
+images come.</p>
+<p><code>imkr update</code> keeps the images, also one a program is still sending, up to 64 MiB in all: what shows
+first, then the newest. They do not go along when a window moves to another session.</p></article>
 <div class="pager"><a href="sessions.html"><span>← Back</span>Sessions, windows and panes</a><a href="agents.html" style="text-align:right"><span>Next →</span>Agents</a></div><p class="edit">Source: <a href="https://github.com/bastianhenneberg/imkr/blob/main/docs/src/screen.md">docs/src/screen.md</a></p>
 </main>
 </div>

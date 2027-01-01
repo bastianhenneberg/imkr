@@ -1,6 +1,8 @@
 //! Copies text to the system clipboard of the client's terminal with OSC 52.
 //! This works over SSH too, and without any clipboard tool on the server.
 
+use serde::{Deserialize, Serialize};
+
 /// The escape sequence that asks the terminal to put `text` into the
 /// clipboard.
 pub fn osc52(text: &str) -> Vec<u8> {
@@ -121,11 +123,14 @@ fn run_for(argv: &[&str]) -> Option<Vec<u8>> {
 /// They go to the user's terminal past every other filter, so nothing but
 /// what copies text may be in one: an escape in it is a command there, e.g.
 /// one that opens a file (#2075).
-#[derive(Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Osc52Scanner {
     /// The sequence being read, `ESC ] 52 ;` included.
+    #[serde(with = "crate::upgrade::as_text_if_any")]
     current: Option<Vec<u8>>,
     /// The end of the last read, if it could be the start of one.
+    #[serde(with = "crate::upgrade::as_text")]
     tail: Vec<u8>,
 }
 
@@ -197,6 +202,18 @@ impl Osc52Scanner {
             }
         }
         found
+    }
+
+    /// What the copy read in part takes up in the handover.
+    pub fn room(&self) -> usize {
+        self.current
+            .as_deref()
+            .map_or(0, crate::upgrade::as_text::room)
+    }
+
+    /// Forgets a copy of more than `most` bytes so far.
+    pub fn shorten(&mut self, most: usize) {
+        self.current.take_if(|current| current.len() > most);
     }
 }
 

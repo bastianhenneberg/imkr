@@ -127,6 +127,33 @@ fn a_server_whose_binary_was_replaced_still_starts_sessions() {
     assert!(listed.contains("beta"), "beta does not run: {listed}");
 }
 
+/// `imkr update` said "updated" with exit 0 to a server that had stayed what
+/// it was, and said so only on its screen and in its log.
+#[test]
+fn an_update_that_failed_is_not_called_one() {
+    let world = World::new("no-update");
+    let started = world.sh("\"$IMKR\" -s alpha new --start");
+    assert!(started.status.success(), "{}", said(&started));
+    // Where the server writes what it hands over.
+    let handover = world.run.join("imkr/alpha.upgrade.json");
+    std::fs::create_dir(&handover).unwrap();
+    let failed = world.sh("\"$IMKR\" update");
+    let text = said(&failed);
+    assert!(
+        !failed.status.success(),
+        "it claims to have updated: {text}"
+    );
+    assert!(
+        text.contains("update failed: Is a directory") && !text.contains("updated to"),
+        "{text}"
+    );
+    std::fs::remove_dir(&handover).unwrap();
+    let updated = world.sh("\"$IMKR\" update");
+    let text = said(&updated);
+    assert!(updated.status.success(), "{text}");
+    assert!(text.contains("alpha: updated to"), "{text}");
+}
+
 #[test]
 fn a_popup_opens_when_the_focused_pane_directory_is_gone() {
     let world = World::new("gone-dir");
