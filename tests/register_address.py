@@ -18,7 +18,7 @@ address and says so itself: that one must arrive, and get to others.
 Guard as in tests/pairing.py, whose worlds and fake ssh this uses. The
 addresses are of the VPN's range, known to the fake ssh only.
 """
-import json, os, re, shutil, signal, subprocess, sys, time
+import fcntl, json, os, re, shutil, signal, subprocess, sys, time
 
 import pairing
 from pairing import log, run
@@ -192,11 +192,7 @@ class World:
         shutil.copy(os.path.join(self.base, "clean/authorized_keys"), self.keys_of_alpha())
         for name in ADDR:
             for file, kept in self.machines(name):
-                if os.path.isdir(kept):
-                    shutil.rmtree(file)
-                    shutil.copytree(kept, file)
-                else:
-                    shutil.copy(kept, file)
+                put_back(kept, file)
 
     def asked(self, who, whom, since):
         """Whether `who` asked `whom` with its register since `since`, and
@@ -245,6 +241,29 @@ class World:
         # its way to another machine.
         return [l for l in lines if l["at"] >= before and l["from"] == ADDR["alpha"]
                 and " msg --stdin " in l["cmd"]]
+
+
+def put_back(kept, file):
+    """Makes `file`, a file or a flat folder, what `kept` is. A server of that
+    world may be writing there: the folder itself stays, each file is swapped in
+    one go, and imkr's own lock is held."""
+    if not os.path.isdir(kept):
+        shutil.copy(kept, file + ".back")
+        os.replace(file + ".back", file)
+        return
+    with open(os.path.join(file, "register.lock"), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        for name in os.listdir(file):
+            # A `.part` is one being written, and read by nobody.
+            if name != "register.lock" and not name.endswith(".part") \
+                    and not os.path.exists(os.path.join(kept, name)):
+                try:
+                    os.remove(os.path.join(file, name))
+                except FileNotFoundError:
+                    pass
+        for name in os.listdir(kept):
+            if name != "register.lock":
+                put_back(os.path.join(kept, name), os.path.join(file, name))
 
 
 def beta_at_hotel(**more):
@@ -539,6 +558,56 @@ def behind_a_port(w):
         w.start("beta")
 
 
+def typed_wrong_first(w):
+    """Nobody's attack: the user types beta with hotel's address, hotel answers
+    there, and then the right one. That moves beta, not hotel."""
+    w.reset()
+    w.stop("beta")
+    try:
+        w.forget("beta")
+        w.forget("beta", on="hotel")
+        w.imkr("alpha", "hosts", "add", "beta", ADDR["hotel"], "--user", "alice")
+        w.round_on_alpha("hotel")
+        ids = w.state("alpha", "machines/ids.json")
+        assert ids["beta"]["id"] == "id-hotel", ids
+        w.imkr("alpha", "hosts", "add", "beta", ADDR["beta"], "--user", "alice")
+        w.round_on_alpha("beta")
+        went = {n: set(w.goes_to(n)) for n in ["beta", "hotel"]}
+        known = {n: w.known(f"id-{n}") for n in ["beta", "hotel"]}
+        key_in = "imkr:id-hotel " in open(w.keys_of_alpha()).read()
+        log("typed wrong first:", went, known, "hotel's key is in:", key_in)
+        good = went == {n: {ADDR[n]} for n in went} and key_in \
+            and known == {n: [(n, ADDR[n], "alice")] for n in known}
+        return None if good else f"a corrected address moved another machine: {went} {known} key {key_in}"
+    finally:
+        w.start("beta")
+
+
+def typed_at_home(w, known_before):
+    """The user types where beta is at home; beta logs in over the VPN before it
+    answers there. It is beta all the same, and has its key."""
+    w.reset()
+    home = "192.168.7.5"
+    w.configure({home: {"hostname": home, "port": 22, "world": "beta"}})
+    w.stop("beta")
+    if not known_before:
+        w.forget("beta")
+        w.forget("beta", on="hotel")
+    w.imkr("alpha", "hosts", "add", "beta", home, "--user", "alice")
+    logs_in_without_imkrs_key(w)
+    w.start("beta")
+    assert w.known("id-beta") == [("beta", ADDR["beta"], "alice")], w.known("id-beta")
+    w.round_on_alpha("beta")
+    w.round_on_alpha("beta")
+    ids, went = w.state("alpha", "machines/ids.json"), w.goes_to("beta")
+    key_in = "imkr:id-beta " in open(w.keys_of_alpha()).read()
+    line = next(l for l in w.imkr("alpha", "hosts").stdout.splitlines() if l.startswith("beta "))
+    log("typed at home:", ids.get("beta"), went, "its key is in:", key_in, line)
+    good = ids.get("beta", {}).get("id") == "id-beta" and key_in and "does not count" not in line \
+        and set(went) <= {home, ADDR["beta"]}
+    return None if good else f"beta does not count as itself: {ids.get('beta')} {went} key {key_in} {line}"
+
+
 def takes_a_name_of_ssh_config(w):
     """`prod` and `stage` are the user's own in ~/.ssh/config, and no hosts
     here. hotel, a host from the register, names itself prod and brings a new
@@ -715,6 +784,9 @@ CASES["holds its answer back"] = lambda w: holds_its_answer_back(w, True)
 CASES["holds its first answer back"] = lambda w: holds_its_answer_back(w, False)
 CASES["a machine also behind a port"] = also_behind_a_port
 CASES["taken out, then mended"] = out_then_mended
+CASES["typed wrong first"] = typed_wrong_first
+CASES["typed at home, new here"] = lambda w: typed_at_home(w, False)
+CASES["typed at home, known here"] = lambda w: typed_at_home(w, True)
 CASES["takes a name of ssh's config"] = takes_a_name_of_ssh_config
 CASES["a host of ssh's config at another address"] = at_two_addresses
 CASES["was beta's name first"] = lambda w: was_first(w, False)

@@ -486,6 +486,12 @@ pub struct Entry {
     /// user here knows better. Of this register only, like `spoke`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hearsay: bool,
+    /// Where the user here said it is (`imkr hosts add NAME ADDRESS`). Its own
+    /// login may put another one into `address`, as over the VPN for one typed
+    /// with its address at home, and it is the same machine at both. Of this
+    /// register only.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub typed: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub user: String,
     /// When this entry was last true, in seconds since 1970. An imkr up to
@@ -575,6 +581,7 @@ impl Word<'_> {
         entry.spoke = !entry.id.is_empty() && self.is_own(&entry.id);
         entry.hearsay = !entry.address.is_empty();
         entry.dropped.clear();
+        entry.typed.clear();
         // Without an id it may be about the speaker as well.
         if own || entry.id.is_empty() {
             entry.let_in = 0;
@@ -767,6 +774,9 @@ fn merge(mine: &mut Vec<Entry>, theirs: &[Entry], word: Word) -> bool {
         let moves = matches!(word, Word::Here) || first || with_id.address.is_empty();
         if first && named.spoke {
             with_id.key.clear();
+        }
+        if !named.typed.is_empty() {
+            with_id.typed.clone_from(&named.typed);
         }
         if moves && !named.address.is_empty() {
             with_id.address.clone_from(&named.address);
@@ -996,7 +1006,9 @@ fn add(entries: &mut Vec<Entry>, name: &str, id: &str, route: &Route, gated: boo
     }
     let id = match (called.first(), entries.iter().find(|e| e.id == id)) {
         (Some(one), _) => one.id.clone(),
-        (None, Some(noted)) if typed && noted.removed && noted.name != name => String::new(),
+        // By another name that one is another machine: this is a second host,
+        // or the first address was a mistake.
+        (None, Some(noted)) if typed && noted.name != name => String::new(),
         _ => id.to_owned(),
     };
     let by_id = !id.is_empty() && entries.iter().any(|e| e.id == id);
@@ -1014,6 +1026,7 @@ fn add(entries: &mut Vec<Entry>, name: &str, id: &str, route: &Route, gated: boo
             if entry.removed || !route.address.is_empty() {
                 entry.drop_key();
                 entry.spoke = true;
+                entry.typed.clone_from(&route.address);
             }
             entry.take_in(now);
         }
@@ -1033,6 +1046,11 @@ fn add(entries: &mut Vec<Entry>, name: &str, id: &str, route: &Route, gated: boo
             user: route.user.clone(),
             hearsay: gated && !route.address.is_empty(),
             spoke: typed,
+            typed: if typed {
+                route.address.clone()
+            } else {
+                String::new()
+            },
             at: now,
             let_in: if gated { 0 } else { now },
             ..Entry::default()
@@ -1779,7 +1797,8 @@ fn may_answer_as(
     let Some(known) = entries.iter().find(|e| e.id == id) else {
         return before == id || !ids.values().any(|h| h.id == id);
     };
-    let there = !at.address.is_empty() && known.address == at.address;
+    let is_at = |e: &Entry| !at.address.is_empty() && [&e.address, &e.typed].contains(&&at.address);
+    let there = is_at(known);
     let nowhere = known.address.is_empty();
     // Letter for letter: a host `Beta` or `beta.` may be one that another
     // machine brought here.
@@ -1789,8 +1808,7 @@ fn may_answer_as(
     if before == id {
         return there || nowhere || known.hearsay;
     }
-    let another =
-        |e: &Entry| !e.id.is_empty() && e.id != id && !e.removed && e.address == at.address;
+    let another = |e: &Entry| !e.id.is_empty() && e.id != id && !e.removed && is_at(e);
     there && before.is_empty() && !entries.iter().any(another)
 }
 
@@ -2595,10 +2613,16 @@ mod tests {
         add(&mut mine, "beta", "b1", &route, false).unwrap();
         assert_eq!(mine[0].address, "100.64.0.3");
         assert_eq!(mine[1], out);
-        // A second name given on purpose.
-        let mut mine = vec![entry("hotel", "h1", 10)];
+        // A second name given on purpose is a second host, and does not move
+        // the first.
+        let hotel = Entry {
+            key: "ssh-ed25519 AAAAC3NzaC1lZDI1".into(),
+            ..hotel
+        };
+        let mut mine = vec![hotel.clone()];
         add(&mut mine, "inn", noted, &route, false).unwrap();
-        assert_eq!((mine.len(), mine[0].address.as_str()), (1, "100.64.0.3"));
+        assert_eq!(mine.len(), 2);
+        assert!(mine.contains(&hotel), "{mine:?}");
     }
 
     fn typed(address: &str) -> Route {
@@ -2891,6 +2915,55 @@ mod tests {
         let mut gone = other;
         gone.take_out(20);
         assert!(may(&none, &[beta(), gone]));
+    }
+
+    /// The user typed where beta is at home; it logged in over the VPN, and
+    /// then what it answered at home did not count.
+    #[test]
+    fn a_machine_is_itself_at_the_address_typed_here_too() {
+        let home = "192.168.7.5";
+        let login = Entry {
+            address: String::new(),
+            ..beta()
+        };
+        for known in [vec![], vec![beta()]] {
+            let mut mine = known;
+            add(&mut mine, "beta", "", &typed(home), false).unwrap();
+            merge(&mut mine, std::slice::from_ref(&login), Word::Login("b1"));
+            note_address(&mut mine, "b1", "100.64.0.2", false);
+            assert_eq!((mine.len(), &*mine[0].address), (1, "100.64.0.2"));
+            let may = |host: &str, id: &str, at: &str, entries: &[Entry]| {
+                may_answer_as(host, id, &noted_at(at), &BTreeMap::new(), entries)
+            };
+            assert!(may("beta", "b1", home, &mine));
+            assert!(may("beta", "b1", "100.64.0.2", &mine));
+            assert!(!may("beta", "b1", "100.64.0.66", &mine));
+            // Nor does another one answer there by a name of its own.
+            mine.push(Entry {
+                address: home.into(),
+                ..entry("hotel", "h1", 10)
+            });
+            assert!(!may("box", "h1", home, &mine));
+            // Taken back by its name alone, that is no longer said.
+            mine[0].take_out(20);
+            add(&mut mine, "beta", "", &Route::default(), false).unwrap();
+            assert!(!may("beta", "b1", home, &mine));
+        }
+        // Only what is typed here: nobody else says it.
+        let lie = Entry {
+            typed: "100.64.0.66".into(),
+            ..beta()
+        };
+        for word in [
+            Word::Login("h1"),
+            Word::Login("b1"),
+            Word::Answer("b1"),
+            Word::Paired("h1"),
+        ] {
+            let mut mine = Vec::new();
+            merge(&mut mine, std::slice::from_ref(&lie), word);
+            assert_eq!(mine[0].typed, "");
+        }
     }
 
     #[test]

@@ -283,6 +283,9 @@ address is the one the connection came from or went to, not the one it claims. T
 <li>A machine ssh reaches through a <strong>port of its own or a jump host</strong> (<code>Port</code>, <code>ProxyJump</code> in
   <code>~/.ssh/config</code>) has no address in the register from that: another machine can have the same one. It is
   known by the name you gave it there, and no other machine fills in an address for it.</li>
+<li>An <strong>address you type</strong> with <code>imkr hosts add NAME ADDRESS</code> stays one of that machine, also when it logs in
+  from another one: at home and over the VPN it is the same machine. Typed wrong, type it again: that
+  moves only NAME, not the machine that answered at the wrong one.</li>
 <li><strong>Where a paired machine is</strong> shows in its ssh connection. What it says of its own address does not count,
   and <code>imkr hosts add NAME ADDRESS</code> from there is refused for any address but the one it comes from.</li>
 <li>A <strong>name of your <code>~/.ssh/config</code></strong> is yours: no machine from the register becomes a host here by one, be
