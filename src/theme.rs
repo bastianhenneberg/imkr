@@ -131,18 +131,22 @@ pub fn set(theme: Theme) {
 /// The theme called `name`, falling back to the built-in one when it cannot
 /// be found or read.
 pub fn load(name: &str) -> Theme {
-    let path = match name {
-        BUILTIN => return HONEY,
-        FOLLOW => omarchy_state().join("theme/colors.toml"),
-        name => match theme_dir(name) {
-            Some(dir) => dir.join("colors.toml"),
-            None => return HONEY,
-        },
-    };
-    fs::read_to_string(path)
-        .ok()
+    if name == BUILTIN {
+        return HONEY;
+    }
+    colors_file(name)
+        .and_then(|path| fs::read_to_string(path).ok())
         .and_then(|text| parse(&text))
         .unwrap_or(HONEY)
+}
+
+/// Where the colours of theme `name` are. The built-in one has none of its
+/// own and is drawn on the terminal's, which are the desktop's.
+fn colors_file(name: &str) -> Option<PathBuf> {
+    match name {
+        BUILTIN | FOLLOW => Some(omarchy_state().join("theme/colors.toml")),
+        name => theme_dir(name).map(|dir| dir.join("colors.toml")),
+    }
 }
 
 /// The name of Omarchy's current theme, e.g. `catppuccin`.
@@ -419,6 +423,143 @@ fn distance(a: Color, b: Color) -> Option<f64> {
     Some(((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt())
 }
 
+/// Red, green and blue.
+pub type Rgb = [u8; 3];
+
+/// The colours a terminal has of its own, which programs name by number or
+/// not at all. A program that shows imkr in a window of its own (`embed`)
+/// is that terminal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TerminalColours {
+    pub background: Rgb,
+    pub foreground: Rgb,
+    pub cursor: Rgb,
+    /// Black, red, green, yellow, blue, magenta, cyan and white, then the
+    /// bright ones.
+    pub sixteen: [Rgb; 16],
+}
+
+impl TerminalColours {
+    /// Without a theme: dark, with the background and the foreground that
+    /// programs asking for them are told (`term::Listener`).
+    pub const DARK: Self = Self {
+        background: [0x1e, 0x1e, 0x2e],
+        foreground: [0xcd, 0xd6, 0xf4],
+        cursor: [0xcd, 0xd6, 0xf4],
+        sixteen: [
+            [0x1e, 0x1e, 0x2e],
+            [0xf3, 0x8b, 0xa8],
+            [0xa6, 0xe3, 0xa1],
+            [0xf9, 0xe2, 0xaf],
+            [0x89, 0xb4, 0xfa],
+            [0xf5, 0xc2, 0xe7],
+            [0x94, 0xe2, 0xd5],
+            [0xcd, 0xd6, 0xf4],
+            [0x58, 0x5b, 0x70],
+            [0xf3, 0x8b, 0xa8],
+            [0xa6, 0xe3, 0xa1],
+            [0xf9, 0xe2, 0xaf],
+            [0x89, 0xb4, 0xfa],
+            [0xf5, 0xc2, 0xe7],
+            [0x94, 0xe2, 0xd5],
+            [0xcd, 0xd6, 0xf4],
+        ],
+    };
+
+    /// What Omarchy calls the sixteen in a `colors.toml`, as it hands them
+    /// to the terminals (its `ghostty.conf.tpl`).
+    const NAMES: [&str; 16] = [
+        "background",
+        "red",
+        "green",
+        "yellow",
+        "blue",
+        "magenta",
+        "cyan",
+        "foreground",
+        "muted",
+        "bright_red",
+        "bright_green",
+        "bright_yellow",
+        "bright_blue",
+        "bright_magenta",
+        "bright_cyan",
+        "bright_foreground",
+    ];
+
+    /// Reads an Omarchy `colors.toml`. `None` without a background and a
+    /// foreground: half a theme could leave text that cannot be read. A
+    /// bright colour that is missing is the plain one, any other the
+    /// foreground.
+    fn parse(text: &str) -> Option<Self> {
+        let table: toml::Table = toml::from_str(text).ok()?;
+        let color = |key: &str| match table.get(key)?.as_str().and_then(hex)? {
+            Color::Rgb(red, green, blue) => Some([red, green, blue]),
+            _ => None,
+        };
+        let background = color("background")?;
+        let foreground = color("foreground")?;
+        let mut sixteen = [foreground; 16];
+        for (i, name) in Self::NAMES.iter().enumerate() {
+            sixteen[i] = color(name)
+                .or_else(|| color(name.strip_prefix("bright_")?))
+                .unwrap_or(foreground);
+        }
+        Some(Self {
+            background,
+            foreground,
+            cursor: color("bright_foreground").unwrap_or(foreground),
+            sixteen,
+        })
+    }
+}
+
+/// Keeps a window's colours those of the theme in imkr's settings, also
+/// when the desktop switches its own.
+#[derive(Debug, Default)]
+pub struct FollowedColours {
+    config: crate::seen::Seen,
+    theme: String,
+    file: Option<PathBuf>,
+    colors: crate::seen::Contents,
+    shown: Option<TerminalColours>,
+}
+
+impl FollowedColours {
+    /// The colours to show if they are others than at the last look; always
+    /// some at the first one.
+    pub fn changed(&mut self) -> Option<TerminalColours> {
+        let config = crate::config::path().unwrap_or_default();
+        if self.config.changed(&config) || self.theme.is_empty() {
+            self.theme = crate::config::Config::load().0.theme;
+        }
+        self.changed_in(colors_file(&self.theme))
+    }
+
+    fn changed_in(&mut self, file: Option<PathBuf>) -> Option<TerminalColours> {
+        let elsewhere = file != self.file;
+        if elsewhere {
+            self.colors = crate::seen::Contents::default();
+            self.file = file;
+        }
+        let written = self
+            .file
+            .as_deref()
+            .and_then(|file| self.colors.changed(file));
+        let read = written
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .and_then(|text| TerminalColours::parse(&text));
+        // A file that is gone or half written is one being replaced: what
+        // is shown stays. Only another theme without colours takes it away.
+        let now = match read {
+            Some(colours) => colours,
+            None if elsewhere || self.shown.is_none() => TerminalColours::DARK,
+            None => return None,
+        };
+        (self.shown.replace(now) != Some(now)).then_some(now)
+    }
+}
+
 fn hex(text: &str) -> Option<Color> {
     let digits = text.strip_prefix('#')?;
     if digits.len() != 6 {
@@ -495,6 +636,66 @@ green = "#a6e3a1"
         assert!(!followed.changed_in(&state), "said once");
         crate::seen::rewrite_unnoticed(&colors, "accent = \"#222222\"");
         assert!(followed.changed_in(&state), "other colours");
+    }
+
+    /// The sixteen as Omarchy gives them to Ghostty, so that imkr looks the
+    /// same in its own window. Every shipped theme has all of them.
+    #[test]
+    fn a_terminals_colours_are_the_themes() {
+        let colours = TerminalColours::parse(&text_of("catppuccin")).unwrap();
+        assert_eq!(colours, TerminalColours::DARK);
+        let latte = TerminalColours::parse(&text_of("catppuccin-latte")).unwrap();
+        assert_eq!(latte.background, [0xef, 0xf1, 0xf5]);
+        assert_eq!(latte.sixteen[0], latte.background);
+        assert_eq!(latte.sixteen[7], latte.foreground);
+        assert_eq!(latte.sixteen[8], [0xac, 0xb0, 0xbe], "muted");
+        for (name, text) in omarchy_themes() {
+            let table: toml::Table = toml::from_str(&text).unwrap();
+            for key in TerminalColours::NAMES {
+                assert!(table.contains_key(key), "{name}: {key}");
+            }
+            assert!(TerminalColours::parse(&text).is_some(), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_theme_with_gaps_can_still_be_read() {
+        let few = "background = \"#000000\"\nforeground = \"#eeeeee\"\nred = \"#aa0000\"";
+        let colours = TerminalColours::parse(few).unwrap();
+        assert_eq!(colours.sixteen[9], [0xaa, 0, 0], "bright red is red");
+        assert_eq!(colours.sixteen[2], colours.foreground, "no green");
+        assert_eq!(colours.cursor, colours.foreground);
+        assert_eq!(TerminalColours::parse("background = \"#000000\""), None);
+        assert_eq!(TerminalColours::parse("not toml ["), None);
+    }
+
+    /// A switch of the desktop's theme arrives, the moment its file is not
+    /// there does not.
+    #[test]
+    fn a_windows_colours_follow_the_theme() {
+        let dir = crate::testdir::root().join("theme-window");
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("colors.toml");
+        let text = |ground: &str| format!("background = \"{ground}\"\nforeground = \"#eeeeee\"");
+        let mut followed = FollowedColours::default();
+        let mut look = |file: Option<&PathBuf>| {
+            let now = followed.changed_in(file.cloned())?;
+            Some(now.background)
+        };
+        let none = TerminalColours::DARK.background;
+        assert_eq!(look(Some(&file)), Some(none), "the first look");
+        assert_eq!(look(Some(&file)), None, "no theme yet");
+        fs::write(&file, text("#111111")).unwrap();
+        assert_eq!(look(Some(&file)), Some([0x11; 3]));
+        assert_eq!(look(Some(&file)), None, "said once");
+        fs::remove_file(&file).unwrap();
+        assert_eq!(look(Some(&file)), None, "being replaced");
+        fs::write(&file, "background = \"#22").unwrap();
+        assert_eq!(look(Some(&file)), None, "half written");
+        fs::write(&file, text("#222222")).unwrap();
+        assert_eq!(look(Some(&file)), Some([0x22; 3]));
+        assert_eq!(look(None), Some(none), "a theme that is not installed");
+        assert_eq!(look(Some(&file)), Some([0x22; 3]), "and back");
     }
 
     #[test]
