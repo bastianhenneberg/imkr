@@ -204,6 +204,13 @@ impl Osc52Scanner {
         found
     }
 
+    /// What the copy read in part takes up in the handover.
+    pub fn room(&self) -> usize {
+        self.current
+            .as_deref()
+            .map_or(0, crate::upgrade::as_text::room)
+    }
+
     /// Forgets a copy of more than `most` bytes so far.
     pub fn shorten(&mut self, most: usize) {
         self.current.take_if(|current| current.len() > most);

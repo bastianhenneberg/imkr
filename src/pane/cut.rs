@@ -28,6 +28,12 @@ impl Cut {
         }
     }
 
+    /// What an image command and a copy read in part take up in the
+    /// handover, where they are text.
+    pub fn room(&self) -> usize {
+        self.graphics.room() + self.copies.room()
+    }
+
     /// Keeps at most `most` bytes of an image command and of a copy. Of a
     /// longer one the rest is still known as such and not shown as text.
     pub fn shorten(&mut self, most: usize) {
@@ -41,12 +47,14 @@ impl Cut {
 /// left the rest of its data as text in the pane.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Leftover {
-    #[default]
-    None,
     /// The first read will tell.
     Unknown,
     /// It is the data of an image, which has not ended yet.
     Image,
+    /// Also what a later version may say here: not worth a session.
+    #[default]
+    #[serde(other)]
+    None,
 }
 
 /// So much base64 in one piece is taken for the data of an image before its
@@ -100,20 +108,28 @@ pub struct Begun {
 /// What the bytes so far are the start of.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 enum Within {
-    /// Nothing, or a character.
-    #[default]
-    Text,
-    /// `ESC`, and what may come before the byte that says what it is.
     Escape,
+    /// `ESC` and bytes before the one that says what it is: that one starts
+    /// nothing else then.
+    EscapeIntermediate,
     /// `ESC [`
     Csi,
     /// `ESC ]`
     Osc,
-    /// `ESC P` up to the byte that ends its parameters, and what follows.
+    /// `ESC P`, its parameters, the bytes after them, and after the one that
+    /// ends those its data.
     Dcs,
+    DcsParam,
+    DcsIntermediate,
     DcsData,
+    /// One with parameters as there are none: 0x9c does not end it.
+    DcsIgnored,
     /// `ESC X`, `ESC ^` and `ESC _`
     Ignored,
+    /// Nothing, or a character. Also what a later version may say here.
+    #[default]
+    #[serde(other)]
+    Text,
 }
 
 impl Within {
@@ -124,9 +140,15 @@ impl Within {
             (Self::Escape, b']') => Self::Osc,
             (Self::Escape, b'P') => Self::Dcs,
             (Self::Escape, b'X' | b'^' | b'_') => Self::Ignored,
-            (Self::Dcs, 0x40..=0x7e) => Self::DcsData,
+            (Self::Escape, 0x20..=0x2f) => Self::EscapeIntermediate,
+            (Self::Dcs, 0x30..=0x3f) => Self::DcsParam,
+            (Self::DcsParam, 0x3c..=0x3f) | (Self::DcsIntermediate, 0x30..=0x3f) => {
+                Self::DcsIgnored
+            }
+            (Self::Dcs | Self::DcsParam, 0x20..=0x2f) => Self::DcsIntermediate,
+            (Self::Dcs | Self::DcsParam | Self::DcsIntermediate, 0x40..=0x7e) => Self::DcsData,
             // Its last byte, after those above, or one that breaks it off.
-            (Self::Escape, 0x30..=0x7e)
+            (Self::Escape | Self::EscapeIntermediate, 0x30..=0x7e)
             | (Self::Csi, 0x40..=0x7e)
             | (Self::Osc, 0x07)
             | (Self::DcsData, 0x9c)
@@ -188,10 +210,25 @@ mod tests {
     /// it all, and nothing is left over between sequences.
     #[test]
     fn output_cut_anywhere_goes_on_as_if_it_was_not() {
-        // The second ends with a byte that is no text.
-        for all in [ALL, b"\x1bP1qdata\x9ctext"] {
+        // The second ends with a byte that is no text. The others start
+        // nothing with a byte that would elsewhere, or do not end with one.
+        for all in [
+            ALL,
+            b"\x1bP1qdata\x9ctext",
+            b"\x1b(]text\x1b#[text\x1b(Ptext\x1b _text",
+            b"\x1bP1<2qdata\x9ctext\x1b\\text",
+            b"\x1bP$1qdata\x9ctext\x1b\\text",
+            b"\x1bP?1$qdata\x9ctext",
+        ] {
             cut_anywhere(all);
         }
+    }
+
+    /// What a later version may say is taken for nothing begun.
+    #[test]
+    fn a_state_not_known_here_is_read_as_none() {
+        let text = r#"{"sequence":{"bytes":"","within":"Later"},"leftover":"Later"}"#;
+        assert_eq!(serde_json::from_str::<Cut>(text).unwrap(), Cut::default());
     }
 
     fn cut_anywhere(all: &[u8]) {
@@ -204,6 +241,15 @@ mod tests {
                 slowly.feed(std::slice::from_ref(byte));
             }
             assert_eq!(begun, slowly, "{first}");
+
+            // With nothing begun the next character is one that shows.
+            if begun.bytes().is_empty() {
+                let mut parser = Parser::new(4, 20, 10);
+                parser.process(&all[..first]);
+                parser.process(b"Z");
+                let shown = parser.screen().contents();
+                assert!(shown.contains('Z'), "{first}: {shown:?}");
+            }
 
             // A state without the start of a sequence, as `replay` leaves
             // one: the same up to there, then ended.

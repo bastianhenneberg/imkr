@@ -231,6 +231,26 @@ impl HandoverPane {
     }
 }
 
+/// Keeps what the panes' readers have the start of to `most` bytes in the
+/// file together. A program can have one of them read up to 64 MiB, and as
+/// control characters that is six times as much there.
+pub fn shorten_begun(panes: &mut BTreeMap<PaneId, HandoverPane>, most: usize) {
+    let mut left = most;
+    for (id, pane) in panes {
+        let Some(cut) = &mut pane.cut else { continue };
+        let room = cut.room();
+        if room <= left {
+            left -= room;
+            continue;
+        }
+        eprintln!("update: pane {id} is in the middle of too long a command, it is dropped");
+        cut.shorten(0);
+        if let Some(images) = &mut pane.images {
+            images.drop_unfinished();
+        }
+    }
+}
+
 /// Bytes as a string, one character each: JSON has them as a list of
 /// numbers otherwise, which takes four times the room.
 pub mod as_text {
@@ -243,6 +263,17 @@ pub mod as_text {
 
     pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<u8>, D::Error> {
         String::deserialize(from).map(|text| bytes(&text))
+    }
+
+    /// How long `bytes` get in the file: JSON has six characters for one
+    /// control character.
+    pub fn room(bytes: &[u8]) -> usize {
+        let room = |&b: &u8| match b {
+            0..=0x1f => 6,
+            b'"' | b'\\' | 0x80.. => 2,
+            _ => 1,
+        };
+        bytes.iter().map(room).sum()
     }
 
     /// A character no byte was written as is not worth losing a session for.
@@ -655,10 +686,50 @@ mod tests {
         assert_eq!(graphics.known().len(), 0);
         // The rest of the command is still no text, nor part of an image.
         let mut scanner = pane.cut.clone().unwrap().graphics;
-        assert_eq!(scanner.len(), 0);
+        assert_eq!(scanner.room(), 0);
         let rest = scanner.feed(b"AAAA\x1b\\text");
         let text = crate::graphics::Chunk::Text(b"text".to_vec());
         assert_eq!((rest.len(), rest.last()), (2, Some(&text)));
+    }
+
+    /// What a pane is in the middle of may be as large as all images.
+    #[test]
+    fn what_has_begun_in_all_panes_together_is_bounded() {
+        let mut panes = BTreeMap::new();
+        for id in 0..3 {
+            let mut pane = with_images().panes.remove(&0).unwrap();
+            let cut = pane.cut.as_mut().unwrap();
+            cut.graphics.feed(&vec![1; 10_000]);
+            cut.copies.feed(b"\x1b]52;c;QUJD");
+            panes.insert(id, pane);
+        }
+        let room = panes[&0].cut.as_ref().unwrap().room();
+        let written = |cut: &Option<crate::pane::Cut>| serde_json::to_vec(cut).unwrap().len();
+        let size = written(&panes[&0].cut);
+        assert!((room..room + 400).contains(&size), "{room}, written {size}");
+
+        shorten_begun(&mut panes, 2 * room);
+        let known = |id| {
+            panes[&id]
+                .images
+                .as_ref()
+                .unwrap()
+                .graphics(0, 0)
+                .known()
+                .len()
+        };
+        assert_eq!([0, 1, 2].map(known), [2, 2, 1]);
+        assert!(written(&panes[&1].cut) == size && written(&panes[&2].cut) < 400);
+        // The rest of it is no text, and ends no image.
+        let pane = panes.remove(&2).unwrap();
+        let mut graphics = pane.images.unwrap().graphics(0, 0);
+        for chunk in pane.cut.unwrap().graphics.feed(b"AAAA\x1b\\text") {
+            match chunk {
+                crate::graphics::Chunk::Graphics(body) => drop(graphics.handle(&body, (0, 0))),
+                crate::graphics::Chunk::Text(text) => assert_eq!(text, b"text"),
+            }
+        }
+        assert!(graphics.fresh.is_empty() && graphics.replies.len() == 1);
     }
 
     /// Both ways: this server takes over from 0.21.228, and that one, which

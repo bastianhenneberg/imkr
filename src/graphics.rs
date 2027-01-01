@@ -91,9 +91,9 @@ impl Scanner {
         out
     }
 
-    /// How much of a command has come so far.
-    pub fn len(&self) -> usize {
-        self.pending.len()
+    /// What a command read in part takes up in the handover.
+    pub fn room(&self) -> usize {
+        crate::upgrade::as_text::room(&self.pending)
     }
 
     /// Forgets a command of more than `most` bytes so far, but not that one

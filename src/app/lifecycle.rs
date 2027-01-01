@@ -1065,16 +1065,17 @@ impl App {
             .map(|(graphics, handed)| (&**graphics, handed.history_rows))
             .collect();
         // Commands read in part are as large as the images they bring.
-        let begun = |cut: &crate::pane::Cut| cut.graphics.len();
         let begun: usize = handed
             .iter()
-            .filter_map(|(_, h)| h.cut.as_ref().map(begun))
+            .filter_map(|(_, h)| h.cut.as_ref().map(crate::pane::Cut::room))
             .sum();
         let room = handed::MOST.saturating_sub(begun);
         let (images, left_out) = handed::hand_over(&graphics, room);
         for ((_, pane), images) in handed.iter_mut().zip(images) {
             pane.images = Some(images);
         }
+        drop(handed);
+        upgrade::shorten_begun(panes, handed::MOST);
         if left_out > 0 {
             eprintln!("update: {left_out} images are too much to go along");
         }

@@ -116,9 +116,9 @@
   update after this one. An update from an earlier version in the middle of an image does not leave
   the rest of its data as text in the pane anymore.
 - `imkr update` no longer loses what programs write while it goes on (#2083): up to 21 of 1200 lines
-  were missing after it, in one place or two. Takes effect with the update after this one.
-  An escape sequence or a screen update the program was in the middle of goes on after it, and its
-  rest does not show as text.
+  were missing after it, in one place or two. An escape sequence or a screen update the program was in
+  the middle of goes on after it, and its rest does not show as text. Takes effect with the update
+  after this one.
 - Two panes that send images at the same time no longer mix them up, and an image a program sends
   again under the same id loses its old places, as the kitty graphics protocol has it.
 - An image said to be 65535 columns wide is no longer shown across the whole terminal, and a size of

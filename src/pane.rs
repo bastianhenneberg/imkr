@@ -1122,8 +1122,10 @@ impl Pane {
                                         if let Some(Advance { cols, rows }) = advance {
                                             let down =
                                                 "\n".repeat(usize::from(rows.saturating_sub(1)));
-                                            parser
-                                                .process(format!("{down}\x1b[{cols}C").as_bytes());
+                                            let moves = format!("{down}\x1b[{cols}C");
+                                            // It breaks off what had begun.
+                                            cut.sequence.feed(moves.as_bytes());
+                                            parser.process(moves.as_bytes());
                                         }
                                     }
                                 }
@@ -2679,6 +2681,30 @@ pub(crate) mod tests {
         }
         assert_eq!(watched, b"over");
         assert_eq!(next.rows_text().concat(), "readyover");
+    }
+
+    /// A title broken off by an image is none that goes on after an update.
+    #[test]
+    fn what_an_image_broke_off_does_not_swallow_text_after_a_handover() {
+        let mut pane = ready_pane(
+            r"stty -echo; printf ready; read go
+              printf '\033]0;abc\033_Ga=T,f=24,s=1,v=1;AAAA\033\\'
+              read go; printf text; exec sleep 60",
+        );
+        {
+            let mut graphics = pane.graphics.lock_ok();
+            graphics.enabled = true;
+            graphics.cell = (10, 20);
+        }
+        pane.write(b"\n").unwrap();
+        let start = Instant::now();
+        while pane.graphics.lock_ok().placements.is_empty() {
+            assert!(start.elapsed() < Duration::from_secs(10));
+            thread::sleep(Duration::from_millis(10));
+        }
+        let mut next = taken_over(&mut pane);
+        next.write(b"\n").unwrap();
+        wait_for(&next, "text");
     }
 
     /// A hyperlink opened before an update and closed after it is one.

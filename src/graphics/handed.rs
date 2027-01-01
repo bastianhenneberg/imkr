@@ -194,6 +194,15 @@ impl Handed {
         };
     }
 
+    /// Without the image the program is still sending: some of it is lost.
+    pub fn drop_unfinished(&mut self) {
+        if let Some(unfinished) = self.unfinished.take() {
+            let image = unfinished.image.id;
+            let kept = self.kept.iter().any(|kept| kept.id == image);
+            self.ids.retain(|&(_, id)| kept || id != image);
+        }
+    }
+
     /// The images again, in a pane with `history` rows above its screen
     /// where there were `before`. What was in rows that are gone is not
     /// shown.
