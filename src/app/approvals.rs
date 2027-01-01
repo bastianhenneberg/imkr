@@ -61,6 +61,8 @@ struct Sent {
 pub(super) struct ShownLeave {
     pane: PaneId,
     id: String,
+    /// What its dialog said beside the command (`conversation::beside`).
+    beside: Vec<String>,
     there: There,
 }
 
@@ -247,6 +249,13 @@ impl App {
         (!touched).then_some(asked)
     }
 
+    /// What the dialog in `pane` says beside the command it asks for, if all
+    /// of it is on the screen there.
+    pub(super) fn beside(&self, pane: PaneId) -> Option<Vec<String>> {
+        let asked = self.leave_asked(pane)?;
+        conversation::beside(&asked.asks, &self.panes.get(&pane)?.screen())
+    }
+
     /// Before drawing for `client`: what stood in its inbox counts there, not
     /// what stands in another terminal's.
     pub(super) fn take_leave_of(&mut self, client: &mut super::Client) {
@@ -255,15 +264,17 @@ impl App {
     }
 
     /// Notes that the inbox shows `asked` now, all of it, or none: only what
-    /// stands there can be answered there.
-    pub(super) fn show_leave(&self, asked: Option<&Approval>) {
+    /// stands there can be answered there. What its dialog says `beside` the
+    /// command stands there too: with other words it is a new one to read.
+    pub(super) fn show_leave(&self, asked: Option<(&Approval, Vec<String>)>) {
         let mut shown = self.inbox_leave.borrow_mut();
         let before = shown.take();
-        *shown = asked.map(|asked| {
-            let same = before.filter(|b| b.id == asked.id);
+        *shown = asked.map(|(asked, beside)| {
+            let same = before.filter(|b| b.id == asked.id && b.beside == beside);
             same.unwrap_or_else(|| ShownLeave {
                 pane: asked.pane,
                 id: asked.id.clone(),
+                beside,
                 there: There::Drawn,
             })
         });
@@ -281,6 +292,9 @@ impl App {
         if !read {
             self.inbox_leave.replace(Some(shown));
             return "that came up only just now: read it first, nothing sent".into();
+        }
+        if self.leave_asked(pane).is_some() && self.beside(pane) != Some(shown.beside) {
+            return "its dialog says something else now: read it again, nothing sent".into();
         }
         match self.give_leave(pane, &id, allow) {
             Ok(()) => format!("sent: {}", said(allow)),
@@ -568,9 +582,14 @@ mod tests {
 
     /// Claude Code's dialog for `command`, all there is on the screen.
     fn draw(app: &App, command: &str) {
+        draw_with(app, command, "");
+    }
+
+    /// The same with the rows `warning` between the command and the question.
+    fn draw_with(app: &App, command: &str, warning: &str) {
         let (line, dashes) = ("─".repeat(40), "╌".repeat(40));
         let text = format!(
-            "\x1b[2J\x1b[H{line}\r\n Bash command\r\n{dashes}\r\n {command}\r\n{dashes}\r\n \
+            "\x1b[2J\x1b[H{line}\r\n Bash command\r\n{dashes}\r\n {command}\r\n{dashes}\r\n{warning} \
              Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No\r\n"
         );
         app.panes[&0].show(text.as_bytes());
@@ -907,7 +926,11 @@ mod tests {
         let command = format!("echo {} the-end", "word ".repeat(80));
         let (mut app, _asks) = looked_at("room", &command);
         // (columns, rows): all of it, all but the dialog's options, not all.
-        for (width, height, whole) in [(110, 40, true), (110, 16, true), (60, 14, false)] {
+        for (width, height, whole, keys) in [
+            (110, 40, true, true),
+            (110, 16, true, false),
+            (60, 14, false, false),
+        ] {
             app.panes.get_mut(&0).unwrap().resize(40, 60).unwrap();
             draw(&app, &command);
             let drawn = inbox(&app, width, height);
@@ -915,10 +938,10 @@ mod tests {
             assert_eq!(drawn.contains("the-end"), whole, "{width}:\n{drawn}");
             assert_eq!(
                 drawn.contains("Ctrl+Y allow once ·"),
-                whole,
+                keys,
                 "{width}:\n{drawn}"
             );
-            assert_eq!(app.inbox_leave.borrow().is_some(), whole, "{width}");
+            assert_eq!(app.inbox_leave.borrow().is_some(), keys, "{width}");
         }
         assert!(press(&mut app, 'y').contains("nothing sent"));
         assert_eq!(app.approvals.all().count(), 1);
@@ -1168,5 +1191,52 @@ mod tests {
             }
             drop(one.end);
         }
+    }
+
+    /// Claude Code says so between the command and its options.
+    #[test]
+    fn a_warning_of_the_dialog_is_read_before_a_yes() {
+        let (app, _asks) = looked_at("warning", "touch a");
+        draw_with(&app, "touch a", " This command has an invisible space\r\n");
+        let mut offered = 0;
+        for height in 8..40 {
+            let drawn = inbox(&app, 80, height);
+            let keys = drawn.contains("Ctrl+Y allow once ·");
+            offered += usize::from(keys);
+            let told = ["invisible space", "proceed?", "1. Yes", "2. No"];
+            assert!(
+                !keys || told.iter().all(|row| drawn.contains(row)),
+                "{height}:\n{drawn}"
+            );
+        }
+        assert!(offered > 0, "there is room in a high one");
+    }
+
+    /// A warning that comes up later has not been read yet.
+    #[test]
+    fn a_dialog_that_says_something_new_is_read_again() {
+        let (mut app, mut asks) = looked_at("new-words", "touch a");
+        draw_with(&app, "touch a", " It may not be what it seems\r\n");
+        assert!(press(&mut app, 'y').contains("read it again"));
+        inbox(&app, 110, 40);
+        assert!(press(&mut app, 'y').contains("only just now"));
+        look_on(&app);
+        assert_eq!(press(&mut app, 'y'), "sent: allow once");
+        assert_eq!(told(&mut asks), true);
+    }
+
+    /// Nobody knows what the rows off the screen say.
+    #[test]
+    fn a_dialog_taller_than_its_pane_is_answered_there() {
+        let (app, _asks) = looked_at("tall", "touch aaaaaaaaaaaaaaaaaaaaaaaaaa");
+        let dashes = "╌".repeat(40);
+        let end = format!(
+            "\x1b[2J\x1b[H touch aaaaaaaaaaaaaaaaaaaaaaaaaa\r\n{dashes}\r\n \
+             Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No\r\n"
+        );
+        app.panes[&0].show(end.as_bytes());
+        assert!(app.leave_asked(0).is_some());
+        assert!(!inbox(&app, 110, 40).contains("Ctrl+Y allow once ·"));
+        assert!(app.inbox_leave.borrow().is_none());
     }
 }

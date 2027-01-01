@@ -34,7 +34,7 @@ use serde_json::Value;
 
 pub use asks::{Asks, Room};
 pub use card::card;
-pub use dialog::shown;
+pub use dialog::{beside, shown};
 use held::{Held, Limits};
 pub use live::Live;
 pub use model::{Answer, By, Call, CallState, Entry, NoteKind, What};

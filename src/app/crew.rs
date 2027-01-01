@@ -17,7 +17,7 @@ use crate::protocol::{self, Request};
 use crate::sidebar;
 use crate::theme;
 
-use super::conversation::{last_lines, options_in};
+use super::conversation::last_lines;
 use super::{AgentAt, App, Boss, CrewRow, InboxAt, InboxId, Mode, Place, sat_u16, with_title};
 
 /// The least columns a command to allow is shown in: its keys fit as well.
@@ -763,14 +763,14 @@ impl App {
         let room = usize::from(width.saturating_sub(4));
         let mut tail = fitted(tail, room);
         // A command that can be allowed here stands here whole, then what
-        // its dialog offers in the terminal.
+        // else its dialog says in the terminal.
         let leave = here
-            .and_then(|id| self.leave_asked(id))
+            .and_then(|id| Some((self.leave_asked(id)?, self.beside(id)?)))
             .filter(|_| room >= CARD_WIDTH);
-        let card = leave.map_or(0, |asked| {
+        let card = leave.as_ref().map_or(0, |(asked, beside)| {
             let mut rows = crate::conversation::card(&asked.asks, asked.timeout, room);
             let card = rows.len();
-            rows.extend(fitted(&options_in(&self.panes[&asked.pane]), room));
+            rows.extend(fitted(&beside.join("\n"), room));
             tail = rows;
             card
         });
@@ -806,12 +806,14 @@ impl App {
         }
         // What is asked stands at the top, what it is answered with at the
         // end; so the middle goes, and that it does is said. Of a command
-        // to allow nothing may go: then it cannot be allowed here.
+        // to allow nothing may go, nor of what its dialog says, which may be
+        // a warning: then it cannot be allowed here.
         let rows = usize::from(ask.saturating_sub(2));
         let cut = tail.len() + 1 > rows;
         let kept = rows.saturating_sub(2);
         let first = kept.div_ceil(2).max(card.min(kept));
-        let leave = leave.filter(|_| self.inbox_keys && (!cut || first >= card));
+        let leave = leave.filter(|_| self.inbox_keys && !cut);
+        let keys = leave.is_some();
         self.show_leave(leave);
         let t = theme::current();
         let area = Rect {
@@ -839,7 +841,7 @@ impl App {
             )
         } else if self.inbox_answer.is_empty() {
             Span::styled(
-                if leave.is_some() {
+                if keys {
                     "Ctrl+Y allow once · Ctrl+N deny · Enter go there"
                 } else if card > 0 && !self.inbox_keys {
                     "not from this terminal: Enter goes there, answer it there"

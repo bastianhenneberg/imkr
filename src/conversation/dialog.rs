@@ -7,8 +7,8 @@
 //! tells what is asked.
 
 use super::asks::{AskKind, Asks, Question};
-use crate::agent;
 use crate::term::Parser;
+use crate::{agent, plain};
 
 /// How much of a command has to be in sight when its dialog is taller than
 /// the screen, in characters.
@@ -17,6 +17,8 @@ const ENOUGH: usize = 20;
 const END: usize = 40;
 /// How long a row of one character is that parts a dialog.
 const PARTS: usize = 10;
+/// The first row of Claude Code's dialog for a command.
+const NAME: &str = "Bash command";
 /// The first row of Codex's dialog for a command.
 const CODEX_ASKS: &str = "Would you like to run the following command?";
 
@@ -53,6 +55,41 @@ pub fn shown<'a>(asked: &'a [Asks], screen: &Parser) -> Option<&'a Asks> {
         }
     }
     Some(told)
+}
+
+/// What Claude Code's dialog for the command of `asks` says beside it, each
+/// row written out: its warnings, its question and the options, and what
+/// stands above the command and is not known from `asks`. `None` when it is
+/// not all on `screen`: what is missing might have been a warning.
+pub fn beside(asks: &Asks, screen: &Parser) -> Option<Vec<String>> {
+    let rows = Rows::of(screen);
+    let (top, first, last) = rows.whole()?;
+    // The agent's own words, as far as they stand there in one piece. The
+    // same words once more are not its own.
+    let mut words = bare(asks.title.trim_end_matches('…'));
+    let mut above = rows.rows[top + 1..first].iter().peekable();
+    above.next_if(|row| is_name(row));
+    while let Some(rest) = above
+        .peek()
+        .and_then(|row| Some(words.strip_prefix(&bare(row))?.to_owned()))
+    {
+        words = rest;
+        above.next();
+    }
+    let under = &rows.rows[last + 1..];
+    let told = above.chain(under).filter(|row| !row.trim().is_empty());
+    Some(told.map(|row| plain::visible(row.trim_end())).collect())
+}
+
+/// Whether `row` is the first of Claude Code's dialog for a command, and
+/// says nothing else: `Bash command`, or `Bash command · 1 of 2`.
+fn is_name(row: &str) -> bool {
+    let (name, count) = row.split_once('·').unwrap_or((row, "1 of 1"));
+    let number = |n: &str| n.trim().parse::<u32>().is_ok();
+    name.trim() == NAME
+        && count
+            .split_once(" of ")
+            .is_some_and(|(n, of)| number(n) && number(of))
 }
 
 /// What is on a screen, row by row and as one text.
@@ -135,6 +172,15 @@ impl Rows {
     /// The command that is asked for, by the form of the dialog.
     fn command(&self) -> Option<Command> {
         self.claudes().or_else(|| self.codexs())
+    }
+
+    /// Where Claude Code's dialog is, if it is all here: the full line above
+    /// it, and the dashed ones before and after the command.
+    fn whole(&self) -> Option<(usize, usize, usize)> {
+        let top = self.rows.iter().rposition(|row| is_line(row, '─'))?;
+        let mut dashed = (top + 1..self.rows.len()).filter(|n| is_line(&self.rows[*n], '╌'));
+        let (first, last) = (dashed.next()?, dashed.next()?);
+        dashed.next().is_none().then_some((top, first, last))
     }
 
     /// Claude Code (2.1.341 to 2.1.357): a full line, what for, and the
@@ -573,5 +619,35 @@ mod tests {
         assert_eq!(shown(&city, &drawn(40, 110, said)), None);
         let next = format!("● Which city shall it be?\n{other}");
         assert_eq!(shown(&city, &drawn(12, 36, &next)), None);
+    }
+
+    /// Whatever a dialog says that is not told elsewhere, above the command
+    /// or under it.
+    #[test]
+    fn what_a_dialog_says_beside_its_command_is_told() {
+        let asks = bash("touch a", "Makes a file");
+        let text = dialog("touch a", "Makes a file");
+        let rest = [
+            "Do you want to proceed?",
+            "❯ 1. Yes",
+            "2. No",
+            "esc to cancel",
+        ];
+        let told = |text: &str, rows| {
+            let told = beside(&asks, &drawn(rows, 60, text))?;
+            Some(told.iter().map(|r| r.trim().to_owned()).collect::<Vec<_>>())
+        };
+        assert_eq!(told(&text, 20).unwrap(), rest);
+        let odd = text.replace("Makes a file", "Makes a file\n Outside the sandbox");
+        let odd = odd.replace(" Do you", " An invisible\u{202e} space\n Do you");
+        let all = ["Outside the sandbox", "An invisible\\u{202e} space"];
+        assert_eq!(told(&odd, 20).unwrap(), [&all[..], &rest[..]].concat());
+        // In words the agent used itself, or behind the name.
+        let twice = text.replace("Makes a file", "Makes a file\n Makes a file");
+        assert_eq!(told(&twice, 20).unwrap()[0], "Makes a file");
+        let named = text.replace("1 of 2", "not sandboxed");
+        assert!(told(&named, 20).unwrap()[0].ends_with("· not sandboxed"));
+        // Its first rows are off the screen.
+        assert_eq!(told(&text, 9), None);
     }
 }
