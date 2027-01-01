@@ -1056,26 +1056,24 @@ impl App {
     /// Adds the images to `panes`, which were all handed over: nothing
     /// reads them anymore.
     fn hand_images(&self, panes: &mut BTreeMap<PaneId, upgrade::HandoverPane>) {
+        // Commands read in part are as large as the images they bring.
+        let (room, dropped) = upgrade::shorten_begun(panes, handed::MOST);
         let mut handed: Vec<_> = panes
             .iter_mut()
-            .filter_map(|(id, handed)| Some((self.panes.get(id)?.graphics.lock_ok(), handed)))
+            .filter_map(|(id, pane)| Some((id, self.panes.get(id)?.graphics.lock_ok(), pane)))
             .collect();
-        let graphics: Vec<_> = handed
+        let sources: Vec<_> = handed
             .iter()
-            .map(|(graphics, handed)| (&**graphics, handed.history_rows))
+            .map(|(id, graphics, pane)| handed::Source {
+                graphics,
+                history: pane.history_rows,
+                broken_off: dropped.contains(*id),
+            })
             .collect();
-        // Commands read in part are as large as the images they bring.
-        let begun: usize = handed
-            .iter()
-            .filter_map(|(_, h)| h.cut.as_ref().map(crate::pane::Cut::room))
-            .sum();
-        let room = handed::MOST.saturating_sub(begun);
-        let (images, left_out) = handed::hand_over(&graphics, room);
-        for ((_, pane), images) in handed.iter_mut().zip(images) {
+        let (images, left_out) = handed::hand_over(&sources, room);
+        for ((.., pane), images) in handed.iter_mut().zip(images) {
             pane.images = Some(images);
         }
-        drop(handed);
-        upgrade::shorten_begun(panes, handed::MOST);
         if left_out > 0 {
             eprintln!("update: {left_out} images are too much to go along");
         }
@@ -1542,6 +1540,51 @@ mod tests {
         app.write_clients_out();
         let left: Vec<_> = app.clients.iter().map(|c| c.id).collect();
         assert_eq!(left, [2]);
+    }
+
+    /// A command too long to go along takes no room from the images of the
+    /// other panes: it is dropped.
+    #[test]
+    fn a_command_that_is_dropped_leaves_the_room_to_the_images() {
+        use crate::locks::Recover;
+
+        let (mut app, _rx) = super::App::for_test();
+        let mut handed = std::collections::BTreeMap::new();
+        for id in [1, 2] {
+            let mut pane = super::Pane::spawn(
+                super::Spawn {
+                    id,
+                    rows: 12,
+                    cols: 60,
+                    cwd: None,
+                    command: &["sleep".to_owned(), "60".to_owned()],
+                    socket: std::path::Path::new("/nonexistent/imkr-test.sock"),
+                    accounts: &std::collections::BTreeMap::default(),
+                },
+                app.events.clone(),
+            )
+            .unwrap();
+            pane.graphics.lock_ok().enabled = true;
+            pane.graphics.lock_ok().cell = (10, 20);
+            handed.insert(id, pane.handover().unwrap());
+            app.panes.insert(id, pane);
+        }
+        let image = b"a=T,f=24,s=10,v=20,i=1;AAAA";
+        app.panes[&1].graphics.lock_ok().handle(image, (0, 0));
+        let begun = b"a=t,f=24,s=10,v=20,i=2,m=1;AAAA";
+        app.panes[&2].graphics.lock_ok().handle(begun, (0, 0));
+        // 12 MiB of control characters, six times that in the file.
+        let cut = handed.get_mut(&2).unwrap().cut.as_mut().unwrap();
+        cut.graphics.feed(b"\x1b_G");
+        cut.graphics.feed(&vec![1; 12 << 20]);
+        app.hand_images(&mut handed);
+        assert_eq!(handed[&2].cut.as_ref().unwrap().room(), 0);
+        let known = |id| {
+            let images = handed[&id].images.as_ref().unwrap();
+            images.graphics(0, 0).known().len()
+        };
+        assert_eq!(known(1), 1, "the image of the other pane is gone");
+        assert_eq!(known(2), 0, "an image that cannot be finished goes along");
     }
 
     /// A queue that never runs dry, as from a client whose input never

@@ -4,7 +4,7 @@
 //! and hands over the rest in a file. The shells and agents never notice,
 //! they are still the children of the same process.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::os::fd::{AsRawFd, FromRawFd, RawFd};
@@ -234,10 +234,15 @@ impl HandoverPane {
 
 /// Keeps what the panes' readers have the start of to `most` bytes in the
 /// file together. A program can have one of them read up to 64 MiB, and as
-/// control characters that is six times as much there.
-pub fn shorten_begun(panes: &mut BTreeMap<PaneId, HandoverPane>, most: usize) {
+/// control characters that is six times as much there. The room that is left,
+/// and the panes that lost theirs.
+pub fn shorten_begun(
+    panes: &mut BTreeMap<PaneId, HandoverPane>,
+    most: usize,
+) -> (usize, HashSet<PaneId>) {
     let mut left = most;
-    for (id, pane) in panes {
+    let mut dropped = HashSet::new();
+    for (&id, pane) in panes {
         let Some(cut) = &mut pane.cut else { continue };
         let room = cut.room();
         if room <= left {
@@ -246,10 +251,9 @@ pub fn shorten_begun(panes: &mut BTreeMap<PaneId, HandoverPane>, most: usize) {
         }
         eprintln!("update: pane {id} is in the middle of too long a command, it is dropped");
         cut.shorten(0);
-        if let Some(images) = &mut pane.images {
-            images.drop_unfinished();
-        }
+        dropped.insert(id);
     }
+    (left, dropped)
 }
 
 /// What a pane can go on without: another version may have written it in a
@@ -664,7 +668,14 @@ mod tests {
         for body in ["a=t,i=1,f=24,s=1,v=1;AAAA", "a=t,i=2,f=24,s=1,v=1,m=1;AAAA"] {
             graphics.handle(body.as_bytes(), (0, 0));
         }
-        let images = crate::graphics::handed::hand_over(&[(&graphics, 0)], usize::MAX);
+        let images = crate::graphics::handed::hand_over(
+            &[crate::graphics::handed::Source {
+                graphics: &graphics,
+                history: 0,
+                broken_off: false,
+            }],
+            usize::MAX,
+        );
         let mut cut = crate::pane::Cut::default();
         cut.graphics.feed(b"\x1b_G");
         cut.graphics.feed(&vec![b'A'; MOST_CUT + 1]);
@@ -711,6 +722,7 @@ mod tests {
         let mut panes = BTreeMap::new();
         for id in 0..3 {
             let mut pane = with_images().panes.remove(&0).unwrap();
+            pane.images = None;
             let cut = pane.cut.as_mut().unwrap();
             cut.graphics.feed(&vec![1; 10_000]);
             cut.copies.feed(b"\x1b]52;c;QUJD");
@@ -721,28 +733,13 @@ mod tests {
         let size = written(&panes[&0].cut);
         assert!((room..room + 400).contains(&size), "{room}, written {size}");
 
-        shorten_begun(&mut panes, 2 * room);
-        let known = |id| {
-            panes[&id]
-                .images
-                .as_ref()
-                .unwrap()
-                .graphics(0, 0)
-                .known()
-                .len()
-        };
-        assert_eq!([0, 1, 2].map(known), [2, 2, 1]);
+        let (left, dropped) = shorten_begun(&mut panes, 2 * room + 7);
+        assert_eq!((left, dropped), (7, HashSet::from([2])));
         assert!(written(&panes[&1].cut) == size && written(&panes[&2].cut) < 400);
-        // The rest of it is no text, and ends no image.
-        let pane = panes.remove(&2).unwrap();
-        let mut graphics = pane.images.unwrap().graphics(0, 0);
-        for chunk in pane.cut.unwrap().graphics.feed(b"AAAA\x1b\\text") {
-            match chunk {
-                crate::graphics::Chunk::Graphics(body) => drop(graphics.handle(&body, (0, 0))),
-                crate::graphics::Chunk::Text(text) => assert_eq!(text, b"text"),
-            }
-        }
-        assert!(graphics.fresh.is_empty() && graphics.replies.len() == 1);
+        // The rest of it is no text.
+        let mut scanner = panes.remove(&2).unwrap().cut.unwrap().graphics;
+        let text = crate::graphics::Chunk::Text(b"text".to_vec());
+        assert_eq!(scanner.feed(b"AAAA\x1b\\text").last(), Some(&text));
     }
 
     /// Images another version wrote in a way not known here are not worth a

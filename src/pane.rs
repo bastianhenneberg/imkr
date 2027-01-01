@@ -2628,7 +2628,11 @@ pub(crate) mod tests {
         let next = taken_over_with(&mut pane, |handed| {
             handed.history = "one".into();
             let of_all = crate::graphics::handed::hand_over(
-                &[(&graphics, handed.history_rows)],
+                &[crate::graphics::handed::Source {
+                    graphics: &graphics,
+                    history: handed.history_rows,
+                    broken_off: false,
+                }],
                 crate::graphics::handed::MOST,
             );
             handed.images = of_all.0.into_iter().next();

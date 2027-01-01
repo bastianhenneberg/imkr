@@ -72,10 +72,20 @@ impl Image {
     }
 }
 
-/// The images of `panes`, each given with the rows above its screen, as
-/// many as fit into `most` bytes: what shows on a screen first, then the
-/// newest of each pane. Also how many did not fit.
-pub fn hand_over(panes: &[(&PaneGraphics, usize)], most: usize) -> (Vec<Handed>, usize) {
+/// What `hand_over` takes the images of a pane from.
+#[derive(Clone, Copy)]
+pub struct Source<'a> {
+    pub graphics: &'a PaneGraphics,
+    /// The rows above its screen.
+    pub history: usize,
+    /// Some of the image the program is still sending is lost: it cannot be
+    /// finished.
+    pub broken_off: bool,
+}
+
+/// The images of `panes`, as many as fit into `most` bytes: what shows on a
+/// screen first, then the newest of each pane. Also how many did not fit.
+pub fn hand_over(panes: &[Source], most: usize) -> (Vec<Handed>, usize) {
     let mut room = most;
     let mut left_out = 0;
     let mut take = |len: usize| {
@@ -90,18 +100,22 @@ pub fn hand_over(panes: &[(&PaneGraphics, usize)], most: usize) -> (Vec<Handed>,
     // One the program is still sending cannot be had from it again.
     let unfinished: Vec<_> = panes
         .iter()
-        .map(|(graphics, _)| {
-            let unfinished = graphics.unfinished.as_ref()?;
+        .map(|pane| {
+            let unfinished = pane.graphics.unfinished.as_ref();
+            let unfinished = unfinished.filter(|_| !pane.broken_off)?;
             take(unfinished.transmission.len()).then(|| unfinished.handed())
         })
         .collect();
     let mut images: Vec<_> = panes
         .iter()
         .enumerate()
-        .flat_map(|(pane, (graphics, history))| {
+        .flat_map(|(pane, source)| {
+            let Source {
+                graphics, history, ..
+            } = *source;
             let kept = graphics.kept.iter().rev().enumerate();
             kept.map(move |(age, image)| {
-                let on_screen = |p: &&Placement| p.row + usize::from(p.rows) > *history;
+                let on_screen = |p: &&Placement| p.row + usize::from(p.rows) > history;
                 let places = graphics
                     .placements
                     .iter()
@@ -120,7 +134,7 @@ pub fn hand_over(panes: &[(&PaneGraphics, usize)], most: usize) -> (Vec<Handed>,
     let handed = panes
         .iter()
         .zip(unfinished)
-        .map(|((graphics, _), unfinished)| {
+        .map(|(Source { graphics, .. }, unfinished)| {
             let goes =
                 |image: &Arc<Transmission>| images.iter().any(|(.., i)| Arc::ptr_eq(i, image));
             let kept: Vec<_> = graphics
@@ -194,15 +208,6 @@ impl Handed {
         };
     }
 
-    /// Without the image the program is still sending: some of it is lost.
-    pub fn drop_unfinished(&mut self) {
-        if let Some(unfinished) = self.unfinished.take() {
-            let image = unfinished.image.id;
-            let kept = self.kept.iter().any(|kept| kept.id == image);
-            self.ids.retain(|&(_, id)| kept || id != image);
-        }
-    }
-
     /// The images again, in a pane with `history` rows above its screen
     /// where there were `before`. What was in rows that are gone is not
     /// shown.
@@ -269,7 +274,15 @@ mod tests {
         }
 
         fn handed(&self, most: usize) -> Handed {
-            hand_over(&[(&self.graphics, 0)], most).0.remove(0)
+            hand_over(&[self.source(0)], most).0.remove(0)
+        }
+
+        fn source(&self, history: usize) -> Source<'_> {
+            Source {
+                graphics: &self.graphics,
+                history,
+                broken_off: false,
+            }
         }
 
         /// As the next server has it, through the file.
@@ -364,7 +377,7 @@ mod tests {
         image(&mut shown, 2, 1000, 3); // in the history
         image(&mut shown, 3, 1000, usize::MAX);
         image(&mut shown, 4, 1000, usize::MAX);
-        let graphics = [(&shown.graphics, 10)];
+        let graphics = [shown.source(10)];
         let (all, left_out) = hand_over(&graphics, MOST);
         assert_eq!((all[0].kept.len(), left_out), (4, 0));
         let (some, left_out) = hand_over(&graphics, 2500);
@@ -381,7 +394,7 @@ mod tests {
         assert_eq!(there, [1, 4]);
         // Smaller ones still go where a large one does not fit.
         image(&mut shown, 5, 3 * MAX_PAYLOAD, usize::MAX);
-        let (some, left_out) = hand_over(&[(&shown.graphics, 10)], 2500);
+        let (some, left_out) = hand_over(&[shown.source(10)], 2500);
         assert_eq!((some[0].kept.len(), left_out), (2, 3));
     }
 
@@ -392,9 +405,33 @@ mod tests {
         let (mut one, mut two) = (Shown::new(), Shown::new());
         image(&mut one, 1, 1000, usize::MAX);
         image(&mut two, 1, 1000, 0);
-        let (some, left_out) = hand_over(&[(&one.graphics, 0), (&two.graphics, 0)], 1500);
+        let (some, left_out) = hand_over(&[one.source(0), two.source(0)], 1500);
         let kept: Vec<_> = some.iter().map(|handed| handed.kept.len()).collect();
         assert_eq!((kept, left_out), (vec![0, 1], 1));
+    }
+
+    /// An image whose next part was dropped cannot be finished: it takes no
+    /// room, and the program is told that there is none.
+    #[test]
+    fn an_image_that_cannot_be_finished_takes_no_room() {
+        let (mut one, mut two) = (Shown::new(), Shown::new());
+        image(&mut one, 1, 10, usize::MAX);
+        let begun = format!(
+            "\x1b_Ga=t,i=2,f=24,s=10,v=20,m=1;{}\x1b\\",
+            "A".repeat(1000)
+        );
+        one.feed(begun.as_bytes(), (0, 0));
+        image(&mut two, 1, 1000, 0);
+        let broken = Source {
+            broken_off: true,
+            ..one.source(0)
+        };
+        let (some, left_out) = hand_over(&[broken, two.source(0)], 1500);
+        assert_eq!((some[1].kept.len(), left_out), (1, 0));
+        let mut next = some[0].graphics(0, 0);
+        assert_eq!(next.known().len(), 1);
+        next.handle(b"m=0;AAAA", (0, 0));
+        assert_eq!(next.fresh.len(), 0);
     }
 
     #[test]
