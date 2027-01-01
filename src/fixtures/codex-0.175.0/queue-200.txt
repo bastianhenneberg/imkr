@@ -1,0 +1,40 @@
+
+  >_ OpenAI Codex (v0.175.0)
+     /var/tmp/some-folder/xx/q-xhbsnp1f/work
+  permissions: YOLO mode
+
+
+› MARKER_TOOL_200
+
+
+    ▸ Running sleep 25.0
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+• Working (4s • esc to interrupt) · 1 background terminal running · /ps to view · /stop to close
+
+• Messages to be submitted after next tool call (press esc to interrupt and send immediately)
+  ↳ first follow up
+
+
+› Ask Codex to do anything
+
+  fake default · /var/tmp/some-folder/xx/q-xhbsnp1f/work · MARKER_TOOL_200
+  ← for agents · ? for shortcuts                                                                                                                                               ⚠ 1 warning · f2 to view

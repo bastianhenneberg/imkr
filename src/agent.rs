@@ -375,11 +375,16 @@ const CODEX_RUNS: &str = "esc to interrupt";
 /// interrupt` comes after it, where there is room.
 const CODEX_QUEUES: &str = "tab to queue";
 
+/// What the lists of messages begin with that wait for Codex's turn, sent
+/// with Enter or Tab while it runs. They stand right above its input line.
+const CODEX_WAITING: [&str; 2] = ["• Messages to be", "• Queued follow-up"];
+
 /// Whether Codex's screen says that its turn still runs: in the row right
-/// above its input line (`Working (5s • esc to interrupt)`), or, while an
-/// answer comes in, at the start of the last status row below it. Nowhere
-/// else: the conversation may hold the same words, and so may the
-/// session's title in the status, which is the first prompt.
+/// above its input line (`Working (5s • esc to interrupt)`) and the messages
+/// that wait for the turn, or, while an answer comes in, at the start of the
+/// last status row below it. Nowhere else: the conversation may hold the same
+/// words, and so may the session's title in the status, which is the first
+/// prompt.
 ///
 /// Measured with Codex 0.175 at 30, 48 and 200 columns. Both are gone once
 /// the turn is over or interrupted. While a list (`/`, `@`) or the help (`?`)
@@ -392,16 +397,33 @@ pub fn codex_works(screen: &crate::term::Parser) -> bool {
     let Some(input) = rows.iter().rposition(|r| r == "›" || r.starts_with("› ")) else {
         return false;
     };
-    let above = rows[..input].iter().rev().find(|row| !blank(row));
     let hint = rows[input + 1..]
         .iter()
         .rfind(|row| !blank(row))
         .map_or("", |row| row.trim_start());
     let hint = hint.strip_prefix("← for agents · ").unwrap_or(hint);
-    above.is_some_and(|row| codex_clock(row))
+    above_waiting(&rows[..input]).is_some_and(codex_clock)
         || [CODEX_RUNS, CODEX_QUEUES]
             .iter()
             .any(|runs| hint.starts_with(runs))
+}
+
+/// The last of `rows` with something in it that is none of a list of messages
+/// waiting for Codex's turn (`CODEX_WAITING`).
+fn above_waiting(rows: &[String]) -> Option<&str> {
+    let mut rows = rows.iter().rev().filter(|row| !row.trim().is_empty());
+    loop {
+        let last = rows.next()?;
+        // The rows of a list are indented, as those of an answer are.
+        let first = if last.starts_with(' ') {
+            rows.find(|row| !row.starts_with(' '))?
+        } else {
+            last
+        };
+        if !CODEX_WAITING.iter().any(|list| first.starts_with(list)) {
+            return Some(last);
+        }
+    }
 }
 
 /// Whether `row` is the one in which Codex counts the time of its turn:
@@ -886,6 +908,22 @@ mod tests {
             (
                 "command-200",
                 include_str!("fixtures/codex-0.175.0/command-200.txt"),
+                200,
+            ),
+            // Messages wait for the turn.
+            (
+                "queue-24",
+                include_str!("fixtures/codex-0.175.0/queue-24.txt"),
+                24,
+            ),
+            (
+                "queue-48",
+                include_str!("fixtures/codex-0.175.0/queue-48.txt"),
+                48,
+            ),
+            (
+                "queue-200",
+                include_str!("fixtures/codex-0.175.0/queue-200.txt"),
                 200,
             ),
             // Something not sent stands in the input line.

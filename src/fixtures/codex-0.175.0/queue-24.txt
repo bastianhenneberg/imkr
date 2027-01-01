@@ -1,0 +1,40 @@
+
+  >_ OpenAI Codex (v0.1…
+     /var/tmp/…/work
+  permissions: YOLO mode
+
+
+› MARKER_THINK_24
+
+› first follow up
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+◦ Working (6s • esc to …
+
+• Queued follow-up
+  inputs
+  ↳ second follow up
+    shift+← edit last qu
+
+
+› Ask Codex to do anyth
+
+  fake default · /var/
+  tmp/some-folder/xx/q-
+  xhbsnp1f/work ·…
+  ← for agents ⚠ 1 · f2

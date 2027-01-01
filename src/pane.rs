@@ -292,25 +292,6 @@ pub fn shows_working(screen: &crate::term::Parser) -> bool {
         .is_some_and(|rest| rest.starts_with('…') || rest.starts_with("..."))
 }
 
-/// How far up from the bottom Codex's spinner is looked for: its composer, the
-/// messages queued for the turn and the status rows are below it.
-const CODEX_SPINNER_ROWS: usize = 24;
-
-/// Whether `screen` shows Codex at work: `• Working (3s • esc to interrupt)`,
-/// which it takes away when the turn ends. Where a turn cannot be told to
-/// be this pane's, its hooks say nothing, and what they said before is old.
-fn codex_works(screen: &crate::term::Parser) -> bool {
-    let (_, cols) = screen.size();
-    let rows: Vec<String> = screen.rows(0, cols).collect();
-    let from = rows.len().saturating_sub(CODEX_SPINNER_ROWS);
-    rows[from..].iter().enumerate().any(|(i, row)| {
-        // A narrow pane wraps it.
-        let next = rows[from..].get(i + 1).map_or("", |next| next.trim());
-        (row.starts_with("• ") || row.starts_with("◦ "))
-            && format!("{} {next}", row.trim_end()).contains("s • esc to interrupt)")
-    })
-}
-
 /// What stands in a composer, without its mark.
 fn bare(composer: &str) -> &str {
     composer.strip_prefix('›').unwrap_or(composer).trim()
@@ -1361,7 +1342,7 @@ impl Pane {
             state,
             name.as_deref(),
             || match state {
-                _ if name.as_deref() == Some("codex") => codex_works(&screen),
+                _ if name.as_deref() == Some("codex") => agent::codex_works(&screen),
                 AgentState::Blocked => works_unasked(&screen),
                 _ => shows_working(&screen),
             },
@@ -2476,20 +2457,43 @@ pub(crate) mod tests {
         }
     }
 
-    /// Codex 0.175, wide and in a narrow pane, where it breaks the line.
+    /// Where a turn cannot be told to be this pane's its hooks say nothing, and
+    /// the idle they reported for the one before is old.
     #[test]
-    fn a_codex_at_work_is_known_by_its_spinner() {
-        let works = |text: &str| {
-            let mut screen = crate::term::Parser::new(12, 40, 100);
-            screen.process(text.as_bytes());
-            codex_works(&screen)
-        };
-        assert!(works("• Working (4s • esc to interrupt)\r\n\r\n› \r\n"));
-        assert!(works(
-            "◦ Working (1m 2s •\r\n  esc to interrupt)\r\n\r\n› \r\n"
-        ));
-        assert!(!works("• ACK\r\n\r\n  Worked for 4s\r\n\r\n› \r\n"));
-        assert!(!works("› what is (4s • esc to interrupt)\r\n"));
+    fn a_codex_its_hooks_called_idle_works_while_its_screen_says_so() {
+        for (name, screen, cols, state) in [
+            (
+                "pause",
+                include_str!("fixtures/codex-0.175.0/pause-48.txt"),
+                48,
+                AgentState::Working,
+            ),
+            (
+                "thinking",
+                include_str!("fixtures/codex-0.175.0/thinking-200.txt"),
+                200,
+                AgentState::Working,
+            ),
+            (
+                "queue",
+                include_str!("fixtures/codex-0.175.0/queue-48.txt"),
+                48,
+                AgentState::Working,
+            ),
+            (
+                "done",
+                include_str!("fixtures/codex-0.175.0/done-200.txt"),
+                200,
+                AgentState::Idle,
+            ),
+        ] {
+            let mut pane = codex_pane(&format!("codex-idle-{name}"), &[]);
+            pane.reported = Some(AgentState::Idle);
+            let mut parser = crate::term::Parser::new(40, cols, 0);
+            parser.process(screen.trim_end().replace('\n', "\r\n").as_bytes());
+            *pane.parser.lock_ok() = parser;
+            assert_eq!(pane.agent_state(), Some(state), "{name}");
+        }
     }
 
     /// No hook tells of an open question again while the agent waits.
