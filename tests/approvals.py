@@ -275,12 +275,14 @@ class Client:
         time.sleep(1)
 
     def inbox(self, shows):
-        """Opens the inbox at the agent that shows `shows`."""
+        """Opens the inbox at the agent that shows `shows`.
+
+        With `--host` the machine is its own remote, and each agent stands there up to three times."""
         self.press('Escape')
         time.sleep(.3)
         self.press('C-b', 'i')
         until(lambda: 'Inbox' in self.screen(), 5)
-        for _ in AGENTS:
+        for _ in range(3 * len(AGENTS)):
             if until(lambda: shows in self.screen(), .5):
                 return True
             self.press('Down')
