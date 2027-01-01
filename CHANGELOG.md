@@ -102,8 +102,9 @@
   words, here and in the answers, shows its address before it opens.
 - A command that Claude Code asks leave for can be allowed once or denied from the inbox
   (`Ctrl+B i`, then Ctrl+Y or Ctrl+N), for agents of this session (#764). The keys are there only
-  while the whole command stands in the inbox and exactly its dialog is on the pane's screen;
-  whatever is typed in the pane goes first. `imkr mail` keeps who answered what, and whether the
+  while the whole command and all its dialog says stand in the inbox of a terminal that confirms
+  what it shows, and exactly this dialog is on the pane's screen; whatever is typed in the pane goes
+  first. `imkr mail` keeps who answered what, and whether the
   agent took it. Run `imkr hooks --install` once more for it. Changed files, MCP tools, subagents
   and Codex are answered in the terminal as before, and there is no way to allow anything over
   the socket.

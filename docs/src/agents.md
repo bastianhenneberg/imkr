@@ -881,12 +881,19 @@ version: run `imkr hooks --install` once more, agents started after that use the
 
 imkr never decides by itself, and a key answers only the one request that stands there:
 
-- The command is there from end to end, each row behind a bar, with characters that would hide or
-  turn something around written out. What the agent says it is for is marked as its own words. If
-  the box has no room for all of it, or it was too long to keep, there are no keys.
+- The command is there from end to end. Each line of it begins with `│`, and a row that goes on with
+  the one above with `↪`. Characters that would hide or turn something around are written out, also
+  a blank that is no space to the shell. What the agent says it is for is marked as its own words.
+- What else the dialog says stands below it, such as a warning of Claude Code's that an invisible
+  space can hide what the command does.
+- If the box has no room for all of this, if a part of the dialog is off the pane's screen, or if the
+  command was too long to keep, there are no keys: answer it in the terminal.
 - The dialog on the pane's screen is for exactly this command, checked again when the key is
   pressed. Of two requests for the same command neither can be answered here.
-- It has stood in the inbox for a second: a key meant for what was there before does nothing.
+- It has stood in the inbox of the terminal the key is pressed in for a second, counted from when
+  that terminal confirmed it: a key meant for what was there before does nothing, nor one held down.
+  A terminal that cannot confirm it has no keys: with an older imkr, or with imkr started in an ssh
+  login, where only ssh knows what has arrived. `imkr --host` does confirm it.
 - Nothing went into the pane since it asked, by hand, by `imkr send` or from a phone. Then it is
   being answered there.
 
@@ -906,6 +913,8 @@ allow itself what it asks for. That is a control, not a wall: a program that run
 terminal with imkr in it and press keys there, as it can change Claude Code's settings.
 
 A request waits at most ten minutes, then only its dialog is left. So it is after `imkr update`.
+`claude -p`, which has no dialog, does not wait for imkr at all. What imkr cannot tell: that its
+terminal is tmux shown elsewhere over a slow line, or, with the session on a Mac, an ssh login.
 Checked with Claude Code 2.1.357.
 
 ### Who works for whom
