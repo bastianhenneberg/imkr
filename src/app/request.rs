@@ -399,10 +399,14 @@ impl App {
                 let p = self.panes.get_mut(&pane).ok_or(format!("no pane {pane}"))?;
                 p.reported = state;
                 p.failure = reason;
-                // Said once when it begins to ask; another hook while it
-                // waits says only that it is blocked.
-                if asks.is_some() || state != Some(AgentState::Blocked) {
-                    p.asks = asks;
+                // Said once when it begins to ask. Which of them waits its
+                // dialog says: helper agents ask side by side, one goes on
+                // or the agent itself stops while another waits, and no
+                // hook tells of an answer. So they are kept for the turn.
+                if let Some(asks) = asks {
+                    p.note_asked(asks);
+                } else if state.is_none() || event.as_deref() == Some(PROMPT_EVENT) {
+                    p.asked.clear();
                 }
                 // The agent took an input line: the only proof that what
                 // was typed there really went off. What it took is

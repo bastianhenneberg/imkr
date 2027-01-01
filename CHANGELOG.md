@@ -2,11 +2,13 @@
 
 ## Unreleased
 
-- What a blocked agent asks is told from its hook, whole, in the inbox (`Ctrl+B i`), in the report
-  to its keeper and in `imkr conversation` (#12302): the tool and its command, or the question with
-  its numbered options, also where the pane is too narrow for it. Until now the inbox and the
-  keeper got the end of the screen. That stays for agents without hooks. What
-  was too long to be told whole says how much is missing.
+- What a blocked agent asks is told from its hook in the inbox (`Ctrl+B i`), in the report to its
+  keeper and in `imkr conversation` (#12302): the command it wants to run, or the question with its
+  numbered options, also where the pane is too narrow for it. Until now the inbox and the keeper got
+  the end of the screen. That stays where the dialog on the screen does not prove what is asked:
+  with two helper agents asking at once, `imkr conversation` could name the command of the other
+  one. What is left out says how much it is: a long command keeps its end, and the inbox leaves
+  rows out of the middle of its box, no longer at the top without a word.
 - `GET /api/conversation` and `/api/conversation/live` take `brief=1` for the apps: without tool
   results and changed lines, at most 60 entries at once; `entry=N` gives one of them whole.
 

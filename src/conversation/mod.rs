@@ -14,6 +14,7 @@ mod asks;
 mod calls;
 mod claude;
 mod codex;
+mod dialog;
 mod held;
 mod live;
 mod model;
@@ -29,7 +30,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 
-pub use asks::Asks;
+pub use asks::{Asks, Room};
+pub use dialog::shown;
 use held::{Held, Limits};
 pub use live::Live;
 pub use model::{Answer, By, Call, CallState, Entry, NoteKind, What};

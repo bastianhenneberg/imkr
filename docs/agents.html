@@ -845,8 +845,9 @@ imkr conversation server:api/3 --json    # for programs, on any machine
 <li><code>older</code> says there is more before the first entry: <code>--before</code> with its <code>order</code> gives it. Long
   texts are cut, a tool's early, words only past 256 KB; <code>cut</code> then says how many bytes are left
   out, also of the <code>answer</code>. <code>--entry ORDER</code> gives one entry with its texts whole.</li>
-<li><code>asks</code> is there while the agent waits: for a permission, an answer to its questions with their
-  options, or a word on its plan.</li>
+<li><code>asks</code> is there while the agent waits and its dialog is on the screen: for a permission, an
+  answer to its questions with their options, or a word on its plan. Its <code>cut</code> says how many
+  characters are missing. <code>"state": "blocked"</code> without <code>asks</code>: only the screen knows what it asks.</li>
 <li>What only a newer imkr on another machine knows reads <code>unknown</code>: a <code>kind</code>, a <code>state</code>, a <code>by</code>.</li>
 </ul>
 <p>An agent without hooks, or one that names no transcript (pi), has <code>"source": "screen"</code>, no entries
@@ -856,12 +857,18 @@ transcript changed; one thread of its own reads what was added to it.</p>
 last words from here too.</p>
 <p>A blocked agent's question comes from its hook, the same way for both and for <code>imkr
 conversation</code>: what it wants to use and the command, or the question with its numbered options,
-whole even where the pane is too narrow for it. Characters that would hide something in a command
-or turn it around are written out. Each text is kept up to 2000 characters; what was longer says how
-much is missing, and then only the terminal shows all of it. The note to a keeper is one line, with
-the command marked off and a line break in it written as <code>\n</code>. The inbox shows the end of the screen under a permission, as
-the answers to choose from stand only there. Without a hook, or when the screen shows another
-question by now, it is the screen alone.</p>
+also where the pane is too narrow for it. It is told only when the dialog on the screen proves it:
+the command there is this command from end to end, or the question stands above its options. Two
+helper agents can ask at once, and Esc takes a dialog away without a hook, so what a hook told last
+may not be what a <code>1</code> allows. In any other case, as for an edit or a tool of an MCP server, and
+without a hook, it is the screen alone.</p>
+<p>Characters that would hide something in a command or turn it around are written out, and what else
+changes it (<code>dangerouslyDisableSandbox</code>) stands before it. Each text is kept up to 2000 characters;
+what was longer says how much is missing, and then only the terminal shows all of it. The note to a
+keeper is one line, with the command marked off and a line break in it written as <code>\n</code>. There and
+in the inbox a long command has its beginning and its end, and between them how much is left out.
+The inbox shows the end of the screen under a permission, as the answers to choose from stand only
+there; what its box has no room for is left out of the middle, with the number of rows.</p>
 <p>A transcript holds whatever the agent read, secrets included. Whoever may read a pane may read
 its conversation: your own account, your <a href="machines.html">paired machines</a> and your
 <a href="phone.html">paired phones</a>. It goes to them through ssh or the apps' TLS port like the pane does.</p>

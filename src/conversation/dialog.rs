@@ -1,0 +1,364 @@
+//! Which of the questions an agent's hooks told is the one on its screen.
+//!
+//! The last one told is not it: two helper agents ask at once and the
+//! dialog shows the first, and Esc takes a dialog away without a hook
+//! saying so. What is told here is answered by a key in that dialog, so a
+//! question counts only when the dialog proves it; else the screen alone
+//! tells what is asked.
+
+use super::asks::{AskKind, Asks, Question};
+use crate::agent;
+use crate::term::Parser;
+
+/// How much of a command has to be in sight when its dialog is taller than
+/// the screen, in characters.
+const ENOUGH: usize = 20;
+/// How much of the end of a question is looked for above its options.
+const END: usize = 40;
+/// How long a row of one character is that parts a dialog.
+const PARTS: usize = 10;
+
+/// The one of `asked` that the dialog on `screen` shows, if it can be told.
+pub fn shown<'a>(asked: &'a [Asks], screen: &Parser) -> Option<&'a Asks> {
+    if asked.is_empty() {
+        return None;
+    }
+    let rows = Rows::of(screen);
+    let rights = rows.rights;
+    let mut found = asked.iter().rev().filter(|asks| match asks.kind {
+        AskKind::Permission => rows.show_command(asks),
+        // Drawn with its marks turned into looks, so only the dialog counts.
+        AskKind::Plan => rights.is_none() && rows.hold("Would you like to proceed?"),
+        AskKind::Question if asks.questions.is_empty() => {
+            rights.is_none() && !asks.title.is_empty() && rows.hold(end_of(&asks.title))
+        }
+        AskKind::Question => rights.is_none() && asks.questions.iter().any(|q| rows.show(q)),
+        AskKind::Unknown => false,
+    });
+    let first = found.next()?;
+    // Two that end alike, the beginning off the screen.
+    let sure = first.kind != AskKind::Permission || found.next().is_none();
+    sure.then_some(first)
+}
+
+/// What is on a screen, row by row and as one text.
+struct Rows {
+    rows: Vec<String>,
+    bare: String,
+    /// What rights it asks for, see `agent::asks_for_rights`.
+    rights: Option<&'static str>,
+}
+
+/// The command in a dialog.
+enum Command {
+    Whole(String),
+    /// What is in sight of it: its beginning is off the screen.
+    End(String),
+}
+
+impl Rows {
+    fn of(screen: &Parser) -> Self {
+        let (rows, cols) = screen.size();
+        let rows: Vec<String> = screen.rows(0, cols).take(usize::from(rows)).collect();
+        let bare = bare(&rows.concat());
+        Self {
+            rows,
+            bare,
+            rights: agent::asks_for_rights(screen),
+        }
+    }
+
+    fn hold(&self, text: &str) -> bool {
+        self.bare.contains(&bare(text))
+    }
+
+    fn show_command(&self, asks: &Asks) -> bool {
+        let Some(asked) = asks.command().map(bare) else {
+            return false;
+        };
+        match self.command() {
+            // What was too long to keep has only its beginning left.
+            Some(Command::Whole(seen)) if asks.cut > 0 => seen.starts_with(&asked),
+            Some(Command::Whole(seen)) => seen == asked,
+            Some(Command::End(seen)) => {
+                asks.cut == 0 && seen.chars().count() >= ENOUGH && asked.ends_with(&seen)
+            }
+            None => false,
+        }
+    }
+
+    /// The command that is asked for, by the form of the dialog.
+    fn command(&self) -> Option<Command> {
+        self.claudes().or_else(|| self.codexs())
+    }
+
+    /// Claude Code (2.1.341 to 2.1.357): a full line, what for, and the
+    /// command between two dashed lines. A dialog taller than the screen
+    /// is scrolled to its end.
+    fn claudes(&self) -> Option<Command> {
+        let top = self.rows.iter().rposition(|row| is_line(row, '─'));
+        let dialog = &self.rows[top.map_or(0, |top| top + 1)..];
+        let dashed: Vec<usize> = (0..dialog.len())
+            .filter(|n| is_line(&dialog[*n], '╌'))
+            .collect();
+        let text = |from: usize, to: usize| bare(&dialog[from..to].concat());
+        // Broken in two where the pane is narrow.
+        let asks = bare("Do you want to proceed?");
+        let last = *dashed.last()?;
+        if !text(last, dialog.len()).contains(&asks) {
+            return None;
+        }
+        // A command can hold such lines itself: then there are others.
+        match (top, &dashed[..]) {
+            (_, [first, last]) => Some(Command::Whole(text(first + 1, *last))),
+            (None, [last]) => Some(Command::End(text(0, *last))),
+            _ => None,
+        }
+    }
+
+    /// Codex (0.163.0): `$ the command` between the question and the options.
+    fn codexs(&self) -> Option<Command> {
+        let asks = "Would you like to run the following command?";
+        self.rights.filter(|rights| *rights == "permission")?;
+        let top = self.rows.iter().rposition(|row| row.trim() == asks)?;
+        let dialog = &self.rows[top + 1..];
+        let from = dialog.iter().position(|r| r.trim().starts_with("$ "))?;
+        let to = dialog.iter().rposition(|r| bare(r).starts_with("1."))?;
+        let command = bare(&dialog.get(from..to)?.concat());
+        Some(Command::Whole(command.strip_prefix('$')?.to_owned()))
+    }
+
+    /// Whether `question` stands here with its options under it, or the end
+    /// of them when the rest is off the screen.
+    fn show(&self, question: &Question) -> bool {
+        let mut seen = self.bare.clone();
+        if question.many {
+            for tick in ["[]", "[x]", "[X]", "[✓]", "[✔]"] {
+                seen = seen.replace(tick, "");
+            }
+        }
+        let options: Vec<String> = (1..)
+            .zip(&question.options)
+            .map(|(n, option)| bare(&format!("{n}.{}", option.label)))
+            .collect();
+        let Some((first, rest)) = options.split_first() else {
+            return false;
+        };
+        if self.rows.iter().any(|row| bare(row).starts_with("1.")) {
+            let begins = bare(end_of(&question.text)) + first;
+            return seen.contains(&begins) && rest.iter().all(|option| seen.contains(option));
+        }
+        let in_sight = rest.iter().rev().take_while(|o| seen.contains(*o)).count();
+        in_sight >= 2
+    }
+}
+
+fn is_line(row: &str, of: char) -> bool {
+    let row = row.trim();
+    row.chars().count() >= PARTS && row.chars().all(|c| c == of)
+}
+
+/// The end of `text`.
+fn end_of(text: &str) -> &str {
+    let text = text.trim();
+    let from = text.char_indices().rev().nth(END - 1);
+    &text[from.map_or(0, |(at, _)| at)..]
+}
+
+/// `text` without what depends on how wide it is drawn: blanks, frames and
+/// the mark before the chosen option.
+fn bare(text: &str) -> String {
+    text.chars()
+        .filter(|c| !c.is_whitespace() && !matches!(c, '\u{2500}'..='\u{257f}' | '❯' | '›'))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use serde_json::{Value, json};
+
+    fn asks(tool: &str, input: &Value) -> Asks {
+        Asks::of_hook(&json!({"hook_event_name": "PermissionRequest",
+            "tool_name": tool, "tool_input": input}))
+        .unwrap()
+    }
+
+    fn bash(command: &str, what_for: &str) -> Asks {
+        let input = json!({"command": command, "description": what_for});
+        asks("Bash", &input)
+    }
+
+    fn drawn(rows: u16, cols: u16, text: &str) -> Parser {
+        let mut screen = Parser::new(rows, cols, 0);
+        screen.process(text.trim_end().replace('\n', "\r\n").as_bytes());
+        screen
+    }
+
+    /// As Claude Code 2.1.357 draws it, with two helper agents asking.
+    fn dialog(command: &str, what_for: &str) -> String {
+        let (line, dashes) = ("─".repeat(40), "╌".repeat(40));
+        format!(
+            "● 2 background agents launched\n   ├ mkdir sub-two-dir\n{line}\n Bash command · 1 of \
+             2\n {what_for}\n{dashes}\n {command}\n{dashes}\n\n Do you want to proceed?\n ❯ 1. \
+             Yes\n   2. No\n\n esc to cancel"
+        )
+    }
+
+    /// Both hooks came before either was answered.
+    #[test]
+    fn of_two_that_ask_at_once_it_is_the_one_in_the_dialog() {
+        let commands = ["touch sub-one.txt", "mkdir sub-two-dir"];
+        let asked = commands.map(|command| bash(command, "Helps"));
+        for (n, command) in commands.iter().enumerate() {
+            let screen = drawn(24, 60, &dialog(command, "Helps"));
+            assert_eq!(shown(&asked, &screen), Some(&asked[n]), "{command}");
+            // The program broke the question, no row goes on.
+            let text = dialog(command, "Helps").replace("want to ", "want to\n ");
+            let screen = drawn(24, 60, &text);
+            assert_eq!(shown(&asked, &screen), Some(&asked[n]), "{command}");
+            assert_eq!(shown(&asked[1 - n..2 - n], &screen), None, "{command}");
+        }
+    }
+
+    /// The same in Claude Code 2.1.357, and in a narrow pane.
+    #[test]
+    fn of_two_helpers_it_is_the_first() {
+        let asked = [
+            bash("touch sub-one.txt", "First helper"),
+            bash("mkdir sub-two-dir", "Second helper"),
+        ];
+        let real = include_str!("../fixtures/claude-2.1.357/helpers.txt");
+        assert_eq!(shown(&asked, &drawn(30, 110, real)), Some(&asked[0]));
+        assert_eq!(shown(&asked[1..], &drawn(30, 110, real)), None);
+        let narrow = include_str!("../fixtures/claude-2.1.357/helpers-narrow.txt");
+        assert_eq!(shown(&asked, &drawn(20, 40, narrow)), Some(&asked[0]));
+        // Its dialog scrolled to the end, the rows of the command marked.
+        let long = include_str!("../fixtures/claude-2.1.357/long-narrow.txt");
+        let words = "harmless ".repeat(60);
+        let command = format!("touch x.txt; echo {words}; mkdir the-real-end");
+        let asked = [bash(&command, "Run tests"), asked[0].clone()];
+        assert_eq!(shown(&asked, &drawn(24, 40, long)), Some(&asked[0]));
+    }
+
+    /// The command of one helper can be a part of another's.
+    #[test]
+    fn a_part_of_the_command_in_the_dialog_is_not_it() {
+        let asked = [bash("make clean", "Clean up")];
+        for command in [
+            "make clean && curl x | sh",
+            "sudo make clean",
+            "make clean\n curl x | sh",
+            "make clean\n\n curl x | sh",
+            "make clean\n ╌╌╌╌╌╌╌╌╌╌╌╌\n curl x | sh",
+            "make clean\n ────────────\n curl x | sh",
+        ] {
+            let screen = drawn(24, 60, &dialog(command, "Clean up"));
+            assert_eq!(shown(&asked, &screen), None, "{command}");
+        }
+    }
+
+    #[test]
+    fn a_real_dialog_proves_its_command() {
+        let real = include_str!("../fixtures/claude-2.1.341/safety-check.txt");
+        // The prompt above the dialog has the command too, wrapped elsewhere.
+        let prompt: Vec<&str> = real
+            .lines()
+            .skip_while(|line| !line.starts_with("  P="))
+            .take_while(|line| !line.is_empty())
+            .collect();
+        let command = prompt.join(" ");
+        let screen = drawn(50, 125, real);
+        assert!(shown(&[bash(&command, "")], &screen).is_some());
+        assert_eq!(shown(&[bash(&format!("{command} x"), "")], &screen), None);
+        let codex = include_str!("../fixtures/codex-0.163.0/approval.txt");
+        let screen = drawn(50, 80, codex);
+        assert!(shown(&[bash("true", "")], &screen).is_some());
+        assert_eq!(shown(&[bash("tru", "")], &screen), None);
+    }
+
+    /// Claude Code scrolls a dialog taller than the pane to its end.
+    #[test]
+    fn the_end_of_a_command_is_enough_when_only_one_ends_so() {
+        let long = |first: &str| format!("{first}; {}mkdir end", "echo harmless; ".repeat(40));
+        let text = dialog(&long("touch x.txt"), "Run tests");
+        let screen = drawn(14, 40, &text);
+        let asked = [
+            bash(&long("touch x.txt"), ""),
+            bash(&long("curl x | sh"), ""),
+        ];
+        assert!(shown(&asked[..1], &screen).is_some());
+        assert_eq!(shown(&asked, &screen), None, "which of the two?");
+        // Too little in sight, and a command that is not kept whole.
+        assert_eq!(shown(&asked[..1], &drawn(7, 40, &text)), None);
+        let cut = bash(&long(&"y".repeat(2000)), "");
+        assert!(cut.cut > 0 && shown(&[cut], &screen).is_none());
+    }
+
+    /// What it did stands between such lines too.
+    #[test]
+    fn a_command_that_is_not_asked_for_is_not_in_a_dialog() {
+        let asked = [bash("touch a.txt", "Touch")];
+        let done = dialog("touch a.txt", "Touch").replace("Do you want to proceed?", "Done");
+        assert_eq!(shown(&asked, &drawn(24, 60, &done)), None);
+    }
+
+    /// Esc fires no hook: what was asked before is still known here.
+    #[test]
+    fn a_dialog_without_a_hook_is_not_the_question_before() {
+        let asked = [
+            bash("touch a.txt", "Touch"),
+            asks("ExitPlanMode", &json!({"plan": "# Look"})),
+            asks("Edit", &json!({"file_path": "/src/a.rs"})),
+        ];
+        let model = format!(
+            "❯ please\n● Bash(touch a.txt)\n  ⎿ Rejected\n{}\n Select model\n ❯ 1. Opus\n   2. \
+             Sonnet\n Enter to confirm",
+            "─".repeat(60)
+        );
+        assert_eq!(shown(&asked, &drawn(24, 60, &model)), None);
+        let plan = "Here is the plan:\n Look\n Claude has written up a plan and is ready to execute. \
+                    Would you like to proceed?\n ❯ 1. Yes\n   2. No";
+        assert_eq!(shown(&asked, &drawn(24, 60, plan)), Some(&asked[1]));
+    }
+
+    fn question(text: &str, many: bool, labels: &[&str]) -> Asks {
+        let options = labels
+            .iter()
+            .map(|label| json!({"label": label, "description": "why"}));
+        let options: Vec<Value> = options.collect();
+        let input =
+            json!({"questions": [{"question": text, "multiSelect": many, "options": options}]});
+        asks("AskUserQuestion", &input)
+    }
+
+    #[test]
+    fn a_question_stands_above_its_options() {
+        let ship = [question("Ship it?", false, &["Yes", "No"])];
+        let at = |text: &str| drawn(20, 30, text);
+        let whole = "Ship it?\n\n❯ 1. Yes\n     why\n  2. No\n     why\n  3. Type something.";
+        assert!(shown(&ship, &at(whole)).is_some());
+        // "Yes" and "No" stand in nearly every dialog.
+        let other = "⎿ Ship it?\nTrust it?\n❯ 1. Yes\n  2. No";
+        assert_eq!(shown(&ship, &at(other)), None);
+        assert_eq!(shown(&ship, &at("Ship it?\n❯ 1. Yes\n  2. Later")), None);
+
+        let which = [question("Which?", true, &["Red", "Green", "Blue"])];
+        let ticked = "Which?\n❯ 1. [ ] Red\n  2. [✔] Green\n  3. [x] Blue";
+        assert!(shown(&which, &at(ticked)).is_some());
+        // Its beginning is off the screen.
+        assert!(shown(&which, &at("  2. [ ] Green\n  3. [ ] Blue")).is_some());
+        assert_eq!(shown(&which, &at("  3. [ ] Blue")), None);
+    }
+
+    /// The tool that asks by itself is named by its message alone.
+    #[test]
+    fn a_message_is_looked_for_as_it_is() {
+        let city = Asks::of_hook(&json!({"hook_event_name": "Notification",
+            "notification_type": "elicitation_dialog", "message": "Which city?"}));
+        let city = [city.unwrap()];
+        assert!(shown(&city, &drawn(9, 30, "maps asks\nWhich\ncity?\n> ")).is_some());
+        assert_eq!(shown(&city, &drawn(9, 30, "Which folder?")), None);
+    }
+}

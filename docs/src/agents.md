@@ -767,8 +767,9 @@ With `--json` the answer is one object:
 - `older` says there is more before the first entry: `--before` with its `order` gives it. Long
   texts are cut, a tool's early, words only past 256 KB; `cut` then says how many bytes are left
   out, also of the `answer`. `--entry ORDER` gives one entry with its texts whole.
-- `asks` is there while the agent waits: for a permission, an answer to its questions with their
-  options, or a word on its plan.
+- `asks` is there while the agent waits and its dialog is on the screen: for a permission, an
+  answer to its questions with their options, or a word on its plan. Its `cut` says how many
+  characters are missing. `"state": "blocked"` without `asks`: only the screen knows what it asks.
 - What only a newer imkr on another machine knows reads `unknown`: a `kind`, a `state`, a `by`.
 
 An agent without hooks, or one that names no transcript (pi), has `"source": "screen"`, no entries
@@ -780,12 +781,19 @@ last words from here too.
 
 A blocked agent's question comes from its hook, the same way for both and for `imkr
 conversation`: what it wants to use and the command, or the question with its numbered options,
-whole even where the pane is too narrow for it. Characters that would hide something in a command
-or turn it around are written out. Each text is kept up to 2000 characters; what was longer says how
-much is missing, and then only the terminal shows all of it. The note to a keeper is one line, with
-the command marked off and a line break in it written as `\n`. The inbox shows the end of the screen under a permission, as
-the answers to choose from stand only there. Without a hook, or when the screen shows another
-question by now, it is the screen alone.
+also where the pane is too narrow for it. It is told only when the dialog on the screen proves it:
+the command there is this command from end to end, or the question stands above its options. Two
+helper agents can ask at once, and Esc takes a dialog away without a hook, so what a hook told last
+may not be what a `1` allows. In any other case, as for an edit or a tool of an MCP server, and
+without a hook, it is the screen alone.
+
+Characters that would hide something in a command or turn it around are written out, and what else
+changes it (`dangerouslyDisableSandbox`) stands before it. Each text is kept up to 2000 characters;
+what was longer says how much is missing, and then only the terminal shows all of it. The note to a
+keeper is one line, with the command marked off and a line break in it written as `\n`. There and
+in the inbox a long command has its beginning and its end, and between them how much is left out.
+The inbox shows the end of the screen under a permission, as the answers to choose from stand only
+there; what its box has no room for is left out of the middle, with the number of rows.
 
 A transcript holds whatever the agent read, secrets included. Whoever may read a pane may read
 its conversation: your own account, your [paired machines](machines.md) and your

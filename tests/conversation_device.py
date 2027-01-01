@@ -8,6 +8,7 @@ and a real `imkr remote`. Run after
 The world and the fake agent are those of tests/conversation.py. Each case
 prints PASS or FAIL; exit status 1 when any failed.
 """
+import base64
 import json
 import signal
 import socket
@@ -119,7 +120,13 @@ def run(binary, core):
             tell('ASK about two')
             asks = until(lambda: ask().get('asks'))
             check('a question arrives with its command', asks == {'tool': 'Bash', 'input': 'rm -r build'}, asks)
-            tell('please build three')
+            # Nothing but the user's own keys gets past a question for rights.
+            tap = subprocess.Popen([binary, 'tap', f'bee/{pane}'], env=env, text=True,
+                                   stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
+            children.append(tap)
+            keys = base64.b64encode(b'please build three\r').decode()
+            tap.stdin.write(json.dumps({'input': keys}) + '\n')
+            tap.stdin.flush()
             three = until(lambda: shows('three')) or ask()
             check('and goes when it is answered', three.get('asks') is None
                   and texts(three, 'prompt')[:1] == ['old prompt 0'], three.get('asks'))

@@ -220,6 +220,9 @@ fn input_box_in(text: &[String]) -> Option<(usize, usize, String)> {
     })
 }
 
+/// How many questions of a turn are kept: more than ever wait at once.
+const ASKED_KEPT: usize = 16;
+
 /// How much of what an agent last said `last_said` passes on.
 const LAST_SAID: usize = 240;
 
@@ -464,8 +467,9 @@ pub struct Pane {
     pub transcript: Option<PathBuf>,
     pub conversation: Live,
     meta: Option<crate::agent::Meta>,
-    /// What the agent waits for the user to say, from its hooks.
-    pub asks: Option<Asks>,
+    /// What its agent asked in this turn, by its hooks, the last one last;
+    /// `conversation::shown` has the one that waits.
+    pub asked: Vec<Asks>,
     /// A name the user gave the pane, shown instead of the program.
     pub name: Option<String>,
     /// Whether the question on the screen was answered: input came while it
@@ -788,7 +792,7 @@ impl Pane {
         let mut pane = Self::start(id, size, Box::new(master), child, &before, events)?;
         pane.reported = from.reported;
         pane.failure.clone_from(&from.failure);
-        pane.asks.clone_from(&from.asks);
+        pane.asked = from.asked();
         pane.transcript.clone_from(&from.transcript);
         pane.turns = from.turns;
         pane.failed_turn = from.failed_turn;
@@ -841,7 +845,8 @@ impl Pane {
             screen,
             reported: self.reported,
             failure: self.failure.clone(),
-            asks: self.asks.clone(),
+            asks: None,
+            asked: self.asked.clone(),
             transcript: self.transcript.clone(),
             turns: self.turns,
             failed_turn: self.failed_turn,
@@ -883,7 +888,7 @@ impl Pane {
             transcript: None,
             conversation: Live::default(),
             meta: None,
-            asks: None,
+            asked: Vec::new(),
             name: None,
             answered: Cell::new(false),
             prompts: 0,
@@ -1834,7 +1839,15 @@ impl Pane {
         self.transcript = None;
         self.conversation = Live::default();
         self.meta = None;
-        self.asks = None;
+        self.asked.clear();
+    }
+
+    /// Notes what a hook of its agent says it asks, the last one last.
+    pub fn note_asked(&mut self, asks: Asks) {
+        self.asked.retain(|known| *known != asks);
+        self.asked.push(asks);
+        let over = self.asked.len().saturating_sub(ASKED_KEPT);
+        self.asked.drain(..over);
     }
 
     /// What the agent's transcript told last.
@@ -2239,17 +2252,25 @@ mod tests {
             tool: "Bash".into(),
             ..Asks::default()
         };
-        pane.asks = Some(asks.clone());
+        pane.asked = vec![asks.clone()];
         pane.stop_reading();
         let handed = serde_json::to_value(pane.handover().unwrap()).unwrap();
         // A server from before says nothing of it.
         let mut before = handed.clone();
-        before.as_object_mut().unwrap().remove("asks");
+        before.as_object_mut().unwrap().remove("asked");
         let taken = |handed| {
             let handed: crate::upgrade::HandoverPane = serde_json::from_value(handed).unwrap();
-            handed.asks
+            handed.asked()
         };
-        assert_eq!((taken(handed), taken(before)), (Some(asks), None));
+        assert_eq!((taken(handed), taken(before.clone())), (vec![asks], vec![]));
+        // 0.21.228 has one, and does not say when it cut it: then the
+        // screen alone tells.
+        let mut told = |length: usize| {
+            before["asks"] = serde_json::json!({"kind": "permission", "tool": "Bash",
+                "title": "Test", "input": "x".repeat(length)});
+            taken(before.clone()).len()
+        };
+        assert_eq!((told(1999), told(2000)), (1, 0));
     }
 
     /// A phone's size holds the pane while its lease lasts; two phones
