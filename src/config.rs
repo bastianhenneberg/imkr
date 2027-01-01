@@ -954,7 +954,7 @@ pub fn begun_anew(text: &str) -> bool {
 /// Writes the settings file at `path` through a new one beside it: a crash on
 /// the way leaves the old one, never an empty one, which reads like a config
 /// whose settings were all taken out (#2093). A link into the user's dotfiles
-/// stays a link, and the file keeps its mode and group. One that may not be
+/// stays a link, and the file keeps its mode, owner and group. One that may not be
 /// written is an error, as the rename alone would not ask; one that may, in a
 /// folder that may not, is written as it stands.
 pub fn replace(path: &Path, text: &str) -> Result<()> {
@@ -1023,6 +1023,10 @@ fn replace_beside(target: &Path, old: Option<&fs::Metadata>, text: &str) -> std:
         .unwrap_or_else(|| Err(ErrorKind::AlreadyExists.into()))?;
     let written = (|| {
         if let Some(old) = old {
+            // Only root may give it back; anyone else writes into the old one.
+            if file.metadata()?.uid() != old.uid() {
+                fchown(&file, Some(old.uid()), None)?;
+            }
             let same_group =
                 file.metadata()?.gid() == old.gid() || fchown(&file, None, Some(old.gid())).is_ok();
             // What the old group might read is not for another one.
