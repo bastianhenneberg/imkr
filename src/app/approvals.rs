@@ -849,6 +849,38 @@ mod tests {
         (app, hook)
     }
 
+    /// What a phone types in a conversation is refused while the dialog
+    /// stands, and leaves the request to the inbox. What goes in all the same
+    /// takes the request back.
+    #[test]
+    fn a_key_refused_in_a_conversation_leaves_the_request_open() {
+        for (no_dialog, stays) in [(true, true), (false, false)] {
+            let (mut app, mut hook) = looked_at(&format!("talk-{no_dialog}"), "touch one");
+            let typed = app.request(Request::Send {
+                pane: 0,
+                text: "1".into(),
+                enter: false,
+                guard: false,
+                clear: false,
+                no_rights: false,
+                no_dialog,
+                from: None,
+            });
+            assert_eq!(typed.is_err(), no_dialog);
+            assert_eq!(app.panes[&0].touched().is_none(), stays);
+            inbox(&app, 110, 40);
+            look_on(&app);
+            app.inbox_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL), 0);
+            hook.set_read_timeout(Some(Duration::from_millis(300)))
+                .unwrap();
+            let allowed = matches!(
+                ServerMsg::read_from(&mut hook),
+                Ok(Some(ServerMsg::Reply(Ok(reply)))) if reply["allow"] == true
+            );
+            assert_eq!(allowed, stays, "no_dialog {no_dialog}");
+        }
+    }
+
     fn look_on(app: &App) {
         if let Some(shown) = app.inbox_leave.borrow_mut().as_mut() {
             shown.there = There::Since(Instant::now().checked_sub(LOOKED_AT).unwrap());
