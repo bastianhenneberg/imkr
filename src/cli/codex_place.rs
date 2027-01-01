@@ -221,9 +221,26 @@ fn needs_no_pane(args: &[String]) -> bool {
                 "ls",
                 ..
             ] | ["checkpoints", "ls" | "diff", ..]
+                | ["plugin" | "template", "ls"]
+                | ["boot" | "screen", "status"]
+                | ["hosts", "vpn" | "tailnet"]
+                | ["share", "--json"]
                 | ["account" | "accounts", "ls" | "usage", ..]
                 | ["tmux", "-V"]
-                | ["account" | "accounts" | "hosts" | "archive" | "checkpoints"]
+                // Bare these only show.
+                | [
+                    "account"
+                        | "accounts"
+                        | "hosts"
+                        | "archive"
+                        | "checkpoints"
+                        | "wabe"
+                        | "plugins"
+                        | "plugin"
+                        | "outbox"
+                        | "share"
+                        | "boot"
+                ]
         )
 }
 
@@ -684,6 +701,15 @@ mod tests {
             "checkpoints",
             "checkpoints ls",
             "checkpoints diff 2 -- src",
+            "wabe",
+            "plugins",
+            "plugin ls",
+            "template ls",
+            "boot status",
+            "hosts vpn",
+            "outbox",
+            "share --json",
+            "screen status",
         ] {
             assert!(goes_on(line), "{line}");
         }
@@ -704,6 +730,13 @@ mod tests {
             "account switch claude:b",
             "run make",
             "checkpoints restore 2 --yes",
+            "wabe install",
+            "plugin add owner/repo",
+            "template start api",
+            "boot run",
+            "hosts add box",
+            "outbox take box",
+            "share unset",
         ] {
             assert!(!goes_on(line), "{line}");
         }
