@@ -2380,11 +2380,18 @@ pub(crate) mod tests {
             next.concat()
         );
         let pane = ready_pane_of(codex.to_str().unwrap(), &script);
+        // It writes line by line, and puts the cursor there last.
+        let start = Instant::now();
+        while pane.screen().cursor_position() != (0, column - 1) {
+            assert!(start.elapsed().as_secs() < 10, "never drew itself");
+            thread::sleep(Duration::from_millis(10));
+        }
         assert!(pane.shows_codex());
         pane
     }
 
-    /// Writes an Enter and waits until the pane shows `next`.
+    /// Writes an Enter and waits until the pane shows `next`, the last of
+    /// what it draws.
     fn enter_shows(pane: &mut Pane, next: &str) {
         pane.write(b"\r").unwrap();
         let start = Instant::now();
@@ -2418,14 +2425,14 @@ pub(crate) mod tests {
                 "opened",
             ],
         );
-        enter_shows(&mut pane, "Run it?");
+        enter_shows(&mut pane, "esc to cancel");
         let group = pane.foreground_pid().unwrap();
         assert!(pane.codex.has_sent(group, "ready go", false));
         assert!(!pane.codex.has_sent(group, "something else", false));
         known(&mut pane);
         let own = |pane: &Pane| pane.codex.is_own(group, &["S".to_owned()], Some("T"));
         assert!(own(&pane));
-        enter_shows(&mut pane, "Agents");
+        enter_shows(&mut pane, "other session");
         assert!(own(&pane) && pane.takes_mail, "a dialog's answer left it");
         enter_shows(&mut pane, "opened");
         assert!(!own(&pane));
