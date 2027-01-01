@@ -460,20 +460,21 @@ pub fn cli(args: &[String]) -> Result<()> {
             }
             let id = parse_id(&rest.remove(0))?;
             let open = crate::cli::take_flag(&mut rest, "--open");
-            let mut by = crate::cli::take_value(&mut rest, "--by")?;
+            let by = crate::cli::take_value(&mut rest, "--by")?;
             if by.is_some() {
                 crate::cli::refuse_as_the_user("--by")?;
             }
             // Through the gate never without: the keeper hears whose it is.
-            if by.is_some() || crate::cli::gated_name().is_some() {
-                by = Some(crate::cli::said_on(by)?);
-            }
+            let by = match by {
+                None if crate::cli::gated_name().is_none() => None,
+                by => Some(crate::cli::said_on(by)?),
+            };
             let answer = text_of(&mut rest)?;
             match by {
                 // From a phone, through `imkr remote` on another machine:
                 // the keeper here learns of it.
                 Some(by) => {
-                    answer_and_tell(&file, id, &answer, now, &Origin::Device(by), |note| {
+                    answer_and_tell(&file, id, &answer, now, &by, |note| {
                         tell_keeper(&session, note);
                     })?;
                 }
@@ -580,18 +581,34 @@ pub enum Origin {
     Dialog(String),
     /// On a paired device, by its name.
     Device(String),
+    /// On another machine, let in through the gate, by the name known here.
+    Machine(String),
 }
 
 impl Origin {
-    /// The dialog on this machine.
-    pub fn here() -> Origin {
-        Origin::Dialog(crate::protocol::machine_name())
+    /// The dialog on this machine; of another one that shows it through the
+    /// gate, an error if that one speaks for no user.
+    pub fn here() -> Result<Origin> {
+        Ok(match crate::cli::gated_name() {
+            Some(name) => Origin::Machine(name?),
+            None => Origin::Dialog(crate::protocol::machine_name()),
+        })
+    }
+
+    /// The user there, as the sender of a message. A machine never reads like
+    /// a device: each calls itself what it likes.
+    pub fn user(&self) -> String {
+        match self {
+            Origin::Dialog(machine) | Origin::Machine(machine) => format!("the user at {machine}"),
+            Origin::Device(name) => crate::heard::user_on(name),
+        }
     }
 
     fn said(&self) -> String {
         match self {
             Origin::Dialog(machine) => format!("dialog in the terminal on {machine}"),
             Origin::Device(name) => format!("paired device {name}"),
+            Origin::Machine(_) => self.user(),
         }
     }
 }
@@ -620,6 +637,7 @@ pub fn answer_and_tell(
     let by = match origin {
         Origin::Dialog(machine) => format!("terminal on {machine}"),
         Origin::Device(name) => name.clone(),
+        Origin::Machine(_) => origin.user(),
     };
     change(file, |board| board.answer_open(id, answer, at, Some(&by)))?;
     tell(keeper_note(id, origin, answer));

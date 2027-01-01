@@ -196,8 +196,8 @@ did not write; imkr's own all start with `restrict,pty,command=`.
 A paired machine speaks for its agents and for the user sitting at it, for nobody else: `--from` takes
 an address (`claude@laptop:api/0`) or `"the user at …"` with that machine's own name, no other words,
 and without `--from` the message is from that user too. An answer on the board (`imkr answer reply`,
-`imkr question answer`) is from that user as well; one you give on a phone names both, `the user on
-Pixel 9, through laptop`. After you renamed the machine, until this one hears of it, the message comes
+`imkr question answer`) is from that user as well; one you give on a phone names both, `the user at
+laptop, on Pixel 9`. After you renamed the machine, until this one hears of it, the message comes
 under the name known here. It is not passed on to a third machine, which would take it for the word of
 the user here. From the outbox a machine gets only what is held for it.
 
@@ -206,14 +206,16 @@ by this one's name: give one of them another `name` in its config. A name also s
 first known by it here: any paired machine can say that another one is gone or has a new name, so that
 alone does not free the old one. What frees it is `imkr hosts rm` on this machine, or pairing the new
 one with it, so after installing a machine anew do one of the two on every machine where it is to speak
-for you again; a removal that only came with the register is not enough. The name of a host here counts as
-taken too, also while that host has not answered yet; one you added without an address, where ssh does
-not know the name either, goes to the machine of that name in the register if there is only one. A
-machine that says itself that it has a new name frees its old one. A machine you installed anew is a new one with its old name. The refusal and `imkr hosts` name
-the ids of both; take the old one out with `imkr hosts rm ID` (by its name, both go). A name with characters that do not show, with signs such as `]` or `:`, or with letters
-outside the Latin alphabet, some of which look just like Latin ones, speaks for no user either. The
-agents of such a machine still can write to yours. It also gets nothing out of the outbox here, as what
-is held there is held under a name; `imkr msg` says so when it puts a message there.
+for you again; a removal that only came with the register is not enough. The name of a host here counts
+as taken too, also while that host has not answered yet; one you added without an address, where ssh
+does not know the name either, goes to the machine of that name in the register if there is only one. A
+machine that says itself that it has a new name frees its old one. A machine you installed anew is a new
+one with its old name. The refusal and `imkr hosts` name the ids of both; take the old one out with
+`imkr hosts rm ID` (by its name, both go). A name with characters that do not show, with signs such as
+`]` or `:`, or with letters outside the Latin alphabet, some of which look just like Latin ones, speaks
+for no user either. The agents of such a machine still can write to yours. It also gets nothing out of
+the outbox here, as what is held there is held under a name; `imkr msg` says so when it puts a message
+there.
 
 There are two rules for a name, one for each way a machine is heard:
 

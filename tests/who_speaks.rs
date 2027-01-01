@@ -441,7 +441,7 @@ fn answers_through_the_gate_are_from_the_user_there() {
     }
     for args in [
         &["answer", "reply", "A1", "reply by bob"][..],
-        &["answer", "reply", "A1", "--by", "here", "reply by phone"],
+        &["answer", "reply", "A1", "--by", "he]r(e", "reply by phone"],
         &["question", "answer", "F1", "answer by bob"],
         &[
             "question",
@@ -469,15 +469,12 @@ fn answers_through_the_gate_are_from_the_user_there() {
         .map(|n| (n["peer"].as_str().unwrap(), n["text"].as_str().unwrap()))
         .collect();
     let wanted = [
-        ("the user on bob", "reply by bob"),
-        ("the user on here, through bob", "reply by phone"),
+        ("the user at bob", "reply by bob"),
+        ("the user at bob, on here", "reply by phone"),
+        ("here:default/questions", "(the user at bob): answer by bob"),
         (
             "here:default/questions",
-            "(paired device bob): answer by bob",
-        ),
-        (
-            "here:default/questions",
-            "(paired device here, through bob): answer by phone",
+            "(the user at bob, on here): answer by phone",
         ),
     ];
     assert_eq!(told.len(), wanted.len(), "{told:?}");
@@ -748,6 +745,47 @@ fn a_machine_does_not_stand_in_for_another_one_that_is_taken_out() {
             assert_eq!(!said.contains("taken out here"), in_here, "{word}: {said}");
         }
     }
+}
+
+/// #2082: the dialog over ssh said the answer came from a terminal here.
+#[test]
+fn an_answer_in_the_dialog_over_ssh_is_from_the_user_there() {
+    use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+    let world = World::new("dialog", &[]);
+    world.imkr(&["question", "add", "Go on?"]);
+    let pty = native_pty_system().openpty(PtySize::default()).unwrap();
+    let shown = command(&world.dir, env!("CARGO_BIN_EXE_imkr"));
+    let mut dialog = CommandBuilder::new(shown.get_program());
+    dialog.env_clear();
+    for (name, value) in shown.get_envs() {
+        dialog.env(name, value.unwrap());
+    }
+    dialog.env("TERM", "xterm-256color");
+    dialog.env("IMKR_GATED", BOB);
+    dialog.args(["question", "show", "F1"]);
+    let mut dialog = pty.slave.spawn_command(dialog).unwrap();
+    drop(pty.slave);
+    let mut reader = pty.master.try_clone_reader().unwrap();
+    let mut writer = pty.master.take_writer().unwrap();
+    let (send, drawn) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buf = [0; 4096];
+        while let Ok(n @ 1..) = reader.read(&mut buf) {
+            let _ = send.send(buf[..n].to_vec());
+        }
+    });
+    drawn.recv_timeout(Duration::from_secs(20)).unwrap();
+    writer.write_all(b"yes\r").unwrap();
+    until("the answer is on the board", || {
+        world
+            .imkr(&["question", "ls", "--all", "--json"])
+            .contains("\"yes\"")
+    });
+    let _ = dialog.kill();
+    let _ = dialog.wait();
+    let board = world.imkr(&["question", "ls", "--all", "--json"]);
+    assert!(!board.contains("terminal on here"), "{board}");
+    assert!(board.contains("\"the user at bob\""), "{board}");
 }
 
 /// #2082: what is held for one machine is not for another one to read.

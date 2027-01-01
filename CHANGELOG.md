@@ -119,7 +119,7 @@
   name by then, such as the same one installed anew and paired again.
 - More ways are closed in which a paired machine could pass for somebody else (#2082):
   - `imkr answer reply` from there told the keeper it was the user at this machine. It is now the user
-    there, and an answer given on a phone names the phone and the machine it came through.
+    there, `the user at laptop, on Pixel 9`, so a machine named like a phone of yours does not pass for it.
   - A machine that took another one's name spoke for the user there. Now neither speaks for a user until
     one has another name; `imkr hosts` names both. If you installed a machine anew, take the old one out
     with `imkr hosts rm ID`, which is new: by the name both would go.
@@ -133,6 +133,7 @@
   - `--from` was only refused if it began with "the user". From another machine it now takes an address
     or that machine's user, nothing else, so an older imkr there that sends other words
     (`--from "nightly build"`) is refused. Other words from a pane come with the pane's address.
+  - An answer given in the dialog on a screen shown over ssh was one from a terminal on this machine.
   - It could read and fetch what was held in the outbox for another machine, which then never got it.
     `imkr msg` says when it holds a message for a machine that cannot fetch it.
   - It could say in the register that another machine is at its own address, or make up one of that

@@ -136,6 +136,7 @@ pub(crate) fn take_from(args: &mut Vec<String>) -> Result<Option<String>> {
 /// reads it knows who wrote.
 fn from_pane(from: &str, own: impl FnOnce() -> String) -> Result<String> {
     if let Some(address) = as_address(from) {
+        refuse_the_board(&address)?;
         return Ok(address);
     }
     if claims_the_user(from) {
@@ -145,6 +146,17 @@ fn from_pane(from: &str, own: impl FnOnce() -> String) -> Result<String> {
         );
     }
     Ok(format!("{from} ({})", own()))
+}
+
+/// Refuses the address the question board tells the keeper its answers from
+/// (`question::tell_keeper`): they are the user's.
+fn refuse_the_board(address: &str) -> Result<()> {
+    let pane = address.rsplit('/').next().unwrap_or_default();
+    let letters: String = pane.chars().filter(|c| c.is_alphanumeric()).collect();
+    if letters.eq_ignore_ascii_case("questions") {
+        bail!("the sender {address:?}: only the question board itself speaks for it");
+    }
+    Ok(())
 }
 
 /// The sender `from` as another machine may give it: an address, or the user
@@ -158,6 +170,7 @@ pub(crate) fn from_machine(
     const REMOTE: &str = "imkr remote at ";
     // Of a pane's own words (`from_pane`) only the address counts.
     if let Some(address) = as_address(address_in(from)) {
+        refuse_the_board(&address)?;
         return Ok(address);
     }
     if from.starts_with(REMOTE) {
@@ -199,7 +212,11 @@ fn as_address(from: &str) -> Option<String> {
     let named = machine.is_none_or(|m| {
         word(m, "-_.") || (!m.to_lowercase().contains("the user") && crate::machines::is_machine(m))
     });
-    if !named || !protocol::valid_session_name(session) || !word(pane, "-_.") {
+    if !named
+        || !protocol::valid_session_name(session)
+        || !word(pane, "-_.")
+        || !crate::plain::reads_as_written(pane)
+    {
         return None;
     }
     Some(match program {
@@ -222,9 +239,13 @@ pub(crate) fn message_header(from: &str) -> String {
 /// The address in a sender: the one behind the words of a pane
 /// (`from_pane`), or all of it.
 pub(crate) fn address_in(from: &str) -> &str {
-    from.strip_suffix(')')
-        .and_then(|from| from.rsplit_once(" ("))
-        .map_or(from, |(_, address)| address)
+    let Some(inner) = from.strip_suffix(')') else {
+        return from;
+    };
+    // The machine's name may have parentheses as well, its program not.
+    let program = inner.rfind('@').unwrap_or(inner.len());
+    let start = inner.get(..program).and_then(|words| words.rfind(" ("));
+    start.and_then(|at| inner.get(at + 2..)).unwrap_or(from)
 }
 
 /// "the user at NEW" from the machine known here as `login`, as the user at
@@ -237,7 +258,7 @@ fn at_its_known_name(from: &str, login: &str, others: &[String]) -> Option<Strin
     let plain = !name.trim().is_empty() && crate::plain::line(name) == name;
     let taken = others
         .iter()
-        .any(|o| o.trim().eq_ignore_ascii_case(name.trim()));
+        .any(|o| crate::machines::folded(o) == crate::machines::folded(name));
     (plain && !taken && !login.is_empty()).then(|| format!("the user at {login}"))
 }
 
@@ -271,15 +292,24 @@ pub(crate) fn gated_name() -> Option<Result<String>> {
 /// Where the user's own words come from that a command passes on: the
 /// device `by`, else this machine. A machine let in through the gate has
 /// only its own user, and a device only it knows is named with it.
-pub(crate) fn said_on(by: Option<String>) -> Result<String> {
+pub(crate) fn said_on(by: Option<String>) -> Result<crate::question::Origin> {
+    use crate::question::Origin;
+
+    /// What a phone calls itself, as another machine says it: nothing that
+    /// could end the sender it stands in.
+    fn device_name(text: &str) -> String {
+        let plain = |c: &char| c.is_alphanumeric() || " -_.'&+\u{2019}".contains(*c);
+        text.chars().filter(plain).take(64).collect()
+    }
+
     let Some(login) = gated_name() else {
-        return Ok(by.unwrap_or_else(protocol::machine_name));
+        return Ok(Origin::Device(by.unwrap_or_else(protocol::machine_name)));
     };
     let login = login?;
-    Ok(match by {
-        Some(device) => format!("{device}, through {login}"),
+    Ok(Origin::Machine(match by {
+        Some(device) => format!("{login}, on {}", device_name(&device)),
         None => login,
-    })
+    }))
 }
 
 /// Why the answer of a user is refused from inside a pane: on the boards it
@@ -511,6 +541,13 @@ mod tests {
             "{header}"
         );
         assert_eq!(address_in("the user at here"), "the user at here");
+        for own in ["claude@Mac (2):x/0", "here:x/0"] {
+            assert_eq!(address_in(&format!("bee (two) ({own})")), own);
+        }
+        for board in ["questions", "questions.", "quest\u{456}ons"] {
+            let from = format!("here:x/{board}");
+            assert!(from_machine(&from, Ok("bob")).is_err(), "{board}");
+        }
     }
 
     /// #2082: behind the gate only what starts with "the user" was looked at.
@@ -532,6 +569,7 @@ mod tests {
             assert_eq!(heard(from), from);
         }
         assert!(from_machine("the user at ", Err(&unknown)).is_err());
+        assert!(from_machine("here:x/Questions", Ok("bob")).is_err());
         // What a pane there said, without the words.
         let bee = from_pane("bee api-fix", || "claude@bob:x/0".to_owned()).unwrap();
         assert_eq!(heard(&bee), "claude@bob:x/0");

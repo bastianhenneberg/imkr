@@ -301,7 +301,7 @@ pub fn cli(args: &[String]) -> Result<()> {
                 rest.join(" ")
             };
             follow_up(&file, id, &text, |note| {
-                crate::question::send_to_keeper(&session, note, crate::heard::user_on(&by))
+                crate::question::send_to_keeper(&session, note, by.user())
             })?;
             println!("the keeper was told");
         }
