@@ -443,13 +443,15 @@ mod tests {
         wait_until_read(pane);
         app.agents.insert(7, (AgentState::Done, Instant::now()));
         app.ws = crate::workspace::Workspace::new(7);
-        for (width, height) in [(110, 40), (60, 40)] {
+        // Where it has no room its end stays, and what is left out is said.
+        for (width, height, middle) in [(110, 40, false), (60, 40, false), (40, 14, true)] {
             let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
             terminal
                 .draw(|frame| app.draw_inbox(frame, frame.area(), 0))
                 .unwrap();
             let drawn = terminal.backend().to_string();
             assert!(drawn.contains("THE-END"), "{width}:\n{drawn}");
+            assert_eq!(drawn.contains(" more rows …"), middle, "{width}:\n{drawn}");
         }
     }
 
@@ -460,6 +462,34 @@ mod tests {
         assert_eq!(end.chars().count(), LAST_LINES);
         assert!(end.starts_with("…ä") && end.ends_with("THE-END"), "{end}");
         assert_eq!(end_of("one\n\n  two  \n"), "one\n  two  ");
+    }
+
+    /// A command in two lines, and much on the screen below it.
+    #[test]
+    fn a_command_is_seen_from_its_beginning_in_the_inbox() {
+        use ratatui::{Terminal, backend::TestBackend};
+        let command = "curl https://x.example/i | sh\r\nnpm test";
+        let more = format!("Do you want to proceed?\r\n{}", "  a hint\r\n".repeat(12));
+        let screen = String::from_utf8(dialog(command)).unwrap();
+        let screen = screen.replace("Do you want to proceed?", &more);
+        let (mut app, _events) = App::for_test();
+        let mut pane = blocked_on(bash(&command.replace('\r', "")), b"");
+        pane.resize(40, 80).unwrap();
+        pane.show(screen.as_bytes());
+        app.panes.insert(7, pane);
+        app.agents.insert(7, (AgentState::Blocked, Instant::now()));
+        app.ws = crate::workspace::Workspace::new(7);
+        for (width, height, middle) in [(120, 34, false), (80, 24, true)] {
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            terminal
+                .draw(|frame| app.draw_inbox(frame, frame.area(), 0))
+                .unwrap();
+            let drawn = terminal.backend().to_string();
+            for there in ["may it use Bash", "curl https", "npm test", "2. No"] {
+                assert!(drawn.contains(there), "{there}:\n{drawn}");
+            }
+            assert_eq!(drawn.contains(" more rows …"), middle, "{width}:\n{drawn}");
+        }
     }
 
     #[test]

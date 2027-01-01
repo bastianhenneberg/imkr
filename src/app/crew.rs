@@ -749,7 +749,14 @@ impl App {
         let tail = fitted(tail, usize::from(width.saturating_sub(4)));
         let lines = sat_u16(tail.len());
         let ask = if targets.is_empty() { 0 } else { lines + 3 };
-        let ask = ask.min(body.height / 2);
+        // A question is read whole before it is answered.
+        let asked = items[selected].danger;
+        let most = if asked {
+            body.height * 2 / 3
+        } else {
+            body.height / 2
+        };
+        let ask = ask.min(most);
         let list = Rect {
             height: body.height - ask,
             ..body
@@ -809,9 +816,17 @@ impl App {
             Span::styled("› ", Style::new().fg(t.accent)),
             answer,
         ]));
-        let skip = sat_u16(text.len()).saturating_sub(ask.saturating_sub(2));
+        // What is asked stands at the top, what it is answered with at the
+        // end; so the middle goes, and that it does is said.
+        let rows = usize::from(ask.saturating_sub(2));
+        if text.len() > rows && rows > 2 {
+            let first = (rows - 2).div_ceil(2);
+            let left = text.len() - rows + 1;
+            let more = Line::styled(format!("… {left} more rows …"), Style::new().fg(t.subtle));
+            text.splice(first..first + left, [more]);
+        }
         frame.render_widget(Clear, area);
-        frame.render_widget(Paragraph::new(text).block(block).scroll((skip, 0)), area);
+        frame.render_widget(Paragraph::new(text).block(block), area);
     }
 
     pub(super) fn draw_crew(&self, frame: &mut Frame, body: Rect, selected: usize) {
