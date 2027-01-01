@@ -81,6 +81,30 @@ fn number(value: &toml::Value) -> Option<f32> {
     }
 }
 
+/// Fonts of one width that systems bring along, the usual ones first.
+const OF_ONE_WIDTH: [&str; 4] = [
+    "DejaVu Sans Mono",
+    "Liberation Mono",
+    "Noto Sans Mono",
+    "Adwaita Mono",
+];
+
+/// The font the window writes in: the one set, else the desktop's, which
+/// `asked` says. If nobody does, one of those `installed`. For a name it does
+/// not know GPUI takes a font for text, whose letters differ in width.
+pub fn family(
+    set: Option<&str>,
+    asked: impl FnOnce() -> Option<String>,
+    installed: impl FnOnce() -> Vec<String>,
+) -> String {
+    set.map(str::to_owned).or_else(asked).unwrap_or_else(|| {
+        let installed = installed();
+        let mut usual = OF_ONE_WIDTH.into_iter();
+        let there = usual.find(|name| installed.iter().any(|there| there == name));
+        there.unwrap_or("monospace").to_owned()
+    })
+}
+
 /// The desktop's monospace font. Omarchy keeps the user's choice there.
 pub fn monospace() -> Option<String> {
     if cfg!(target_os = "macos") {
@@ -98,7 +122,7 @@ fn monospace_of(fc_match: &mut Command) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Settings, load, monospace_of, parse};
+    use super::{Settings, family, load, monospace_of, parse};
     use std::path::Path;
     use std::process::Command;
     use std::time::{Duration, Instant};
@@ -111,6 +135,23 @@ mod tests {
         let began = Instant::now();
         assert_eq!(answer("exec sleep 50"), None);
         assert!(began.elapsed() < Duration::from_secs(8));
+    }
+
+    /// Without an answer from fontconfig the window had letters of different
+    /// widths.
+    #[test]
+    fn the_font_has_one_width_even_if_nobody_names_one() {
+        let installed = |names: &[&str]| names.iter().map(ToString::to_string).collect();
+        let silent = || None;
+        let some = || installed(&["Noto Sans", "Noto Sans Mono", "Liberation Mono"]);
+        assert_eq!(family(None, silent, some), "Liberation Mono");
+        let few = || installed(&["Noto Sans", "Noto Sans Mono CJK JP"]);
+        assert_eq!(family(None, silent, few), "monospace");
+        // Who names one gets it, and nothing else is asked.
+        let named = || Some("Victor Mono".to_owned());
+        assert_eq!(family(None, named, || unreachable!()), "Victor Mono");
+        let set = family(Some("Hack"), || unreachable!(), || unreachable!());
+        assert_eq!(set, "Hack");
     }
 
     #[test]

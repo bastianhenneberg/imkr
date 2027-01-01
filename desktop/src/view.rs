@@ -12,8 +12,8 @@ use gpui_kit::{
     BorderStyle, Bounds, ClipboardItem, ContentMask, Context, Corners, Edges, FocusHandle, Font,
     FontId, FontWeight, Hsla, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render,
-    ScrollEvent, Styled, TextRun, Window, canvas, div, fill, outline, point, px, quad, rgb, size,
-    transparent_black,
+    ScrollEvent, Styled, TextRun, TextSystem, Window, canvas, div, fill, outline, point, px, quad,
+    rgb, size, transparent_black,
 };
 use imkr::embed::event::{Event, KeyEventKind, MouseEventKind};
 use imkr::embed::grid::{FollowedColours, Rgb, TerminalColours};
@@ -26,7 +26,7 @@ use crate::mouse::{Cells, Wheel};
 use crate::palette::Palette;
 use crate::runs::{self, Drawn, Row, Span};
 use crate::screen::{Room, Screen, Told};
-use crate::settings::Settings;
+use crate::settings::{self, Settings};
 use crate::times::{self, Times};
 use crate::{clipboard, mouse};
 
@@ -101,12 +101,10 @@ struct Measured {
 }
 
 impl FontChoice {
-    fn of(settings: &Settings) -> Self {
-        let family = settings
-            .font
-            .clone()
-            .or_else(crate::settings::monospace)
-            .unwrap_or_else(|| "monospace".to_owned());
+    fn of(settings: &Settings, system: &TextSystem) -> Self {
+        let family = settings::family(settings.font.as_deref(), settings::monospace, || {
+            system.all_font_names()
+        });
         Self {
             font: gpui_kit::font(family),
             // Points, 72 to an inch, in pixels, 96 to one.
@@ -169,7 +167,7 @@ impl View {
         Self::listen(told, window, cx);
         Self::follow_theme(cx);
         Self::say_it_waits(cx);
-        let font = FontChoice::of(settings);
+        let font = FontChoice::of(settings, cx.text_system());
         Self::find_fonts(font.font.family.to_string(), cx);
         let times = Times::from_env().map(|times| Rc::new(RefCell::new(times)));
         if let Some(times) = &times {
