@@ -500,6 +500,7 @@ pub fn hosted(args: &[String]) -> Result<()> {
     loop {
         let status = std::process::Command::new("ssh")
             .arg("-t")
+            .args(crate::machines::patience(host))
             .args(crate::machines::ssh_to(host))
             .arg(client::remote_command(&words))
             .status()

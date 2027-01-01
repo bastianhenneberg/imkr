@@ -102,6 +102,42 @@ fn err(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
+/// #2112: a machine that takes the connection and never answers held ssh for
+/// good where somebody waits at it: the client and a hosted window.
+#[test]
+fn a_call_somebody_waits_at_ends_without_an_answer() {
+    let world = World::new("patience", "");
+    let [given, config] = ["given", "config"].map(|name| world.dir.join(name));
+    let script = format!(
+        "#!/bin/sh\n[ \"$1\" = -G ] && exec cat {}\necho \"$*\" >> {}\n",
+        config.display(),
+        given.display()
+    );
+    std::fs::write(world.dir.join("bin/ssh"), script).unwrap();
+    let limits = |limit: &str, args: &[&str], runs: &str| {
+        std::fs::write(&config, format!("hostname far\nconnecttimeout {limit}\n")).unwrap();
+        let _ = std::fs::remove_file(&given);
+        let said = err(&world.imkr(args));
+        let given = std::fs::read_to_string(&given).unwrap_or_default();
+        // The machine may be asked for more than that.
+        let call = given.lines().find(|call| call.contains(runs));
+        let call = call.unwrap_or_else(|| panic!("no {runs:?} in {given:?}: {said}"));
+        let options = call.split(' ').take_while(|arg| *arg != "--");
+        let limits = options.filter(|arg| arg.starts_with("ConnectTimeout"));
+        limits.map(str::to_owned).collect::<Vec<_>>()
+    };
+    for (args, runs) in [
+        (&["--host", "box", "-s", "work"][..], " proxy"),
+        (&["hosted", "box", "0"], " attach-pane"),
+    ] {
+        let limit = limits("none", args, runs);
+        assert_eq!(limit, ["ConnectTimeout=60"], "{args:?}");
+        // The user's own limit holds: an option would overrule it.
+        let limit = limits("10", args, runs);
+        assert!(limit.is_empty(), "{args:?}: {limit:?}");
+    }
+}
+
 /// #2069: the message may have arrived, the bee may have started. It was
 /// said of neither, and of the bee that imkr there is too old.
 #[test]

@@ -40,6 +40,13 @@ where it is missing, upgraded with all its running sessions everywhere else. Wit
 Tailscale, the machines of your tailnet that are online and not used yet show as suggestions when
 you start a session on another machine (`Ctrl+B s n`), by their MagicDNS name.
 
+### A machine that does not answer
+
+A machine that takes the connection but never answers is given up after a minute. Typing a password or
+confirming a new host key takes as long as you need; only what a jump host or a `ProxyCommand` asks
+counts towards it. With a `ConnectTimeout` of your own in `~/.ssh/config`, yours holds; `0` there
+waits without an end, while `none` is the same to ssh as no setting.
+
 ### When the connection breaks
 
 A session on another machine runs on when the line to it breaks: Wi-Fi changed, the laptop asleep, a

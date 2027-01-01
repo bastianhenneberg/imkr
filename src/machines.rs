@@ -138,6 +138,31 @@ pub fn ssh_to(host: &str) -> Vec<String> {
 /// chance, and that one's options hold for all that use it.
 const KEEPALIVE: [&str; 4] = ["-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3"];
 
+/// ssh's options for a call somebody waits at, in place of a limit of its
+/// own: a machine that takes the connection and never answers would hold it
+/// for good, also once nobody waits any more. ssh stops counting when the
+/// machine answers, before it asks for a password or an unknown key. What a
+/// jump host asks does count, so a minute: enough to type a code there, and
+/// half of what Linux gives a machine that is off. A limit in the user's own
+/// config holds instead, which an option would overrule.
+pub fn patience(host: &str) -> &'static [&'static str] {
+    let config = Command::new("ssh")
+        .arg("-G")
+        .args(ssh_to(host))
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output();
+    let free = config.is_ok_and(|config| {
+        let mut lines = config.stdout.split(|byte| *byte == b'\n');
+        lines.any(|line| line.trim_ascii_end() == b"connecttimeout none")
+    });
+    if free {
+        &["-o", "ConnectTimeout=60"]
+    } else {
+        &[]
+    }
+}
+
 /// How long imkr's own ssh master stays after its last connection.
 const MASTER_PERSISTS: &str = "300";
 
