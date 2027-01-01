@@ -22,7 +22,7 @@ target/release/imkr-desktop
 | `-s NAME` | that session, started if it does not run. Without it the one used last |
 | `--host HOST` | a session on another machine, through ssh. Needs a key that asks for nothing |
 
-`Ctrl+Shift+V` or `Shift+Insert` pastes. What you mark with the mouse is copied, as in a terminal.
+`Ctrl+Shift+V` or `Shift+Insert` pastes, up to 16 MB. What you mark with the mouse is copied, as in a terminal.
 
 ## Settings
 

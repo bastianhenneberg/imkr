@@ -69,7 +69,7 @@ pub struct View {
     title: String,
     /// The session is gone, for this reason.
     over: Option<Message>,
-    /// A fault in the settings, until it is clicked away.
+    /// What went wrong beside the session, until it is clicked away.
     notice: Option<Message>,
     times: Option<Rc<RefCell<Times>>>,
 }
@@ -318,12 +318,29 @@ impl View {
             Pressed::Paste => {
                 let text = cx.read_from_clipboard().and_then(|item| item.text());
                 if let Some(text) = text.as_deref().and_then(clipboard::pasted) {
-                    self.screen.send(Event::Paste(text));
+                    self.paste(text, cx);
                 }
             }
             Pressed::Nothing => {}
         }
         cx.stop_propagation();
+    }
+
+    fn paste(&mut self, text: String, cx: &mut Context<Self>) {
+        if clipboard::fits(&text) {
+            self.screen.send(Event::Paste(text));
+            return;
+        }
+        self.notice = Some(Message {
+            title: "Too long to paste, click to close".to_owned(),
+            lines: vec![format!(
+                "The clipboard holds {} MB of text, and imkr takes up to 16 at once. Nothing was \
+                 pasted.",
+                text.len().div_ceil(1 << 20)
+            )],
+            command: None,
+        });
+        cx.notify();
     }
 
     fn pointed(&mut self, kind: MouseEventKind, at: (u16, u16), held: gpui_kit::Modifiers) {
@@ -839,7 +856,8 @@ mod tests {
     use crate::settings::Settings;
     use futures::channel::mpsc::{UnboundedSender, unbounded};
     use gpui_kit::{
-        Modifiers, MouseButton, TestAppContext, VisualTestContext, WindowHandle, point, px, size,
+        ClipboardItem, Modifiers, MouseButton, TestAppContext, VisualTestContext, WindowHandle,
+        point, px, size,
     };
     use imkr::embed::Surface;
     use imkr::embed::event::{Event, MouseButton as Button, MouseEventKind};
@@ -904,6 +922,27 @@ mod tests {
                 MouseEventKind::Moved,
             ]
         );
+    }
+
+    /// imkr would hang up on it, and the window lose its session.
+    #[gpui_kit::test]
+    fn a_paste_too_long_is_refused_and_said(cx: &mut TestAppContext) {
+        let (mut cx, window, screen, _tell) = opened(cx);
+        let mut paste = |text: String| {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            cx.simulate_keystrokes("shift-insert");
+            let notice = window.update(&mut cx, |view, _, _| view.notice.take());
+            notice.unwrap().map(|said| said.lines.join(" "))
+        };
+        let said = paste("x".repeat(20 << 20)).unwrap();
+        assert!(said.contains("20 MB"), "{said}");
+        assert_eq!(paste("short".into()), None);
+        let pasted = sent(&screen);
+        let pasted = pasted.iter().filter_map(|event| match event {
+            Event::Paste(text) => Some(text.as_str()),
+            _ => None,
+        });
+        assert_eq!(pasted.collect::<Vec<_>>(), ["short"]);
     }
 
     #[test]

@@ -14,9 +14,29 @@ pub fn pasted(text: &str) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
+/// What fits into one message to imkr, 16 MiB, with its name around it.
+const MOST: usize = (16 << 20) - 64;
+
+/// Whether `pasted` text can be sent: imkr hangs up on more. It goes as JSON,
+/// where some characters take two bytes.
+pub fn fits(pasted: &str) -> bool {
+    let two = |byte: &u8| matches!(byte, b'"' | b'\\' | b'\n' | b'\t');
+    pasted.len() + pasted.bytes().filter(|byte| two(byte)).count() <= MOST
+}
+
 #[cfg(test)]
 mod tests {
-    use super::pasted;
+    use super::{MOST, fits, pasted};
+
+    #[test]
+    fn a_paste_is_as_long_as_what_is_sent_of_it() {
+        assert!(fits(&"ü".repeat(MOST / 2)));
+        assert!(!fits(&"x".repeat(MOST + 1)));
+        for two in ["\"", "\\", "\n", "\t"] {
+            assert!(fits(&two.repeat(MOST / 2)), "{two:?}");
+            assert!(!fits(&two.repeat(MOST / 2 + 1)), "{two:?}");
+        }
+    }
 
     #[test]
     fn a_paste_cannot_end_itself() {
