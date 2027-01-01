@@ -166,7 +166,7 @@ fn fits(sent: &str, prompt: &str) -> bool {
     let mut rest = sent.as_str();
     while let Some((before, count, after)) = paste(rest) {
         typed.push(before);
-        pasted += count;
+        pasted = usize::saturating_add(pasted, count);
         rest = after;
     }
     let (Some(first), last) = (typed.first(), rest) else {
@@ -188,7 +188,8 @@ fn fits(sent: &str, prompt: &str) -> bool {
     let typed = typed + last.chars().count();
     let length = prompt.chars().count();
     // Of what was typed the white space is not known: less than as much again.
-    length + TRIMMED >= pasted + typed && length <= pasted + 2 * typed + TRIMMED
+    length + TRIMMED >= pasted.saturating_add(typed)
+        && length <= pasted.saturating_add(2 * typed + TRIMMED)
 }
 
 /// The first collapsed paste in `text`, without white space: what is before

@@ -109,6 +109,8 @@ goes on. This is the case for:
 - a turn no pane sent: `codex exec` run by a Codex, `codex queue`, the turn of a Codex that was
   closed, or left running for another session (`← for agents`);
 - a prompt imkr could not read whole in the input line, such as one longer than the pane is high;
+- a session here that does not answer within two seconds, or still runs imkr 0.21.228 or older: the
+  same text may have been sent there;
 - a Codex that runs outside imkr, or had its turn before `imkr update` from 0.21.228 or older: its
   next prompt is recognised again.
 

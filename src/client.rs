@@ -2364,6 +2364,8 @@ fn is_agent_session_var(name: &str) -> bool {
         || name.starts_with("CLAUDE_CODE_")
         || name == "CLAUDE_PID"
         || name == "CLAUDE_EFFORT"
+        || name == "CODEX_SESSION_ID"
+        || name == "CODEX_THREAD_ID"
 }
 
 /// Whether `path`, the socket a new server is waited for on, is the one
@@ -2790,10 +2792,17 @@ mod tests {
             "CLAUDE_CODE_CHILD_SESSION",
             "CLAUDE_CODE_SESSION_ID",
             "CLAUDE_PID",
+            "CODEX_THREAD_ID",
         ] {
             assert!(is_agent_session_var(name), "{name}");
         }
-        for name in ["CLAUDE_CONFIG_DIR", "HOME", "IMKR_SESSION", "PATH"] {
+        for name in [
+            "CLAUDE_CONFIG_DIR",
+            "CODEX_HOME",
+            "HOME",
+            "IMKR_SESSION",
+            "PATH",
+        ] {
             assert!(!is_agent_session_var(name), "{name}");
         }
     }

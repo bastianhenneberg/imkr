@@ -67,7 +67,8 @@ struct Process {
 
 /// What of Codex this process runs under.
 enum Above {
-    /// None, or one on a terminal: the environment is that one's.
+    Nothing,
+    /// One on a terminal: the environment is that one's.
     Own,
     /// The server all of them share.
     Shared(Process),
@@ -79,7 +80,7 @@ enum Above {
 /// could not be read.
 pub(super) fn speaks_for(hook: Option<&Value>) -> Speaks {
     let server = match codex_above() {
-        Above::Own => return Speaks::AsItsEnvironmentSays,
+        Above::Nothing | Above::Own => return Speaks::AsItsEnvironmentSays,
         Above::Nested => return Speaks::Unknown,
         Above::Shared(server) => server,
     };
@@ -92,22 +93,31 @@ pub(super) fn speaks_for(hook: Option<&Value>) -> Speaks {
         word("hook_event_name") == Some("UserPromptSubmit") && word("agent_id").is_none()
     });
     let terminals = terminals_of(&server);
+    let mut asked_of = prompt.map_or_default(|prompt| {
+        let dir = word("cwd").map(|dir| resolved(Path::new(dir)));
+        let given = |terminal: &Process| {
+            terminal.was_given(prompt) && dir == Some(resolved(&terminal.dir()))
+        };
+        shown(&terminals, given)
+    });
+    // One of them may be in no pane of imkr's.
+    if asked_of.iter().filter(|terminal| terminal.given).count() > 1 {
+        for terminal in &mut asked_of {
+            terminal.given = false;
+        }
+    }
     let asked = || Request::CodexTurn {
         sessions: vec![session.to_owned()],
         turn: Some(turn.to_owned()),
         prompt: prompt.map(str::to_owned),
-        terminals: prompt.map_or_default(|prompt| {
-            let dir = word("cwd").map(|dir| resolved(Path::new(dir)));
-            terminals
-                .iter()
-                .map(|terminal| CodexTerminal {
-                    group: terminal.group,
-                    given: terminal.was_given(prompt) && dir == Some(resolved(&terminal.dir())),
-                })
-                .collect()
-        }),
+        terminals: asked_of.clone(),
     };
-    one_of(ask(&sockets(Some(&server), &terminals), asked))
+    let answers = ask(&sockets(Some(&server), &terminals), asked);
+    // The turn itself is known to one pane only, whoever else is silent.
+    answers
+        .one("own")
+        .or_else(|| answers.only("sent"))
+        .map_or(Speaks::Unknown, Speaks::For)
 }
 
 /// Puts a command that a Codex runs, `imkr ARGS`, into that Codex's own
@@ -210,9 +220,14 @@ fn runs_for() -> Speaks {
         .collect();
     let (server, terminals) = match codex_above() {
         Above::Nested => return Speaks::Unknown,
-        Above::Own => {
-            let sandboxed = in_codex_sandbox() && !sessions.is_empty();
-            if !sandboxed || crate::protocol::test_socket().is_some() {
+        Above::Own => return Speaks::AsItsEnvironmentSays,
+        Above::Nothing => {
+            // In Codex's sandbox on Linux, which has processes of its own, or
+            // left running by a command that ended: the server is not
+            // above it, and the environment is its all the same. In a
+            // pane imkr's server is above: the session may be that of a
+            // Codex this server was once started by.
+            if sessions.is_empty() || runs_in_a_pane() || crate::protocol::test_socket().is_some() {
                 return Speaks::AsItsEnvironmentSays;
             }
             // Without a pane it would count as the user.
@@ -240,20 +255,33 @@ fn runs_for() -> Speaks {
         sessions: sessions.clone(),
         turn: None,
         prompt: None,
-        terminals: Vec::new(),
+        terminals: shown(&terminals, |_| false),
     };
-    one_of(ask(&sockets(server.as_ref(), &terminals), asked))
+    ask(&sockets(server.as_ref(), &terminals), asked)
+        .only("own")
+        .map_or(Speaks::Unknown, Speaks::For)
 }
 
-/// Whether this runs in Codex's sandbox on Linux (`codex-linux-sandbox`),
-/// which has processes of its own: neither the server nor the terminals can
-/// be seen from in there. Without network access no imkr is reached either.
-fn in_codex_sandbox() -> bool {
-    let argv = platform::cmdline(1).unwrap_or_default();
-    platform::parts(&argv)
-        .next()
-        .and_then(|program| Path::new(std::str::from_utf8(program).ok()?).file_name())
-        .is_some_and(|name| name.to_string_lossy().starts_with("codex"))
+/// `terminals`, as the servers are asked about them.
+fn shown(terminals: &[Process], given: impl Fn(&Process) -> bool) -> Vec<CodexTerminal> {
+    terminals
+        .iter()
+        .map(|terminal| CodexTerminal {
+            group: terminal.group,
+            given: given(terminal),
+        })
+        .collect()
+}
+
+/// Whether an imkr, the server of a pane, is among this process's ancestors.
+fn runs_in_a_pane() -> bool {
+    ancestors().any(|pid| {
+        let argv = platform::cmdline(pid).unwrap_or_default();
+        platform::parts(&argv)
+            .next()
+            .and_then(|program| Path::new(std::str::from_utf8(program).ok()?).file_name())
+            .is_some_and(|name| name.to_string_lossy().starts_with("imkr"))
+    })
 }
 
 /// The imkr servers a Codex's pane may be in: every session's here, and those
@@ -272,61 +300,84 @@ fn sockets(server: Option<&Process>, terminals: &[Process]) -> Vec<PathBuf> {
     sockets
 }
 
-/// What each of `sockets` answers to `asked`, all at once: a session that
-/// hangs holds the others up no longer than one does.
-fn ask(sockets: &[PathBuf], asked: impl Fn() -> Request + Sync) -> Vec<(PathBuf, Value)> {
-    let asked = &asked;
-    std::thread::scope(|scope| {
-        let asking: Vec<_> = sockets
-            .iter()
-            .map(|socket| {
-                scope.spawn(move || {
-                    // One of before 0.21.229 knows of no turns and hangs up.
-                    let answer = crate::client::codex_turn_at(socket, asked()).ok()?;
-                    Some((socket.clone(), answer))
-                })
-            })
-            .collect();
-        asking
-            .into_iter()
-            .filter_map(|one| one.join().ok().flatten())
-            .collect()
-    })
+/// What the servers said to a `Request::CodexTurn`.
+struct Answers {
+    given: Vec<(PathBuf, Value)>,
+    /// One did not answer: a pane there may be the one, or another that
+    /// sent the same.
+    some_silent: bool,
 }
 
-/// The one pane in `answers` whose turn it is, else the one that sent its
-/// prompt. Two are none: the same text may have gone off in both.
-fn one_of(answers: Vec<(PathBuf, Value)>) -> Speaks {
-    let all = |which: &str| -> Vec<Place> {
-        answers
+/// What each of `sockets` answers to `asked`, all at once: a session that
+/// hangs holds the others up no longer than one does.
+fn ask(sockets: &[PathBuf], asked: impl Fn() -> Request + Sync) -> Answers {
+    use std::io::ErrorKind::{ConnectionRefused, NotFound};
+    let asked = &asked;
+    let answers: Vec<_> = std::thread::scope(|scope| {
+        let asking: Vec<_> = sockets
             .iter()
-            .flat_map(|(socket, answer)| {
-                let panes = answer[which].as_array().map_or(&[][..], Vec::as_slice);
-                panes.iter().filter_map(|pane| {
-                    Some(Place {
-                        pane: pane.as_u64()?.try_into().ok()?,
-                        socket: socket.clone(),
-                        session: answer["name"].as_str().map(str::to_owned),
-                    })
+            .map(|socket| scope.spawn(move || crate::client::codex_turn_at(socket, asked())))
+            .collect();
+        asking.into_iter().map(|one| one.join().ok()).collect()
+    });
+    let mut all = Answers {
+        given: Vec::new(),
+        some_silent: false,
+    };
+    for (socket, answer) in sockets.iter().zip(answers) {
+        match answer {
+            Some(Ok(answer)) => all.given.push((socket.clone(), answer)),
+            // No session there any more.
+            Some(Err(e))
+                if e.chain()
+                    .filter_map(|e| e.downcast_ref::<std::io::Error>())
+                    .any(|e| matches!(e.kind(), ConnectionRefused | NotFound)) => {}
+            // Also one of before 0.21.229, which hangs up.
+            _ => all.some_silent = true,
+        }
+    }
+    all
+}
+
+impl Answers {
+    /// The one pane named as `which`. Two are none: the same text may have
+    /// gone off in both.
+    fn one(&self, which: &str) -> Option<Place> {
+        let mut found = self.given.iter().flat_map(|(socket, answer)| {
+            let panes = answer[which].as_array().map_or(&[][..], Vec::as_slice);
+            panes.iter().filter_map(|pane| {
+                Some(Place {
+                    pane: pane.as_u64()?.try_into().ok()?,
+                    socket: socket.clone(),
+                    session: answer["name"].as_str().map(str::to_owned),
                 })
             })
-            .collect()
-    };
-    let own = all("own");
-    let mut found = if own.is_empty() { all("sent") } else { own };
-    match (found.pop(), found.is_empty()) {
-        (Some(place), true) => Speaks::For(place),
-        _ => Speaks::Unknown,
+        });
+        let place = found.next()?;
+        found.next().is_none().then_some(place)
+    }
+
+    /// The same, if every server answered and no pane's own turn speaks
+    /// against it.
+    fn only(&self, which: &str) -> Option<Place> {
+        let owned = |(_, answer): &(PathBuf, Value)| {
+            answer["own"].as_array().is_some_and(|own| !own.is_empty())
+        };
+        if self.some_silent || (which != "own" && self.given.iter().any(owned)) {
+            return None;
+        }
+        self.one(which)
     }
 }
 
 /// What of Codex this process runs under: the nearest one counts.
 fn codex_above() -> Above {
     let Some(own) = platform::user(std::process::id()) else {
-        return Above::Own;
+        return Above::Nothing;
     };
     let mut above = ancestors().filter_map(|pid| Process::of(pid, own));
     match above.next() {
+        None => Above::Nothing,
         Some(server) if server.is_shared_server() => Above::Shared(server),
         // A launcher is in the group of the Codex it became; what a Codex
         // runs is in a group of its own.
@@ -500,24 +551,52 @@ mod tests {
             let answer = serde_json::json!({ "own": own, "sent": sent, "name": session });
             (PathBuf::from(format!("/run/{session}.sock")), answer)
         };
-        let found = |answers: Vec<_>| match one_of(answers) {
-            Speaks::For(place) => Some((place.session.unwrap(), place.pane)),
-            _ => None,
+        let found = |which: &str, given: &[(PathBuf, Value)], some_silent| {
+            let given = given.to_vec();
+            let place = Answers { given, some_silent }.only(which)?;
+            Some((place.session.unwrap(), place.pane))
         };
-        assert_eq!(found(Vec::new()), None);
-        assert_eq!(found(vec![answer("one", &[], &[])]), None);
-        let here = ("one".to_owned(), 1);
+        let here = Some(("one".to_owned(), 1));
         let (none, sent) = (answer("two", &[], &[]), answer("one", &[], &[1]));
-        assert_eq!(found(vec![none, sent.clone()]), Some(here.clone()));
-        // The same text went off in two panes, here or in another session.
-        assert_eq!(found(vec![answer("one", &[], &[1, 2])]), None);
-        assert_eq!(found(vec![sent, answer("two", &[], &[4])]), None);
-        // A prompt put into the turn that runs: that turn counts.
-        assert_eq!(
-            found(vec![answer("one", &[1], &[]), answer("two", &[], &[4])]),
-            Some(here)
-        );
-        assert_eq!(found(vec![answer("one", &[1, 2], &[])]), None);
+        for which in ["own", "sent"] {
+            assert_eq!(found(which, &[], false), None);
+            assert_eq!(found(which, std::slice::from_ref(&none), false), None);
+        }
+        assert_eq!(found("sent", &[none.clone(), sent.clone()], false), here);
+        // The same text went off in two panes, here or in another session, or
+        // may have in one that does not answer.
+        assert_eq!(found("sent", &[answer("one", &[], &[1, 2])], false), None);
+        let two = [sent.clone(), answer("two", &[], &[4])];
+        assert_eq!(found("sent", &two, false), None);
+        assert_eq!(found("sent", &[none.clone(), sent], true), None);
+        // The turn is one's already: who sent the same is not in it.
+        let owned = [answer("one", &[1], &[]), answer("two", &[], &[4])];
+        assert_eq!(found("sent", &owned, false), None);
+        assert_eq!(found("own", &owned, false), here);
+        assert_eq!(found("own", &owned, true), None);
+        assert_eq!(found("own", &[answer("one", &[1, 2], &[])], false), None);
+    }
+
+    /// A session that is gone is none; one that hangs up, as servers before
+    /// 0.21.229 do with this request, or never answers may know of the turn.
+    #[test]
+    fn a_silent_session_leaves_it_open() {
+        let asked = || Request::CodexTurn {
+            sessions: Vec::new(),
+            turn: None,
+            prompt: None,
+            terminals: Vec::new(),
+        };
+        let dir = crate::testdir::root().join("silent");
+        std::fs::create_dir(&dir).unwrap();
+        let (gone, left) = (dir.join("gone.sock"), dir.join("left.sock"));
+        drop(std::os::unix::net::UnixListener::bind(&left).unwrap());
+        assert!(!ask(&[gone.clone(), left], asked).some_silent);
+        let old = dir.join("old.sock");
+        let server = std::os::unix::net::UnixListener::bind(&old).unwrap();
+        let hangs_up = std::thread::spawn(move || drop(server.accept()));
+        assert!(ask(&[gone, old], asked).some_silent);
+        hangs_up.join().unwrap();
     }
 
     #[test]

@@ -977,8 +977,8 @@ pub enum Request {
     /// `screen::Grant`, which the asking command reads. `what` is `see`
     /// or `drive`.
     ScreenAsk { who: String, what: String },
-    /// Which panes here are in a turn of one of `sessions` (none given: in
-    /// any), in `turn` if given: `own`. With `prompt`, which that turn begins
+    /// Which panes here are in a turn of one of `sessions` (none given: of
+    /// one of `terminals`), in `turn` if given: `own`. With `prompt`, which that turn begins
     /// with, also which panes of `terminals` sent it: `sent`. Asked for a
     /// hook or a command that runs in the server all Codex share, see
     /// `codex_turn`.

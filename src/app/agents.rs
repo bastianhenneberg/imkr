@@ -56,10 +56,15 @@ impl App {
             let Some(group) = pane.foreground_pid() else {
                 continue;
             };
+            let listed = terminals.iter().find(|t| t.group == group);
+            // Without a session the asking one goes by its Codex, in front here.
+            if sessions.is_empty() && listed.is_none() {
+                continue;
+            }
             if pane.codex.is_own(group, sessions, turn) {
                 own.push(id);
             } else if let Some(prompt) = prompt
-                && let Some(terminal) = terminals.iter().find(|t| t.group == group)
+                && let Some(terminal) = listed
                 && pane.codex.has_sent(group, prompt, terminal.given)
             {
                 sent.push(id);
@@ -525,6 +530,29 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A tool server of a Codex names no session: another Codex's turn, of
+    /// another account say, is not taken for its own.
+    #[test]
+    fn without_a_session_only_the_asking_codex_is_found() {
+        let (mut app, _rx) = App::for_test();
+        let log = crate::testdir::root().join("asking-codex.log");
+        let mut pane = super::super::tests::stand_in("❯ ", &log);
+        pane.begin_codex_turn("S", "T", "go on");
+        let group = pane.foreground_pid().unwrap();
+        app.panes.insert(7, pane);
+        let mut own = |sessions: &[String], group| {
+            let terminal = protocol::CodexTerminal {
+                group,
+                given: false,
+            };
+            app.codex_turn(sessions, None, None, &[terminal])["own"].clone()
+        };
+        assert_eq!(own(&[], group), serde_json::json!([7]));
+        assert_eq!(own(&[], group + 1), serde_json::json!([]));
+        // In the sandbox no terminal can be seen: the session is enough.
+        assert_eq!(own(&["S".to_owned()], group + 1), serde_json::json!([7]));
+    }
 
     /// An agent that stops to wait for a job in the background is not
     /// done (Bug #1804: it showed green while its tests still ran); it is
