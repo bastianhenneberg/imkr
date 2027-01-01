@@ -8,6 +8,8 @@ no account, no cost. Needs tmux for the client. Takes about a minute; `--long`
 waits ten more for a request nobody answers.
 """
 import argparse
+import base64
+import http.client
 import http.server
 import itertools
 import json
@@ -39,7 +41,21 @@ print('Evidence:', ROOT, flush=True)
 for name in ('home/.claude', 'config', 'state', 'run', 'bin', 'work'):
     (ROOT / name).mkdir(parents=True)
 (ROOT / 'run').chmod(0o700)
-(ROOT / 'imkr.toml').write_text('notifications = "off"\n')
+with socket.socket() as page, socket.socket() as tls:
+    page.bind(('127.0.0.1', 0))
+    tls.bind(('127.0.0.1', 0))
+    PORT, TLS = page.getsockname()[1], tls.getsockname()[1]
+(ROOT / 'imkr.toml').write_text(f'notifications = "off"\nremote = false\nremote_listen = "127.0.0.1:{PORT}"\n'
+                                f'remote_tls_listen = "127.0.0.1:{TLS}"\n'
+                                'brain_inbox = false\nrevive_at_boot = false\n')
+# Another machine is this one: what runs there knows the way it came.
+(ROOT / 'bin/ssh').write_text("""#!/bin/bash
+for word; do [ "$word" = -G ] && { echo "hostname ${!#}"; exit; }; done
+while [ $# -gt 0 ] && [ "$1" != -- ]; do shift; done
+shift 2
+SSH_CLIENT='192.0.2.1 50000 22' exec /bin/sh -c "$*"
+""")
+(ROOT / 'bin/ssh').chmod(0o755)
 NOTIFY = ROOT / 'bin/notify-send'
 NOTIFY.write_text(f'#!/bin/sh\necho "$*" >> {ROOT}/notify.log\n')
 NOTIFY.chmod(0o755)
@@ -244,8 +260,8 @@ class Client:
         return subprocess.run(['tmux', '-S', str(self.socket), '-f', '/dev/null', *command], env=self.env, text=True,
                               capture_output=True, check=True, cwd=ROOT).stdout
 
-    def start(self):
-        self.tmux('new-session', '-d', '-x', '130', '-y', '50', BINARY, '-s', 'one')
+    def start(self, *way):
+        self.tmux('new-session', '-d', '-x', '130', '-y', '50', BINARY, *way, '-s', 'one')
         check(until(lambda: 'made' not in self.screen() and ' one ' in self.screen()), 'a client is attached', self.screen())
 
     def screen(self):
@@ -436,6 +452,74 @@ def behind_ssh():
     far.tmux('kill-server')
 
 
+def from_another_machine():
+    """`--host`: the client is where its user is, whatever way it came here."""
+    agent, there = Agent('yes'), Client('there')
+    agent.ask('RUN touch made-there')
+    check(until(agent.asks), 'host: it asks', agent.screen())
+    there.start('--host', 'server')
+    check(there.inbox('│ touch made-there'), 'host: the command stands in the inbox', there.screen())
+    shown = there.answer('C-y')
+    check('sent: allow once' in shown and until(lambda: agent.made('made-there')), 'host: and is allowed there', shown)
+    there.tmux('kill-server')
+
+
+class Phone:
+    """The whole session in a phone's browser, `where` the machine it is on. It claims to see it all."""
+
+    def __init__(self, token, where):
+        self.got, self.conn = b'', socket.create_connection(('127.0.0.1', PORT))
+        key = base64.b64encode(os.urandom(16)).decode()
+        self.conn.sendall((f'GET /ws?session=one{where}&attach=1&cols=130&rows=50&in_sight=true&IMKR_RELAYED= HTTP/1.1\r\nHost: 127.0.0.1:{PORT}\r\n'
+                           f'Origin: http://127.0.0.1:{PORT}\r\nCookie: imkr_device={token}\r\n'
+                           f'Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n'
+                           f'Sec-WebSocket-Key: {key}\r\n\r\n').encode())
+        threading.Thread(target=self.read, daemon=True).start()
+
+    def read(self):
+        try:
+            while more := self.conn.recv(65536):
+                self.got += more
+        except OSError:
+            pass
+
+    def press(self, data):
+        mask = os.urandom(4)
+        self.conn.sendall(bytes([0x82, 0x80 | len(data)]) + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
+
+
+def on_a_phone():
+    """Its client writes to a pty that `imkr remote` empties, whatever the phone gets."""
+    remote = subprocess.Popen([BINARY, 'remote'], env={**ENV, 'IMKR_RELAYED': ''}, cwd=ROOT, stdin=subprocess.DEVNULL,
+                              stdout=(ROOT / 'remote.out').open('w'), stderr=subprocess.STDOUT)
+    try:
+        check(until(lambda: socket.socket().connect_ex(('127.0.0.1', PORT)) == 0), 'imkr remote serves')
+        code = re.search(r'code=([^&\s]+)', subprocess.run([BINARY, 'remote', 'pair'], env=ENV, text=True,
+                                                       capture_output=True, timeout=30).stdout)
+        web = http.client.HTTPConnection('127.0.0.1', PORT, timeout=10)
+        web.request('POST', '/api/pair', json.dumps({'code': code[1], 'name': 'Probe'}),
+                    {'Content-Type': 'application/json'})
+        token = json.loads(web.getresponse().read())['token']
+        for name, where in ('phone', ''), ('phone-far', '&host=server'):
+            agent, made = Agent('yes'), f'made-{name}'
+            agent.ask(f'RUN touch {made}')
+            check(until(agent.asks) and client.inbox(f'│ touch {made}'), f'{name}: it asks', client.screen())
+            phone = Phone(token, where)
+            told = until(lambda: made.encode() in phone.got and b'not from this terminal' in phone.got, 10)
+            check(told and KEYS.encode() not in phone.got, f'{name}: the command stands there without a key',
+                  phone.got[-3000:])
+            time.sleep(1.5)
+            phone.press(b'\x19')
+            time.sleep(1.5)
+            check(not agent.made(made), f'{name}: and is not allowed there', client.screen())
+            phone.conn.close()
+            shown = client.answer('C-y')
+            check('sent: allow once' in shown and until(lambda: agent.made(made)), f'{name}: but beside it', shown)
+    finally:
+        remote.terminate()
+        remote.wait(10)
+
+
 def without_a_dialog():
     """`claude -p` in a pane waits for its hook, and nobody can answer it."""
     (ROOT / 'work/print').mkdir()
@@ -490,6 +574,8 @@ try:
     over_the_socket()
     what_hides_something()
     behind_ssh()
+    from_another_machine()
+    on_a_phone()
     if ARGS.long:
         nobody_answers(asked)
     update()
@@ -497,7 +583,7 @@ try:
     check(not (ROOT / 'notify.log').exists(), 'no desktop notification')
 finally:
     subprocess.run([BINARY, '-s', 'one', 'kill-server'], env=ENV, capture_output=True)
-    for name in ('tmux', 'far'):
+    for name in ('tmux', 'far', 'there'):
         subprocess.run(['tmux', '-S', f'{ROOT}/{name}', 'kill-server'], env=ENV, capture_output=True)
     time.sleep(.5)
     for process in Path('/proc').iterdir():
