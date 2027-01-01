@@ -2481,6 +2481,23 @@ mod tests {
         assert!(sent_to(&mut far_end).contains("QUJDRA=="));
     }
 
+    /// A program on another machine must not get this terminal to open a
+    /// file here (#2075).
+    #[test]
+    fn a_program_cannot_have_the_terminal_read_a_file() {
+        use crate::locks::Recover;
+        let (mut app, mut far_end) = with_images("image-file");
+        app.render(true);
+        for medium in ["f", "t", "s"] {
+            let asks = format!("a=T,t={medium},f=100,c=4,r=2,i=1;L2V0Yy9wYXNzd2Q=");
+            let mut graphics = app.panes[&0].graphics.lock_ok();
+            graphics.handle(asks.as_bytes(), (0, 0));
+        }
+        app.render(true);
+        let sent = sent_to(&mut far_end);
+        assert!(!sent.contains("L2V0Yy9wYXNzd2Q="), "{sent}");
+    }
+
     /// The frame an image came with is held back for a client on another
     /// machine: the image has to come with the next one.
     #[test]

@@ -142,6 +142,13 @@ impl Command {
         self.get("a").unwrap_or("t")
     }
 
+    /// Whether the payload is the image itself. Else it names a file or
+    /// shared memory, which the terminal would open on the client's machine,
+    /// for a program that may run on another (#2075).
+    fn sends_data(&self) -> bool {
+        matches!(self.get("t"), None | Some("d"))
+    }
+
     /// Whether more chunks of this transmission follow.
     pub fn more(&self) -> bool {
         self.get("m") == Some("1")
@@ -324,9 +331,7 @@ impl Transmission {
     /// carry. Each of the program's is split on its own, never joined with
     /// the next: it may be padded at its end.
     fn add(&mut self, cmd: &Command) {
-        // Else the payload is the name of a file or of shared memory.
-        let data = matches!(cmd.get("t"), None | Some("d"));
-        if !data || cmd.payload.len() <= MAX_PAYLOAD {
+        if cmd.payload.len() <= MAX_PAYLOAD {
             return self.push(&cmd.encode(&[]));
         }
         let more = |more: bool| Some(u8::from(more).to_string());
@@ -426,11 +431,21 @@ impl PaneGraphics {
         // A further chunk of a transmission carries only `m` and data.
         let continues = !cmd.keys.contains_key("a") && !cmd.keys.contains_key("i");
         if let Some(mut unfinished) = self.unfinished.take_if(|_| continues) {
-            unfinished.transmission.add(&cmd);
+            // Terminals differ in which other keys they heed here.
+            let mut chunk = cmd.clone();
+            chunk.keys.retain(|k, _| k == "m");
+            unfinished.transmission.add(&chunk);
             return self.go_on(unfinished, cmd.more(), cursor);
         }
         // The rest of an image whose start was not seen, as after an update.
         if cmd.keys.keys().all(|k| k == "m" || k == "q") {
+            return None;
+        }
+
+        if matches!(cmd.action(), "q" | "t" | "T") && !cmd.sends_data() {
+            self.unfinished = None;
+            let refused = reply(&cmd, "EINVAL:only t=d is supported");
+            self.replies.extend(refused);
             return None;
         }
 
@@ -752,6 +767,50 @@ mod tests {
         let mut g = enabled();
         g.handle(b"a=q,i=31,s=1,v=1,f=24;AAAA", (0, 0));
         assert_eq!(g.replies, vec![b"\x1b_Gi=31;OK\x1b\\".to_vec()]);
+    }
+
+    /// The names mean files and shared memory of the client's machine, which
+    /// need not be the program's (#2075). `L2V0Yy9wYXNzd2Q=` is a path.
+    #[test]
+    fn only_image_data_sent_along_reaches_the_terminal() {
+        for medium in ["f", "t", "s", "F", "T", "S", "x", "dd"] {
+            for action in ["t", "T", "q"] {
+                let mut g = enabled();
+                let asks = format!("a={action},t={medium},f=100,i=7,c=2,r=2;L2V0Yy9wYXNzd2Q=");
+                assert!(g.handle(asks.as_bytes(), (0, 0)).is_none());
+                assert!(g.fresh.is_empty() && g.kept.is_empty(), "{asks}");
+                assert_eq!(g.placements, [], "{asks}");
+                let refused = b"\x1b_Gi=7;EINVAL:only t=d is supported\x1b\\".to_vec();
+                assert_eq!(g.replies, [refused], "{asks}");
+            }
+        }
+        let mut g = enabled();
+        g.handle(b"a=T,t=d,f=24,s=10,v=10,i=7;AAAA", (0, 0));
+        assert_eq!((g.fresh.len(), g.placements.len()), (1, 1));
+    }
+
+    /// Ghostty goes by the keys of a later chunk too.
+    #[test]
+    fn a_later_chunk_brings_only_its_data() {
+        let mut g = enabled();
+        g.handle(b"a=t,f=100,i=7,m=1;AAAA", (0, 0));
+        g.handle(b"t=f,f=24,s=9,m=1;BBBB", (0, 0));
+        g.handle(b"t=s,m=0;CCCC", (0, 0));
+        let sent = String::from_utf8(g.fresh[0].bytes.clone()).unwrap();
+        assert!(
+            sent.ends_with("\x1b_Gm=1;BBBB\x1b\\\x1b_Gm=0;CCCC\x1b\\"),
+            "{sent}"
+        );
+    }
+
+    /// Nor do the chunks of one that was refused go to an earlier image.
+    #[test]
+    fn the_chunks_of_a_refused_image_are_dropped() {
+        let mut g = enabled();
+        g.handle(b"a=t,f=24,i=1,m=1;AAAA", (0, 0));
+        g.handle(b"a=t,t=f,f=100,i=2,m=1;L2V0", (0, 0));
+        g.handle(b"m=0;Yy9w", (0, 0));
+        assert!(g.fresh.is_empty() && g.unfinished.is_none());
     }
 
     #[test]

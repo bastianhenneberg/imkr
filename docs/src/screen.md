@@ -267,6 +267,10 @@ hide while a menu or a floating pane covers them. In other terminals, and inside
 changes: programs hear no answer and fall back to text. `IMKR_GRAPHICS=1` or `0` overrides
 the detection, the setting `images = false` turns it off.
 
+Programs have to send the image data along. One that names a file or shared memory instead is told
+that this does not work: your terminal would open it on your machine, while the program may run on
+another.
+
 On a slow line, images come in parts, those you see first, and the screen is drawn in between: what
 you type shows at once, and `Ctrl+B d` leaves without waiting for them. Where an image takes longer
 than a second, a dim line in its place says how far it is (`image: 1.2 of 3.0 MB`). That needs this

@@ -454,6 +454,9 @@ images where the program put them. They scroll with the text, come back in the s
 hide while a menu or a floating pane covers them. In other terminals, and inside tmux, nothing
 changes: programs hear no answer and fall back to text. <code>IMKR_GRAPHICS=1</code> or <code>0</code> overrides
 the detection, the setting <code>images = false</code> turns it off.</p>
+<p>Programs have to send the image data along. One that names a file or shared memory instead is told
+that this does not work: your terminal would open it on your machine, while the program may run on
+another.</p>
 <p>On a slow line, images come in parts, those you see first, and the screen is drawn in between: what
 you type shows at once, and <code>Ctrl+B d</code> leaves without waiting for them. Where an image takes longer
 than a second, a dim line in its place says how far it is (<code>image: 1.2 of 3.0 MB</code>). That needs this

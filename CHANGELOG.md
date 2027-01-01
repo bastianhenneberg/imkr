@@ -7,6 +7,9 @@
   showed after more than a minute; now after about a tenth of a second, and `Ctrl+B d` leaves as
   fast. An image that takes longer than a second says in its place how far it is. Needs this version
   on both machines; with an older one on your side a key shows after a second or so.
+- Security: a program can no longer have your terminal open a file or shared memory on your machine
+  through an image command, which a program on another machine could too (#2075). Only image data
+  sent along is passed on. A program that asks is told so and can send the data instead.
 - Two panes that send images at the same time no longer mix them up, and an image a program sends
   again under the same id loses its old places, as the kitty graphics protocol has it.
 
