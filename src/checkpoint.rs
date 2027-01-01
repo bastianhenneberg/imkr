@@ -265,7 +265,8 @@ fn ignored_by(top: &Path, rules: &[&[u8]], paths: &[Vec<u8>]) -> Result<Vec<Vec<
 /// A checkpoint says nothing about a file its own `.gitignore` ignored,
 /// even if the one there now does not: that it holds none does not mean
 /// that there was none. Such files are left where they are, and out of the
-/// repository: an `.env`, a folder of packages.
+/// repository: an `.env`, a folder of packages. So are those that were
+/// ignored before an earlier restore, which may have changed the rules.
 #[derive(Debug)]
 struct Now {
     tree: String,
@@ -275,28 +276,38 @@ struct Now {
 }
 
 fn now_beside(top: &Path, checkpoint: &Checkpoint) -> Result<Now> {
-    let new = new_files(top, &index_of(top)?)?;
-    let mut left = HashSet::new();
-    let mut rules = Vec::new();
+    let mut new = new_files(top, &index_of(top)?)?;
+    let held = listing(top, &checkpoint.commit)?;
+    let held: HashSet<&[u8]> = entries(&held).map(|(_, path)| path).collect();
+    new.retain(|path| !held.contains(bare(path)));
     // Itself, and for the state before a restore the commits by which that
     // one left files out, see `Restore::keep`.
-    let of = git(
-        top,
-        None,
-        &["log", "-1", "--format=%H %P", &checkpoint.commit, "--"],
-    )?;
-    let of = of.split_whitespace().enumerate();
-    for commit in of.filter(|(i, _)| *i != 1).map(|(_, commit)| commit) {
-        let ignored = ignored_by(top, &rules_in(&listing(top, commit)?), &new)?;
-        if !ignored.is_empty() {
-            rules.push(commit.to_owned());
-            left.extend(ignored);
+    let parents = ["log", "-1", "--format=%P", &checkpoint.commit, "--"];
+    let parents = git(top, None, &parents)?;
+    let parents = parents.split_whitespace().skip(1).map(str::to_owned);
+    let mut by = vec![checkpoint.commit.clone()];
+    by.extend(parents);
+    // A restore may have taken the `.gitignore` away that names a file. The
+    // state before it has it.
+    by.extend(befores(top)?.into_iter().map(|before| before.commit));
+    let mut left = HashSet::new();
+    let mut rules = Vec::new();
+    let mut seen = HashSet::new();
+    for commit in by {
+        if new.is_empty() {
+            break;
         }
-    }
-    if !left.is_empty() {
-        let held = listing(top, &checkpoint.commit)?;
-        let held: HashSet<&[u8]> = entries(&held).map(|(_, path)| path).collect();
-        left.retain(|path| !held.contains(bare(path)));
+        let all = listing(top, &commit)?;
+        let its = rules_in(&all);
+        if !seen.insert(its.concat()) {
+            continue;
+        }
+        let ignored: HashSet<Vec<u8>> = ignored_by(top, &its, &new)?.into_iter().collect();
+        if !ignored.is_empty() {
+            new.retain(|path| !ignored.contains(path));
+            left.extend(ignored);
+            rules.push(commit);
+        }
     }
     Ok(Now {
         tree: tree_now(top, &left)?,
@@ -1465,6 +1476,31 @@ mod tests {
         repo.git(&["commit", "-qm", "lib is a file"]);
         repo.restore("1").unwrap();
         assert_eq!(repo.read("lib").as_deref(), Some("a file\n"));
+    }
+
+    /// Two checkpoints older than the `.gitignore`, one after the other: the
+    /// second restore is no reason to take the ignored files.
+    #[test]
+    fn going_back_further_leaves_ignored_files_too() {
+        let repo = Repo::new("further");
+        for text in ["one\n", "two\n", "three\n"] {
+            repo.write("b.txt", text);
+            repo.turn("api-1");
+        }
+        repo.write(".gitignore", "secret.env\nout\n.env\n");
+        repo.write(".env", "KEY=1\n");
+        let first = repo.restore("3").unwrap();
+        // For some files only, which does not change that.
+        let plan = repo.plan("2", &["b.txt"]).unwrap();
+        assert_eq!(plan.changes, ["changes      b.txt"]);
+        plan.run().unwrap();
+        let last = repo.restore("1").unwrap();
+        for back in [&last, &first] {
+            assert_eq!(repo.read(".env").as_deref(), Some("KEY=1\n"));
+            repo.restore(back).unwrap();
+        }
+        assert_eq!(repo.read(".env").as_deref(), Some("KEY=1\n"));
+        assert_eq!(repo.git(&["log", "--all", "--format=%h", "--", ".env"]), "");
     }
 
     /// A repository of its own in `lib`, with a file it does not know.
