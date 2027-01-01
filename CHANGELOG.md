@@ -9,9 +9,13 @@
   on both machines; with an older one on your side a key shows after a second or so.
 - Security: a program can no longer have your terminal open a file or shared memory on your machine
   through an image command, which a program on another machine could too (#2075). Only image data
-  sent along is passed on. A program that asks is told so and can send the data instead.
+  sent along is passed on. A program that asks is told so and can send the data instead. The same
+  went through a copy to the clipboard (OSC 52), as did any other escape sequence and a question
+  for what the clipboard holds: only the text to copy passes now.
 - Two panes that send images at the same time no longer mix them up, and an image a program sends
   again under the same id loses its old places, as the kitty graphics protocol has it.
+- An image said to be 65535 columns wide is no longer shown across the whole terminal, and a size of
+  0 columns or rows counts as none given (#2081).
 
 ## 0.21.228 — 2026-12-31
 

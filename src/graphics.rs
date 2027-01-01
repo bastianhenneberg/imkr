@@ -301,7 +301,7 @@ const MAX_PAYLOAD: usize = 4096;
 
 /// Ends an image sent in part. Any command that deletes does in kitty and
 /// Ghostty, this one deletes nothing: ids start at 1 and never get here.
-/// WezTerm goes on with the image after it, so an empty last piece first:
+/// `WezTerm` goes on with the image after it, so an empty last piece first:
 /// what came is too little for an image, and is dropped.
 pub const ABORT: &[u8] = b"\x1b_Gm=0,q=2;\x1b\\\x1b_Ga=d,d=i,i=4294967295,q=2\x1b\\";
 

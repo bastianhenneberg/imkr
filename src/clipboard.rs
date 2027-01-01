@@ -288,7 +288,7 @@ mod tests {
             let sent = [before.as_bytes(), &whole].concat();
             assert_eq!(
                 Osc52Scanner::default().feed(&sent),
-                [whole.clone()],
+                std::slice::from_ref(&whole),
                 "{before:?}"
             );
         }
