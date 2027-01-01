@@ -284,22 +284,27 @@ fn wabe_line(text: &[u8]) -> String {
     lines[0].to_owned()
 }
 
+/// Whether the Wabe has a bundle for this system.
+const OFFERED: bool = cfg!(all(target_os = "linux", target_arch = "x86_64"));
+
 fn none_here() -> &'static str {
     if cfg!(target_os = "macos") {
         "wabe: none here, the Wabe does not run on macOS yet; imkr runs without it"
+    } else if !OFFERED {
+        "wabe: none here, the Wabe is not offered for this processor yet; imkr runs without it"
     } else {
         "wabe: none here; imkr runs without it, its agents are not reported \
          until a Wabe 0.8.0 or later is set up; `imkr wabe install` sets it up"
     }
 }
 
-const OLD: &str = if cfg!(target_os = "macos") {
-    "wabe: 0.7.4 (~/.local/bin/wabe) is older than the 0.8.0 imkr needs; \
-     imkr's agents are not reported to it until the Wabe is upgraded"
-} else {
+const OLD: &str = if OFFERED {
     "wabe: 0.7.4 (~/.local/bin/wabe) is older than the 0.8.0 imkr needs; \
      imkr's agents are not reported to it until the Wabe is upgraded; \
      `imkr wabe install` sets it up"
+} else {
+    "wabe: 0.7.4 (~/.local/bin/wabe) is older than the 0.8.0 imkr needs; \
+     imkr's agents are not reported to it until the Wabe is upgraded"
 };
 
 #[test]
