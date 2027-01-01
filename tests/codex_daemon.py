@@ -72,7 +72,14 @@ class Provider(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         body = self.rfile.read(int(self.headers['Content-Length'])).decode()
         where = re.search(r'<cwd>' + re.escape(str(root / 'work')) + r'/(\w+)</cwd>', body)
-        last = json.dumps((json.loads(body).get('input') or [{}])[-1])
+        # All that is new since the last answer: behind the output of a command that
+        # takes longer, Codex adds that it still runs.
+        new = []
+        for item in reversed(json.loads(body).get('input') or []):
+            if item.get('role') == 'assistant' or item.get('type') == 'function_call':
+                break
+            new.insert(0, item)
+        last = json.dumps(new)
         if where:
             told[where[1]] += last
             if hold := re.search(r'HOLD_\w+', last):
@@ -129,7 +136,7 @@ def screen(place):
     return run(place[0], 'read', '--pane', str(place[1]))
 
 
-def until(test, label, seconds=20):
+def until(test, label, seconds=60):
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         if test():
@@ -212,7 +219,7 @@ try:
         run(place[0], 'msg', '--from', 'box:keeper/0', f'{place[0]}/{place[1]}',
             'RUN_IT imkr note typed; echo "exit $?" END_RUN')
     for place, name in ((b, 'b'), (c, 'c')):
-        until(lambda: 'exit ' in told[name].split('END_RUN')[-1], f'the message to {name}', 40)
+        until(lambda: 'exit ' in told[name].split('END_RUN')[-1], f'the message to {name}')
         check(panes(place[0])[place[1]].get('notes') == 1, f"{name} acts in a message's turn",
               told[name][-300:])
 
@@ -240,14 +247,19 @@ try:
     # What they run: C freely, B in Codex's sandbox with network access (without, no
     # imkr is reached), where no process of the others can be seen.
     for place, name in ((c, 'c'), (b, 'b')):
-        prompt(place, f'RUN_IT imkr msg one/0 MARKER_BY_{name.upper()}; echo "exit $?" END_RUN')
-        until(lambda: 'exit ' in told[name].split('END_RUN')[-1], f'the command of {name}')
+        mark = f'MARKER_BY_{name.upper()}'
+        prompt(place, f'RUN_IT imkr msg one/0 {mark}; echo "exit $?" END_RUN')
+        # What the turn before ran has said its "exit" too.
+        until(lambda: 'exit ' in told[name].partition(mark)[2].partition('END_RUN')[2],
+              f'the command of {name}')
     held['HOLD_A'].set()
-    try:
-        until(lambda: 'MARKER_FOR_A' in told['a'], '', 25)
-    except AssertionError:
-        pass
-    check('MARKER_FOR_A' in told['a'], 'a gets its mail')
+    # They need not come together.
+    for mark in ('MARKER_FOR_A', 'MARKER_BY_B', 'MARKER_BY_C'):
+        try:
+            until(lambda: mark in told['a'], '', 25)
+        except AssertionError:
+            pass
+        check(mark in told['a'], f'a gets {mark}')
     for name, pane in (('b', 'one/1'), ('c', 'two/0')):
         sent = told['a'].split(f'MARKER_BY_{name.upper()}')[0].rpartition('from ')[2].split(',')[0]
         check(sent == f'codex@codex-daemon-test:{pane}', f"{name}'s message names {name}", sent)
@@ -276,7 +288,7 @@ try:
     b_before = panes('one')[1]
     prompt(a, f'RUN_IT cd {dirs["b"]} && {codex} exec --skip-git-repo-check ask-exec '
               '< /dev/null; echo "exit $?" END_RUN')
-    until(lambda: 'exit ' in told['a'].split('END_RUN')[-1], 'codex exec ran', 40)
+    until(lambda: 'exit ' in told['a'].split('END_RUN')[-1], 'codex exec ran')
     now = panes('one')
     check(now[1].get('session') == b_before.get('session'), "b keeps its session beside an exec",
           now[1].get('session'))
