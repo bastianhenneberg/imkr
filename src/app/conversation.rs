@@ -242,12 +242,17 @@ mod tests {
     use super::*;
     use crate::protocol::{MailWhat, Request, ServerMsg};
     use std::os::unix::net::UnixStream;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     /// An app with a stand-in agent in pane 7 that ended a turn, as its
     /// transcript has it but not its screen.
     fn app_with_closed_turn(name: &str) -> App {
+        // Tests run side by side: one must not write the transcript that
+        // another is reading.
+        static MADE: AtomicUsize = AtomicUsize::new(0);
         let (mut app, _events) = App::for_test();
-        let folder = crate::testdir::root().join(format!("app-conversation-{name}"));
+        let made = MADE.fetch_add(1, Ordering::Relaxed);
+        let folder = crate::testdir::root().join(format!("app-conversation-{name}-{made}"));
         std::fs::create_dir_all(&folder).unwrap();
         let mut pane = crate::app::tests::stand_in("❯\u{a0}", &folder.join("got"));
         let path = folder.join("transcript.jsonl");
