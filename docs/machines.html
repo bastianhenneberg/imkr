@@ -502,7 +502,9 @@ dotfiles, say): what it did not send is left alone there and named, until imkr t
 Missing files are
 copied, the config too; a file with nothing in it counts as missing, not as every setting taken out.
 If you change a setting where the config is missing or empty, imkr writes only that one, below a line
-that says so; the next sync brings the others back.
+that says so; the next sync brings the others back. Leave that line in, comments of your own may stand
+above it. With three machines or more, sync first with one that still has all your settings (<code>imkr settings
+sync HOST</code>): after a sync with one that has only a few, those few count as all there are.
 The replaced file is kept in <code>.sync-backup/</code> next to the config, and running sessions
 load the result. It lists what goes where and asks first (<code>--yes</code> does not); <code>imkr hosts sync</code>
 does it too, after the update, with the same confirmation. Without a terminal it leaves

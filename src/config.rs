@@ -946,9 +946,18 @@ impl Config {
 const ANEW: &str =
     "# Begun anew by imkr: what is not set here was not taken out, a settings sync brings it back.";
 
+/// How `ANEW` begins, in every version: all that counts of it.
+const ANEW_BEGINS: &str = "# Begun anew by imkr";
+
 /// Whether what the config `text` leaves out was never in it, see `ANEW`.
+/// The user may have written comments of their own above that line; below the
+/// first setting it may be part of a value.
 pub fn begun_anew(text: &str) -> bool {
-    text.lines().next() == Some(ANEW)
+    text.trim_start_matches('\u{feff}')
+        .lines()
+        .map(str::trim)
+        .take_while(|line| line.is_empty() || line.starts_with('#'))
+        .any(|line| line.starts_with(ANEW_BEGINS))
 }
 
 /// Writes the settings file at `path` through a new one beside it: a crash on
@@ -1596,6 +1605,17 @@ mod tests {
             config.save_to(&path).unwrap();
             assert_eq!(keys(), (true, vec!["nerd_font".to_owned()]), "{nothing:?}");
         }
+        // With comments of the user's own above it, or said in other words.
+        assert!(ANEW.starts_with(ANEW_BEGINS));
+        for own in ["# mine\n", "\n", "\u{feff}", "#\n\r\n  # mine\n\n  "] {
+            fs::write(&path, format!("{own}{ANEW}\nmarks_on_alt = true\n")).unwrap();
+            let mut config = Config::load_from(&path).0;
+            config.nerd_font = !Config::default().nerd_font;
+            config.save_to(&path).unwrap();
+            let both = ["marks_on_alt", "nerd_font"].map(str::to_owned).to_vec();
+            assert_eq!(keys(), (true, both), "{own:?}");
+        }
+        assert!(begun_anew("# Begun anew by imkr.\nscroll = 5\n"));
         // Said further down it may be part of a value.
         assert!(!begun_anew(&format!("name = \"\"\"\n{ANEW}\n\"\"\"\n")));
         // One with settings in it is written in full, as ever.
