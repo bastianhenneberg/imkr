@@ -559,6 +559,7 @@ fn refused(args: &[String]) -> Option<&'static str> {
         ("connect", _) => Some("contacts"),
         ("remote", "pair" | "devices" | "forget" | "rotate-cert") => Some("devices"),
         ("screen", "allow" | "refuse") => Some("the screen permission"),
+        ("wabe", "install") => Some("the Wabe"),
         _ => None,
     }
 }
@@ -1353,8 +1354,16 @@ mod tests {
             vec!["msg", "--from", "the user at x", "it's"],
             vec!["hosts", "add", "laptop"],
             vec!["upgrade"],
+            vec!["wabe"],
         ] {
             assert_eq!(allowed(&remote_command(&args)), Ok(()), "{args:?}");
+        }
+        // Looking is fine, installing takes a login of one's own.
+        for args in [
+            vec!["wabe", "install"],
+            vec!["-s", "api", "wabe", "install"],
+        ] {
+            assert!(allowed(&remote_command(&args)).is_err(), "{args:?}");
         }
         let register = r#"[{"name":"a b","at":1,"key":"ssh-ed25519 AAAA"}]"#;
         let line = remote_command_with(

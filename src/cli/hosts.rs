@@ -60,11 +60,12 @@ pub fn hosts(args: &[String]) -> Result<()> {
         [cmd] if cmd == "key" => crate::pairing::key_command(),
         [cmd, rest @ ..] if cmd == "pair" => crate::pairing::pair(rest),
         [cmd, rest @ ..] if cmd == "join" => crate::pairing::join(rest),
-        [cmd] if cmd == "sync" => hosts_sync(),
+        [cmd] if cmd == "sync" => hosts_sync(false),
+        [cmd, flag] if cmd == "sync" && flag == "--wabe" => hosts_sync(true),
         [cmd] if cmd == "vpn" || cmd == "tailnet" => crate::machines::print_vpn(),
         _ => bail!(
             "usage: imkr hosts [add NAME [ADDRESS] [--user USER] | rm NAME | pair [--listen ADDR] \
-             | join ADDRESS | key | sync | vpn]"
+             | join ADDRESS | key | sync [--wabe] | vpn]"
         ),
     }
 }
@@ -193,33 +194,17 @@ const UPGRADES_WITHIN: std::time::Duration = std::time::Duration::from_mins(15);
 
 /// `imkr hosts sync`: every known machine gets the latest release, all at
 /// once: installed where imkr is missing, upgraded with its sessions
-/// elsewhere.
-fn hosts_sync() -> Result<()> {
+/// elsewhere. With `wabe` each then installs or upgrades its Wabe.
+fn hosts_sync(wabe: bool) -> Result<()> {
     let hosts = known_hosts()?;
     let threads: Vec<_> = hosts
         .into_iter()
         .map(|host| {
             std::thread::spawn(move || {
-                let result = match client::installed_on(&host) {
-                    Err(e) => Err(e),
-                    Ok(false) => client::install_on(&host, false)
-                        .map(|wabe| joined(&["installed the latest release", &wabe])),
-                    Ok(true) => {
-                        client::remote_output_within(&host, &["upgrade"], "", UPGRADES_WITHIN).map(
-                            |out| {
-                                out.lines()
-                                    .filter(|line| {
-                                        line.contains("->")
-                                            || line.contains("already")
-                                            || line.contains("updated to")
-                                            || line.starts_with("wabe:")
-                                    })
-                                    .collect::<Vec<_>>()
-                                    .join("; ")
-                            },
-                        )
-                    }
-                };
+                let result = latest_on(&host).map(|(imkr, stands)| {
+                    let stands = if wabe { install_wabe_on(&host) } else { stands };
+                    joined(&[&imkr, &stands])
+                });
                 (host, result)
             })
         })
@@ -256,6 +241,48 @@ fn hosts_sync() -> Result<()> {
         bail!("not every machine is up to date");
     }
     Ok(())
+}
+
+/// Puts the latest release on `host`: what was done, and the `wabe:` line
+/// it gave.
+fn latest_on(host: &str) -> Result<(String, String)> {
+    if !client::installed_on(host)? {
+        let wabe = client::install_on(host, false)?;
+        return Ok(("installed the latest release".to_owned(), wabe));
+    }
+    let out = client::remote_output_within(host, &["upgrade"], "", UPGRADES_WITHIN)?;
+    let done = out
+        .lines()
+        .filter(|line| !line.starts_with("wabe:"))
+        .filter(|line| {
+            line.contains("->") || line.contains("already") || line.contains("updated to")
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+    Ok((done, client::wabe_lines(&out)))
+}
+
+/// Runs `imkr wabe install` on `host`: its `wabe:` line, also of a run that
+/// failed, or why there is none (a machine that lets this one in only
+/// through `imkr gate` refuses it). Not an error of the sync, which is
+/// about imkr.
+fn install_wabe_on(host: &str) -> String {
+    let said = match client::remote_ended(host, &["wabe", "install"], "", Some(UPGRADES_WITHIN)) {
+        Ok(Some(out)) => match client::wabe_lines(&String::from_utf8_lossy(&out.stdout)) {
+            // The first line only: an imkr from before the command puts its
+            // whole help behind the error.
+            line if line.is_empty() => String::from_utf8_lossy(&out.stderr)
+                .trim()
+                .lines()
+                .next()
+                .unwrap_or("it did not say why")
+                .to_owned(),
+            line => return line,
+        },
+        Ok(None) => format!("no answer within {} min", UPGRADES_WITHIN.as_secs() / 60),
+        Err(e) => format!("{e:#}"),
+    };
+    format!("wabe: not installed: {said}")
 }
 
 /// The parts that say something, joined by `; `.

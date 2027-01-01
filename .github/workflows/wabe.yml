@@ -1,0 +1,85 @@
+name: wabe
+
+# The Wabe that `imkr wabe install` installs, built from the commit wabe.pin
+# names and published once per version, on a release of its own: a tag
+# `wabe-v0.15.0` does that. Not part of imkr's archives, which would grow by
+# the Wabe with every release. Started by hand it only builds and compares.
+on:
+  push:
+    tags:
+      - "wabe-v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # Builds the code of many others, so without a token that can write.
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: tag matches wabe.pin
+        if: startsWith(github.ref, 'refs/tags/')
+        run: test "$GITHUB_REF_NAME" = "wabe-v$(.github/scripts/wabe-bundle.sh get version)"
+      - name: read wabe.pin
+        id: pin
+        run: |
+          # Alone on their lines: inside the echo a failure would pass.
+          commit=$(.github/scripts/wabe-bundle.sh get commit)
+          version=$(.github/scripts/wabe-bundle.sh get version)
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: the pinned commit is that version's tag
+        env:
+          COMMIT: ${{ steps.pin.outputs.commit }}
+          VERSION: ${{ steps.pin.outputs.version }}
+        run: |
+          tagged=$(git ls-remote https://github.com/bastianhenneberg/wabe "refs/tags/v$VERSION^{}" | cut -f1)
+          test "$tagged" = "$COMMIT" || {
+            echo "v$VERSION of the Wabe is '$tagged', wabe.pin names $COMMIT" >&2
+            exit 1
+          }
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: bastianhenneberg/wabe
+          ref: ${{ steps.pin.outputs.commit }}
+          path: wabe
+          persist-credentials: false
+      - name: build it as the Wabe does
+        run: wabe/deploy/build-release.sh wabe
+      - name: compare with wabe.pin and pack
+        run: .github/scripts/wabe-bundle.sh pack wabe bundle
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: bundle
+          path: bundle/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/wabe-v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read # the artifact of this run
+    steps:
+      - name: fetch the bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name bundle --dir bundle
+      # A prerelease: `releases/latest`, where `imkr upgrade` and install.sh
+      # look, stays imkr's own.
+      - name: publish it as a prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --prerelease --latest=false --title "Wabe ${GITHUB_REF_NAME#wabe-v}, for imkr" \
+              --notes "What \`imkr wabe install\` downloads: the Wabe, built from its public repository (https://github.com/bastianhenneberg/wabe), and its install.sh. This is no release of imkr."
+          fi
+          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" bundle/* --clobber

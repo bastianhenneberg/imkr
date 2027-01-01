@@ -181,7 +181,7 @@ const COMMANDS: &[Command] = &[
     with_subs(
         "hosts",
         "the other machines",
-        &[],
+        &["--wabe"],
         &[
             sub("add", Hosts),
             sub("rm", Hosts),
@@ -256,11 +256,11 @@ const COMMANDS: &[Command] = &[
         &[],
         Nothing,
     ),
-    cmd(
+    with_subs(
         "wabe",
         "whether this machine's Wabe is there and new enough",
         &[],
-        Nothing,
+        &[sub("install", Nothing)],
     ),
     cmd("version", "the version", &[], Nothing),
     cmd(
@@ -888,6 +888,12 @@ fn bash() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_wabe_of_other_machines_is_offered() {
+        let hosts = COMMANDS.iter().find(|c| c.name == "hosts").unwrap();
+        assert!(hosts.options.contains(&"--wabe"));
+    }
 
     /// Commands only imkr itself calls, not offered on Tab.
     const INTERNAL: &[&str] = &[

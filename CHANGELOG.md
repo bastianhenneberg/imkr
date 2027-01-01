@@ -89,6 +89,18 @@
 - A Codex without hooks that works but writes nothing counts as working (#2086): with
   `tui.animations = false` it is silent while an answer pauses, and imkr typed messages into its
   turn and told its keeper it was done.
+- `imkr wabe install` installs or upgrades the Wabe on Linux (x86_64, systemd), and
+  `imkr hosts sync --wabe` does it on your other machines (#11838): it downloads the version this
+  imkr was built for, checks it against checksums compiled into imkr and runs the Wabe's own
+  `install.sh`, which puts the old version back if the new one does not answer. imkr installs no Wabe
+  without one of these commands; where none is there or it is too old, the `wabe:` line of the
+  installer, `imkr upgrade` and `imkr hosts sync` now names the first one. A machine that is only
+  paired cannot start it here.
+- Security: on a machine with several accounts another one could make `imkr upgrade` install its own
+  program (#2089). It unpacked in a folder of `/tmp` whose name can be guessed and took one that was
+  already there, so the archive could be swapped after its checksum was checked. The download now
+  stays in memory, up to 256 MB, and what was checked is what is installed. The upgrade **to** this version still
+  runs the old code: on such a machine use the installer or `TMPDIR=~ imkr upgrade` once.
 
 ## 0.21.228 — 2026-12-31
 

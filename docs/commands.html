@@ -272,9 +272,11 @@ Commands:
                 your machines; `hosts rm` takes it out everywhere again
   hosts key     make this machine's own key and send it with the register,
                 for machines set up by hand before pairing existed
-  hosts sync    the latest release on every one of them: installed where
+  hosts sync [--wabe]
+                the latest release on every one of them: installed where
                 imkr is missing, upgraded with its sessions elsewhere, and
-                how the Wabe there stands
+                how the Wabe there stands; --wabe then also runs `imkr wabe
+                install` on each, over your own ssh login
   hosts vpn     the machines of your Tailscale network, and which imkr
                 uses (also `hosts tailnet`); NetBird peers are not listed
   settings sync [--yes] [HOST…]
@@ -315,6 +317,10 @@ Commands:
   wabe          whether this machine's Wabe is there and new enough for
                 imkr (0.8.0 or later, protocol 2); installs nothing, exits
                 1 if imkr's agents do not reach it
+  wabe install  install or upgrade the Wabe (Linux on x86_64 with systemd):
+                downloads the version this imkr was built for, checks it
+                and runs the Wabe's own install.sh, which goes back by
+                itself if the new one does not answer
   version       print the version
 
 For scripts and agents:

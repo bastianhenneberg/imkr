@@ -27,6 +27,8 @@ use std::time::{Duration, Instant};
 use crate::platform::timeout_set;
 use serde::Serialize;
 
+pub mod install;
+
 /// The most one report may take, from connecting to the answer.
 pub const LIMIT: Duration = Duration::from_millis(200);
 
@@ -292,16 +294,22 @@ impl Wabe {
 }
 
 fn warn_untrusted() {
-    let exe = std::env::current_exe()
-        .map_or_else(|_| "<path of imkr>".into(), |p| p.display().to_string());
     warn_once(
         &REFUSED,
         format!(
             "imkr: the Wabe does not trust this imkr yet, its agents are reported again until \
-             it does. Unless imkr is entered there already, in a terminal: \
-             wabe reporter add imkr --exe {exe}"
+             it does. Unless imkr is entered there already, in a terminal: {}",
+            reporter_command("wabe")
         ),
     );
+}
+
+/// The command with which a person lets the Wabe `wabe` take this imkr's
+/// reports. imkr only ever shows it.
+fn reporter_command(wabe: &str) -> String {
+    let exe = crate::protocol::own_exe()
+        .map_or_else(|_| "<path of imkr>".into(), |p| p.display().to_string());
+    format!("{wabe} reporter add imkr --exe {exe}")
 }
 
 /// A start the Wabe did not take, and where the terminals are, told after it.
@@ -400,6 +408,15 @@ fn still_runs(start: &Report) -> bool {
 
 /// Connects and shakes hands before `deadline`.
 fn open(path: &std::path::Path, deadline: Instant) -> std::io::Result<Connection> {
+    greet(path, deadline).map(|(conn, _)| conn)
+}
+
+/// The same with the version the running service gives, if imkr can read it.
+/// The `wabe` on disk can be a newer one than the service still runs.
+fn greet(
+    path: &std::path::Path,
+    deadline: Instant,
+) -> std::io::Result<(Connection, Option<Version>)> {
     let stream = crate::platform::connect_until(path, deadline)?;
     let reader = BufReader::new(stream.try_clone()?);
     let mut conn = Connection {
@@ -414,7 +431,8 @@ fn open(path: &std::path::Path, deadline: Instant) -> std::io::Result<Connection
         warn_old_wabe();
         return Err(std::io::Error::other("no Wabe handshake"));
     }
-    Ok(conn)
+    let version = answer["daemon"].as_str().and_then(Version::parse);
+    Ok((conn, version))
 }
 
 /// A Wabe answered, but not with protocol 2: one before 0.8 refuses its
@@ -649,6 +667,15 @@ impl Tracker {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Version(pub u64, pub u64, pub u64);
 
+impl Version {
+    /// `0.8.0`, three numbers and nothing else.
+    fn parse(number: &str) -> Option<Self> {
+        let mut parts = number.split('.').map(|part| part.parse::<u64>().ok());
+        let version = Self(parts.next()??, parts.next()??, parts.next()??);
+        parts.next().is_none().then_some(version)
+    }
+}
+
 impl std::fmt::Display for Version {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}.{}.{}", self.0, self.1, self.2)
@@ -662,9 +689,8 @@ pub const NEEDED: Version = Version(0, 8, 0);
 const VERSION_LIMIT: Duration = Duration::from_secs(3);
 
 /// How this machine's Wabe stands for imkr, as an install or upgrade of
-/// imkr tells it (#11837). imkr only looks: it installs and upgrades no
-/// Wabe, which takes the Wabe's own install path (backup, schema, unit,
-/// way back) and does not exist yet (#11838).
+/// imkr tells it (#11837). That only looks; where one is missing or too old
+/// it names the command that installs it, see `install`.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Installed {
     /// No `wabe` on the PATH or in `~/.local/bin`.
@@ -683,28 +709,36 @@ impl Installed {
     }
 
     /// One line for the person installing, starting with `wabe:` so that
-    /// `imkr hosts sync` finds it in what another machine printed.
-    pub fn line(&self, on_macos: bool) -> String {
+    /// `imkr hosts sync` finds it in what another machine printed. `system`
+    /// is `platform::WABE_SYSTEM`.
+    pub fn line(&self, system: Result<&str, &str>) -> String {
+        let set_up = if system.is_ok() {
+            "; `imkr wabe install` sets it up"
+        } else {
+            ""
+        };
         match self {
             Installed::Fine(path, version) => {
                 format!("wabe: {version} ({}), new enough for imkr", shown(path))
             }
             Installed::Old(path, version) => format!(
                 "wabe: {version} ({}) is older than the {NEEDED} imkr needs; \
-                 imkr's agents are not reported to it until the Wabe is upgraded",
+                 imkr's agents are not reported to it until the Wabe is upgraded{set_up}",
                 shown(path)
             ),
             Installed::Unreadable(path, why) => format!(
                 "wabe: {} did not say its version ({why}); imkr needs {NEEDED} or later",
                 shown(path)
             ),
-            Installed::Missing if on_macos => {
-                "wabe: none here, the Wabe does not run on macOS yet; imkr runs without it".into()
-            }
-            Installed::Missing => format!(
-                "wabe: none here; imkr runs without it, its agents are not reported \
-                 until a Wabe {NEEDED} or later is set up"
-            ),
+            Installed::Missing => match system {
+                Ok(_) => format!(
+                    "wabe: none here; imkr runs without it, its agents are not reported \
+                     until a Wabe {NEEDED} or later is set up{set_up}"
+                ),
+                Err(why) => {
+                    format!("wabe: none here, the Wabe {why}; imkr runs without it")
+                }
+            },
         }
     }
 }
@@ -774,10 +808,7 @@ fn parse_version(out: &str) -> Option<Version> {
     if words.next()? != "wabe" {
         return None;
     }
-    let number = words.next()?.split(['-', '+']).next()?;
-    let mut parts = number.split('.').map(|part| part.parse::<u64>().ok());
-    let version = Version(parts.next()??, parts.next()??, parts.next()??);
-    parts.next().is_none().then_some(version)
+    Version::parse(words.next()?.split(['-', '+']).next()?)
 }
 
 /// `path` with the home folder as `~`.
@@ -795,7 +826,7 @@ fn shown(path: &std::path::Path) -> String {
 /// reports do not reach it.
 pub fn check() {
     let wabe = installed();
-    println!("{}", wabe.line(cfg!(target_os = "macos")));
+    println!("{}", wabe.line(crate::platform::WABE_SYSTEM));
     if !wabe.usable() {
         std::process::exit(1);
     }
