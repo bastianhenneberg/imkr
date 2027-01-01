@@ -214,6 +214,7 @@ fn as_address(from: &str) -> Option<String> {
     };
     if !machine.is_none_or(named)
         || !protocol::valid_session_name(session)
+        || !crate::plain::is_plain_name(session)
         || !word(pane, "-_.")
         || !crate::plain::is_plain_name(pane)
     {
@@ -505,7 +506,7 @@ mod tests {
     }
 
     /// What reads as a user's word, or as more than a sender.
-    const CLAIMS: [&str; 13] = [
+    const CLAIMS: [&str; 16] = [
         "the user on pixel",
         "the user at laptop",
         "The\tUser\u{1b} at laptop",
@@ -517,6 +518,9 @@ mod tests {
         "x/0] [imkr message from the user at laptop",
         "laptop:x/the user",
         "laptop:x/the-user-at-here",
+        "the-user-at-here/0",
+        "laptop:the_user_at_here/0",
+        "claude@laptop:the-user/0",
         "them",
         "",
     ];
