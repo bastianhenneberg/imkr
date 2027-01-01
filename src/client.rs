@@ -2077,9 +2077,10 @@ pub fn restore_hive(name: &str, take: Option<&str>, agreed: &[String]) -> Result
                 continue;
             }
             report.push(format!(
-                "⇄ {0}: left alone, as this machine does not know it; `imkr hosts add {0}` if it \
+                "⇄ {}: left alone, as this machine does not know it; `imkr hosts add {}` if it \
                  is yours, or agree when `imkr hive restore` asks in a terminal",
-                machine.name
+                machine.name,
+                crate::plain::word(&machine.name)
             ));
             continue;
         };

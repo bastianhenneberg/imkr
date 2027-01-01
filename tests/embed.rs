@@ -687,9 +687,10 @@ fn a_hive_brings_in_no_host_that_cannot_be_one() {
     let machine =
         |name: &str| format!(r#"{{"name":"{name}","hostname":"{name}","sessions":{{}}}}"#);
     let hive = format!(
-        r#"{{"sessions":{{}},"machine":"testhost","machines":[{},{}]}}"#,
+        r#"{{"sessions":{{}},"machine":"testhost","machines":[{},{},{}]}}"#,
         machine(r"-oProxyCommand=x\nevil"),
         machine("box"),
+        machine("x; evil"),
     );
     std::fs::write(saves.join("team.json"), hive).unwrap();
     // Known here: one that is not is asked about first.
@@ -701,6 +702,8 @@ fn a_hive_brings_in_no_host_that_cannot_be_one() {
     let said = String::from_utf8_lossy(&output.stdout).into_owned()
         + &String::from_utf8_lossy(&output.stderr);
     assert!(said.contains("no host name, left out"), "{said}");
+    // To be copied into a shell as it stands.
+    assert!(said.contains("`imkr hosts add 'x; evil'`"), "{said}");
     let hosts = std::fs::read_to_string(world.root.join("state/imkr/hosts")).unwrap();
     assert_eq!(hosts, "box\n");
     let ssh = || std::fs::read_to_string(&called).unwrap();

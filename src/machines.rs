@@ -998,8 +998,9 @@ fn add(entries: &mut Vec<Entry>, name: &str, id: &str, route: &Route, gated: boo
     let known = |e: &Entry| e.name == name || (!id.is_empty() && e.id == id);
     if gated && entries.iter().any(|e| known(e) && e.removed) {
         anyhow::bail!(
-            "{name} was taken out here: `imkr hosts add {name}` lets it in again only when \
-             typed on this machine"
+            "{name} was taken out here: `imkr hosts add {}` lets it in again only when \
+             typed on this machine",
+            crate::plain::word(name)
         );
     }
     // Any machine may call itself by this name: the one that goes by it
@@ -1590,8 +1591,9 @@ fn speaks(
     if !proven && (held || entries.iter().any(another)) {
         bail!(
             "two machines are or were called {host}: give one of them another `name`, or, if \
-             one is gone, take that out (`imkr hosts rm {host}`) and pair the other again \
-             (`imkr hosts pair`)"
+             one is gone, take that out (`imkr hosts rm {}`) and pair the other again \
+             (`imkr hosts pair`)",
+            crate::plain::word(host)
         );
     }
     Ok(())
@@ -1655,7 +1657,8 @@ pub fn claimed(ids: &BTreeMap<String, HostId>, host: &str) -> Option<String> {
     }
     let name = register().into_iter().find(|e| e.id == *id)?.name;
     Some(format!(
-        "says it is {name} ({id}), which does not count; if that is right: `imkr hosts add {name} ADDRESS`"
+        "says it is {name} ({id}), which does not count; if that is right: `imkr hosts add {} ADDRESS`",
+        crate::plain::word(&name)
     ))
 }
 

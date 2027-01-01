@@ -68,6 +68,28 @@ pub fn visible(text: &str) -> String {
     shown
 }
 
+/// `name` as one word of a command that imkr shows for the user to type: a
+/// name from another machine may hold a `;` or a space, and copied as it is
+/// it would be a command of its own.
+pub fn word(name: &str) -> String {
+    let plain = |c: char| c.is_alphanumeric() || "-_.:@/".contains(c);
+    let name = visible(name);
+    if !name.is_empty() && name.chars().all(plain) {
+        name
+    } else {
+        // A backslash by itself: fish takes one between quotes for its own.
+        let mut quoted = String::from("'");
+        for c in name.chars() {
+            match c {
+                '\\' => quoted.push_str(r"'\\'"),
+                '\'' => quoted.push_str(r"'\''"),
+                c => quoted.push(c),
+            }
+        }
+        quoted + "'"
+    }
+}
+
 /// Characters without a look of their own that hide text, turn its order
 /// around, or look like a space and are none to a shell. Not the joiner that
 /// emoji are made with.
@@ -118,6 +140,39 @@ mod tests {
 
     /// The end of a paste, Ctrl+C and a title, and the 8-bit form of ESC [.
     const STEERS: &str = "a\u{1b}[201~\u{3}\tb\r\n\u{1b}]0;x\u{7} \u{9b}2Jc";
+
+    /// A command imkr shows is copied into a shell: no name in it may end
+    /// it and begin another one.
+    #[test]
+    fn a_name_in_a_command_stays_one_word() {
+        // fish takes a backslash between quotes for its own, sh does not.
+        assert_eq!(word(r"a\'b"), r"'a'\\''\''b'");
+        for name in ["box", "me@box.lan", "10.0.0.1", "q7-Prod_2"] {
+            assert_eq!(word(name), name);
+        }
+        let names = [
+            "x; touch /tmp/evil",
+            "a b",
+            "$(id)",
+            "`id`",
+            "a'b; id #",
+            r"\'; id #",
+            r"a\\b\",
+            "~",
+            "",
+            "a\u{1b}[1A",
+            "a\nb",
+        ];
+        for name in names {
+            let asked = format!("printf '<%s>' {}", word(name));
+            let said = std::process::Command::new("/bin/sh")
+                .args(["-c", &asked])
+                .output()
+                .unwrap();
+            let said = String::from_utf8(said.stdout).unwrap();
+            assert_eq!(said, format!("<{}>", visible(name)), "{asked}");
+        }
+    }
 
     #[test]
     fn nothing_that_steers_a_terminal_stays() {

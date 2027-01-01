@@ -224,7 +224,8 @@ fn remove_host(name: &str) -> Result<()> {
     if changes.failed {
         bail!(
             "{name} is out of the register, but its key may still be let in here: mend that and \
-             run `imkr hosts rm {name}` again"
+             run `imkr hosts rm {}` again",
+            crate::plain::word(name)
         );
     }
     if !changes.removed.is_empty() {
