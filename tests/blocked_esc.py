@@ -261,6 +261,19 @@ def menu(stand):
     check(until(lambda: 'MAIL-MENU' in stand.typed(), MAIL_WITHIN), 'menu: it arrives once that is closed', stand.held())
 
 
+def too_low(stand):
+    """An MCP server asks in 30 columns and 8 rows, and no hook has said so yet."""
+    stand.shows(box(), 'idle', 'Stop')
+    stand.shows(screen('claude-2.1.357/mcp-30x8.txt'))
+    stand.mail('MAIL-LOW')
+    # A message is typed in after ten seconds if no hook fetches it.
+    time.sleep(13)
+    check('MAIL' not in stand.typed(), 'too low: no message got in', stand.typed())
+    check(stand.held() == ['its input line is not in sight'], 'too low: it says why it waits', stand.held())
+    stand.shows(box())
+    check(until(lambda: 'MAIL-LOW' in stand.typed(), MAIL_WITHIN), 'too low: it arrives with the input line', stand.held())
+
+
 def side_by_side(cases):
     """Runs them at once: each waits most of its time."""
     def run(case, *what):
@@ -305,11 +318,11 @@ class World:
 def stand_ins():
     dialog, codex_dialog = screen('claude-2.1.357/helpers-narrow.txt'), screen('codex-0.163.0/approval.txt')
     others = {'codexesc': 'codex', 'late233': 'claude', 'late358': 'claude', 'latecodex': 'codex', 'helpers': 'claude',
-              'helpers233': 'claude', 'menu': 'claude'}
+              'helpers233': 'claude', 'menu': 'claude', 'low': 'claude'}
     with tempfile.TemporaryDirectory(prefix='imkr-esc-') as folder:
         # The first alone: what its terminal shows is then its own.
         with World(f'{folder}/a', {'esc': 'claude'}) as [asks], World(f'{folder}/b', others) as stands:
-            codex, old, new, late_codex, helped, helped_old, chooses = stands
+            codex, old, new, late_codex, helped, helped_old, chooses, low = stands
             side_by_side([
                 (esc, asks, Terminal(f'{folder}/a', asks.env, 'esc')),
                 (codex_esc, codex),
@@ -320,6 +333,7 @@ def stand_ins():
                 (helpers, helped, 'helpers', 'touch sub-one.txt', 'claude-2.1.357/helpers-narrow.txt'),
                 (helpers, helped_old, 'helpers 2.1.233', 'touch h2', 'claude-2.1.233/helper-narrow.txt'),
                 (menu, chooses),
+                (too_low, low),
             ])
 
 

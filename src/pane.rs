@@ -175,19 +175,19 @@ pub fn input_box(screen: &crate::term::Parser) -> Option<String> {
     input_box_in(&screen_rows(screen, true)).map(|(_, _, written)| written)
 }
 
-/// Whether the empty input line of Claude Code is what `screen` ends with, but
-/// for the rows under it. Stricter than `input_box`, which finds one that the
-/// agent only drew in its answer, or an MCP server in its question: a dialog
-/// has a rule of its own below the first, and indents the second.
-pub fn ends_in_an_empty_input_line(screen: &crate::term::Parser) -> bool {
+/// What stands in Claude Code's own input line, `None` where `screen` does not
+/// end with one, but for the rows under it. Stricter than `input_box`, which
+/// finds one that the agent only drew in its answer, or an MCP server in its
+/// question: a dialog has a rule of its own below the first, and indents the
+/// second.
+pub fn own_input_line(screen: &crate::term::Parser) -> Option<String> {
     let rows = screen_rows(screen, true);
-    input_box_in(&rows).is_some_and(|(top, bottom, written)| {
-        written.is_empty()
-            && rows[top].starts_with('─')
-            && rows[top + 1].starts_with('❯')
-            && rows[bottom].starts_with('─')
-            && !rows[bottom + 1..].iter().any(|row| is_rule(row))
-    })
+    let (top, bottom, written) = input_box_in(&rows)?;
+    // The second of each pair is the frame of older versions.
+    let framed = rows[top].starts_with(['─', '╭'])
+        && (rows[top + 1].starts_with(INPUT_PROMPTS) || rows[top + 1].starts_with(INPUT_FRAME))
+        && rows[bottom].starts_with(['─', '╰']);
+    (framed && !rows[bottom + 1..].iter().any(|row| is_rule(row))).then_some(written)
 }
 
 /// Each row of `screen` as its program has written it, also while the user

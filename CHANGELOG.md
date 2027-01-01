@@ -28,10 +28,10 @@
   (#12321): while one helper agent of Claude Code asked and another went on, the lists said done. The
   dialog that Claude Code 2.1.358 draws over a line you have begun is known too.
 - A message for an agent was typed into a menu that was open there (#2115): with `/model` of Claude Code
-  it was lost, and its Enter changed the model of every new session. Messages now wait until the menu
-  is closed, and `imkr mail` says why. Left open: in a pane so low that neither the dialog nor the
-  input line can be made out (an MCP server's question in 30 columns and 8 rows) a message that comes
-  just before the agent's hook can still be typed in.
+  it was lost, and its Enter changed the model of every new session. Messages for Claude Code
+  and Codex now wait while a menu or a dialog is open, and while their input line is not in sight, as
+  in the transcript view or a pane too low for it: nobody can tell there what an Enter does. `imkr
+  mail` says why.
 
 ## 0.21.229 — 2027-01-01
 

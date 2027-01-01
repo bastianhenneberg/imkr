@@ -102,9 +102,6 @@ on. Checked with Claude Code 2.1.233 and 2.1.358 and with Codex 0.175.
   of it on the screen, and imkr cannot tell that from one that is over.
 - A menu you open yourself, `/model` say, does not make the agent blocked. Messages wait all the same
   (`a menu or dialog is open there`) until it is closed: they would be taken for your choice.
-- In a pane so low that neither the dialog nor the input line can be made out (a question of an MCP
-  server in 30 columns and 8 rows), only the hook tells of the question. A message that comes in the
-  moment before it can still be typed in there.
 
 The hooks call `imkr status working|blocked|idle|clear`, which knows its pane from
 `$IMKR_PANE` and does nothing outside imkr. It reads the hook's JSON from stdin: a subagent
@@ -643,6 +640,11 @@ back.
 **Either way, nothing is typed into a line you began.** While a line stands unsent in a pane,
 every message for it waits: typing one in would land in the middle of what you write, and the
 Enter after it would send the lot. Your Enter, Esc or Ctrl+C releases them.
+
+**And to Claude Code and Codex nothing is typed unless their input line is in sight.** In a menu, in
+the transcript view or in a pane too low to show that line nobody can tell what an Enter does, a
+question may stand there. Messages wait (`its input line is not in sight`) until the line is back or
+a hook fetches them. Of other agents imkr does not know the input line, so theirs do not wait for it.
 
 **And imkr makes sure the Enter arrived.** A program that is still starting up can swallow the
 Enter after a paste; the text then stands in its input line and the agent sits idle with work it

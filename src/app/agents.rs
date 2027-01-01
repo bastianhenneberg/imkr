@@ -9,7 +9,7 @@ use crate::agent::{self, AgentState};
 use crate::config::Notifications;
 use crate::layout::{Axis, PaneId};
 use crate::menu;
-use crate::pane::{Pane, ends_in_an_empty_input_line, shows_working};
+use crate::pane::{Pane, own_input_line, shows_working};
 use crate::protocol::{self, RenameTarget, Request};
 
 use super::{
@@ -34,7 +34,7 @@ fn at_rest(pane: &Pane) -> bool {
         !agent::codex_works(&screen)
             && input_standing(None, program, &screen).is_some_and(|line| line.is_empty())
     } else {
-        ends_in_an_empty_input_line(&screen)
+        own_input_line(&screen).is_some_and(|line| line.is_empty())
     };
     empty
         && agent::dialogs_known(program)
