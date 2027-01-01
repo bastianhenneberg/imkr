@@ -829,6 +829,8 @@ With `--json` the answer is one object:
 - `asks` is there while the agent waits and its dialog is on the screen: for a permission, an
   answer to its questions with their options, or a word on its plan. Its `cut` says how many
   characters are missing. `"state": "blocked"` without `asks`: only the screen knows what it asks.
+  A dialog on the screen counts also when a later hook said something else, as when one helper agent
+  asks and another goes on.
 - What only a newer imkr on another machine knows reads `unknown`: a `kind`, a `state`, a `by`.
 
 An agent without hooks, or one that names no transcript (pi), has `"source": "screen"`, no entries

@@ -292,6 +292,15 @@ def run(binary):
             check('and still after an update of the server', updated.returncode == 0
                   and asks and asks['tool'] == 'Bash', (updated.stderr, talk(bee)))
 
+            # The second helper goes on, then the agent itself stops: the first still waits (#2099).
+            for state, event in (('working', 'PreToolUse'), ('idle', 'Stop')):
+                cli('-s', 'bee', 'status', state, '--pane', bee.split('/')[1], stdin=json.dumps({
+                    'hook_event_name': event, 'session_id': 'session-bee', 'tool_name': 'Bash',
+                    'tool_input': {'command': 'make more'}}))
+                shown = talk(bee)
+                check(f'a dialog that stands there outweighs a later {event}', shown.get('state') == 'blocked'
+                      and (shown.get('asks') or {}).get('input') == 'rm -r build', shown)
+
             text = cli('conversation', bee, '--last', '40').stdout
             check('for people it is printed as text', '▸ the user:' in text and '✓ Bash Build one' in text
                   and '? may it use Bash: Clean up' in text, text)

@@ -23,18 +23,14 @@ impl App {
             conn.answer(Err(format!("no pane {pane}")))?;
             return Ok(());
         };
-        let state = self.shown_state(pane);
+        let (state, asks) = at_its_dialog(asked, self.shown_state(pane));
         let mut shown = Shown {
             pane,
             agent: asked.program().filter(|_| state.is_some()),
             state: state.map(|state| state.name().to_owned()),
             source: Source::Transcript,
             meta: asked.meta().cloned(),
-            asks: if state == Some(AgentState::Blocked) {
-                asks_of(asked).cloned()
-            } else {
-                None
-            },
+            asks: asks.cloned(),
             page: Page::default(),
         };
         let Some(path) = asked.transcript.clone() else {
@@ -69,6 +65,25 @@ fn answer_on_screen(pane: &Pane, state: Option<AgentState>) -> Option<Answer> {
         cut: 0,
         done: state != Some(AgentState::Working),
     })
+}
+
+/// The state of the agent in `pane`, and what it waits for if its dialog
+/// proves it. Its hooks told of `state`, but a dialog on the screen outweighs
+/// them (#2099): of two helper agents one asks and the other goes on, or the
+/// agent itself stops, and no hook says that the first waits still. Whoever
+/// shows a conversation does not show that dialog, and a key from there
+/// would answer it unseen.
+fn at_its_dialog(pane: &Pane, state: Option<AgentState>) -> (Option<AgentState>, Option<&Asks>) {
+    // No agent, no dialog of one.
+    if state.is_none() {
+        return (None, None);
+    }
+    let screen = pane.screen();
+    let asks = conversation::shown(&pane.asked, &screen);
+    if asks.is_some() || agent::asks_for_rights(&screen).is_some() {
+        return (Some(AgentState::Blocked), asks);
+    }
+    (state, None)
 }
 
 /// What the agent in `pane` waits for, if its dialog proves it.
@@ -372,6 +387,42 @@ mod tests {
         app.panes.get_mut(&7).unwrap().asked = vec![bash("touch sub-one.txt")];
         let asks = asked(&mut app, 7).unwrap().asks.unwrap();
         assert_eq!(asks.input, "touch sub-one.txt");
+    }
+
+    /// One helper agent asks, and the hooks of another, or of the agent
+    /// itself, come after it: the dialog stands there still (#2099).
+    #[test]
+    fn a_dialog_outweighs_what_the_hooks_told_after_it() {
+        let (mut app, _events) = App::for_test();
+        let command = "touch sub-one.txt";
+        app.panes
+            .insert(7, blocked_on(bash(command), &dialog(command)));
+        let told = |app: &mut App, state| {
+            app.agents.insert(7, (state, Instant::now()));
+            let shown = asked(app, 7).unwrap();
+            (shown.state.unwrap(), shown.asks.map(|asks| asks.input))
+        };
+        let blocked = |asks: Option<&str>| ("blocked".to_owned(), asks.map(str::to_owned));
+        let after = [AgentState::Working, AgentState::Idle, AgentState::Failed];
+        for state in after {
+            assert_eq!(told(&mut app, state), blocked(Some(command)), "{state:?}");
+        }
+        // For what, only the screen knows: no hook told of it.
+        app.panes.get_mut(&7).unwrap().asked.clear();
+        assert_eq!(told(&mut app, AgentState::Working), blocked(None));
+        // A question is no matter of rights, and waits all the same.
+        let pane = app.panes.get_mut(&7).unwrap();
+        pane.asked = vec![which(["Red", "Blue"])];
+        pane.asked[0].questions[0].text = "Which one?".into();
+        pane.show(b"\x1b[2J\x1b[HWhich one?\r\n1. Red\r\n2. Blue\r\n");
+        assert_eq!(told(&mut app, AgentState::Idle).0, "blocked");
+        // Answered: what was asked is kept, but shown no more.
+        app.panes
+            .get_mut(&7)
+            .unwrap()
+            .show(b"\x1b[2J\x1b[H* Working");
+        let working = ("working".to_owned(), None);
+        assert_eq!(told(&mut app, AgentState::Working), working);
     }
 
     /// What it can be answered with stands on the screen alone.

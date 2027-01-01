@@ -904,7 +904,9 @@ imkr conversation server:api/3 --json    # for programs, on any machine
   out, also of the <code>answer</code>. <code>--entry ORDER</code> gives one entry with its texts whole.</li>
 <li><code>asks</code> is there while the agent waits and its dialog is on the screen: for a permission, an
   answer to its questions with their options, or a word on its plan. Its <code>cut</code> says how many
-  characters are missing. <code>"state": "blocked"</code> without <code>asks</code>: only the screen knows what it asks.</li>
+  characters are missing. <code>"state": "blocked"</code> without <code>asks</code>: only the screen knows what it asks.
+  A dialog on the screen counts also when a later hook said something else, as when one helper agent
+  asks and another goes on.</li>
 <li>What only a newer imkr on another machine knows reads <code>unknown</code>: a <code>kind</code>, a <code>state</code>, a <code>by</code>.</li>
 </ul>
 <p>An agent without hooks, or one that names no transcript (pi), has <code>"source": "screen"</code>, no entries
