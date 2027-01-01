@@ -2109,6 +2109,9 @@ pub fn hive_outsiders(name: &str) -> Result<Vec<(Option<String>, String)>> {
         let here = is_this_machine(&machine);
         let running = if here {
             local_sessions()
+        } else if !crate::protocol::valid_host_name(&machine.name) {
+            // `restore_hive` leaves it out too, and says so.
+            continue;
         } else {
             match remote_sessions(&machine.name) {
                 Ok(sessions) => sessions,

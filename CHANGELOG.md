@@ -34,8 +34,8 @@
   here only under a name you give it; with nobody to ask it starts none. Showing another session here
   instead, it stays there after an update of imkr, which brought up a new, empty one before (#2085).
 - `imkr hosts add NAME ADDRESS --user USER` refuses an address or user no machine can have, and
-  bringing back a hive leaves out a machine whose name can be none: a line break in one added more
-  hosts to the list.
+  bringing back a hive or switching to one leaves out a machine whose name can be none: a line break
+  in one added more hosts to the list.
 - At "Install the latest release there? [Y/n]" the end of input no longer counts as yes.
 - A tab a program prints is a gap again (#2090): imkr passed it on to your terminal, which left old
   text in the gap and moved the rest of the line. The same for the screen an update or a window of
