@@ -1215,10 +1215,11 @@ pub fn register_remove(name: &str) -> (Vec<(String, String)>, crate::pairing::Ch
 }
 
 /// Whether `name` is what one of the user's machines is called: this one, a
-/// host here, or one the register brought. An address starts with it, so
-/// capitals make no other name.
+/// host here, or one the register brought. In any spelling, as `is_its_own`
+/// reads it: between two ways of reading a name one slipped through (#2105).
 pub fn is_machine(name: &str) -> bool {
-    let same = |known: &str| known.eq_ignore_ascii_case(name);
+    let name = folded(name);
+    let same = |known: &str| folded(known) == name;
     same(&crate::protocol::machine_name())
         || crate::client::known_hosts().iter().any(|h| same(h))
         || register().iter().any(|e| !e.removed && same(&e.name))

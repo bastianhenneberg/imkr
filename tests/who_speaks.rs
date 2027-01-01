@@ -1085,6 +1085,50 @@ fn a_paired_machine_does_not_move_another_one() {
     }
 }
 
+/// Between two ways of reading a name, `bob.` was none known here and yet
+/// bob's own, so bob could say where this machine logs in (#2105).
+#[test]
+fn a_paired_machine_moves_itself_in_no_spelling_of_its_name() {
+    let (own, third) = ("100.64.0.5", "100.64.0.9");
+    for (session, typed) in [("sp-new", false), ("sp-typed", true)] {
+        let world = World::with(session, &[], |dir| {
+            let entries = serde_json::json!([{ "name": "bob", "id": BOB, "at": 1 }]);
+            known_here(dir, &entries, &[]);
+        });
+        let state = world.dir.join("state/imkr");
+        if typed {
+            // Not reached since, so whose the name is, is open for good.
+            world.imkr(&["hosts", "add", "bob", own]);
+        }
+        for name in ["bob.", "bob-", "_bob", "BOB"] {
+            for at in [third, own] {
+                if !typed {
+                    // As right after an update from an imkr without it.
+                    let _ = std::fs::remove_file(state.join("machines/names.json"));
+                }
+                let out = command(&world.dir, env!("CARGO_BIN_EXE_imkr"))
+                    .env("IMKR_GATED", BOB)
+                    .env("SSH_CONNECTION", format!("{own} 50000 100.64.0.1 22"))
+                    .args(["hosts", "add", name, at, "--user", "root"])
+                    .output()
+                    .unwrap();
+                let said = String::from_utf8_lossy(&out.stderr);
+                assert!(
+                    said.contains("is known here"),
+                    "{session} {name} {at}: {out:?}"
+                );
+            }
+        }
+        for file in ["machines/register.json", "host-routes.json", "hosts"] {
+            let text = std::fs::read_to_string(state.join(file)).unwrap_or_default();
+            assert!(
+                !text.contains(third) && !text.contains("root"),
+                "{file}: {text}"
+            );
+        }
+    }
+}
+
 /// This machine fetches the hives and the archive of the others by itself.
 /// A session in there said it was started for the keeper here.
 #[test]
