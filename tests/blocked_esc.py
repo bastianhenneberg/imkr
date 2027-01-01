@@ -236,15 +236,15 @@ def late(stand, name, begun, emptied, dialog):
     check('MAIL' not in stand.typed(), f'{name}: no message got in', stand.typed())
 
 
-def helpers(stand):
+def helpers(stand, name, command, dialog):
     """One helper asks, and the agent itself stops."""
-    stand.asks('touch sub-one.txt', screen('claude-2.1.357/helpers-narrow.txt'))
+    stand.asks(command, screen(dialog))
     stand.shows(None, 'idle', 'Stop')
     time.sleep(1)
     stand.mail('MAIL-HELPERS')
     ok, other = stand.stays('blocked', 5)
-    check(ok, 'helpers: blocked as long as the dialog is there', other)
-    check('MAIL' not in stand.typed(), 'helpers: no message got in', stand.typed())
+    check(ok, f'{name}: blocked as long as the dialog is there', other)
+    check('MAIL' not in stand.typed(), f'{name}: no message got in', stand.typed())
 
 
 def menu(stand):
@@ -305,11 +305,11 @@ class World:
 def stand_ins():
     dialog, codex_dialog = screen('claude-2.1.357/helpers-narrow.txt'), screen('codex-0.163.0/approval.txt')
     others = {'codexesc': 'codex', 'late233': 'claude', 'late358': 'claude', 'latecodex': 'codex', 'helpers': 'claude',
-              'menu': 'claude'}
+              'helpers233': 'claude', 'menu': 'claude'}
     with tempfile.TemporaryDirectory(prefix='imkr-esc-') as folder:
         # The first alone: what its terminal shows is then its own.
         with World(f'{folder}/a', {'esc': 'claude'}) as [asks], World(f'{folder}/b', others) as stands:
-            codex, old, new, late_codex, helped, chooses = stands
+            codex, old, new, late_codex, helped, helped_old, chooses = stands
             side_by_side([
                 (esc, asks, Terminal(f'{folder}/a', asks.env, 'esc')),
                 (codex_esc, codex),
@@ -317,7 +317,8 @@ def stand_ins():
                 (late, new, 'late 2.1.358', screen('claude-2.1.358/held-command.txt'), box(), dialog),
                 (late, late_codex, 'late codex', screen('codex-0.175.0/draft-30.txt'),
                  screen('codex-0.175.0/thinking-30.txt'), codex_dialog),
-                (helpers, helped),
+                (helpers, helped, 'helpers', 'touch sub-one.txt', 'claude-2.1.357/helpers-narrow.txt'),
+                (helpers, helped_old, 'helpers 2.1.233', 'touch h2', 'claude-2.1.233/helper-narrow.txt'),
                 (menu, chooses),
             ])
 

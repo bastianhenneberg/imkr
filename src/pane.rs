@@ -1423,14 +1423,19 @@ impl Pane {
         self.rests_since = None;
     }
 
-    /// Whether a question its hooks told of is on the screen, whatever they
-    /// said since: of two helper agents one asks and the other goes on, or the
-    /// agent itself stops. A menu the user opened is none.
+    /// Whether a question of its agent is on the screen, whatever its hooks
+    /// said since they told of one: of two helper agents one asks and the other
+    /// goes on, or the agent itself stops. A menu the user opened is none.
+    ///
+    /// Which question it is need not be told here (`conversation::shown`): a
+    /// file to change, an MCP tool and a dialog of another version count too.
     fn shows_its_question(&self) -> bool {
         !self.asked.is_empty() && {
+            let program = self.program();
             let screen = self.screen();
-            crate::conversation::shown(&self.asked, &screen).is_some()
+            agent::asks_yes_or_no(program.as_deref(), &screen)
                 || holds_a_dialog_back(&screen)
+                || crate::conversation::shown(&self.asked, &screen).is_some()
         }
     }
 

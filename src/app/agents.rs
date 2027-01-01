@@ -787,7 +787,16 @@ pub(super) mod tests {
         };
         let helpers = include_str!("../fixtures/claude-2.1.357/helpers.txt");
         let held = include_str!("../fixtures/claude-2.1.358/held-command.txt");
-        for (screen, command) in [(helpers, "touch sub-one.txt"), (held, "touch made-laterun")] {
+        // Not to be matched with what its hook told: no lines around the
+        // command in 2.1.233, and no command at all.
+        let plain = include_str!("../fixtures/claude-2.1.233/helper-narrow.txt");
+        let file = include_str!("../fixtures/claude-2.1.357/overwrite.txt");
+        for (screen, command) in [
+            (helpers, "touch sub-one.txt"),
+            (held, "touch made-laterun"),
+            (plain, "touch h2"),
+            (file, "touch something-else"),
+        ] {
             for after in [AgentState::Idle, AgentState::Working] {
                 let mut app = blocked_at("claude", 120, screen);
                 app.panes.get_mut(&7).unwrap().asked = vec![asks(command)];

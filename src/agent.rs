@@ -372,6 +372,26 @@ pub fn in_dialog(agent: Option<&str>, screen: &crate::term::Parser) -> bool {
             && (claude_picks(screen) || crate::pane::holds_a_dialog_back(screen)))
 }
 
+/// Whether the dialog on `screen` can be said yes or no to. That is how Claude
+/// Code asks for leave, whatever for and however its version draws it (2.1.233 to
+/// 2.1.358); `/model` and `/config`, which the user opens, have no such options.
+/// Enough to say that somebody is waited for, not for what: see
+/// `conversation::shown`.
+pub fn asks_yes_or_no(agent: Option<&str>, screen: &crate::term::Parser) -> bool {
+    if !in_dialog(agent, screen) {
+        return false;
+    }
+    let rows: Vec<String> = screen.live_rows().map(|(row, _)| row).collect();
+    let option = |row: &String| {
+        let row = row.trim_start_matches([' ', '│', '❯']);
+        let text = row.trim_start_matches(|c: char| c.is_ascii_digit());
+        let text = text.strip_prefix(". ").filter(|_| text.len() < row.len());
+        text.and_then(|text| text.split([' ', ',']).next())
+            .is_some_and(|word| ["Yes", "No"].contains(&word))
+    };
+    under_the_last_line(&rows).iter().any(option)
+}
+
 fn may_be_claude(agent: Option<&str>) -> bool {
     agent.is_none_or(|name| name == "claude" || !AGENTS.contains(&name))
 }
@@ -397,15 +417,8 @@ const LEAVES: &[&str] = &["esc to cancel", "esc to close", "esc to go back"];
 /// marked still.
 fn claude_picks(screen: &crate::term::Parser) -> bool {
     let rows: Vec<String> = screen.live_rows().map(|(row, _)| row).collect();
-    let lines = |row: &String| {
-        let row = row.trim();
-        row.chars().count() >= 10
-            && (row.chars().all(|c| c == '─') || row.chars().all(|c| c == '▔'))
-    };
-    // What an agent or its command writes stands above the last line, or
-    // within the dialog: it cannot hide the dialog's own last rows.
-    let last = rows.iter().rposition(lines);
-    let under = &rows[last.map_or(0, |at| at + 1)..];
+    let last = rows.iter().rposition(|row| parts(row));
+    let under = under_the_last_line(&rows);
     // Codex's input line, or an option of its own dialogs.
     if under.iter().any(|row| row.starts_with('›')) {
         return false;
@@ -413,11 +426,25 @@ fn claude_picks(screen: &crate::term::Parser) -> bool {
     let marked =
         |row: &String| row.trim_matches([' ', '│']).starts_with('❯') || row.contains("  ❯ ");
     let closes_the_input_line = last.is_some_and(|bottom| {
-        let top = rows[..bottom].iter().rposition(lines);
+        let top = rows[..bottom].iter().rposition(|row| parts(row));
         top.is_some_and(|top| rows[top + 1].starts_with('❯'))
     });
     under.iter().any(|row| tells_how_to_leave(row))
         || (!closes_the_input_line && under.iter().any(marked))
+}
+
+/// Whether `row` is a line that parts what Claude Code draws.
+fn parts(row: &str) -> bool {
+    let row = row.trim();
+    row.chars().count() >= 10 && (row.chars().all(|c| c == '─') || row.chars().all(|c| c == '▔'))
+}
+
+/// What stands under the last such line. What an agent or its command writes
+/// stands above it, or within the dialog: it cannot hide the dialog's own last
+/// rows.
+fn under_the_last_line(rows: &[String]) -> &[String] {
+    let last = rows.iter().rposition(|row| parts(row));
+    &rows[last.map_or(0, |at| at + 1)..]
 }
 
 fn tells_how_to_leave(row: &str) -> bool {
