@@ -1037,15 +1037,23 @@ fn start_detached(log: &Path) -> Result<(std::process::Child, usize)> {
         .open(log)
         .with_context(|| format!("cannot open {}", log.display()))?;
     let from = usize::try_from(file.metadata()?.len()).unwrap_or(usize::MAX);
+    let mut cmd = detached()?;
+    cmd.stderr(file);
+    crate::platform::detach(&mut cmd);
+    let child = cmd.spawn().context("cannot start imkr remote")?;
+    Ok((child, from))
+}
+
+/// `imkr remote` as it serves on by itself: for the devices paired here,
+/// also when a paired machine had it started.
+fn detached() -> Result<std::process::Command> {
     let mut cmd = std::process::Command::new(crate::protocol::own_exe()?);
     cmd.args(["remote", "--background", DETACHED])
         .env_remove("IMKR_SOCKET")
         .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(file);
-    crate::platform::detach(&mut cmd);
-    let child = cmd.spawn().context("cannot start imkr remote")?;
-    Ok((child, from))
+        .stdout(std::process::Stdio::null());
+    crate::pairing::start_ungated(&mut cmd);
+    Ok(cmd)
 }
 
 /// Starts `imkr remote --background` if it is switched on and nothing answers
@@ -5571,6 +5579,22 @@ mod tests {
         assert_eq!(status("lost"), "401 Unauthorized", "still let in");
         assert_eq!(status("kept"), "200 OK");
         let _ = std::fs::remove_dir_all(&here.dir);
+    }
+
+    /// It serves the phones here, whoever had it started: as a paired
+    /// machine's it would reach no other machine and answer for its user.
+    #[test]
+    fn imkr_remote_by_itself_is_no_paired_machines() {
+        let command = detached().unwrap();
+        let gone: Vec<_> = command
+            .get_envs()
+            .filter(|(_, value)| value.is_none())
+            .map(|(name, _)| name)
+            .collect();
+        assert!(
+            gone.contains(&crate::pairing::GATED_ENV.as_ref()),
+            "{gone:?}"
+        );
     }
 
     #[test]

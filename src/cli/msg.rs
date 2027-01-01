@@ -84,6 +84,9 @@ pub fn cp(args: &[String]) -> Result<()> {
             None => resolved.push(path),
         }
     }
+    if remote {
+        crate::machines::refuse_past_the_gate("another machine")?;
+    }
     let program = if remote { "scp" } else { "cp" };
     let mut command = std::process::Command::new(program);
     command.arg("-rp").args(&resolved);

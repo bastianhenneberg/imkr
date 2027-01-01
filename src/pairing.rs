@@ -112,6 +112,12 @@ pub fn leave_gate() {
         std::env::remove_var(HOLDS_ENV);
     }
 }
+
+/// The same for a process of this machine's own that `command` starts.
+pub fn start_ungated(command: &mut Command) {
+    command.env_remove(GATED_ENV).env_remove(HOLDS_ENV);
+}
+
 /// The file `authorized_keys` is copied to before imkr first changes it.
 const BACKUP: &str = "authorized_keys.imkr-backup";
 
@@ -605,7 +611,10 @@ fn refused(args: &[String]) -> Option<&'static str> {
         ("hosts", _) => Some("who gets in"),
         ("account" | "accounts", _) => Some("logins"),
         ("connect", _) => Some("contacts"),
-        ("remote", "pair" | "devices" | "forget" | "rotate-cert") => Some("devices"),
+        // Started for good it leaves the gate; the other ways to serve the
+        // phones here would do so as the machine that asked.
+        ("remote", "--background") if words.next().is_none() => None,
+        ("remote", _) => Some("devices"),
         ("screen", "allow" | "refuse") => Some("the screen permission"),
         ("wabe", "install") => Some("the Wabe"),
         _ => None,
@@ -1546,6 +1555,9 @@ mod tests {
             vec!["hosts", "--session", "y", "pair"],
             vec!["accounts", "login", "claude:a"],
             vec!["remote", "rotate-cert"],
+            vec!["remote"],
+            vec!["remote", "--listen", "0.0.0.0:1"],
+            vec!["remote", "--background", "--detached"],
             vec!["-s", "bad name", "ls"],
             vec!["--host", "desktop", "hosts", "rm", "laptop"],
             vec!["-H", "desktop", "-s", "x", "remote", "pair"],
@@ -1558,6 +1570,7 @@ mod tests {
             vec!["--session", "x", "ls"],
             vec!["send", "-s", "x", "--pane", "1", "--stdin"],
             vec!["hosts", "add", "-s", "x"],
+            vec!["remote", "--background"],
         ] {
             assert_eq!(allowed(&remote_command(&args)), Ok(()), "{args:?}");
         }

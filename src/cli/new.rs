@@ -501,7 +501,7 @@ pub fn hosted(args: &[String]) -> Result<()> {
         let status = std::process::Command::new("ssh")
             .arg("-t")
             .args(crate::machines::patience(host))
-            .args(crate::machines::ssh_to(host))
+            .args(crate::machines::ssh_to(host)?)
             .arg(client::remote_command(&words))
             .status()
             .context("could not run ssh")?;

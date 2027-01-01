@@ -115,13 +115,29 @@ pub fn forget_route(name: &str) {
     }
 }
 
+/// An error for a machine let in through the gate that wants to go on to
+/// `host`: there it would come with this one's login, which lets it do more
+/// than its own (#2105).
+pub fn refuse_past_the_gate(host: &str) -> Result<()> {
+    if std::env::var_os(crate::pairing::GATED_ENV).is_some() {
+        bail!(
+            "a paired machine goes on to no other one from here: reach {host} from that machine \
+             itself"
+        );
+    }
+    Ok(())
+}
+
 /// What ssh is given for `host` in place of the bare name, ending with
 /// `--` and the destination: the name when ssh knows it (an entry in
 /// `~/.ssh/config`, or a name that resolves), else the address noted for
 /// it. A host key seen first is taken only for an address of the own VPN
 /// (`StrictHostKeyChecking=accept-new`), and kept in imkr's own
 /// `known_hosts`; any other unknown key still stops ssh.
-pub fn ssh_to(host: &str) -> Vec<String> {
+///
+/// An error past the gate, see `refuse_past_the_gate`.
+pub fn ssh_to(host: &str) -> Result<Vec<String>> {
+    refuse_past_the_gate(&crate::plain::visible(host))?;
     let route = routes().remove(host).filter(|_| !ssh_knows(host));
     let mut args = own_master();
     args.extend(KEEPALIVE.map(str::to_owned));
@@ -129,7 +145,7 @@ pub fn ssh_to(host: &str) -> Vec<String> {
         Some(route) => by_address(&route),
         None => by_name(host),
     });
-    args
+    Ok(args)
 }
 
 /// ssh asks the other side for a sign of life every 5 seconds and ends
@@ -146,9 +162,14 @@ const KEEPALIVE: [&str; 4] = ["-o", "ServerAliveInterval=5", "-o", "ServerAliveC
 /// half of what Linux gives a machine that is off. A limit in the user's own
 /// config holds instead, which an option would overrule.
 pub fn patience(host: &str) -> &'static [&'static str] {
+    // For a name ssh would take as an option there is no call: `ssh_to` says
+    // so where it is made.
+    let Ok(to) = ssh_to(host) else {
+        return &[];
+    };
     let config = Command::new("ssh")
         .arg("-G")
-        .args(ssh_to(host))
+        .args(to)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output();
@@ -1744,7 +1765,7 @@ mod tests {
     #[test]
     fn imkr_never_shares_the_users_ssh_master() {
         // In the user's master imkr's gated key locked the user out.
-        let args = ssh_to("some-host");
+        let args = ssh_to("some-host").unwrap();
         let path = args
             .iter()
             .find_map(|a| a.strip_prefix("ControlPath="))
@@ -1900,7 +1921,7 @@ mod tests {
 
     #[test]
     fn every_ssh_call_notices_a_line_gone_silent() {
-        let args = ssh_to("some-host");
+        let args = ssh_to("some-host").unwrap();
         let options = args.iter().take_while(|a| *a != "--");
         let alive: Vec<_> = options.filter(|a| a.starts_with("ServerAlive")).collect();
         assert_eq!(alive, ["ServerAliveInterval=5", "ServerAliveCountMax=3"]);

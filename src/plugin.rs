@@ -244,10 +244,19 @@ pub fn save_sources(plugins: &Path, sources: &[Source]) -> std::io::Result<()> {
 }
 
 /// git, for a repository plugins come from: only over what cannot be
-/// changed on the way, redirects and submodules included.
+/// changed on the way, redirects and submodules included. For a paired
+/// machine not over ssh, where this machine's own login would speak.
 pub fn git() -> Command {
+    let gated = std::env::var_os(crate::pairing::GATED_ENV).is_some();
     let mut git = Command::new("git");
-    git.env("GIT_ALLOW_PROTOCOL", "https:ssh:file");
+    git.env(
+        "GIT_ALLOW_PROTOCOL",
+        if gated {
+            "https:file"
+        } else {
+            "https:ssh:file"
+        },
+    );
     git
 }
 

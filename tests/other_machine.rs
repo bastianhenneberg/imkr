@@ -6,7 +6,7 @@ use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 struct World {
     dir: PathBuf,
@@ -31,6 +31,7 @@ impl World {
                      for asked; do :; done\necho \"$asked\" >> {asked}\n{far}"
                 ),
             ),
+            ("scp", format!("echo \"$*\" >> {asked}; exit 1")),
         ] {
             let path = dir.join("bin").join(tool);
             std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
@@ -38,7 +39,7 @@ impl World {
         }
         let world = World { dir };
         world.write_config("");
-        for tool in ["notify-send", "ssh"] {
+        for tool in ["notify-send", "ssh", "scp"] {
             let found = world
                 .command("sh")
                 .args(["-c", "command -v $0", tool])
@@ -461,6 +462,57 @@ fn a_renamed_machine_is_heard_by_the_name_known_here() {
     }
     let (_, said) = run_with(&[("IMKR_GATED", &*bob), command], &report);
     assert!(passed_on(&world.asked()), "{said}");
+}
+
+/// #2105: a paired machine read and typed on a third one through this, with
+/// the login of this one.
+#[test]
+fn a_paired_machine_goes_on_to_no_third_one() {
+    let commands = [
+        "tap far:x/0",
+        "read far:x/0",
+        "mail far:x/0",
+        "conversation far:x/0",
+        "--host far",
+        "--host far attach",
+        "--host far screen status",
+        "--host far screen shot",
+        "--host far new -- true",
+        "--host far keeper k",
+        "hosted far 0",
+        "cp far:x .",
+        "cp brief.md far:",
+        "cp @far:x/0 .",
+        "plugin add --yes ssh://far/x.git",
+        "agents --all",
+        "operator",
+        "spawn bee --host far --brief brief.md",
+    ];
+    // What ssh was asked with and without the gate; each in a world of its own.
+    let asked = |n: usize, args: &str| {
+        ["", "b"].map(|gate| {
+            let world = World::new(&format!("no-further-{n}{gate}"), "exit 255");
+            world.write_config("hosts = [\"far\"]\n");
+            std::fs::write(world.dir.join("brief.md"), "Look at it.\n").unwrap();
+            let mut command = world.command("timeout");
+            command.args(["5", env!("CARGO_BIN_EXE_imkr")]);
+            command.args(args.split(' ')).current_dir(&world.dir);
+            if !gate.is_empty() {
+                command.env("IMKR_GATED", gate.repeat(32));
+            }
+            let out = command.stdin(Stdio::null()).output().unwrap();
+            (world.asked(), format!("{args}: {out:?}"))
+        })
+    };
+    std::thread::scope(|scope| {
+        for (n, args) in commands.iter().enumerate() {
+            scope.spawn(move || {
+                let [(open, said), (gated, refused)] = asked(n, args);
+                assert!(!open.is_empty(), "not asked without the gate: {said}");
+                assert!(gated.is_empty(), "{gated} {refused}");
+            });
+        }
+    });
 }
 
 /// #2082: a host in another spelling was not seen until a session had noted

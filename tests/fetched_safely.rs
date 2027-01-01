@@ -42,6 +42,10 @@ impl World {
     }
 
     fn imkr(&self, args: &[&str]) {
+        self.imkr_with(args, &[]);
+    }
+
+    fn imkr_with(&self, args: &[&str], env: &[(&str, &str)]) {
         let at = |dir: &str| self.0.join(dir);
         Command::new(env!("CARGO_BIN_EXE_imkr"))
             .args(args)
@@ -53,6 +57,7 @@ impl World {
             .env("XDG_RUNTIME_DIR", at("run"))
             .env("IMKR_CONFIG", at("config/config.toml"))
             .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent")
+            .envs(env.iter().copied())
             .output()
             .unwrap();
     }
@@ -98,6 +103,14 @@ fn git_for_plugins_may_use_https_ssh_and_files_only() {
             assert!(call.starts_with("https:ssh:file|"), "{args:?}: {call}");
         }
     }
+    // Over ssh a paired machine would speak with this one's login (#2105).
+    world.imkr_with(
+        &["plugin", "add", "someone/else", "--yes"],
+        &[("IMKR_GATED", "b")],
+    );
+    let calls = world.calls();
+    let gated = |call: &String| call.starts_with("https:file|");
+    assert!(!calls.is_empty() && calls.iter().all(gated), "{calls:?}");
 }
 
 #[test]

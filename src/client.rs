@@ -103,7 +103,7 @@ impl Conn {
     /// password or host key on the terminal if ssh must.
     pub fn remote(host: &str, session: Option<&str>, start: bool) -> Result<Self> {
         let patience = crate::machines::patience(host);
-        let conn = Conn::through(proxy_on(host, session, start, patience), None).map_err(|e| {
+        let conn = Conn::through(proxy_on(host, session, start, patience)?, None).map_err(|e| {
             match &e {
                 // The login shell's "command not found".
                 Unreached::Ended {
@@ -123,7 +123,8 @@ impl Conn {
     /// Starts nothing there and asks nothing here: the terminal shows
     /// the session still.
     fn remote_again(host: &str, session: &str) -> Result<Self, Unreached> {
-        let ssh = proxy_on(host, Some(session), false, &AGAIN);
+        let ssh = proxy_on(host, Some(session), false, &AGAIN)
+            .map_err(|e| Unreached::NoSsh(io::Error::other(e)))?;
         Conn::through(ssh, Some(ANSWER_WITHIN))
     }
 
@@ -218,7 +219,7 @@ const AGAIN: [&str; 6] = [
 const ANSWER_WITHIN: Duration = Duration::from_secs(10);
 
 /// The ssh command that runs `imkr proxy` on `host`, with `options` for ssh.
-fn proxy_on(host: &str, session: Option<&str>, start: bool, options: &[&str]) -> Command {
+fn proxy_on(host: &str, session: Option<&str>, start: bool, options: &[&str]) -> Result<Command> {
     let mut args = Vec::new();
     if let Some(name) = session {
         args.extend(["-s", name]);
@@ -236,9 +237,9 @@ fn proxy_on(host: &str, session: Option<&str>, start: bool, options: &[&str]) ->
     let mut ssh = Command::new("ssh");
     ssh.args(["-C", "-T"])
         .args(options)
-        .args(crate::machines::ssh_to(host))
+        .args(crate::machines::ssh_to(host)?)
         .arg(remote_command_with(&env, &args));
-    ssh
+    Ok(ssh)
 }
 
 /// How long the end of ssh's messages may take once ssh is gone: something it
@@ -441,7 +442,7 @@ const INSTALL: &str = "u=https://raw.githubusercontent.com/bastianhenneberg/imkr
 pub fn install_on(host: &str, show: bool) -> Result<String> {
     let mut ssh = Command::new("ssh");
     ssh.args(["-T", "-o", "ConnectTimeout=10"])
-        .args(crate::machines::ssh_to(host))
+        .args(crate::machines::ssh_to(host)?)
         .arg(format!("exec \"${{SHELL:-sh}}\" -lc '{INSTALL}'"))
         .stdin(Stdio::null());
     if show {
@@ -475,7 +476,7 @@ pub const INSTALLED_CHECK: &str =
 pub fn installed_on(host: &str) -> Result<bool> {
     let status = Command::new("ssh")
         .args(["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5"])
-        .args(crate::machines::ssh_to(host))
+        .args(crate::machines::ssh_to(host)?)
         .arg(INSTALLED_CHECK)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -974,7 +975,7 @@ pub fn remote_sessions_asking(
     let mut command = Command::new("ssh");
     command
         .args(["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5"])
-        .args(crate::machines::ssh_to(host))
+        .args(crate::machines::ssh_to(host)?)
         .arg(remote_command_with(&env, &["ls", "--json"]));
     let output = output_within(command, "", within)
         .context("could not run ssh")?
@@ -2637,7 +2638,7 @@ pub fn remote_ended(
     let mut command = Command::new("ssh");
     command
         .args(["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5"])
-        .args(crate::machines::ssh_to(host))
+        .args(crate::machines::ssh_to(host)?)
         .arg(remote_command(args));
     output_within(command, input, within).map_err(|e| match e.kind() {
         std::io::ErrorKind::FileTooLarge => PrintedTooMuch(format!("{host}: {e}")).into(),
@@ -3043,7 +3044,7 @@ pub(crate) mod tests {
     /// ssh takes the first value it is given for an option.
     #[test]
     fn reaching_a_machine_again_shares_no_connection_and_starts_nothing() {
-        let ssh = proxy_on("some-host", Some("work"), false, &AGAIN);
+        let ssh = proxy_on("some-host", Some("work"), false, &AGAIN).unwrap();
         let args: Vec<_> = ssh.get_args().map(|a| a.to_string_lossy()).collect();
         let path = args.iter().find(|a| a.starts_with("ControlPath="));
         assert_eq!(path.unwrap(), "ControlPath=none");
