@@ -936,13 +936,31 @@ fn before_agents(name: &str) -> Result<&str> {
     Ok(name)
 }
 
+/// Whether ssh takes `name` for an IPv4 address of the machine it runs on:
+/// one to four numbers, also in hex or octal, as in "127.1" or "0".
+fn is_own_address(name: &str) -> bool {
+    let number = |part: &str| match part.strip_prefix("0x") {
+        Some(hex) => u32::from_str_radix(hex, 16),
+        None if part.len() > 1 && part.starts_with('0') => u32::from_str_radix(part, 8),
+        None => part.parse(),
+    };
+    let parts: Result<Vec<u32>, _> = name.split('.').map(number).collect();
+    match parts.as_deref() {
+        // All four bytes in one.
+        Ok([all]) => *all == 0 || all >> 24 == 127,
+        Ok(parts @ [first, ..]) if parts.len() <= 4 => {
+            *first == 127 || parts.iter().all(|part| *part == 0)
+        }
+        _ => false,
+    }
+}
+
 /// Refuses a name that reads as this machine.
 fn not_here(name: &str) -> Result<()> {
     let name = folded(name);
-    let loops = |ip: std::net::IpAddr| ip.is_loopback();
     if name == folded(&crate::protocol::machine_name())
-        || name.split('.').next() == Some("localhost")
-        || name.parse().is_ok_and(loops)
+        || name.contains("localhost")
+        || is_own_address(&name)
     {
         bail!("it goes by this machine's own name; give one of them another `name` in its config");
     }
@@ -1831,9 +1849,18 @@ mod tests {
             &here,
             "Localhost",
             "localhost.localdomain",
+            "ip6-localhost",
             "127.0.0.1",
+            "127.1",
+            "0.0.0.0",
+            "0",
+            "0x7f000001",
+            "0177.0.0.1",
         ] {
             assert!(its_own_name(name, "b1", &[], &[], &BTreeMap::new()).is_err());
+        }
+        for name in ["100.64.0.2", "10.0.0.127", "mac-127", "127.0.0.1.example"] {
+            assert!(host_before_agents(name).is_ok(), "{name}");
         }
         // Known here first with another machine, whatever became of that.
         let first = |id: &str| [("dave's mac".to_owned(), id.to_owned())].into();
