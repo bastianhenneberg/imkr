@@ -23,7 +23,7 @@ const CODEX_ASKS: &str = "Would you like to run the following command?";
 /// The one of `asked` that the dialog on `screen` shows, if it can be told.
 pub fn shown<'a>(asked: &'a [Asks], screen: &Parser) -> Option<&'a Asks> {
     // Answered, its words can stand there still, in what the agent says.
-    if asked.is_empty() || !agent::in_dialog(screen) {
+    if asked.is_empty() || !agent::in_dialog(None, screen) {
         return None;
     }
     let rows = Rows::of(screen);
