@@ -80,7 +80,7 @@ fn at_its_dialog(pane: &Pane, state: Option<AgentState>) -> (Option<AgentState>,
     }
     let screen = pane.screen();
     let asks = conversation::shown(&pane.asked, &screen);
-    if asks.is_some() || agent::asks_for_rights(&screen).is_some() {
+    if asks.is_some() || agent::in_dialog(&screen) {
         return (Some(AgentState::Blocked), asks);
     }
     (state, None)
@@ -344,7 +344,7 @@ mod tests {
         let (line, dashes) = ("─".repeat(30), "╌".repeat(30));
         let text = format!(
             "{line}\r\n What for\r\n{dashes}\r\n {command}\r\n{dashes}\r\n Do you want to \
-             proceed?\r\n 1. Yes\r\n 2. No\r\n"
+             proceed?\r\n 1. Yes\r\n 2. No\r\n esc to cancel\r\n"
         );
         [b"\x1b[2J\x1b[H", text.as_bytes()].concat()
     }
@@ -352,7 +352,7 @@ mod tests {
     /// From the hook: what each option means stands there too.
     #[test]
     fn a_question_reaches_the_inbox_whole_with_its_options() {
-        let screen = b"\x1b[2J\x1b[HWhich\x1b[1C one?\r\n1. Red\r\n2. Blue\r\n";
+        let screen = b"\x1b[2J\x1b[HWhich\x1b[1C one?\r\n1. Red\r\n2. Blue\r\nesc to cancel";
         let mut asks = which(["Red", "Blue"]);
         asks.questions[0].text = "Which one?".into();
         asks.questions[0].options[0].text = "why\u{1b}[2J".into();
@@ -414,7 +414,7 @@ mod tests {
         let pane = app.panes.get_mut(&7).unwrap();
         pane.asked = vec![which(["Red", "Blue"])];
         pane.asked[0].questions[0].text = "Which one?".into();
-        pane.show(b"\x1b[2J\x1b[HWhich one?\r\n1. Red\r\n2. Blue\r\n");
+        pane.show(b"\x1b[2J\x1b[HWhich one?\r\n1. Red\r\n2. Blue\r\nesc to cancel");
         assert_eq!(told(&mut app, AgentState::Idle).0, "blocked");
         // Answered: what was asked is kept, but shown no more.
         app.panes
@@ -425,6 +425,45 @@ mod tests {
         assert_eq!(told(&mut app, AgentState::Working), working);
     }
 
+    /// Real screens of Claude Code 2.1.357, whatever the hooks say: a dialog
+    /// waits, and words that only read like one do not.
+    #[test]
+    fn a_dialog_waits_and_its_words_alone_do_not() {
+        let (mut app, _events) = App::for_test();
+        let city = serde_json::json!({"hook_event_name": "Notification",
+            "notification_type": "elicitation_dialog", "message": "Which city shall it be?"});
+        let city = Asks::of_hook(&city).unwrap();
+        let mut told = |screen: &str, state| {
+            let clear = "\x1b[2J\x1b[H".to_owned();
+            let screen = clear + &screen.trim_end().replace('\n', "\r\n");
+            let mut pane = blocked_on(city.clone(), b"");
+            pane.resize(40, 110).unwrap();
+            pane.show(screen.as_bytes());
+            app.panes.insert(7, pane);
+            app.agents.insert(7, (state, Instant::now()));
+            let shown = asked(&mut app, 7).unwrap();
+            (shown.state.unwrap(), shown.asks.is_some())
+        };
+        for state in [AgentState::Working, AgentState::Idle, AgentState::Done] {
+            for dialog in [
+                include_str!("../fixtures/claude-2.1.357/overwrite.txt"),
+                include_str!("../fixtures/claude-2.1.357/notebook.txt"),
+                include_str!("../fixtures/claude-2.1.357/exit-plan.txt"),
+            ] {
+                assert_eq!(told(dialog, state), ("blocked".into(), false), "{dialog}");
+            }
+            let asks = include_str!("../fixtures/claude-2.1.357/mcp-low.txt");
+            assert_eq!(told(asks, state), ("blocked".into(), true));
+            // Answered, and the agent says again what it was asked.
+            for said in [
+                include_str!("../fixtures/claude-2.1.357/said.txt"),
+                include_str!("../fixtures/claude-2.1.357/mcp-answered.txt"),
+            ] {
+                assert_eq!(told(said, state), (state.name().into(), false), "{said}");
+            }
+        }
+    }
+
     /// What it can be answered with stands on the screen alone.
     #[test]
     fn a_permission_is_told_above_what_the_screen_offers() {
@@ -432,7 +471,7 @@ mod tests {
         let told = last_lines(&pane, Some(AgentState::Blocked));
         assert_eq!(
             told,
-            "may it use Bash: Run tests\n  make clean\n Do you want to proceed?\n 1. Yes\n 2. No"
+            "may it use Bash: Run tests\n  make clean\n Do you want to proceed?\n 1. Yes\n 2. No\n esc to cancel"
         );
     }
 
@@ -458,7 +497,7 @@ mod tests {
         let mut asks = which([&long, "Blue"]);
         asks.questions[0].text = "y ".repeat(900);
         let screen = format!(
-            "\x1b[2J\x1b[H{}\r\n1. {long}\r\n2. Blue\r\n",
+            "\x1b[2J\x1b[H{}\r\n1. {long}\r\n2. Blue\r\nesc to cancel",
             "y ".repeat(60)
         );
         let pane = blocked_on(asks, screen.as_bytes());

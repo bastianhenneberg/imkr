@@ -1,0 +1,37 @@
+
+ ▐▛███▛█   Claude Code v2.1.357
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /home/me/question
+
+
+❯ TRY-question CWD=/home/me/question please
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+──────────────────────────────────────────────────────────────────────
+  Ask · Pick
+
+  Do you want to use red or blue?
+  ❯ 1. Red
+       warm
+    2. Blue
+       cold
+    3. Type something else
+
+  ↑/↓ to navigate · enter to select · esc to cancel

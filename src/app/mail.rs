@@ -2299,7 +2299,7 @@ mod tests {
         let show = |pane: &super::Pane, command: &str| {
             let text = format!(
                 "\x1b[2J\x1b[H{line}\r\n{dashes}\r\n{command}\r\n{dashes}\r\nDo you want to \
-                 proceed?\r\n1. Yes\r\n2. No\r\n"
+                 proceed?\r\n1. Yes\r\n2. No\r\nesc to cancel"
             );
             pane.show(text.as_bytes());
         };
