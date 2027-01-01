@@ -130,7 +130,7 @@
   - A machine could have the name of another one for its id, or answer with that one's id, and
     `imkr hosts rm` then took out the other one and left the one you meant with its login. Now all go that
     have the word as a name or an id, and it says which; where the name may mean two, such as a machine
-    renamed since and the next one of its old name, it asks for the id.
+    renamed since and the next one of its old name, in any spelling, it asks for the id.
   - `--from` was only refused if it began with "the user". From another machine it now takes an address
     or that machine's user, nothing else, so an older imkr there that sends other words
     (`--from "nightly build"`) is refused. Other words from a pane come with the pane's address.

@@ -1184,3 +1184,56 @@ fn a_renamed_machine_is_not_taken_out_by_its_old_name() {
     world.imkr(&["hosts", "rm", &carol]);
     assert_eq!(gone(), [carol]);
 }
+
+/// #2082: the same with the old name in capitals or with a full stop behind
+/// it, as the names first known here are kept, and with the next one out.
+#[test]
+fn a_renamed_machine_is_not_taken_out_in_any_spelling_of_its_old_name() {
+    let (caro, next) = ("e".repeat(32), "f".repeat(32));
+    for (at, (name, typed)) in [("Carol", "carol"), ("carol", "Carol"), ("carol.", "carol")]
+        .into_iter()
+        .enumerate()
+    {
+        let world = World::with(&format!("spelling-{at}"), &[], |dir| {
+            let entries = serde_json::json!([
+                { "name": "bob", "id": BOB, "at": 1 },
+                { "name": "caro", "id": caro, "at": 1 },
+                { "name": name, "id": next, "at": 1 },
+            ]);
+            known_here(dir, &entries, &[("carol", &caro)]);
+        });
+        let refused = |typed: &str| {
+            let out = command(&world.dir, env!("CARGO_BIN_EXE_imkr"))
+                .args(["hosts", "rm", typed])
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&out.stderr).into_owned();
+            assert!(!out.status.success(), "{name} {typed}: {out:?}");
+            assert!(said.contains(&caro), "{said}");
+            said
+        };
+        assert!(refused(typed).contains(&next));
+        world.imkr(&["hosts", "rm", &next]);
+        refused(typed);
+        let register = world.dir.join("state/imkr/machines/register.json");
+        let text = std::fs::read_to_string(register).unwrap();
+        let entries: Vec<serde_json::Value> = serde_json::from_str(&text).unwrap();
+        let gone: Vec<_> = entries.iter().filter(|e| e["removed"] == true).collect();
+        assert!(gone.len() == 1 && gone[0]["id"] == *next, "{text}");
+    }
+}
+
+/// A machine installed anew: with the name letter for letter both go.
+#[test]
+fn two_machines_of_one_name_are_taken_out_together() {
+    let (old, anew) = ("e".repeat(32), "f".repeat(32));
+    let world = World::with("both", &[], |dir| {
+        let entries = serde_json::json!([
+            { "name": "carol", "id": old, "at": 1 },
+            { "name": "carol", "id": anew, "at": 1 },
+        ]);
+        known_here(dir, &entries, &[("carol", &old)]);
+    });
+    let said = world.imkr(&["hosts", "rm", "carol"]);
+    assert!(said.contains(&old) && said.contains(&anew), "{said}");
+}

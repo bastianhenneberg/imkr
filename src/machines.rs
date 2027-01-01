@@ -753,27 +753,34 @@ pub fn why_it_fetches_nothing(name: &str) -> Option<String> {
     }
 }
 
-/// The machines `name` may mean here where that is open: the one first known by
-/// it, and the one that answers at that host or goes by it now, both still in
-/// and not both called that. A word that is an id is never open: a machine could take the
-/// id of another one for its name and so keep it from being taken out.
-pub fn two_meanings(name: &str) -> Option<(Entry, Entry)> {
-    let first = first_names().remove(&folded(name))?;
+/// The machines `name` may mean here where that is open, none where it is not:
+/// the one first known by it, the one that answers at that host, and those
+/// that go by it now, in any spelling (`folded`). All still in; with the name
+/// letter for letter they go together. A word that is an id is never open: a
+/// machine could take the id of another one for its name and so keep it from
+/// being taken out.
+pub fn meanings(name: &str) -> Vec<Entry> {
+    let same = |e: &Entry| folded(&e.name) == folded(name);
+    let first = first_names().remove(&folded(name));
     let host = host_ids().remove(name).map(|h| h.id);
+    let own = crate::protocol::machine_id();
     let entries = register();
     if entries.iter().any(|e| e.id == name) {
-        return None;
+        return Vec::new();
     }
-    let live = |id: &str| entries.iter().find(|e| !e.removed && e.id == id);
-    let other = host
-        .filter(|id| *id != first)
-        .and_then(|id| live(&id))
-        .or_else(|| {
-            let by_name = |e: &&Entry| !e.removed && e.name == name && !e.id.is_empty();
-            entries.iter().filter(by_name).find(|e| e.id != first)
-        })?;
-    let one = live(&first)?;
-    (one.name != name || other.name != name).then(|| (one.clone(), other.clone()))
+    let known = |e: &Entry| [&first, &host].into_iter().flatten().any(|id| *id == e.id);
+    let (live, out): (Vec<Entry>, Vec<Entry>) = entries
+        .into_iter()
+        .filter(|e| !e.id.is_empty() && e.id != own && (known(e) || same(e)))
+        .partition(|e| !e.removed);
+    // With the one called that out already, another that only was may not be
+    // meant.
+    let open = live.len() > 1 || out.iter().any(same);
+    if open && live.iter().any(|e| e.name != name) {
+        live
+    } else {
+        Vec::new()
+    }
 }
 
 /// What `imkr hosts rm NAME` does to the register: a removal with the
@@ -804,8 +811,9 @@ pub fn register_remove(name: &str) -> (Vec<(String, String)>, crate::pairing::Ch
     let mut gone: Vec<(String, String)> = Vec::new();
     let (_, changes) = change_register_noting(|entries| {
         let now = crate::persist::now();
-        let meant =
-            |e: &Entry| e.name == name || (!e.id.is_empty() && (e.id == name || e.id == id));
+        let meant = |e: &Entry| {
+            folded(&e.name) == folded(name) || (!e.id.is_empty() && (e.id == name || e.id == id))
+        };
         let own = |e: &Entry| e.id == own_id && e.id != name;
         for entry in entries.iter_mut().filter(|e| meant(e) && !own(e)) {
             entry.take_out(now);

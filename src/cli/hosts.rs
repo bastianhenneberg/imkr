@@ -166,15 +166,17 @@ fn remove_host(name: &str) -> Result<()> {
              goes by its id, `imkr hosts rm ID`"
         );
     }
-    if let Some((first, now)) = crate::machines::two_meanings(name) {
+    let meanings = crate::machines::meanings(name);
+    if !meanings.is_empty() {
+        let listed: Vec<String> = meanings
+            .iter()
+            .map(|e| format!("{} {}", crate::plain::visible(&e.name), e.id))
+            .collect();
         bail!(
-            "{name} may mean two machines: {} ({}) was first known by it here, and {} ({}) is \
-             meant by it now. Take out the one you mean with `imkr hosts rm ID`, both if it is one \
-             machine installed anew",
-            first.id,
-            first.name,
-            now.id,
-            now.name
+            "which machine {name} means is not clear, as one has or had that name here: {}. Take \
+             out the one you mean with `imkr hosts rm ID`, each of them if it is one machine \
+             installed anew",
+            listed.join(", ")
         );
     }
     // Out of the register too, on every machine: finding it over
