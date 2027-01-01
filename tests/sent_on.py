@@ -80,7 +80,7 @@ if '-G' in sys.argv:
     # Not known to ssh: what imkr noted for it counts.
     print('hostname', sys.argv[-1], '\nuser test'); sys.exit(0)
 if '192.0.2.3' in sys.argv:
-    if case == 'on_way' and 'proxy' in words:
+    if case == 'on_way' and 'proxy' in words and not os.path.exists(home + '/going'):
         open(home + '/going', 'w').close()
         time.sleep(7)  # it looks every 3 seconds whether it was replaced
     if case == 'hung_up' and 'proxy' in words and not os.path.exists(home + '/once'):
@@ -146,12 +146,17 @@ def until(what, check, within=20):
     raise AssertionError(f"timed out waiting for {what}")
 
 
+def copy_program(source, target):
+    """In a process of its own: one started here meanwhile would hold the file open, "Text file busy"."""
+    subprocess.run(["cp", source, target], check=True)
+
+
 class World:
     def __init__(self, root, case, binary):
         self.root, self.binary, self.case = root, binary, case
         if case in ("updated", "on_way"):  # one of its own, as it is replaced
             self.binary = f"{binary}-{root.name}"
-            shutil.copy(binary, self.binary)
+            copy_program(binary, self.binary)
         for d in ["home", "config/imkr", "state", "run", "bin", "work"]:
             (root / d).mkdir(parents=True)
         (root / "run").chmod(0o700)
@@ -208,7 +213,7 @@ class World:
 
     def replace(self):
         """Puts a new file in place of the client's, as an update does."""
-        shutil.copy(self.binary, self.binary + ".new")
+        copy_program(self.binary, self.binary + ".new")
         os.replace(self.binary + ".new", self.binary)
 
     def stop_work(self):
@@ -346,6 +351,10 @@ def run(case, binary):
             (root / "home/end").touch()
         until("the session here", lambda: b"proceed?" in world.screen, 5)
         time.sleep(0.5)
+        if case in ("updated", "on_way"):
+            # A key typed just as the client restarts can be lost.
+            until("the session in the new client", lambda: b"proceed?" in b"".join(world.screen.split(b"\x1b[?1049h")[2:]))
+            time.sleep(0.5)
         if case == "named":
             until("the agent to be back", (root / "home/shell").exists)
         if case in ("exited", "twice", "gone"):
