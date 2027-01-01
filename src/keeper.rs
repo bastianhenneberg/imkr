@@ -1213,6 +1213,9 @@ pub fn spawn(args: &[String], host: Option<String>) -> Result<()> {
         return print_review(&spawn, review, host.as_deref());
     }
     let host = host.as_deref();
+    if host.is_some() {
+        crate::cli::refuse_to_pass_on(&spawn.from)?;
+    }
     match &spawn.request {
         Some(id) => start_once(&spawn, host, id),
         None => finish_spawn(&spawn, start_bee(&spawn, host)?, false),

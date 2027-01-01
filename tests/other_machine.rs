@@ -2,7 +2,9 @@
 //! real binary in a world of its own, with a stand-in `ssh` for the other
 //! machine: nothing here starts a server or reaches the desktop.
 
+use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
@@ -172,4 +174,86 @@ fn a_broken_config_on_either_side_changes_neither() {
     world.write_config("session_banner = false\nbroken = = 1\n");
     assert!(!sync().status.success());
     assert!(!world.asked().contains("import"), "{}", world.asked());
+}
+
+/// #2069, without giving up #2065: a machine let in through the gate is
+/// heard after a rename, always under the name its login stands for, and
+/// its user's word goes no further than this machine.
+#[test]
+fn a_renamed_machine_is_heard_by_the_name_known_here() {
+    let world = World::new("renamed", "");
+    let bob = "b".repeat(32);
+    let register = serde_json::json!([
+        { "name": "bob", "id": bob, "at": 1 },
+        { "name": "carol", "id": "c".repeat(32), "at": 1 },
+    ]);
+    let dir = world.dir.join("state/imkr/machines");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("register.json"), register.to_string()).unwrap();
+    // Stands in for the session: keeps what it is asked, and hangs up.
+    let session = UnixListener::bind(world.dir.join("s.sock")).unwrap();
+    session.set_nonblocking(true).unwrap();
+    let run = |login: &str, args: &[&str]| {
+        let mut command = world.command(env!("CARGO_BIN_EXE_imkr"));
+        let mut sending = command
+            .env("IMKR_GATED", login)
+            .args(args)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut heard = String::new();
+        while sending.try_wait().unwrap().is_none() {
+            if let Ok((mut asked, _)) = session.accept() {
+                asked.set_nonblocking(false).unwrap();
+                let mut part = [0; 4096];
+                let n = asked.read(&mut part).unwrap();
+                heard += &String::from_utf8_lossy(&part[..n]);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        (heard, err(&sending.wait_with_output().unwrap()))
+    };
+    for (from, login) in [
+        ("the user at carol", &*bob),
+        ("the user at here", &bob),
+        ("the user on robert", &bob),
+        ("the user at robert", &"d".repeat(32)),
+    ] {
+        let (heard, said) = run(login, &["msg", "--from", from, "0", "hello"]);
+        assert_eq!(heard, "", "{from}");
+        assert!(said.contains("speaks only for"), "{said}");
+    }
+    let (heard, _) = run(&bob, &["msg", "--from", "the user at robert", "0", "hello"]);
+    assert!(heard.contains("\"from\":\"the user at bob\""), "{heard}");
+
+    let brief = world.dir.join("brief.md");
+    std::fs::write(&brief, "Look at it.\n").unwrap();
+    let brief = brief.display().to_string();
+    for args in [
+        &["msg", "--from", "the user at bob", "far:work/0", "hello"][..],
+        &["msg", "--from", "the user at robert", "far:work/0", "hello"],
+        &["msg", "far:work/0", "hello"],
+        &[
+            "spawn",
+            "bee",
+            "--host",
+            "far",
+            "--from",
+            "the user at bob",
+            "--brief",
+            &brief,
+        ],
+    ] {
+        let (_, said) = run(&bob, args);
+        assert!(said.contains("is not passed on"), "{args:?}: {said}");
+    }
+    assert!(!world.asked().contains("the user"), "{}", world.asked());
+    // An agent's word still is.
+    let (_, said) = run(
+        &bob,
+        &["msg", "--from", "claude@bob:x/0", "far:work/0", "hello"],
+    );
+    assert_eq!(said, "");
+    assert!(world.asked().contains("claude@bob:x/0"));
 }

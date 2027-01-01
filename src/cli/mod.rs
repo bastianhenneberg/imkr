@@ -93,10 +93,14 @@ pub(crate) fn take_from(args: &mut Vec<String>) -> Result<Option<String>> {
     let Some(from) = take_value(args, "--from")? else {
         return Ok(None);
     };
-    let login = std::env::var(crate::pairing::GATED_ENV).ok().map(|id| {
-        let mut known = crate::machines::register().into_iter();
-        known.find(|e| e.id == id).map_or_default(|e| e.name)
-    });
+    let login = std::env::var(crate::pairing::GATED_ENV).ok();
+    let (login, from) = match login.map(|id| crate::machines::names_around(&id)) {
+        Some((name, others)) => {
+            let from = at_its_known_name(&from, &name, &others).unwrap_or(from);
+            (Some(name), from)
+        }
+        None => (None, from),
+    };
     let inside_a_pane = std::env::var_os("IMKR_PANE").is_some();
     match not_the_user(&from, inside_a_pane, login.as_deref()) {
         Some(why) => bail!(why),
@@ -104,13 +108,45 @@ pub(crate) fn take_from(args: &mut Vec<String>) -> Result<Option<String>> {
     }
 }
 
+/// "the user at NEW" from the machine known here as `login`, as the user at
+/// `login`: it was renamed and this machine has not heard of it yet. The name
+/// passed on is always the one the login stands for, never the sender's
+/// word. `None` if NEW is one of the `others`' names: that is a wrong claim,
+/// not news.
+fn at_its_known_name(from: &str, login: &str, others: &[String]) -> Option<String> {
+    let name = from.strip_prefix("the user at ")?;
+    let plain = !name.trim().is_empty() && crate::plain::line(name) == name;
+    let taken = others
+        .iter()
+        .any(|o| o.trim().eq_ignore_ascii_case(name.trim()));
+    (plain && !taken && !login.is_empty()).then(|| format!("the user at {login}"))
+}
+
+/// Refuses to pass on the word of a user for a machine let in through the
+/// gate. The next machine sees only this one's login, so there another
+/// machine's user would count as the user here (`at_its_known_name`).
+pub(crate) fn refuse_to_pass_on(from: &str) -> Result<()> {
+    if std::env::var_os(crate::pairing::GATED_ENV).is_some() && claims_the_user(from) {
+        bail!(
+            "{from:?} is not passed on to another machine: send it there from the machine the \
+             user sits at"
+        );
+    }
+    Ok(())
+}
+
+/// Whether a reader could take `from` for the user.
+fn claims_the_user(from: &str) -> bool {
+    let said = crate::plain::line(from).to_lowercase();
+    said.trim_start_matches(|c: char| !c.is_alphanumeric())
+        .starts_with("the user")
+}
+
 /// Why a message cannot be from the user as `from` says: a program in a
 /// pane is no user, and a machine let in through `imkr gate` (`login`, its
 /// name) speaks for the user sitting at it, nobody else's.
 fn not_the_user(from: &str, inside_a_pane: bool, login: Option<&str>) -> Option<String> {
-    let said = crate::plain::line(from).to_lowercase();
-    let said = said.trim_start_matches(|c: char| !c.is_alphanumeric());
-    if !said.starts_with("the user") {
+    if !claims_the_user(from) {
         return None;
     }
     match login {
@@ -334,6 +370,30 @@ mod tests {
         for from in ["claude@laptop:imkr/0", "imkr remote at laptop", "them"] {
             assert!(!refused(from, true, None) && !refused(from, false, Some("bob")));
         }
+    }
+
+    /// #2069: an answer was refused until this machine heard of the new name.
+    #[test]
+    fn a_renamed_machine_speaks_for_its_user_under_the_name_known_here() {
+        let others = args(&["laptop", "here"]);
+        let heard = |from, login| at_its_known_name(from, login, &others);
+        assert_eq!(
+            heard("the user at robert", "bob").as_deref(),
+            Some("the user at bob")
+        );
+        for from in [
+            "the user at laptop",
+            "the user at LapTop ",
+            "the user at here",
+            "the user at ",
+            "the user at \u{1b}x",
+            "the user on robert",
+            "The user at robert",
+        ] {
+            assert_eq!(heard(from, "bob"), None, "{from:?}");
+        }
+        // A login the register does not know.
+        assert_eq!(heard("the user at robert", ""), None);
     }
 
     #[test]

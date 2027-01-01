@@ -140,6 +140,9 @@ pub fn msg(args: &[String]) -> Result<()> {
         bail!(USAGE);
     }
     let (machine, session, who) = parse_address(to)?;
+    if machine.is_some() {
+        super::refuse_to_pass_on(&from)?;
+    }
     // Another person's imkr: through its remote server (`imkr remote`), never ssh.
     if let Some(contact) = machine.as_deref().and_then(crate::contacts::find) {
         if crate::machines::is_machine(&contact.name) {
