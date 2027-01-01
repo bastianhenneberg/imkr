@@ -164,7 +164,7 @@ impl Command {
     /// Whether the payload is the image itself. Else it names a file or
     /// shared memory, which the terminal would open on the client's machine,
     /// for a program that may run on another (#2075).
-    fn sends_data(&self) -> bool {
+    pub fn sends_data(&self) -> bool {
         matches!(self.get("t"), None | Some("d"))
     }
 
