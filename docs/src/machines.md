@@ -106,6 +106,8 @@ address is the one the connection came from or went to, not the one it claims. T
 - A machine ssh reaches through a **port of its own or a jump host** (`Port`, `ProxyJump` in
   `~/.ssh/config`) has no address in the register from that: another machine can have the same one. It is
   known by the name you gave it there, and no other machine fills in an address for it.
+- **Where a paired machine is** shows in its ssh connection. What it says of its own address does not count,
+  and `imkr hosts add NAME ADDRESS` from there is refused for any address but the one it comes from.
 - A **name of your `~/.ssh/config`** is yours: no machine from the register becomes a host here by one, be
   it new or renamed to it, as a machine picks its own name. A renamed one stays under the name it had here. For
   a new one `imkr hosts` says so; if it is the machine you have there, `imkr hosts add NAME` once.

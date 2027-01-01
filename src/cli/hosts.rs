@@ -57,6 +57,17 @@ pub fn hosts(args: &[String]) -> Result<()> {
                      this on the machine itself"
                 );
             }
+            // This machine would log in there.
+            if gated.is_some()
+                && !route.address.is_empty()
+                && !crate::machines::is_from(&route.address)
+            {
+                bail!(
+                    "{} is not where this login comes from: a paired machine makes no other \
+                     address known here",
+                    route.address
+                );
+            }
             // This machine would ask that one again and again, with its own
             // login.
             if gated.is_some_and(|id| !crate::machines::is_its_own(name, &id)) {

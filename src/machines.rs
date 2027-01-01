@@ -1639,6 +1639,17 @@ pub fn forget_id(host: &str) {
     }
 }
 
+/// The address the ssh login this runs in came from, none outside of one.
+fn came_from() -> Option<IpAddr> {
+    let connection = std::env::var("SSH_CONNECTION").ok()?;
+    connection.split_whitespace().next()?.parse().ok()
+}
+
+/// Whether the login this runs in came from `address`.
+pub fn is_from(address: &str) -> bool {
+    came_from().is_some_and(|ip| address.parse() == Ok(ip))
+}
+
 /// For `imkr ls --json` asked with `HOSTS_ENV` by another machine: joins
 /// its register into this one's, notes the address it came from, and
 /// hands back this machine's name and id and the joined register on the
@@ -1655,11 +1666,7 @@ pub fn tell_hosts(sessions: &mut Vec<crate::protocol::SessionInfo>) {
     let caller = std::env::var(crate::pairing::GATED_ENV)
         .or_else(|_| std::env::var(CALLER_ENV))
         .unwrap_or_default();
-    let came_from = std::env::var("SSH_CONNECTION")
-        .ok()
-        .and_then(|c| c.split_whitespace().next().map(str::to_owned))
-        .filter(|a| a.parse::<IpAddr>().is_ok())
-        .unwrap_or_default();
+    let came_from = came_from().map_or_else(String::new, |ip| ip.to_string());
     let entries = change_register(|entries| {
         note_self(entries);
         let theirs = told(&theirs, &caller);

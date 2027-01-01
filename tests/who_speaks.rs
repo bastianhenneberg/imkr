@@ -1042,9 +1042,19 @@ fn a_paired_machine_does_not_move_another_one() {
         ]);
         known_here(dir, &entries, &[("carol", &carol)]);
     });
-    let add = |name| world.gated(BOB, &["hosts", "add", name, "100.64.0.9"]);
+    let add = |name| {
+        command(&world.dir, env!("CARGO_BIN_EXE_imkr"))
+            .env("IMKR_GATED", BOB)
+            .env("SSH_CONNECTION", "100.64.0.9 50000 100.64.0.1 22")
+            .args(["hosts", "add", name, "100.64.0.9"])
+            .output()
+            .unwrap()
+    };
     for name in ["carol", "Carol"] {
-        assert!(!add(name).status.success(), "{name}");
+        let said = add(name);
+        assert!(!said.status.success(), "{name}");
+        let said = String::from_utf8_lossy(&said.stderr).into_owned();
+        assert!(said.contains("is known here"), "{said}");
     }
     // Nor one it does not know: this one would ask it again and again.
     assert!(!add("zoe").status.success());
@@ -1946,6 +1956,70 @@ fn a_machine_taken_out_by_one_name_is_no_host_by_another() {
     let register: serde_json::Value = serde_json::from_slice(&register).unwrap();
     let hotel = register.as_array().unwrap().iter().find(|e| e["id"] == BOB);
     assert_eq!(hotel.unwrap()["removed"], true, "{register}");
+}
+
+/// One of the home network said it was at the address of a third machine, and
+/// this one logged in there.
+#[test]
+fn a_machine_is_where_it_logs_in_from_not_where_it_says() {
+    let zoe = "a".repeat(32);
+    let (own, third) = ("192.168.7.5", "100.64.0.9");
+    let worlds: Vec<_> = [
+        ("says", third, false),
+        ("says", third, true),
+        ("add", third, false),
+        ("add", third, true),
+        // Where it is, its login says: nothing to add.
+        ("add", own, true),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(n, (case, at, known))| {
+        let world = World::with(&format!("where-{n}"), &[], |dir| {
+            let mut entries = vec![];
+            if known {
+                entries.push(serde_json::json!({ "name": "zoe", "id": zoe, "at": 1 }));
+            }
+            known_here(dir, &entries.into(), &[]);
+            let said = serde_json::json!([
+                { "name": "zoe", "id": zoe, "at": now(), "address": at, "user": "root" },
+            ]);
+            let mut asked = command(dir, env!("CARGO_BIN_EXE_imkr"));
+            asked
+                .env("IMKR_GATED", &zoe)
+                .env("SSH_CONNECTION", format!("{own} 50000 192.168.7.1 22"));
+            if case == "says" {
+                asked.env("IMKR_HOSTS_TOO", said.to_string());
+                asked.args(["ls", "--json"]);
+            } else {
+                asked.args(["hosts", "add", "zoe", at, "--user", "root"]);
+            }
+            let out = asked.output().unwrap();
+            assert_eq!(out.status.success(), case == "says", "{case}: {out:?}");
+        });
+        (world, format!("{case} {at} known: {known}"), case == "says")
+    })
+    .collect();
+    for (world, case, comes) in worlds {
+        let asked = || std::fs::read_to_string(world.dir.join("ls.asked")).unwrap_or_default();
+        // `far` is asked last, after the machines of the register.
+        until("the server asked its hosts", || {
+            asked().contains(" -- far ")
+        });
+        if comes {
+            until(&format!("{case}: asked where it is"), || {
+                asked().contains(&format!("{own} "))
+            });
+        }
+        assert!(
+            !asked().contains(&format!("{third} ")),
+            "{case}: {}",
+            asked()
+        );
+        let register = world.dir.join("state/imkr/machines/register.json");
+        let register = std::fs::read_to_string(register).unwrap();
+        assert!(!register.contains(third), "{case}: {register}");
+    }
 }
 
 /// Two machines may just have the same name: which one goes, the user says,

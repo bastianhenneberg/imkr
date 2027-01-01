@@ -283,6 +283,8 @@ address is the one the connection came from or went to, not the one it claims. T
 <li>A machine ssh reaches through a <strong>port of its own or a jump host</strong> (<code>Port</code>, <code>ProxyJump</code> in
   <code>~/.ssh/config</code>) has no address in the register from that: another machine can have the same one. It is
   known by the name you gave it there, and no other machine fills in an address for it.</li>
+<li><strong>Where a paired machine is</strong> shows in its ssh connection. What it says of its own address does not count,
+  and <code>imkr hosts add NAME ADDRESS</code> from there is refused for any address but the one it comes from.</li>
 <li>A <strong>name of your <code>~/.ssh/config</code></strong> is yours: no machine from the register becomes a host here by one, be
   it new or renamed to it, as a machine picks its own name. A renamed one stays under the name it had here. For
   a new one <code>imkr hosts</code> says so; if it is the machine you have there, <code>imkr hosts add NAME</code> once.</li>
