@@ -103,7 +103,7 @@ pub fn hand_over(panes: &[Source], most: usize) -> (Vec<Handed>, usize) {
         .map(|pane| {
             let unfinished = pane.graphics.unfinished.as_ref();
             let unfinished = unfinished.filter(|_| !pane.broken_off)?;
-            take(unfinished.transmission.len()).then(|| unfinished.handed())
+            take(unfinished.transmission.room()).then(|| unfinished.handed())
         })
         .collect();
     let mut images: Vec<_> = panes
@@ -130,7 +130,7 @@ pub fn hand_over(panes: &[Source], most: usize) -> (Vec<Handed>, usize) {
         })
         .collect();
     images.sort_by_key(|&(shown, age, pane, _)| (shown, age, pane));
-    images.retain(|(.., image)| take(image.len()));
+    images.retain(|(.., image)| take(image.room()));
     let handed = panes
         .iter()
         .zip(unfinished)
@@ -396,6 +396,28 @@ mod tests {
         image(&mut shown, 5, 3 * MAX_PAYLOAD, usize::MAX);
         let (some, left_out) = hand_over(&[shown.source(10)], 2500);
         assert_eq!((some[0].kept.len(), left_out), (2, 3));
+    }
+
+    /// An image sent in tiny parts is mostly escape characters, which take
+    /// six times as much in the file.
+    #[test]
+    fn an_image_counts_for_what_it_takes_in_the_file() {
+        let mut shown = Shown::new();
+        image(&mut shown, 1, 400, usize::MAX);
+        shown.feed(b"\x1b_Ga=t,i=2,f=24,s=10,v=20,m=1;\x1b\\", (0, 0));
+        for _ in 0..400 {
+            shown.feed(b"\x1b_Gm=1;A\x1b\\", (0, 0));
+        }
+        for finished in [false, true] {
+            if finished {
+                shown.feed(b"\x1b_Gm=0;A\x1b\\", (0, 0));
+            }
+            let written = |most| serde_json::to_vec(&shown.handed(most)).unwrap().len();
+            let all = written(MOST);
+            for most in [all / 2, all - 600, all] {
+                assert!(written(most) <= most + 300, "{} for {most}", written(most));
+            }
+        }
     }
 
     /// The limit is for all panes, and what shows in one goes before what

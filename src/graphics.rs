@@ -396,6 +396,11 @@ impl Transmission {
         self.bytes.len()
     }
 
+    /// What it takes up in the handover.
+    fn room(&self) -> usize {
+        crate::upgrade::as_text::room(&self.bytes)
+    }
+
     /// Whole commands from `at` on, as many as fit `room`, but at least one.
     pub fn part(&self, at: usize, room: usize) -> &[u8] {
         let next = self.ends.partition_point(|&end| end <= at);
