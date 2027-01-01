@@ -9,6 +9,7 @@ use crate::client;
 use crate::layout::PaneId;
 use crate::protocol::Request;
 
+use super::hook_place::{Place, Speaks, speaks_for};
 use super::{take_pane, take_value};
 
 /// `imkr status <working|blocked|idle|failed|clear> [--pane N]`
@@ -17,6 +18,7 @@ use super::{take_pane, take_value};
 /// outside imkr or the server is gone: a hook must never break the agent.
 pub fn status(args: &[String]) -> Result<()> {
     let mut rest = args.to_vec();
+    let pane_given = rest.iter().any(|arg| arg == "--pane");
     let pane = take_pane(&mut rest)?;
     let from = take_value(&mut rest, "--agent")?;
     let [state] = rest.as_slice() else {
@@ -30,11 +32,27 @@ pub fn status(args: &[String]) -> Result<()> {
         "clear" => None,
         other => bail!("unknown state {other:?}, use working, blocked, idle, failed or clear"),
     };
-    let Some(pane) = pane else {
+    let Some(mut pane) = pane else {
         return Ok(());
     };
     // Agent hooks pass what happened as JSON on stdin.
     let hook = read_hook_input();
+    // The pane's own server, unless the hook turns out to be another's.
+    let mut socket = None;
+    if let (Some(hook), Some("codex"), false) = (&hook, from.as_deref(), pane_given) {
+        match speaks_for(hook) {
+            Speaks::AsItsEnvironmentSays => {}
+            Speaks::For(Place {
+                pane: its,
+                socket: at,
+            }) => (pane, socket) = (its, Some(at)),
+            Speaks::Unknown => return Ok(()),
+        }
+    }
+    let request = |request| match &socket {
+        Some(socket) => client::request_at(socket, request),
+        None => client::request(request),
+    };
     if hook.as_ref().is_some_and(|hook| ignore_hook(hook, state)) {
         return Ok(());
     }
@@ -44,7 +62,7 @@ pub fn status(args: &[String]) -> Result<()> {
             .map(str::to_owned)
     };
     let agent = hook_agent(from.as_deref(), hook.as_ref());
-    let taken = client::request(Request::Status {
+    let taken = request(Request::Status {
         pane,
         state,
         session: field("session_id"),
@@ -65,7 +83,7 @@ pub fn status(args: &[String]) -> Result<()> {
     // pi's extension sends no `hook_event_name`.
     if hook_takes_mail(from.as_deref())
         && let Some(hook) = &hook
-        && let Some(json) = mail_for_hook(hook, pane, agent)
+        && let Some(json) = mail_for_hook(hook, pane, agent, request)
     {
         println!("{json}");
     }
@@ -124,7 +142,13 @@ fn hook_takes_mail(agent: Option<&str>) -> bool {
 
 /// What a hook has to print so its agent sees the messages waiting for
 /// `pane`, or `None` for an event that does not carry them or no mail.
-fn mail_for_hook(hook: &serde_json::Value, pane: PaneId, agent: Option<String>) -> Option<String> {
+/// `request` asks the server the pane is in.
+fn mail_for_hook(
+    hook: &serde_json::Value,
+    pane: PaneId,
+    agent: Option<String>,
+    request: impl FnOnce(Request) -> Result<serde_json::Value>,
+) -> Option<String> {
     let event = hook["hook_event_name"].as_str()?;
     if !MAIL_EVENTS.contains(&event) {
         return None;
@@ -133,7 +157,7 @@ fn mail_for_hook(hook: &serde_json::Value, pane: PaneId, agent: Option<String>) 
     // The line about bees that stopped rides along with the user's prompt,
     // never with `Stop`: there it would come back as a turn of its own.
     let digest = event == "UserPromptSubmit";
-    let reply = client::request(Request::TakeMail {
+    let reply = request(Request::TakeMail {
         pane,
         digest,
         agent,

@@ -92,6 +92,16 @@ transcript's path comes along too: imkr reads the model and context of the agent
 from its end and shows them as `opus 5.5 · 300k` in `Ctrl+B A`, the inbox, `imkr agents` and,
 for the focused agent, in the sidebar.
 
+All Codex of one `CODEX_HOME` share a background server (seen with 0.175), and the hooks run in it
+with the environment of the Codex that started it first, so `IMKR_PANE` may name another pane. imkr
+therefore looks for the Codex the hook is of: the one that shows its session (or was started with
+`codex resume ID`), else the only one that works in its directory. With a second Codex in the same
+directory, in a pane or not, a session imkr does not know yet cannot be told apart: then the hook
+reports nothing and fetches no messages, and imkr goes by the screen. The same holds for all of
+them when the first Codex was started outside imkr. `codex --no-daemon` runs a Codex without the
+shared server, and its hooks have the right pane. The commands a Codex runs have the same
+foreign `IMKR_PANE`: `imkr msg` from one may name the wrong pane as its sender.
+
 An agent started by the pane's agent — a `codex exec` run by Claude Code, say — inherits
 `$IMKR_PANE`, and its hooks call `imkr status` for that pane too. They change nothing there: imkr
 compares the agent the hook speaks for (`--agent`, which Codex's hooks pass; Claude Code's name

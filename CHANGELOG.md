@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Several Codex at once report for the right pane (#2079). Since 0.175 they share a background
+  server, and its hooks name the pane of the Codex that started it: that pane took the other's
+  session, looked done while it worked, and its messages went to the other Codex. imkr now looks
+  for the Codex the hook belongs to, also in another imkr session, by its session, else by its
+  directory. Where that does not tell two apart, it goes by the screen as without hooks.
+
 ## 0.21.228 — 2026-12-31
 
 - `imkr conversation ADDRESS` (#12203): what an agent and its user said, what the agent did and what

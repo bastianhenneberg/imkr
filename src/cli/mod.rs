@@ -6,6 +6,7 @@ mod agents;
 mod connect;
 mod conversation;
 mod hive;
+mod hook_place;
 mod hooks;
 mod hosts;
 mod mail;

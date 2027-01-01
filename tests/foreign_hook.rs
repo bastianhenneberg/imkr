@@ -105,14 +105,18 @@ impl World {
 
     /// Pane 0 as `imkr list` shows it.
     fn pane(&self) -> serde_json::Value {
+        self.pane_at(0)
+    }
+
+    fn pane_at(&self, pane: u32) -> serde_json::Value {
         let panes: serde_json::Value = serde_json::from_str(&self.ok(&["list", "--json"])).unwrap();
         panes
             .as_array()
             .unwrap()
             .iter()
-            .find(|p| p["pane"] == 0)
+            .find(|p| p["pane"] == pane)
             .cloned()
-            .unwrap_or_else(|| panic!("no pane 0: {panes}"))
+            .unwrap_or_else(|| panic!("no pane {pane}: {panes}"))
     }
 
     /// A Wabe on this world's socket: answers every request and sends each
@@ -315,4 +319,100 @@ fn a_codex_started_by_claude_leaves_claudes_pane_alone() {
 #[test]
 fn a_claude_started_by_codex_leaves_codexs_pane_alone() {
     a_child_agents_hooks_leave_the_pane_alone("codex", "claude");
+}
+
+/// Every Codex of one `CODEX_HOME` shares an app-server, started by the
+/// first of them, and the hooks are children of that server: `IMKR_PANE`
+/// names the first one's pane for all (#2079, measured at Codex 0.175; with
+/// the real one: `tests/codex_daemon.py`).
+///
+/// Here each Codex is a shell named `codex` that waits, and the server is
+/// one started from pane 0, which reports for the others.
+#[test]
+fn the_hooks_of_a_shared_codex_server_report_for_their_own_pane() {
+    let world = World::new("shared");
+    let codex = world.bin.join("codex");
+    std::os::unix::fs::symlink("/bin/sh", &codex).unwrap();
+    for dir in ["a", "b", "both"] {
+        std::fs::create_dir(world.file(dir)).unwrap();
+    }
+    // A turn of `session` in `dir`: its prompt, and its end once asked for.
+    let report = |event: &str, state: &str, session: &str, dir: &str| {
+        let json = serde_json::json!({
+            "hook_event_name": event,
+            "session_id": session,
+            "cwd": world.file(dir),
+            "prompt": "go on",
+        });
+        let out = world.file(&format!("{session}-{event}.out"));
+        format!(
+            "printf '%s' '{json}' | imkr status {state} --agent codex > '{0}.part'\n\
+             mv '{0}.part' '{0}'\n",
+            out.display()
+        )
+    };
+    let wait = |name: &str| {
+        let file = world.file(name);
+        format!("while [ ! -e '{}' ]; do sleep 0.05; done\n", file.display())
+    };
+    let done = |session: &str, event: &str| {
+        let file = world.file(&format!("{session}-{event}.out"));
+        wait_until(&format!("{session}'s {event} ran"), || file.exists());
+        std::fs::read_to_string(file).unwrap()
+    };
+    let server = [
+        wait("go-a"),
+        report("UserPromptSubmit", "working", "A", "a"),
+        wait("go-others"),
+        report("UserPromptSubmit", "working", "B", "b"),
+        report("Stop", "idle", "B", "b"),
+        report("UserPromptSubmit", "working", "C", "both"),
+        report("Stop", "idle", "C", "both"),
+        wait("go-end"),
+        report("Stop", "idle", "A", "a"),
+    ];
+    std::fs::write(world.file("a").join("app-server"), server.concat()).unwrap();
+    let idle = world.script("idle", "while :; do sleep 0.1; done");
+    let first = world.script(
+        "first",
+        &format!(
+            "'{}' app-server &\nwhile :; do sleep 0.1; done",
+            codex.display()
+        ),
+    );
+    let start = |new: &[&str], dir: &str, script: &Path| {
+        let (dir, script) = (world.file(dir), script.display().to_string());
+        let codex = codex.display().to_string();
+        let to = ["--dir", dir.to_str().unwrap(), "--", &codex, &script];
+        world.ok(&[&["new"], new, &to].concat());
+    };
+    start(&["--start", "--window", "0"], "a", &first);
+    for dir in ["b", "both", "both"] {
+        start(&["--window", "0"], dir, &idle);
+    }
+    for pane in 0..4 {
+        wait_until("four Codex are there", || {
+            world.pane_at(pane)["program"] == "codex"
+        });
+    }
+
+    std::fs::write(world.file("go-a"), "").unwrap();
+    assert_eq!(done("A", "UserPromptSubmit"), "");
+    world.ok(&["msg", &format!("{SESSION}/0"), "MARKER_FOR_A"]);
+    std::fs::write(world.file("go-others"), "").unwrap();
+    for (session, event) in [("B", "Stop"), ("C", "UserPromptSubmit"), ("C", "Stop")] {
+        assert_eq!(done(session, event), "", "{session} got the mail of A");
+    }
+
+    let first = world.pane_at(0);
+    assert_eq!(first["session"], "A", "{first}");
+    assert_eq!(first["state"], "working", "{first}");
+    assert_eq!(world.pane_at(1)["session"], "B");
+    // Two in one directory: it may be either, so it is neither.
+    for pane in [2, 3] {
+        let pane = world.pane_at(pane);
+        assert!(pane["session"].is_null(), "{pane}");
+    }
+    std::fs::write(world.file("go-end"), "").unwrap();
+    assert!(done("A", "Stop").contains("MARKER_FOR_A"));
 }
