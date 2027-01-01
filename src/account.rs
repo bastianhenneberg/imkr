@@ -118,6 +118,22 @@ impl Store {
             .unwrap_or_default()
     }
 
+    /// `read` for writing the list back: one that is there but cannot be
+    /// read is an error, taken for empty it would lose every account.
+    fn read_to_change(&self) -> Result<File> {
+        let path = self.file();
+        match std::fs::read_to_string(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(File::default()),
+            read => read
+                .map_err(anyhow::Error::new)
+                .and_then(|text| {
+                    // Without the line it quotes: providers' keys are in there.
+                    toml::from_str(&text).map_err(|e| anyhow::anyhow!("{}", e.message().trim()))
+                })
+                .with_context(|| format!("could not read {}", path.display())),
+        }
+    }
+
     /// The registered accounts, in their order.
     pub fn load(&self) -> Vec<Account> {
         self.read().accounts
@@ -158,7 +174,7 @@ impl Store {
     pub fn merge_in(&self, text: &str) -> Result<Vec<String>> {
         let there: File =
             toml::from_str(text).context("the accounts from there are not readable")?;
-        let mut file = self.read();
+        let mut file = self.read_to_change()?;
         let mut added = Vec::new();
         for account in there.accounts {
             if !TOOLS.contains(&account.tool.as_str()) || !valid_name(&account.name) {
@@ -2708,6 +2724,14 @@ model = "qwen3-coder"
         let there = format!("{there}\n[[account]]\nname = \"me\"\ntool = \"claude\"\n");
         let added = store.merge_in(&there).unwrap();
         assert_eq!(added, vec!["claude:work", "claude:local"]);
+        // A list here that cannot be read is not written over (#2067).
+        let kept = std::fs::read(store.list_file()).unwrap();
+        for broken in [&b"[[account]]\nname = \"\xff\"\n"[..], b"[[account]\n"] {
+            std::fs::write(store.list_file(), broken).unwrap();
+            assert!(store.merge_in(&there).is_err());
+            assert_eq!(std::fs::read(store.list_file()).unwrap(), broken);
+        }
+        std::fs::write(store.list_file(), kept).unwrap();
         let names: Vec<String> = store.load().into_iter().map(|a| a.name).collect();
         assert_eq!(names, vec!["mine", "work", "local"]);
         let work = store.find("claude", "work").unwrap();

@@ -343,6 +343,8 @@ fn sync_settings_with(host: &str, yes: bool) -> Result<String> {
         .context("could not read its settings (is imkr there up to date? `imkr hosts sync`)")?;
     let remote: Vec<crate::settings::Item> =
         serde_json::from_str(&out).context("its settings did not come as expected")?;
+    // An older imkr there sends its files unchecked.
+    crate::settings::check(&remote).with_context(|| format!("on {host}"))?;
     let local = crate::settings::collect()?;
     let base = crate::settings::base(host);
     let (steps, undecided) = plan(&local, &remote, base.as_deref());
