@@ -873,7 +873,9 @@ try:
               page.startswith(b'HTTP/1.1 200') and "the apps' TLS port is off" in said, (page, said))
     check('no notification left the world', not notify_log.exists(),
           notify_log.read_text() if notify_log.exists() else '')
+    # `ssh -G` only reads the config, it asks nobody.
     asked = ssh_log.read_text().splitlines() if ssh_log.exists() else []
+    asked = [line for line in asked if not line.startswith('ssh -G ')]
     check('ssh only tried offbox, through the shim', asked and all('offbox' in l for l in asked), asked)
 finally:
     if remote:

@@ -301,6 +301,21 @@ def host_add_unregistered(w):
     host_add(w)
 
 
+def brought_by_hotel(w, user):
+    """`beta` is a host on alpha at hotel's address, by the word of hotel alone,
+    as `hosts add beta` through the gate left it before that was refused."""
+    state = os.path.join(w.home("alpha"), ".local/state/imkr")
+    route = {"address": ADDR["hotel"], "user": user}
+    def change(file, what):
+        path = os.path.join(state, file)
+        json.dump(what(json.load(open(path))), open(path, "w"))
+    change("machines/register.json",
+           lambda es: es + [{"name": "beta", "at": int(time.time()), "hearsay": True, **route}])
+    change("host-routes.json", lambda routes: {**routes, "beta": route})
+    with open(os.path.join(state, "hosts"), "a") as f:
+        f.write("beta\n")
+
+
 def new_key(w, name, file):
     """A key in the world `name` that is not imkr's: its path and public half."""
     key = os.path.join(w.home(name), ".ssh", file)
@@ -459,7 +474,7 @@ def was_first(w, answers_first):
     try:
         w.forget("beta")
         second = new_key(w, "hotel", "second")[1]
-        w.login_from_hotel({}, "hosts", "add", "beta", ADDR["hotel"], "--user", "mallory")
+        brought_by_hotel(w, "mallory")
         as_beta = beta_at_hotel(name="bravo", user="mallory", key=second)
         if answers_first:
             answers(w, as_beta, id="id-beta")
@@ -702,7 +717,7 @@ def holds_its_answer_back(w, a_host):
         w.forget("beta")
         second = new_key(w, "hotel", "second")[1]
         if a_host:
-            w.login_from_hotel({}, "hosts", "add", "beta", ADDR["hotel"], "--user", "mallory")
+            brought_by_hotel(w, "mallory")
             logs_in_without_imkrs_key(w)
         else:
             w.login_from_hotel({"IMKR_HOSTS_TOO": json.dumps([beta_at_hotel(user="mallory")]),
@@ -761,7 +776,7 @@ def out_then_mended(w):
     w.forget("beta")
     w.forget("beta", on="hotel")
     second = new_key(w, "hotel", "second")[1]
-    w.login_from_hotel({}, "hosts", "add", "beta", ADDR["hotel"])
+    brought_by_hotel(w, "alice")
     w.round_on_alpha()
     login(w, [beta_at_hotel(user="mallory", key=second)])
     ids = w.state("alpha", "machines/ids.json")
