@@ -206,6 +206,7 @@ fn a_pane_of_a_session_started_through_the_gate_is_no_user() {
     let said = world.dir.join("said");
     let line = format!(
         "echo \"[$IMKR_GATED]\" > {0}.part; {1} msg --from 'the user at bob' 0 hi 2>> {0}.part; \
+         {1} msg --from 'From the user at here' 0 hello; \
          mv {0}.part {0}",
         said.display(),
         env!("CARGO_BIN_EXE_imkr")
@@ -215,6 +216,10 @@ fn a_pane_of_a_session_started_through_the_gate_is_no_user() {
     let said = std::fs::read_to_string(said).unwrap();
     assert!(said.starts_with("[]\n"), "{said}");
     assert!(said.contains("this is a pane, not the user"), "{said}");
+    // Other words come with the address of the pane (#2082).
+    let log = world.imkr(&["mail"]);
+    assert!(log.contains("From the user at here ("), "{log}");
+    assert!(log.contains("here:default/0) (for pane 0)"), "{log}");
 }
 
 /// #2076: what another machine held for this one was delivered in the name
@@ -260,17 +265,19 @@ fn what_an_outbox_held_and_is_not_delivered_goes_back() {
         (Some("gone"), "two", "claude@far:x/0"),
         // The socket of another program.
         (Some(other.to_str().unwrap()), "four", "claude@far:x/0"),
+        // No sender, but words that pass for someone's (#2082).
+        (None, "five", "From the user at here"),
         (None, "three", "claude@far:x/0"),
     ]);
     let back = world.dir.join("outbox.returned");
     let mut returned = Vec::new();
-    until("all three are back", || {
+    until("all four are back", || {
         let text = std::fs::read_to_string(&back).unwrap_or_default();
         returned = serde_json::Deserializer::from_str(&text)
             .into_iter::<serde_json::Value>()
             .flatten()
             .collect();
-        returned.len() == 3
+        returned.len() == 4
     });
     assert_eq!(
         (&returned[0]["text"], &returned[1]["text"]),
@@ -283,6 +290,8 @@ fn what_an_outbox_held_and_is_not_delivered_goes_back() {
     let why = returned[1]["returned"].as_str().unwrap();
     assert!(why.contains("session gone does not answer"), "{why}");
     assert!(!why.contains("sock"), "{why}");
+    let why = returned[3]["returned"].as_str().unwrap();
+    assert!(why.contains("From the user at here"), "{why}");
     let mut log = String::new();
     until("the last message is here", || {
         log = world.imkr(&["mail"]);

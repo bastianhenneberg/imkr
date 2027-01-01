@@ -953,12 +953,7 @@ impl App {
         // before is no longer what it waits with.
         self.pings
             .retain(|p| !crate::cli::same_address(&p.from, from));
-        // An address can be answered; the user in a terminal is no pane.
-        let header = if from.contains(':') {
-            format!("[imkr message from {from}, answer with: imkr msg {from} <text>]")
-        } else {
-            format!("[imkr message from {from}]")
-        };
+        let header = crate::cli::message_header(from);
         // A bee's long report to its keeper: the conversation gets its
         // beginning and where the rest lies. The user writing
         // from a terminal has no address and always goes in full.

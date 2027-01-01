@@ -768,13 +768,15 @@ goes for a session that is ended; its messages stay with it and go again if it i
 (`imkr revive`). `imkr forget` deletes them.
 
 A message says who sent it, and the header comes from imkr: a message from a pane names that pane. From
-inside a pane imkr refuses `--from "the user …"`, so an agent does not write to another one as you, and
-a paired machine speaks only for the user at that machine, also when it leaves `--from` out. The same
-goes for what it kept in its outbox for this one: whatever it says, a user's word in it is that of the
-user there, under the name you reach the machine by here (`imkr hosts`). If this machine has that name
-too, it is not delivered. Nor is it if another machine has or had that name, unless `~/.ssh/config`
-says where that host is, or it is still at the address you paired it at: after installing a machine
-anew, take the old one out (`imkr hosts rm`) and pair it again. `imkr mail` then shows the message with the reason, and its sender is told. This is a guard rail, not a wall: every
+inside a pane imkr refuses `--from "the user …"`, so an agent does not write to another one as you; other
+words that are no address come with the pane's own behind them, `bee api-fix (claude@laptop:api/0)`. A
+paired machine speaks only for its agents and the user at that machine, also when it leaves `--from` out
+([more](machines.md)). The same goes for what it kept in its outbox for this one: whatever it says, a
+user's word in it is that of the user there, under the name you reach the machine by here (`imkr hosts`).
+If this machine has that name too, it is not delivered. Nor is it if another machine has or had that name,
+unless `~/.ssh/config` says where that host is, or it is still at the address you paired it at: after
+installing a machine anew, take the old one out (`imkr hosts rm`) and pair it again. `imkr mail` then shows
+the message with the reason, and its sender is told. This is a guard rail, not a wall: every
 program of your account can leave the variables of its pane or talk to imkr's socket itself.
 
 ### The message pane

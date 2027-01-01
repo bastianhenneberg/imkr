@@ -193,13 +193,25 @@ get a line without `restrict` and `command=`, a login of its own, which `hosts r
 If a machine you do not trust was ever paired, look through `~/.ssh/authorized_keys` for lines you
 did not write; imkr's own all start with `restrict,pty,command=`.
 
-A paired machine speaks for the user sitting at it, for nobody else: `imkr msg --from "the user at …"`
-is let through only with that machine's own name, and without `--from` the message is from that user
-too. A machine that goes by the same name as this one speaks for no user here: give one of them
-another `name` in its config. After you renamed the machine, until this one hears
-of it, the message comes under the name known here. It is not passed on to a third machine, which
-would take it for the word of the user here. Still, it can type into your agents with `imkr send`,
-and pass on the answers you give on a phone. Pair only machines you trust like this one.
+A paired machine speaks for its agents and for the user sitting at it, for nobody else: `--from` takes
+an address (`claude@laptop:api/0`) or `"the user at …"` with that machine's own name, no other words,
+and without `--from` the message is from that user too. An answer on the board (`imkr answer reply`,
+`imkr question answer`) is from that user as well; one you give on a phone names both, `the user on
+Pixel 9, through laptop`. After you renamed the machine, until this one hears of it, the message comes
+under the name known here. It is not passed on to a third machine, which would take it for the word of
+the user here. From the outbox a machine gets only what is held for it.
+
+**Two machines of one name** speak for no user here, neither of them, and nor does a machine that goes
+by this one's name: give one of them another `name` in its config. A machine you installed anew is a new
+one with its old name. The refusal and `imkr hosts` name the ids of both; take the old one out with
+`imkr hosts rm ID` (by its name, both go). A name with characters that do not show, with signs such as `]` or `:`, or with letters
+outside the Latin alphabet, some of which look just like Latin ones, speaks for no user either. The
+agents of such a machine still can write to yours.
+
+This is about what imkr itself says of a message. A paired machine can type into your agents
+(`imkr send`, or a window of yours it shows), and what it types can spell out anything, also the line
+`[imkr message from the user at …]`. An address is its word too: it can name an agent of another
+machine. Pair only machines you trust like this one.
 
 **Only its own lines.** imkr writes and removes only lines that end in `imkr:<machine id> NAME`.
 Every other line of `authorized_keys` stays byte for byte. Before the first change the file is

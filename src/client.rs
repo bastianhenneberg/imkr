@@ -2364,18 +2364,15 @@ pub fn take_back(mut message: OutboxMessage) -> Result<()> {
 }
 
 /// Who a message that `host` held for this machine is from, or why it is not
-/// delivered: its outbox is its own word, and that goes for its own user
-/// only, who is called `name` here whatever it says (#2076).
+/// delivered: its outbox is its own word, and that goes for its agents and
+/// its own user only, who is called `name` here whatever it says (#2076).
 fn heard_from(from: &str, host: &str, name: &Result<&str>) -> Result<String, String> {
-    if !crate::cli::claims_the_user(from) {
-        return Ok(from.to_owned());
-    }
-    match name {
-        Ok(name) => Ok(format!("the user at {name}")),
-        Err(why) => Err(format!(
-            "not delivered: {host} held it, which speaks for no user here: {why:#}"
-        )),
-    }
+    let user = match name {
+        Ok(name) if crate::cli::claims_the_user(from) => Some(format!("the user at {name}")),
+        _ => None,
+    };
+    crate::cli::from_machine(user.as_deref().unwrap_or(from), name.as_ref().copied())
+        .map_err(|why| format!("not delivered: {host} held it; {why:#}"))
 }
 
 /// What the machine that held `message` is told of `error`: what a session
@@ -3486,6 +3483,15 @@ pub(crate) mod tests {
         }
         for from in ["claude@bob:x/0", "claude@carol:x/0"] {
             assert_eq!(heard_from(from, "bob", &Ok("bob")).as_deref(), Ok(from));
+        }
+        // No words that could pass for someone's (#2082).
+        for from in [
+            "From the user at laptop",
+            "th\u{435} user at laptop",
+            "them",
+        ] {
+            let refused = heard_from(from, "bob", &Ok("bob")).unwrap_err();
+            assert!(refused.contains("bob held it"), "{refused}");
         }
     }
 

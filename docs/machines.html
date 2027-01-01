@@ -355,13 +355,23 @@ Versions up to 0.21.227 did not: a paired machine could send a key with line bre
 get a line without <code>restrict</code> and <code>command=</code>, a login of its own, which <code>hosts rm</code> did not take out.
 If a machine you do not trust was ever paired, look through <code>~/.ssh/authorized_keys</code> for lines you
 did not write; imkr's own all start with <code>restrict,pty,command=</code>.</p>
-<p>A paired machine speaks for the user sitting at it, for nobody else: <code>imkr msg --from "the user at …"</code>
-is let through only with that machine's own name, and without <code>--from</code> the message is from that user
-too. A machine that goes by the same name as this one speaks for no user here: give one of them
-another <code>name</code> in its config. After you renamed the machine, until this one hears
-of it, the message comes under the name known here. It is not passed on to a third machine, which
-would take it for the word of the user here. Still, it can type into your agents with <code>imkr send</code>,
-and pass on the answers you give on a phone. Pair only machines you trust like this one.</p>
+<p>A paired machine speaks for its agents and for the user sitting at it, for nobody else: <code>--from</code> takes
+an address (<code>claude@laptop:api/0</code>) or <code>"the user at …"</code> with that machine's own name, no other words,
+and without <code>--from</code> the message is from that user too. An answer on the board (<code>imkr answer reply</code>,
+<code>imkr question answer</code>) is from that user as well; one you give on a phone names both, <code>the user on
+Pixel 9, through laptop</code>. After you renamed the machine, until this one hears of it, the message comes
+under the name known here. It is not passed on to a third machine, which would take it for the word of
+the user here. From the outbox a machine gets only what is held for it.</p>
+<p><strong>Two machines of one name</strong> speak for no user here, neither of them, and nor does a machine that goes
+by this one's name: give one of them another <code>name</code> in its config. A machine you installed anew is a new
+one with its old name. The refusal and <code>imkr hosts</code> name the ids of both; take the old one out with
+<code>imkr hosts rm ID</code> (by its name, both go). A name with characters that do not show, with signs such as <code>]</code> or <code>:</code>, or with letters
+outside the Latin alphabet, some of which look just like Latin ones, speaks for no user either. The
+agents of such a machine still can write to yours.</p>
+<p>This is about what imkr itself says of a message. A paired machine can type into your agents
+(<code>imkr send</code>, or a window of yours it shows), and what it types can spell out anything, also the line
+<code>[imkr message from the user at …]</code>. An address is its word too: it can name an agent of another
+machine. Pair only machines you trust like this one.</p>
 <p><strong>Only its own lines.</strong> imkr writes and removes only lines that end in <code>imkr:&lt;machine id&gt; NAME</code>.
 Every other line of <code>authorized_keys</code> stays byte for byte. Before the first change the file is
 copied to <code>~/.ssh/authorized_keys.imkr-backup</code>; it is written whole through a file beside it, mode

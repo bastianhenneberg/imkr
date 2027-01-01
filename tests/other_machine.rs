@@ -287,6 +287,9 @@ fn a_renamed_machine_is_heard_by_the_name_known_here() {
         ("the user at carol", &*bob),
         ("the user at here", &bob),
         ("the user on robert", &bob),
+        ("From the user at here", &bob),
+        ("th\u{435} user at here", &bob),
+        ("the\u{2800}user at here", &bob),
         ("the user at robert", &"d".repeat(32)),
         // A machine that calls itself by this one's name.
         ("the user at Here", &"e".repeat(32)),
@@ -324,6 +327,7 @@ fn a_renamed_machine_is_heard_by_the_name_known_here() {
         &["msg", "--from", "the user at bob", "far:work/0", "hello"][..],
         &["msg", "--from", "the user at robert", "far:work/0", "hello"],
         &["msg", "far:work/0", "hello"],
+        &["msg", "--from", "imkr remote at bob", "far:work/0", "hello"],
         &[
             "spawn",
             "bee",

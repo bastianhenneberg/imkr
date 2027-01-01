@@ -117,6 +117,15 @@
   it can once the old one is out. A name that another machine has here is refused in any spelling.
 - A machine taken out of the register took the host of its name along, also when another machine had the
   name by then, such as the same one installed anew and paired again.
+- More ways are closed in which a paired machine could pass for somebody else (#2082):
+  - `imkr answer reply` from there told the keeper it was the user at this machine. It is now the user
+    there, and an answer given on a phone names the phone and the machine it came through.
+  - A machine that took another one's name spoke for the user there. Now neither speaks for a user until
+    one has another name; `imkr hosts` names both. If you installed a machine anew, take the old one out
+    with `imkr hosts rm ID`, which is new: by the name both would go.
+  - `--from` was only refused if it began with "the user". From another machine it now takes an address
+    or that machine's user, nothing else. Other words from a pane come with the pane's address.
+  - It could fetch what was held in the outbox for another machine, which then never got it.
 - A `config.toml` that cannot be read, such as one that is not UTF-8, passed for no config at all, and the
   next change in the settings menu wrote the defaults over it (#2077). imkr now says so and never
   saves over such a file; reloading it keeps the settings that apply. `imkr account add`, `rename`,
