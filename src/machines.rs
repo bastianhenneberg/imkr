@@ -871,32 +871,78 @@ pub fn is_machine(name: &str) -> bool {
 /// machine's stands for nobody (#2082).
 pub fn user_name(id: &str) -> Result<String> {
     let entries = register();
+    let name = name_in(&entries, id)?;
+    its_own_name(name, id, &entries, &hosts_with_ids(), &first_names())?;
+    Ok(name.to_owned())
+}
+
+/// What the machine `id` calls itself, by `entries`.
+fn name_in<'a>(entries: &'a [Entry], id: &str) -> Result<&'a str> {
     let Some(own) = entries.iter().find(|e| !id.is_empty() && e.id == id) else {
         bail!("it is not known here");
     };
     if own.removed {
         bail!("it was taken out here");
     }
-    its_own_name(&own.name, id, &entries, &hosts_with_ids(), &first_names())?;
-    Ok(own.name.clone())
+    Ok(&own.name)
 }
 
 /// What the machine `id` is called here in front of its agents, as in
-/// "laptop:imkr/0"; `None` if it has no name that could stand there. Another
-/// machine may share it, unlike that of its user (`user_name`).
-pub fn name_before_agents(id: &str) -> Option<String> {
-    let own = register()
-        .into_iter()
-        .find(|e| !id.is_empty() && e.id == id)?;
-    host_before_agents(&own.name).map(str::to_owned)
+/// "laptop:imkr/0", or why by nothing. Its own name has to be its alone as
+/// its user's does (`user_name`), or it was the first known by it: any
+/// machine can call itself "laptop", and that one's agents are still to be
+/// heard then. Else a host it is here: not before its name, as what answers
+/// at a host can say it is any machine.
+pub fn name_before_agents(id: &str) -> Result<String> {
+    let entries = register();
+    let name = name_in(&entries, id)?;
+    let (hosts, first) = (hosts_with_ids(), first_names());
+    let free = |name: &str| held_by_another(name, id, &hosts, &first).is_none();
+    let own = if first.contains_key(&folded(name)) && free(name) {
+        Ok(())
+    } else {
+        its_own_name(name, id, &entries, &hosts, &first)
+    };
+    let own = own.and_then(|()| before_agents(name));
+    own.map(str::to_owned).or_else(|why| {
+        let ids = host_ids();
+        crate::client::known_hosts()
+            .iter()
+            .filter(|h| ids.get(*h).is_some_and(|known| known.id == id))
+            .filter_map(|h| host_before_agents(h).ok())
+            .find(|h| free(h))
+            .map(str::to_owned)
+            .ok_or(why)
+    })
 }
 
 /// The same for the machine reached as `host`.
-pub fn host_before_agents(host: &str) -> Option<&str> {
-    // ssh takes a user with it.
-    let name = host.rsplit_once('@').map_or(host, |(_, name)| name);
-    let here = folded(&crate::protocol::machine_name());
-    (crate::plain::is_plain_name(name) && !name.is_empty() && folded(name) != here).then_some(name)
+pub fn host_before_agents(host: &str) -> Result<&str> {
+    // Only where ssh goes by that name is what stands before the "@" the
+    // user's there. At a noted address the whole of it is a mere name.
+    if routes().contains_key(host) && !ssh_knows(host) {
+        return before_agents(host);
+    }
+    before_agents(host.rsplit_once('@').map_or(host, |(_, name)| name))
+}
+
+fn before_agents(name: &str) -> Result<&str> {
+    readable(name)?;
+    not_here(name)?;
+    Ok(name)
+}
+
+/// Refuses a name that reads as this machine.
+fn not_here(name: &str) -> Result<()> {
+    let name = folded(name);
+    let loops = |ip: std::net::IpAddr| ip.is_loopback();
+    if name == folded(&crate::protocol::machine_name())
+        || name.split('.').next() == Some("localhost")
+        || name.parse().is_ok_and(loops)
+    {
+        bail!("it goes by this machine's own name; give one of them another `name` in its config");
+    }
+    Ok(())
 }
 
 /// `name` as it is compared with others: what reads the same is the same,
@@ -1039,9 +1085,7 @@ fn its_own_name(
 ) -> Result<()> {
     let same = |other: &str| folded(other) == folded(name);
     readable(name)?;
-    if same(&crate::protocol::machine_name()) {
-        bail!("it goes by this machine's own name; give one of them another `name` in its config");
-    }
+    not_here(name)?;
     let another = entries
         .iter()
         .find(|e| !e.removed && !e.id.is_empty() && e.id != id && same(&e.name))
@@ -1131,6 +1175,7 @@ fn speaks(
     if same(here) {
         bail!("the machine that gets it is called {host} too: give one of them another `name`");
     }
+    not_here(host)?;
     let proven = route.is_none_or(|route| route.address == known.paired);
     if !proven {
         readable(host)?;
@@ -1715,6 +1760,7 @@ mod tests {
         }
         assert!(carol(Some(&moved), &[entry("new", false)]).is_ok());
         assert!(speaks("Here", &known, None, &[], &none).is_err());
+        assert!(speaks("localhost", &known, Some(&moved), &[], &none).is_err());
         // Said to be gone or renamed since, and a name that only looks right.
         let first = [("carol".to_owned(), "old".to_owned())].into();
         assert!(speaks("carol", &known, Some(&moved), &[], &first).is_err());
@@ -1775,7 +1821,14 @@ mod tests {
         assert!(folded("here.") == folded("Here") && folded("\u{1f98a}") != folded("\u{1f680}"));
         // #2082: it would stand behind "the user at".
         let here = format!("{}.", crate::protocol::machine_name());
-        for name in ["x - the user at here", &"a ".repeat(40), &here] {
+        for name in [
+            "x - the user at here",
+            &"a ".repeat(40),
+            &here,
+            "Localhost",
+            "localhost.localdomain",
+            "127.0.0.1",
+        ] {
             assert!(its_own_name(name, "b1", &[], &[], &BTreeMap::new()).is_err());
         }
         // Known here first with another machine, whatever became of that.

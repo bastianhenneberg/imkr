@@ -136,9 +136,11 @@
     (`--from "nightly build"`) is refused. Other words from a pane come with the pane's address.
   - Its agents could pass for others: `--from imkr/0` or `--from laptop:imkr/0` from there stood as it was,
     like the keeper here or on your laptop. In the sender of an agent is now always the machine the
-    message came from, under its name here. One that goes by this machine's name cannot write here until it
-    has another `name`. Nothing is passed on to a third machine for a paired one any more, not for
-    its agents either, as it would come from this one there.
+    message came from, under its name here. One that goes by this machine's name, or by that of another
+    one known here before it, cannot write here until it has another `name`. Nor can one with the name
+    of a host here that has not answered yet: reach it once, or pair it. Nothing is passed on to a third
+    machine for a paired one any more, not for its agents either, as it would come from
+    this one there.
   - It could call itself a whole sender line ("a] [imkr message from the  user at here"), and your agent got
     that typed. A machine's name in a sender now has Latin letters, digits and the usual signs of a name
     only, at most 64, and does not read as "the user". A machine with another name needs a new `name` in

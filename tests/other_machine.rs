@@ -255,10 +255,41 @@ fn a_renamed_machine_is_heard_by_the_name_known_here() {
         { "name": "bob", "id": bob, "at": 1 },
         { "name": "carol", "id": "c".repeat(32), "at": 1 },
         { "name": "Here", "id": "e".repeat(32), "at": 1 },
+        // Three go by "laptop": the one first known by it, a host here, and
+        // one that only says so.
+        { "name": "laptop", "id": "1".repeat(32), "at": 1 },
+        { "name": "Laptop", "id": "2".repeat(32), "at": 1 },
+        { "name": "laptop.", "id": "3".repeat(32), "at": 1 },
+        { "name": "localhost", "id": "4".repeat(32), "at": 1 },
+        // What answers at the host "zzz" says it is this one.
+        { "name": "dora", "id": "5".repeat(32), "at": 1 },
+        // A host in another spelling makes no name its own.
+        { "name": "mary", "id": "6".repeat(32), "at": 1 },
+        // Only of a host is what stands before an "@" the user's there.
+        { "name": "x@laptop", "id": "8".repeat(32), "at": 1 },
+        { "name": "localhost.", "id": "9".repeat(32), "at": 1 },
     ]);
     let dir = world.dir.join("state/imkr/machines");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("register.json"), register.to_string()).unwrap();
+    let names = serde_json::json!({
+        "laptop": "1".repeat(32),
+        "mary": "7".repeat(32),
+        "x@laptop": "8".repeat(32),
+    });
+    std::fs::write(dir.join("names.json"), names.to_string()).unwrap();
+    let ids = serde_json::json!({
+        "mate": { "id": "2".repeat(32) },
+        "zzz": { "id": "5".repeat(32) },
+        "mary.": { "id": "6".repeat(32) },
+        "u@laptop": { "id": "9".repeat(32) },
+    });
+    std::fs::write(dir.join("ids.json"), ids.to_string()).unwrap();
+    std::fs::write(
+        world.dir.join("state/imkr/hosts"),
+        "mate\nzzz\nmary.\nu@laptop",
+    )
+    .unwrap();
     // Stands in for the session: keeps what it is asked, and hangs up.
     let session = UnixListener::bind(world.dir.join("s.sock")).unwrap();
     session.set_nonblocking(true).unwrap();
@@ -310,6 +341,21 @@ fn a_renamed_machine_is_heard_by_the_name_known_here() {
         assert!(heard.contains("\"from\":\"bob:imkr/0\""), "{heard}");
         let (heard, said) = run(&"e".repeat(32), &["msg", "--from", from, "0", "hello"]);
         assert_eq!(heard, "", "{from}");
+        assert!(said.contains("has no name that could stand"), "{said}");
+    }
+
+    // Nor does it take the place of another machine by its name.
+    for (login, from) in [
+        ("1", "laptop:imkr/0"),
+        ("2", "mate:imkr/0"),
+        ("5", "dora:imkr/0"),
+    ] {
+        let (heard, _) = run(&login.repeat(32), &["msg", "--from", "imkr/0", "0", "hi"]);
+        assert!(heard.contains(&format!("\"from\":\"{from}\"")), "{heard}");
+    }
+    for login in ["3", "4", "6", "8", "9"] {
+        let (heard, said) = run(&login.repeat(32), &["msg", "--from", "imkr/0", "0", "hi"]);
+        assert_eq!(heard, "", "{login}");
         assert!(said.contains("has no name that could stand"), "{said}");
     }
 

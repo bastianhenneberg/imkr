@@ -199,7 +199,7 @@ and without `--from` the message is from that user too. An answer on the board (
 `imkr question answer`) is from that user as well; one you give on a phone names both, `the user at
 laptop, on Pixel 9`. After you renamed the machine, until this one hears of it, the message comes
 under the name known here. In front of an agent too always stands the machine its message came from, by
-that name, whatever `--from` says: `imkr/0` or `codingmachine:imkr/0` from `laptop` comes as
+that name, whatever `--from` says, and only if that name is its own (see below): `imkr/0` or `codingmachine:imkr/0` from `laptop` comes as
 `laptop:imkr/0`, and from the outbox of a host under the name of that host. None of it is passed on to a
 third machine, which would take it for the word of the user or an agent here: send it there from where
 it comes from. From the outbox a machine gets only what is held for it.
@@ -223,8 +223,10 @@ own. The same goes for one of more than 64 characters or with "the user" in it. 
 or another sign behind it counts as the one without. An umlaut or accent has to be one character: some
 programs on a Mac write `ü` as a `u` and a mark of its own, which looks the same and is refused; type the
 name anew then. Give such a machine
-another `name`. The agents of a machine that only shares its name with a third one still can write to
-yours; those of one that goes by this machine's name cannot. Neither
+another `name`. Of two machines of one name the agents of the one first known by it here still can write
+to yours. Those of the other one cannot, as the answers would go to the first, nor those of one that goes
+by this machine's name, as `localhost`, or by the name of a host here that has not answered yet; unless it
+is a host here under a name of its own, which then stands in front. Neither
 gets anything out of the outbox here, as what is held there is held under a name; `imkr msg` says so
 when it puts a message there.
 

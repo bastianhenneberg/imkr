@@ -2374,7 +2374,7 @@ fn heard_from(from: &str, host: &str, name: &Result<&str>) -> Result<String, Str
     };
     let from = user.as_deref().unwrap_or(from);
     let machine = crate::machines::host_before_agents(host);
-    crate::cli::from_machine(from, machine, name.as_ref().copied())
+    crate::cli::from_machine(from, machine.as_ref().copied(), name.as_ref().copied())
         .map_err(|why| format!("not delivered: {host} held it; {why:#}"))
 }
 

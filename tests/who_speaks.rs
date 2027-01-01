@@ -60,7 +60,7 @@ impl World {
         let outbox = dir.join("outbox").display().to_string();
         let ssh = format!(
             "if [ \"$1\" = -G ]; then for host; do :; done\n\
-             [ \"$host\" = carol ] || host=far; echo \"hostname $host\"; exit 0; fi\n\
+             case \"$host\" in *\";\"*) exit 255;; carol) ;; *) host=far;; esac; echo \"hostname $host\"; exit 0; fi\n\
              case \" $* \" in *\" bob \"*) exit 255;; esac\nfor asked; do :; done\n\
              echo \"$*\" >> {ls}.asked\n\
              case \"$asked\" in\n\
@@ -271,6 +271,33 @@ fn an_outbox_elsewhere_speaks_for_its_own_user_only() {
         assert!(log.contains(delivered), "{log}");
     }
     assert!(!world.dir.join("outbox.returned").exists());
+}
+
+/// #2082: ssh refuses such a user, so the noted address counts, and the name
+/// passed for the laptop's: any paired machine can add a host.
+#[test]
+fn a_host_at_an_address_goes_by_all_of_its_name() {
+    let host = "x;@laptop";
+    let world = World::with("whole-name", &[], |dir| {
+        let entries = serde_json::json!([{ "name": "bob", "id": BOB, "at": 1 }]);
+        known_here(dir, &entries, &[(host, &"e".repeat(32))]);
+        let routes = serde_json::json!({ host: { "address": "100.64.0.9" } });
+        let file = dir.join("state/imkr/host-routes.json");
+        std::fs::write(file, routes.to_string()).unwrap();
+        // Or `far` takes what is held.
+        let config = std::fs::read_to_string(dir.join("config.toml")).unwrap();
+        let config = config.replace("hosts = [\"far\"]", "hosts = []");
+        std::fs::write(dir.join("config.toml"), config).unwrap();
+    });
+    world.hold(&[(None, "one", "imkr/0")]);
+    let back = world.dir.join("outbox.returned");
+    let mut said = String::new();
+    until("it is back", || {
+        said = std::fs::read_to_string(&back).unwrap_or_default();
+        said.contains("one")
+    });
+    assert!(said.contains("has no name that could stand"), "{said}");
+    assert!(!world.imkr(&["mail"]).contains("laptop:imkr/0 (for"));
 }
 
 /// The sender had read "queued, nothing more to do". What is not delivered

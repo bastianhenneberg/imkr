@@ -163,12 +163,12 @@ fn refuse_the_board(address: &str) -> Result<()> {
 /// The sender `from` as another machine may give it: an address, or the user
 /// sitting at it, who goes by `name` here (or why by none). Nothing else, as
 /// any other words could pass for someone's (#2082). The address is always
-/// at `machine`, what that machine is called here (`None`: nothing that could
-/// stand there): with no machine in it, or another one, it would be that of
-/// an agent here or there.
+/// at `machine`, what that machine is called here (or why by nothing): with
+/// no machine in it, or another one, it would be that of an agent here or
+/// there.
 pub(crate) fn from_machine(
     from: &str,
-    machine: Option<&str>,
+    machine: std::result::Result<&str, &anyhow::Error>,
     name: std::result::Result<&str, &anyhow::Error>,
 ) -> Result<String> {
     /// What `imkr remote` there types and presses for a phone.
@@ -176,12 +176,12 @@ pub(crate) fn from_machine(
     // Of a pane's own words (`from_pane`) only the address counts.
     if let Some(address) = as_address(address_in(from)) {
         refuse_the_board(&address)?;
-        let Some(machine) = machine else {
-            bail!(
+        let machine = machine.map_err(|why| {
+            anyhow::anyhow!(
                 "the sender {from:?}: the machine it comes from has no name that could stand in \
-                 front of its agents here. Give it a `name` of its own in its config"
-            );
-        };
+                 front of its agents here: {why:#}"
+            )
+        })?;
         let (program, at) = match address.rsplit_once('@') {
             Some((program, at)) => (format!("{program}@"), at),
             None => (String::new(), address.as_str()),
@@ -573,7 +573,7 @@ mod tests {
         for board in ["questions", "questions.", "quest\u{456}ons"] {
             let from = format!("here:x/{board}");
             assert!(
-                from_machine(&from, Some("bob"), Ok("bob")).is_err(),
+                from_machine(&from, Ok("bob"), Ok("bob")).is_err(),
                 "{board}"
             );
         }
@@ -585,15 +585,15 @@ mod tests {
         let unknown = anyhow::anyhow!("unknown");
         for from in CLAIMS {
             assert!(
-                from_machine(from, Some("bob"), Ok("bob")).is_err(),
+                from_machine(from, Ok("bob"), Ok("bob")).is_err(),
                 "{from:?}"
             );
             assert!(
-                from_machine(from, Some("bob"), Err(&unknown)).is_err(),
+                from_machine(from, Ok("bob"), Err(&unknown)).is_err(),
                 "{from:?}"
             );
         }
-        let heard = |from| from_machine(from, Some("bob"), Ok("bob")).unwrap();
+        let heard = |from| from_machine(from, Ok("bob"), Ok("bob")).unwrap();
         // Its agents are at that machine, whatever it says: "imkr/0" and
         // "here:imkr/0" are the keeper here.
         for (from, known) in [
@@ -607,9 +607,9 @@ mod tests {
         ] {
             assert_eq!(heard(from), known);
         }
-        assert!(from_machine("imkr/0", None, Ok("bob")).is_err());
-        assert!(from_machine("the user at ", Some("bob"), Err(&unknown)).is_err());
-        assert!(from_machine("here:x/Questions", Some("bob"), Ok("bob")).is_err());
+        assert!(from_machine("imkr/0", Err(&unknown), Ok("bob")).is_err());
+        assert!(from_machine("the user at ", Ok("bob"), Err(&unknown)).is_err());
+        assert!(from_machine("here:x/Questions", Ok("bob"), Ok("bob")).is_err());
         // What a pane there said, without the words.
         let bee = from_pane("bee api-fix", || "claude@bob:x/0".to_owned()).unwrap();
         assert_eq!(heard(&bee), "claude@bob:x/0");
@@ -619,7 +619,7 @@ mod tests {
         assert_eq!(heard("the-user-at-here@bob:x/0"), "bob:x/0");
         // A phone there types: whose it is, is known here.
         assert_eq!(heard("imkr remote at the user"), "imkr remote at bob");
-        let nameless = from_machine("imkr remote at bob", None, Err(&unknown)).unwrap();
+        let nameless = from_machine("imkr remote at bob", Err(&unknown), Err(&unknown)).unwrap();
         assert_eq!(nameless, format!("imkr remote at {NAMELESS}"));
     }
 
