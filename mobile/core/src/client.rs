@@ -517,7 +517,7 @@ impl ImkrClient {
         pane: u64,
         order: u64,
     ) -> Result<TalkWhole, ClientError> {
-        crate::talk::whole(self, host.as_deref(), session, pane, order)
+        crate::talk_watch::whole(self, host, session, pane, order)
     }
 
     /// Gives a pane read with `fit` its own size back: this device no

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- What a blocked agent asks is told from its hook, whole, in the inbox (`Ctrl+B i`), in the report
+  to its keeper and in `imkr conversation` (#12302): the tool and its command, or the question with
+  its numbered options, also where the pane is too narrow for it. Until now the inbox and the
+  keeper got the end of the screen. That stays for agents without hooks.
+- `GET /api/conversation` and `/api/conversation/live` take `brief=1` for the apps: without tool
+  results and changed lines, at most 60 entries at once; `entry=N` gives one of them whole.
+
 ## 0.21.228 — 2026-12-31
 
 - `imkr conversation ADDRESS` (#12203): what an agent and its user said, what the agent did and what

@@ -778,6 +778,13 @@ transcript changed; one thread of its own reads what was added to it.
 A keeper's note about a bee that is done and the inbox (`Ctrl+B i`) take a finished agent's
 last words from here too.
 
+A blocked agent's question comes from its hook, the same way for both and for `imkr
+conversation`: what it wants to use and the command, or the question with its numbered options,
+whole even where the pane is too narrow for it. Characters that would hide something in a command
+or turn it around are written out. The inbox shows the end of the screen under a permission, as
+the answers to choose from stand only there. Without a hook, or when the screen shows another
+question by now, it is the screen alone.
+
 A transcript holds whatever the agent read, secrets included. Whoever may read a pane may read
 its conversation: your own account, your [paired machines](machines.md) and your
 [paired phones](phone.md). It goes to them through ssh or the apps' TLS port like the pane does.

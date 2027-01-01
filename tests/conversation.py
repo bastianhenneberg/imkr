@@ -33,7 +33,8 @@ root.mkdir(exist_ok=True)
 imkr = os.environ['TALK_TEST_IMKR']
 transcript = None if 'mute' in name else root / 'transcript.jsonl'
 tty.setraw(0)
-buf, screen, asked, latest, lines = '', ['Fake Claude ready'], [], None, 0
+# TALK_TEST_AFTER: the last row of a conversation the test wrote before.
+buf, screen, asked, latest, lines = '', ['Fake Claude ready'], [], os.environ.get('TALK_TEST_AFTER'), 0
 def row(kind, after=None, **fields):
     """Adds a line to the transcript and returns its id."""
     global latest, lines
@@ -261,6 +262,13 @@ def run(binary):
             asks = until(lambda: talk(bee).get('asks'), 10)
             check('an open question is told while it is open', asks == {
                 'kind': 'permission', 'tool': 'Bash', 'title': 'Clean up', 'input': 'rm -r build'}, asks)
+
+            def keeper_heard():
+                raw = (root / 'keeper' / 'raw')
+                return raw.exists() and 'may it use Bash: Clean up rm -r build' in raw.read_text(errors='replace')
+            # Ten seconds blocked, then the keeper's own hook or its quiet: up to half a minute.
+            check('the keeper hears the command, which is not on the screen', until(keeper_heard, 45),
+                  cli('-s', 'keeper', 'mail').stdout)
 
             updated = cli('-s', 'bee', 'update')
             asks = until(lambda: talk(bee).get('asks'), 5)
