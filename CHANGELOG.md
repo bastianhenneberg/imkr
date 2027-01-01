@@ -139,7 +139,7 @@
     message came from, under its name here. One that goes by this machine's name, or by that of another
     one known here before it, cannot write here until it has another `name`. Nor can one with the name
     of a host here that has not answered yet: reach it once, or pair it. Nothing is passed on to a third
-    machine for a paired one any more, not for its agents either, as it would come from
+    machine for a paired one any more, not for its agents and not by `imkr remote send` either, as it would come from
     this one there.
   - It could call itself a whole sender line ("a] [imkr message from the  user at here"), and your agent got
     that typed. A machine's name in a sender now has Latin letters, digits and the usual signs of a name

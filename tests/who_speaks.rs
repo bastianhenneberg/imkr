@@ -1282,6 +1282,22 @@ fn what_another_spelling_takes_out_is_said() {
     assert!(said.contains("by a line someone wrote"), "{said}");
 }
 
+/// #2082: it typed on a third machine, as the user here on a phone.
+#[test]
+fn a_machine_types_on_no_third_one_through_this() {
+    let world = World::with("no-third", &[], |dir| {
+        let entries = serde_json::json!([{ "name": "bob", "id": BOB, "at": 1 }]);
+        known_here(dir, &entries, &[("far", &"e".repeat(32))]);
+    });
+    let keys = serde_json::json!({ "host": "far", "session": "x", "pane": 0, "text": "yes" });
+    let out = world.gated_with(BOB, &["remote", "send"], &keys.to_string());
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(
+        !out.status.success() && said.contains("is not passed on"),
+        "{out:?}"
+    );
+}
+
 /// A machine installed anew: with the name letter for letter both go.
 #[test]
 fn two_machines_of_one_name_are_taken_out_together() {

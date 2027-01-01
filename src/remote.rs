@@ -282,6 +282,12 @@ pub fn main(args: &[String]) -> Result<()> {
         ["send"] => {
             let mut body = Vec::new();
             std::io::stdin().read_to_end(&mut body)?;
+            // Through the gate: on a third machine it would be the user here.
+            // Not in `send`, as the page's own process may have been started
+            // by a session of a paired machine (`pairing::leave_gate`).
+            if serde_json::from_slice::<Send>(&body).is_ok_and(|send| send.host.is_some()) {
+                crate::cli::refuse_to_pass_on("what `imkr remote send` types")?;
+            }
             let reply = send(&body);
             println!("{}", String::from_utf8_lossy(&reply.body));
             if !reply.status.starts_with('2') {
@@ -2627,9 +2633,9 @@ fn send(body: &[u8]) -> Response {
         return Response::error("400 Bad Request", "expected session, pane, text");
     };
     if let Some(host) = &send.host {
+        let from = format!("imkr remote at {}", crate::protocol::machine_name());
         let reply = known_machine(host, &send.session).and_then(|()| {
             let pane = send.pane.to_string();
-            let from = format!("imkr remote at {}", crate::protocol::machine_name());
             ssh_output(host, &send_there(&send, &pane, &from), &send.text)
         });
         return match reply {
