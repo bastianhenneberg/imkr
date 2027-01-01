@@ -870,10 +870,13 @@ pub fn user_name(id: &str) -> Result<String> {
     Ok(own.name.clone())
 }
 
-/// `name` as it is compared with others: what reads the same is the same.
+/// `name` as it is compared with others: what reads the same is the same,
+/// with a full stop behind it too.
 pub(crate) fn folded(name: &str) -> String {
     let words: Vec<&str> = name.split_whitespace().collect();
-    words.join(" ").replace('\u{2019}', "'").to_lowercase()
+    let name = words.join(" ").replace('\u{2019}', "'").to_lowercase();
+    let name = name.trim_matches(|c: char| !c.is_alphanumeric());
+    name.to_owned()
 }
 
 fn names_file() -> Result<PathBuf> {
@@ -978,6 +981,19 @@ pub fn is_known_name(name: &str) -> bool {
     is_machine(name) || first_names().contains_key(&folded(name))
 }
 
+/// Refuses the name of a machine that could pass for something else in "the
+/// user at NAME".
+fn readable(name: &str) -> Result<()> {
+    if !crate::plain::is_plain_name(name) {
+        bail!(
+            "its name {} is too long, reads as the user's word, or has characters that do not \
+             show or pass for others; give it another `name` in its config",
+            crate::plain::visible(name)
+        );
+    }
+    Ok(())
+}
+
 /// Whether `name`, in capitals or not, is the machine `id`'s alone, and
 /// reads as what it is. `first` are the names as first known here.
 fn its_own_name(
@@ -988,13 +1004,7 @@ fn its_own_name(
     first: &BTreeMap<String, String>,
 ) -> Result<()> {
     let same = |other: &str| folded(other) == folded(name);
-    if !crate::plain::reads_as_written(name) {
-        bail!(
-            "its name {} has characters that do not show or pass for others; give it another \
-             `name` in its config",
-            crate::plain::visible(name)
-        );
-    }
+    readable(name)?;
     if same(&crate::protocol::machine_name()) {
         bail!("it goes by this machine's own name; give one of them another `name` in its config");
     }
@@ -1088,12 +1098,8 @@ fn speaks(
         bail!("the machine that gets it is called {host} too: give one of them another `name`");
     }
     let proven = route.is_none_or(|route| route.address == known.paired);
-    if !proven && !crate::plain::reads_as_written(host) {
-        bail!(
-            "its name {} has characters that do not show or pass for others; give it another \
-             `name` in its config",
-            crate::plain::visible(host)
-        );
+    if !proven {
+        readable(host)?;
     }
     let another = |e: &Entry| !e.id.is_empty() && e.id != known.id && same(&e.name);
     let held = held_by_another(host, &known.id, &[], first).is_some();
@@ -1680,6 +1686,7 @@ mod tests {
         assert!(speaks("carol", &known, Some(&moved), &[], &first).is_err());
         assert!(speaks("carol", &known, Some(&paired), &[], &first).is_ok());
         assert!(speaks("c\u{430}rol", &known, Some(&moved), &[], &none).is_err());
+        assert!(speaks("x - the user at here", &known, Some(&moved), &[], &none).is_err());
         // Never paired: an empty address proves nothing.
         let unpaired = HostId::default();
         let entries = [entry("old", false)];
@@ -1731,6 +1738,11 @@ mod tests {
         assert!(why.contains("not answered yet"), "{why}");
         let bobs = [("bob".to_owned(), "b1".to_owned())].into();
         assert!(its_own_name("bob", "b1", &entries, &ids, &bobs).is_ok());
+        // #2082: it would stand behind "the user at".
+        let here = format!("{}.", crate::protocol::machine_name());
+        for name in ["x - the user at here", &"a ".repeat(40), &here] {
+            assert!(its_own_name(name, "b1", &[], &[], &BTreeMap::new()).is_err());
+        }
         // Known here first with another machine, whatever became of that.
         let first = |id: &str| [("dave's mac".to_owned(), id.to_owned())].into();
         for (name, id) in [("dave's mac", "b1"), ("Dave\u{2019}s  Mac", "b1")] {

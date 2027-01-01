@@ -137,7 +137,8 @@
   - It could call itself a whole sender line ("a] [imkr message from the  user at here"), and your agent got
     that typed. A machine's name in a sender now has Latin letters, digits and the usual signs of a name
     only, at most 64, and does not read as "the user". A machine with another name needs a new `name` in
-    its config before its agents can write to other machines.
+    its config before its agents can write to other machines and its user's word counts there. Neither do the program and the
+    pane in a sender read as "the user", and a name is the same as another with a full stop behind it.
   - It could bring back a message that was for another machine, with a reason of its own.
   - An answer given in the dialog on a screen shown over ssh was one from a terminal on this machine.
   - It could read and fetch what was held in the outbox for another machine, which then never got it.
