@@ -92,7 +92,7 @@ The workspace builds big test binaries; on a shared machine cap the jobs
 what both need goes into `mobile/core`. If one has to wait, the change says which and why, and a
 task exists for it.
 
-**Connections.** Check for every change to them:
+**Connections.** Check for every change to them. This is the goal; not all of it holds today:
 
 - A better route is connected first and replaces the old one only once it answers.
 - Reading may be repeated. What changes something (send, answer, close, mark) is never repeated
