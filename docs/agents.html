@@ -1080,7 +1080,8 @@ bee: it sits under its keeper, its bees nested one step further in (marked by ha
 its own tree instead). With <code>--host</code> the mark goes to the session that ran the command, on its
 own machine.
 <code>imkr keeper --mark [SESSION]</code> marks one afterwards (this one without a name), <code>--unmark</code> takes
-it off; in <code>Ctrl+B S</code>, <code>f</code> does both for the selected session, on other machines too. Taken off
+it off; in <code>Ctrl+B S</code>, <code>f</code> does both for the selected session, on other machines too; on a <a href="machines.html">paired</a> one only if the
+session was started for a pane of this machine, else mark it there. Taken off
 by hand, the mark stays off when that session starts its next bee, until it is marked again.
 Bees need no mark of their own: they sit under their keeper, as every session started for
 another does.</p>

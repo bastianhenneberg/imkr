@@ -366,13 +366,14 @@ that name, whatever <code>--from</code> says, and only if that name is its own (
 third machine, which would take it for the word of the user or an agent here: send it there from where
 it comes from. From the outbox a machine gets only what is held for it.</p>
 <p>Nor does it get on to a third machine from here with imkr: <code>imkr tap</code>, <code>read</code>, <code>mail</code> and <code>cp</code> with an
-address there and <code>--host</code> are refused, as it would come there with this machine's login. With
-<code>hosts add</code> it makes only itself known here. A session it starts here (<code>imkr new --by</code>, <code>imkr spawn</code>) is
-always for a pane on that machine, whatever address it names: the pane gets the reports of the agents in it. One it brings back here from a hive stays under its keeper
-only if that one is on the same machine; put it back with <code>imkr set-parent</code>, on this machine itself. The
-same holds for the hives and the archive this machine takes over from it. A session that is there stays
-whose it is: a paired machine changes neither for whom it runs nor, unless it was started for a pane of
-its own, whether it is marked as a keeper's.</p>
+address there and <code>--host</code> are refused, as it would come there with this machine's login. With <code>hosts
+add</code> it makes only itself known here, and not by a name that is another host in your <code>~/.ssh/config</code>. A
+session it starts here (<code>imkr new --by</code>, <code>imkr spawn</code>) is always for a pane on that machine, whatever
+address it names: the pane gets the reports of the agents in it. One it brings back here from a hive
+stays under its keeper only if that one is on the same machine; put it back with <code>imkr set-parent</code>, on
+this machine itself. The same holds for the hives and the archive this machine takes over from it. A
+session that is there stays whose it is: a paired machine changes neither for whom it runs nor, unless
+it was started for a pane of its own, whether it is marked as a keeper's.</p>
 <p><strong>Two machines of one name</strong> speak for no user here, neither of them, and nor does a machine that goes
 by this one's name: give one of them another <code>name</code> in its config. A name also stays with the machine
 first known by it here: any paired machine can say that another one is gone or has a new name, so that
@@ -456,7 +457,8 @@ sync</code>, <code>hosts sync</code> and the phones need. Everything else needs 
 <code>wabe install</code>. So if you call imkr on that machine yourself (<code>ssh -i ~/.ssh/imkr-… laptop 'imkr …'</code>), use your own key for it.
 So a paired machine gets no shell, no <code>scp</code>/<code>sftp</code>, no tunnel into your network through this one, and
 cannot pair further machines here. It is <strong>not</strong> a sandbox: <code>imkr send</code> and <code>imkr new -- CMD</code> type into
-panes and start programs, and the config it can bring with <code>settings sync</code> may name some too, which is what imkr is for, so a paired machine can do what you can do
+panes and start programs, which is what imkr is for, and the config it can bring with <code>settings sync</code>
+may name some too, so a paired machine can do what you can do
 in a pane. Pair only machines that are yours. A machine that was taken over before you revoked it
 may have handed on keys of its own in the meantime: check <code>imkr hosts</code> afterwards.</p>
 <p><strong>Machines set up by hand before.</strong> They keep working as they are. To move them to keys of their

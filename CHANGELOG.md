@@ -149,7 +149,7 @@
     `imkr remote send` either, as it would come from this one there.
   - It could go on to a third machine from here, with this one's login: read and type there with `imkr tap`
     or `--host`, copy files with `imkr cp`, and use its screen. imkr here now opens no ssh connection to
-    another machine of yours for it (#2105). Starting a bee in a new worktree there still fetches from that
+    another machine for it (#2105). A bee it starts here in a new worktree still has git fetch from that
     repository's own remote, and `imkr upgrade` still downloads the release.
   - It could start a session here in the name of any pane (`--by`, `set-parent`, a hive it brought back), such
     as your keeper's, which then got the reports of its agents. Now that is always a pane on the machine itself,
