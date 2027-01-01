@@ -128,15 +128,15 @@
     there, `the user at laptop, on Pixel 9`, so a machine named like a phone of yours does not pass for it.
   - A machine that took another one's name spoke for the user there. Now neither speaks for a user until
     one has another name; `imkr hosts` names both. If you installed a machine anew, take the old one out
-    with `imkr hosts rm ID`, which is new: by the name both would go.
+    with `imkr hosts rm ID`, which is new.
     So that nobody takes a name over by saying that the other machine is gone or renamed, it stays with the
     machine first known by it until you take that one out here, pair the new one, or the first one itself
     logs in with a new name. After installing a machine anew, do one of the first two on each machine
     where it is to speak for you.
   - A machine could have the name of another one for its id, or answer with that one's id, and
     `imkr hosts rm` then took out the other one and left the one you meant with its login. Now all go that
-    have the word as a name or an id, and it says which; where the name may mean two, such as a machine
-    renamed since and the next one of its old name, in any spelling, it asks for the id.
+    have the word as a name or an id, and it says which; where the name means two or may mean two, such as
+    a machine renamed since and the next one of its old name, in any spelling, it asks for the id.
   - `--from` was only refused if it began with "the user". From another machine it now takes an address
     or that machine's user, nothing else, so an older imkr there that sends other words
     (`--from "nightly build"`) is refused. Other words from a pane come with the pane's address.
@@ -191,6 +191,30 @@
     is, once known, now only the machine itself says when it logs in here, or you with a pairing or
     `imkr hosts add NAME ADDRESS` typed here. A session started on a machine from the register goes to
     that one too, not to another one that took its name.
+- The same goes for the name, the login and the key of a known machine (#2095): one that was taken over
+  could rename another one, answer with its id, or take it out and let it in again with a key of its own,
+  which then logged in as that machine. What was meant for the other one went to it.
+  - **Changed:** a new address, name or key no longer travels over other machines. A machine tells it to
+    every one it reaches while a session runs on it; anywhere else, type `imkr hosts add NAME ADDRESS`,
+    or pair the two again for a new key.
+  - **Changed:** a known machine added under another name and another address shows under both.
+  - **Changed:** `imkr hosts rm NAME` with two machines of that name takes out neither and names their
+    ids. It took out both.
+  - A machine that brought a host here under another one's name, before that one was known, could answer
+    as it later, and get a key of its own in as the other one's. Now the address has to fit too, and
+    `imkr hosts add NAME ADDRESS` puts such a key out again.
+  - **Changed:** a machine from the register no longer becomes a host by itself under a name your
+    `~/.ssh/config` has, as it picks that name itself. `imkr hosts` says so; `imkr hosts add NAME` adds it.
+  - **Changed:** `imkr hosts add NAME ADDRESS` with two machines of that name changes neither and names
+    their ids.
+  - One machine added twice, as `alice` and as `root`, got what was for the one login under the other
+    after its first answer. An answer no longer changes a login.
+  - Two machines behind one address, each with a port of its own, could pass for each other.
+  - A wrong address taken in before the update **stays**. Look through `imkr hosts`: it now says *the
+    same machine as NAME* when one machine answers under two names. `imkr hosts add NAME ADDRESS`
+    with the right address mends it. Update all your machines, older ones still believe it.
+  - `imkr hosts add NAME` lets no other machine back in that had called itself NAME and was taken out.
+  - `imkr hosts` shows when a host answers as another machine than the one it is known for.
 - A `config.toml` that cannot be read, such as one that is not UTF-8, passed for no config at all, and the
   next change in the settings menu wrote the defaults over it (#2077). imkr now says so and never
   saves over such a file; reloading it keeps the settings that apply. `imkr account add`, `rename`,

@@ -109,7 +109,13 @@ fn list_hosts() {
             Some(r) => format!(" · at {} as {}", r.address, r.user),
             None => String::new(),
         };
-        format!("{at}{}", lets_in(host))
+        // A second name given on purpose, or a wrong address taken in
+        // up to 0.21.228 (#2095): only the user can tell.
+        let same = crate::machines::same_machine(&ids, host)
+            .map_or_default(|other| format!(" · the same machine as {other}"));
+        let claimed =
+            crate::machines::claimed(&ids, host).map_or_default(|what| format!(" · {what}"));
+        format!("{at}{}{same}{claimed}", lets_in(host))
     };
     for host in &config {
         print_row!("{host:<24} settings{}", via(host));
@@ -145,6 +151,9 @@ fn list_hosts() {
         };
         let what = if entry.removed {
             "taken out"
+        } else if crate::machines::is_of_ssh(entry) {
+            "in the register, not asked: your ssh config has a host of that name. If it is that \
+             one, `imkr hosts add` it"
         } else {
             "in the register, not reached yet"
         };

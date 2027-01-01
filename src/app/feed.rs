@@ -313,9 +313,10 @@ fn ask_hosts(feed: &Feed, found: &Mutex<Found>, last: &Mutex<String>, hosts: &Mu
         let asked: HostSessions = all
             .into_iter()
             .map(|host| {
+                let at = crate::machines::Asked::now(&host);
                 let sessions = crate::client::remote_sessions_asking(&host, learn, None);
                 if let Ok(sessions) = &sessions {
-                    crate::machines::learn_from(&host, sessions);
+                    crate::machines::learn_from(&at, sessions);
                 }
                 (host, sessions.map_err(|e| format!("{e:#}")))
             })

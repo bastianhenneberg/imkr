@@ -60,7 +60,7 @@ impl World {
         let outbox = dir.join("outbox").display().to_string();
         let ssh = format!(
             "if [ \"$1\" = -G ]; then for host; do :; done\n\
-             case \"$host\" in *\";\"*) exit 255;; carol|bob|Port|imkr-in-no-ssh-config) ;;\n\
+             case \"$host\" in *\";\"*) exit 255;; carol|zoe|bob|Port|imkr-in-no-ssh-config) ;;\n\
              port) echo 'port 2222';; *) host=far;; esac; echo \"hostname $host\"; exit 0; fi\n\
              case \" $* \" in *\" bob \"*) exit 255;; esac\nfor asked; do :; done\n\
              echo \"$*\" >> {ls}.asked\n\
@@ -728,6 +728,9 @@ fn a_machine_that_answers_as_another_one_does_not_take_its_place() {
             register.contains("zoe")
         });
         assert!(!register.contains("100.64.0.9"), "{session}: {register}");
+        let hosts = world.imkr(&["hosts"]);
+        let said = format!("says it is carol ({carol})");
+        assert!(hosts.contains(&said), "{session}: {hosts}");
     }
 }
 
@@ -1005,7 +1008,9 @@ fn a_host_is_not_handed_to_the_next_machine_of_its_name() {
             }
         });
         let asked = || std::fs::read_to_string(world.dir.join("ls.asked")).unwrap_or_default();
-        until("the new machine was asked", || asked().contains(" zoe "));
+        until("the new machine was asked", || {
+            asked().contains("100.64.0.7")
+        });
         std::thread::sleep(Duration::from_millis(500));
         let read = |file: &str| {
             std::fs::read_to_string(world.dir.join("state/imkr").join(file)).unwrap_or_default()
@@ -1154,7 +1159,8 @@ fn a_machine_cannot_have_another_one_taken_out_for_it() {
         asked.matches("ls --json").count() >= 2
     });
     let ids = std::fs::read_to_string(world.dir.join("state/imkr/machines/ids.json")).unwrap();
-    assert!(!ids.contains(&carol), "{ids}");
+    let ids: serde_json::Value = serde_json::from_str(&ids).unwrap();
+    assert_eq!(ids["far"]["id"], BOB, "{ids}");
     let renamed = serde_json::json!([{ "name": "robert", "id": BOB, "at": now() }]);
     tells(&world.dir, BOB, &renamed);
     world.imkr(&["hosts", "rm", "far"]);
@@ -1207,6 +1213,91 @@ fn a_name_follows_what_its_machine_and_the_user_say() {
     let out = world.gated(&anew, &["msg", "0", "hello"]);
     let said = String::from_utf8_lossy(&out.stderr).into_owned();
     assert!(said.contains("taken out here"), "{said}");
+}
+
+/// A new name the machine answers with itself frees its old one, as it does
+/// when it logs in with it: else `hosts rm` of the old name meant both.
+#[test]
+fn a_machine_that_answers_with_a_new_name_frees_the_old_one() {
+    let carol = "e".repeat(32);
+    let world = World::with("new-name", &[], |dir| {
+        let entries = serde_json::json!([
+            { "name": "bob", "id": BOB, "at": 1 },
+            { "name": "carol", "id": carol, "at": 1, "address": "100.64.0.9" },
+        ]);
+        known_here(dir, &entries, &[("far", &carol)]);
+        let routes = serde_json::json!({ "far": { "address": "100.64.0.9" } });
+        let file = dir.join("state/imkr/host-routes.json");
+        std::fs::write(file, routes.to_string()).unwrap();
+        tells(dir, BOB, &serde_json::json!([]));
+        let own = serde_json::json!({ "name": "caro", "id": carol, "at": now() });
+        answers_as(dir, &carol, &serde_json::json!([own]));
+    });
+    let names = world.dir.join("state/imkr/machines/names.json");
+    until("the new name has the place of the old one", || {
+        let names = std::fs::read_to_string(&names).unwrap();
+        names.contains("\"caro\"") && !names.contains("\"carol\"")
+    });
+}
+
+/// The name before its agents is what the machine is called in the register
+/// here (#2082), so no other one may change that (#2095).
+#[test]
+fn the_agents_of_a_machine_keep_its_name_whatever_others_call_it() {
+    let carol = "e".repeat(32);
+    let world = World::with("agents", &[], |dir| {
+        let entries = serde_json::json!([
+            { "name": "bob", "id": BOB, "at": 1 },
+            { "name": "carol", "id": carol, "at": 1 },
+        ]);
+        known_here(dir, &entries, &[]);
+        let called = serde_json::json!([{ "name": "zoe", "id": BOB, "at": now() }]);
+        tells(dir, &carol, &called);
+    });
+    let out = world.gated(BOB, &["msg", "0", "--from", "claude@x/0", "hello"]);
+    assert!(out.status.success(), "{out:?}");
+    let mail = world.imkr(&["mail"]);
+    assert!(mail.contains("claude@bob:x/0"), "{mail}");
+    // Its own word does.
+    let own = serde_json::json!([{ "name": "robert", "id": BOB, "at": now() }]);
+    tells(&world.dir, BOB, &own);
+    let out = world.gated(BOB, &["msg", "0", "--from", "claude@x/0", "hello"]);
+    assert!(out.status.success(), "{out:?}");
+    let mail = world.imkr(&["mail"]);
+    assert!(mail.contains("claude@robert:x/0"), "{mail}");
+}
+
+/// #2095: an imkr up to 0.21.228 took hotel's address for beta's and then
+/// noted that hotel is beta. An address typed here sets both right.
+#[test]
+fn an_address_typed_here_is_for_the_machine_meant() {
+    let (beta, hotel) = ("e".repeat(32), "f".repeat(32));
+    let world = World::with("mended", &[], |dir| {
+        let entries = serde_json::json!([
+            { "name": "bob", "id": BOB, "at": 1 },
+            { "name": "beta", "id": beta, "at": 1, "address": "100.64.0.9" },
+            { "name": "hotel", "id": hotel, "at": 1, "address": "100.64.0.9" },
+        ]);
+        known_here(dir, &entries, &[("beta", &hotel), ("hotel", &hotel)]);
+        tells(dir, BOB, &serde_json::json!([]));
+    });
+    let machines = world.dir.join("state/imkr/machines");
+    let stands_for = |file: &str| {
+        let text = std::fs::read_to_string(machines.join(file)).unwrap();
+        serde_json::from_str::<serde_json::Value>(&text).unwrap()["beta"].clone()
+    };
+    assert_eq!(stands_for("names.json"), hotel);
+    assert!(world.imkr(&["hosts"]).contains("the same machine as hotel"));
+    world.imkr(&["hosts", "add", "beta", "100.64.0.2"]);
+    for file in ["ids.json", "names.json"] {
+        assert!(stands_for(file).is_null(), "{file}");
+    }
+    let register = std::fs::read_to_string(machines.join("register.json")).unwrap();
+    let entries: Vec<serde_json::Value> = serde_json::from_str(&register).unwrap();
+    for (id, address) in [(&beta, "100.64.0.2"), (&hotel, "100.64.0.9")] {
+        let entry = entries.iter().find(|e| e["id"] == **id).unwrap();
+        assert_eq!(entry["address"], address, "{register}");
+    }
 }
 
 /// A machine keeps nobody from being taken out: not with the id of one for a
@@ -1265,7 +1356,8 @@ fn a_machine_can_always_be_taken_out_by_its_id() {
 }
 
 /// #2082: a machine renamed long ago was taken out together with the next one
-/// of its old name, if this one had heard of the rename from others.
+/// of its old name, if this one had heard of the rename from others. Up to
+/// 0.21.228 it took their word for that, and the register still has it.
 #[test]
 fn a_renamed_machine_is_not_taken_out_by_its_old_name() {
     let (caro, carol) = ("e".repeat(32), "f".repeat(32));
@@ -1276,11 +1368,12 @@ fn a_renamed_machine_is_not_taken_out_by_its_old_name() {
         ]);
         known_here(dir, &entries, &[]);
         tells(dir, BOB, &serde_json::json!([]));
-        let news = serde_json::json!([
-            { "name": "caro", "id": caro, "at": now() },
-            { "name": "carol", "id": carol, "at": now() },
+        let entries = serde_json::json!([
+            { "name": "bob", "id": BOB, "at": 1 },
+            { "name": "caro", "id": caro, "at": 1 },
+            { "name": "carol", "id": carol, "at": 1 },
         ]);
-        tells(dir, BOB, &news);
+        known_here(dir, &entries, &[]);
     });
     let gone = || {
         let file = world.dir.join("state/imkr/machines/register.json");
@@ -1806,9 +1899,59 @@ fn a_machine_leaves_nothing_here_for_later() {
     assert!(!ran && !dir.join("git.asked").exists(), "{said}");
 }
 
-/// A machine installed anew: with the name letter for letter both go.
+/// An imkr before this one did not note that a machine had spoken here itself:
+/// after the update any paired one could bring a first key for it.
 #[test]
-fn two_machines_of_one_name_are_taken_out_together() {
+fn a_machine_that_answered_before_the_update_gets_no_key_from_another() {
+    let (beta, key) = ("e".repeat(32), format!("ssh-ed25519 {}", "A".repeat(68)));
+    let world = World::with("no-key", &[], |dir| {
+        let entries = serde_json::json!([
+            { "name": "beta", "id": beta, "at": 1, "address": "100.64.0.2" },
+            { "name": "bob", "id": BOB, "at": 1 },
+        ]);
+        known_here(dir, &entries, &[("beta", &beta)]);
+        let out = command(dir, env!("CARGO_BIN_EXE_imkr"))
+            .args(["hosts", "key"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    });
+    let other = "d".repeat(32);
+    let brought = serde_json::json!([
+        { "name": "beta", "id": beta, "at": 2, "key": key },
+        { "name": "new", "id": other, "at": 2, "key": key.replace('A', "B") },
+    ]);
+    tells(&world.dir, BOB, &brought);
+    let keys = std::fs::read_to_string(world.dir.join("authorized_keys")).unwrap_or_default();
+    assert!(
+        keys.contains(&other),
+        "a new one comes with its key: {keys}"
+    );
+    assert!(!keys.contains(&beta), "{keys}");
+}
+
+/// The other host it was here stood for it until the next round, and adding
+/// that one let it in again.
+#[test]
+fn a_machine_taken_out_by_one_name_is_no_host_by_another() {
+    let world = World::with("two-hosts", &[], |dir| {
+        let entries = serde_json::json!([{ "name": "hotel", "id": BOB, "at": 1 }]);
+        known_here(dir, &entries, &[("hotel", BOB), ("beta", BOB)]);
+    });
+    world.imkr(&["hosts", "rm", "hotel"]);
+    let listed = world.imkr(&["hosts"]);
+    assert!(!listed.contains("beta"), "{listed}");
+    world.imkr(&["hosts", "add", "beta"]);
+    let register = std::fs::read(world.dir.join("state/imkr/machines/register.json")).unwrap();
+    let register: serde_json::Value = serde_json::from_slice(&register).unwrap();
+    let hotel = register.as_array().unwrap().iter().find(|e| e["id"] == BOB);
+    assert_eq!(hotel.unwrap()["removed"], true, "{register}");
+}
+
+/// Two machines may just have the same name: which one goes, the user says,
+/// by the id. For one installed anew that is the old one.
+#[test]
+fn of_two_machines_of_one_name_the_user_says_which_one_goes() {
     let (old, anew) = ("e".repeat(32), "f".repeat(32));
     let world = World::with("both", &[], |dir| {
         let entries = serde_json::json!([
@@ -1817,6 +1960,16 @@ fn two_machines_of_one_name_are_taken_out_together() {
         ]);
         known_here(dir, &entries, &[("carol", &old)]);
     });
+    let out = command(&world.dir, env!("CARGO_BIN_EXE_imkr"))
+        .args(["hosts", "rm", "carol"])
+        .output()
+        .unwrap();
+    let why = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(!out.status.success(), "{out:?}");
+    assert!(why.contains(&old) && why.contains(&anew), "{why}");
+    let said = world.imkr(&["hosts", "rm", &old]);
+    assert!(said.contains(&old) && !said.contains(&anew), "{said}");
+    // Only one is called that now.
     let said = world.imkr(&["hosts", "rm", "carol"]);
-    assert!(said.contains(&old) && said.contains(&anew), "{said}");
+    assert!(said.contains(&anew), "{said}");
 }

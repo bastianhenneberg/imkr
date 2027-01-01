@@ -483,7 +483,11 @@ fn to_let_in<'a>(entries: &'a [Entry], own: &str) -> (Vec<Wanted<'a>>, Vec<&'a s
         .collect();
     let removed = entries
         .iter()
-        .filter(|e| !e.id.is_empty() && (e.removed || (!e.key.is_empty() && shared(e))))
+        .filter(|e| !e.id.is_empty())
+        .filter(|e| {
+            let dropped = e.key.is_empty() && !e.dropped.is_empty();
+            e.removed || dropped || (!e.key.is_empty() && shared(e))
+        })
         .map(|e| e.id.as_str())
         .collect();
     (wanted, removed)
@@ -1725,6 +1729,12 @@ mod tests {
         let ids: Vec<&str> = wanted.iter().map(|w| w.id).collect();
         assert_eq!(ids, ["pi"]);
         assert_eq!(removed, ["desktop", "laptop"]);
+        // Its line goes, where one without a key keeps the line it has.
+        let mut dropped = entry("pi", "");
+        dropped.dropped = KEY_B.into();
+        let entries = [dropped, entry("old", "")];
+        let (wanted, removed) = to_let_in(&entries, "me");
+        assert_eq!((wanted.len(), removed), (0, vec!["pi"]));
     }
 
     /// #2056: `imkr remote` serves its page and its apps on the same

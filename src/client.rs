@@ -2104,7 +2104,8 @@ pub fn fetch_hives(from: &str) -> Result<()> {
     // Which machine it is, is not known yet on a new one; without that no
     // session of it would keep whom it runs for (`pull_hives`).
     if id_of(from).is_empty() {
-        crate::machines::learn_from(from, &remote_sessions_asking(from, true, None)?);
+        let asked = crate::machines::Asked::now(from);
+        crate::machines::learn_from(&asked, &remote_sessions_asking(from, true, None)?);
     }
     pull_hives(from).with_context(|| format!("no hives from {from}"))?;
     remember_host(from);

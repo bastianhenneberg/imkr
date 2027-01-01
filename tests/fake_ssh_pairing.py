@@ -8,6 +8,11 @@ import json, os, subprocess, sys, time
 BASE = os.environ["PW_BASE"]
 WORLDS = json.load(open(os.path.join(BASE, "worlds.json")))  # name -> {addr, home, env}
 LOG = os.path.join(BASE, "ssh.log")
+# What ~/.ssh/config would say: name -> {hostname, port, world}.
+try:
+    CONFIG = json.load(open(os.path.join(BASE, "ssh-config.json")))
+except OSError:
+    CONFIG = {}
 
 args = sys.argv[1:]
 keys, user, dest, rest = [], None, None, []
@@ -36,17 +41,20 @@ while i < len(args):
     break
 
 if show_config:
-    print(f"hostname {dest}\nuser {os.environ.get('USER', 'x')}")
+    known = CONFIG.get(dest, {"hostname": dest, "port": 22})
+    print(f"hostname {known['hostname']}\nport {known['port']}\nuser {os.environ.get('USER', 'x')}")
     sys.exit(0)
 
 if dest and "@" in dest:
     user, dest = dest.split("@", 1)
-target = next((w for n, w in WORLDS.items() if dest in (n, w["addr"])), None)
+to = CONFIG[dest]["world"] if dest in CONFIG else dest
+target = next((w for n, w in WORLDS.items() if to in (n, w["addr"])), None)
 caller = next((w for w in WORLDS.values() if w["home"] == os.environ.get("HOME")), None)
 command = " ".join(rest)
+call = {"from": caller and caller["addr"], "to": dest, "user": user, "keys": keys,
+        "cmd": command[:400], "at": time.time()}
 with open(LOG, "a") as log:
-    log.write(json.dumps({"from": caller and caller["addr"], "to": dest, "keys": keys,
-                          "cmd": command[:120], "at": time.time()}) + "\n")
+    log.write(json.dumps(call) + "\n")
 if target is None:
     print(f"ssh: Could not resolve hostname {dest}", file=sys.stderr)
     sys.exit(255)
@@ -121,6 +129,8 @@ if not let_in:
     sys.exit(255)
 
 env = dict(target["env"])
+if user:
+    env["USER"] = user
 env["SSH_CONNECTION"] = f"{caller['addr'] if caller else '127.0.0.9'} 50000 {target['addr']} 22"
 if forced:
     if command:
@@ -129,4 +139,7 @@ if forced:
 else:
     run = command or "sh"
 result = subprocess.run(["/bin/sh", "-c", run], env=env, cwd=target["home"])
+# Answered: a log of its own, as `ssh.log` has one line for each call.
+with open(os.path.join(BASE, "ssh-done.log"), "a") as log:
+    log.write(json.dumps(call) + "\n")
 sys.exit(result.returncode)
