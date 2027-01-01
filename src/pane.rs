@@ -296,6 +296,27 @@ pub fn shows_working(screen: &crate::term::Parser) -> bool {
         .is_some_and(|rest| rest.starts_with('…') || rest.starts_with("..."))
 }
 
+/// Whether Claude Code holds a dialog back right over its input line, as a
+/// line is begun there: nothing in it is chosen yet, and it takes the keys as
+/// soon as that line is sent or emptied. Its last row says so, `Send or clear
+/// your message to answer · ctrl+s to stash`, also where a low pane shows no
+/// more of it than that (2.1.358).
+pub fn holds_a_dialog_back(screen: &crate::term::Parser) -> bool {
+    const SAYS: &str = "clear your message to answer";
+    /// Room behind it for the key of `to stash`, which can be another.
+    const KEY: usize = 40;
+    if input_box(screen).is_none() {
+        return false;
+    }
+    let (paragraphs, _) = above_and_below(screen);
+    let Some(nearest) = paragraphs.first() else {
+        return false;
+    };
+    let words = nearest.join(" ");
+    let end = words.rfind(SAYS).map(|at| &words[at + SAYS.len()..]);
+    end.is_some_and(|rest| rest.chars().count() <= KEY)
+}
+
 /// What stands in a composer, without its mark.
 fn bare(composer: &str) -> &str {
     composer.strip_prefix('›').unwrap_or(composer).trim()

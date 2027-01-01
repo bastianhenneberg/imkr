@@ -362,10 +362,14 @@ pub fn asks_for_rights(screen: &crate::term::Parser) -> Option<&'static str> {
 /// prompts with: under `❯ aider` that is no dialog. A name of the config's
 /// (`extra_agents`) can be a renamed `claude`, so only an agent imkr knows to
 /// be another is left out.
+///
+/// One that Claude Code holds back while a line is begun counts too: the next
+/// key can bring it up.
 pub fn in_dialog(agent: Option<&str>, screen: &crate::term::Parser) -> bool {
     codex_dialog(screen).is_some()
         || codex_picks(screen)
-        || (may_be_claude(agent) && claude_picks(screen))
+        || (may_be_claude(agent)
+            && (claude_picks(screen) || crate::pane::holds_a_dialog_back(screen)))
 }
 
 fn may_be_claude(agent: Option<&str>) -> bool {
@@ -967,6 +971,45 @@ pub(crate) mod tests {
         // What is being typed is no dialog, whatever it says.
         let typed = format!("{line}\n❯ 1. Yes · esc to cancel\n{line}\n  ❯ main · ? for shortcuts");
         assert!(!in_dialog(None, &screen(40, 120, &typed)));
+    }
+
+    /// Claude Code 2.1.358 does not wait for the user to stop typing, as 2.1.233
+    /// did: it draws the dialog over its input line, with nothing chosen.
+    #[test]
+    fn a_dialog_held_back_by_a_begun_line_is_one() {
+        let screen = |text: &str| {
+            let mut parser = crate::term::Parser::new(40, 120, 0);
+            parser.process(text.trim_end().replace('\n', "\r\n").as_bytes());
+            parser
+        };
+        macro_rules! real {
+            ($name:literal) => {
+                include_str!(concat!("fixtures/claude-2.1.358/held-", $name, ".txt"))
+            };
+        }
+        let held = [
+            real!("command"),
+            real!("command-low"),
+            real!("command-narrow"),
+            real!("file"),
+            real!("question"),
+        ];
+        for text in held {
+            assert!(in_dialog(Some("claude"), &screen(text)), "{text}");
+            assert!(!in_dialog(Some("aider"), &screen(text)), "{text}");
+        }
+        // The same words further up, or in the line itself, are none.
+        let line = "─".repeat(70);
+        let input = |typed: &str| format!("{line}\n❯ {typed}\n{line}\n  ? for shortcuts");
+        let says = "Send or clear your message to answer · ctrl+s to stash";
+        for text in [
+            format!("● {says}\n\n✻ Worked for 3s\n\n{}", input("")),
+            format!("● {says}, and then much more of the answer that comes\n\n{}", input("")),
+            format!("● Ready\n\n{}", input(says)),
+            format!("● {says}"),
+        ] {
+            assert!(!in_dialog(Some("claude"), &screen(&text)), "{text}");
+        }
     }
 
     #[test]
