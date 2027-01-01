@@ -17,7 +17,10 @@ pub fn card(asks: &Asks, timeout: Option<u64>, width: usize) -> Vec<String> {
         plain::visible(&asks.tool)
     )];
     for line in command.split('\n') {
-        rows.extend(barred("│ ", "↪ ", line, width));
+        // Blanks at its end would not be seen.
+        let text = line.trim_end_matches(' ');
+        let blanks = "\\u{20}".repeat(line.len() - text.len());
+        rows.extend(barred("│ ", "↪ ", &format!("{text}{blanks}"), width));
     }
     if !asks.settings.is_empty() {
         rows.extend(barred("with ", "with ", &asks.settings, width));
@@ -26,7 +29,10 @@ pub fn card(asks: &Asks, timeout: Option<u64>, width: usize) -> Vec<String> {
         rows.push(format!("ended after {} s", ms.div_ceil(1000)));
     }
     // Without a description the title is the beginning of the command.
-    if !command.starts_with(asks.title.trim_end_matches('…')) {
+    if !command
+        .trim_start()
+        .starts_with(asks.title.trim_end_matches('…'))
+    {
         let says = "the agent says: ";
         rows.extend(barred(says, says, &asks.title, width));
     }
@@ -134,5 +140,11 @@ mod tests {
         let rows = |command: String| card(&bash(&json!({ "command": command })), None, 80);
         assert_eq!(rows(format!("{first}\ntouch x"))[2], "│ touch x");
         assert_eq!(rows(format!("{first}touch x"))[2], "↪ touch x");
+    }
+
+    #[test]
+    fn a_blank_at_the_end_is_not_dropped() {
+        let rows = card(&bash(&json!({ "command": "touch a\\  \nls " })), None, 80);
+        assert_eq!(rows[1..3], ["│ touch a\\\\u{20}\\u{20}", "│ ls\\u{20}"]);
     }
 }

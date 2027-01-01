@@ -113,7 +113,8 @@ impl Asks {
         let settings = what_changes(input).filter(|_| permission);
         let settings = kept.most_of(&settings.unwrap_or_default(), REST);
         let given = match kind {
-            AskKind::Permission => kept.short(&call.input),
+            // A blank at its end can be a part of it: `touch a\\ `.
+            AskKind::Permission => kept.whole(&call.input, TEXT),
             AskKind::Question | AskKind::Unknown => String::new(),
             AskKind::Plan => kept.text(&input["plan"]),
         };
@@ -292,7 +293,12 @@ impl Kept {
     }
 
     fn most_of(&mut self, text: &str, most: usize) -> String {
-        let mut chars = text.trim().chars();
+        self.whole(text.trim(), most)
+    }
+
+    /// The same with the blanks around it.
+    fn whole(&mut self, text: &str, most: usize) -> String {
+        let mut chars = text.chars();
         let kept = chars.by_ref().take(most).collect();
         self.cut += chars.count();
         kept
