@@ -303,6 +303,16 @@ fn a_renamed_machine_is_heard_by_the_name_known_here() {
     let (heard, _) = run(&bob, &["msg", "--from", "the user at robert", "0", "hello"]);
     assert!(heard.contains("\"from\":\"the user at bob\""), "{heard}");
 
+    // An agent is at the machine that logged in, whatever that says: it
+    // passed for the keeper here. One with this machine's name has none.
+    for from in ["imkr/0", "here:imkr/0", "Here.:imkr/0", "carol:imkr/0"] {
+        let (heard, _) = run(&bob, &["msg", "--from", from, "0", "hello"]);
+        assert!(heard.contains("\"from\":\"bob:imkr/0\""), "{heard}");
+        let (heard, said) = run(&"e".repeat(32), &["msg", "--from", from, "0", "hello"]);
+        assert_eq!(heard, "", "{from}");
+        assert!(said.contains("has no name that could stand"), "{said}");
+    }
+
     // Left out, the sender is that machine's user as well: it was the one
     // here. `send` and `msg` ask the session apart.
     for (login, sender) in [
@@ -328,6 +338,8 @@ fn a_renamed_machine_is_heard_by_the_name_known_here() {
         &["msg", "--from", "the user at robert", "far:work/0", "hello"],
         &["msg", "far:work/0", "hello"],
         &["msg", "--from", "imkr remote at bob", "far:work/0", "hello"],
+        // There it would be an agent here.
+        &["msg", "--from", "claude@bob:x/0", "far:work/0", "hello"],
         &[
             "spawn",
             "bee",
@@ -342,14 +354,7 @@ fn a_renamed_machine_is_heard_by_the_name_known_here() {
         let (_, said) = run(&bob, args);
         assert!(said.contains("is not passed on"), "{args:?}: {said}");
     }
-    assert!(!world.asked().contains("the user"), "{}", world.asked());
-    // An agent's word still is.
-    let (_, said) = run(
-        &bob,
-        &["msg", "--from", "claude@bob:x/0", "far:work/0", "hello"],
-    );
-    assert_eq!(said, "");
-    assert!(world.asked().contains("claude@bob:x/0"));
+    assert!(!world.asked().contains("hello"), "{}", world.asked());
 }
 
 /// What a name stood for stayed after `hosts rm`: the machine installed anew

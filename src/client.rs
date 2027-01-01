@@ -2365,13 +2365,16 @@ pub fn take_back(mut message: OutboxMessage) -> Result<()> {
 
 /// Who a message that `host` held for this machine is from, or why it is not
 /// delivered: its outbox is its own word, and that goes for its agents and
-/// its own user only, who is called `name` here whatever it says (#2076).
+/// its own user only, who is called `name` here whatever it says (#2076), and
+/// its agents are at `host`.
 fn heard_from(from: &str, host: &str, name: &Result<&str>) -> Result<String, String> {
     let user = match name {
         Ok(name) if crate::cli::claims_the_user(from) => Some(format!("the user at {name}")),
         _ => None,
     };
-    crate::cli::from_machine(user.as_deref().unwrap_or(from), name.as_ref().copied())
+    let from = user.as_deref().unwrap_or(from);
+    let machine = crate::machines::host_before_agents(host);
+    crate::cli::from_machine(from, machine, name.as_ref().copied())
         .map_err(|why| format!("not delivered: {host} held it; {why:#}"))
 }
 
@@ -3481,8 +3484,10 @@ pub(crate) mod tests {
             let nobody = heard_from(from, "bob", &Err(anyhow::anyhow!("two of them")));
             assert!(nobody.unwrap_err().contains("two of them"), "{from:?}");
         }
-        for from in ["claude@bob:x/0", "claude@carol:x/0"] {
-            assert_eq!(heard_from(from, "bob", &Ok("bob")).as_deref(), Ok(from));
+        // Its agents are there, whatever it says (#2082).
+        for from in ["claude@bob:x/0", "claude@carol:x/0", "claude@x/0"] {
+            let heard = heard_from(from, "bob", &Ok("bob"));
+            assert_eq!(heard.as_deref(), Ok("claude@bob:x/0"));
         }
         // No words that could pass for someone's (#2082).
         for from in [

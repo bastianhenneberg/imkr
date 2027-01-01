@@ -128,7 +128,8 @@ pub(crate) fn take_from(args: &mut Vec<String>) -> Result<Option<String>> {
     let others = crate::machines::names_of_others(&id);
     let known = name.as_deref().unwrap_or_default();
     let from = at_its_known_name(&from, known, &others).unwrap_or(from);
-    from_machine(&from, name.as_deref()).map(Some)
+    let machine = crate::machines::name_before_agents(&id);
+    from_machine(&from, machine.as_deref(), name.as_deref()).map(Some)
 }
 
 /// The sender `from` as a program in a pane may give it: no user, and
@@ -161,9 +162,13 @@ fn refuse_the_board(address: &str) -> Result<()> {
 
 /// The sender `from` as another machine may give it: an address, or the user
 /// sitting at it, who goes by `name` here (or why by none). Nothing else, as
-/// any other words could pass for someone's (#2082).
+/// any other words could pass for someone's (#2082). The address is always
+/// at `machine`, what that machine is called here (`None`: nothing that could
+/// stand there): with no machine in it, or another one, it would be that of
+/// an agent here or there.
 pub(crate) fn from_machine(
     from: &str,
+    machine: Option<&str>,
     name: std::result::Result<&str, &anyhow::Error>,
 ) -> Result<String> {
     /// What `imkr remote` there types and presses for a phone.
@@ -171,7 +176,18 @@ pub(crate) fn from_machine(
     // Of a pane's own words (`from_pane`) only the address counts.
     if let Some(address) = as_address(address_in(from)) {
         refuse_the_board(&address)?;
-        return Ok(address);
+        let Some(machine) = machine else {
+            bail!(
+                "the sender {from:?}: the machine it comes from has no name that could stand in \
+                 front of its agents here. Give it a `name` of its own in its config"
+            );
+        };
+        let (program, at) = match address.rsplit_once('@') {
+            Some((program, at)) => (format!("{program}@"), at),
+            None => (String::new(), address.as_str()),
+        };
+        let place = at.split_once(':').map_or(at, |(_, place)| place);
+        return Ok(format!("{program}{machine}:{place}"));
     }
     if from.starts_with(REMOTE) {
         return Ok(format!("{REMOTE}{}", name.unwrap_or(NAMELESS)));
@@ -266,14 +282,14 @@ fn at_its_known_name(from: &str, login: &str, others: &[String]) -> Option<Strin
     (plain && !taken && !login.is_empty()).then(|| format!("the user at {login}"))
 }
 
-/// Refuses to pass on any word but an agent's for a machine let in through the
-/// gate. The next machine sees only this one's login, so there another
-/// machine's user would count as the user here (`at_its_known_name`).
+/// Refuses to pass anything on for a machine let in through the gate. The next
+/// machine sees only this one's login, so there another machine's user or
+/// agent would count as one here (`from_machine`).
 pub(crate) fn refuse_to_pass_on(from: &str) -> Result<()> {
-    if std::env::var_os(crate::pairing::GATED_ENV).is_some() && as_address(from).is_none() {
+    if std::env::var_os(crate::pairing::GATED_ENV).is_some() {
         bail!(
-            "{from:?} is not passed on to another machine: send it there from the machine the \
-             user sits at"
+            "{from:?} is not passed on to another machine: send it there from the machine it \
+             comes from"
         );
     }
     Ok(())
@@ -556,7 +572,10 @@ mod tests {
         }
         for board in ["questions", "questions.", "quest\u{456}ons"] {
             let from = format!("here:x/{board}");
-            assert!(from_machine(&from, Ok("bob")).is_err(), "{board}");
+            assert!(
+                from_machine(&from, Some("bob"), Ok("bob")).is_err(),
+                "{board}"
+            );
         }
     }
 
@@ -565,21 +584,32 @@ mod tests {
     fn another_machine_speaks_for_its_agents_and_its_own_user_only() {
         let unknown = anyhow::anyhow!("unknown");
         for from in CLAIMS {
-            assert!(from_machine(from, Ok("bob")).is_err(), "{from:?}");
-            assert!(from_machine(from, Err(&unknown)).is_err(), "{from:?}");
+            assert!(
+                from_machine(from, Some("bob"), Ok("bob")).is_err(),
+                "{from:?}"
+            );
+            assert!(
+                from_machine(from, Some("bob"), Err(&unknown)).is_err(),
+                "{from:?}"
+            );
         }
-        let heard = |from| from_machine(from, Ok("bob")).unwrap();
-        for from in [
-            "the user at bob",
-            "claude@laptop:imkr/0",
-            "laptop:imkr/claude",
-            "imkr/0",
-            "claude@büro-2.local:imkr/0",
+        let heard = |from| from_machine(from, Some("bob"), Ok("bob")).unwrap();
+        // Its agents are at that machine, whatever it says: "imkr/0" and
+        // "here:imkr/0" are the keeper here.
+        for (from, known) in [
+            ("the user at bob", "the user at bob"),
+            ("claude@bob:imkr/0", "claude@bob:imkr/0"),
+            ("bob:imkr/claude", "bob:imkr/claude"),
+            ("imkr/0", "bob:imkr/0"),
+            ("claude@imkr/0", "claude@bob:imkr/0"),
+            ("here:imkr/0", "bob:imkr/0"),
+            ("claude@büro-2.local:imkr/0", "claude@bob:imkr/0"),
         ] {
-            assert_eq!(heard(from), from);
+            assert_eq!(heard(from), known);
         }
-        assert!(from_machine("the user at ", Err(&unknown)).is_err());
-        assert!(from_machine("here:x/Questions", Ok("bob")).is_err());
+        assert!(from_machine("imkr/0", None, Ok("bob")).is_err());
+        assert!(from_machine("the user at ", Some("bob"), Err(&unknown)).is_err());
+        assert!(from_machine("here:x/Questions", Some("bob"), Ok("bob")).is_err());
         // What a pane there said, without the words.
         let bee = from_pane("bee api-fix", || "claude@bob:x/0".to_owned()).unwrap();
         assert_eq!(heard(&bee), "claude@bob:x/0");
@@ -589,7 +619,7 @@ mod tests {
         assert_eq!(heard("the-user-at-here@bob:x/0"), "bob:x/0");
         // A phone there types: whose it is, is known here.
         assert_eq!(heard("imkr remote at the user"), "imkr remote at bob");
-        let nameless = from_machine("imkr remote at bob", Err(&unknown)).unwrap();
+        let nameless = from_machine("imkr remote at bob", None, Err(&unknown)).unwrap();
         assert_eq!(nameless, format!("imkr remote at {NAMELESS}"));
     }
 

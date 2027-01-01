@@ -878,6 +878,24 @@ pub fn user_name(id: &str) -> Result<String> {
     Ok(own.name.clone())
 }
 
+/// What the machine `id` is called here in front of its agents, as in
+/// "laptop:imkr/0"; `None` if it has no name that could stand there. Another
+/// machine may share it, unlike that of its user (`user_name`).
+pub fn name_before_agents(id: &str) -> Option<String> {
+    let own = register()
+        .into_iter()
+        .find(|e| !id.is_empty() && e.id == id)?;
+    host_before_agents(&own.name).map(str::to_owned)
+}
+
+/// The same for the machine reached as `host`.
+pub fn host_before_agents(host: &str) -> Option<&str> {
+    // ssh takes a user with it.
+    let name = host.rsplit_once('@').map_or(host, |(_, name)| name);
+    let here = folded(&crate::protocol::machine_name());
+    (crate::plain::is_plain_name(name) && !name.is_empty() && folded(name) != here).then_some(name)
+}
+
 /// `name` as it is compared with others: what reads the same is the same,
 /// with a full stop behind it too.
 pub(crate) fn folded(name: &str) -> String {

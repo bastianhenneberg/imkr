@@ -360,8 +360,11 @@ an address (<code>claude@laptop:api/0</code>) or <code>"the user at …"</code> 
 and without <code>--from</code> the message is from that user too. An answer on the board (<code>imkr answer reply</code>,
 <code>imkr question answer</code>) is from that user as well; one you give on a phone names both, <code>the user at
 laptop, on Pixel 9</code>. After you renamed the machine, until this one hears of it, the message comes
-under the name known here. It is not passed on to a third machine, which would take it for the word of
-the user here. From the outbox a machine gets only what is held for it.</p>
+under the name known here. In front of an agent too always stands the machine its message came from, by
+that name, whatever <code>--from</code> says: <code>imkr/0</code> or <code>codingmachine:imkr/0</code> from <code>laptop</code> comes as
+<code>laptop:imkr/0</code>, and from the outbox of a host under the name of that host. None of it is passed on to a
+third machine, which would take it for the word of the user or an agent here: send it there from where
+it comes from. From the outbox a machine gets only what is held for it.</p>
 <p><strong>Two machines of one name</strong> speak for no user here, neither of them, and nor does a machine that goes
 by this one's name: give one of them another <code>name</code> in its config. A name also stays with the machine
 first known by it here: any paired machine can say that another one is gone or has a new name, so that
@@ -381,7 +384,8 @@ own. The same goes for one of more than 64 characters or with "the user" in it. 
 or another sign behind it counts as the one without. An umlaut or accent has to be one character: some
 programs on a Mac write <code>ü</code> as a <code>u</code> and a mark of its own, which looks the same and is refused; type the
 name anew then. Give such a machine
-another <code>name</code>. The agents of a machine that only shares its name still can write to yours. Neither
+another <code>name</code>. The agents of a machine that only shares its name with a third one still can write to
+yours; those of one that goes by this machine's name cannot. Neither
 gets anything out of the outbox here, as what is held there is held under a name; <code>imkr msg</code> says so
 when it puts a message there.</p>
 <p>There are two rules for a name, one for each way a machine is heard:</p>
