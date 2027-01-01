@@ -33,7 +33,7 @@ pub fn shown<'a>(asked: &'a [Asks], screen: &Parser) -> Option<&'a Asks> {
     let mut found = asked.iter().rev().filter(|asks| match asks.kind {
         AskKind::Permission => rows.show_command(asks, ends_known),
         // Drawn with its marks turned into looks, so only the dialog counts.
-        AskKind::Plan => rights.is_none() && rows.hold("Would you like to proceed? 1. Yes"),
+        AskKind::Plan => rights.is_none() && rows.ask_for_a_plan(),
         AskKind::Question if asks.questions.is_empty() => {
             rights.is_none() && !asks.title.is_empty() && rows.hold(end_of(&asks.title))
         }
@@ -88,6 +88,16 @@ impl Rows {
 
     fn hold(&self, text: &str) -> bool {
         self.bare.contains(&bare(text))
+    }
+
+    /// Claude Code (2.1.357): the question stands right under a full line, and
+    /// what opens over the dialog has such a line of its own.
+    fn ask_for_a_plan(&self) -> bool {
+        let Some(top) = self.rows.iter().rposition(|row| is_line(row, '─')) else {
+            return false;
+        };
+        let asks = bare("Would you like to proceed? 1. Yes");
+        bare(&self.rows[top + 1..].concat()).starts_with(&asks)
     }
 
     fn show_command(&self, asks: &Asks, ends_known: bool) -> bool {
@@ -414,9 +424,8 @@ mod tests {
             "─".repeat(60)
         );
         assert_eq!(shown(&asked, &drawn(24, 60, &model)), None);
-        let plan = "Here is the plan:\n Look\n Claude has written up a plan and is ready to execute. \
-                    Would you like to proceed?\n ❯ 1. Yes\n   2. No";
-        assert_eq!(shown(&asked, &drawn(24, 60, plan)), Some(&asked[1]));
+        let plan = include_str!("../fixtures/claude-2.1.357/plan-small.txt");
+        assert_eq!(shown(&asked, &drawn(18, 44, plan)), Some(&asked[1]));
     }
 
     fn question(text: &str, many: bool, labels: &[&str]) -> Asks {
@@ -452,11 +461,14 @@ mod tests {
     #[test]
     fn a_plan_is_not_the_dialog_of_something_else() {
         let asked = [asks("ExitPlanMode", &json!({"plan": "# Look"}))];
-        let text = format!(
-            "● I asked: Would you like to proceed?\n{}\n Select model\n ❯ 1. Opus\n   2. Sonnet",
-            "─".repeat(50)
-        );
-        assert_eq!(shown(&asked, &drawn(24, 60, &text)), None);
+        for said in ["", "\n  1. Yes\n  2. No"] {
+            let text = format!(
+                "● I asked: Would you like to proceed?{said}\n{}\n Select model\n ❯ 1. Opus\n   \
+                 2. Sonnet",
+                "─".repeat(50)
+            );
+            assert_eq!(shown(&asked, &drawn(24, 60, &text)), None, "{said}");
+        }
     }
 
     #[test]
