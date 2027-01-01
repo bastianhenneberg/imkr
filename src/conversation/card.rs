@@ -10,7 +10,7 @@ use crate::{plain, question};
 /// is for is marked as its own words. `timeout` is when the command would be
 /// ended, in milliseconds.
 pub fn card(asks: &Asks, timeout: Option<u64>, width: usize) -> Vec<String> {
-    let (rest, command) = asks.parts();
+    let command = &asks.input;
     let mut rows = vec![format!(
         "may it use {}, this once:",
         plain::visible(&asks.tool)
@@ -18,8 +18,8 @@ pub fn card(asks: &Asks, timeout: Option<u64>, width: usize) -> Vec<String> {
     for line in command.split('\n') {
         rows.extend(barred("│ ", line, width));
     }
-    if let Some(rest) = rest {
-        rows.extend(barred("with ", rest, width));
+    if !asks.settings.is_empty() {
+        rows.extend(barred("with ", &asks.settings, width));
     }
     if let Some(ms) = timeout {
         rows.push(format!("ended after {} s", ms.div_ceil(1000)));
@@ -105,5 +105,13 @@ mod tests {
                 "{rows:?}"
             );
         }
+    }
+
+    /// Bash runs `$(…)` in it: it is no setting of the tool's.
+    #[test]
+    fn a_first_line_of_json_is_still_the_command() {
+        let asks = bash(&json!({ "command": "{\"a\":\"$(touch x)\"}\nls", "description": "d" }));
+        let rows = card(&asks, None, 80);
+        assert!(rows[1].contains("touch x"), "{rows:#?}");
     }
 }

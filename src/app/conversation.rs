@@ -400,6 +400,7 @@ mod tests {
             tool: "Bash".into(),
             title: "Run tests".into(),
             input: command.into(),
+            is_command: true,
             ..Asks::default()
         }
     }

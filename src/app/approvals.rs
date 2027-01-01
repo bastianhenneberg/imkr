@@ -441,6 +441,7 @@ mod tests {
             asks: Asks {
                 tool: "Bash".into(),
                 input: format!("touch {id}"),
+                is_command: true,
                 ..Asks::default()
             },
             timeout: None,
@@ -576,6 +577,7 @@ mod tests {
         Asks {
             tool: "Bash".into(),
             input: command.into(),
+            is_command: true,
             ..Asks::default()
         }
     }
