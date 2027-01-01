@@ -8,6 +8,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -25,6 +26,8 @@ struct Window {
     doing: Mutex<Option<Sender<Event>>>,
     done: Mutex<Receiver<Event>>,
     size: Mutex<(u16, u16)>,
+    /// It cannot be drawn on any more.
+    broken: AtomicBool,
     /// What was called on it, in order.
     calls: Mutex<Vec<&'static str>>,
 }
@@ -37,6 +40,7 @@ impl Window {
             doing: Mutex::new(Some(doing)),
             done: Mutex::new(done),
             size: Mutex::new((100, 30)),
+            broken: AtomicBool::new(false),
             calls: Mutex::default(),
         })
     }
@@ -76,6 +80,9 @@ struct Out<'a>(&'a Window);
 
 impl Write for Out<'_> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if self.0.broken.load(Ordering::Relaxed) {
+            return Err(io::ErrorKind::BrokenPipe.into());
+        }
         self.0.shown.lock().unwrap().write(bytes)
     }
 
@@ -246,6 +253,23 @@ fn is_sent_around() {
     assert_eq!(client.join().unwrap().unwrap(), Ended::Exited);
 }
 
+/// The program, sent on to another session when its window is gone.
+#[test]
+#[ignore = "run as a program of its own by a_client_hangs_up_when_its_surface_breaks"]
+fn breaks_on_the_way() {
+    let before = open_files();
+    let window = Window::new();
+    window.broken.store(true, Ordering::Relaxed);
+    let ended = show(&window, false).join().unwrap();
+    assert!(ended.is_err(), "{ended:?}");
+    assert_eq!(*window.calls.lock().unwrap(), ["open", "close"]);
+    eventually("the client hung up", || open_files() == before);
+    *window.doing.lock().unwrap() = None;
+    eventually("the client's threads ended", || {
+        Arc::strong_count(&window) == 1
+    });
+}
+
 /// Its own home, runtime directory and settings.
 struct World {
     root: PathBuf,
@@ -267,6 +291,14 @@ impl World {
         std::fs::set_permissions(&fake, PermissionsExt::from_mode(0o755)).unwrap();
         std::fs::write(root.join("config.toml"), "notifications = \"off\"\n").unwrap();
         World { root, run }
+    }
+
+    /// The directory of its sockets, for servers a test makes itself.
+    fn sockets(&self) -> PathBuf {
+        let sockets = self.run.join("imkr");
+        std::fs::create_dir(&sockets).unwrap();
+        std::fs::set_permissions(&sockets, PermissionsExt::from_mode(0o700)).unwrap();
+        sockets
     }
 
     fn command(&self, program: impl AsRef<std::ffi::OsStr>) -> Command {
@@ -395,6 +427,18 @@ fn send_away(mut stream: UnixStream, places: &Mutex<VecDeque<String>>, heard: &M
 }
 
 #[test]
+fn a_client_hangs_up_when_its_surface_breaks() {
+    let world = World::new("breaks");
+    let sockets = world.sockets();
+    hostile_server(&sockets.join("work.sock"), &["other"], &Arc::default());
+    hostile_server(&sockets.join("other.sock"), &[], &Arc::default());
+    let mut program = world.command(std::env::current_exe().unwrap());
+    program.env("IMKR_SESSION", "work");
+    run(program, "breaks_on_the_way");
+    std::fs::remove_dir_all(sockets).unwrap();
+}
+
+#[test]
 fn a_host_that_cannot_be_one_is_refused() {
     let world = World::new("host");
     let imkr = |args: &[&str]| {
@@ -419,9 +463,7 @@ fn a_host_that_cannot_be_one_is_refused() {
 #[test]
 fn a_server_leads_no_client_out_of_its_directory() {
     let world = World::new("sent");
-    let sockets = world.run.join("imkr");
-    std::fs::create_dir(&sockets).unwrap();
-    std::fs::set_permissions(&sockets, PermissionsExt::from_mode(0o700)).unwrap();
+    let sockets = world.sockets();
     let called = world.root.join("ssh-called");
     let ssh = world.root.join("bin/ssh");
     let script = format!(

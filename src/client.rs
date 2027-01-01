@@ -1091,9 +1091,30 @@ pub fn attach(surface: Arc<dyn Surface>, wanted: Wanted) -> Result<Ended> {
 
     client.surface.open()?;
 
+    // The setting of this machine, wherever the session is.
+    let pick = chose || (last && crate::config::Config::load().0.sessions_on_start);
+    let hello = (last || chose).then_some(Hello::Started { pick, flash });
+    let outcome = stay(&client, conn, (host, name), alone, hello);
+
+    // Hangs up, also while the input thread still waits for an event.
+    *client.line.lock_ok() = Line::None;
+    client.surface.close();
+    outcome
+}
+
+/// Shows the session `name` on `host` (`None`: here) behind `conn`, and those
+/// the user goes on to, until the client ends. However that comes, `attach`
+/// then gives the surface back.
+fn stay(
+    client: &Arc<Client>,
+    mut conn: Conn,
+    (mut host, mut name): (Option<String>, String),
+    mut alone: bool,
+    mut hello: Option<Hello>,
+) -> Result<Ended> {
     // One input thread for the whole run, writing to whichever session is
     // shown.
-    let typing = Arc::clone(&client);
+    let typing = Arc::clone(client);
     thread::Builder::new().name("input".into()).spawn(move || {
         while let Ok(event) = typing.surface.next_event() {
             // Ctrl+V in a session on another machine: an image in this
@@ -1111,7 +1132,7 @@ pub fn attach(surface: Arc<dyn Surface>, wanted: Wanted) -> Result<Ended> {
 
     // On another machine, its server learns every few seconds what runs
     // here, for its sidebar.
-    let telling = Arc::downgrade(&client);
+    let telling = Arc::downgrade(client);
     thread::Builder::new()
         .name("origin".into())
         .spawn(move || {
@@ -1136,19 +1157,14 @@ pub fn attach(surface: Arc<dyn Surface>, wanted: Wanted) -> Result<Ended> {
             }
         })?;
 
-    let mut conn = conn;
-    // The setting of this machine, wherever the session is.
-    let pick = chose || (last && crate::config::Config::load().0.sessions_on_start);
-    let mut hello = (last || chose).then_some(Hello::Started { pick, flash });
     let mut reveal = None;
     let mut window = false;
     let mut banner = None;
-    let mut alone = alone;
     let mut tries = Tries::default();
-    let outcome = loop {
+    loop {
         let started = Instant::now();
         let shown = session(
-            &client,
+            client,
             conn,
             alone,
             hello.take(),
@@ -1236,7 +1252,7 @@ pub fn attach(surface: Arc<dyn Surface>, wanted: Wanted) -> Result<Ended> {
             }
             Ok(Outcome::ConnectionLost) if let Some(there) = &host => {
                 tries.broke_after(started.elapsed());
-                match reach_again(&client, (there, &name), &mut tries, away) {
+                match reach_again(client, (there, &name), &mut tries, away) {
                     Ok(Ending::Back(again, back)) => {
                         conn = again;
                         hello = Some(Hello::Back(back));
@@ -1255,12 +1271,7 @@ pub fn attach(surface: Arc<dyn Surface>, wanted: Wanted) -> Result<Ended> {
             }
             Err(e) => break Err(e),
         }
-    };
-
-    // Hangs up, also while the input thread still waits for an event.
-    *client.line.lock_ok() = Line::None;
-    client.surface.close();
-    outcome
+    }
 }
 
 /// The request that brings the image `bytes`, with a file name ending in
@@ -1368,6 +1379,7 @@ fn open_url(surface: &dyn Surface, url: &str) {
     }
 }
 
+/// Tells a running server to shut down.
 pub fn kill_server() -> Result<()> {
     kill_server_at(&socket_path()?)
 }
