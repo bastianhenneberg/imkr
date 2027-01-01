@@ -49,12 +49,18 @@ pub fn hosts(args: &[String]) -> Result<()> {
                     route.address
                 );
             }
-            let gated = std::env::var_os(crate::pairing::GATED_ENV).is_some();
-            if gated && !route.address.is_empty() && crate::machines::is_known_name(name) {
+            let gated = std::env::var(crate::pairing::GATED_ENV).ok();
+            if gated.is_some() && !route.address.is_empty() && crate::machines::is_known_name(name)
+            {
                 bail!(
                     "{name} is known here: where it is, a paired machine does not change. Run \
                      this on the machine itself"
                 );
+            }
+            // This machine would ask that one again and again, with its own
+            // login.
+            if gated.is_some_and(|id| !crate::machines::is_called(&id, name)) {
+                bail!("a paired machine makes only itself known here, not {name}");
             }
             crate::machines::register_add(name, &route)?;
             if !route.address.is_empty() {

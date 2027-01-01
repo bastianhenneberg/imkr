@@ -901,6 +901,11 @@ pub fn user_name(id: &str) -> Result<String> {
     Ok(name.to_owned())
 }
 
+/// Whether the machine `id` calls itself `name`, in any spelling.
+pub fn is_called(id: &str, name: &str) -> bool {
+    name_in(&register(), id).is_ok_and(|own| folded(own) == folded(name))
+}
+
 /// What the machine `id` calls itself, by `entries`.
 fn name_in<'a>(entries: &'a [Entry], id: &str) -> Result<&'a str> {
     let Some(own) = entries.iter().find(|e| !id.is_empty() && e.id == id) else {

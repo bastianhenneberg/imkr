@@ -1011,17 +1011,17 @@ fn a_paired_machine_does_not_move_another_one() {
     for name in ["carol", "Carol"] {
         assert!(!add(name).status.success(), "{name}");
     }
-    // As imkr itself asks, and a machine that is new here.
-    assert!(
-        world
-            .gated(BOB, &["hosts", "add", "carol"])
-            .status
-            .success()
-    );
+    // Nor one it does not know: this one would ask it again and again.
+    assert!(!add("zoe").status.success());
+    let known = |name| world.gated(BOB, &["hosts", "add", name]).status.success();
+    assert!(!known("carol") && !known("zoe"));
     let state = world.dir.join("state/imkr");
     let register = std::fs::read_to_string(state.join("machines/register.json")).unwrap();
     assert!(!register.contains("100.64.0.9"), "{register}");
-    assert!(add("zoe").status.success());
+    let hosts = || std::fs::read_to_string(state.join("hosts")).unwrap_or_default();
+    assert!(!hosts().contains("zoe"), "{}", hosts());
+    // As imkr itself asks.
+    assert!(known("bob") && hosts().contains("bob"), "{}", hosts());
 }
 
 /// #2082: the name of a host that has not answered yet, and one only this
