@@ -56,6 +56,14 @@ const MARK: &str = "imkr:";
 /// Set by `imkr gate` for the command it lets through: the paired machine
 /// that logged in, as its key says, not as it tells.
 pub const GATED_ENV: &str = "IMKR_GATED";
+
+/// Takes `GATED_ENV` out of a server's environment: a session that a machine
+/// started through the gate is one of this machine, and its panes and what
+/// the server runs are not that machine's word.
+pub fn leave_gate() {
+    // SAFETY: called before the server starts any thread.
+    unsafe { std::env::remove_var(GATED_ENV) };
+}
 /// The file `authorized_keys` is copied to before imkr first changes it.
 const BACKUP: &str = "authorized_keys.imkr-backup";
 
@@ -738,17 +746,33 @@ fn checked(hello: &Hello) -> Result<String, String> {
     if !is_public_key(&hello.key) {
         return Err("bad key".into());
     }
-    // Two machines may call themselves the same (two `omarchy`s).
-    let taken = machines::host_ids()
-        .into_iter()
-        .any(|(host, h)| host == name && !h.id.is_empty() && h.id != hello.id);
-    if taken {
+    if is_taken(
+        &name,
+        &hello.id,
+        &machines::host_ids(),
+        &machines::register(),
+    ) {
         return Err(format!(
-            "another machine is known as {name} already: give one of them another \
-             `name` in imkr's config first"
+            "another machine is known as {name} already: give one of them another `name` in \
+             imkr's config first, or take out the one that is gone with `imkr hosts rm`"
         ));
     }
     Ok(name)
+}
+
+/// Whether a machine other than `id` goes by `name` here, as two `omarchy`s
+/// may: paired under it, this one would speak for the user of that one.
+fn is_taken(
+    name: &str,
+    id: &str,
+    hosts: &std::collections::BTreeMap<String, machines::HostId>,
+    register: &[Entry],
+) -> bool {
+    let hosts = hosts.iter().map(|(host, known)| (host, &known.id));
+    let entries = register.iter().filter(|e| !e.removed);
+    hosts
+        .chain(entries.map(|e| (&e.name, &e.id)))
+        .any(|(other, its)| other.trim().eq_ignore_ascii_case(name) && !its.is_empty() && its != id)
 }
 
 /// Connections a waiting pairing answers at once, and of one address, so
@@ -1149,6 +1173,26 @@ mod tests {
     }
 
     /// #2062: a comment in Latin-1 made the whole file count as empty.
+    #[test]
+    fn a_name_in_use_here_is_not_paired_again() {
+        let host = |id: &str| machines::HostId {
+            id: id.into(),
+            ..machines::HostId::default()
+        };
+        let entry = |id: &str, removed| Entry {
+            name: "Carol".into(),
+            id: id.into(),
+            removed,
+            ..Entry::default()
+        };
+        let (none, hosts) = ([].into(), [("carol".to_owned(), host("c"))].into());
+        assert!(is_taken("Carol", "b", &hosts, &[]));
+        assert!(is_taken("carol", "b", &none, &[entry("c", false)]));
+        assert!(!is_taken("carol", "c", &hosts, &[entry("c", false)]));
+        // Taken out: a machine installed anew may have its name again.
+        assert!(!is_taken("carol", "b", &none, &[entry("c", true)]));
+    }
+
     #[test]
     fn a_file_that_is_no_utf8_keeps_every_line() {
         let dir = ssh_dir_of("keys-latin");

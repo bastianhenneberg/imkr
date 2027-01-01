@@ -5,9 +5,9 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
 use crate::theme;
@@ -254,6 +254,10 @@ impl Bars {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
+    /// Why these are the defaults instead of what the file says: it is there,
+    /// but nothing in it could be used. Such a config is never saved.
+    #[serde(skip)]
+    pub unread: Option<String>,
     /// `imkr`, `omarchy` to follow the desktop, or an Omarchy theme name.
     pub theme: String,
     pub which_key: WhichKey,
@@ -797,6 +801,7 @@ impl Default for Sidebar {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            unread: None,
             theme: theme::default_name(),
             which_key: WhichKey::default(),
             bars: Bars::default(),
@@ -871,29 +876,72 @@ impl Config {
             Ok(path) => path,
             Err(e) => return (Self::default(), Some(format!("{e:#}"))),
         };
-        let Ok(text) = fs::read_to_string(&path) else {
-            return (Self::default(), None);
+        Self::load_from(&path)
+    }
+
+    fn load_from(path: &Path) -> (Self, Option<String>) {
+        let (text, config, problems) = match read(path) {
+            Ok(None) => return (Self::default(), None),
+            Ok(Some(text)) => {
+                let (config, problems) = tolerant::parse(&text);
+                (text, config, problems)
+            }
+            Err(e) => {
+                let why = format!("{e:#}");
+                let said = format!("{why}; {}", tolerant::ALL_DEFAULTS);
+                if !QUIET.load(std::sync::atomic::Ordering::Relaxed) {
+                    tolerant::report_once(path, &why, std::slice::from_ref(&said));
+                }
+                let config = Self {
+                    unread: Some(why),
+                    ..Self::default()
+                };
+                return (config, Some(said));
+            }
         };
-        let (config, problems) = tolerant::parse(&text);
         if problems.is_empty() {
             return (config, None);
         }
         let file = path.display().to_string();
         let lines: Vec<String> = problems.iter().map(|p| p.describe(&file)).collect();
         if !QUIET.load(std::sync::atomic::Ordering::Relaxed) {
-            tolerant::report_once(&path, &text, &lines);
+            tolerant::report_once(path, &text, &lines);
         }
         (config, Some(lines.join("\n")))
     }
 
+    /// Writes the config file. Not over one that could not be used when this
+    /// was loaded, or cannot be now: the user's settings in it would be lost
+    /// to the defaults (#2077).
     pub fn save(&self) -> Result<PathBuf> {
         let path = path()?;
+        self.save_to(&path)?;
+        Ok(path)
+    }
+
+    fn save_to(&self, path: &Path) -> Result<()> {
+        if let Some(why) = &self.unread {
+            bail!("{why}; repair it, then reload the config");
+        }
+        if let Some(why) = read(path)?.and_then(|text| tolerant::parse(&text).0.unread) {
+            bail!("{}: {why}; repair it first", path.display());
+        }
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir)?;
         }
-        fs::write(&path, toml::to_string_pretty(self)?)
-            .with_context(|| format!("failed to write {}", path.display()))?;
-        Ok(path)
+        fs::write(path, toml::to_string_pretty(self)?)
+            .with_context(|| format!("failed to write {}", path.display()))
+    }
+}
+
+/// The text of the config file at `path`, `None` if there is none. One that
+/// is there but cannot be read is an error, not a config without settings.
+pub fn read(path: &Path) -> Result<Option<String>> {
+    match fs::read_to_string(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        read => read
+            .map(Some)
+            .with_context(|| format!("could not read {}", path.display())),
     }
 }
 
@@ -1284,6 +1332,43 @@ pub const SETTINGS: &[Setting] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #2077: the next change in the settings menu wrote the defaults over
+    /// a file that only could not be read.
+    #[test]
+    fn a_config_that_could_not_be_used_is_never_written_over() {
+        let dir = crate::testdir::root().join("config-unread");
+        let _ = fs::remove_dir_all(&dir);
+        let path = dir.join("config.toml");
+        quiet();
+        // None yet: the defaults, and they may be saved.
+        let (good, said) = Config::load_from(&path);
+        assert_eq!((&good.unread, said), (&None, None));
+        good.save_to(&path).unwrap();
+        let whole = fs::read(&path).unwrap();
+
+        let too_many = (0..80).fold(String::new(), |all, n| all + &format!("x{n} = = 1\n"));
+        for broken in [b"name = \"B\xfcro\"\n".as_slice(), too_many.as_bytes()] {
+            fs::write(&path, broken).unwrap();
+            let (config, said) = Config::load_from(&path);
+            assert!(config.unread.is_some());
+            let said = said.unwrap();
+            assert!(said.contains(tolerant::ALL_DEFAULTS), "{said}");
+            // Neither these defaults nor settings loaded before.
+            assert!(config.save_to(&path).is_err());
+            assert!(good.save_to(&path).is_err());
+            assert_eq!(fs::read(&path).unwrap(), broken);
+            // Repaired, but not loaded again yet.
+            fs::write(&path, &whole).unwrap();
+            assert!(config.save_to(&path).is_err());
+            assert_eq!(fs::read(&path).unwrap(), whole);
+        }
+        // One bad line is left out by itself, the rest is known and saved.
+        fs::write(&path, "name = \"x\"\nbroken = = 1\n").unwrap();
+        let (config, said) = Config::load_from(&path);
+        assert!(said.is_some());
+        config.save_to(&path).unwrap();
+    }
 
     #[test]
     fn resuming_keeps_the_options_agents_start_with() {

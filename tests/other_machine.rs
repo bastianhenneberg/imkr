@@ -1,0 +1,334 @@
+//! What imkr does when another machine answers in a way it should not. The
+//! real binary in a world of its own, with a stand-in `ssh` for the other
+//! machine: nothing here starts a server or reaches the desktop.
+
+use std::io::Read;
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::UnixListener;
+use std::path::PathBuf;
+use std::process::{Command, Output};
+
+struct World {
+    dir: PathBuf,
+}
+
+impl World {
+    /// A world whose `ssh` runs the shell lines `far`, with what it was
+    /// asked to run in `$asked`.
+    fn new(name: &str, far: &str) -> World {
+        let dir = std::env::temp_dir().join(format!("imkr-far-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for sub in ["bin", "home", "run", "state"] {
+            std::fs::create_dir_all(dir.join(sub)).unwrap();
+        }
+        let asked = dir.join("asked").display().to_string();
+        for (tool, script) in [
+            ("notify-send", "exit 0".to_owned()),
+            (
+                "ssh",
+                format!(
+                    "[ \"$1\" = -G ] && {{ echo \"hostname far\"; exit 0; }}\n\
+                     for asked; do :; done\necho \"$asked\" >> {asked}\n{far}"
+                ),
+            ),
+        ] {
+            let path = dir.join("bin").join(tool);
+            std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let world = World { dir };
+        world.write_config("");
+        for tool in ["notify-send", "ssh"] {
+            let found = world
+                .command("sh")
+                .args(["-c", "command -v $0", tool])
+                .output();
+            assert_eq!(
+                String::from_utf8_lossy(&found.unwrap().stdout).trim(),
+                world.dir.join("bin").join(tool).display().to_string(),
+                "the stand-in must come first"
+            );
+        }
+        world
+    }
+
+    fn write_config(&self, more: &str) -> String {
+        let text = format!("name = \"here\"\nnotifications = \"off\"\n{more}");
+        std::fs::write(self.dir.join("config.toml"), &text).unwrap();
+        text
+    }
+
+    fn command(&self, program: &str) -> Command {
+        let dir = &self.dir;
+        let mut command = Command::new(program);
+        command
+            .env_clear()
+            .env(
+                "PATH",
+                format!("{}:/usr/bin:/bin", dir.join("bin").display()),
+            )
+            .env("HOME", dir.join("home"))
+            .env("XDG_STATE_HOME", dir.join("state"))
+            .env("XDG_CONFIG_HOME", dir.join("xdg-config"))
+            .env("XDG_RUNTIME_DIR", dir.join("run"))
+            .env("IMKR_CONFIG", dir.join("config.toml"))
+            .env("IMKR_SOCKET", dir.join("s.sock"))
+            .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent")
+            .env("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/nonexistent")
+            .stdin(std::process::Stdio::null());
+        command
+    }
+
+    fn imkr(&self, args: &[&str]) -> Output {
+        self.command(env!("CARGO_BIN_EXE_imkr"))
+            .args(args)
+            .output()
+            .unwrap()
+    }
+
+    /// What the other machine was asked to run.
+    fn asked(&self) -> String {
+        std::fs::read_to_string(self.dir.join("asked")).unwrap_or_default()
+    }
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn err(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+/// #2069: the message may have arrived, the bee may have started. It was
+/// said of neither, and of the bee that imkr there is too old.
+#[test]
+fn an_answer_cut_off_leaves_open_what_happened_there() {
+    let world = World::new("endless", "exec cat /dev/zero");
+    for args in [
+        &["msg", "far:work/0", "hello"][..],
+        &["msg", "--wait", "far:work/0", "hello"],
+    ] {
+        let sent = world.imkr(args);
+        assert!(!sent.status.success());
+        let said = err(&sent);
+        assert!(
+            said.contains("not known whether the message arrived"),
+            "{said}"
+        );
+    }
+    // Sent again from the outbox it could come twice.
+    assert!(!world.dir.join("state/imkr/outbox").exists());
+
+    let brief = world.dir.join("brief.md");
+    std::fs::write(&brief, "Look at it.\n").unwrap();
+    let brief = brief.display().to_string();
+    let spawned = world.imkr(&[
+        "spawn",
+        "bee",
+        "--host",
+        "far",
+        "--role",
+        "reviewer",
+        "--commits",
+        "HEAD",
+        "--brief",
+        &brief,
+    ]);
+    assert!(!spawned.status.success());
+    let said = err(&spawned);
+    assert!(
+        said.contains("not known whether bee started there"),
+        "{said}"
+    );
+    assert!(!said.contains("too old"), "{said}");
+}
+
+/// #2067: a config on either side that is not TOML passed for one without
+/// any setting, and the sync took them all out on the other.
+#[test]
+fn a_broken_config_on_either_side_changes_neither() {
+    let world = World::new(
+        "sync",
+        "case \"$asked\" in *export*) cat \"${0%/bin/ssh}/theirs\";; esac",
+    );
+    let theirs = |config: &str| {
+        let items = serde_json::json!([{ "path": "config.toml", "modified": 9, "text": config }]);
+        std::fs::write(world.dir.join("theirs"), items.to_string()).unwrap();
+    };
+    let sync = || world.imkr(&["settings", "sync", "far", "--yes"]);
+
+    let good = world.write_config("session_banner = false\n");
+    theirs(&good);
+    let synced = sync();
+    assert!(synced.status.success(), "{}", err(&synced));
+
+    theirs(&format!("{good}broken = = 1\n"));
+    assert!(!sync().status.success());
+    let kept = std::fs::read_to_string(world.dir.join("config.toml")).unwrap();
+    assert_eq!(kept, good);
+
+    theirs(&good);
+    world.write_config("session_banner = false\nbroken = = 1\n");
+    assert!(!sync().status.success());
+    assert!(!world.asked().contains("import"), "{}", world.asked());
+}
+
+/// Up to 0.21.228 a config that is a link into the dotfiles was left out of
+/// what a machine sends. Taken for missing, it was written over, whichever
+/// of the two started the sync.
+#[test]
+fn a_linked_config_beside_an_older_imkr_is_left_alone() {
+    // As 0.21.228 answers, its config being a link.
+    let world = World::new(
+        "linked",
+        "case \"$asked\" in\n*export*--links*) echo 'Error: usage: imkr settings sync' >&2; exit 1;;\n\
+         *export*) echo '[]';;\nesac",
+    );
+    world.write_config("session_banner = false\n");
+    let synced = world.imkr(&["settings", "sync", "far", "--yes"]);
+    let said = String::from_utf8_lossy(&synced.stdout).into_owned();
+    assert!(said.contains("config.toml: left alone"), "{said}");
+    assert!(!world.asked().contains("import"), "{}", world.asked());
+    // Nor does the next sync take it for one both had.
+    assert!(!world.dir.join(".sync-base").exists());
+
+    // What an older one asks for leaves out the link here, as before.
+    let config = world.dir.join("config.toml");
+    std::fs::rename(&config, world.dir.join("dotfile")).unwrap();
+    std::os::unix::fs::symlink(world.dir.join("dotfile"), &config).unwrap();
+    let sent = |args: &[&str]| {
+        let out = world.imkr(args);
+        assert!(out.status.success(), "{}", err(&out));
+        String::from_utf8_lossy(&out.stdout).contains("session_banner")
+    };
+    assert!(!sent(&["settings", "export"]));
+    assert!(sent(&["settings", "export", "--links"]));
+}
+
+/// #2069, without giving up #2065: a machine let in through the gate is
+/// heard after a rename, always under the name its login stands for, and
+/// its user's word goes no further than this machine.
+#[test]
+fn a_renamed_machine_is_heard_by_the_name_known_here() {
+    let world = World::new("renamed", "");
+    let bob = "b".repeat(32);
+    let register = serde_json::json!([
+        { "name": "bob", "id": bob, "at": 1 },
+        { "name": "carol", "id": "c".repeat(32), "at": 1 },
+        { "name": "Here", "id": "e".repeat(32), "at": 1 },
+    ]);
+    let dir = world.dir.join("state/imkr/machines");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("register.json"), register.to_string()).unwrap();
+    // Stands in for the session: keeps what it is asked, and hangs up.
+    let session = UnixListener::bind(world.dir.join("s.sock")).unwrap();
+    session.set_nonblocking(true).unwrap();
+    let run = |login: &str, args: &[&str]| {
+        let mut command = world.command(env!("CARGO_BIN_EXE_imkr"));
+        let mut sending = command
+            .env("IMKR_GATED", login)
+            .args(args)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut heard = String::new();
+        while sending.try_wait().unwrap().is_none() {
+            if let Ok((mut asked, _)) = session.accept() {
+                asked.set_nonblocking(false).unwrap();
+                let mut part = [0; 4096];
+                let n = asked.read(&mut part).unwrap();
+                heard += &String::from_utf8_lossy(&part[..n]);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        (heard, err(&sending.wait_with_output().unwrap()))
+    };
+    for (from, login) in [
+        ("the user at carol", &*bob),
+        ("the user at here", &bob),
+        ("the user on robert", &bob),
+        ("the user at robert", &"d".repeat(32)),
+        // A machine that calls itself by this one's name.
+        ("the user at Here", &"e".repeat(32)),
+        ("the user at robert", &"e".repeat(32)),
+    ] {
+        let (heard, said) = run(login, &["msg", "--from", from, "0", "hello"]);
+        assert_eq!(heard, "", "{from}");
+        assert!(said.contains("speaks only for"), "{said}");
+    }
+    let (heard, _) = run(&bob, &["msg", "--from", "the user at robert", "0", "hello"]);
+    assert!(heard.contains("\"from\":\"the user at bob\""), "{heard}");
+
+    // Left out, the sender is that machine's user as well: it was the one
+    // here. `send` and `msg` ask the session apart.
+    for (login, sender) in [
+        (&bob, "the user at bob"),
+        (&"d".repeat(32), "a machine without a name of its own here"),
+        (&"e".repeat(32), "a machine without a name of its own here"),
+    ] {
+        for args in [
+            &["msg", "0", "hello"][..],
+            &["send", "--pane", "0", "hello"],
+        ] {
+            let (heard, _) = run(login, args);
+            let from = format!("\"from\":\"{sender}\"");
+            assert!(heard.contains(&from), "{args:?}: {heard}");
+        }
+    }
+
+    let brief = world.dir.join("brief.md");
+    std::fs::write(&brief, "Look at it.\n").unwrap();
+    let brief = brief.display().to_string();
+    for args in [
+        &["msg", "--from", "the user at bob", "far:work/0", "hello"][..],
+        &["msg", "--from", "the user at robert", "far:work/0", "hello"],
+        &["msg", "far:work/0", "hello"],
+        &[
+            "spawn",
+            "bee",
+            "--host",
+            "far",
+            "--from",
+            "the user at bob",
+            "--brief",
+            &brief,
+        ],
+    ] {
+        let (_, said) = run(&bob, args);
+        assert!(said.contains("is not passed on"), "{args:?}: {said}");
+    }
+    assert!(!world.asked().contains("the user"), "{}", world.asked());
+    // An agent's word still is.
+    let (_, said) = run(
+        &bob,
+        &["msg", "--from", "claude@bob:x/0", "far:work/0", "hello"],
+    );
+    assert_eq!(said, "");
+    assert!(world.asked().contains("claude@bob:x/0"));
+}
+
+/// What a name stood for stayed after `hosts rm`: the machine installed anew
+/// could not be paired under it, and one that took the name later counted as
+/// paired.
+#[test]
+fn a_machine_taken_out_leaves_nothing_to_its_name() {
+    let world = World::new("taken-out", "exit 255");
+    let machines = world.dir.join("state/imkr/machines");
+    std::fs::create_dir_all(&machines).unwrap();
+    let id = "c".repeat(32);
+    let register = serde_json::json!([{ "name": "carol", "id": id, "at": 1 }]);
+    std::fs::write(machines.join("register.json"), register.to_string()).unwrap();
+    let ids = serde_json::json!({
+        "carol": { "id": id, "paired": "100.64.0.2" },
+        "dave": { "id": "d".repeat(32) },
+    });
+    std::fs::write(machines.join("ids.json"), ids.to_string()).unwrap();
+    let removed = world.imkr(&["hosts", "rm", "carol"]);
+    assert!(removed.status.success(), "{}", err(&removed));
+    let left = std::fs::read_to_string(machines.join("ids.json")).unwrap();
+    assert!(!left.contains("carol") && left.contains("dave"), "{left}");
+}

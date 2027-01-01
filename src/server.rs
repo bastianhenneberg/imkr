@@ -46,6 +46,7 @@ pub fn run() -> Result<()> {
     // After `imkr update` the socket is open already.
     let handover = upgrade::take();
     crate::boot::take_env();
+    crate::pairing::leave_gate();
     let listener = if let Some(handover) = &handover {
         upgrade::set_cloexec(handover.listener, true)?;
         // SAFETY: the server before handed its listener over.

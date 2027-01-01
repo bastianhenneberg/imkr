@@ -791,6 +791,27 @@ fn moved(serving: Addresses, seen: &mut Addresses, now: Addresses) -> bool {
     twice && now != serving
 }
 
+/// The config `text`, unless a mistake in it leaves open where to serve:
+/// then `imkr remote` stays where it is. Any other mistake costs its own
+/// setting only.
+fn says_where(text: &str) -> Option<Config> {
+    // In `remote_listen`, `remote_tls_listen` and `remote_plain_page`, and
+    // in most misspellings of them; also below a table, where they do not
+    // count.
+    let about = |text: &str| {
+        ["remote", "listen", "plain_page"]
+            .iter()
+            .any(|part| text.contains(part))
+    };
+    let (config, problems) = crate::config::tolerant::parse(text);
+    let in_doubt = |problem: &crate::config::tolerant::Problem| {
+        // A line that is not TOML has no key to go by.
+        let line = text.lines().nth(problem.line.saturating_sub(1));
+        about(&problem.key) || problem.key.is_empty() && line.is_some_and(about)
+    };
+    (config.unread.is_none() && !problems.iter().any(in_doubt)).then_some(config)
+}
+
 /// Runs this program again in place of this process, same process id, same
 /// log, when `imkr update` replaced the binary, or when it is to serve
 /// elsewhere than at `serving` now: the VPN came up or went, or the settings
@@ -805,12 +826,13 @@ fn restart_when_changed(asked: Option<String>, serving: Addresses) {
             let mut seen = serving;
             loop {
                 std::thread::sleep(Duration::from_secs(5));
-                // A config with a mistake in it says nothing about addresses.
-                let elsewhere = match Config::load() {
-                    (config, None) => addresses(&config, asked.as_deref())
-                        .is_ok_and(|now| moved(serving, &mut seen, now)),
-                    _ => false,
-                };
+                let elsewhere = crate::config::path()
+                    .and_then(|path| crate::config::read(&path))
+                    .is_ok_and(|text| {
+                        says_where(&text.unwrap_or_default())
+                            .and_then(|config| addresses(&config, asked.as_deref()).ok())
+                            .is_some_and(|now| moved(serving, &mut seen, now))
+                    });
                 let why = if crate::platform::exe_replaced() {
                     "the binary was replaced: restarting as the new one"
                 } else if elsewhere {
@@ -1141,32 +1163,10 @@ fn endpoint_allowed(endpoint: &str) -> bool {
     {
         return false;
     }
-    let (secure, rest) = if let Some(rest) = endpoint.strip_prefix("https://") {
-        (true, rest)
-    } else if let Some(rest) = endpoint.strip_prefix("http://") {
-        (false, rest)
-    } else {
-        return false;
-    };
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    if authority.is_empty() || authority.contains('@') {
-        return false;
-    }
-    if secure {
-        return true;
-    }
-    let host = authority
-        .strip_prefix('[')
-        .and_then(|h| h.split_once(']').map(|(h, _)| h))
-        .unwrap_or_else(|| authority.rsplit_once(':').map_or(authority, |(h, _)| h));
-    match host.parse::<IpAddr>().map(|ip| ip.to_canonical()) {
-        Ok(IpAddr::V4(v4)) => {
-            let [a, b, ..] = v4.octets();
-            v4.is_loopback() || (a == 100 && (64..128).contains(&b))
-        }
-        Ok(IpAddr::V6(v6)) => v6.is_loopback(),
-        Err(_) => false,
-    }
+    let authority = crate::push::host_of(endpoint);
+    !authority.is_empty()
+        && !authority.contains('@')
+        && crate::curl::refuse_readable(endpoint).is_ok()
 }
 
 /// `POST /api/push` from `device`: `{"endpoint": "https://…", "on": [kinds]}`
@@ -4552,6 +4552,30 @@ mod tests {
     }
 
     #[test]
+    fn only_a_mistake_about_the_addresses_leaves_them_open() {
+        let at = "remote_listen = \"127.0.0.1:5000\"\n";
+        for other in [
+            "",
+            "[push]\nntfy = \"http://192.168.1.5/topic\"\n",
+            "nerd_font = 7\nno_such = 1\n",
+            "theme = = 1\n",
+        ] {
+            let config = says_where(&format!("{at}{other}")).expect(other);
+            assert_eq!(config.remote_listen.as_deref(), Some("127.0.0.1:5000"));
+        }
+        for open in [
+            "remote_listen = 5\n",
+            "remote_tls_listen = = \"x\"\n",
+            "remote_listn = \"127.0.0.1:5000\"\n",
+            "remot_listen = \"127.0.0.1:5000\"\n",
+            "[push]\nremote_listen = \"127.0.0.1:5000\"\n",
+        ] {
+            assert!(says_where(open).is_none(), "{open}");
+        }
+        assert!(says_where("").is_some(), "the defaults");
+    }
+
+    #[test]
     fn the_server_moves_only_once_other_addresses_stay() {
         let at = |page: &str| Addresses {
             wanted: "0.0.0.0:4657".parse().unwrap(),
@@ -5277,12 +5301,12 @@ mod tests {
             "http://[::1]:80/up",
             "http://100.64.0.1/up",
             "http://100.127.255.254:2586/up",
+            "http://localhost/up",
         ] {
             assert!(endpoint_allowed(good), "{good}");
         }
         for bad in [
             "http://ntfy.sh/upAbc",
-            "http://localhost/up",
             "http://10.0.0.2/up",
             "http://100.128.0.1/up",
             "http://192.168.1.5:2586/up",

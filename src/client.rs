@@ -2019,14 +2019,60 @@ pub struct OutboxMessage {
     pub from: String,
     /// Seconds since 1970.
     pub at: u64,
+    /// Why it came back: picked up there, but not delivered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub returned: Option<String>,
 }
 
 /// How long a message waits to be picked up.
 const OUTBOX_KEEPS: u64 = 24 * 3600;
 
+/// How long `imkr outbox` shows one that came back.
+const RETURNED_KEEPS: u64 = 7 * 24 * 3600;
+
 fn outbox_dir() -> Result<std::path::PathBuf> {
     Ok(crate::persist::state_dir()?.join("outbox"))
 }
+
+/// The messages in this machine's outbox, each with its file, oldest first:
+/// those waiting and those that came back. Old ones go.
+pub fn outbox() -> Vec<(std::path::PathBuf, OutboxMessage)> {
+    let Ok(dir) = outbox_dir() else {
+        return Vec::new();
+    };
+    let ours = |path: &std::path::PathBuf| {
+        path.extension()
+            .is_some_and(|e| e == WAITING || e == RETURNED)
+    };
+    let entries = std::fs::read_dir(&dir).into_iter().flatten().flatten();
+    let mut files: Vec<_> = entries.map(|e| e.path()).filter(ours).collect();
+    files.sort();
+    let now = crate::persist::now();
+    let mut found = Vec::new();
+    for path in files {
+        let Some(message) = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<OutboxMessage>(&text).ok())
+        else {
+            continue;
+        };
+        let keeps = match message.returned {
+            Some(_) => RETURNED_KEEPS,
+            None => OUTBOX_KEEPS,
+        };
+        if message.at.saturating_add(keeps) < now {
+            let _ = std::fs::remove_file(&path);
+        } else {
+            found.push((path, message));
+        }
+    }
+    found
+}
+
+/// The endings of the files in the outbox. An imkr up to 0.21.228 hands out
+/// whatever waits, so what came back has one of its own.
+const WAITING: &str = "json";
+const RETURNED: &str = "returned";
 
 /// Puts `message` into this machine's outbox.
 pub fn queue_outbox(message: &OutboxMessage) -> Result<()> {
@@ -2037,7 +2083,11 @@ pub fn queue_outbox(message: &OutboxMessage) -> Result<()> {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
-    let path = dir.join(format!("{nanos}-{}.json", std::process::id()));
+    let kind = match message.returned {
+        Some(_) => RETURNED,
+        None => WAITING,
+    };
+    let path = dir.join(format!("{nanos}-{}.{kind}", std::process::id()));
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -2048,34 +2098,12 @@ pub fn queue_outbox(message: &OutboxMessage) -> Result<()> {
 }
 
 /// Takes the messages for `machine` out of this machine's outbox, oldest
-/// first; old ones that nobody picked up go. Each is taken by renaming it
-/// first, so that two takers never both get one.
+/// first. Each is taken by renaming it first, so that two takers never both
+/// get one.
 pub fn take_outbox(machine: &str) -> Vec<OutboxMessage> {
-    let Ok(dir) = outbox_dir() else {
-        return Vec::new();
-    };
-    let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| e == "json"))
-        .collect();
-    files.sort();
-    let now = crate::persist::now();
     let mut taken = Vec::new();
-    for path in files {
-        let Some(message) = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|text| serde_json::from_str::<OutboxMessage>(&text).ok())
-        else {
-            continue;
-        };
-        if message.at + OUTBOX_KEEPS < now {
-            let _ = std::fs::remove_file(&path);
-            continue;
-        }
-        if message.machine != machine {
+    for (path, message) in outbox() {
+        if message.returned.is_some() || message.machine != machine {
             continue;
         }
         let claimed = path.with_extension(format!("taken-{}", std::process::id()));
@@ -2087,8 +2115,78 @@ pub fn take_outbox(machine: &str) -> Vec<OutboxMessage> {
     taken
 }
 
+/// Takes back a message from here that `machine` picked up but did not
+/// deliver: kept for `imkr outbox`, and said where its sender sees it, in the
+/// log of the pane it is from, else (it is from none, or its session has
+/// ended) in every session here.
+pub fn take_back(mut message: OutboxMessage) -> Result<()> {
+    let line = crate::plain::line;
+    message.at = crate::persist::now();
+    message.returned = Some(line(&message.returned.unwrap_or_default()));
+    queue_outbox(&message)?;
+    let why = message.returned.unwrap_or_default();
+    let text = message.text;
+    let to = line(&format!(
+        "{}:{}/{}",
+        message.machine,
+        message
+            .session
+            .as_deref()
+            .unwrap_or(crate::protocol::DEFAULT_SESSION),
+        message.who
+    ));
+    if let Some((None, session, pane)) = crate::app::sender_place(&message.from) {
+        let told = Request::Overdue {
+            pane,
+            to: to.clone(),
+            text,
+            why: why.clone(),
+        };
+        let noted =
+            crate::protocol::session_socket(&session).and_then(|socket| request_at(&socket, told));
+        if noted.is_ok() {
+            return Ok(());
+        }
+    }
+    let text = format!("your message to {to} was not delivered: {why} (imkr outbox)");
+    for session in crate::protocol::sessions() {
+        let _ = crate::protocol::session_socket(&session)
+            .and_then(|socket| request_at(&socket, Request::Flash { text: text.clone() }));
+    }
+    Ok(())
+}
+
+/// Who a message that `host` held for this machine is from, or why it is not
+/// delivered: its outbox is its own word, and that goes for its own user
+/// only, who is called `name` here whatever it says (#2076).
+fn heard_from(from: &str, host: &str, name: &Result<&str>) -> Result<String, String> {
+    if !crate::cli::claims_the_user(from) {
+        return Ok(from.to_owned());
+    }
+    match name {
+        Ok(name) => Ok(format!("the user at {name}")),
+        Err(why) => Err(format!(
+            "not delivered: {host} held it, which speaks for no user here: {why:#}"
+        )),
+    }
+}
+
+/// What the machine that held `message` is told of `error`: what a session
+/// here answered, but not the path of one that could not be asked.
+fn said_elsewhere(error: &anyhow::Error, message: &OutboxMessage) -> String {
+    if !error.is::<std::io::Error>() {
+        return format!("{error:#}");
+    }
+    let session = message.session.as_deref();
+    format!(
+        "session {} does not answer",
+        session.unwrap_or(crate::protocol::DEFAULT_SESSION)
+    )
+}
+
 /// Picks up what `host` holds for this machine (`imkr outbox take` there)
-/// and delivers it here, as `imkr msg` would have. Says what came.
+/// and delivers it here, as `imkr msg` would have. Says what came. What is
+/// not delivered goes back with why, as its sender was told it would arrive.
 pub fn fetch_outbox(host: &str) -> Vec<String> {
     let here = crate::protocol::machine_name();
     let Ok(text) = remote_output(host, &["outbox", "take", &here], "") else {
@@ -2097,24 +2195,57 @@ pub fn fetch_outbox(host: &str) -> Vec<String> {
     };
     let messages: Vec<OutboxMessage> = serde_json::from_str(&text).unwrap_or_default();
     let mut done = Vec::new();
+    if messages.is_empty() {
+        return done;
+    }
+    let name = crate::machines::user_name_of(host);
     for message in messages {
         let socket = match &message.session {
+            // It becomes a path: another machine's word must not lead to the
+            // socket of another program.
+            Some(name) if !crate::protocol::valid_session_name(name) => {
+                Err(anyhow::anyhow!("no session has such a name"))
+            }
             Some(name) => crate::protocol::session_socket(name),
             None => socket_path(),
         };
-        let delivered = socket.and_then(|socket| {
-            request_at(
-                &socket,
-                Request::Message {
-                    to: message.who.clone(),
-                    text: message.text.clone(),
-                    from: message.from.clone(),
-                },
-            )
-        });
-        match delivered {
-            Ok(_) => done.push(format!("message from {} to {}", message.from, message.who)),
-            Err(e) => eprintln!("outbox from {host}: not delivered: {e:#}"),
+        let (to, text) = (message.who.clone(), message.text.clone());
+        let heard = heard_from(&message.from, host, &name);
+        let refused = heard.as_ref().err().cloned();
+        let request = match heard {
+            Ok(from) => Request::Message { to, text, from },
+            Err(why) => Request::NotTaken {
+                to,
+                text,
+                from: message.from.clone(),
+                why,
+            },
+        };
+        let delivered = socket.and_then(|socket| request_at(&socket, request));
+        let why = match (delivered, refused) {
+            (Ok(_), None) => {
+                done.push(format!("message from {} to {}", message.from, message.who));
+                continue;
+            }
+            (Ok(_), Some(why)) => why,
+            (Err(e), None) => format!("not delivered: {}", said_elsewhere(&e, &message)),
+            // A session still on an older imkr hangs up on the note. The
+            // message stays refused.
+            (Err(e), Some(why)) => {
+                let e = said_elsewhere(&e, &message);
+                format!("{why}; its session could not note it: {e}")
+            }
+        };
+        eprintln!("outbox from {host}: message for {:?} {why}", message.who);
+        let returned = OutboxMessage {
+            returned: Some(why),
+            ..message
+        };
+        let back = serde_json::to_string(&returned)
+            .map_err(Into::into)
+            .and_then(|text| remote_output(host, &["outbox", "returned"], &text));
+        if let Err(e) = back {
+            eprintln!("outbox from {host}: its sender could not be told: {e:#}");
         }
     }
     done
@@ -2253,6 +2384,23 @@ impl std::fmt::Display for TookTooLong {
 }
 impl std::error::Error for TookTooLong {}
 
+/// Another machine was cut off because it printed more than `MAX_OUTPUT`:
+/// it ran what it was asked to, how far is not known.
+#[derive(Debug)]
+pub struct PrintedTooMuch(pub String);
+impl std::fmt::Display for PrintedTooMuch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for PrintedTooMuch {}
+
+/// Whether `e` leaves open if the other machine did what it was asked to:
+/// then it is neither refused nor to be asked again some other way.
+pub fn may_have_happened(e: &anyhow::Error) -> bool {
+    e.is::<TookTooLong>() || e.is::<PrintedTooMuch>()
+}
+
 /// How long another machine may take for what is quick there. ssh itself
 /// notices a connection that is gone, not an imkr that hangs or a machine
 /// that keeps one waiting.
@@ -2285,8 +2433,7 @@ pub fn remote_ended(
         .args(crate::machines::ssh_to(host))
         .arg(remote_command(args));
     output_within(command, input, within).map_err(|e| match e.kind() {
-        // It ran there: not an error to try another way after.
-        std::io::ErrorKind::FileTooLarge => RemoteRejected(format!("{host}: {e}")).into(),
+        std::io::ErrorKind::FileTooLarge => PrintedTooMuch(format!("{host}: {e}")).into(),
         _ => anyhow::Error::new(e).context("could not run ssh"),
     })
 }
@@ -3007,6 +3154,42 @@ mod tests {
         assert!(reply.is_err());
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
         drop(listener);
+    }
+
+    /// #2076: any machine asked could write as the user of any other.
+    #[test]
+    fn an_outbox_speaks_for_its_own_machines_user_only() {
+        for from in [
+            "the user at laptop",
+            "the user at Bob",
+            "the user at bob ",
+            "The user on pixel",
+            "The  user on bob",
+            "\u{200b}the user",
+            "the user",
+            "the user at bob",
+        ] {
+            let heard = heard_from(from, "bob", &Ok("bob"));
+            assert_eq!(heard.as_deref(), Ok("the user at bob"), "{from:?}");
+            let nobody = heard_from(from, "bob", &Err(anyhow::anyhow!("two of them")));
+            assert!(nobody.unwrap_err().contains("two of them"), "{from:?}");
+        }
+        for from in ["claude@bob:x/0", "claude@carol:x/0"] {
+            assert_eq!(heard_from(from, "bob", &Ok("bob")).as_deref(), Ok(from));
+        }
+    }
+
+    /// #2069: a machine cut off at the deadline may have done it.
+    #[test]
+    fn only_a_machine_cut_off_may_have_done_what_it_was_asked() {
+        let late = TookTooLong {
+            host: "box".into(),
+            within: STARTS_WITHIN,
+        };
+        assert!(may_have_happened(&late.into()));
+        assert!(may_have_happened(&PrintedTooMuch("box".into()).into()));
+        assert!(!may_have_happened(&RemoteRejected("box".into()).into()));
+        assert!(!may_have_happened(&anyhow::anyhow!("box: no route")));
     }
 
     /// #2064: a machine that never stops printing or never ends.

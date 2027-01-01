@@ -17,6 +17,46 @@
 - A tab a program prints is a gap again (#2090): imkr passed it on to your terminal, which left old
   text in the gap and moved the rest of the line. The same for the screen an update or a window of
   another machine starts with. Lines further up in the history still move there.
+- `imkr settings sync` no longer empties the other machine's config when the one here has a broken line
+  or cannot be read, nor the one here when the other is broken (#2067). Left out of the comparison,
+  such a file passed for one whose settings you had all taken out. Now the sync stops before anything
+  is written and names the file and the line. A config that is gone on one side comes back from the
+  other, as every other settings file does. With an imkr up to 0.21.228 on the other machine, a config
+  that one does not send, because it is a link or unreadable, is named and left alone. If a config of yours lost settings in a sync, the old one
+  is in `.sync-backup/` next to it.
+- **Changed:** `[push] ntfy`, `[push] webhook` and `[transcribe] url` take plain `http://` only to the
+  machine itself (`localhost`, `127.0.0.1`) or an address in your VPN (100.64.0.0/10). To any other
+  address, one in your home network included, what your agents ask, your recordings and the API key
+  went out readable. Such an address stays in the config, but nothing is sent there: a running session
+  and `imkr settings check` name its line. Use `https://` or the machine's 100.x address. An address
+  without `http://` in front, which curl used to guess, is not used either. Plain `http://` now goes past
+  a proxy set in the environment (`http_proxy`), which could read it.
+- A mistake in the config kept a running `imkr remote` from following the VPN or a changed
+  `remote_listen`. Now only one in the lines that say where to serve does.
+- `imkr spawn --host` and `imkr msg` say so when it is not known whether the bee started or the message
+  arrived (#2069): the other machine took too long or never stopped printing. A review bee's start used
+  to fail with "imkr there may be too old".
+- After you renamed a machine, its answers from the inbox were refused until the other side heard of
+  the new name (#2069). They now arrive, under the name known there. A machine still speaks only for
+  the user sitting at it.
+- A paired machine can no longer lock another one out by telling your machines its key under a second
+  id, or as its own (#2066): a key stays with the first machine known with it.
+- A paired machine could still write to your agents as the user of this machine (#2065): by leaving
+  `--from` out, by calling itself by this machine's name, or from a pane of a session it had started
+  here. Its messages now count as that machine's user's, or as nobody's.
+- A machine this one asks for messages could hand over one in the name of any user, this machine's
+  included (#2076). It now counts as that of the user there, under the name you reach the machine by.
+- A message that another machine picked up from the outbox and could not deliver was gone, while its
+  sender had read "nothing more to do". It now comes back: `imkr outbox` shows it with the reason, and
+  the sender's pane or sessions say so. Both machines need this version.
+- A machine installed anew could not be paired under its old name, not even after `imkr hosts rm`. Now
+  it can once the old one is out. A name that another machine has here is refused in any spelling.
+- A machine taken out of the register took the host of its name along, also when another machine had the
+  name by then, such as the same one installed anew and paired again.
+- A `config.toml` that cannot be read, such as one that is not UTF-8, passed for no config at all, and the
+  next change in the settings menu wrote the defaults over it (#2077). imkr now says so and never
+  saves over such a file; reloading it keeps the settings that apply. `imkr account add`, `rename`,
+  `rm` and `default` no longer replace a list of accounts they could not read.
 
 ## 0.21.228 — 2026-12-31
 

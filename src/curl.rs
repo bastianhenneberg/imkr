@@ -5,9 +5,60 @@
 //! where every account on the machine reads it (`ps`).
 
 use std::io::{Read, Write};
+use std::net::IpAddr;
 use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result};
+
+/// Why nothing of the user's may go to `address`, if so: plain http only
+/// reaches this machine or one in the user's VPN. Anywhere else everyone on
+/// the way could read it. A name other than `localhost` does not say where
+/// it leads, so it takes https. The address is not in the message: it may
+/// be the secret itself.
+pub fn refuse_readable(address: &str) -> Result<(), &'static str> {
+    let Some((scheme, rest)) = address.split_once("://") else {
+        return Err("the address has to begin with https:// or http://");
+    };
+    if scheme.eq_ignore_ascii_case("https") {
+        return Ok(());
+    }
+    if !scheme.eq_ignore_ascii_case("http") {
+        return Err("the address is neither https:// nor http://");
+    }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let (host, port) = match authority.strip_prefix('[').and_then(|h| h.split_once(']')) {
+        Some(parts) => parts,
+        None => authority.split_at(authority.find(':').unwrap_or(authority.len())),
+    };
+    // Only a port may follow the host, a user in front of it hides which
+    // one it is.
+    let alone = port.strip_prefix(':').map_or(port.is_empty(), |port| {
+        port.bytes().all(|b| b.is_ascii_digit())
+    });
+    let inside = host.eq_ignore_ascii_case("localhost")
+        || host.parse::<IpAddr>().is_ok_and(|ip| {
+            let ip = ip.to_canonical();
+            ip.is_loopback() || crate::machines::in_vpn(&ip.to_string())
+        });
+    if inside && alone {
+        return Ok(());
+    }
+    Err(
+        "plain http goes only to this machine or into your VPN (100.64.0.0/10), elsewhere \
+         everyone on the way can read it: use https://, or that machine's 100.x address",
+    )
+}
+
+/// The lines of curl's config for `address`: as the one address it is, past
+/// any proxy if it is plain http. That stays on this machine or in the VPN
+/// (`refuse_readable`), and a proxy on the way would read it.
+pub fn to(address: &str) -> String {
+    let plain = address
+        .get(..5)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("http:"));
+    let direct = if plain { "noproxy = \"*\"\n" } else { "" };
+    format!("globoff\n{direct}url = {}\n", quote(address))
+}
 
 /// curl's exit code when `max-time` ran out.
 pub const TIMED_OUT: i32 = 28;
@@ -146,6 +197,31 @@ fn with_config() -> Result<(std::io::PipeWriter, Command)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plain_http_goes_to_one_host_near_by() {
+        for near in [
+            "http://127.0.0.1:80/x",
+            "HTTP://LocalHost",
+            "http://[::1]:9000?x",
+            "http://100.64.1.2/",
+        ] {
+            assert_eq!(refuse_readable(near), Ok(()), "{near}");
+            assert!(to(near).contains("noproxy"), "{near}");
+        }
+        for far in [
+            "http://[::1]{:1/x,@192.168.1.5:80/y}",
+            "http://[::1]x/",
+            "http://127.0.0.1:80@192.168.1.5/",
+            "http://127.0.0.1:{1,2}/",
+            "http://u@127.0.0.1/",
+            "http://100.64.1.2.example/",
+        ] {
+            assert!(refuse_readable(far).is_err(), "{far}");
+        }
+        // The user's proxy may be the only way out for these.
+        assert!(!to("https://ntfy.sh/x").contains("noproxy"));
+    }
 
     #[test]
     fn a_value_is_quoted_for_curls_config() {

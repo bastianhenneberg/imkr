@@ -64,58 +64,102 @@ pub struct Step {
     pub text: Option<String>,
 }
 
-/// The settings files here, as `imkr settings export` sends them.
-pub fn collect() -> Result<Vec<Item>> {
+/// The settings files here, as `imkr settings export` sends them. An error
+/// if one is there but cannot be read: left out, it would pass for one the
+/// user does not have, and a sync acts on that (#2067).
+///
+/// A config or layouts that is a link into the user's dotfiles comes only
+/// with `links`: an imkr up to 0.21.228 leaves its own such file out, and
+/// with one from here it would write over it.
+pub fn collect(links: bool) -> Result<Vec<Item>> {
     let config = crate::config::path()?;
     let dir = config.parent().context("the config has no folder")?;
-    let mut items = collect_in(dir, &config);
+    let mut items = collect_in(dir, &config, links)?;
     if let Ok(store) = crate::account::Store::here() {
-        let file = store.list_file();
-        if let (Ok(text), Ok(meta)) = (fs::read_to_string(&file), fs::metadata(&file)) {
-            let modified = meta
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                .map_or(0, |d| d.as_secs());
-            items.push(Item {
-                path: ACCOUNTS.to_owned(),
-                modified,
-                text,
-            });
-        }
+        items.extend(read_item(ACCOUNTS, &store.list_file())?);
     }
+    check(&items)?;
     Ok(items)
 }
 
-fn collect_in(dir: &Path, config: &Path) -> Vec<Item> {
-    let mut items = Vec::new();
-    let mut add = |path: &str, file: &Path| {
-        // Links are plugins from a source (`imkr plugin add`), which every
-        // machine installs for itself.
-        let Ok(meta) = fs::symlink_metadata(file) else {
-            return;
-        };
-        if !meta.is_file() {
-            return;
-        }
-        let Ok(text) = fs::read_to_string(file) else {
-            return;
-        };
-        let modified = meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map_or(0, |d| d.as_secs());
-        items.push(Item {
-            path: path.to_owned(),
-            modified,
-            text,
-        });
+/// Takes those of this machine's files out of `local` that an older imkr may
+/// have there and not say so (`remote`): a config that is a link or cannot be
+/// read. Taken for missing, it was written over.
+pub fn leave_unsaid(local: &mut Vec<Item>, remote: &[Item]) -> Vec<String> {
+    let unsaid = |item: &Item| {
+        [CONFIG, LAYOUTS, ACCOUNTS].contains(&&*item.path)
+            && !remote.iter().any(|there| there.path == item.path)
     };
-    add(CONFIG, config);
-    add(LAYOUTS, &dir.join(LAYOUTS));
+    let left = local.extract_if(.., |item| unsaid(item));
+    left.map(|item| item.path).collect()
+}
+
+/// Whether the config and the account list among `items` are TOML: what is
+/// not would be taken for one without any setting.
+pub fn check(items: &[Item]) -> Result<()> {
+    for item in items
+        .iter()
+        .filter(|i| [CONFIG, ACCOUNTS].contains(&&*i.path))
+    {
+        parse(&item.path, &item.text)?;
+    }
+    Ok(())
+}
+
+/// The TOML in `text`, the file `path`. The error names the line, without
+/// quoting it: an account list holds keys.
+fn parse(path: &str, text: &str) -> Result<toml::Table> {
+    text.parse().map_err(|e: toml::de::Error| {
+        let line = e
+            .span()
+            .and_then(|span| text.get(..span.start))
+            .map_or(1, |before| before.matches('\n').count() + 1);
+        anyhow::anyhow!("{path}, line {line}: {}", e.message().trim())
+    })
+}
+
+/// `found`, or `None` for a file that is not there. Any other reason not
+/// to have it is an error naming `file`.
+fn if_there<T>(found: std::io::Result<T>, file: &Path) -> Result<Option<T>> {
+    match found {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        found => found
+            .map(Some)
+            .with_context(|| format!("could not read {}", file.display())),
+    }
+}
+
+/// The settings file `file` as the item `path`, `None` if there is none.
+fn read_item(path: &str, file: &Path) -> Result<Option<Item>> {
+    let Some(meta) = if_there(fs::metadata(file), file)? else {
+        return Ok(None);
+    };
+    let Some(text) = if_there(fs::read_to_string(file), file)? else {
+        return Ok(None);
+    };
+    let modified = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_secs());
+    Ok(Some(Item {
+        path: path.to_owned(),
+        modified,
+        text,
+    }))
+}
+
+fn collect_in(dir: &Path, config: &Path, links: bool) -> Result<Vec<Item>> {
+    let mut items = Vec::new();
+    for (path, file) in [(CONFIG, config), (LAYOUTS, &dir.join(LAYOUTS))] {
+        let meta = if_there(fs::symlink_metadata(file), file)?;
+        if links || meta.is_some_and(|m| m.is_file()) {
+            items.extend(read_item(path, file)?);
+        }
+    }
     for folder in ["templates", "plugins"] {
-        let Ok(entries) = fs::read_dir(dir.join(folder)) else {
+        let folder_here = dir.join(folder);
+        let Some(entries) = if_there(fs::read_dir(&folder_here), &folder_here)? else {
             continue;
         };
         let mut names: Vec<String> = entries
@@ -125,10 +169,16 @@ fn collect_in(dir: &Path, config: &Path) -> Vec<Item> {
             .collect();
         names.sort();
         for name in names {
-            add(&format!("{folder}/{name}"), &dir.join(folder).join(&name));
+            let file = folder_here.join(&name);
+            // Links are plugins from a source (`imkr plugin add`), which
+            // every machine installs for itself.
+            let meta = if_there(fs::symlink_metadata(&file), &file)?;
+            if meta.is_some_and(|m| m.is_file()) {
+                items.extend(read_item(&format!("{folder}/{name}"), &file)?);
+            }
         }
     }
-    items
+    Ok(items)
 }
 
 /// Whether an item may be written here: only the files a sync is about,
@@ -251,8 +301,10 @@ fn shared_table(item: Option<&Item>) -> toml::Table {
 }
 
 /// The config, setting by setting: what one side changed since `was`
-/// wins; what both changed keeps this machine's value. Without a base,
-/// only missing keys travel and existing differences are reported as conflicts.
+/// wins; what both changed keeps this machine's value. Without a base, or
+/// with no config at all on one side, only missing keys travel and existing
+/// differences are reported as conflicts: a file that is gone is not every
+/// setting taken out.
 fn config_steps(
     here: Option<&Item>,
     there: Option<&Item>,
@@ -260,7 +312,12 @@ fn config_steps(
     synced: bool,
 ) -> (Vec<Step>, Vec<String>) {
     let (mine, theirs, base) = (shared_table(here), shared_table(there), shared_table(was));
-    if !synced {
+    if !synced || here.is_none() || there.is_none() {
+        let why = match (here, there) {
+            (None, _) => "only there",
+            (_, None) => "only here",
+            _ => "first sync, missing keys only",
+        };
         let mut for_here = mine.clone();
         let mut for_there = theirs.clone();
         let mut conflicts = Vec::new();
@@ -289,7 +346,7 @@ fn config_steps(
                 steps.push(Step {
                     path: CONFIG.to_owned(),
                     way,
-                    why: "first sync, missing keys only".into(),
+                    why: why.into(),
                     text: Some(toml::to_string(&merged).unwrap_or_default()),
                 });
             }
@@ -319,7 +376,7 @@ fn config_steps(
     }
     let text = toml::to_string(&merged).unwrap_or_default();
     let mut steps = Vec::new();
-    if here.is_some() && merged != mine {
+    if merged != mine {
         steps.push(Step {
             path: CONFIG.to_owned(),
             way: Way::Pull,
@@ -327,16 +384,11 @@ fn config_steps(
             text: Some(text.clone()),
         });
     }
-    if there.is_some() && merged != theirs || there.is_none() && here.is_some() {
-        let why = if kept.is_empty() {
-            "only here".to_owned()
-        } else {
-            format!("changed here: {}", kept.join(", "))
-        };
+    if merged != theirs {
         steps.push(Step {
             path: CONFIG.to_owned(),
             way: Way::Push,
-            why,
+            why: format!("changed here: {}", kept.join(", ")),
             text: Some(text),
         });
     }
@@ -366,7 +418,8 @@ fn apply_in(dir: &Path, config: &Path, items: &[Item]) -> Result<Vec<String>> {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     let backup = dir.join(".sync-backup").join(stamp.to_string());
-    let mut written = Vec::new();
+    // Every text first: one that cannot be made leaves all files alone.
+    let mut ready = Vec::new();
     for item in items {
         if !allowed(&item.path) {
             bail!("refusing to write {}: not a settings file", item.path);
@@ -377,7 +430,7 @@ fn apply_in(dir: &Path, config: &Path, items: &[Item]) -> Result<Vec<String>> {
             dir.join(&item.path)
         };
         let text = if item.path == CONFIG {
-            let here = fs::read_to_string(&target).unwrap_or_default();
+            let here = if_there(fs::read_to_string(&target), &target)?.unwrap_or_default();
             let merged = merge_config(&here, &item.text)?;
             crate::config::Config::parse(&merged).with_context(|| {
                 format!("the config from there does not load here: {}", item.path)
@@ -386,6 +439,10 @@ fn apply_in(dir: &Path, config: &Path, items: &[Item]) -> Result<Vec<String>> {
         } else {
             item.text.clone()
         };
+        ready.push((item, target, text));
+    }
+    let mut written = Vec::new();
+    for (item, target, text) in ready {
         if target.exists() {
             let copy = backup.join(&item.path);
             if let Some(parent) = copy.parent() {
@@ -411,7 +468,7 @@ fn apply_in(dir: &Path, config: &Path, items: &[Item]) -> Result<Vec<String>> {
 /// The config from there with this machine's own keys from `here`.
 fn merge_config(here: &str, there: &str) -> Result<String> {
     let mut table: toml::Table = there.parse().context("the config from there is not TOML")?;
-    let mine: toml::Table = here.parse().unwrap_or_default();
+    let mine = parse("the config here", here)?;
     for key in LOCAL_KEYS {
         table.remove(*key);
         if let Some(value) = mine.get(*key) {
@@ -462,7 +519,7 @@ pub fn remember_base(host: &str) -> Result<()> {
         .truncate(true)
         .mode(0o600)
         .open(&file)?
-        .write_all(serde_json::to_string(&collect()?)?.as_bytes())?;
+        .write_all(serde_json::to_string(&collect(true)?)?.as_bytes())?;
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(&file, fs::Permissions::from_mode(0o600))?;
     Ok(())
@@ -766,8 +823,86 @@ mod tests {
         assert_eq!(age, UNIX_EPOCH + Duration::from_secs(2_000_000));
         let backups: Vec<_> = fs::read_dir(root.join(".sync-backup")).unwrap().collect();
         assert_eq!(backups.len(), 1);
-        let collected = collect_in(&root, &config);
+        let collected = collect_in(&root, &config, true).unwrap();
         assert_eq!(collected.len(), 2);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A folder of its own for a config and what belongs to it.
+    fn folder(name: &str) -> std::path::PathBuf {
+        let root = crate::testdir::root().join(format!("imkr-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("templates")).unwrap();
+        root
+    }
+
+    /// #2067: left out of what is compared, such a file passed for one the
+    /// user had emptied, and the sync emptied the other machine's.
+    #[test]
+    fn a_file_that_cannot_be_read_stops_the_sync() {
+        let root = folder("settings-unreadable");
+        let config = root.join("config.toml");
+        assert_eq!(collect_in(&root, &config, true).unwrap(), []);
+        fs::write(&config, "theme = \"a\"\n").unwrap();
+        for file in ["config.toml", "layouts.json", "templates/a.toml"] {
+            let file = root.join(file);
+            let before = fs::read(&file).ok();
+            fs::write(&file, b"theme = \"\xff\"\n").unwrap();
+            let why = format!("{:#}", collect_in(&root, &config, true).unwrap_err());
+            assert!(why.contains(&file.display().to_string()), "{why}");
+            match before {
+                Some(text) => fs::write(&file, text).unwrap(),
+                None => fs::remove_file(&file).unwrap(),
+            }
+        }
+        // A config kept among the dotfiles is the config all the same.
+        let kept = root.join("dotfiles.toml");
+        fs::rename(&config, &kept).unwrap();
+        std::os::unix::fs::symlink(&kept, &config).unwrap();
+        assert_eq!(collect_in(&root, &config, true).unwrap().len(), 1);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_config_that_is_not_toml_stops_the_sync() {
+        let broken = "theme = \"a\"\nkey = = \"hunter2\"\n";
+        for path in [CONFIG, ACCOUNTS] {
+            let why = check(&[item(path, 1, broken)]).unwrap_err().to_string();
+            assert!(why.starts_with(&format!("{path}, line 2: ")), "{why}");
+            assert!(!why.contains("hunter2"), "{why}");
+        }
+        // Copied as they are, not read.
+        check(&[item("templates/a.toml", 1, broken), item(LAYOUTS, 1, "{")]).unwrap();
+    }
+
+    #[test]
+    fn a_config_here_that_cannot_be_read_is_not_written_over() {
+        let root = folder("settings-kept");
+        let config = root.join("config.toml");
+        let theirs = [
+            item("templates/a.toml", 9, "new"),
+            item(CONFIG, 9, "theme = \"new\"\n"),
+        ];
+        for text in [&b"name = \"\xff\"\n"[..], b"name = = \"desk\"\n"] {
+            fs::write(&config, text).unwrap();
+            assert!(apply_in(&root, &config, &theirs).is_err());
+            assert_eq!(fs::read(&config).unwrap(), text);
+            assert!(!root.join("templates/a.toml").exists());
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_config_gone_on_one_side_comes_back_from_the_other() {
+        let config = [item(CONFIG, 1, "theme = \"dark\"\nname = \"desk\"\n")];
+        for (here, there, way) in [
+            (&config[..], &[][..], Way::Push),
+            (&[][..], &config[..], Way::Pull),
+        ] {
+            let (steps, undecided) = plan(here, there, Some(&config));
+            assert!(undecided.is_empty(), "{undecided:?}");
+            assert_eq!(paths(&steps), [(CONFIG, way)]);
+            assert_eq!(steps[0].text.as_deref(), Some("theme = \"dark\"\n"));
+        }
     }
 }

@@ -772,12 +772,25 @@ def late(new, _old):
     check(up(LAN, 4658), "the apps' TLS port is still there")
     log = open(os.path.join(a["home"], STATE, "remote.log")).read()
     check("TLS port is off" not in log, "and was never off")
-    # Someone in the middle of editing the config: no reason to go anywhere.
-    with open(f"{a['home']}/.config/imkr/config.toml", "a") as f:
-        f.write('remote_tls_listen = "127.0.0.1"\nscrollback = "many"\n')
+    # Someone in the middle of editing the address: no reason to go anywhere.
+    path = f"{a['home']}/.config/imkr/config.toml"
+    config = open(path).read()
+
+    def write(more):
+        with open(path + ".new", "w") as f:
+            f.write(config + more)
+        os.replace(path + ".new", path)
+
+    def moves():
+        log = open(os.path.join(a["home"], STATE, "remote.log")).read()
+        return log.count("restarting there")
+
+    write('remote_tls_listen = "127.0.0.1\n')
     time.sleep(12)
-    log = open(os.path.join(a["home"], STATE, "remote.log")).read()
-    check(log.count("restarting there") == 1, "a config with a mistake in it moves nothing")
+    check(moves() == 1, "an address with a mistake in it moves nothing")
+    write('remote_tls_listen = "127.0.0.1"\nscrollback = "many"\n')
+    until("the TLS port on 127.0.0.1", lambda: moves() == 2, 40)
+    check(True, "a mistake elsewhere does not keep it from moving")
 
 
 def command_lines_of(w):

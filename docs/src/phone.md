@@ -670,7 +670,7 @@ normal; a phone that is off gets them for a day.
 The address the phone gets is a secret too (whoever has it can wake your phone): imkr never
 logs more than its host, and keeps it and the keys in the private `remote-devices.json`. It
 takes only HTTPS addresses — plain HTTP only to the machine itself or inside a VPN
-(100.64.0.0/10, Tailscale's range), for your own ntfy. The apps' API for it: `POST /api/push`
+(100.64.0.0/10, Tailscale's range), for your own ntfy, the same rule as for [`[push]`](#push-to-the-phone). The apps' API for it: `POST /api/push`
 with `{"endpoint": "https://…", "p256dh": …, "auth": …, "on": [kinds]}`, or
 `{"endpoint": null}` to stop.
 
@@ -871,6 +871,12 @@ quiet = 60     # nothing while you typed in that session in the last 60 seconds
 link = "http://100.64.56.232:4657"               # what a tap opens; else imkr remote's address
 ```
 
+Both addresses have to begin with `https://` or `http://`. Plain `http://` works only to the machine itself (`localhost`,
+`127.0.0.1`) or into your VPN (100.64.0.0/10), by its address: anywhere else, your home network
+included, everyone on the way could read what your agents ask. An older config with such an address
+stays as it is, but nothing is sent there; `imkr settings check` names the line, and so does a
+running session.
+
 A push names machine, session and agent (`workstation · php: claude needs you`), what the
 agent works on and, for a question or an error, the bottom of its screen. Each machine pushes
 for its own agents, so the setting belongs in every machine's config (`imkr hosts sync` takes it
@@ -910,7 +916,8 @@ in its config, never on its command line.
 
 A service on the machine itself (`127.0.0.1`) is the simplest: the recording travels over the
 paired connection, TLS or the VPN, and no further. One elsewhere is fine with `https://`; plain
-`http://` to another machine carries the sound readable to anyone on the way.
+`http://` works only to this machine or an address in your VPN (100.64.0.0/10), not to a name or
+your home network, where anyone on the way could hear the recording and read the key.
 
 **Linux with an NVIDIA GPU, in Docker:** [speaches](https://speaches.ai/installation/)
 (formerly faster-whisper-server) with CUDA, on port 8000:

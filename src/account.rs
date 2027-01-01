@@ -118,6 +118,28 @@ impl Store {
             .unwrap_or_default()
     }
 
+    /// `read` for writing the list back: one that is there but cannot be
+    /// read is an error, taken for empty it would lose every account.
+    fn read_to_change(&self) -> Result<File> {
+        let path = self.file();
+        match std::fs::read_to_string(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(File::default()),
+            read => read
+                .map_err(anyhow::Error::new)
+                .and_then(|text| {
+                    // Without the line it quotes: providers' keys are in there.
+                    toml::from_str(&text).map_err(|e| anyhow::anyhow!("{}", e.message().trim()))
+                })
+                .with_context(|| format!("could not read {}", path.display())),
+        }
+    }
+
+    /// An error if the list is there but cannot be read; the other readers
+    /// take it for empty, so that agents still start in `standard`.
+    pub fn check(&self) -> Result<()> {
+        self.read_to_change().map(|_| ())
+    }
+
     /// The registered accounts, in their order.
     pub fn load(&self) -> Vec<Account> {
         self.read().accounts
@@ -158,7 +180,7 @@ impl Store {
     pub fn merge_in(&self, text: &str) -> Result<Vec<String>> {
         let there: File =
             toml::from_str(text).context("the accounts from there are not readable")?;
-        let mut file = self.read();
+        let mut file = self.read_to_change()?;
         let mut added = Vec::new();
         for account in there.accounts {
             if !TOOLS.contains(&account.tool.as_str()) || !valid_name(&account.name) {
@@ -210,7 +232,7 @@ impl Store {
 
     /// Makes `account` the one new shells of its agent start in.
     pub fn set_default(&self, account: &Account) -> Result<()> {
-        let mut file = self.read();
+        let mut file = self.read_to_change()?;
         if account.is_standard() {
             file.default.remove(&account.tool);
         } else {
@@ -254,7 +276,7 @@ impl Store {
         if !valid_name(to) {
             bail!("account names use letters, digits, - and _, and are not `standard`");
         }
-        let mut file = self.read();
+        let mut file = self.read_to_change()?;
         let Some(at) = file
             .accounts
             .iter()
@@ -302,7 +324,7 @@ impl Store {
     }
 
     fn save(&self, accounts: &[Account]) -> Result<()> {
-        let mut file = self.read();
+        let mut file = self.read_to_change()?;
         file.accounts = accounts.to_vec();
         self.write(&file)
     }
@@ -552,7 +574,7 @@ impl Store {
                 account.name
             );
         }
-        let mut file = self.read();
+        let mut file = self.read_to_change()?;
         self.clear_left_link(&account, &file)?;
         self.link_shared(&account)?;
         file.take_name(&account.tool, &account.name);
@@ -599,7 +621,7 @@ impl Store {
     /// Forgets an account and removes its directory: its login, and links
     /// to what stays shared.
     pub fn remove(&self, tool: &str, name: &str) -> Result<()> {
-        let mut accounts = self.load();
+        let mut accounts = self.read_to_change()?.accounts;
         let Some(at) = accounts
             .iter()
             .position(|a| a.tool == tool && a.name == name)
@@ -608,7 +630,7 @@ impl Store {
         };
         let account = accounts.remove(at);
         self.save(&accounts)?;
-        let mut file = self.read();
+        let mut file = self.read_to_change()?;
         if file.default.get(tool) == Some(&account.name) {
             file.default.remove(tool);
         }
@@ -2708,6 +2730,26 @@ model = "qwen3-coder"
         let there = format!("{there}\n[[account]]\nname = \"me\"\ntool = \"claude\"\n");
         let added = store.merge_in(&there).unwrap();
         assert_eq!(added, vec!["claude:work", "claude:local"]);
+        // A list here that cannot be read is not written over (#2067), by
+        // nothing that changes it (#2077).
+        let kept = std::fs::read(store.list_file()).unwrap();
+        for broken in [&b"[[account]]\nname = \"\xff\"\n"[..], b"[[account]\n"] {
+            std::fs::write(store.list_file(), broken).unwrap();
+            assert!(store.check().is_err());
+            assert!(store.merge_in(&there).is_err());
+            let work = Account {
+                name: "work".into(),
+                tool: "claude".into(),
+                ..Account::default()
+            };
+            assert!(store.set_default(&work).is_err());
+            assert!(store.rename("claude", "work", "other").is_err());
+            assert!(store.remove("claude", "work").is_err());
+            assert!(store.save(&[]).is_err());
+            assert!(store.add(work).is_err());
+            assert_eq!(std::fs::read(store.list_file()).unwrap(), broken);
+        }
+        std::fs::write(store.list_file(), kept).unwrap();
         let names: Vec<String> = store.load().into_iter().map(|a| a.name).collect();
         assert_eq!(names, vec!["mine", "work", "local"]);
         let work = store.find("claude", "work").unwrap();

@@ -317,7 +317,7 @@ fn shell_hold(argv: &[String]) -> Option<&'static str> {
 /// and `review` and `notes` put messages in the mailbox as well. Those must
 /// not be guessed into an address — a notice sent to a pane that does not
 /// exist is worse than none, because it looks like one that went out.
-pub(super) fn sender_place(from: &str) -> Option<(Option<String>, String, PaneId)> {
+pub(crate) fn sender_place(from: &str) -> Option<(Option<String>, String, PaneId)> {
     let (machine, session, who) = crate::cli::parse_address(from).ok()?;
     let pane = who.parse::<PaneId>().ok()?;
     Some((

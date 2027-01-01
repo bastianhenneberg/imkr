@@ -50,6 +50,9 @@ impl Problem {
     }
 }
 
+/// What a file counts as that nothing can be taken from.
+pub const ALL_DEFAULTS: &str = "the whole file is ignored, every setting has its default";
+
 /// More bad settings than this and the file is taken for something else.
 const MAX_DROPS: usize = 64;
 
@@ -77,6 +80,12 @@ pub fn parse(text: &str) -> (Config, Vec<Problem>) {
                     key: name(path),
                     reason: "unknown setting".to_owned(),
                     instead: "ignored".to_owned(),
+                }));
+                problems.extend(readable_addresses(&config).map(|(path, reason)| Problem {
+                    line: line_at(text, root.get_ref(), &path),
+                    key: name(&path),
+                    reason: reason.to_owned(),
+                    instead: "nothing is sent there".to_owned(),
                 }));
                 problems.sort_by_key(|p| p.line);
                 return (config, problems);
@@ -121,13 +130,17 @@ fn whole_file_ignored(
     line: usize,
     reason: String,
 ) -> (Config, Vec<Problem>) {
+    let config = Config {
+        unread: Some(reason.clone()),
+        ..Config::default()
+    };
     problems.push(Problem {
         line,
         key: String::new(),
         reason,
-        instead: "the whole file is ignored, every setting has its default".to_owned(),
+        instead: ALL_DEFAULTS.to_owned(),
     });
-    (Config::default(), problems)
+    (config, problems)
 }
 
 /// `text` with each line that keeps it from being TOML emptied, the line
@@ -171,6 +184,23 @@ fn old_forms(text: &str, root: &DeTable<'_>) -> Vec<Problem> {
             _ => None,
         })
         .collect()
+}
+
+/// The settings that name an address imkr will not send to, and why
+/// (`curl::refuse_readable`). They stay in the config as written.
+fn readable_addresses(config: &Config) -> impl Iterator<Item = (Vec<Step>, &'static str)> {
+    [
+        ("push", "ntfy", &config.push.ntfy),
+        ("push", "webhook", &config.push.webhook),
+        ("transcribe", "url", &config.transcribe.url),
+    ]
+    .into_iter()
+    .filter_map(|(table, key, address)| {
+        let address = address.as_deref()?.trim();
+        let why = crate::curl::refuse_readable(address).err()?;
+        let path = [table, key].map(|k| Step::Key(k.to_owned())).to_vec();
+        (!address.is_empty()).then_some((path, why))
+    })
 }
 
 /// One step of a path into the file.
@@ -408,9 +438,11 @@ fn report(lines: &[String]) -> String {
         out.push_str(line);
         out.push('\n');
     }
-    out.push_str(
-        "imkr: config: every other setting applies; said once for this state of the file, `imkr settings check` shows it again\n",
-    );
+    out.push_str("imkr: config: ");
+    if !lines.iter().any(|line| line.ends_with(ALL_DEFAULTS)) {
+        out.push_str("every other setting applies; ");
+    }
+    out.push_str("said once for this state of the file, `imkr settings check` shows it again\n");
     out
 }
 
@@ -501,6 +533,29 @@ mod tests {
                 (1, "notifcations".to_owned()),
                 (6, "sidebar.size".to_owned())
             ]
+        );
+    }
+
+    /// Task #12228: an address from before is not used any more, said with its
+    /// line and without the address, which may be a secret.
+    #[test]
+    fn an_address_everyone_could_read_along_to_is_a_problem() {
+        let text = "[push]\nntfy = \"http://192.168.1.5/topic\"\n\
+                    webhook = \"http://127.0.0.1:9/hook\"\n\n\
+                    [transcribe]\nurl = \"http://gpu:8092/transcribe\"\n";
+        let (config, found) = parse(text);
+        let places: Vec<_> = found.iter().map(|p| (p.line, p.key.as_str())).collect();
+        assert_eq!(places, [(2, "push.ntfy"), (6, "transcribe.url")]);
+        let said = found[0].describe("c.toml");
+        assert!(said.ends_with("; nothing is sent there"), "{said}");
+        assert!(
+            said.contains("100.x address") && !said.contains("topic"),
+            "{said}"
+        );
+        // Saving the settings keeps it.
+        assert_eq!(
+            config.push.ntfy.as_deref(),
+            Some("http://192.168.1.5/topic")
         );
     }
 

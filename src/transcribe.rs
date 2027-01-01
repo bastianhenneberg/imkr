@@ -232,11 +232,11 @@ fn curl_config(setting: &Transcribe, url: &str, key: Option<&str>, within: Durat
     use std::fmt::Write as _;
     let mut config = format!(
         "silent\nshow-error\nproto = \"=http,https\"\nconnect-timeout = {}\nmax-time = {}\n\
-         max-filesize = {MAX_ANSWER}\nwrite-out = \"\\n%{{http_code}}\"\nurl = {}\n\
+         max-filesize = {MAX_ANSWER}\nwrite-out = \"\\n%{{http_code}}\"\n{}\
          header = \"Accept: application/json\"\n",
         CONNECT.as_secs_f32().min(within.as_secs_f32()),
         within.as_secs_f32(),
-        quote(url)
+        crate::curl::to(url)
     );
     if let Some(key) = key {
         let _ = writeln!(
@@ -347,6 +347,7 @@ impl Target {
         if host.is_empty() {
             return Err(format!("url {url:?} has no host"));
         }
+        crate::curl::refuse_readable(url).map_err(|why| format!("url: {why}"))?;
         let port = match port {
             Some(port) => port
                 .parse()
@@ -753,6 +754,8 @@ pub(crate) mod tests {
             "http://",
             "http://x:port/",
             "http://u:p@x/",
+            "http://192.168.1.5:8092/transcribe",
+            "http://gpu.tailnet.ts.net:8092/transcribe",
         ] {
             assert!(Target::parse(bad).is_err(), "{bad}");
         }

@@ -1216,6 +1216,9 @@ pub fn spawn(args: &[String], host: Option<String>) -> Result<()> {
         return print_review(&spawn, review, host.as_deref());
     }
     let host = host.as_deref();
+    if host.is_some() {
+        crate::cli::refuse_to_pass_on(&spawn.from)?;
+    }
     match &spawn.request {
         Some(id) => start_once(&spawn, host, id),
         None => finish_spawn(&spawn, start_bee(&spawn, host)?, false),
@@ -1582,7 +1585,9 @@ fn spawn_there(spawn: &Spawn, host: &str) -> Result<Spawned> {
     let out = out.map_err(|e| {
         // It prints its usage for an option it does not know.
         let unknown = spawn.request.is_some() && e.to_string().contains("usage: imkr spawn");
-        if unknown {
+        if client::may_have_happened(&e) {
+            may_have_started(name, &e)
+        } else if unknown {
             too_old(host, "--request-id", e)
         } else if spawn.review.is_some() {
             too_old(host, "--role", e)
@@ -1729,6 +1734,15 @@ fn review_args<'a>(
             there.extend([option, value]);
         }
     }
+}
+
+/// What to say when `e` leaves open whether the bee `name` runs there. It
+/// is not noted as a bee here: its pane is not known.
+fn may_have_started(name: &str, e: &anyhow::Error) -> anyhow::Error {
+    anyhow::anyhow!(
+        "{e}, so it is not known whether {name} started there. `imkr agents --all` shows it if \
+         it did; it is not among your bees here"
+    )
 }
 
 /// An error from imkr on `host` that may not know `option` yet.
