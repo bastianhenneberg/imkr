@@ -887,6 +887,23 @@ mod tests {
         }
     }
 
+    /// Down and the key at once: another agent is selected, and the command of
+    /// the one before still stands there.
+    #[test]
+    fn a_key_for_the_agent_selected_does_not_answer_another_one() {
+        for selected in [Some(1), None] {
+            let (mut app, mut hook) = looked_at(&format!("selected-{selected:?}"), "touch one");
+            let said = app.answer_shown(selected, true);
+            assert!(said.ends_with("nothing sent"), "{said}");
+            hook.set_read_timeout(Some(Duration::from_millis(300)))
+                .unwrap();
+            assert!(ServerMsg::read_from(&mut hook).is_err());
+            inbox(&app, 110, 40);
+            look_on(&app);
+            assert_eq!(app.answer_shown(Some(0), true), "sent: allow once");
+        }
+    }
+
     fn press(app: &mut App, key: char) -> String {
         let key = KeyEvent::new(KeyCode::Char(key), KeyModifiers::CONTROL);
         app.inbox_key(key, 0);
