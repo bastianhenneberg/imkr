@@ -65,6 +65,7 @@ mod sidebar;
 mod sittings;
 mod spawn_request;
 mod styled;
+mod surface;
 mod template;
 mod term;
 #[cfg(test)]
@@ -123,6 +124,18 @@ mod counting {
 }
 
 use anyhow::{Result, bail};
+
+use crate::client::Wanted;
+
+/// For programs that show imkr in a window of their own: they bring a
+/// `Surface` and `attach` runs imkr's client on it.
+pub mod embed {
+    pub use crate::client::{Ended, Remote, Wanted, attach};
+    pub use crate::protocol::set_own_exe;
+    pub use crate::surface::Surface;
+    /// The events a `Surface` hands on, in the version imkr sends them in.
+    pub use crossterm::event;
+}
 
 const USAGE: &str = "\
 Usage: imkr [-s NAME] [command]
@@ -594,7 +607,7 @@ pub fn main() -> std::process::ExitCode {
 
 fn run() -> Result<()> {
     // Before anything can replace the binary: macOS has no other way to
-    // tell later that it was (`client::reexec_if_replaced`).
+    // tell later that it was (`Terminal::follow_update`).
     platform::remember_exe();
     // Codex's command runner sets NO_COLOR for captured command output.
     // A server started from it is an interactive terminal for the user,
@@ -610,7 +623,11 @@ fn run() -> Result<()> {
     // it was.
     if std::env::var_os("IMKR_REEXEC").is_some() {
         let remote = client::reexec_target();
-        return client::run(true, false, remote, false);
+        return client::run(Wanted {
+            remote,
+            start: true,
+            ..Wanted::default()
+        });
     }
     // Run as `tmux` by programs in panes, with the tmux shim on.
     if std::env::args()
@@ -672,9 +689,21 @@ fn run() -> Result<()> {
         .collect::<Vec<_>>()
         .as_slice()
     {
-        [] => client::run(true, false, remote, last),
-        ["attach" | "a"] => client::run(false, false, remote, false),
-        ["attach" | "a", "-d"] => client::run(false, true, remote, false),
+        [] => client::run(Wanted {
+            remote,
+            start: true,
+            last,
+            ..Wanted::default()
+        }),
+        ["attach" | "a"] => client::run(Wanted {
+            remote,
+            ..Wanted::default()
+        }),
+        ["attach" | "a", "-d"] => client::run(Wanted {
+            remote,
+            alone: true,
+            ..Wanted::default()
+        }),
         ["proxy"] => client::proxy(false),
         ["proxy", "--start"] => client::proxy(true),
         // A keeper or a bee on another machine: started there through ssh.

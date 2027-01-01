@@ -510,7 +510,20 @@ pub fn machine_name() -> String {
 /// new session with "No such file or directory". The new binary lies where
 /// the old one did.
 pub fn own_exe() -> std::io::Result<PathBuf> {
-    Ok(without_deleted(std::env::current_exe()?))
+    match OWN_EXE.get() {
+        Some(exe) => Ok(exe.clone()),
+        None => Ok(without_deleted(std::env::current_exe()?)),
+    }
+}
+
+/// The `imkr` of a program that is not imkr itself.
+static OWN_EXE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Names the `imkr` to start servers with. To be called before anything else
+/// by a program built on imkr: its own binary is none. Only the first call
+/// counts.
+pub fn set_own_exe(imkr: PathBuf) {
+    let _ = OWN_EXE.set(imkr);
 }
 
 /// `path` without the ` (deleted)` Linux adds to a link in `/proc` whose

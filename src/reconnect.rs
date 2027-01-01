@@ -10,9 +10,10 @@ use std::time::{Duration, Instant};
 use crossterm::cursor::{Hide, MoveTo};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use crossterm::style::{Attribute, Print, SetAttribute};
-use crossterm::{queue, terminal};
+use crossterm::{execute, queue, terminal};
 
 use crate::client::{Conn, Unreached};
+use crate::surface::Surface;
 
 /// Seconds between one try and the next; the last one from then on.
 const PAUSES: [u64; 6] = [0, 1, 2, 4, 8, 15];
@@ -138,11 +139,13 @@ fn wish(event: &Event) -> Wish {
     }
 }
 
-/// Tries to reach `host` with `connect` until it answers, the user leaves
+/// Says on `surface` that `host` is out of reach and tries to reach it with
+/// `connect` until it answers, the user leaves
 /// or the answer is no. `away` goes on from before if the session was not
 /// told since. `news` brings the terminal's events, and through
 /// `tell` the results of the tries.
 pub fn reconnect(
+    surface: &dyn Surface,
     host: &str,
     tries: &mut Tries,
     mut away: Away,
@@ -160,12 +163,12 @@ pub fn reconnect(
             });
             due = None;
         }
-        draw(&mut io::stdout().lock(), &notice(host, &why, due))?;
+        draw(surface, &notice(host, &why, due))?;
         match news.recv_timeout(until_redraw(due)) {
             Ok(News::Typed(event)) => match wish(&event) {
                 Wish::Leave => return Ok(Ending::Left),
                 Wish::TryNow => due = due.map(|_| Instant::now()),
-                Wish::Redraw => clear()?,
+                Wish::Redraw => clear(surface)?,
                 Wish::Lost => away.typed = true,
                 Wish::Nothing => {}
             },
@@ -181,7 +184,7 @@ pub fn reconnect(
                 let said = one_line(&e.to_string());
                 if said != why {
                     // The notice may get narrower.
-                    clear()?;
+                    clear(surface)?;
                     why = said;
                 }
                 due = Some(Instant::now() + tries.next_pause());
@@ -230,14 +233,15 @@ fn notice(host: &str, why: &str, due: Option<Instant>) -> [String; 4] {
     ]
 }
 
-fn clear() -> io::Result<()> {
-    crossterm::execute!(io::stdout(), terminal::Clear(terminal::ClearType::All))
+fn clear(surface: &dyn Surface) -> io::Result<()> {
+    execute!(surface.output(), terminal::Clear(terminal::ClearType::All))
 }
 
 /// Draws `lines` over the middle of the last picture. In reverse video: the
 /// client does not know the session's theme.
-fn draw(out: &mut impl Write, lines: &[String]) -> io::Result<()> {
-    let (cols, rows) = terminal::size()?;
+fn draw(surface: &dyn Surface, lines: &[String]) -> io::Result<()> {
+    let mut out = surface.output();
+    let (cols, rows) = surface.size()?;
     let lines = fitted(lines, cols);
     let height = u16::try_from(lines.len()).unwrap_or(rows);
     let top = rows.saturating_sub(height) / 2;
