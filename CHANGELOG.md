@@ -7,6 +7,10 @@
   session, looked done while it worked, and its messages went to the other Codex. imkr now looks
   for the Codex the hook belongs to, also in another imkr session, by its session, else by its
   directory. Where that does not tell two apart, it goes by the screen as without hooks.
+- What such a Codex does through imkr (`imkr msg`, `spawn`, `note` …) counts as done by its own pane
+  (#2084); until now it may have spoken as the Codex that started the shared server. Where imkr
+  cannot tell which of several it is, the command is refused and names the way out,
+  `codex --no-daemon`; commands that only read go on.
 
 ## 0.21.228 — 2026-12-31
 

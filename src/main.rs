@@ -624,6 +624,9 @@ fn run() -> Result<()> {
     }
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let Placed { host, session } = take_placed(&mut args)?;
+    // SAFETY: nothing else runs yet, no thread can read the environment
+    // while it changes.
+    unsafe { cli::follow_codex(&args)? };
     // The session asked from, before `-s` changes it: a hosted window
     // shows up there, and `imkr new` marks the session it starts as that
     // pane's.

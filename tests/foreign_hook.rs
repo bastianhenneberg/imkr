@@ -323,13 +323,14 @@ fn a_claude_started_by_codex_leaves_codexs_pane_alone() {
 
 /// Every Codex of one `CODEX_HOME` shares an app-server, started by the
 /// first of them, and the hooks are children of that server: `IMKR_PANE`
-/// names the first one's pane for all (#2079, measured at Codex 0.175; with
+/// names the first one's pane for all, also for the commands a Codex runs
+/// (#2079, #2084, measured at Codex 0.175; with
 /// the real one: `tests/codex_daemon.py`).
 ///
 /// Here each Codex is a shell named `codex` that waits, and the server is
 /// one started from pane 0, which reports for the others.
 #[test]
-fn the_hooks_of_a_shared_codex_server_report_for_their_own_pane() {
+fn what_runs_in_a_shared_codex_server_is_of_its_own_pane() {
     let world = World::new("shared");
     let codex = world.bin.join("codex");
     std::os::unix::fs::symlink("/bin/sh", &codex).unwrap();
@@ -366,7 +367,26 @@ fn the_hooks_of_a_shared_codex_server_report_for_their_own_pane() {
         wait("go-others"),
         report("UserPromptSubmit", "working", "B", "b"),
         report("Stop", "idle", "B", "b"),
+        // What B's Codex runs is done and said as B.
+        "CODEX_THREAD_ID=B imkr note 'of B'\n".to_owned(),
+        format!("CODEX_THREAD_ID=B imkr msg {SESSION}/0 MARKER_BY_B\n"),
+        // An environment of its own means another imkr, here none.
+        format!(
+            "CODEX_THREAD_ID=B XDG_RUNTIME_DIR='{0}' IMKR_SOCKET='{0}/none' imkr list \
+             > '{0}/own-world.out' 2>&1\n",
+            world.root.display()
+        ),
         report("UserPromptSubmit", "working", "C", "both"),
+        // Which of two it is nobody knows: it reads, and does not speak.
+        format!(
+            "CODEX_THREAD_ID=C imkr msg {SESSION}/0 MARKER_BY_C 2> '{}'\n",
+            world.file("refused.out").display()
+        ),
+        format!(
+            "CODEX_THREAD_ID=C imkr note --help 'of C'\n\
+             CODEX_THREAD_ID=C imkr ls > '{}'\n",
+            world.file("read.out").display()
+        ),
         report("Stop", "idle", "C", "both"),
         wait("go-end"),
         report("Stop", "idle", "A", "a"),
@@ -413,6 +433,21 @@ fn the_hooks_of_a_shared_codex_server_report_for_their_own_pane() {
         let pane = world.pane_at(pane);
         assert!(pane["session"].is_null(), "{pane}");
     }
+    for (pane, notes) in [(0, 0), (1, 1), (2, 0), (3, 0)] {
+        let pane = world.pane_at(pane);
+        assert_eq!(pane["notes"], notes, "{pane}");
+    }
+    let read = |name: &str| std::fs::read_to_string(world.file(name)).unwrap();
+    assert!(read("refused.out").contains("codex --no-daemon"));
+    assert!(read("read.out").contains(SESSION));
+    assert!(!read("own-world.out").contains("codex"));
     std::fs::write(world.file("go-end"), "").unwrap();
-    assert!(done("A", "Stop").contains("MARKER_FOR_A"));
+    let mail = done("A", "Stop");
+    assert!(mail.contains("MARKER_FOR_A"), "{mail}");
+    let by_b = format!("codex@testhost:{SESSION}/1");
+    assert!(
+        mail.contains("MARKER_BY_B") && mail.contains(&by_b),
+        "{mail}"
+    );
+    assert!(!mail.contains("MARKER_BY_C"), "{mail}");
 }

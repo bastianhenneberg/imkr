@@ -100,7 +100,13 @@ directory, in a pane or not, a session imkr does not know yet cannot be told apa
 reports nothing and fetches no messages, and imkr goes by the screen. The same holds for all of
 them when the first Codex was started outside imkr. `codex --no-daemon` runs a Codex without the
 shared server, and its hooks have the right pane. The commands a Codex runs have the same
-foreign `IMKR_PANE`: `imkr msg` from one may name the wrong pane as its sender.
+foreign environment. What they do and say through imkr (`imkr msg`, `spawn`, `note` …) is done as the
+Codex whose session they name. Where imkr does not know that session and it may be one of several,
+such a command is refused, as it would speak in another agent's name; one that only reads (`imkr ls`,
+`agents`, `read ADDRESS` …) goes on. With imkr's hooks running in it the session is known from its
+first prompt on, also in Codex's sandbox on Linux, from where imkr is reached only with network
+access. An environment changed on purpose, for a test or another
+session, is left as it is.
 
 An agent started by the pane's agent — a `codex exec` run by Claude Code, say — inherits
 `$IMKR_PANE`, and its hooks call `imkr status` for that pane too. They change nothing there: imkr

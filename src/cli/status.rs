@@ -9,7 +9,7 @@ use crate::client;
 use crate::layout::PaneId;
 use crate::protocol::Request;
 
-use super::hook_place::{Place, Speaks, speaks_for};
+use super::codex_place::{Speaks, speaks_for};
 use super::{take_pane, take_value};
 
 /// `imkr status <working|blocked|idle|failed|clear> [--pane N]`
@@ -42,10 +42,7 @@ pub fn status(args: &[String]) -> Result<()> {
     if let (Some(hook), Some("codex"), false) = (&hook, from.as_deref(), pane_given) {
         match speaks_for(hook) {
             Speaks::AsItsEnvironmentSays => {}
-            Speaks::For(Place {
-                pane: its,
-                socket: at,
-            }) => (pane, socket) = (its, Some(at)),
+            Speaks::For(place) => (pane, socket) = (place.pane, Some(place.socket)),
             Speaks::Unknown => return Ok(()),
         }
     }

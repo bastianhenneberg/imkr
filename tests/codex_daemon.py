@@ -3,9 +3,9 @@
 Usage: cargo build && python3 tests/codex_daemon.py --codex /absolute/path/to/codex
 
 Since 0.175 every Codex of one CODEX_HOME shares an app-server, started by the
-first of them. The hooks are children of that server and have its environment,
-so `IMKR_PANE` names the first Codex's pane whichever pane the turn is in
-(bug #2079). Real Codex against a local dummy Responses provider: no login, no
+first of them. The hooks and the commands a Codex runs are children of that
+server and have its environment, so `IMKR_PANE` names the first Codex's pane
+whichever pane the turn is in (bugs #2079, #2084). Real Codex against a local dummy Responses provider: no login, no
 account, no real ~/.codex. Evidence stays in a fresh temp directory.
 """
 import argparse
@@ -79,6 +79,9 @@ class Provider(http.server.BaseHTTPRequestHandler):
                 held[hold[0]].wait(60)
         item = {'type': 'message', 'id': 'msg', 'role': 'assistant',
                 'content': [{'type': 'output_text', 'text': 'ACK', 'annotations': []}]}
+        if run := re.search(r'RUN_IT (.+?) END_RUN', last):
+            item = {'type': 'function_call', 'id': 'fc', 'call_id': f'call_{time.time_ns()}',
+                    'name': 'exec_command', 'arguments': json.dumps({'cmd': run[1]})}
         events = [
             {'type': 'response.created', 'response': {'id': 'r'}},
             {'type': 'response.output_item.added', 'output_index': 0, 'item': item},
@@ -104,6 +107,8 @@ base_url = "http://127.0.0.1:{provider.server_port}/v1"
 wire_api = "responses"
 requires_openai_auth = false
 supports_websockets = false
+[sandbox_workspace_write]
+network_access = true
 '''
 config += ''.join(f'[projects."{d}"]\ntrust_level = "trusted"\n' for d in dirs.values())
 (home / 'config.toml').write_text(config)
@@ -179,9 +184,9 @@ def own_servers():
             pass
 
 
-def start(session, name, *new):
+def start(session, name, *new, sandbox='workspace-write'):
     new = new or ('--window', '0')
-    run(session, 'new', *new, '--dir', str(dirs[name]), '--', codex, '-a', 'on-request')
+    run(session, 'new', *new, '--dir', str(dirs[name]), '--', codex, '-a', 'never', '-s', sandbox)
 
 
 try:
@@ -194,7 +199,7 @@ try:
     key(a, '\r')
     until(lambda: 'Ask Codex' in screen(a), 'composer of a')
     start('one', 'b')
-    start('two', 'c', '--start', '--window', '0')
+    start('two', 'c', '--start', '--window', '0', sandbox='danger-full-access')
     for place in (b, c):
         until(lambda: 'Ask Codex' in screen(place), f'composer of {place}')
     shared = [p for p in own_servers()
@@ -220,12 +225,21 @@ try:
     check(there[0].get('session') == session_of('c'), "c's pane, in another imkr session, too",
           there[0].get('session'))
     check(here[0].get('state') == 'working', 'a still works', here[0].get('state'))
+
+    # What they run: C freely, B in Codex's sandbox with network access (without, no
+    # imkr is reached), where no process of the others can be seen.
+    for place, name in ((c, 'c'), (b, 'b')):
+        prompt(place, f'RUN_IT imkr msg one/0 MARKER_BY_{name.upper()}; echo "exit $?" END_RUN')
+        until(lambda: 'exit ' in told[name].split('END_RUN')[-1], f'the command of {name}')
     held['HOLD_A'].set()
     try:
         until(lambda: 'MARKER_FOR_A' in told['a'], '', 25)
     except AssertionError:
         pass
     check('MARKER_FOR_A' in told['a'], 'a gets its mail')
+    for name, pane in (('b', 'one/1'), ('c', 'two/0')):
+        sent = told['a'].split(f'MARKER_BY_{name.upper()}')[0].rpartition('from ')[2].split(',')[0]
+        check(sent == f'codex@codex-daemon-test:{pane}', f"{name}'s message names {name}", sent)
 
     # Two in one directory: nothing tells them apart, so nothing is claimed.
     start('one', 'same')
