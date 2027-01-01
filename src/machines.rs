@@ -755,14 +755,18 @@ pub fn why_it_fetches_nothing(name: &str) -> Option<String> {
 
 /// The ids `name` may mean here where that is open: the machine first known by
 /// it and the one that answers at that host now, both still in and not both
-/// called that.
-pub fn two_meanings(name: &str) -> Option<(String, String)> {
+/// called that. A word that is an id is never open: a machine could take the
+/// id of another one for its name and so keep it from being taken out.
+pub fn two_meanings(name: &str) -> Option<(Entry, Entry)> {
     let first = first_names().remove(&folded(name))?;
     let now = host_ids().remove(name)?.id;
     let entries = register();
+    if entries.iter().any(|e| e.id == name) {
+        return None;
+    }
     let live = |id: &str| entries.iter().find(|e| !e.removed && e.id == id);
     let (one, other) = (live(&first)?, live(&now)?);
-    (first != now && (one.name != name || other.name != name)).then_some((first, now))
+    (first != now && (one.name != name || other.name != name)).then(|| (one.clone(), other.clone()))
 }
 
 /// What `imkr hosts rm NAME` does to the register: a removal with the
@@ -781,6 +785,9 @@ pub fn register_remove(name: &str) -> (Vec<(String, String)>, crate::pairing::Ch
         .remove(&folded(name))
         .filter(|first| now.is_empty() || entries.iter().any(|e| !e.removed && e.id == *first))
         .unwrap_or(now);
+    // A host that answers with this machine's id does not take it out.
+    let own_id = crate::protocol::machine_id();
+    let id = if id == own_id { String::new() } else { id };
     // The hosts here that stand for the machine with the id `name`.
     let hosts: Vec<String> = ids
         .into_iter()
@@ -792,7 +799,7 @@ pub fn register_remove(name: &str) -> (Vec<(String, String)>, crate::pairing::Ch
         let now = crate::persist::now();
         let meant =
             |e: &Entry| e.name == name || (!e.id.is_empty() && (e.id == name || e.id == id));
-        let own = |e: &Entry| e.id == crate::protocol::machine_id() && e.id != name;
+        let own = |e: &Entry| e.id == own_id && e.id != name;
         for entry in entries.iter_mut().filter(|e| meant(e) && !own(e)) {
             entry.take_out(now);
             gone.push((entry.name.clone(), entry.id.clone()));
@@ -875,6 +882,10 @@ fn first_names() -> BTreeMap<String, String> {
 }
 
 fn change_names(change: impl FnOnce(&mut BTreeMap<String, String>)) {
+    // Never the register's lock while this one is held.
+    let _lock = dir()
+        .ok()
+        .and_then(|dir| crate::platform::lock_file(&dir.join("names.lock"), true).ok());
     let before = first_names();
     let mut names = before.clone();
     change(&mut names);

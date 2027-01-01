@@ -1035,3 +1035,58 @@ fn a_name_follows_what_its_machine_and_the_user_say() {
     let said = String::from_utf8_lossy(&out.stderr).into_owned();
     assert!(said.contains("taken out here"), "{said}");
 }
+
+/// A machine keeps nobody from being taken out: not with the id of one for a
+/// name, and not with this machine's own id for its.
+#[test]
+fn a_machine_can_always_be_taken_out_by_its_id() {
+    let (one, other) = ("e".repeat(32), "f".repeat(32));
+    let own = std::cell::RefCell::new(String::new());
+    let world = World::with("by-id", &[], |dir| {
+        let out = command(dir, env!("CARGO_BIN_EXE_imkr"))
+            .env("IMKR_HOSTS_TOO", "[]")
+            .args(["ls", "--json"])
+            .output()
+            .unwrap();
+        let said: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        said[0]["machine_id"]
+            .as_str()
+            .unwrap()
+            .clone_into(&mut own.borrow_mut());
+        let entries = serde_json::json!([
+            { "name": "bob", "id": BOB, "at": 1 },
+            { "name": BOB, "id": one, "at": 1 },
+            { "name": "zz", "id": other, "at": 1 },
+        ]);
+        known_here(dir, &entries, &[(BOB, &one)]);
+        tells(dir, BOB, &serde_json::json!([]));
+    });
+    let own = own.into_inner();
+    let machines = world.dir.join("state/imkr/machines");
+    let ids = serde_json::json!({ BOB: { "id": other }, "far": { "id": own } });
+    std::fs::write(machines.join("ids.json"), ids.to_string()).unwrap();
+    std::fs::write(world.dir.join("state/imkr/hosts"), "far\n").unwrap();
+
+    let said = world.imkr(&["hosts", "rm", BOB]);
+    assert!(said.contains(&format!("Taken out: bob {BOB}")), "{said}");
+    let out = world.gated(BOB, &["msg", "0", "hello"]);
+    let refused = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(refused.contains("taken out here"), "{refused}");
+
+    for word in ["here", &own] {
+        let out = command(&world.dir, env!("CARGO_BIN_EXE_imkr"))
+            .args(["hosts", "rm", word])
+            .output()
+            .unwrap();
+        let refused = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(refused.contains("is this machine"), "{refused}");
+    }
+
+    let said = world.imkr(&["hosts", "rm", "far"]);
+    assert!(said.contains("No machine of that name"), "{said}");
+    let register = std::fs::read_to_string(machines.join("register.json")).unwrap();
+    let entries: Vec<serde_json::Value> = serde_json::from_str(&register).unwrap();
+    let gone =
+        |e: &&serde_json::Value| (e["id"] == *own || e["name"] == "here") && e["removed"] == true;
+    assert!(!entries.iter().any(|e| gone(&e)), "{register}");
+}

@@ -209,13 +209,13 @@ one with it, so after installing a machine anew do one of the two on every machi
 for you again; a removal that only came with the register is not enough. The name of a host here counts
 as taken too, also while that host has not answered yet; one you added without an address, where ssh
 does not know the name either, goes to the machine of that name in the register if there is only one. A
-machine that says itself that it has a new name frees its old one. A machine you installed anew is a new
-one with its old name. The refusal and `imkr hosts` name the ids of both; take the old one out with
-`imkr hosts rm ID` (by its name, both go). A name with characters that do not show, with signs such as
-`]` or `:`, or with letters outside the Latin alphabet, some of which look just like Latin ones, speaks
-for no user either. The agents of such a machine still can write to yours. It also gets nothing out of
-the outbox here, as what is held there is held under a name; `imkr msg` says so when it puts a message
-there.
+machine that logs in here with a new name frees its old one, unless a host here has that name. A machine
+you installed anew is a new one with its old name. The refusal and `imkr hosts` name the ids of both;
+take the old one out with `imkr hosts rm ID` (by its name both go, or imkr asks which you mean). A name
+with characters that do not show, with signs such as `]` or `:`, or with letters outside the Latin
+alphabet, some of which look just like Latin ones, speaks for no user either. The agents of such a
+machine still can write to yours. It also gets nothing out of the outbox here, as what is held there is
+held under a name; `imkr msg` says so when it puts a message there.
 
 There are two rules for a name, one for each way a machine is heard:
 
@@ -231,7 +231,8 @@ fetches from it, while neither is when it logs in here.
 `imkr hosts add NAME ADDRESS` typed on it. What another machine says of that is taken only
 while no address is known. A host here does not go over to the next machine that takes its name, and a
 machine that answered before and now has the id of another one is not taken for that one, unless your ssh
-config says where it is.
+config says where it is. `imkr hosts rm` of such a host may then mean that other machine, once the
+first one is out; it says whom it took out.
 
 What a paired machine still can do is be a nuisance: take another one out of the register, give it another
 name in it, or claim its name, so that neither speaks for you here until you take one out. It can also be

@@ -160,22 +160,38 @@ fn list_hosts() {
 
 /// `imkr hosts rm NAME`, or the id of a machine that shares its name.
 fn remove_host(name: &str) -> Result<()> {
+    if name == crate::protocol::machine_name() || name == crate::protocol::machine_id() {
+        bail!(
+            "{name} is this machine: take it out on another one. One that only goes by its name \
+             goes by its id, `imkr hosts rm ID`"
+        );
+    }
     if let Some((first, now)) = crate::machines::two_meanings(name) {
         bail!(
-            "{name} was first known here as the machine {first}, and {now} answers there now: take \
-             out the one you mean with `imkr hosts rm ID`"
+            "{name} may mean two machines: {} ({}) was first known by it here, and {} ({}) answers \
+             there now. Take out the one you mean with `imkr hosts rm ID`, both if it is one \
+             machine installed anew",
+            first.id,
+            first.name,
+            now.id,
+            now.name
         );
     }
     // Out of the register too, on every machine: finding it over
     // another one must not bring it back.
     let (registered, changes) = crate::machines::register_remove(name);
-    if registered.len() > 1 || registered.iter().any(|(other, _)| other != name) {
-        for (other, id) in &registered {
-            print_row!("Taken out: {other} {id}");
-        }
+    for (other, id) in &registered {
+        print_row!("Taken out: {}", format!("{other} {id}").trim_end());
     }
-    if !client::forget_host(name) && registered.is_empty() {
-        bail!("{name} is not remembered; hosts from the settings go there");
+    let forgotten = client::forget_host(name);
+    if registered.is_empty() {
+        if !forgotten {
+            bail!("{name} is not remembered; hosts from the settings go there");
+        }
+        print_row!(
+            "{name} is no host here any more. No machine of that name is in the register: \
+             `imkr hosts` shows who still gets in."
+        );
     }
     if changes.failed {
         bail!(
