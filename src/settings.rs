@@ -303,14 +303,18 @@ fn shared_table(item: Option<&Item>) -> toml::Table {
 /// The config, setting by setting: what one side changed since `was`
 /// wins; what both changed keeps this machine's value. Without a base, or
 /// with no config at all on one side, only missing keys travel and existing
-/// differences are reported as conflicts: a file that is gone is not every
-/// setting taken out.
+/// differences are reported as conflicts: a file that is gone, or has nothing
+/// in it, is not every setting taken out.
 fn config_steps(
     here: Option<&Item>,
     there: Option<&Item>,
     was: Option<&Item>,
     synced: bool,
 ) -> (Vec<Step>, Vec<String>) {
+    // A write cut off halfway leaves an empty file, and it emptied the other
+    // machine's too (#2093).
+    let says_something = |item: &&Item| item.text.parse().is_ok_and(|t: toml::Table| !t.is_empty());
+    let (here, there) = (here.filter(says_something), there.filter(says_something));
     let (mine, theirs, base) = (shared_table(here), shared_table(there), shared_table(was));
     if !synced || here.is_none() || there.is_none() {
         let why = match (here, there) {
@@ -900,5 +904,30 @@ mod tests {
             assert_eq!(paths(&steps), [(CONFIG, way)]);
             assert_eq!(steps[0].text.as_deref(), Some("theme = \"dark\"\n"));
         }
+    }
+
+    /// #2093: as if every setting had been taken out there, the sync took
+    /// them out here too.
+    #[test]
+    fn an_empty_config_empties_no_other_one() {
+        let config = [item(CONFIG, 1, "theme = \"dark\"\nname = \"desk\"\n")];
+        for nothing in ["", "\n# only a note\n"] {
+            let empty = [item(CONFIG, 9, nothing)];
+            for (here, there, way) in [
+                (&config[..], &empty[..], Way::Push),
+                (&empty[..], &config[..], Way::Pull),
+            ] {
+                let (steps, undecided) = plan(here, there, Some(&config));
+                assert!(undecided.is_empty(), "{undecided:?}");
+                assert_eq!(paths(&steps), [(CONFIG, way)]);
+                assert_eq!(steps[0].text.as_deref(), Some("theme = \"dark\"\n"));
+            }
+            assert_eq!(plan(&empty, &empty, Some(&config)), (vec![], vec![]));
+        }
+        // One setting taken out among others still is.
+        let fewer = [item(CONFIG, 9, "name = \"desk\"\n")];
+        let (steps, _) = plan(&fewer, &config, Some(&config));
+        assert_eq!(paths(&steps), [(CONFIG, Way::Push)]);
+        assert_eq!(steps[0].text.as_deref(), Some(""));
     }
 }

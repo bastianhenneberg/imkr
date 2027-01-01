@@ -88,6 +88,8 @@
   other, as every other settings file does. With an imkr up to 0.21.228 on the other machine, a config
   that one does not send, because it is a link or unreadable, is named and left alone. If a config of yours lost settings in a sync, the old one
   is in `.sync-backup/` next to it.
+- `imkr settings sync` takes a config with nothing in it for a missing one (#2093): it gets the settings of
+  the other machine back instead of taking them out there.
 - imkr writes its config, templates and saved layouts whole (#2093): a crash or a full disk in the middle
   of it left an empty or half a file. A config that is a link into your dotfiles stays one.
 - **Changed:** `[push] ntfy`, `[push] webhook` and `[transcribe] url` take plain `http://` only to the

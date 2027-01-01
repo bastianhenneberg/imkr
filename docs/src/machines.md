@@ -338,7 +338,8 @@ TOML, stops the sync before anything is written, with the file and the reason.
 An imkr up to 0.21.228 on the other machine does not say so, nor that its config is a link (into your
 dotfiles, say): what it did not send is left alone there and named, until imkr there is updated.
 Missing files are
-copied, the config too, the replaced file is kept in `.sync-backup/` next to the config, and running sessions
+copied, the config too; a config with nothing in it counts as missing, not as every setting taken out.
+The replaced file is kept in `.sync-backup/` next to the config, and running sessions
 load the result. It lists what goes where and asks first (`--yes` does not); `imkr hosts sync`
 does it too, after the update, with the same confirmation. Without a terminal it leaves
 the settings as they were; use `imkr settings sync --yes` explicitly for unattended copying.
