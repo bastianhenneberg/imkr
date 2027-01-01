@@ -145,6 +145,10 @@ impl Asks {
         }
     }
 
+    pub fn is_permission(&self) -> bool {
+        self.kind == AskKind::Permission
+    }
+
     /// Whether 0.21.228 may have kept only the beginning of it: that one
     /// did not say what it cut.
     pub fn may_be_cut(&self) -> bool {

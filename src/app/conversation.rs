@@ -257,7 +257,7 @@ mod tests {
     }
 
     #[test]
-    fn what_an_agent_asks_is_kept_until_the_next_prompt() {
+    fn what_an_agent_asks_is_kept_while_it_may_wait() {
         let mut app = app_with_closed_turn("asks");
         let mut report = |state, event: Option<&str>, asks: Option<Asks>| {
             let status = Request::Status {
@@ -288,8 +288,13 @@ mod tests {
             2
         );
         assert_eq!(report(AgentState::Idle, Some("Stop"), None), 2);
+        let first_helper = Some(bash("touch sub-one.txt"));
+        assert_eq!(report(AgentState::Blocked, None, first_helper), 3);
+        // Claude Code sends this by itself when a helper is through; what
+        // the next one wants to run waits still.
         let next = Some("UserPromptSubmit");
-        assert_eq!(report(AgentState::Working, next, None), 0);
+        assert_eq!(report(AgentState::Working, next, None), 2);
+        assert!(app.panes[&7].asked.iter().all(Asks::is_permission));
     }
 
     fn blocked_on(asks: Asks, screen: &[u8]) -> Pane {

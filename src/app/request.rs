@@ -6,6 +6,7 @@ use anyhow::Result;
 
 use crate::agent::{self, AgentState};
 use crate::bindings::Command;
+use crate::conversation::Asks;
 use crate::layout::{Axis, PaneId};
 use crate::locks::Recover;
 use crate::pane::Pane;
@@ -402,11 +403,15 @@ impl App {
                 // Said once when it begins to ask. Which of them waits its
                 // dialog says: helper agents ask side by side, one goes on
                 // or the agent itself stops while another waits, and no
-                // hook tells of an answer. So they are kept for the turn.
+                // hook tells of an answer. A prompt does not end them either:
+                // Claude Code sends one by itself when a helper is through,
+                // and the dialog of the next one stands there still.
                 if let Some(asks) = asks {
                     p.note_asked(asks);
-                } else if state.is_none() || event.as_deref() == Some(PROMPT_EVENT) {
+                } else if state.is_none() {
                     p.asked.clear();
+                } else if event.as_deref() == Some(PROMPT_EVENT) {
+                    p.asked.retain(Asks::is_permission);
                 }
                 // The agent took an input line: the only proof that what
                 // was typed there really went off. What it took is
