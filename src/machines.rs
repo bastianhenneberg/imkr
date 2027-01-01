@@ -23,7 +23,7 @@
 //! - `machines/known_hosts`: host keys of machines reached by address.
 
 use crate::locks::Recover;
-use anyhow::Result;
+use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -745,18 +745,45 @@ pub fn names_around(id: &str) -> (String, Vec<String>) {
     (own.unwrap_or_default(), others)
 }
 
-/// The name the user at the machine reached as `host` goes by: that host name,
-/// or none if another machine is called that. Not the register's name for the
-/// id it answers with: the id is its own word, and with another machine's it
-/// would speak for the user there.
-pub fn user_name_of(host: &str) -> Option<&str> {
-    let id = host_ids().remove(host).unwrap_or_default().id;
+/// The name the user at the machine reached as `host` goes by: that host name.
+/// Not what the machine says of itself: its name and its id are its own word,
+/// and with another machine's it would speak for the user there. An error with
+/// why if it speaks for nobody (`speaks`).
+pub fn user_name_of(host: &str) -> Result<&str> {
+    let route = routes().remove(host).filter(|_| !ssh_knows(host));
+    let known = host_ids().remove(host).unwrap_or_default();
+    let here = crate::protocol::machine_name();
+    speaks(host, &here, &known, route.as_ref(), &register()).map(|()| host)
+}
+
+/// Whether the machine reached as `host`, by the address of `route` or else by
+/// name, speaks for the user there.
+///
+/// By name, ssh checked that the key is the one the user's own `known_hosts`
+/// has for it; at the address it was paired at, it proved its key with the
+/// code. Any other address is the word of the register, and that of every
+/// machine in it: then no other one may be or have been called that.
+fn speaks(
+    host: &str,
+    here: &str,
+    known: &HostId,
+    route: Option<&Route>,
+    entries: &[Entry],
+) -> Result<()> {
     let same = |name: &str| name.trim().eq_ignore_ascii_case(host.trim());
-    let another = same(&crate::protocol::machine_name())
-        || register()
-            .iter()
-            .any(|e| !e.id.is_empty() && e.id != id && same(&e.name));
-    (!another).then_some(host)
+    if same(here) {
+        bail!("the machine that gets it is called {host} too: give one of them another `name`");
+    }
+    let proven = route.is_none_or(|route| route.address == known.paired);
+    let another = |e: &Entry| !e.id.is_empty() && e.id != known.id && same(&e.name);
+    if !proven && entries.iter().any(another) {
+        bail!(
+            "two machines are or were called {host}: give one of them another `name`, or, if \
+             one is gone, take that out (`imkr hosts rm {host}`) and pair the other again \
+             (`imkr hosts pair`)"
+        );
+    }
+    Ok(())
 }
 
 /// What a host name here stands for.
@@ -767,6 +794,9 @@ pub struct HostId {
     /// follows the machine's new name.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub from_register: bool,
+    /// The address it was paired at, where it proved its host keys.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub paired: String,
 }
 
 fn ids_file() -> Result<PathBuf> {
@@ -780,10 +810,11 @@ pub fn host_ids() -> BTreeMap<String, HostId> {
 
 pub fn note_id(host: &str, id: &str, from_register: bool) {
     let mut ids = host_ids();
-    let from_register = from_register || ids.get(host).is_some_and(|h| h.from_register);
+    let known = ids.get(host).cloned().unwrap_or_default();
     let entry = HostId {
         id: id.to_owned(),
-        from_register,
+        from_register: from_register || known.from_register,
+        paired: known.paired,
     };
     if ids.get(host) != Some(&entry) {
         ids.insert(host.to_owned(), entry);
@@ -791,7 +822,15 @@ pub fn note_id(host: &str, id: &str, from_register: bool) {
     }
 }
 
-fn forget_id(host: &str) {
+fn note_paired(host: &str, address: &str) {
+    let mut ids = host_ids();
+    address.clone_into(&mut ids.entry(host.to_owned()).or_default().paired);
+    let _ = write_json(ids_file(), &ids);
+}
+
+/// Forgets what the name `host` stood for: the next machine of that name is
+/// another one.
+pub fn forget_id(host: &str) {
     let mut ids = host_ids();
     if ids.remove(host).is_some() {
         let _ = write_json(ids_file(), &ids);
@@ -1077,6 +1116,7 @@ pub fn take_paired(
     // It proved the code (`channel`), so these keys are its own.
     note_host_keys(&entry.address, host_keys);
     take(&entry, false);
+    note_paired(&name, &entry.address);
     crate::client::remember_host(&name);
     if let Ok(file) = paired_file() {
         let _ = std::fs::write(file, crate::persist::now().to_string());
@@ -1200,6 +1240,45 @@ mod tests {
             .unwrap();
         let end = args.iter().position(|a| a == "--").expect("--");
         assert!(at < end, "options before the destination: {args:?}");
+    }
+
+    /// The address of a route is what any machine in the register says it is.
+    #[test]
+    fn a_host_speaks_for_its_user_by_what_ssh_checked() {
+        let known = HostId {
+            id: "new".into(),
+            paired: "100.64.0.2".into(),
+            ..HostId::default()
+        };
+        let at = |address: &str| Route {
+            address: address.into(),
+            ..Route::default()
+        };
+        let (paired, moved) = (at("100.64.0.2"), at("100.64.0.9"));
+        let entry = |id: &str, removed| Entry {
+            name: "Carol".into(),
+            id: id.into(),
+            removed,
+            ..Entry::default()
+        };
+        let speaks = |route, entries: &[Entry]| speaks("carol", "here", &known, route, entries);
+        // Installed anew, the old one still in or taken out.
+        for old in [entry("old", false), entry("old", true)] {
+            let entries = [entry("new", false), old];
+            assert!(speaks(None, &entries).is_ok(), "by name");
+            assert!(
+                speaks(Some(&paired), &entries).is_ok(),
+                "where it was paired"
+            );
+            let why = speaks(Some(&moved), &entries).unwrap_err().to_string();
+            assert!(why.contains("hosts rm carol"), "{why}");
+        }
+        assert!(speaks(Some(&moved), &[entry("new", false)]).is_ok());
+        assert!(super::speaks("Here", "here", &known, None, &[]).is_err());
+        // Never paired: an empty address proves nothing.
+        let unpaired = HostId::default();
+        let entries = [entry("old", false)];
+        assert!(super::speaks("carol", "here", &unpaired, Some(&moved), &entries).is_err());
     }
 
     #[test]

@@ -165,6 +165,8 @@ fn remove_host(name: &str) -> Result<()> {
              imkr leaves that line alone."
         );
     }
+    // Last, as the above asks by it.
+    crate::machines::forget_id(name);
     Ok(())
 }
 

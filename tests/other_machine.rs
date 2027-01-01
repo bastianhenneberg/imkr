@@ -310,3 +310,25 @@ fn a_renamed_machine_is_heard_by_the_name_known_here() {
     assert_eq!(said, "");
     assert!(world.asked().contains("claude@bob:x/0"));
 }
+
+/// What a name stood for stayed after `hosts rm`: the machine installed anew
+/// could not be paired under it, and one that took the name later counted as
+/// paired.
+#[test]
+fn a_machine_taken_out_leaves_nothing_to_its_name() {
+    let world = World::new("taken-out", "exit 255");
+    let machines = world.dir.join("state/imkr/machines");
+    std::fs::create_dir_all(&machines).unwrap();
+    let id = "c".repeat(32);
+    let register = serde_json::json!([{ "name": "carol", "id": id, "at": 1 }]);
+    std::fs::write(machines.join("register.json"), register.to_string()).unwrap();
+    let ids = serde_json::json!({
+        "carol": { "id": id, "paired": "100.64.0.2" },
+        "dave": { "id": "d".repeat(32) },
+    });
+    std::fs::write(machines.join("ids.json"), ids.to_string()).unwrap();
+    let removed = world.imkr(&["hosts", "rm", "carol"]);
+    assert!(removed.status.success(), "{}", err(&removed));
+    let left = std::fs::read_to_string(machines.join("ids.json")).unwrap();
+    assert!(!left.contains("carol") && left.contains("dave"), "{left}");
+}

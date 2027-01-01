@@ -333,9 +333,10 @@ are checked before they are kept, and once more before a line of <code>authorize
 A key that is known here changes only when that machine itself logs in with another one, or when you
 take it out and pair it again; no other machine can put a key of its own under its name.
 Nor can one give a key that is known here to a second machine, or take it for its own: the key stays
-with the first one known with it, also after that one is taken out. Only for a machine not heard of
-here yet can a paired machine be first, and give its key to an id it made up. That lets nobody in
-who does not hold the key, but the real one then goes by the wrong name here: take the unknown
+with the first one known with it, also after that one is taken out. Only with a key not heard of
+here yet can a paired machine be first, and give it to an id it made up: that of a new machine, or a new
+one of a machine known here, before that one logged in with it. That lets nobody in
+who does not hold the key, but the real one then goes by the wrong name here, or by its old key: take the unknown
 machine out with <code>imkr hosts rm</code> (taking out the real one alone leaves that line, and with it its
 key, in place) and pair the real one with a new key (on it, remove
 <code>~/.ssh/imkr-&lt;machine id&gt;</code> and its <code>.pub</code>, then <code>imkr hosts key</code>).

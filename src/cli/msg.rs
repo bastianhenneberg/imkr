@@ -6,6 +6,7 @@ use anyhow::{Context, Result, bail};
 
 use crate::client;
 use crate::layout::PaneId;
+use crate::plain::print_row;
 use crate::protocol::{self, Request};
 
 use super::msg_wait::{self, Outcome};
@@ -325,12 +326,14 @@ fn msg_elsewhere(
                 text,
                 from,
                 at: crate::persist::now(),
+                returned: None,
             })?;
             // Said as the success it is: agents read "failed" in an ssh
             // error first and gave up on a message that did arrive.
             let queued = format!(
                 "queued for {to}: {machine} picks it up from here within a minute while its \
-                 imkr runs, nothing more to do (no direct way there: {})",
+                 imkr runs, nothing more to do; if it cannot be delivered there, `imkr outbox` \
+                 says so (no direct way there: {})",
                 e.to_string().lines().last().unwrap_or("").trim()
             );
             tell(wait, &queued);
@@ -488,34 +491,36 @@ fn confirm_arrival(socket: &std::path::Path, pane: PaneId, seq: u64, wait: bool)
 }
 
 /// `imkr outbox`: the messages waiting here for machines out of reach;
-/// `imkr outbox take MACHINE` hands that machine its own, as JSON.
+/// and those that came back from there undelivered; `imkr outbox take MACHINE`
+/// hands that machine its own, as JSON.
 pub fn outbox(args: &[String]) -> Result<()> {
     match args {
         [cmd, machine] if cmd == "take" => {
             println!("{}", serde_json::to_string(&client::take_outbox(machine))?);
             Ok(())
         }
+        // From the machine that picked it up, the message on stdin.
+        [cmd] if cmd == "returned" => client::take_back(serde_json::from_reader(std::io::stdin())?),
         [] => {
-            let dir = crate::persist::state_dir()?.join("outbox");
-            let mut count = 0;
-            for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-                let Some(message) = std::fs::read_to_string(entry.path())
-                    .ok()
-                    .and_then(|t| serde_json::from_str::<client::OutboxMessage>(&t).ok())
-                else {
-                    continue;
-                };
-                count += 1;
-                println!(
-                    "for {}:{}/{} from {}: {}",
+            let messages = client::outbox();
+            for (_, message) in &messages {
+                let to = format!(
+                    "{}:{}/{} from {}: {}",
                     message.machine,
                     message.session.as_deref().unwrap_or("default"),
                     message.who,
                     message.from,
                     message.text.lines().next().unwrap_or("")
                 );
+                match &message.returned {
+                    Some(why) => {
+                        print_row!("came back, for {to}");
+                        print_row!("  {why}");
+                    }
+                    None => print_row!("for {to}"),
+                }
             }
-            if count == 0 {
+            if messages.is_empty() {
                 println!("the outbox is empty");
             }
             Ok(())

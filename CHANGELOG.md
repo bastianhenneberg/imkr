@@ -30,7 +30,12 @@
   `--from` out, by calling itself by this machine's name, or from a pane of a session it had started
   here. Its messages now count as that machine's user's, or as nobody's.
 - A machine this one asks for messages could hand over one in the name of any user, this machine's
-  included (#2076). Such a message is no longer delivered; `imkr mail` shows it with the reason.
+  included (#2076). It now counts as that of the user there, under the name you reach the machine by.
+- A message that another machine picked up from the outbox and could not deliver was gone, while its
+  sender had read "nothing more to do". It now comes back: `imkr outbox` shows it with the reason, and
+  the sender's pane or sessions say so. Both machines need this version.
+- A machine installed anew could not be paired under its old name, not even after `imkr hosts rm`. Now
+  it can once the old one is out. A name that another machine has here is refused in any spelling.
 - A `config.toml` that cannot be read, such as one that is not UTF-8, passed for no config at all, and the
   next change in the settings menu wrote the defaults over it (#2077). imkr now says so and never
   saves over such a file; reloading it keeps the settings that apply. `imkr account add`, `rename`,

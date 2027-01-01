@@ -16,6 +16,7 @@ mod inflow;
 mod input;
 mod lifecycle;
 mod mail;
+pub(crate) use mail::sender_place;
 mod mail_kept;
 mod marks;
 mod menus;

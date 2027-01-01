@@ -133,8 +133,9 @@ bar when it starts or reloads the config, and above the settings (`Ctrl+B` `,`).
 exits with an error while there are any.
 
 A file that cannot be read at all (not UTF-8, no permission), or is ignored as a whole because too
-much in it is broken, is said the same way. imkr then starts with the defaults, or keeps the settings
-it has if it was running, and saves nothing over the file: a change in the settings menu applies, but
+much in it is broken, is said the same way. imkr then starts with the defaults. A session that was running
+keeps the settings it has; commands and `imkr remote` do not know those, so this machine goes by its host
+name until the file is repaired. Nothing is saved over the file: a change in the settings menu applies, but
 says *not saved*. Repair the file, then reload it with `Ctrl+B` `R`. The list of accounts is
 protected too: `imkr account add`, `rename`, `rm` and `default` stop with the reason.
 
