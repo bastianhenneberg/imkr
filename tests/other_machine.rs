@@ -245,6 +245,32 @@ fn a_linked_config_beside_an_older_imkr_is_left_alone() {
     assert!(sent(&["settings", "export", "--links"]));
 }
 
+/// What the other machine left out is not among what a sync says went there.
+#[test]
+fn a_sync_counts_only_what_the_other_machine_took() {
+    let theirs = "[{\"path\":\"config.toml\",\"text\":\"images = true\\n\",\"modified\":1}]";
+    let world = World::new(
+        "counts",
+        &format!(
+            "case \"$asked\" in\n*export*) cat <<'E'\n{theirs}\nE\n;;\n\
+             *import*) printf 'templates/plain.toml\\nleft out push, plugins/mine.toml: why\\n';;\nesac"
+        ),
+    );
+    world.write_config("[push]\nntfy = \"https://ntfy.sh/mine\"\n");
+    for (file, text) in [
+        ("plugins/mine.toml", "command = \"true\"\n"),
+        ("templates/plain.toml", "[[window]]\nname = \"two\"\n"),
+    ] {
+        let file = world.dir.join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+    let synced = world.imkr(&["settings", "sync", "far", "--yes"]);
+    let said = String::from_utf8_lossy(&synced.stdout).into_owned();
+    assert!(said.contains("left out push, plugins/mine.toml"), "{said}");
+    assert!(said.contains("1 came here, 1 went there"), "{said}");
+}
+
 /// #2069, without giving up #2065: a machine let in through the gate is
 /// heard after a rename, always under the name its login stands for, and
 /// its user's word goes no further than this machine.

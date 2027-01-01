@@ -40,6 +40,8 @@
   that it cannot see the line, or that what the status line shows stood in it.
 - `imkr spawn` no longer says that a briefing was typed in when it was held back, and no longer
   advises to send an Enter then. It says that the briefing waits, and where to see why.
+- `imkr settings sync` writes a config only if a setting in it changes, so your comments in it stay, and
+  counts as sent only what the other machine took.
 - `imkr settings sync` takes a config with nothing in it for a missing one (#2093): it gets the settings of
   the other machine back instead of taking them out there. The same goes for one in which a setting was
   saved since: it says only what was set, not every default, and its first line says why. An empty
@@ -94,6 +96,9 @@
     By itself it now brings only settings about how imkr looks and what its keys do, layouts, and templates
     without commands. So a change to `[push]`, `[[hooks]]`, `[agent_commands]`, `[worktree]`, plugins and the
     like reaches a paired machine only when you start the sync there. The sync names what it left out.
+    **Update all your machines before the next `imkr settings sync`.** One still on 0.21.229 or older does
+    not know that something was left out: its second sync takes your old values for newer ones, and its own
+    are gone (they are in `.sync-backup`).
   - **Changed:** a hive it brought could name a third machine, which this one connected to when you restored
     the hive. `imkr hive restore` and `hive switch` now ask before they connect to a machine not known
     here. Without a terminal, and from `Ctrl+B H`, it is left alone and named.

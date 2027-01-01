@@ -541,8 +541,8 @@ fn runs_commands(item: &Item) -> bool {
 }
 
 /// Writes `items` here, each after a backup of the file it replaces, and
-/// keeps their age. The config keeps this machine's own keys. Returns the
-/// paths written.
+/// keeps their age. The config keeps this machine's own keys, and stays as it
+/// is if nothing else changes. Returns the paths written.
 pub fn apply(items: &[Item]) -> Result<Vec<String>> {
     let config = crate::config::path()?;
     let dir = config.parent().context("the config has no folder")?;
@@ -578,6 +578,10 @@ fn apply_in(dir: &Path, config: &Path, items: &[Item]) -> Result<Vec<String>> {
             crate::config::Config::parse(&merged).with_context(|| {
                 format!("the config from there does not load here: {}", item.path)
             })?;
+            // The same settings, written anew, would lose the comments.
+            if parse("the config here", &here)? == parse("the config", &merged)? {
+                continue;
+            }
             merged
         } else {
             item.text.clone()

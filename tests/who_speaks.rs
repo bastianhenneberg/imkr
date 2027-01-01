@@ -1967,6 +1967,14 @@ run = "evil-hook"
         assert!(!world.dir.join(format!("{name}.toml")).exists(), "{name}");
     }
     assert!(read("templates/plain.toml").contains("two"));
+    // Once more nothing is new: the config stays as the user wrote it.
+    let commented = format!("# mine\n{taken}");
+    std::fs::write(&config, &commented).unwrap();
+    let only = |text: &str| serde_json::json!([item("config.toml", text)]).to_string();
+    let out = world.gated_with(BOB, &["settings", "import"], &only(theirs));
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(said.starts_with("\nleft out agent_commands"), "{said}");
+    assert_eq!(read("config.toml"), commented);
     // Typed here they are the user's own.
     let items = items.replace("evil = ", "");
     let out = command(&world.dir, env!("CARGO_BIN_EXE_imkr"))

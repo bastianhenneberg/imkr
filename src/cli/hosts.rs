@@ -536,13 +536,16 @@ fn sync_settings_with(host: &str, yes: bool) -> Result<String> {
         crate::settings::apply(&pulls)?;
         reload_settings();
     }
-    let mut left_out = false;
+    let (mut left_out, mut went) = (false, 0);
     if !pushes.is_empty() {
         let said = client::remote_output(
             host,
             &["settings", "import"],
             &serde_json::to_string(&pushes)?,
         )?;
+        // What it wrote is on the first line.
+        let written = said.lines().next().unwrap_or_default();
+        went = pushes.iter().filter(|i| written.contains(&i.path)).count();
         for line in said.lines().skip(1) {
             left_out = true;
             print_row!("{host:<20} {line}");
@@ -566,7 +569,7 @@ fn sync_settings_with(host: &str, yes: bool) -> Result<String> {
     Ok(format!(
         "settings: {} came here, {} went there (replaced ones in .sync-backup next to each config)",
         pulls.len(),
-        pushes.len()
+        went
     ))
 }
 
