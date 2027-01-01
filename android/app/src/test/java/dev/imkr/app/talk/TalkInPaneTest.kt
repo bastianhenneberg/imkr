@@ -4,6 +4,7 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
@@ -19,7 +20,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performFirstLinkClick
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.text.TextLayoutResult
 import dev.imkr.app.SPLIT
 import dev.imkr.app.pane.DIRECT_TAG
 import dev.imkr.app.pane.PaneActions
@@ -30,12 +33,14 @@ import dev.imkr.app.pane.Typed
 import dev.imkr.app.paneActions
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.GraphicsMode
 import uniffi.imkr_mobile.AgentState
 import uniffi.imkr_mobile.AskKind
 import uniffi.imkr_mobile.TalkAsk
@@ -177,13 +182,20 @@ class TalkInPaneTest {
         compose.onNodeWithText(ADDRESS).assertDoesNotExist()
     }
 
+    /** With real letters: without, each is a pixel wide, and lines break nowhere. */
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
     @Test
     fun `no command in a plan runs out of sight`() {
         val plan = listOf(TextBlock.Code("make" + " ".repeat(200) + "&& rm -r build"))
         show(TalkUiState(talk(asks = TalkAsk("p", AskKind.PLAN, "", "", "", plan, emptyList(), 0uL))))
         val sideways = SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange)
         compose.onNode(hasText("rm -r build", substring = true) and sideways).assertDoesNotExist()
-        compose.onNodeWithText("rm -r build", substring = true).assertIsDisplayed()
+        val command = compose.onNodeWithText("rm -r build", substring = true).assertIsDisplayed()
+        val drawn = mutableListOf<TextLayoutResult>()
+        command.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { layout -> assertTrue(layout(drawn)) }
+        val text = drawn.single()
+        val last = text.getBoundingBox(text.layoutInput.text.lastIndex)
+        assertTrue("in sight to its last letter", last.right <= text.size.width && last.bottom <= text.size.height)
     }
 
     private companion object {

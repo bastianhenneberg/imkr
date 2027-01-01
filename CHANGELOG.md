@@ -80,7 +80,9 @@
   what the agent did in one line that unfolds to each step, its command, result and changed lines,
   and the whole of what it waits for. The terminal stays what a pane opens with; the choice is kept
   for each pane. Needs this version of imkr on the machine too; an older one says so and offers the
-  terminal.
+  terminal. While the agent waits for an answer, its dialog shows in the terminal only and no key
+  goes to the pane from the conversation; scrolled up, a line says what waits. A link in an agent's
+  words, here and in the answers, shows its address before it opens.
 - `GET /api/conversation` and `/api/conversation/live` take `brief=1` for the apps: without tool
   results and changed lines, at most 60 entries at once; `entry=N` gives one of them whole.
 - Several Codex at once report for the right pane (#2079). Since 0.175 they share a background
