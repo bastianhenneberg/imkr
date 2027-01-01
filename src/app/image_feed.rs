@@ -28,6 +28,8 @@ const SAY_AFTER: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
 pub(super) struct ImageFeed {
+    /// No images are shown: the setting is off, or the terminal cannot.
+    off: bool,
     /// The terminal is to drop all it has, and what it was being sent.
     reset: bool,
     /// Every image the panes keep is to be queued again.
@@ -68,9 +70,22 @@ impl ImageFeed {
         };
     }
 
+    /// Shows images or not. Off, the terminal loses those it has, and the
+    /// rest of one is not sent on; on again, every image comes again.
+    pub(super) fn turn(&mut self, on: bool) {
+        if self.off == on {
+            self.wanted.clear();
+            self.restart();
+            self.off = !on;
+        }
+    }
+
     /// Takes in what the panes have now. For every client at every frame,
     /// also one that is not drawn for: what is new is told only once.
     pub(super) fn take_in(&mut self, now: &ImagesNow) {
+        if self.off {
+            return;
+        }
         if std::mem::take(&mut self.refill) {
             self.queue = now.kept.iter().cloned().collect();
             return;

@@ -2586,6 +2586,50 @@ mod tests {
         assert_eq!(app.clients.len(), 1);
     }
 
+    /// The setting off takes effect at once, also for an image on its way,
+    /// and on again every image comes.
+    #[test]
+    fn with_images_turned_off_the_rest_of_one_is_not_sent() {
+        use crate::protocol::{ClientMsg, ServerMsg};
+        let (mut app, mut far_end) = confirming("image-off");
+        shows_large_image(&app, 0, 1 << 20);
+        // Confirms until nothing more comes; what came.
+        let mut all = |app: &mut App| {
+            let (mut sent, mut idle) = (String::new(), 0);
+            while idle < 2 {
+                let messages = messages_to(&mut far_end);
+                idle = if messages.is_empty() { idle + 1 } else { 0 };
+                sent += &output(&messages);
+                for msg in messages {
+                    if let ServerMsg::Mark(mark) = msg {
+                        app.handle(super::AppEvent::ClientMsg(1, ClientMsg::Marked(mark)));
+                    }
+                }
+            }
+            sent
+        };
+        app.render(true);
+        app.config.images = false;
+        app.render(true);
+        let sent = all(&mut app);
+        assert!(
+            sent.contains("m=1") && !waits_for_more(&sent),
+            "{}",
+            sent.len()
+        );
+        assert!(sent.len() < 64 << 10, "{} bytes", sent.len());
+        app.render(true);
+        assert!(!all(&mut app).contains("\x1b_G"), "said again");
+        app.config.images = true;
+        app.render(true);
+        let sent = all(&mut app);
+        assert!(
+            sent.len() > 1 << 20 && sent.contains("a=p,"),
+            "{} bytes",
+            sent.len()
+        );
+    }
+
     /// Confirming is enough for the next part: it needs no new frame.
     #[test]
     fn an_image_arrives_whole_at_a_client_that_confirms_its_parts() {

@@ -1323,6 +1323,7 @@ impl App {
         let images = self.images_now();
         // Also for those that get no frame now.
         for client in &mut clients {
+            client.images.turn(graphics && client.caps.graphics);
             client.images.take_in(&images);
         }
         let before = clients.len();
