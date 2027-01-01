@@ -82,7 +82,11 @@
   for each pane. Needs this version of imkr on the machine too; an older one says so and offers the
   terminal. While the agent waits for an answer, its dialog shows in the terminal only and no key
   goes to the pane from the conversation, which the machine checks as well, for the moment a
-  dialog comes up; scrolled up, a line says what waits. A link in an agent's
+  dialog comes up. Nor does it type from there where it does not see the agent's input line: in a pane
+  of a few rows, and with every agent but Claude Code and Codex, whose line and dialogs imkr does not
+  know. That goes from the terminal. **Update imkr on your machines before
+  the app:** the machine the phone is paired with ignores this check while its imkr is older, one
+  behind it types nothing and says it is too old. Scrolled up, a line says what waits. A link in an agent's
   words, here and in the answers, shows its address before it opens.
 - `GET /api/conversation` and `/api/conversation/live` take `brief=1` for the apps: without tool
   results and changed lines, at most 60 entries at once; `entry=N` gives one of them whole.

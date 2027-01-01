@@ -1173,17 +1173,26 @@ impl App {
     }
 
     /// Refuses `what`, typed by `from` where the agent's screen is not seen,
-    /// while the agent in `pane` waits: its dialog would take it.
+    /// unless it goes into the input line of the agent in `pane`. While that
+    /// waits, its dialog would take it. And where no input line is in sight,
+    /// there can be a dialog imkr does not know, or one the pane is too low
+    /// to show.
     fn refuse_unseen_dialog(
         &mut self,
         pane: PaneId,
         from: Option<&str>,
         what: &str,
     ) -> Result<(), String> {
-        if !self.waits(pane) {
+        let why = if self.waits(pane) {
+            format!("pane {pane} waits for an answer in its terminal, nothing was typed")
+        } else if self.hides_its_input_line(pane) {
+            format!(
+                "imkr does not see the input line of the agent in pane {pane}, \
+                 so nothing was typed: look at its terminal"
+            )
+        } else {
             return Ok(());
-        }
-        let why = format!("pane {pane} waits for an answer in its terminal, nothing was typed");
+        };
         self.note_what(
             pane,
             from.unwrap_or(UNKNOWN_SENDER),

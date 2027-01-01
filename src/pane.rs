@@ -172,13 +172,14 @@ pub fn input_box(screen: &crate::term::Parser) -> Option<String> {
     input_box_in(&screen_rows(screen, true)).map(|(_, _, written)| written)
 }
 
-/// Each row of `screen` as written, dim cells as blanks when `dim_blank`.
+/// Each row of `screen` as its program has written it, also while the user
+/// has scrolled up. Dim cells are blanks when `dim_blank`.
 fn screen_rows(screen: &crate::term::Parser, dim_blank: bool) -> Vec<String> {
     let (rows, cols) = screen.size();
     (0..rows)
         .map(|row| {
             (0..cols)
-                .filter_map(|col| screen.cell(row, col))
+                .filter_map(|col| screen.live_cell(row, col))
                 .filter(|cell| !cell.is_wide_continuation())
                 .map(|cell| {
                     if dim_blank && cell.dim() {

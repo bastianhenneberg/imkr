@@ -318,6 +318,14 @@ impl Parser {
         ))
     }
 
+    /// The cell at `row`, `col` of what the program shows now, however far
+    /// the user has scrolled up.
+    pub fn live_cell(&self, row: u16, col: u16) -> Option<Cell<'_>> {
+        let (rows, cols) = self.size();
+        (row < rows && col < cols)
+            .then(|| Cell(&self.term.grid()[Line(i32::from(row))][Column(usize::from(col))]))
+    }
+
     /// The cursor as (row, column) on the screen, not the view.
     #[expect(
         clippy::cast_possible_truncation,

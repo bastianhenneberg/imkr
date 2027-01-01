@@ -871,7 +871,10 @@ const CODEX_STATUS_ROWS: usize = 4;
 /// must keep the conservative hold, and must never cause an extra Enter.
 fn codex_composer(screen: &crate::term::Parser) -> Option<String> {
     let (_, cols) = screen.size();
-    let mut rows: Vec<_> = screen.rows(0, cols).collect();
+    let mut rows: Vec<_> = screen
+        .live_rows()
+        .map(|(row, _)| row.trim_end().to_owned())
+        .collect();
     // In a fresh Codex the pane is not full: nothing stands below its
     // status block yet.
     let written = rows.iter().rposition(|r| !r.trim().is_empty())?;
@@ -921,7 +924,7 @@ fn codex_composer(screen: &crate::term::Parser) -> Option<String> {
         && (start..end).all(|row| {
             (if row == start { 2 } else { 0 }..cols).all(|col| {
                 screen
-                    .cell(sat_u16(row), col)
+                    .live_cell(sat_u16(row), col)
                     .is_none_or(|cell| cell.contents().trim().is_empty() || cell.dim())
             })
         });
@@ -2131,6 +2134,15 @@ mod tests {
             input_standing(None, Some("codex"), &empty).as_deref(),
             Some("")
         );
+        // Also while the user has scrolled up in its pane.
+        let mut scrolled = crate::term::Parser::new(24, 100, 100);
+        scrolled.process("before\r\n".repeat(60).as_bytes());
+        scrolled.process("\x1b[2J\x1b[H› a draft\r\n\r\n  GPT-6\r\n  ? for shortcuts".as_bytes());
+        scrolled.process(b"\x1b[1;3H");
+        scrolled.set_scrollback(30);
+        assert!(scrolled.rows(0, 6).all(|row| row == "before"));
+        let seen = input_standing(None, Some("codex"), &scrolled);
+        assert_eq!(seen.as_deref(), Some("a draft"));
         let mut dialog = codex_screen("old", "earlier answer");
         dialog.process(b"\x1b[2J\x1b[Hnew shell after restart");
         assert_eq!(input_standing(None, Some("codex"), &dialog), None);

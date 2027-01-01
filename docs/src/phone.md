@@ -161,6 +161,7 @@ GET  /api/state/live                   (Server-Sent Events)
 POST /api/send   {"session", "pane", "text", "enter", "host"?}   Authorization: Bearer <token>
 POST /api/keys   {"session", "pane", "keys": ["esc", "ctrl-c", …], "host"?}
                  both with "no_dialog": true from a conversation: refused (409) while the agent waits
+                 or its input line is not in sight; an imkr older than this ignores it
 POST /api/read   {"session", "pane", "lines"?, "host"?, "fit"?: {"cols", "rows"}, "styled"?, "as_shown"?}
               →  {"text": "…", "styles"?: [[[start, end, fg, bg, attrs], …], …], "cursor"?: [line, chars] | null, "screen"?: line}
 GET  /api/watch?session=S&pane=N[&host=H][&lines=N][&cols=C&rows=R][&as_shown=1]   (Server-Sent Events)
@@ -576,7 +577,11 @@ changes neither the place nor what you unfolded. The field and the keys below ty
 ever, except while the agent waits for an answer or the conversation is not up to date: its dialog
 shows in the terminal only, and a key must not answer what you do not see. The machine holds to
 that too: should a dialog come up just as you type in the conversation, it types nothing and the app
-says so. While the conversation shows, the terminal is not read and has
+says so. The same where it does not see the agent's input line: a pane of a few rows can hide a
+dialog, and of agents other than Claude Code and Codex (pi, aider, opencode, Gemini) imkr knows neither
+the line nor the dialogs. The terminal types there. This check
+needs the new imkr on the machine the phone is paired with: an older one ignores it, so update the
+machines before the app. An older one behind it types nothing and the app says that it is too old. While the conversation shows, the terminal is not read and has
 its own size back, so there is no *Phone size* then. An agent without a transcript shows the last
 words on its screen, and the view says so; a machine whose imkr is too old to tell a conversation
 says that and offers the terminal. Like the terminal it is kept out of screenshots and the recent

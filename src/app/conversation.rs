@@ -4,11 +4,11 @@ use std::thread;
 
 use anyhow::Result;
 
-use super::{App, ClientId, INBOX_LINES};
+use super::{App, ClientId, INBOX_LINES, input_standing};
 use crate::agent::{self, AgentState};
 use crate::conversation::{self, Answer, Asks, Page, Query, Room, Shown, Source};
 use crate::layout::PaneId;
-use crate::pane::Pane;
+use crate::pane::{Pane, input_box};
 use crate::plain;
 
 impl App {
@@ -19,6 +19,20 @@ impl App {
             return false;
         };
         at_its_dialog(asked, self.shown_state(pane)).0 == Some(AgentState::Blocked)
+    }
+
+    /// Whether an agent runs in `pane` and its input line is not in sight.
+    /// What a shell marked there before does not count as one.
+    pub(super) fn hides_its_input_line(&self, pane: PaneId) -> bool {
+        let Some(p) = self.panes.get(&pane) else {
+            return false;
+        };
+        if self.shown_state(pane).is_none() {
+            return false;
+        }
+        let program = p.program();
+        let screen = p.screen();
+        input_standing(input_box(&screen), program.as_deref(), &screen).is_none()
     }
 
     /// Answers connection `id` with the part of the conversation in pane
@@ -504,6 +518,28 @@ mod tests {
         }
     }
 
+    /// Types a text and a key into pane 7, from a conversation if `no_dialog`.
+    fn typed(app: &mut App, no_dialog: bool) -> [Result<(), String>; 2] {
+        let text = app.request(Request::Send {
+            pane: 7,
+            text: "1".into(),
+            enter: false,
+            guard: false,
+            clear: false,
+            no_rights: false,
+            no_dialog,
+            from: None,
+        });
+        let key = app.request(Request::Keys {
+            pane: 7,
+            keys: vec!["enter".into()],
+            from: None,
+            for_the_user: true,
+            no_dialog,
+        });
+        [text, key].map(|reply| reply.map(drop))
+    }
+
     /// What is typed in a conversation does not answer the dialog that came
     /// up meanwhile; from the terminal, where it is seen, it does.
     #[test]
@@ -514,26 +550,6 @@ mod tests {
             .insert(7, blocked_on(bash(command), &dialog(command)));
         // The hooks say that it works: the screen decides.
         app.agents.insert(7, (AgentState::Working, Instant::now()));
-        let typed = |app: &mut App, no_dialog| {
-            let text = app.request(Request::Send {
-                pane: 7,
-                text: "1".into(),
-                enter: false,
-                guard: false,
-                clear: false,
-                no_rights: false,
-                no_dialog,
-                from: None,
-            });
-            let key = app.request(Request::Keys {
-                pane: 7,
-                keys: vec!["enter".into()],
-                from: None,
-                for_the_user: true,
-                no_dialog,
-            });
-            [text, key].map(|reply| reply.map(drop))
-        };
         for refused in typed(&mut app, true) {
             let why = refused.unwrap_err();
             assert!(why.contains("waits for an answer"), "{why}");
@@ -546,10 +562,37 @@ mod tests {
         let refused = |text: &str| (MailWhat::Refused, text.to_owned());
         assert_eq!(logged, [refused("1"), refused("[enter]")]);
         assert_eq!(typed(&mut app, false), [Ok(()), Ok(())]);
-        // Nothing waits: it goes, as it does into a shell.
+        // Nothing waits: it goes, also while somebody has scrolled up there.
+        let line = "─".repeat(40);
         let pane = app.panes.get_mut(&7).unwrap();
-        pane.show(b"\x1b[2J\x1b[H* Working");
+        pane.resize(24, 60).unwrap();
+        pane.show("said\r\n".repeat(60).as_bytes());
+        pane.show(format!("* Working\r\n{line}\r\n❯ \r\n{line}").as_bytes());
         assert_eq!(typed(&mut app, true), [Ok(()), Ok(())]);
+        app.panes.get_mut(&7).unwrap().scroll_to(30);
+        assert_eq!(typed(&mut app, true), [Ok(()), Ok(())]);
+    }
+
+    /// A question of an MCP server in Claude Code 2.1.357, in a pane of 8
+    /// rows: nothing there tells a dialog, and its hook comes seconds later.
+    #[test]
+    fn nothing_typed_in_a_conversation_goes_where_no_input_line_is_seen() {
+        let (mut app, _events) = App::for_test();
+        let low = include_str!("../fixtures/claude-2.1.357/mcp-30x8.txt");
+        let mut pane = blocked_on(bash("x"), b"");
+        pane.resize(8, 30).unwrap();
+        pane.show(format!("\x1b[2J\x1b[H{}", low.trim_end().replace('\n', "\r\n")).as_bytes());
+        app.panes.insert(7, pane);
+        app.agents.insert(7, (AgentState::Working, Instant::now()));
+        assert!(!app.waits(7));
+        for refused in typed(&mut app, true) {
+            let why = refused.unwrap_err();
+            assert!(why.contains("does not see the input line"), "{why}");
+        }
+        assert!(app.mail_log.iter().all(|n| n.what == MailWhat::Refused));
+        assert_eq!(app.mail_log.len(), 2);
+        // The terminal view types there, and a shell has no such line.
+        assert_eq!(typed(&mut app, false), [Ok(()), Ok(())]);
         app.agents.clear();
         assert_eq!(typed(&mut app, true), [Ok(()), Ok(())]);
     }
