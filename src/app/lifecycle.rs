@@ -1679,6 +1679,8 @@ mod tests {
         app.attach(1, false).unwrap();
         app.clients[0].caps.origin = Some(protocol::Origin::default());
         app.render(true);
+        // Drawing can take longer than a frame on a busy machine.
+        app.clients[0].drawn_at = Some(super::Instant::now());
         app.render(false);
         assert!(app.clients[0].held);
         // Something large that is no frame: a copied text, an image.

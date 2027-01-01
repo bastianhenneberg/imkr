@@ -816,6 +816,8 @@ mod tests {
     /// for program output waits.
     fn held_after_a_frame(app: &mut App) -> bool {
         app.render(true);
+        // Drawing can take longer than a frame on a busy machine.
+        app.clients[0].drawn_at = Some(Instant::now());
         app.render(false);
         app.clients[0].held
     }

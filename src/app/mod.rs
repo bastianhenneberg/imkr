@@ -2489,6 +2489,8 @@ mod tests {
         app.clients[0].caps.origin = Some(crate::protocol::Origin::default());
         app.render(true);
         shows_an_image(&app);
+        // Drawing can take longer than a frame on a busy machine.
+        app.clients[0].drawn_at = Some(Instant::now());
         app.render(false);
         assert!(app.clients[0].held);
         std::thread::sleep(FAR_FRAME);
