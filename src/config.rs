@@ -934,7 +934,8 @@ impl Config {
 /// the way leaves the old one, never an empty one, which reads like a config
 /// whose settings were all taken out (#2093). A link into the user's dotfiles
 /// stays a link, and the file keeps its mode and group. One that may not be
-/// written is an error, as the rename alone would not ask.
+/// written is an error, as the rename alone would not ask; one that may, in a
+/// folder that may not, is written as it stands.
 pub fn replace(path: &Path, text: &str) -> Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
@@ -943,8 +944,7 @@ pub fn replace(path: &Path, text: &str) -> Result<()> {
 }
 
 fn replace_file(path: &Path, text: &str) -> std::io::Result<()> {
-    use std::io::{ErrorKind, Write};
-    use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt, fchown};
+    use std::io::ErrorKind;
 
     let target = fs::canonicalize(path).unwrap_or_else(|_| match fs::read_link(path) {
         // A link to a file that is not there yet.
@@ -960,6 +960,29 @@ fn replace_file(path: &Path, text: &str) -> std::io::Result<()> {
     if old.as_ref().is_some_and(|m| !m.is_file()) {
         return fs::write(&target, text);
     }
+    match replace_beside(&target, old.as_ref(), text) {
+        // Mounted by itself, into a container say, it cannot be replaced, nor
+        // can it in a folder of somebody else's.
+        Err(e)
+            if old.is_some()
+                && matches!(
+                    e.kind(),
+                    ErrorKind::ResourceBusy
+                        | ErrorKind::PermissionDenied
+                        | ErrorKind::ReadOnlyFilesystem
+                ) =>
+        {
+            fs::write(&target, text)
+        }
+        written => written,
+    }
+}
+
+/// Puts a new file with `text` in the place of `target`, which was `old`.
+fn replace_beside(target: &Path, old: Option<&fs::Metadata>, text: &str) -> std::io::Result<()> {
+    use std::io::{ErrorKind, Write};
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt, fchown};
+
     let name = target.file_name().unwrap_or_default().to_string_lossy();
     // Never into a file that is there: every session writes the same config,
     // and one cut off may have left its own.
@@ -978,7 +1001,7 @@ fn replace_file(path: &Path, text: &str) -> std::io::Result<()> {
         })
         .unwrap_or_else(|| Err(ErrorKind::AlreadyExists.into()))?;
     let written = (|| {
-        if let Some(old) = &old {
+        if let Some(old) = old {
             let same_group =
                 file.metadata()?.gid() == old.gid() || fchown(&file, None, Some(old.gid())).is_ok();
             // What the old group might read is not for another one.
@@ -987,16 +1010,12 @@ fn replace_file(path: &Path, text: &str) -> std::io::Result<()> {
         }
         file.write_all(text.as_bytes())?;
         file.sync_all()?;
-        fs::rename(&part, &target)
+        fs::rename(&part, target)
     })();
     if written.is_err() {
         let _ = fs::remove_file(&part);
     }
-    match written {
-        // Mounted by itself, into a container say, it cannot be replaced.
-        Err(e) if e.kind() == ErrorKind::ResourceBusy => fs::write(&target, text),
-        written => written,
-    }
+    written
 }
 
 /// The text of the config file at `path`, `None` if there is none. One that
@@ -1488,6 +1507,33 @@ mod tests {
                 .collect();
             assert!(left.is_empty(), "{left:?}");
         }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// #2093: in a container or in somebody else's dotfiles the file may be
+    /// writable and its folder not; no setting could be saved there.
+    #[test]
+    fn a_config_is_written_in_a_folder_that_is_not() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let dir = crate::testdir::root().join("config-folder-guarded");
+        let folder = dir.join("dotfiles");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&folder).unwrap();
+        let (kept, link) = (folder.join("imkr.toml"), dir.join("config.toml"));
+        fs::write(&kept, "theme = \"old\"\n").unwrap();
+        symlink(&kept, &link).unwrap();
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
+        let root = fs::write(folder.join("probe"), "").is_ok();
+
+        let written = [(&kept, "a = 1\n"), (&link, "a = 2\n")].map(|(path, text)| {
+            let done = replace(path, text).map_err(|e| format!("{e:#}"));
+            (done, fs::read_to_string(&kept).unwrap() == text)
+        });
+        let new = replace(&folder.join("new.toml"), "a = 3\n");
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(written, [(Ok(()), true), (Ok(()), true)]);
+        assert!(root || new.is_err());
         let _ = fs::remove_dir_all(&dir);
     }
 
