@@ -86,7 +86,8 @@ while True:
 
 
 def box(written='', above='● Ready'):
-    line = '─' * 60
+    # A pane that nobody looks at is 42 wide; a line that wraps there is no frame.
+    line = '─' * 36
     return f'{above}\n\n{line}\n❯ {written}\n{line}\n  ? for shortcuts'
 
 

@@ -69,6 +69,7 @@ FAKE = patched(FAKE, "    transcript.append(f'● ERGEBNIS-{len(turns)} fertig')
                "        transcript.append('● API Error: overloaded'); draw(); save()\n"
                "        hook('failed', 'StopFailure', error='overloaded'); return\n"
                "    if 'ASK' in working_on:\n"
+               "        global asking; asking = True\n"
                "        transcript.append('● May I push the branch?'); draw(); save()\n"
                "        hook('blocked', 'Notification'); return\n"
                "    answer = f'ANTWORT-{len(turns)} auf {working_on.split()[-1]}'\n"
