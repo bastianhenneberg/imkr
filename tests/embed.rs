@@ -2,6 +2,7 @@
 //! desktop app does: no terminal, a server started from the `imkr` it names,
 //! and a process that goes on after the client ended.
 
+use std::cell::Cell;
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -26,6 +27,11 @@ struct Window {
     doing: Mutex<Option<Sender<Event>>>,
     done: Mutex<Receiver<Event>>,
     size: Mutex<(u16, u16)>,
+    /// Where an updated program would start over, as last told.
+    place: Mutex<String>,
+    /// What its user answers; with none, there is nobody to ask.
+    answer: Option<&'static str>,
+    asked: Mutex<String>,
     /// It cannot be drawn on any more.
     broken: AtomicBool,
     /// What was called on it, in order.
@@ -34,12 +40,19 @@ struct Window {
 
 impl Window {
     fn new() -> Arc<Self> {
+        Window::answering(None)
+    }
+
+    fn answering(answer: Option<&'static str>) -> Arc<Self> {
         let (doing, done) = channel();
         Arc::new(Window {
             shown: Mutex::default(),
             doing: Mutex::new(Some(doing)),
             done: Mutex::new(done),
             size: Mutex::new((100, 30)),
+            place: Mutex::default(),
+            answer,
+            asked: Mutex::default(),
             broken: AtomicBool::new(false),
             calls: Mutex::default(),
         })
@@ -123,11 +136,17 @@ impl Surface for Window {
     }
 
     fn can_ask(&self) -> bool {
-        false
+        self.answer.is_some()
     }
 
-    fn ask(&self, _question: &str) -> io::Result<Option<String>> {
-        panic!("asked a user who is not there")
+    fn ask(&self, question: &str) -> io::Result<Option<String>> {
+        let answer = self.answer.expect("asked a user who is not there");
+        question.clone_into(&mut self.asked.lock().unwrap());
+        Ok(Some(answer.to_owned()))
+    }
+
+    fn follow_update(&self, place: &str) {
+        place.clone_into(&mut self.place.lock().unwrap());
     }
 }
 
@@ -246,6 +265,64 @@ fn goes_to_the_last_session() {
     assert_eq!(client.join().unwrap().unwrap(), Ended::Exited);
 }
 
+/// The program, started like plain `imkr`, with the session used last on a
+/// machine out of reach.
+#[test]
+#[ignore = "run as a program of its own by a_machine_out_of_reach_is_said"]
+fn finds_its_last_machine_out_of_reach() {
+    set_own_exe(std::env::var_os(IMKR).unwrap().into());
+    let last = |place: &str| {
+        let state = PathBuf::from(std::env::var_os("XDG_STATE_HOME").unwrap()).join("imkr");
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::write(state.join("last-session"), place).unwrap();
+    };
+    let sessions = || {
+        let listed = imkr(&["ls"]).stdout;
+        String::from_utf8_lossy(&listed).into_owned()
+    };
+
+    // Nothing runs here and nobody is there to ask: no session is made up.
+    last("box:work");
+    let client = show(&Window::new(), true);
+    eventually("the client gave up", || client.is_finished());
+    let why = format!("{:#}", client.join().unwrap().unwrap_err());
+    assert!(
+        why.contains("box") && why.contains("no session runs"),
+        "{why}"
+    );
+    assert!(!sessions().contains("window"), "{}", sessions());
+
+    // A user is told before they name a new one.
+    let first = Window::answering(Some("home\n"));
+    let client = show(&first, true);
+    eventually("the new session is shown", || first.shows("$"));
+    let asked = first.asked.lock().unwrap().clone();
+    let said = asked.find("box").zip(asked.find("Name for a new one"));
+    assert!(said.is_some_and(|(why, name)| why < name), "{asked}");
+    *first.doing.lock().unwrap() = None;
+
+    // With a session here that one is shown, and is where an update of the
+    // program comes back to.
+    last("box:work");
+    let second = Window::new();
+    let other = show(&second, true);
+    let rows = Cell::new(30);
+    eventually("it says why", || {
+        // Drawn anew: only what changed is sent, which can be half a word.
+        rows.set(61 - rows.get());
+        second.resize(100, rows.get());
+        std::thread::sleep(Duration::from_millis(100));
+        second.shows("could not reach")
+    });
+    eventually("an update is looked for", || {
+        !second.place.lock().unwrap().is_empty()
+    });
+    assert_eq!(*second.place.lock().unwrap(), "home");
+    assert!(imkr(&["-s", "home", "kill-server"]).status.success());
+    assert_eq!(client.join().unwrap().unwrap(), Ended::Exited);
+    assert_eq!(other.join().unwrap().unwrap(), Ended::Exited);
+}
+
 /// The program, showing the session of a server that wants it elsewhere.
 #[test]
 #[ignore = "run as a program of its own by a_server_leads_no_client_out_of_its_directory"]
@@ -334,11 +411,17 @@ impl World {
             std::fs::create_dir_all(dir).unwrap();
         }
         std::fs::set_permissions(&run, PermissionsExt::from_mode(0o700)).unwrap();
-        let fake = root.join("bin/notify-send");
-        std::fs::write(&fake, "#!/bin/sh\nexit 0\n").unwrap();
-        std::fs::set_permissions(&fake, PermissionsExt::from_mode(0o755)).unwrap();
         std::fs::write(root.join("config.toml"), "notifications = \"off\"\n").unwrap();
-        World { root, run }
+        let world = World { root, run };
+        world.fake("notify-send", "exit 0");
+        world
+    }
+
+    /// Puts a program `name` that does `script` before the real one.
+    fn fake(&self, name: &str, script: &str) {
+        let fake = self.root.join("bin").join(name);
+        std::fs::write(&fake, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&fake, PermissionsExt::from_mode(0o755)).unwrap();
     }
 
     /// The directory of its sockets, for servers a test makes itself.
@@ -497,6 +580,14 @@ fn a_client_ends_while_its_input_is_stuck() {
 }
 
 #[test]
+fn a_machine_out_of_reach_is_said() {
+    let world = World::new("away");
+    world.fake("ssh", "echo 'No route to host' >&2\nexit 255");
+    let program = world.command(std::env::current_exe().unwrap());
+    run(program, "finds_its_last_machine_out_of_reach");
+}
+
+#[test]
 fn a_host_that_cannot_be_one_is_refused() {
     let world = World::new("host");
     let imkr = |args: &[&str]| {
@@ -523,13 +614,10 @@ fn a_server_leads_no_client_out_of_its_directory() {
     let world = World::new("sent");
     let sockets = world.sockets();
     let called = world.root.join("ssh-called");
-    let ssh = world.root.join("bin/ssh");
-    let script = format!(
-        "#!/bin/sh\necho \"$@\" >> '{}'\nexit 255\n",
-        called.display()
+    world.fake(
+        "ssh",
+        &format!("echo \"$@\" >> '{}'\nexit 255", called.display()),
     );
-    std::fs::write(&ssh, script).unwrap();
-    std::fs::set_permissions(&ssh, PermissionsExt::from_mode(0o755)).unwrap();
 
     let heard = Arc::default();
     let places = ["../victim", "-oProxyCommand=x:work", "box\nevil:work"];

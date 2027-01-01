@@ -617,13 +617,28 @@ fn unnamed_session(surface: &dyn Surface, host: Option<&str>) -> Result<(String,
     if let Some(running) = sessions.into_iter().find(SessionInfo::runs) {
         return Ok((running.name, true));
     }
-    Ok((ask_session_name(surface, host)?, false))
+    Ok((ask_session_name(surface, host, "")?, false))
 }
 
-/// Asks for the name of a new session on `host`; this directory's name is
-/// offered here. With nobody to ask that offer is taken, or there is nothing
-/// to go on.
-fn ask_session_name(surface: &dyn Surface, host: Option<&str>) -> Result<String> {
+/// The session here for a client whose last one is on a machine out of reach,
+/// for `why`: one that runs, and whether it was one. A new one only under a
+/// name the user gives knowing that: an empty session nobody asked for looks
+/// as if the work in the other one were gone (#2085).
+fn session_here_instead(surface: &dyn Surface, why: &str) -> Result<(String, bool)> {
+    if let Some(running) = local_sessions().into_iter().find(SessionInfo::runs) {
+        return Ok((running.name, true));
+    }
+    if !surface.can_ask() {
+        bail!("{why}; no session runs on this machine either");
+    }
+    let name = ask_session_name(surface, None, &format!("{why}\n"))?;
+    Ok((name, false))
+}
+
+/// Asks for the name of a new session on `host`, after saying `first`; this
+/// directory's name is offered here. With nobody to ask that offer is taken,
+/// or there is nothing to go on.
+fn ask_session_name(surface: &dyn Surface, host: Option<&str>, first: &str) -> Result<String> {
     let place = host.unwrap_or("this machine");
     let offer = host.is_none().then(dir_session_name).flatten();
     if !surface.can_ask() {
@@ -631,9 +646,9 @@ fn ask_session_name(surface: &dyn Surface, host: Option<&str>) -> Result<String>
     }
     let shown = offer.as_ref().map_or_default(|o| format!(" [{o}]"));
     let question = format!("No session runs on {place} yet. Name for a new one{shown}:");
-    let mut wrong = String::new();
+    let mut before = first.to_owned();
     loop {
-        let Some(line) = surface.ask(&format!("{wrong}{question}"))? else {
+        let Some(line) = surface.ask(&format!("{before}{question}"))? else {
             bail!("no session name given");
         };
         let name = match line.trim() {
@@ -646,7 +661,7 @@ fn ask_session_name(surface: &dyn Surface, host: Option<&str>) -> Result<String>
         if crate::protocol::valid_session_name(&name) {
             return Ok(name);
         }
-        wrong = format!("{name:?}: letters, digits, - and _ only, up to 32\n");
+        before = format!("{name:?}: letters, digits, - and _ only, up to 32\n");
     }
 }
 
@@ -1073,12 +1088,15 @@ pub fn attach(surface: Arc<dyn Surface>, wanted: Wanted) -> Result<Ended> {
             Ok(conn) => conn,
             // The last session was elsewhere and is out of reach: here then.
             Err(e) if last => {
-                flash = Some(format!("{e:#}"));
+                let why = crate::plain::line(&format!("{e:#}"));
                 let running;
-                (name, running) = unnamed_session(&*client.surface, None)?;
+                (name, running) = session_here_instead(&*client.surface, &why)?;
+                flash = Some(why);
                 chose |= running;
                 host = None;
+                // An update of imkr brings the client back to this place.
                 *client.host.lock_ok() = None;
+                name.clone_into(&mut *client.session.lock_ok());
                 connect(None, &name)?
             }
             Err(e) => return Err(e),
@@ -1102,6 +1120,8 @@ pub fn attach(surface: Arc<dyn Surface>, wanted: Wanted) -> Result<Ended> {
 
     // The setting of this machine, wherever the session is.
     let pick = chose || (last && crate::config::Config::load().0.sessions_on_start);
+    // The list would cover the reason for being here.
+    let pick = pick && flash.is_none();
     let hello = (last || chose).then_some(Hello::Started { pick, flash });
     let outcome = stay(&client, conn, (host, name), alone, hello);
 
@@ -2771,15 +2791,17 @@ mod tests {
     fn a_session_name_is_asked_for_until_it_is_one() {
         let surface = Asked::default();
         *surface.answers.lock_ok() = vec!["work\n", "no name\n"];
-        assert_eq!(ask_session_name(&surface, Some("box")).unwrap(), "work");
+        let name = ask_session_name(&surface, Some("box"), "box is away\n");
+        assert_eq!(name.unwrap(), "work");
         let asked = surface.questions.lock_ok().clone();
+        assert!(asked[0].starts_with("box is away\nNo session"), "{asked:?}");
         assert!(!asked[0].contains("letters, digits"), "{asked:?}");
         assert!(
             asked[1].contains("\"no name\": letters, digits"),
             "{asked:?}"
         );
         // They left without an answer.
-        assert!(ask_session_name(&surface, Some("box")).is_err());
+        assert!(ask_session_name(&surface, Some("box"), "").is_err());
     }
 
     #[test]

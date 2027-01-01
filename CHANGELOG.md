@@ -7,6 +7,10 @@
 - A server on another machine could send the terminal to a session whose name led out of imkr's folder:
   a file ending in `.sock` there was deleted and one ending in `.log` created (#2078). Session and host
   a server names are checked now, and `imkr --host` and `imkr hosts add` refuse what can be no host.
+- Plain `imkr` whose last session is on a machine out of reach says so first, and starts a new session
+  here only under a name you give it; with nobody to ask it starts none. Showing another session here
+  instead, it stays there after an update of imkr, which brought up a new, empty one before (#2085).
+- At "Install the latest release there? [Y/n]" the end of input no longer counts as yes.
 
 ## 0.21.228 — 2026-12-31
 
