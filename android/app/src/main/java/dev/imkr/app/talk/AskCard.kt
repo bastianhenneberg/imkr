@@ -37,31 +37,35 @@ internal fun AskCard(
     asks: TalkAsk,
     onTerminal: () -> Unit,
 ) {
-    val title =
-        when (asks.kind) {
-            AskKind.PERMISSION -> stringResource(R.string.talk_asks_permission, asks.tool)
-            AskKind.PLAN -> stringResource(R.string.talk_asks_plan)
-            AskKind.QUESTION -> stringResource(R.string.talk_asks_question)
-        }
-    Waits(title, onTerminal) {
+    Waits(title(asks), onTerminal) {
         // A command without a description is its own title.
         if (asks.title.isNotEmpty() && asks.title != asks.input) {
             Text(asks.title, style = MaterialTheme.typography.bodyLarge)
         }
         if (asks.input.isNotEmpty()) Command(asks.input)
-        TextBlocks(asks.plan)
+        TextBlocks(asks.plan, wrapped = true)
         asks.questions.forEach { Question(it) }
-        val cut = asks.cut.toInt()
+        val cut = asks.cut.coerceAtMost(Int.MAX_VALUE.toULong()).toInt()
         if (cut > 0) {
             Text(pluralStringResource(R.plurals.talk_asks_cut, cut, cut), color = Honey.danger)
         }
     }
 }
 
+/** What the agent waits for, in a few words: what it [asks], or that only its terminal shows it. */
+@Composable
+internal fun title(asks: TalkAsk?): String =
+    when (asks?.kind) {
+        AskKind.PERMISSION -> stringResource(R.string.talk_asks_permission, asks.tool)
+        AskKind.PLAN -> stringResource(R.string.talk_asks_plan)
+        AskKind.QUESTION -> stringResource(R.string.talk_asks_question)
+        null -> stringResource(R.string.talk_waits)
+    }
+
 /** The agent waits, and only its terminal shows for what: nothing is told that may not be what it asks. */
 @Composable
 internal fun AsksInTerminal(onTerminal: () -> Unit) {
-    Waits(stringResource(R.string.talk_waits), onTerminal) {
+    Waits(title(null), onTerminal) {
         Text(stringResource(R.string.talk_waits_terminal), style = MaterialTheme.typography.bodyLarge)
     }
 }
@@ -89,7 +93,7 @@ private fun Waits(
     }
 }
 
-/** What would run, each character of it where it stands: no letter turns the order around. */
+/** What would run, its lines read from left to right whatever letters they begin with. */
 @Composable
 private fun Command(text: String) {
     Text(

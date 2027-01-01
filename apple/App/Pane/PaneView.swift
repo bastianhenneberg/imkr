@@ -88,7 +88,9 @@ struct PaneView: View {
                 actions: NotesActions(
                     add: { Task { await notes.add() } },
                     send: { index in Task { await notes.send(index) } },
-                    remove: { index in Task { await notes.remove(index) } }))
+                    remove: { index in Task { await notes.remove(index) } })
+            )
+            .privacyCover()
         }
         .task {
             await notes.refresh()
@@ -219,6 +221,8 @@ struct PaneScreenView: View {
     var actions = PaneActions()
     @ScaledMetric(relativeTo: .body) private var fontSize = PaneFont.readable
     @State private var asked: CloseTarget?
+    /// Kept while the terminal shows.
+    @State private var place = TalkPlace()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -235,7 +239,7 @@ struct PaneScreenView: View {
             }
             Group {
                 if let talk = state.talk {
-                    TalkView(state: talk, actions: actions.talked)
+                    TalkView(state: talk, place: $place, actions: actions.talked)
                 } else if let shown = state.shown {
                     ZStack(alignment: .bottomTrailing) {
                         PaneCanvas(
@@ -265,7 +269,8 @@ struct PaneScreenView: View {
                 problems
                 DictationLine(dictation: state.dictation)
                 InputBar(
-                    draft: $draft, cursor: cursor, sending: state.sending, dictation: state.dictation,
+                    draft: $draft, cursor: cursor, sending: state.sending,
+                    typing: state.talk?.typing ?? true, dictation: state.dictation,
                     onKey: actions.key, onSend: actions.send, onDirect: actions.direct,
                     microphone: actions.microphone)
             }

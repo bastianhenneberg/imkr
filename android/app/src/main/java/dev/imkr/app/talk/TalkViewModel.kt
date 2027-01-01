@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import uniffi.imkr_mobile.AgentState
 import uniffi.imkr_mobile.Talk
 import uniffi.imkr_mobile.TalkUpdate
 import uniffi.imkr_mobile.TalkWhole
@@ -44,7 +45,18 @@ data class TalkUiState(
     val unpaired: Boolean = false,
     /** A row or step opened to see all of it. */
     val opened: Opened? = null,
-)
+    /** [talk] is what the agent shows now, as far as is known. */
+    val live: Boolean = false,
+) {
+    /**
+     * Whether keys may go to the pane from here, where its screen is not seen: not into a dialog, which
+     * only the terminal shows, and not while it is not known whether there is one.
+     */
+    val typing: Boolean get() = live && talk?.waits == false
+}
+
+/** The agent waits for the person. */
+internal val Talk.waits: Boolean get() = asks != null || state == AgentState.BLOCKED
 
 /** A row or step asked for whole: on its way until [whole] or [problem] is there. */
 data class Opened(
@@ -119,6 +131,8 @@ class TalkViewModel(
     }
 
     private suspend fun follow() {
+        // Another look: the machine may be updated since, and what was read can be old.
+        shown.update { it.copy(tooOld = false, live = false) }
         while (!shown.value.tooOld && !shown.value.unpaired) {
             watch()
             delay(retryEvery)
@@ -169,16 +183,16 @@ class TalkViewModel(
 
 private fun TalkUiState.after(update: TalkUpdate): TalkUiState =
     when (update) {
-        is TalkUpdate.Now -> with(update.talk).copy(problem = null)
-        is TalkUpdate.Problem -> copy(problem = Problem.Server(CONFLICT, update.detail))
+        is TalkUpdate.Now -> with(update.talk).copy(problem = null, live = true)
+        is TalkUpdate.Problem -> copy(problem = Problem.Server(CONFLICT, update.detail), live = false)
     }
 
 /** The connection ended with [problem]. */
 private fun TalkUiState.without(problem: Problem): TalkUiState =
     when {
-        problem == Problem.NotPaired -> copy(unpaired = true)
-        problem is Problem.Server && problem.status == TOO_OLD -> copy(tooOld = true)
-        else -> copy(problem = problem)
+        problem == Problem.NotPaired -> copy(unpaired = true, live = false)
+        problem is Problem.Server && problem.status == TOO_OLD -> copy(tooOld = true, live = false)
+        else -> copy(problem = problem, live = false)
     }
 
 /**

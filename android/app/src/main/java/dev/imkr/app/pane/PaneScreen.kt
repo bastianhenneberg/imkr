@@ -34,6 +34,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +73,7 @@ fun PaneScreen(
     conversation: @Composable (Modifier) -> Unit = {},
 ) {
     val view = rememberPaneView()
+    val kept = rememberSaveableStateHolder()
     var asked by remember { mutableStateOf<CloseTarget?>(null) }
     val session = heading.session
     asked?.let { target ->
@@ -100,7 +102,12 @@ fun PaneScreen(
                 }
             }
             val place = Modifier.weight(1f).fillMaxWidth()
-            if (state.talk) conversation(place) else Terminal(state, view, actions, place)
+            // Its place and what is unfolded in it stay while the terminal shows.
+            if (state.talk) {
+                kept.SaveableStateProvider(TALK) { conversation(place) }
+            } else {
+                Terminal(state, view, actions, place)
+            }
             Column(
                 Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -113,8 +120,8 @@ fun PaneScreen(
                 state.scrollProblem?.let { Problem(stringResource(R.string.pane_not_scrolled, problemText(it))) }
                 heading.change.problem?.let { Problem(stringResource(R.string.pane_not_changed, problemText(it))) }
                 DictationLine(state.dictation, actions::dictate)
-                KeyBar(enabled = !state.sending, onKey = actions::key)
-                Input(draft, state.sending, state.dictation, actions)
+                KeyBar(enabled = state.typing && !state.sending, onKey = actions::key)
+                Input(draft, state, actions)
             }
         }
     }
@@ -228,6 +235,9 @@ private fun TalkSwitch(
         }
     }
 }
+
+/** What of the conversation is kept, by this name. */
+private const val TALK = "talk"
 
 /** A ring inside the windows' row. */
 private val TALK_SWITCH = 34.dp

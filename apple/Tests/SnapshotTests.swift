@@ -460,7 +460,7 @@ struct SnapshotTests {
         pane(
             "claude in fenster", paneScreen(""),
             heading: PaneHeading(label: "claude in fenster", session: split, pane: 0),
-            state: PaneState(talk: TalkState(talk: talk)))
+            state: PaneState(talk: TalkState(talk: talk, live: true)))
     }
 
     private func talked(_ rows: [TalkRow], state: AgentState = .idle, asks: TalkAsk? = nil) -> Talk {

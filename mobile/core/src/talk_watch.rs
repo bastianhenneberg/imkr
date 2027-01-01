@@ -286,7 +286,7 @@ mod tests {
         let Ok(Some(TalkUpdate::Now { talk })) = watch.next() else {
             panic!("connects again");
         };
-        assert_eq!(ids(&talk), ["e1", "e2"]);
+        assert_eq!(ids(&talk), ["row-e1", "row-e2"]);
         watch.stop();
         assert_eq!(watch.next(), Ok(None));
         let asked = served.join().unwrap();
@@ -314,7 +314,7 @@ mod tests {
         let Ok(Some(TalkUpdate::Now { talk })) = later.next() else {
             panic!("goes on");
         };
-        assert_eq!(ids(&talk), ["e1", "e2"]);
+        assert_eq!(ids(&talk), ["row-e1", "row-e2"]);
         assert_eq!(watch.next(), Ok(None), "this one stays stopped");
         assert!(served.join().unwrap()[1].contains("&since=a1 "));
     }

@@ -1,10 +1,5 @@
 package dev.imkr.app.pane
 
-import android.content.ActivityNotFoundException
-import android.content.ClipData
-import android.content.Context
-import android.content.Intent
-import android.widget.Toast
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -21,14 +16,11 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.platform.ClipEntry
-import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -37,9 +29,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.core.net.toUri
 import dev.imkr.app.R
-import kotlinx.coroutines.launch
+import dev.imkr.app.ui.openLink
+import dev.imkr.app.ui.rememberCopyLink
 import uniffi.imkr_mobile.PaneLink
 import kotlin.math.roundToInt
 
@@ -125,8 +117,7 @@ private fun LinkMenu(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-    val clipboard = LocalClipboard.current
-    val scope = rememberCoroutineScope()
+    val copy = rememberCopyLink()
     // The last link tapped stays while the menu closes.
     var shown by remember { mutableStateOf(tapped) }
     if (tapped != null) shown = tapped
@@ -153,7 +144,7 @@ private fun LinkMenu(
                 text = { Text(stringResource(R.string.link_open)) },
                 onClick = {
                     onDismiss()
-                    open(context, link.url)
+                    openLink(context, link.url)
                 },
                 modifier = Modifier.testTag(LINK_OPEN_TAG),
             )
@@ -161,7 +152,7 @@ private fun LinkMenu(
                 text = { Text(stringResource(R.string.link_copy)) },
                 onClick = {
                     onDismiss()
-                    scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(LINK_CLIP_LABEL, link.url))) }
+                    copy(link.url)
                 },
                 modifier = Modifier.testTag(LINK_COPY_TAG),
             )
@@ -169,29 +160,10 @@ private fun LinkMenu(
     }
 }
 
-/**
- * Opens [url] in the app the phone opens such links with: a plain view of it, only among apps that open
- * links from a browser. The core gives only web and mail links ([PaneLink]).
- */
-private fun open(
-    context: Context,
-    url: String,
-) {
-    val view = Intent(Intent.ACTION_VIEW, url.toUri()).addCategory(Intent.CATEGORY_BROWSABLE)
-    try {
-        context.startActivity(view)
-    } catch (_: ActivityNotFoundException) {
-        Toast.makeText(context, R.string.link_no_app, Toast.LENGTH_SHORT).show()
-    }
-}
-
 /** The menu's parts, by what they are. */
 const val LINK_URL_TAG = "link url"
 const val LINK_OPEN_TAG = "link open"
 const val LINK_COPY_TAG = "link copy"
-
-/** The clipboard's label for a link copied from a pane. */
-private const val LINK_CLIP_LABEL = "imkr link"
 
 /** A long URL in the menu: as wide as a menu gets, a few lines, then cut. */
 private val URL_WIDTH = 280.dp

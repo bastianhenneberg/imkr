@@ -1,7 +1,7 @@
 import ImkrCore
 import SwiftUI
 
-/// `spans` in their looks; a link opens in the phone's browser.
+/// `spans` in their looks; a link asks before it opens (`askingLinks`).
 func styled(_ spans: [TextSpan]) -> AttributedString {
     spans.reduce(into: AttributedString()) { text, span in
         var piece = AttributedString(span.text)

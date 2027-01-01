@@ -564,11 +564,16 @@ whatever size the pane has:
   its question with the options. **Answer in the terminal** leads there; there are no buttons for
   yes and no here. When a command was too long to be told whole, the frame says how much is missing.
   Where imkr cannot prove on the agent's screen which of its questions waits, the frame says only
-  that the agent waits for you, and the terminal shows what it asks.
+  that the agent waits for you, and the terminal shows what it asks. Scrolled up, a line above the
+  keys says what waits, and a tap leads to it;
+- a tap on a link shows the address first, then **Open** or **Copy**: an agent's words can say
+  anything about where a link leads. In a plan the address stands behind the link.
 
 New rows come as they are written, and the view stays at the end; scrolled up it keeps its place,
-gets what was said before as you go, and the arrow leads back to the end. The field and the keys
-below type into the pane as ever. While the conversation shows, the terminal is not read and has
+gets what was said before as you go, and the arrow leads back to the end. A look at the terminal
+changes neither the place nor what you unfolded. The field and the keys below type into the pane as
+ever, except while the agent waits for an answer or the conversation is not up to date: its dialog
+shows in the terminal only, and a key must not answer what you do not see. While the conversation shows, the terminal is not read and has
 its own size back, so there is no *Phone size* then. An agent without a transcript shows the last
 words on its screen, and the view says so; a machine whose imkr is too old to tell a conversation
 says that and offers the terminal. Like the terminal it is kept out of screenshots and the recent

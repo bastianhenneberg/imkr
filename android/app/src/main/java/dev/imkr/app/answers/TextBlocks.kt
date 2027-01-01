@@ -30,25 +30,35 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import dev.imkr.app.ui.AskingLinks
 import dev.imkr.app.ui.Honey
 import dev.imkr.app.ui.edge
 import uniffi.imkr_mobile.TextBlock
 import uniffi.imkr_mobile.TextRow
 import uniffi.imkr_mobile.TextSpan
 
-/** An agent's text on the phone: its headings, lists, code, quotes and tables, wrapped to the width. */
+/**
+ * An agent's text on the phone: its headings, lists, code, quotes and tables, wrapped to the width. Code
+ * keeps its columns and scrolls sideways, or is [wrapped] too where nothing may stay out of sight.
+ */
 @Composable
 fun TextBlocks(
     blocks: List<TextBlock>,
     modifier: Modifier = Modifier,
+    wrapped: Boolean = false,
 ) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        blocks.forEach { Block(it) }
+    AskingLinks {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            blocks.forEach { Block(it, wrapped) }
+        }
     }
 }
 
 @Composable
-private fun Block(block: TextBlock) {
+private fun Block(
+    block: TextBlock,
+    wrapped: Boolean,
+) {
     val body = MaterialTheme.typography.bodyLarge
     when (block) {
         is TextBlock.Heading -> {
@@ -77,17 +87,17 @@ private fun Block(block: TextBlock) {
         }
 
         is TextBlock.Code -> {
-            // As it is, in its columns: scrolled sideways, not wrapped.
+            val sideways = if (wrapped) Modifier else Modifier.horizontalScroll(rememberScrollState())
             Text(
                 block.text,
                 fontFamily = FontFamily.Monospace,
                 style = MaterialTheme.typography.bodyMedium,
-                softWrap = false,
+                softWrap = wrapped,
                 modifier =
                     Modifier
                         .fillMaxWidth()
                         .background(Honey.surface, BOX)
-                        .horizontalScroll(rememberScrollState())
+                        .then(sideways)
                         .padding(12.dp),
             )
         }
@@ -136,7 +146,7 @@ private fun TableRow(
     }
 }
 
-/** [spans] in their looks; a link opens in the phone's browser. */
+/** [spans] in their looks; a link asks before it opens ([AskingLinks]). */
 internal fun styled(spans: List<TextSpan>): AnnotatedString =
     buildAnnotatedString {
         for (span in spans) {

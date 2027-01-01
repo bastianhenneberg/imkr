@@ -32,15 +32,17 @@ import dev.imkr.app.R
  * empty field a keyboard sends Backspace nowhere. The keyboard is asked for
  * no suggestions and no corrections (as for a password: nothing it learns
  * from either); should it still compose a word, only what a change adds to
- * the text it replaces goes on, so nothing is typed twice.
+ * the text it replaces goes on, so nothing is typed twice. Not [enabled],
+ * nothing goes on, and the field says so.
  */
 @OptIn(ExperimentalFoundationApi::class) // the changes a keyboard made, one by one
 @Composable
 internal fun DirectField(
+    enabled: Boolean,
     onTyped: (List<Typed>) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val typed by rememberUpdatedState(onTyped)
+    val typed by rememberUpdatedState(if (enabled) onTyped else { _ -> })
     val state = remember { TextFieldState(HELD) }
     val takeBack =
         remember {
@@ -80,7 +82,7 @@ internal fun DirectField(
             ),
         decorator = { field ->
             Text(
-                stringResource(R.string.pane_direct_hint),
+                stringResource(if (enabled) R.string.pane_direct_hint else R.string.pane_direct_held),
                 style = MaterialTheme.typography.bodyMedium,
                 color = colors.onSurfaceVariant,
             )

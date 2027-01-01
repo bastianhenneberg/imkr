@@ -14,12 +14,24 @@ struct TalkState: Equatable {
     var olderProblem: String?
     /// A row or step opened to see all of it.
     var opened: Opened?
+    /// `talk` is what the agent shows now, as far as is known.
+    var live = false
+
+    /// Whether keys may go to the pane from here, where its screen is not
+    /// seen: not into a dialog, which only the terminal shows, and not while
+    /// it is not known whether there is one.
+    var typing: Bool { live && talk?.waits == false }
 
     /// Takes `new`, unless a newer one came first: older rows and changes come on two threads.
     mutating func take(_ new: Talk) {
         if let talk, new.number < talk.number { return }
         talk = new
     }
+}
+
+extension Talk {
+    /// The agent waits for the person.
+    var waits: Bool { asks != nil || state == .blocked }
 }
 
 /// A row or step asked for whole: on its way until `whole` or `problem` is there.

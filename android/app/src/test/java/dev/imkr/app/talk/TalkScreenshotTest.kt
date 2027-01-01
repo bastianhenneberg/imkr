@@ -6,9 +6,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.imkr.app.PHONE
@@ -61,10 +63,15 @@ class TalkScreenshotTest {
     private fun showTalk(talk: Talk) =
         show {
             val heading = PaneHeading("claude in fenster", SPLIT, 0u)
-            PaneScreen(heading, PaneUiState(talk = true), TextFieldState(), paneActions) { place ->
-                TalkPane(TalkUiState(talk), none, place)
+            val state = TalkUiState(talk, live = true)
+            val pane = PaneUiState(talk = true, typing = state.typing)
+            PaneScreen(heading, pane, TextFieldState(), paneActions) { place ->
+                TalkPane(state, none, place)
             }
         }
+
+    /** The rows once more: two with one id are none the core gives. */
+    private fun Array<TalkRow>.again() = map { it.copy(id = "again-${it.id}") }.toTypedArray()
 
     private fun capture(name: String) = compose.onRoot().captureRoboImage("src/test/screenshots/$name.png")
 
@@ -142,6 +149,13 @@ class TalkScreenshotTest {
         val asks = permission(command, "Build the release from scratch", cut = 21)
         showTalk(talk(*rows, state = AgentState.BLOCKED, asks = asks))
         capture("talk_asks")
+    }
+
+    @Test
+    fun `scrolled up while a command waits for a yes`() {
+        showTalk(talk(*rows, *rows.again(), state = AgentState.BLOCKED, asks = permission("rm -r target")))
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(3)
+        capture("talk_waits_below")
     }
 
     @Test

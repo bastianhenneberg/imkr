@@ -23,7 +23,10 @@ final class TalkModel {
 
     /// Shows what is said until the calling task is cancelled; a lost connection is made again.
     func follow(retryAfter: Double = 2) async {
-        guard !state.tooOld, !unpaired else { return }
+        guard !unpaired else { return }
+        // Another look: the machine may be updated since, and what was read can be old.
+        state.tooOld = false
+        state.live = false
         // Stopping a feed is for good: each look goes on from what was read.
         let feed = feed.goOn()
         for await update in Blocking.updates(
@@ -33,10 +36,13 @@ final class TalkModel {
             case .success(.now(let talk)):
                 state.take(talk)
                 state.problem = nil
+                state.live = true
             case .success(.problem(let detail)):
                 // What /api/read says for the same: the machine's words.
+                state.live = false
                 state.problem = ClientError.Server(status: 409, detail: detail).shown
             case .failure(let error):
+                state.live = false
                 switch error as? ClientError {
                 case .NotPaired:
                     unpaired = true

@@ -9,37 +9,41 @@ struct TalkList: View {
     let loadingOlder: Bool
     let olderProblem: String?
     let actions: TalkActions
-    /// The row at the bottom of the screen: SwiftUI sets it while the person
-    /// scrolls, and keeps that row where it is when others come or go.
-    @State private var place: String? = Self.end
-    /// The steps and thoughts unfolded, by row: a row scrolled away forgets what it holds itself.
-    @State private var unfolded: Set<String> = []
-
-    /// Below the last row; no row has an id like it.
-    static let end = "end"
-    private static let beginning = "beginning"
+    @Binding var place: TalkPlace
 
     var body: some View {
+        VStack(spacing: 0) {
+            rows
+            // The card itself is out of sight.
+            if talk.waits && place.spot != .end {
+                WaitsBelow(title: talk.asks.map(askTitle) ?? String(localized: "It waits for you")) {
+                    place.spot = .end
+                }
+            }
+        }
+    }
+
+    private var rows: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 14) {
                 TalkBefore(talk: talk, loading: loadingOlder, problem: olderProblem, onOlder: actions.older)
-                    .id(Self.beginning)
-                ForEach(talk.rows, id: \.id) { row in
+                    .id(TalkSpot.beginning)
+                ForEach(talk.rows, id: \.spot) { row in
                     TalkRowView(row: row, unfolded: unfolds(row.id), onOpen: actions.open)
                 }
                 TalkNow(talk: talk, onTerminal: actions.terminal)
-                    .id(Self.end)
+                    .id(TalkSpot.end)
             }
             .scrollTargetLayout()
             .padding(.horizontal, 12)
         }
-        .scrollPosition(id: $place, anchor: .bottom)
+        .scrollPosition(id: $place.spot, anchor: .bottom)
         // Begins at the end; fewer rows than fill the screen stand at its bottom.
         .defaultScrollAnchor(.bottom)
         .accessibilityIdentifier("talk.rows")
         .overlay(alignment: .bottomTrailing) {
-            if place != Self.end {
-                ToEnd { place = Self.end }
+            if place.spot != .end {
+                ToEnd { place.spot = .end }
                     .padding(12)
             }
         }
@@ -47,9 +51,9 @@ struct TalkList: View {
 
     private func unfolds(_ id: String) -> Binding<Bool> {
         Binding(
-            get: { unfolded.contains(id) },
+            get: { place.unfolded.contains(id) },
             set: { open in
-                if open { unfolded.insert(id) } else { unfolded.remove(id) }
+                if open { place.unfolded.insert(id) } else { place.unfolded.remove(id) }
             })
     }
 }

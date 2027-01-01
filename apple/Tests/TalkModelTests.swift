@@ -62,15 +62,42 @@ struct TalkModelTests {
         await looking.value
     }
 
-    @Test func aMachineTooOldIsAskedOnce() async {
+    @Test func aMachineTooOldIsAskedOnceAtEachLook() async {
         let model = model()
         let looking = Task { await model.follow(retryAfter: 0.01) }
         await feed().feed.give(.failure(.Server(status: 404, detail: "too old")))
         await looking.value
         #expect(model.state.tooOld)
         #expect(model.state.problem == nil)
-        await model.follow()
         #expect(core.talkFeed.went.get.count == 1)
+        // Updated meanwhile.
+        let again = Task { await model.follow(retryAfter: 0.01) }
+        await feed(2).feed.give(.success(.now(talk: talk(prompt(1, "go")))))
+        #expect(await eventually { ids(model) == ["e1"] && !model.state.tooOld })
+        again.cancel()
+        await again.value
+    }
+
+    /// The dialog is not seen from here, and Return would say yes to it.
+    @Test func keysGoToThePaneOnlyWhileItIsKnownThatNoDialogWaits() async {
+        let model = model()
+        #expect(!model.state.typing, "nothing is known yet")
+        let looking = Task { await model.follow(retryAfter: 0.01) }
+        let feed = await feed()
+        feed.feed.give(.success(.now(talk: talk(prompt(1, "go")))))
+        #expect(await eventually { model.state.typing })
+        feed.feed.give(.success(.now(talk: talk(prompt(1, "go"), number: 2, asks: releaseAsk))))
+        #expect(await eventually { !model.state.typing })
+        feed.feed.give(.success(.now(talk: talk(prompt(1, "go"), number: 3))))
+        #expect(await eventually { model.state.typing })
+        feed.feed.give(.success(.now(talk: talk(prompt(1, "go"), number: 4, state: .blocked))))
+        #expect(await eventually { !model.state.typing })
+        feed.feed.give(.success(.now(talk: talk(prompt(1, "go"), number: 5))))
+        #expect(await eventually { model.state.typing })
+        feed.feed.give(.failure(gone))
+        #expect(await eventually { model.state.problem != nil && !model.state.typing })
+        looking.cancel()
+        await looking.value
     }
 
     @Test func aPhoneTheMachineDoesNotKnowAnyMoreIsToldApart() async {

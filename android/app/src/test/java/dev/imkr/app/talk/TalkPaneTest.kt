@@ -243,6 +243,36 @@ class TalkPaneTest {
         compose.onAllNodesWithText("You", substring = true).assertCountEquals(1)
     }
 
+    /** The list's own items have such names. */
+    @Test
+    fun `an entry can have any id`() {
+        show(TalkUiState(talk(prompt(1, "first").copy(id = "beginning"), prompt(2, "second").copy(id = "end"))))
+        sees("first")
+        sees("second")
+    }
+
+    @Test
+    fun `however many characters are missing, it is said`() {
+        show(TalkUiState(talk(asks = permission("npm test").copy(cut = 1uL shl 32))))
+        sees("not shown here")
+    }
+
+    /** It begins anew while older rows are on their way: its own are asked for after them. */
+    @Test
+    fun `older rows turned away are asked for again`() {
+        show(TalkUiState(talk(prompt(5, "go"), older = true)))
+        compose.waitForIdle()
+        state = state.copy(loadingOlder = true)
+        compose.waitForIdle()
+        val anew = talk(prompt(200, "anew"), number = 2, older = true)
+        state = state.copy(talk = anew)
+        compose.waitForIdle()
+        assertEquals(listOf<Any>("older"), asked)
+        state = state.copy(talk = anew.copy(number = 3u), loadingOlder = false)
+        compose.waitForIdle()
+        assertEquals(listOf<Any>("older", "older"), asked)
+    }
+
     /** Compose measures nothing over 262143 px, and a pane opens again with what it showed last. */
     @Test
     fun `rows taller than can be measured are drawn`() {

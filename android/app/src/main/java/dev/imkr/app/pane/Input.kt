@@ -58,15 +58,17 @@ import dev.imkr.app.ui.Tipped
  * keyboard symbol at its start switches to typing straight into the pane
  * ([DirectField]) and back; each visit starts with the field. When the machine
  * turns speech into text, a microphone sits before the arrow ([DictateButton]).
+ * Without [PaneUiState.typing] the draft can be written, and nothing goes on.
  */
 @Composable
 internal fun Input(
     draft: TextFieldState,
-    sending: Boolean,
-    dictation: DictationUi,
+    state: PaneUiState,
     actions: PaneActions,
 ) {
-    val canSend = !sending && draft.text.isNotEmpty()
+    val sending = state.sending
+    val dictation = state.dictation
+    val canSend = state.typing && !sending && draft.text.isNotEmpty()
     var direct by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(FIELD_CORNER)
     val colors = MaterialTheme.colorScheme
@@ -92,7 +94,7 @@ internal fun Input(
     ) {
         DirectSwitch(direct) { direct = it }
         if (direct) {
-            DirectField(actions::direct, Modifier.weight(1f).padding(end = 12.dp).then(text))
+            DirectField(state.typing, actions::direct, Modifier.weight(1f).padding(end = 12.dp).then(text))
             return@Row
         }
         Box(Modifier.weight(1f).padding(end = CONTROL_GAP).then(text), contentAlignment = Alignment.CenterStart) {

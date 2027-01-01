@@ -3,7 +3,7 @@ import SwiftUI
 
 /// The switch between the terminal and the conversation, at the end of the
 /// windows' row: a ring, filled while the conversation shows (Android:
-/// TalkSwitch in ui/BarButtons.kt).
+/// TalkSwitch in pane/PaneScreen.kt).
 struct TalkSwitch: View {
     let talking: Bool
     let onTalk: (Bool) -> Void

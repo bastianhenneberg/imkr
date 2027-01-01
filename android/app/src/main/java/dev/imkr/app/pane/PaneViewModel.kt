@@ -76,6 +76,8 @@ data class PaneUiState(
     val scrollProblem: Problem? = null,
     /** The conversation shows instead of the terminal ([TalkChoice]). */
     val talk: Boolean = false,
+    /** Keys and the draft can go to the pane; not from the conversation while the agent waits in a dialog. */
+    val typing: Boolean = true,
 )
 
 /**

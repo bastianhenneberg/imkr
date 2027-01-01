@@ -243,9 +243,11 @@
         <item quantity="one">At least %1$d more character is not shown here: read all of it in the terminal before you answer.</item>
         <item quantity="other">At least %1$d more characters are not shown here: read all of it in the terminal before you answer.</item>
     </plurals>
+    <string name="talk_show">Show</string>
     <string name="talk_waits">It waits for you</string>
     <string name="talk_waits_terminal">What it asks stands in the terminal.</string>
     <string name="pane_more">Windows and panes</string>
+    <string name="link_asks">Open this link?</string>
     <string name="link_open">Open</string>
     <string name="link_copy">Copy</string>
     <string name="link_no_app">No app on this phone opens this link</string>
@@ -287,6 +289,7 @@
     <string name="pane_type_only">Type only, without Enter</string>
     <string name="pane_direct_on">Type straight into the pane</string>
     <string name="pane_direct_off">Back to the text field</string>
+    <string name="pane_direct_held">Keys do not go to the pane now</string>
     <string name="pane_direct_hint">Keys go straight to the pane</string>
     <string name="pane_dictate">Dictate: hold, or tap to lock</string>
     <string name="pane_dictate_listening">Listening %1$s: release to send, left to cancel</string>

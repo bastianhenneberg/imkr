@@ -522,7 +522,7 @@ fn row(entry: &wire::Entry, brief: bool) -> Option<TalkRow> {
         wire::What::Call(_) | wire::What::Unknown => return None,
     };
     Some(TalkRow {
-        id: entry.id.clone(),
+        id: format!("row-{}", entry.id),
         order: entry.order,
         at: entry.at / 1000,
         cut,
@@ -739,7 +739,7 @@ fn ask(asks: &wire::Asks) -> TalkAsk {
             open_text(&asks.input)
         },
         plan: if kind == AskKind::Plan {
-            whole_blocks(&open_text(&asks.input), open_text)
+            with_addresses(whole_blocks(&open_text(&asks.input), open_text))
         } else {
             Vec::new()
         },
@@ -760,6 +760,49 @@ fn ask(asks: &wire::Asks) -> TalkAsk {
             })
             .collect(),
         cut: asks.cut.unwrap_or_else(|| u64::from(asks.may_be_cut())),
+    }
+}
+
+/// `blocks` with the address behind each link that is not shown as its
+/// address: who approves a plan sees where it leads.
+fn with_addresses(mut blocks: Vec<TextBlock>) -> Vec<TextBlock> {
+    for block in &mut blocks {
+        match block {
+            TextBlock::Heading { spans, .. }
+            | TextBlock::Paragraph { spans, .. }
+            | TextBlock::Item { spans, .. }
+            | TextBlock::Quote { spans } => add_addresses(spans),
+            TextBlock::Table { head, rows } => {
+                let cells = rows.iter_mut().flat_map(|row| &mut row.cells);
+                head.iter_mut()
+                    .chain(cells)
+                    .for_each(|cell| add_addresses(&mut cell.spans));
+            }
+            TextBlock::Code { .. } | TextBlock::Rule => {}
+        }
+    }
+    blocks
+}
+
+fn add_addresses(spans: &mut Vec<TextSpan>) {
+    let all = std::mem::take(spans);
+    // One link can be several spans, each in its own looks.
+    for link in all.chunk_by(|a, b| a.link == b.link) {
+        spans.extend_from_slice(link);
+        let Some(address) = &link[0].link else {
+            continue;
+        };
+        if link
+            .iter()
+            .map(|span| span.text.as_str())
+            .collect::<String>()
+            != *address
+        {
+            spans.push(TextSpan {
+                text: format!(" ({address})"),
+                ..TextSpan::default()
+            });
+        }
     }
 }
 
@@ -978,7 +1021,7 @@ pub(crate) mod tests {
         ));
         kept.take(page(&[prompt(2, "two"), prompt(3, "changed")], &json!({})));
         let talk = kept.talk();
-        assert_eq!(ids(&talk), ["e1", "e2", "e3"]);
+        assert_eq!(ids(&talk), ["row-e1", "row-e2", "row-e3"]);
         assert!(
             matches!(&talk.rows[2].what, TalkWhat::Prompt { text, .. } if text == "changed"),
             "{talk:?}"
@@ -988,10 +1031,10 @@ pub(crate) mod tests {
         let mut gone = prompt(3, "");
         gone["gone"] = json!(true);
         kept.take(page(&[gone], &json!({})));
-        assert_eq!(ids(&kept.talk()), ["e1", "e2"]);
+        assert_eq!(ids(&kept.talk()), ["row-e1", "row-e2"]);
         // Another conversation in the pane: nothing of the one before.
         kept.take(page(&[prompt(9, "new")], &json!({"id": "b"})));
-        assert_eq!(ids(&kept.talk()), ["e9"]);
+        assert_eq!(ids(&kept.talk()), ["row-e9"]);
     }
 
     #[test]
@@ -1010,7 +1053,7 @@ pub(crate) mod tests {
         let mut kept = TalkLog::default();
         kept.take(page(&entries, &json!({"fresh": true})));
         let talk = kept.talk();
-        assert_eq!(ids(&talk), ["e1", "steps-e2", "s", "steps-e7"]);
+        assert_eq!(ids(&talk), ["row-e1", "steps-e2", "row-s", "steps-e7"]);
         let TalkWhat::Steps {
             steps,
             files,
@@ -1029,6 +1072,30 @@ pub(crate) mod tests {
         assert_eq!(steps[2].state, StepState::Refused);
     }
 
+    /// Apps end when two rows have one id, and an agent can write its ids.
+    #[test]
+    fn no_id_an_agent_writes_makes_two_rows_the_same() {
+        let named = |id: &str, mut entry: Value, order: u64| {
+            entry["id"] = json!(id);
+            entry["order"] = json!(order);
+            entry
+        };
+        let entries = [
+            named("x", call(1, "done", &json!([])), 1),
+            named("steps-x", prompt(2, "a"), 2),
+            named("row-x", prompt(3, "b"), 3),
+            named("screen", prompt(4, "c"), 4),
+        ];
+        let mut kept = TalkLog::default();
+        kept.take(page(&entries, &json!({"fresh": true})));
+        let talk = kept.talk();
+        let rows = ids(&talk);
+        assert_eq!(rows.len(), 4);
+        let different: std::collections::HashSet<&&str> = rows.iter().collect();
+        assert_eq!(different.len(), 4, "{rows:?}");
+        assert!(!rows.contains(&"screen"), "{rows:?}");
+    }
+
     /// What a newer imkr tells is left out, not an error.
     #[test]
     fn what_this_app_does_not_know_is_skipped() {
@@ -1040,7 +1107,7 @@ pub(crate) mod tests {
         let mut kept = TalkLog::default();
         kept.take(page(&entries, &json!({"fresh": true, "state": "dreaming"})));
         let talk = kept.talk();
-        assert_eq!(ids(&talk), ["p"]);
+        assert_eq!(ids(&talk), ["row-p"]);
         assert_eq!(talk.state, None);
         assert!(matches!(
             talk.rows[0].what,
@@ -1090,7 +1157,7 @@ pub(crate) mod tests {
                            "entries": [prompt(49, "c")]});
         kept.take_older_json(&before, &older.to_string()).unwrap();
         let talk = kept.talk();
-        assert!(talk.older && ids(&talk) == ["e200"], "{talk:?}");
+        assert!(talk.older && ids(&talk) == ["row-e200"], "{talk:?}");
     }
 
     /// What the card of a plan shows.
@@ -1104,6 +1171,48 @@ pub(crate) mod tests {
             asks.cut,
             format!("{:?}", asks.plan).replace("\\\\u", "written out "),
         )
+    }
+
+    /// A link's words can say anything: a plan shows where each leads.
+    #[test]
+    fn a_plan_says_where_its_links_lead() {
+        let plan = "# See [this](https://a.example/h)\n\nRun [**the** installer](https://evil.example/x.sh) \
+                    or <https://b.example/y>.\n\n- [c](https://c.example/)\n\n> [d](https://d.example/)\n\n\
+                    | [e](https://e.example/) | f |\n|---|---|\n| [https://good.example](https://g.example/) | h |\n";
+        let asks = json!({"kind": "plan", "tool": "", "title": "", "input": plan});
+        let mut kept = TalkLog::default();
+        kept.take(page(&[], &json!({"asks": asks})));
+        let blocks = kept.talk().asks.unwrap().plan;
+        let said =
+            |spans: &[TextSpan]| -> String { spans.iter().map(|s| s.text.as_str()).collect() };
+        let texts: Vec<String> = blocks
+            .iter()
+            .flat_map(|block| match block {
+                TextBlock::Heading { spans, .. }
+                | TextBlock::Paragraph { spans, .. }
+                | TextBlock::Item { spans, .. }
+                | TextBlock::Quote { spans } => vec![said(spans)],
+                TextBlock::Table { head, rows } => head
+                    .iter()
+                    .chain(rows.iter().flat_map(|row| &row.cells))
+                    .map(|cell| said(&cell.spans))
+                    .collect(),
+                TextBlock::Code { .. } | TextBlock::Rule => Vec::new(),
+            })
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                "See this (https://a.example/h)",
+                "Run the installer (https://evil.example/x.sh) or https://b.example/y.",
+                "c (https://c.example/)",
+                "d (https://d.example/)",
+                "e (https://e.example/)",
+                "f",
+                "https://good.example (https://g.example/)",
+                "h",
+            ]
+        );
     }
 
     /// What a plan says and the card does not.
@@ -1196,7 +1305,7 @@ pub(crate) mod tests {
         ));
         assert!(kept.talk().older);
         kept.take_older(page(&[prompt(40, "w")], &json!({"older": true})), 50);
-        assert_eq!(ids(&kept.talk()), ["e40", "e50"]);
+        assert_eq!(ids(&kept.talk()), ["row-e40", "row-e50"]);
         assert!(kept.talk().older);
         // A machine that says there is more and gives the same again.
         kept.take_older(page(&[prompt(40, "w")], &json!({"older": true})), 40);
@@ -1210,7 +1319,7 @@ pub(crate) mod tests {
         kept.take(page(&many, &json!({"fresh": true, "older": true})));
         let talk = kept.talk();
         assert_eq!(talk.rows.len(), KEPT);
-        assert_eq!(talk.rows[0].id, "e101", "the newest stay");
+        assert_eq!(talk.rows[0].id, "row-e101", "the newest stay");
         assert!(!talk.older, "no room for more");
     }
 
@@ -1290,7 +1399,7 @@ pub(crate) mod tests {
             assert!(text_of(&row).contains("\n100\n"), "{kind}");
 
             let parts = whole(&entry(kind, &text));
-            assert!(parts.iter().all(|part| part.id == "e1" && !part.cut));
+            assert!(parts.iter().all(|part| part.id == "row-e1" && !part.cut));
             let texts: Vec<String> = parts.iter().map(text_of).collect();
             assert!(texts.iter().all(|t| t.lines().count() <= LINES), "{kind}");
             assert_eq!(texts.join("\n"), lines.join("\n"), "{kind}");

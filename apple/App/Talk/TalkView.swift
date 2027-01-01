@@ -6,6 +6,7 @@ import SwiftUI
 /// step (Android: talk/TalkPane.kt).
 struct TalkView: View {
     let state: TalkState
+    @Binding var place: TalkPlace
     var actions = TalkActions()
 
     var body: some View {
@@ -28,7 +29,8 @@ struct TalkView: View {
                 }
             } else if let talk = state.talk {
                 TalkList(
-                    talk: talk, loadingOlder: state.loadingOlder, olderProblem: state.olderProblem, actions: actions)
+                    talk: talk, loadingOlder: state.loadingOlder, olderProblem: state.olderProblem, actions: actions,
+                    place: $place)
             } else if state.problem == nil {
                 ProgressView()
                     .tint(Honey.accent.color)
@@ -41,6 +43,7 @@ struct TalkView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .sheet(item: Binding(get: { state.opened }, set: { if $0 == nil { actions.shut() } })) { opened in
             TalkSheet(opened: opened)
+                .privacyCover()
         }
     }
 }

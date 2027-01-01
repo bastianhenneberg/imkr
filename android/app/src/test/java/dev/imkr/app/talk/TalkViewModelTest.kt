@@ -25,6 +25,7 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import uniffi.imkr_mobile.AgentState
 import uniffi.imkr_mobile.ClientException
 import uniffi.imkr_mobile.Talk
 import uniffi.imkr_mobile.TalkUpdate
@@ -122,6 +123,60 @@ class TalkViewModelTest {
             runCurrent()
             assertEquals(1, client.talkFeeds.size)
             assertEquals(null, shown.problem)
+        }
+
+    @Test
+    fun `a machine updated meanwhile is asked again at the next look`() =
+        runTest(main.dispatcher) {
+            client.talking = { it.updates.put(FakeTalkFeed.TOO_OLD) }
+            val looking = look()
+            until("too old") { shown.tooOld }
+            looking.cancel()
+            advanceTimeBy(6.seconds)
+            runCurrent()
+            client.talking = { it.updates.put(now(talk(prompt(1, "go")))) }
+            look()
+            until("it tells") { ids == listOf("e1") }
+            assertFalse(shown.tooOld)
+            assertEquals(2, client.talkFeeds.size)
+        }
+
+    /** The dialog is not seen from here, and Enter would say yes to it. */
+    @Test
+    fun `keys go to the pane only while it is known that no dialog waits`() =
+        runTest(main.dispatcher) {
+            client.talking = { it.updates.put(now(talk(prompt(1, "go")))) }
+            assertFalse("nothing is known yet", shown.typing)
+            look()
+            until("no dialog") { shown.typing }
+            val feed = client.talkFeeds.single()
+            feed.updates.put(now(talk(prompt(1, "go"), number = 2, asks = permission("rm -r build"))))
+            until("a dialog") { !shown.typing }
+            feed.updates.put(now(talk(prompt(1, "go"), number = 3)))
+            until("answered") { shown.typing }
+            feed.updates.put(now(talk(prompt(1, "go"), number = 4, state = AgentState.BLOCKED)))
+            until("one that is not told") { !shown.typing }
+            feed.updates.put(now(talk(prompt(1, "go"), number = 5)))
+            until("answered too") { shown.typing }
+            feed.updates.put(gone)
+            until("the connection is lost") { shown.problem != null }
+            assertFalse(shown.typing)
+        }
+
+    @Test
+    fun `another look does not take what was read before for what is so now`() =
+        runTest(main.dispatcher) {
+            client.talking = { it.updates.put(now(talk(prompt(1, "go")))) }
+            val looking = look()
+            until("no dialog") { shown.typing }
+            looking.cancel()
+            advanceTimeBy(6.seconds)
+            runCurrent()
+            client.talking = { }
+            look()
+            until("another look") { client.talkFeeds.size == 2 }
+            assertFalse(shown.typing)
+            assertEquals(listOf("e1"), ids)
         }
 
     @Test

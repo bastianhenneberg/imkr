@@ -90,7 +90,7 @@ class InputShapeTest {
         compose.setContent {
             ImkrTheme {
                 field = MaterialTheme.colorScheme.surfaceContainerHigh
-                Box(Modifier.width(412.dp)) { Input(draft, false, dictation, actions) }
+                Box(Modifier.width(412.dp)) { Input(draft, PaneUiState(dictation = dictation), actions) }
             }
         }
         compose.waitForIdle()

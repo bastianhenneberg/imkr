@@ -1,16 +1,19 @@
 package dev.imkr.app.talk
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -21,9 +24,16 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.imkr.app.R
 import dev.imkr.app.pane.ToEnd
@@ -33,6 +43,7 @@ import dev.imkr.app.ui.problemText
 import kotlinx.coroutines.launch
 import uniffi.imkr_mobile.AgentState
 import uniffi.imkr_mobile.Talk
+import uniffi.imkr_mobile.TalkRow
 
 /**
  * What the agent in a pane and its user said, in one column, the latest at the
@@ -60,7 +71,7 @@ fun TalkPane(
             }
 
             talk != null -> {
-                TalkList(talk, state, actions)
+                TalkList(talk, state, actions, Modifier.fillMaxSize())
             }
 
             // Why nothing came is said above.
@@ -98,30 +109,55 @@ private fun TalkList(
     talk: Talk,
     state: TalkUiState,
     actions: TalkActions,
+    modifier: Modifier = Modifier,
 ) {
-    val list = rememberLazyListState()
+    val list = rememberPlace(talk)
     val atEnd by remember(list) { derivedStateOf { list.isAtEnd() } }
-    Box(Modifier.fillMaxSize()) {
-        LazyColumn(
-            state = list,
-            reverseLayout = true,
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.Bottom),
-            modifier = Modifier.fillMaxSize(),
-        ) {
-            item(key = END) { Now(talk, actions::terminal) }
-            items(talk.rows.asReversed(), key = { it.id }, contentType = { it.what::class }) { row ->
-                TalkRowView(row, actions::open)
+    val scope = rememberCoroutineScope()
+    val toEnd: () -> Unit = { scope.launch { list.scrollToItem(0) } }
+    Column(modifier) {
+        Box(Modifier.weight(1f)) {
+            LazyColumn(
+                state = list,
+                reverseLayout = true,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.Bottom),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                item(key = END) { Now(talk, actions::terminal) }
+                items(talk.rows.asReversed(), key = ::keyOf, contentType = { it.what::class }) { row ->
+                    TalkRowView(row, actions::open)
+                }
+                item(key = BEGINNING) { Before(talk, state, actions::older) }
             }
-            item(key = BEGINNING) { Before(talk, state, actions::older) }
+            if (!atEnd) {
+                ToEnd(toEnd, Modifier.align(Alignment.BottomEnd).padding(12.dp))
+            }
         }
-        if (!atEnd) {
-            val scope = rememberCoroutineScope()
-            ToEnd(
-                onClick = { scope.launch { list.scrollToItem(0) } },
-                modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp),
-            )
-        }
+        // The card itself is out of sight.
+        if (talk.waits && !atEnd) WaitsBelow(title(talk.asks), toEnd)
+    }
+}
+
+/** That the agent waits for the person ([title]), while the card that says for what is further down. */
+@Composable
+private fun WaitsBelow(
+    title: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClickLabel = stringResource(R.string.talk_show), role = Role.Button, onClick = onClick)
+            .semantics { liveRegion = LiveRegionMode.Polite }
+            .background(Honey.surface)
+            .heightIn(min = 48.dp)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, color = Honey.danger, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        Text(stringResource(R.string.talk_show), color = Honey.accent)
     }
 }
 
@@ -184,11 +220,39 @@ private fun Before(
 
         talk.older -> {
             // Once more for each part that came while this is still in sight.
-            LaunchedEffect(talk.rows.firstOrNull()?.id) { onOlder() }
+            // Turned away while others are on their way: then again after them.
+            LaunchedEffect(talk.rows.firstOrNull()?.id, state.loadingOlder) {
+                if (!state.loadingOlder) onOlder()
+            }
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         }
     }
 }
 
+/** Where in [talk] the person reads, kept while the terminal shows: the row, also when others came below it. */
+@Composable
+private fun rememberPlace(talk: Talk): LazyListState {
+    val saver =
+        listSaver<LazyListState, Any>(
+            save = { list ->
+                val at = list.firstVisibleItemIndex
+                val key =
+                    list.layoutInfo.visibleItemsInfo
+                        .firstOrNull { it.index == at }
+                        ?.key
+                listOf(key as? String ?: END, at, list.firstVisibleItemScrollOffset)
+            },
+            restore = { (key, at, offset) ->
+                // The rows stand from the end up, above what is below them.
+                val row = talk.rows.asReversed().indexOfFirst { keyOf(it) == key }
+                LazyListState(if (row < 0) at as Int else row + 1, offset as Int)
+            },
+        )
+    return rememberSaveable(saver = saver) { LazyListState() }
+}
+
+/** The list's own keys: no row has one like them, whatever its id. */
 private const val END = "end"
 private const val BEGINNING = "beginning"
+
+private fun keyOf(row: TalkRow) = "row:${row.id}"

@@ -79,6 +79,7 @@ import dev.imkr.app.start.NewSessionScreen
 import dev.imkr.app.start.NewSessionViewModel
 import dev.imkr.app.talk.Conversation
 import dev.imkr.app.talk.TalkViewModel
+import dev.imkr.app.talk.takesKeys
 import dev.imkr.app.ui.SecureWindow
 import dev.imkr.app.update.Release
 import uniffi.imkr_mobile.NoticeKind
@@ -271,9 +272,13 @@ private fun PaneEntry(
     val waiting = notesWaiting(notepad.open, session, route.at.pane)
     val heading =
         PaneHeading(route.label, session, route.at.pane, navigation.paneLayout, waiting, change, others)
-    PaneScreen(heading, state, pane.draft, actions) { place ->
-        val talk = viewModel { TalkViewModel(graph.core.connect(paired), graph.io, route.at) }
-        Conversation(talk, place, onUnpaired = { navigation.forget(PairAgain.Revoked) }) { pane.view.talk(false) }
+    // Only once the conversation is chosen: a pane's terminal needs none.
+    val talk =
+        if (state.talk) viewModel { TalkViewModel(graph.core.connect(paired), graph.io, route.at) } else null
+    PaneScreen(heading, state.copy(typing = takesKeys(talk)), pane.draft, actions) { place ->
+        if (talk != null) {
+            Conversation(talk, place, onUnpaired = { navigation.forget(PairAgain.Revoked) }) { pane.view.talk(false) }
+        }
     }
     if (noting) {
         val noteActions =

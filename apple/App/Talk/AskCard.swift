@@ -9,7 +9,7 @@ struct AskCard: View {
     let onTerminal: () -> Void
 
     var body: some View {
-        WaitsCard(title: title, onTerminal: onTerminal) {
+        WaitsCard(title: askTitle(asks), onTerminal: onTerminal) {
             // A command without a description is its own title.
             if !asks.title.isEmpty && asks.title != asks.input {
                 Text(asks.title)
@@ -23,7 +23,7 @@ struct AskCard: View {
                     .accessibilityIdentifier("talk.command")
             }
             if !asks.plan.isEmpty {
-                TextBlocksView(blocks: asks.plan)
+                TextBlocksView(blocks: asks.plan, wrapped: true)
             }
             ForEach(asks.questions.indices, id: \.self) { at in
                 AskQuestion(question: asks.questions[at])
@@ -41,13 +41,14 @@ struct AskCard: View {
             }
         }
     }
+}
 
-    private var title: String {
-        switch asks.kind {
-        case .permission: String(localized: "May it use \(asks.tool)?")
-        case .plan: String(localized: "Is this plan good?")
-        case .question: String(localized: "It asks you")
-        }
+/// What the agent asks, in a few words.
+func askTitle(_ asks: TalkAsk) -> String {
+    switch asks.kind {
+    case .permission: String(localized: "May it use \(asks.tool)?")
+    case .plan: String(localized: "Is this plan good?")
+    case .question: String(localized: "It asks you")
     }
 }
 
@@ -77,8 +78,7 @@ private struct AskQuestion: View {
     }
 }
 
-/// `text` with each line read from left to right, whatever letters it begins
-/// with: in a command each character stands where it stands in the terminal.
+/// `text` with each line read from left to right, whatever letters it begins with.
 func leftToRight(_ text: String) -> String {
     text.split(separator: "\n", omittingEmptySubsequences: false).map { "\u{200E}\($0)" }.joined(separator: "\n")
 }

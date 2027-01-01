@@ -2,6 +2,7 @@ package dev.imkr.app.talk
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -32,4 +33,15 @@ fun Conversation(
             }
         }
     TalkPane(state, actions, modifier)
+}
+
+/**
+ * Whether keys may go to the pane whose conversation [talk] shows
+ * ([TalkUiState.typing]); to one that shows its terminal (`null`) they may.
+ */
+@Composable
+fun takesKeys(talk: TalkViewModel?): Boolean {
+    val state = talk?.state?.collectAsStateWithLifecycle()
+    val takes by remember(state) { derivedStateOf { state?.value?.typing ?: true } }
+    return takes
 }
