@@ -1379,6 +1379,102 @@ mod tests {
         assert!(plan(&[]).changes.iter().all(|line| !line.contains("lib")));
     }
 
+    /// A repository of its own in `lib`, with a file it does not know.
+    fn repository_inside(repo: &Repo, at: &str) {
+        repo.write(&format!("{at}/work.txt"), "committed there\n");
+        let inner = |args: &[&str]| git(&repo.0.join(at), None, args).unwrap();
+        inner(&["init", "-q"]);
+        inner(&["add", "."]);
+        let id = ["-c", "user.name=t", "-c", "user.email=t@t"];
+        inner(&[&id[..], &["commit", "-qm", "inner"]].concat());
+        repo.write(&format!("{at}/notes.txt"), "never committed\n");
+    }
+
+    /// The user's `submodule.recurse` does not reach a restore: what was
+    /// changed in a submodule since stays as it is.
+    #[test]
+    fn a_submodule_is_left_where_it_is_with_recurse_on() {
+        let library = Repo::new("sub-library");
+        let repo = Repo::new("sub");
+        repo.git(&["config", "submodule.recurse", "true"]);
+        let from = library.0.to_str().unwrap();
+        let allow = "protocol.file.allow=always";
+        repo.git(&["-c", allow, "submodule", "add", "-q", from, "sub"]);
+        repo.git(&["commit", "-qm", "sub"]);
+        repo.write("a.txt", "two\n");
+        repo.turn("api-1");
+        let sub = repo.0.join("sub");
+        repo.write("sub/a.txt", "committed in it\n");
+        let id = ["-c", "user.name=t", "-c", "user.email=t@t"];
+        git(&sub, None, &[&id[..], &["commit", "-qam", "on"]].concat()).unwrap();
+        let on = git(&sub, None, &["rev-parse", "HEAD"]).unwrap();
+        repo.write("a.txt", "three\n");
+        repo.restore("1").unwrap();
+        assert_eq!(repo.read("a.txt").as_deref(), Some("two\n"));
+        assert_eq!(repo.read("sub/a.txt").as_deref(), Some("committed in it\n"));
+        assert_eq!(git(&sub, None, &["rev-parse", "HEAD"]).unwrap(), on);
+    }
+
+    /// A repository that came after the checkpoint stays, with what was
+    /// never committed in it, through the restore and its undo.
+    #[test]
+    fn a_repository_made_since_stays() {
+        let repo = Repo::new("made-since");
+        repo.write("a.txt", "two\n");
+        repo.turn("api-1");
+        repository_inside(&repo, "lib");
+        repo.write("a.txt", "three\n");
+        let before = repo.restore("1").unwrap();
+        assert_eq!(repo.read("a.txt").as_deref(), Some("two\n"));
+        repo.restore(&before).unwrap();
+        assert_eq!(repo.read("a.txt").as_deref(), Some("three\n"));
+        assert_eq!(
+            repo.read("lib/notes.txt").as_deref(),
+            Some("never committed\n")
+        );
+        assert!(repo.0.join("lib/.git").is_dir());
+    }
+
+    /// Names that look like an option or a pattern, or have several lines.
+    #[test]
+    fn odd_names_go_and_come_back() {
+        let repo = Repo::new("odd-names");
+        repo.write("a.txt", "two\n");
+        repo.turn("api-1");
+        let odd = ["-rf", "--yes", "new\nline", "gr\u{fc}n", "[i]", "d/ -x"];
+        for name in odd {
+            repo.write(name, name);
+        }
+        let before = repo.restore("1").unwrap();
+        assert!(odd.iter().all(|name| repo.read(name).is_none()));
+        repo.restore(&before).unwrap();
+        for name in odd {
+            assert_eq!(repo.read(name).as_deref(), Some(name));
+        }
+    }
+
+    /// Paths that lead out of the repository, also by a link in it.
+    #[test]
+    fn a_path_outside_the_repository_is_refused() {
+        let repo = Repo::new("outside");
+        repo.write("a.txt", "two\n");
+        repo.turn("api-1");
+        repo.write("a.txt", "three\n");
+        let away = Repo::new("outside-away");
+        std::os::unix::fs::symlink(&away.0, repo.0.join("link")).unwrap();
+        let full = away.0.join("a.txt");
+        for path in [
+            "../checkpoint-outside-away/a.txt",
+            full.to_str().unwrap(),
+            "link/a.txt",
+            ".git/config",
+            "",
+        ] {
+            assert!(repo.plan("1", &[path]).is_err(), "{path}");
+        }
+        assert_eq!(away.read("a.txt").as_deref(), Some("one\n"));
+    }
+
     /// Two agents of one repository end their turns at once.
     #[test]
     fn checkpoints_at_the_same_time_do_not_mix() {
