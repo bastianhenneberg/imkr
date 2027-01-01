@@ -36,7 +36,7 @@ pub(super) struct Approval {
 pub(super) enum Refused {
     /// Answered, given up, or never there.
     Gone,
-    /// Somebody typed in its pane since: it is being answered there.
+    /// Something went into its pane since: it is being answered there.
     InTheTerminal,
     /// More is asked than was shown, or no plain yes or no.
     NotByButton,
@@ -69,12 +69,13 @@ impl Approvals {
     }
 
     /// Takes the request `id` of `pane` out to answer it, once: the hook
-    /// that waits for it. `typed` is when the user last typed in that pane.
+    /// that waits for it. `touched` is when something last went into that
+    /// pane, see `Pane::touched`.
     pub fn take(
         &mut self,
         pane: PaneId,
         id: &str,
-        typed: Option<Instant>,
+        touched: Option<Instant>,
     ) -> Result<ClientId, Refused> {
         let at = self
             .open
@@ -82,7 +83,7 @@ impl Approvals {
             .position(|a| a.pane == pane && a.id == id)
             .ok_or(Refused::Gone)?;
         let asked = &self.open[at];
-        if typed.is_some_and(|typed| typed >= asked.came) {
+        if touched.is_some_and(|touched| touched >= asked.came) {
             return Err(Refused::InTheTerminal);
         }
         if !asked.by_button() {
@@ -148,10 +149,10 @@ impl App {
         allow: bool,
         by: &str,
     ) -> protocol::Reply {
-        let typed = self.panes.get(&pane).and_then(Pane::last_typed);
+        let touched = self.panes.get(&pane).and_then(Pane::touched);
         let what = self.approvals.of(pane).find(|a| a.id == id);
         let what = what.map(|a| format!("{}: {}", a.asks.tool, a.asks.input));
-        let hook = self.approvals.take(pane, id, typed).map_err(|why| {
+        let hook = self.approvals.take(pane, id, touched).map_err(|why| {
             match why {
                 Refused::Gone => "that request is no longer open, nothing sent",
                 Refused::InTheTerminal => "it is being answered in the terminal, nothing sent",
@@ -175,26 +176,21 @@ impl App {
         Ok(serde_json::json!({ "sent": true }))
     }
 
-    /// Lets go the hooks whose request is over: typed in its pane, no longer
+    /// Lets go the hooks whose request is over: touched in its pane, no longer
     /// waiting for the user, or open too long.
     pub(super) fn check_approvals(&mut self) {
         let over: Vec<String> = self
             .approvals
             .all()
             .filter(|a| {
-                let typed = self.panes.get(&a.pane).map(Pane::last_typed);
-                typed.is_none_or(|typed| typed.is_some_and(|typed| typed >= a.came))
+                let touched = self.panes.get(&a.pane).map(Pane::touched);
+                touched.is_none_or(|at| at.is_some_and(|at| at >= a.came))
                     || self.shown_state(a.pane) != Some(AgentState::Blocked)
                     || a.came.elapsed() >= WAITS
             })
             .map(|a| a.id.clone())
             .collect();
         self.end_waits(|a| over.contains(&a.id));
-    }
-
-    /// Something was typed into `pane`: what is open there is decided there.
-    pub(super) fn leave_to_terminal(&mut self, pane: PaneId) {
-        self.end_waits(|a| a.pane == pane);
     }
 
     fn end_waits(&mut self, over: impl Fn(&Approval) -> bool) {
@@ -297,6 +293,8 @@ mod tests {
 
     use std::os::unix::net::UnixStream;
 
+    use ratatui::crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+
     use crate::app::AppEvent;
     use crate::protocol::{ClientMsg, Request, ServerMsg};
 
@@ -364,23 +362,63 @@ mod tests {
         assert_eq!(told(&mut first), false);
     }
 
-    /// Typed in its pane, by hand or by imkr: the hook lets go and says
-    /// nothing, so the dialog there decides.
+    /// Whatever way something goes into its pane, it may be the answer: the
+    /// hook lets go and says nothing, so the dialog there decides.
     #[test]
-    fn what_is_typed_lets_the_hook_go_without_an_answer() {
+    fn what_goes_into_the_pane_lets_the_hook_go_without_an_answer() {
+        let request = |request: serde_json::Value| {
+            ClientMsg::Request(serde_json::from_value(request).unwrap())
+        };
         let mut app = blocked("typed");
-        let mut by_hand = hook(&mut app, "touch a");
-        let a = id_of(&app, "touch a");
-        app.panes[&0].note_typed(b"2");
-        assert!(app.give_leave(0, &a, true, "test").is_err());
+        let (_tap, server) = UnixStream::pair().unwrap();
+        let tap = app.next_client_id;
+        app.connect(server).unwrap();
+        app.taps.insert(tap, 0);
+        let send = serde_json::json!({ "cmd": "send", "pane": 0, "text": "1", "enter": false });
+        let keys = serde_json::json!({ "cmd": "keys", "pane": 0, "keys": ["down"] });
+        let ways: [(&str, ClientMsg); 3] = [
+            ("imkr send", request(send)),
+            ("imkr send --key", request(keys)),
+            ("a tap", ClientMsg::Input(b"1".to_vec())),
+        ];
+        for (way, typed) in ways {
+            let mut waits = hook(&mut app, way);
+            let id = id_of(&app, way);
+            app.handle(AppEvent::ClientMsg(tap, typed));
+            let late = app.give_leave(0, &id, true, "test").unwrap_err();
+            assert!(late.contains("in the terminal"), "{way}: {late}");
+            app.check_approvals();
+            assert!(told(&mut waits).is_null(), "{way}");
+        }
+        let mut waits = hook(&mut app, "submit");
+        app.panes.get_mut(&0).unwrap().submit("").unwrap();
         app.check_approvals();
-        assert!(told(&mut by_hand).is_null());
+        assert!(told(&mut waits).is_null());
+    }
 
-        let mut by_imkr = hook(&mut app, "touch b");
-        let b = id_of(&app, "touch b");
-        app.type_into(0, "1", false).unwrap();
-        assert!(told(&mut by_imkr).is_null());
-        assert!(app.give_leave(0, &b, true, "test").is_err());
+    /// The pointer passes, the terminal answers a query: nobody decided.
+    #[test]
+    fn what_answers_nothing_leaves_the_request_open() {
+        let mut app = blocked("aside");
+        let mut waits = hook(&mut app, "touch a");
+        app.panes[&0].show(b"\x1b[?1003h\x1b[?1006h");
+        let inner = ratatui::layout::Rect::new(0, 0, 60, 12);
+        let mouse = |app: &mut App, kind| {
+            let event = MouseEvent {
+                kind,
+                column: 3,
+                row: 3,
+                modifiers: KeyModifiers::NONE,
+            };
+            assert!(app.forward_mouse(0, event, inner).unwrap());
+            app.check_approvals();
+        };
+        for kind in [MouseEventKind::Moved, MouseEventKind::ScrollUp] {
+            mouse(&mut app, kind);
+            assert_eq!(app.approvals.all().count(), 1, "{kind:?}");
+        }
+        mouse(&mut app, MouseEventKind::Down(MouseButton::Left));
+        assert!(told(&mut waits).is_null());
     }
 
     /// The agent goes on: whatever it asked is decided.

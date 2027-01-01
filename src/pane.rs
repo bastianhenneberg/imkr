@@ -504,6 +504,8 @@ pub struct Pane {
     /// second Enter must never go into a pane somebody has touched since
     ///.
     typed: Cell<Option<Instant>>,
+    /// See `touched`.
+    touched: Cell<Option<Instant>>,
     /// When imkr last typed into this pane's input line while what stood
     /// there was its own: seen empty, or filled by imkr before (`note_filled`). With `typed` it is what lets `imkr send --clear`
     /// tell a line imkr filled from one a person wrote. Kept only while
@@ -959,6 +961,7 @@ impl Pane {
             draft_length: Cell::new(Some(0)),
             keyed: Cell::new(None),
             typed: Cell::new(None),
+            touched: Cell::new(None),
             filled: Cell::new(None),
             came_over: false,
             takes_mail: false,
@@ -1955,8 +1958,21 @@ impl Pane {
     /// Types `bytes` into the pane: queued for its program, all or
     /// nothing, never waiting for it to read (see `input`).
     pub fn write(&mut self, bytes: &[u8]) -> std::result::Result<(), NotTaken> {
+        self.touched.set(Some(Instant::now()));
         self.note_sent(bytes);
         self.input.push(bytes)
+    }
+
+    /// `write` for what answers nothing its program asks, whatever that is:
+    /// what the terminal itself tells it, where the pointer is, the wheel.
+    pub fn write_aside(&mut self, bytes: &[u8]) -> std::result::Result<(), NotTaken> {
+        self.input.push(bytes)
+    }
+
+    /// When something that may answer its program last went in, whoever
+    /// typed it: keys, a paste, a click, `imkr send`, a message.
+    pub fn touched(&self) -> Option<Instant> {
+        self.touched.get()
     }
 
     /// `write`, but `bytes` go into the pty in a write of their own, `KEY_APART`
@@ -1965,6 +1981,7 @@ impl Pane {
     /// to the program, not the paste's last line — however long the paste or
     /// however slowly the program reads it (#9379).
     pub fn write_apart(&mut self, bytes: &[u8]) -> std::result::Result<(), NotTaken> {
+        self.touched.set(Some(Instant::now()));
         self.note_sent(bytes);
         self.input.push_apart(bytes, KEY_APART)
     }
@@ -1975,6 +1992,7 @@ impl Pane {
         if let Some(group) = self.codex_group() {
             self.codex.sent(group, text, unix_now());
         }
+        self.touched.set(Some(Instant::now()));
         self.input.push_apart(b"\r", KEY_APART)
     }
 

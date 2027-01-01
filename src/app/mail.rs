@@ -591,8 +591,6 @@ impl App {
         let agent = self.agent_now(pane).is_some();
         let p = self.panes.get_mut(&pane).ok_or(format!("no pane {pane}"))?;
         type_keys(p, text, enter)?;
-        // It may have answered the dialog a hook waits beside.
-        self.leave_to_terminal(pane);
         if enter && agent {
             // Nobody's message: there is no delivery to confirm.
             self.watch_enter(pane, text, 0, "");

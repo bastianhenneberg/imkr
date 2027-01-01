@@ -63,7 +63,7 @@ impl App {
                 std::mem::take(&mut g.replies)
             };
             for reply in replies {
-                let _ = pane.write(&reply);
+                let _ = pane.write_aside(&reply);
             }
         }
     }
