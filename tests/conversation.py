@@ -269,7 +269,7 @@ def run(binary):
 
             text = cli('conversation', bee, '--last', '40').stdout
             check('for people it is printed as text', '▸ the user:' in text and '✓ Bash Build one' in text
-                  and '? may it use Bash Clean up' in text, text)
+                  and '? may it use Bash: Clean up' in text, text)
 
             def followed():
                 shown = [json.loads(line) for line in follow.read_text().splitlines()]

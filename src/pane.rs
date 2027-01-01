@@ -1851,6 +1851,12 @@ impl Pane {
         self.parser.lock_ok()
     }
 
+    /// Puts `bytes` on the screen as if its program had written them.
+    #[cfg(test)]
+    pub fn show(&self, bytes: &[u8]) {
+        self.parser.lock_ok().process(bytes);
+    }
+
     /// Types `bytes` into the pane: queued for its program, all or
     /// nothing, never waiting for it to read (see `input`).
     pub fn write(&mut self, bytes: &[u8]) -> std::result::Result<(), NotTaken> {

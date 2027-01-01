@@ -6,7 +6,7 @@ use anyhow::Result;
 
 use super::{App, ClientId, INBOX_LINES};
 use crate::agent::{self, AgentState};
-use crate::conversation::{Answer, Page, Query, Shown, Source};
+use crate::conversation::{Answer, Asks, Page, Query, Shown, Source};
 use crate::layout::PaneId;
 use crate::pane::Pane;
 use crate::plain;
@@ -70,25 +70,70 @@ fn answer_on_screen(pane: &Pane, state: Option<AgentState>) -> Option<Answer> {
     })
 }
 
-/// The words that ended the turn of an agent in `state`, from its
-/// transcript: whole, also when its pane is too narrow for them or shows
-/// something else. `None` for one that is not through: a blocked one's
-/// screen has its question, and the options to answer it with.
-pub(super) fn closing_words(pane: &Pane, state: AgentState) -> Option<String> {
-    let through = matches!(
-        state,
-        AgentState::Done | AgentState::Idle | AgentState::Background
-    );
-    let answer = through.then(|| pane.conversation.closing()).flatten()?;
-    Some(answer.text)
+/// What an agent has to say that the user or its keeper should hear, known
+/// for sure and not read off its screen.
+#[derive(Debug, PartialEq)]
+pub(super) enum Words<'a> {
+    /// What it waits for, as its hook told it.
+    Asks(&'a Asks),
+    /// What ended its turn, as its transcript has it: whole, also when its
+    /// pane is too narrow for it or shows something else.
+    Closing(String),
 }
 
-/// The last lines of what the agent in `pane` said when it is through, else
-/// of its screen.
+/// What the agent in `pane`, in `state`, has to say; `None` where only its
+/// screen tells: an agent without hooks or transcript, a dialog no hook
+/// speaks of, one that works or failed.
+pub(super) fn words(pane: &Pane, state: AgentState) -> Option<Words<'_>> {
+    match state {
+        AgentState::Blocked => {
+            let asks = pane.asks.as_ref()?;
+            // A question with options is the whole screen's: when none of
+            // them is there, something else asks by now.
+            let screen = agent::tail(&pane.screen(), usize::MAX);
+            let mut options = asks.questions.iter().flat_map(|q| &q.options).peekable();
+            let asked = options.peek().is_none()
+                || options.any(|option| crate::pane::shows_text(&screen, &option.label));
+            asked.then_some(Words::Asks(asks))
+        }
+        AgentState::Done | AgentState::Idle | AgentState::Background => {
+            let closing = pane.conversation.closing()?;
+            Some(Words::Closing(closing.text))
+        }
+        AgentState::Working | AgentState::Failed => None,
+    }
+}
+
+/// The last lines of what the agent in `pane` said when it is through or
+/// asks, else of its screen.
 pub(super) fn last_lines(pane: &Pane, state: Option<AgentState>) -> String {
-    match state.and_then(|state| closing_words(pane, state)) {
-        Some(words) => end_of(&words),
-        None => agent::tail(pane.screen().screen(), INBOX_LINES),
+    let screen = || agent::tail(pane.screen().screen(), INBOX_LINES);
+    match state.and_then(|state| words(pane, state)) {
+        Some(Words::Closing(text)) => end_of(&text),
+        Some(Words::Asks(asks)) => {
+            let asked = asks.lines(ASKED_LINES).join("\n");
+            // Only a single question is answered by the numbers told here:
+            // of several the screen has the one it is at, and what a
+            // permission can be answered with stands there alone.
+            let all_told = matches!(&asks.questions[..], [one] if !one.options.is_empty());
+            if all_told {
+                cut_to(&asked, LAST_LINES)
+            } else {
+                format!("{}\n{}", cut_to(&asked, LAST_LINES / 2), screen())
+            }
+        }
+        None => screen(),
+    }
+}
+
+/// How many lines of a command or a question the last lines have.
+const ASKED_LINES: usize = 4;
+
+/// The beginning of `text`, `most` characters of it.
+fn cut_to(text: &str, most: usize) -> String {
+    match text.char_indices().nth(most) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text.to_owned(),
     }
 }
 
@@ -112,7 +157,6 @@ fn end_of(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::conversation::Asks;
     use crate::protocol::{Request, ServerMsg};
     use std::os::unix::net::UnixStream;
     use std::time::{Duration, Instant};
@@ -200,7 +244,7 @@ mod tests {
         );
         // What it asks now is on its screen; the words are of the turn before.
         for state in [AgentState::Blocked, AgentState::Working, AgentState::Failed] {
-            assert_eq!(closing_words(pane, state), None, "{state:?}");
+            assert_eq!(words(pane, state), None, "{state:?}");
         }
     }
 
@@ -226,6 +270,69 @@ mod tests {
         // Claude Code tells of the same question a second time, without it.
         assert!(report(AgentState::Blocked, None));
         assert!(!report(AgentState::Working, None));
+    }
+
+    fn blocked_on(asks: Asks, screen: &[u8]) -> Pane {
+        let mut app = app_with_closed_turn("blocked");
+        let mut pane = app.panes.remove(&7).unwrap();
+        pane.asks = Some(asks);
+        pane.show(screen);
+        pane
+    }
+
+    fn which(labels: [&str; 2]) -> Asks {
+        serde_json::from_value(serde_json::json!({
+            "kind": "question",
+            "questions": [{"text": "Which\u{1b}[2J one?", "options":
+                labels.map(|label| serde_json::json!({"label": label, "text": "why"}))}],
+        }))
+        .unwrap()
+    }
+
+    /// From the hook: a narrow pane, or one scrolled on, loses nothing.
+    #[test]
+    fn a_question_reaches_the_inbox_whole_with_its_options() {
+        let pane = blocked_on(which(["Red", "Blue"]), b"\x1b[2J\x1b[H  2. Blue\r\n");
+        assert_eq!(
+            last_lines(&pane, Some(AgentState::Blocked)),
+            "  Which\\u{1b}[2J one?\n  1. Red why\n  2. Blue why"
+        );
+    }
+
+    /// Something else asks by now, without a hook to say so: what its
+    /// screen shows is what would be answered.
+    #[test]
+    fn a_question_that_is_not_on_the_screen_any_more_is_not_told() {
+        let pane = blocked_on(which(["Red", "Blue"]), b"\x1b[2J\x1b[HTrust it? 1. Yes\r\n");
+        assert_eq!(words(&pane, AgentState::Blocked), None);
+        assert_eq!(
+            last_lines(&pane, Some(AgentState::Blocked)),
+            "Trust it? 1. Yes"
+        );
+    }
+
+    /// What it can be answered with stands on the screen alone.
+    #[test]
+    fn a_permission_is_told_above_what_the_screen_offers() {
+        let asks = Asks {
+            tool: "Bash".into(),
+            title: "Clean up".into(),
+            input: "rm -r build".into(),
+            ..Asks::default()
+        };
+        let pane = blocked_on(asks, b"\x1b[2J\x1b[HProceed?\r\n1. Yes\r\n2. No\r\n");
+        assert_eq!(
+            last_lines(&pane, Some(AgentState::Blocked)),
+            "may it use Bash: Clean up\n  rm -r build\nProceed?\n1. Yes\n2. No"
+        );
+    }
+
+    #[test]
+    fn a_long_question_has_an_end_in_the_last_lines() {
+        let long = "x".repeat(1900);
+        let pane = blocked_on(which([&long, &long]), long.as_bytes());
+        let lines = last_lines(&pane, Some(AgentState::Blocked));
+        assert!(lines.chars().count() <= LAST_LINES + 1, "{}", lines.len());
     }
 
     #[test]

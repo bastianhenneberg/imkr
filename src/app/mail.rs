@@ -11,7 +11,7 @@ use crate::layout::PaneId;
 use crate::pane::{Pane, Submitted};
 use crate::protocol::{self, Reply, Request};
 
-use super::conversation::closing_words;
+use super::conversation::{Words, words};
 use super::{
     App, Entered, KeeperTold, Waiting, codex_composer, input_standing, type_keys, unix_now,
 };
@@ -24,6 +24,10 @@ const MAIL_LOG: usize = 400;
 /// (`decision: block`) reports idle for a moment, and the agent goes on
 /// working in the same turn: that is no stop.
 const STOP_SETTLES: Duration = Duration::from_secs(10);
+
+/// How many lines of a command or a question a note to a keeper begins
+/// with, before it is cut to its room in one line.
+const ASKED_LINES: usize = 4;
 
 /// How long an agent has to work on end for a second stop in the same
 /// state to be told, where it does not say which prompts it took.
@@ -167,6 +171,27 @@ fn digest_line(pings: &[&protocol::Ping]) -> String {
         "[imkr] bees that stopped and have not written to you: {} (what they said: imkr mail)",
         bees.join(", ")
     )
+}
+
+/// What the keeper of the agent in `pane` is told of it, in a line, when it
+/// stops in `state`.
+fn report_of(pane: &Pane, state: AgentState) -> Option<String> {
+    // Stopped with a background job still running, it goes on by itself
+    // when the job ends: a stop of its own, not done. What runs is what it
+    // said.
+    if state == AgentState::Background
+        && let Some(jobs) = crate::pane::background_jobs(&pane.screen())
+    {
+        return Some(jobs);
+    }
+    if state == AgentState::Failed {
+        return Some(pane.failure_reason().to_owned());
+    }
+    match words(pane, state) {
+        Some(Words::Closing(text)) => last_paragraph(&text),
+        Some(Words::Asks(asks)) => crate::pane::in_a_line(&asks.lines(ASKED_LINES).join(" ")),
+        None => crate::pane::last_said(&pane.screen()),
+    }
 }
 
 /// The end of an agent's answer, in a line.
@@ -1546,15 +1571,6 @@ impl App {
             if quiet && no_turn_yet {
                 continue;
             }
-            let screen = pane.screen();
-            // Stopped with a background job still running, it goes on by
-            // itself when the job ends: a stop of its own, not done. What
-            // runs is what it said.
-            let jobs = if state == AgentState::Background {
-                crate::pane::background_jobs(&screen)
-            } else {
-                None
-            };
             if !tells_keeper(told, word, true, prompts) {
                 continue;
             }
@@ -1576,15 +1592,7 @@ impl App {
                     && !note.text.starts_with("[imkr] bee ")
                     && crate::cli::same_address(&note.peer, &by)
             });
-            let said = match state {
-                _ if jobs.is_some() => jobs,
-                AgentState::Failed => Some(pane.failure_reason().to_owned()),
-                _ => match closing_words(pane, state) {
-                    Some(words) => last_paragraph(&words),
-                    None => crate::pane::last_said(&screen),
-                },
-            };
-            drop(screen);
+            let said = report_of(pane, state);
             let text = keeper_note(&session, &from, word, said.as_deref(), wrote);
             self.note_mail(id, &by, true, &text);
             send_to_keeper(&by, &from, &text);
@@ -2245,6 +2253,34 @@ mod tests {
             hold(false, false, false, Some(AgentState::Idle), true),
             None
         );
+    }
+
+    /// By its hook, not by the end of a screen its question ran off.
+    #[test]
+    fn a_keeper_is_told_what_its_bee_asks() {
+        let (_app, _events) = super::App::for_test();
+        let log = crate::testdir::root().join("keeper-asks");
+        let mut pane = crate::app::tests::stand_in("❯ ", &log);
+        pane.show(b"\x1b[2J\x1b[HProceed?\r\n1. Yes\r\n2. No\r\n");
+        let asks = |command: &str| {
+            crate::conversation::Asks::of_hook(&serde_json::json!({
+                "hook_event_name": "PermissionRequest", "tool_name": "Bash",
+                "tool_input": {"command": command, "description": "Clean up"}}))
+        };
+        pane.asks = asks("rm -r build\u{1b}[201~\u{3}");
+        let said = super::report_of(&pane, AgentState::Blocked).unwrap();
+        assert!(
+            said.starts_with("may it use Bash: Clean up rm -r build"),
+            "{said}"
+        );
+        assert!(!said.chars().any(char::is_control), "{said:?}");
+        pane.asks = asks(&"x ".repeat(5000));
+        let long = super::report_of(&pane, AgentState::Blocked).unwrap();
+        assert!(long.chars().count() < 300, "{}", long.len());
+        // No hook told: the screen does.
+        pane.asks = None;
+        let said = super::report_of(&pane, AgentState::Blocked).unwrap();
+        assert!(said.starts_with("Proceed?"), "{said}");
     }
 
     #[test]
