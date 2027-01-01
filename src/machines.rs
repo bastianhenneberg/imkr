@@ -611,6 +611,7 @@ fn change_register_noting(
             entry.key.clear();
         }
     }
+    note_names(before.iter().chain(&entries));
     let mut changes = crate::pairing::Changes::default();
     if entries != before {
         let _ = write_json(register_file(), &entries);
@@ -710,7 +711,8 @@ fn add(entries: &mut Vec<Entry>, name: &str, id: &str, route: &Route, gated: boo
         } else {
             entry.take_in(now);
         }
-        if !route.address.is_empty() {
+        // Where a known machine is, no other one says.
+        if !route.address.is_empty() && (!gated || entry.address.is_empty()) {
             entry.address.clone_from(&route.address);
             entry.user.clone_from(&route.user);
         }
@@ -730,37 +732,76 @@ fn add(entries: &mut Vec<Entry>, name: &str, id: &str, route: &Route, gated: boo
     Ok(())
 }
 
+/// Why the machine behind the host `name` cannot fetch what is held for it
+/// here, as far as is known.
+pub fn why_it_fetches_nothing(name: &str) -> Option<String> {
+    let id = host_ids().remove(name).unwrap_or_default().id;
+    let id = first_names()
+        .remove(&folded(name))
+        .filter(|_| id.is_empty())
+        .unwrap_or(id);
+    if id.is_empty() {
+        return Some(format!(
+            "it has not answered here yet, so if it asks this machine, it is not known as {name}: \
+             pair the two (`imkr hosts pair`)"
+        ));
+    }
+    match user_name(&id) {
+        Ok(own) if own != name => Some(format!("it asks for what is held for {own}, its own name")),
+        Ok(_) => None,
+        Err(why) => Some(format!("{why:#}")),
+    }
+}
+
+/// The ids `name` may mean here where that is open: the machine first known by
+/// it and the one that answers at that host now, both still in and not both
+/// called that.
+pub fn two_meanings(name: &str) -> Option<(String, String)> {
+    let first = first_names().remove(&folded(name))?;
+    let now = host_ids().remove(name)?.id;
+    let entries = register();
+    let live = |id: &str| entries.iter().find(|e| !e.removed && e.id == id);
+    let (one, other) = (live(&first)?, live(&now)?);
+    (first != now && (one.name != name || other.name != name)).then_some((first, now))
+}
+
 /// What `imkr hosts rm NAME` does to the register: a removal with the
-/// time, which travels to the other machines. False if the register did
-/// not know `name`. An id takes out that machine only, also where another
-/// one has its name: a machine installed anew is a new one.
-pub fn register_remove(name: &str) -> (bool, crate::pairing::Changes) {
+/// time, which travels to the other machines. Gives the name and id of each
+/// machine that went, none if the register did not know `name`. An id takes out that machine only, also where another
+/// one has its name: a machine installed anew is a new one. Both are a
+/// machine's own word, so one that has the id or name of another goes with
+/// it and never stays for it (#2082).
+pub fn register_remove(name: &str) -> (Vec<(String, String)>, crate::pairing::Changes) {
     let ids = host_ids();
-    let id = ids.get(name).map_or_default(|h| h.id.clone());
+    // The machine first known by the name; what answers at a host can say it
+    // is any other one.
+    let now = ids.get(name).map_or_default(|h| h.id.clone());
+    let entries = register();
+    let id = first_names()
+        .remove(&folded(name))
+        .filter(|first| now.is_empty() || entries.iter().any(|e| !e.removed && e.id == *first))
+        .unwrap_or(now);
     // The hosts here that stand for the machine with the id `name`.
     let hosts: Vec<String> = ids
         .into_iter()
-        .filter(|(_, h)| h.id == name)
+        .filter(|(_, h)| !h.id.is_empty() && h.id == name)
         .map(|(host, _)| host)
         .collect();
-    let mut found = false;
+    let mut gone: Vec<(String, String)> = Vec::new();
     let (_, changes) = change_register_noting(|entries| {
         let now = crate::persist::now();
-        let by_id = entries.iter().any(|e| !e.id.is_empty() && e.id == name);
-        for entry in entries.iter_mut().filter(|e| {
-            if by_id {
-                e.id == name
-            } else {
-                e.name == name || (!id.is_empty() && e.id == id)
-            }
-        }) {
-            found = true;
+        let meant =
+            |e: &Entry| e.name == name || (!e.id.is_empty() && (e.id == name || e.id == id));
+        let own = |e: &Entry| e.id == crate::protocol::machine_id() && e.id != name;
+        for entry in entries.iter_mut().filter(|e| meant(e) && !own(e)) {
             entry.take_out(now);
+            gone.push((entry.name.clone(), entry.id.clone()));
         }
         // By an id only the hosts here go with it.
-        if !found && !hosts.is_empty() {
-            found = true;
-        } else if !found {
+        if gone.is_empty() {
+            gone.extend(hosts.iter().map(|host| (host.clone(), name.to_owned())));
+        }
+        if gone.is_empty() {
             entries.push(Entry {
                 name: name.to_owned(),
                 id: id.clone(),
@@ -770,16 +811,24 @@ pub fn register_remove(name: &str) -> (bool, crate::pairing::Changes) {
             });
         }
     });
+    // Their names are free again: someone here said so.
+    change_names(|names| names.retain(|_, id| *id != name && gone.iter().all(|(_, g)| g != id)));
     let entries = register();
     for host in hosts {
-        if entries.iter().any(|e| !e.removed && e.name == host) {
+        if let Some(next) = entries.iter().find(|e| !e.removed && e.name == host) {
             // The machine that has the name now; its id comes when it answers.
             forget_id(&host);
+            forget_route(&host);
+            if is_only_one(next, &entries) && !next.id.is_empty() {
+                change_names(|names| {
+                    names.insert(folded(&host), next.id.clone());
+                });
+            }
         } else {
             drop_host(&host);
         }
     }
-    (found, changes)
+    (gone, changes)
 }
 
 /// Whether `name` is what one of the user's machines is called: this one, a
@@ -803,19 +852,123 @@ pub fn user_name(id: &str) -> Result<String> {
     if own.removed {
         bail!("it was taken out here");
     }
-    its_own_name(&own.name, id, &entries, &host_ids())?;
+    its_own_name(&own.name, id, &entries, &hosts_with_ids(), &first_names())?;
     Ok(own.name.clone())
 }
 
+/// `name` as it is compared with others: what reads the same is the same.
+pub(crate) fn folded(name: &str) -> String {
+    let words: Vec<&str> = name.split_whitespace().collect();
+    words.join(" ").replace('\u{2019}', "'").to_lowercase()
+}
+
+fn names_file() -> Result<PathBuf> {
+    Ok(dir()?.join("names.json"))
+}
+
+/// The id each name (`folded`) was first known with here. Any machine in the
+/// register may say that another one is taken out or has a new name, and
+/// take the old one: what came first here counts until someone here takes that
+/// machine out or pairs another one under the name.
+fn first_names() -> BTreeMap<String, String> {
+    read_json(names_file())
+}
+
+fn change_names(change: impl FnOnce(&mut BTreeMap<String, String>)) {
+    let before = first_names();
+    let mut names = before.clone();
+    change(&mut names);
+    if names != before {
+        let _ = write_json(names_file(), &names);
+    }
+}
+
+/// Keeps the names that are new here: first the hosts', which someone here
+/// gave them or that answered under them, then those in `entries`. None that
+/// stands for a host not reached yet: whose it is, is not known.
+fn note_names<'a>(entries: impl IntoIterator<Item = &'a Entry>) {
+    let hosts = hosts_with_ids();
+    let open = |name: &str| hosts.iter().any(|(h, id)| id.is_empty() && *h == name);
+    let entries = entries.into_iter().filter(|e| !e.removed);
+    let entries = entries.map(|e| (folded(&e.name), e.id.clone()));
+    change_names(|names| {
+        for (name, id) in hosts.iter().cloned().chain(entries) {
+            if !id.is_empty() && !open(&name) {
+                names.entry(name).or_insert(id);
+            }
+        }
+    });
+}
+
+/// The hosts here, `folded`, each with the id it answered with, if it did.
+fn hosts_with_ids() -> Vec<(String, String)> {
+    let mut ids = host_ids();
+    let hosts = crate::client::known_hosts().into_iter();
+    hosts
+        .map(|h| (folded(&h), ids.remove(&h).unwrap_or_default().id))
+        .collect()
+}
+
+/// Whether `name` stands for another machine than `id` here: the id of that
+/// one, empty for a host that has not answered yet.
+fn held_by_another(
+    name: &str,
+    id: &str,
+    hosts: &[(String, String)],
+    first: &BTreeMap<String, String>,
+) -> Option<String> {
+    let name = folded(name);
+    let owner = first.get(&name);
+    let host = hosts
+        .iter()
+        .find(|(h, its)| *h == name && its != id && (!its.is_empty() || owner.is_none()));
+    host.map(|(_, its)| its)
+        .or(owner.filter(|owner| *owner != id))
+        .cloned()
+}
+
+/// Whether `entry` may become the host of its name here (`may_be_host`).
+fn is_free(entry: &Entry) -> bool {
+    may_be_host(entry, &hosts_with_ids(), &first_names())
+}
+
+/// Any machine can give another one a new name or say it is gone: what is
+/// meant for a name does not go to the next one that takes it.
+fn may_be_host(
+    entry: &Entry,
+    hosts: &[(String, String)],
+    first: &BTreeMap<String, String>,
+) -> bool {
+    !entry.removed && held_by_another(&entry.name, &entry.id, hosts, first).is_none()
+}
+
+/// Where `name`, not reached from here yet, is by the register: the address of
+/// the machine the name stands for, not of another one with that name.
+fn place_of<'a>(
+    name: &str,
+    entries: &'a [Entry],
+    hosts: &[(String, String)],
+    first: &BTreeMap<String, String>,
+) -> Option<&'a Entry> {
+    entries
+        .iter()
+        .find(|e| e.name == name && !e.address.is_empty() && may_be_host(e, hosts, first))
+}
+
+/// Whether `name` means a machine here, or did and nobody here took it out.
+pub fn is_known_name(name: &str) -> bool {
+    is_machine(name) || first_names().contains_key(&folded(name))
+}
+
 /// Whether `name`, in capitals or not, is the machine `id`'s alone, and
-/// reads as what it is. A machine taken out holds no name.
+/// reads as what it is. `first` are the names as first known here.
 fn its_own_name(
     name: &str,
     id: &str,
     entries: &[Entry],
-    ids: &BTreeMap<String, HostId>,
+    hosts: &[(String, String)],
+    first: &BTreeMap<String, String>,
 ) -> Result<()> {
-    let folded = |name: &str| name.trim().to_lowercase();
     let same = |other: &str| folded(other) == folded(name);
     if !crate::plain::reads_as_written(name) {
         bail!(
@@ -830,17 +983,15 @@ fn its_own_name(
     let another = entries
         .iter()
         .find(|e| !e.removed && !e.id.is_empty() && e.id != id && same(&e.name))
-        .map(|e| e.id.as_str());
-    let gone = |id: &str| entries.iter().any(|e| e.removed && e.id == id);
-    let another = another.or_else(|| {
-        ids.iter()
-            .find(|(host, h)| !h.id.is_empty() && h.id != id && same(host) && !gone(&h.id))
-            .map(|(_, h)| h.id.as_str())
-    });
-    if let Some(another) = another {
-        bail!(two_of_a_name(name, id, another));
+        .map(|e| e.id.clone());
+    match another.or_else(|| held_by_another(name, id, hosts, first)) {
+        Some(another) if another.is_empty() => bail!(
+            "{name} is a host here that has not answered yet, so whether it is this one is not \
+             known. It is once {name} answers, or pair it with this machine (`imkr hosts pair`)"
+        ),
+        Some(another) => bail!(two_of_a_name(name, id, &another)),
+        None => Ok(()),
     }
-    Ok(())
 }
 
 /// What to do about two machines called `name`. Which one is meant is the
@@ -848,7 +999,7 @@ fn its_own_name(
 fn two_of_a_name(name: &str, id: &str, another: &str) -> String {
     let id = if id.is_empty() { "not known yet" } else { id };
     format!(
-        "two machines are called {name}, {id} and {another}: give one of them another `name` in its \
+        "two machines are or were called {name}, {id} and {another}: give one of them another `name` in its \
          config or, if one is gone (installed anew, it has a new id), take that one out with \
          `imkr hosts rm ID`"
     )
@@ -857,12 +1008,17 @@ fn two_of_a_name(name: &str, id: &str, another: &str) -> String {
 /// The names two machines or more go by here, each with what to do.
 pub fn shared_names() -> Vec<String> {
     let entries = register();
+    let first = first_names();
     let live = || entries.iter().filter(|e| !e.removed && !e.id.is_empty());
     live()
         .filter_map(|e| {
-            let same = |o: &&Entry| o.name.trim().to_lowercase() == e.name.trim().to_lowercase();
-            let another = live().filter(same).find(|o| o.id > e.id)?;
-            Some(two_of_a_name(&e.name, &e.id, &another.id))
+            let others = || live().filter(|o| o.id != e.id && folded(&o.name) == folded(&e.name));
+            let another = match others().next() {
+                // Said once for both.
+                Some(_) => &others().find(|o| o.id > e.id)?.id,
+                None => first.get(&folded(&e.name)).filter(|id| **id != e.id)?,
+            };
+            Some(two_of_a_name(&e.name, &e.id, another))
         })
         .collect()
 }
@@ -889,7 +1045,8 @@ pub fn user_name_of(host: &str) -> Result<&str> {
     let route = routes().remove(host).filter(|_| !ssh_knows(host));
     let known = host_ids().remove(host).unwrap_or_default();
     let here = crate::protocol::machine_name();
-    speaks(host, &here, &known, route.as_ref(), &register()).map(|()| host)
+    let first = first_names();
+    speaks(host, &here, &known, route.as_ref(), &register(), &first).map(|()| host)
 }
 
 /// Whether the machine reached as `host`, by the address of `route` or else by
@@ -905,14 +1062,23 @@ fn speaks(
     known: &HostId,
     route: Option<&Route>,
     entries: &[Entry],
+    first: &BTreeMap<String, String>,
 ) -> Result<()> {
-    let same = |name: &str| name.trim().eq_ignore_ascii_case(host.trim());
+    let same = |name: &str| folded(name) == folded(host);
     if same(here) {
         bail!("the machine that gets it is called {host} too: give one of them another `name`");
     }
     let proven = route.is_none_or(|route| route.address == known.paired);
+    if !proven && !crate::plain::reads_as_written(host) {
+        bail!(
+            "its name {} has characters that do not show or pass for others; give it another \
+             `name` in its config",
+            crate::plain::visible(host)
+        );
+    }
     let another = |e: &Entry| !e.id.is_empty() && e.id != known.id && same(&e.name);
-    if !proven && entries.iter().any(another) {
+    let held = held_by_another(host, &known.id, &[], first).is_some();
+    if !proven && (held || entries.iter().any(another)) {
         bail!(
             "two machines are or were called {host}: give one of them another `name`, or, if \
              one is gone, take that out (`imkr hosts rm {host}`) and pair the other again \
@@ -999,6 +1165,14 @@ pub fn tell_hosts(sessions: &mut Vec<crate::protocol::SessionInfo>) {
         merge(entries, &theirs, Word::Login(&caller));
         note_address(entries, &caller, &came_from);
     });
+    // By its own word it has another name now: the old one is free, unless it
+    // is a host's here.
+    if let Some(own) = theirs.iter().find(|e| !caller.is_empty() && e.id == caller) {
+        let hosts = hosts_with_ids();
+        let keeps =
+            |name: &String| *name == folded(&own.name) || hosts.iter().any(|(h, _)| h == name);
+        change_names(|names| names.retain(|name, id| *id != caller || keeps(name)));
+    }
     if sessions.is_empty() {
         sessions.push(crate::protocol::SessionInfo {
             name: crate::protocol::DEFAULT_SESSION.to_owned(),
@@ -1017,6 +1191,9 @@ pub fn learn_from(host: &str, sessions: &[crate::protocol::SessionInfo]) {
     let Some(first) = sessions.first().filter(|s| !s.machine_id.is_empty()) else {
         return;
     };
+    if !may_answer_as(host, &first.machine_id) {
+        return;
+    }
     note_id(host, &first.machine_id, false);
     // Which machine it is rests on its word: with the id of another host it
     // would take that one's place.
@@ -1053,6 +1230,20 @@ pub fn learn_from(host: &str, sessions: &[crate::protocol::SessionInfo]) {
             note_address(entries, &first.machine_id, &address);
         }
     });
+}
+
+/// Whether `host` may be the machine `id`, which it says it is. One that
+/// answered before only as one not known here otherwise, such as itself
+/// installed anew: else `hosts rm` of it took out that other one.
+fn may_answer_as(host: &str, id: &str) -> bool {
+    let ids = host_ids();
+    let before = ids.get(host).map_or("", |h| h.id.as_str());
+    let elsewhere = |e: &Entry| e.id == id && folded(&e.name) != folded(host);
+    before.is_empty()
+        || before == id
+        // The user's own ssh config says which machine that is.
+        || ssh_knows(host)
+        || !(ids.values().any(|h| h.id == id) || register().iter().any(elsewhere))
 }
 
 fn tried_file() -> Result<PathBuf> {
@@ -1114,6 +1305,7 @@ pub fn settle() -> Vec<String> {
     let now = crate::persist::now();
     let mut to_try = Vec::new();
     let paired = paired_at();
+    let first = first_names();
     for entry in entries
         .iter()
         .filter(|e| e.id != own_id && e.name != here && !e.name.is_empty())
@@ -1135,7 +1327,10 @@ pub fn settle() -> Vec<String> {
         // Renamed: the same machine under its new name, no need to try.
         // Only names taken from the register; one added by hand stays.
         for old in remembered.iter().filter(|n| {
-            **n != entry.name && same(n) && ids.get(*n).is_some_and(|h| h.from_register)
+            **n != entry.name
+                && same(n)
+                && ids.get(*n).is_some_and(|h| h.from_register)
+                && is_free(entry)
         }) {
             drop_host(old);
             take(entry, true);
@@ -1147,7 +1342,13 @@ pub fn settle() -> Vec<String> {
             let is_it = match ids.get(&entry.name).map(|h| h.id.as_str()) {
                 Some(id) if !id.is_empty() => id == entry.id,
                 // Not reached yet.
-                _ => !routes().contains_key(&entry.name) && is_only_one(entry, &entries),
+                _ => {
+                    !routes().contains_key(&entry.name)
+                        && is_only_one(entry, &entries)
+                        && first
+                            .get(&folded(&entry.name))
+                            .is_none_or(|owner| *owner == entry.id)
+                }
             };
             if is_it && !entry.address.is_empty() && !ssh_knows(&entry.name) {
                 remember_route(
@@ -1168,7 +1369,7 @@ pub fn settle() -> Vec<String> {
         let due = tried
             .get(&entry.key())
             .is_none_or(|at| now.saturating_sub(*at) >= try_again(paired, entry.at, now));
-        if reachable && due {
+        if reachable && due && is_free(entry) {
             tried.insert(entry.key(), now);
             to_try.push(entry.clone());
         }
@@ -1192,7 +1393,7 @@ pub fn settle() -> Vec<String> {
     let ids = host_ids();
     register()
         .into_iter()
-        .filter(|e| !e.removed && e.id != own_id && e.name != here && !e.name.is_empty())
+        .filter(|e| is_free(e) && e.id != own_id && e.name != here && !e.name.is_empty())
         .filter(|e| !known.contains(&e.name))
         // Known under another name (added by hand).
         .filter(|e| {
@@ -1212,15 +1413,12 @@ pub fn reach_registered(name: &str) {
     if ssh_knows(name) || routes().contains_key(name) {
         return;
     }
-    if let Some(entry) = register()
-        .into_iter()
-        .find(|e| e.name == name && !e.removed && !e.address.is_empty())
-    {
+    if let Some(entry) = place_of(name, &register(), &hosts_with_ids(), &first_names()) {
         remember_route(
             name,
             Route {
-                address: entry.address,
-                user: entry.user,
+                address: entry.address.clone(),
+                user: entry.user.clone(),
             },
         );
     }
@@ -1276,6 +1474,9 @@ pub fn take_paired(
     note_host_keys(&entry.address, host_keys);
     take(&entry, false);
     note_paired(&name, &entry.address);
+    change_names(|names| {
+        names.insert(folded(&name), entry.id.clone());
+    });
     crate::client::remember_host(&name);
     if let Ok(file) = paired_file() {
         let _ = std::fs::write(file, crate::persist::now().to_string());
@@ -1311,8 +1512,6 @@ fn note_host_keys(address: &str, keys: &[String]) {
     }
 }
 
-/// Takes `name` out of the hosts here, with its address, without a new
-/// removal in the register (it came from there).
 /// Whether no other machine in the register has the name of `entry`.
 fn is_only_one(entry: &Entry, entries: &[Entry]) -> bool {
     !entries
@@ -1330,6 +1529,8 @@ fn goes_with(entry: &Entry, name: &str, id: &str, entries: &[Entry]) -> bool {
     entry.name == name && !entries.iter().any(|e| !e.removed && e.name == name)
 }
 
+/// Takes `name` out of the hosts here, with its address, without a new
+/// removal in the register (it came from there).
 fn drop_host(name: &str) {
     crate::client::forget_host(name);
     forget_id(name);
@@ -1437,24 +1638,33 @@ mod tests {
             removed,
             ..Entry::default()
         };
-        let speaks = |route, entries: &[Entry]| speaks("carol", "here", &known, route, entries);
+        let none = BTreeMap::new();
+        let speaks = |host, known, route, entries: &[Entry], first| {
+            speaks(host, "here", known, route, entries, first)
+        };
+        let carol = |route, entries: &[Entry]| speaks("carol", &known, route, entries, &none);
         // Installed anew, the old one still in or taken out.
         for old in [entry("old", false), entry("old", true)] {
             let entries = [entry("new", false), old];
-            assert!(speaks(None, &entries).is_ok(), "by name");
+            assert!(carol(None, &entries).is_ok(), "by name");
             assert!(
-                speaks(Some(&paired), &entries).is_ok(),
+                carol(Some(&paired), &entries).is_ok(),
                 "where it was paired"
             );
-            let why = speaks(Some(&moved), &entries).unwrap_err().to_string();
+            let why = carol(Some(&moved), &entries).unwrap_err().to_string();
             assert!(why.contains("hosts rm carol"), "{why}");
         }
-        assert!(speaks(Some(&moved), &[entry("new", false)]).is_ok());
-        assert!(super::speaks("Here", "here", &known, None, &[]).is_err());
+        assert!(carol(Some(&moved), &[entry("new", false)]).is_ok());
+        assert!(speaks("Here", &known, None, &[], &none).is_err());
+        // Said to be gone or renamed since, and a name that only looks right.
+        let first = [("carol".to_owned(), "old".to_owned())].into();
+        assert!(speaks("carol", &known, Some(&moved), &[], &first).is_err());
+        assert!(speaks("carol", &known, Some(&paired), &[], &first).is_ok());
+        assert!(speaks("c\u{430}rol", &known, Some(&moved), &[], &none).is_err());
         // Never paired: an empty address proves nothing.
         let unpaired = HostId::default();
         let entries = [entry("old", false)];
-        assert!(super::speaks("carol", "here", &unpaired, Some(&moved), &entries).is_err());
+        assert!(speaks("carol", &unpaired, Some(&moved), &entries, &none).is_err());
     }
 
     /// #2082: a machine could take another one's name and speak for the user
@@ -1476,9 +1686,9 @@ mod tests {
             // Known by its name only yet: the same machine.
             entry("bob", ""),
         ];
-        let mut ids = BTreeMap::new();
-        let said = |name: &str, id: &str, entries: &[Entry], ids: &BTreeMap<String, HostId>| {
-            its_own_name(name, id, entries, ids).map_err(|e| format!("{e:#}"))
+        let mut ids = Vec::new();
+        let said = |name: &str, id: &str, entries: &[Entry], ids: &[(String, String)]| {
+            its_own_name(name, id, entries, ids, &BTreeMap::new()).map_err(|e| format!("{e:#}"))
         };
         assert_eq!(said("bob", "b1", &entries, &ids), Ok(()));
         for id in ["c1", "d1"] {
@@ -1492,16 +1702,22 @@ mod tests {
         entries[2].removed = true;
         assert_eq!(said("carol", "c1", &entries, &ids), Ok(()));
         // A host here under that name, which another machine answers at.
-        let host = |id: &str| HostId {
-            id: id.into(),
-            ..HostId::default()
-        };
-        ids.insert("bob".to_owned(), host("a1"));
+        ids.push(("bob".to_owned(), "a1".to_owned()));
         assert!(said("bob", "b1", &entries, &ids).is_err());
-        ids.insert("bob".to_owned(), host("b1"));
+        ids[0].1 = "b1".to_owned();
         assert_eq!(said("bob", "b1", &entries, &ids), Ok(()));
-        ids.insert("bob".to_owned(), host("d1"));
-        assert_eq!(said("bob", "b1", &entries, &ids), Ok(()), "taken out");
+        // One that has not answered yet, whose name was known before or not.
+        ids[0].1.clear();
+        let why = said("bob", "b1", &entries, &ids).unwrap_err();
+        assert!(why.contains("not answered yet"), "{why}");
+        let bobs = [("bob".to_owned(), "b1".to_owned())].into();
+        assert!(its_own_name("bob", "b1", &entries, &ids, &bobs).is_ok());
+        // Known here first with another machine, whatever became of that.
+        let first = |id: &str| [("dave's mac".to_owned(), id.to_owned())].into();
+        for (name, id) in [("dave's mac", "b1"), ("Dave\u{2019}s  Mac", "b1")] {
+            assert!(its_own_name(name, id, &[], &ids, &first("d1")).is_err());
+            assert!(its_own_name(name, id, &[], &ids, &first("b1")).is_ok());
+        }
     }
 
     #[test]
@@ -1694,6 +1910,44 @@ mod tests {
         let own = at("carol", "c1", 30, "100.64.0.2");
         merge(&mut mine, &[own], Word::Login("c1"));
         assert_eq!(mine[0].address, "100.64.0.2");
+    }
+
+    /// #2082: a session meant for a machine not reached yet went to the next
+    /// one that took its name.
+    #[test]
+    fn a_name_is_reached_where_its_own_machine_is() {
+        let at = |id: &str, address: &str| Entry {
+            address: address.into(),
+            ..entry("carol", id, 1)
+        };
+        let gone = Entry {
+            removed: true,
+            ..at("c1", "100.64.0.2")
+        };
+        let first = [("carol".to_owned(), "c1".to_owned())].into();
+        let found =
+            |entries: &[Entry]| place_of("carol", entries, &[], &first).map(|e| e.address.clone());
+        let other = at("b1", "100.64.0.9");
+        let own = at("c1", "100.64.0.2");
+        assert_eq!(found(&[other.clone(), own]).as_deref(), Some("100.64.0.2"));
+        assert_eq!(found(&[other, gone]), None);
+    }
+
+    #[test]
+    fn a_paired_machine_adds_no_address_to_a_known_one() {
+        let known = Entry {
+            address: "100.64.0.2".into(),
+            ..entry("carol", "c1", 1)
+        };
+        let moved = Route {
+            address: "100.64.0.9".into(),
+            user: "bob".into(),
+        };
+        for (gated, address) in [(true, "100.64.0.2"), (false, "100.64.0.9")] {
+            let mut entries = vec![known.clone()];
+            add(&mut entries, "carol", "c1", &moved, gated).unwrap();
+            assert_eq!(entries[0].address, address);
+        }
     }
 
     #[test]

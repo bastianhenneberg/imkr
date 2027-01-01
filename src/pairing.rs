@@ -769,11 +769,12 @@ fn is_taken(
     hosts: &std::collections::BTreeMap<String, machines::HostId>,
     register: &[Entry],
 ) -> bool {
+    let same = |other: &str| machines::folded(other) == machines::folded(name);
     let hosts = hosts.iter().map(|(host, known)| (host, &known.id));
     let entries = register.iter().filter(|e| !e.removed);
     hosts
         .chain(entries.map(|e| (&e.name, &e.id)))
-        .any(|(other, its)| other.trim().eq_ignore_ascii_case(name) && !its.is_empty() && its != id)
+        .any(|(other, its)| same(other) && !its.is_empty() && its != id)
 }
 
 /// Connections a waiting pairing answers at once, and of one address, so

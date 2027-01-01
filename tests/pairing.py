@@ -290,6 +290,32 @@ def main():
     assert '"key"' not in json.dumps(register("server")), register("server")
     log(f"server: asked {len(asked)} times with keys, authorized_keys byte for byte, "
         "no backup, no key of its own, no key in its register")
+
+    # gamma installed anew: a new id, its old name. alpha has only heard that
+    # the old one is out, so the name stays with that one until it pairs.
+    run(worlds, "gamma", "imkr", "kill-server", check=False)
+    shutil.rmtree(os.path.join(worlds["gamma"]["home"], ".local/state/imkr"), ignore_errors=True)
+    worlds["gamma"]["env"]["IMKR_MACHINE_ID"] = "id-gamma2"
+    json.dump(worlds, open(os.path.join(BASE, "worlds.json"), "w"), indent=1)
+    def speaks_at_alpha():
+        r = subprocess.run(["imkr", "msg", "0", "hello"], env=worlds["alpha"]["env"] | {"IMKR_GATED": "id-gamma2"},
+                           capture_output=True, text=True, timeout=60)
+        return "does not count" not in r.stderr, r.stderr.strip()
+    assert not speaks_at_alpha()[0], "gamma's new self speaks before it is paired"
+    pair = subprocess.Popen(["imkr", "hosts", "pair", "--listen", f"127.0.0.2:{PORT}"],
+                            env=worlds["alpha"]["env"], cwd=worlds["alpha"]["home"],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    PROCS.append(pair)
+    for line in pair.stdout:
+        if line.startswith("Pairing code "):
+            code = line.split()[2].rstrip(",")
+        if "hosts join" in line:
+            break
+    run(worlds, "gamma", "imkr", "hosts", "join", f"127.0.0.2:{PORT}", input=code + "\n")
+    pair.communicate(timeout=20)
+    ok, said = speaks_at_alpha()
+    assert ok, said
+    log("gamma installed anew speaks for its user at alpha once it is paired again")
     log("PASS")
 
 def cleanup():

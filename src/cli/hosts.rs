@@ -49,6 +49,13 @@ pub fn hosts(args: &[String]) -> Result<()> {
                     route.address
                 );
             }
+            let gated = std::env::var_os(crate::pairing::GATED_ENV).is_some();
+            if gated && !route.address.is_empty() && crate::machines::is_known_name(name) {
+                bail!(
+                    "{name} is known here: where it is, a paired machine does not change. Run \
+                     this on the machine itself"
+                );
+            }
             crate::machines::register_add(name, &route)?;
             if !route.address.is_empty() {
                 crate::machines::remember_route(name, route);
@@ -153,10 +160,21 @@ fn list_hosts() {
 
 /// `imkr hosts rm NAME`, or the id of a machine that shares its name.
 fn remove_host(name: &str) -> Result<()> {
+    if let Some((first, now)) = crate::machines::two_meanings(name) {
+        bail!(
+            "{name} was first known here as the machine {first}, and {now} answers there now: take \
+             out the one you mean with `imkr hosts rm ID`"
+        );
+    }
     // Out of the register too, on every machine: finding it over
     // another one must not bring it back.
     let (registered, changes) = crate::machines::register_remove(name);
-    if !client::forget_host(name) && !registered {
+    if registered.len() > 1 || registered.iter().any(|(other, _)| other != name) {
+        for (other, id) in &registered {
+            print_row!("Taken out: {other} {id}");
+        }
+    }
+    if !client::forget_host(name) && registered.is_empty() {
         bail!("{name} is not remembered; hosts from the settings go there");
     }
     if changes.failed {

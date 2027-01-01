@@ -79,7 +79,7 @@ You add a machine once, by hand, on any of your machines (`imkr hosts add NAME [
 register of your machines: name, machine id, address, login, and when that was last true. Once a
 minute, when the machines ask each other for their sessions anyway, each sends its register and
 gets the other's back; both join them, and for one machine the newer entry wins. So a machine that
-got a new name or a new address in your VPN is known by it everywhere, and if A knows B and B
+got a new name in your VPN is known by it everywhere, by a new address wherever it logs in itself, and if A knows B and B
 knows C, A learns of C. Whoever reaches a machine is in its register too, at the address its ssh
 connection came from, so a new laptop that reaches the desktop shows up on the desktop as well.
 
@@ -202,11 +202,39 @@ under the name known here. It is not passed on to a third machine, which would t
 the user here. From the outbox a machine gets only what is held for it.
 
 **Two machines of one name** speak for no user here, neither of them, and nor does a machine that goes
-by this one's name: give one of them another `name` in its config. A machine you installed anew is a new
-one with its old name. The refusal and `imkr hosts` name the ids of both; take the old one out with
-`imkr hosts rm ID` (by its name, both go). A name with characters that do not show, with signs such as `]` or `:`, or with letters
+by this one's name: give one of them another `name` in its config. A name also stays with the machine
+first known by it here: any paired machine can say that another one is gone or has a new name, so that
+alone does not free the old one. What frees it is `imkr hosts rm` on this machine, or pairing the new
+one with it, so after installing a machine anew do one of the two on every machine where it is to speak
+for you again; a removal that only came with the register is not enough. The name of a host here counts as
+taken too, also while that host has not answered yet; one you added without an address, where ssh does
+not know the name either, goes to the machine of that name in the register if there is only one. A
+machine that says itself that it has a new name frees its old one. A machine you installed anew is a new one with its old name. The refusal and `imkr hosts` name
+the ids of both; take the old one out with `imkr hosts rm ID` (by its name, both go). A name with characters that do not show, with signs such as `]` or `:`, or with letters
 outside the Latin alphabet, some of which look just like Latin ones, speaks for no user either. The
-agents of such a machine still can write to yours.
+agents of such a machine still can write to yours. It also gets nothing out of the outbox here, as what
+is held there is held under a name; `imkr msg` says so when it puts a message there.
+
+There are two rules for a name, one for each way a machine is heard:
+
+| How it is heard | What is known for certain | Who speaks for the user there |
+|---|---|---|
+| It logs in here (`imkr gate`) | its id, by its key; the name is its own word or that of other machines | the machine alone with that name. Of two, none: here nothing tells which one you mean |
+| This machine asks it and takes its outbox | where it is: ssh checked the host key of the host you know by that name | the host by that name: one ssh reaches by the name itself, or at the address it was paired at. At an address from the register or from `hosts add`, only if no other machine has or had that name here |
+
+So with two machines called `laptop`, the one you reach as `laptop` is still heard when this machine
+fetches from it, while neither is when it logs in here.
+
+**Where a machine is** only it says itself, by logging in here; otherwise a pairing with this machine or
+`imkr hosts add NAME ADDRESS` typed on it. What another machine says of that is taken only
+while no address is known. A host here does not go over to the next machine that takes its name, and a
+machine that answered before and now has the id of another one is not taken for that one, unless your ssh
+config says where it is.
+
+What a paired machine still can do is be a nuisance: take another one out of the register, give it another
+name in it, or claim its name, so that neither speaks for you here until you take one out. It can also be
+the first to name a machine not known here yet, with a wrong address. Look through `imkr hosts`
+now and then.
 
 This is about what imkr itself says of a message. A paired machine can type into your agents
 (`imkr send`, or a window of yours it shows), and what it types can spell out anything, also the line

@@ -123,12 +123,23 @@
   - A machine that took another one's name spoke for the user there. Now neither speaks for a user until
     one has another name; `imkr hosts` names both. If you installed a machine anew, take the old one out
     with `imkr hosts rm ID`, which is new: by the name both would go.
+    So that nobody takes a name over by saying that the other machine is gone or renamed, it stays with the
+    machine first known by it until you take that one out here, pair the new one, or the first one itself
+    logs in with a new name. After installing a machine anew, do one of the first two on each machine
+    where it is to speak for you.
+  - A machine could have the name of another one for its id, or answer with that one's id, and
+    `imkr hosts rm` then took out the other one and left the one you meant with its login. Now all go that
+    have the word as a name or an id, and it says which; where the name may mean two, it asks for the id.
   - `--from` was only refused if it began with "the user". From another machine it now takes an address
-    or that machine's user, nothing else. Other words from a pane come with the pane's address.
-  - It could fetch what was held in the outbox for another machine, which then never got it.
+    or that machine's user, nothing else, so an older imkr there that sends other words
+    (`--from "nightly build"`) is refused. Other words from a pane come with the pane's address.
+  - It could read and fetch what was held in the outbox for another machine, which then never got it.
+    `imkr msg` says when it holds a message for a machine that cannot fetch it.
   - It could say in the register that another machine is at its own address, or make up one of that
-    name: what was meant for that one went to it. Where a machine is, once known, now only the machine
-    itself says when it logs in here, or `imkr hosts add NAME ADDRESS`.
+    name: what was meant for that one went to it. `imkr hosts add` from there did the same. Where a machine
+    is, once known, now only the machine itself says when it logs in here, or you with a pairing or
+    `imkr hosts add NAME ADDRESS` typed here. A session started on a machine from the register goes to
+    that one too, not to another one that took its name.
 - A `config.toml` that cannot be read, such as one that is not UTF-8, passed for no config at all, and the
   next change in the settings menu wrote the defaults over it (#2077). imkr now says so and never
   saves over such a file; reloading it keeps the settings that apply. `imkr account add`, `rename`,

@@ -337,6 +337,9 @@ fn msg_elsewhere(
                 e.to_string().lines().last().unwrap_or("").trim()
             );
             tell(wait, &queued);
+            if let Some(why) = crate::machines::why_it_fetches_nothing(machine) {
+                eprintln!("imkr: {machine} cannot fetch it as things are: {why}");
+            }
             return no_waiting(wait);
         }
     }
@@ -505,7 +508,12 @@ pub fn outbox(args: &[String]) -> Result<()> {
         // From the machine that picked it up, the message on stdin.
         [cmd] if cmd == "returned" => client::take_back(serde_json::from_reader(std::io::stdin())?),
         [] => {
-            let messages = client::outbox();
+            let mut messages = client::outbox();
+            // What is held for others is not for a machine let in here.
+            if let Some(name) = super::gated_name() {
+                let name = name?;
+                messages.retain(|(_, message)| message.machine == name);
+            }
             for (_, message) in &messages {
                 let to = format!(
                     "{}:{}/{} from {}: {}",
