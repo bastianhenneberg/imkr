@@ -23,8 +23,8 @@ pub(super) struct Approval {
     /// The waiting hook.
     pub conn: ClientId,
     pub asks: Asks,
-    /// Everything that is asked is shown, nothing was cut off.
-    pub whole: bool,
+    /// When its command would be ended, in milliseconds.
+    pub timeout: Option<u64>,
     pub came: Instant,
     /// When a dialog was last in sight in its pane, at first when it came.
     pub sight: Instant,
@@ -37,8 +37,6 @@ pub(super) enum Refused {
     Gone,
     /// Something went into its pane since: it is being answered there.
     InTheTerminal,
-    /// More is asked than was shown, or no plain yes or no.
-    NotByButton,
     /// Its dialog is not the one on the screen, or not for sure.
     NotInSight,
 }
@@ -48,11 +46,15 @@ pub(super) struct Approvals {
     open: Vec<Approval>,
 }
 
-impl Approval {
-    /// Whether a yes or no can answer it: a permission shown whole.
-    pub fn by_button(&self) -> bool {
-        self.asks.is_permission() && self.whole
-    }
+/// The tool that can be allowed here. Of it alone the dialog proves what it
+/// asks (`conversation::shown`); a changed file, a page to fetch and the
+/// tools of an MCP server do not yet, they are answered in the terminal.
+const TOOL: &str = "Bash";
+
+/// Whether a yes or no given here can answer `asks`: a command of which
+/// nothing was cut off.
+fn by_button(asks: &Asks) -> bool {
+    asks.tool == TOOL && asks.command().is_some() && asks.cut == 0
 }
 
 impl Approvals {
@@ -96,9 +98,6 @@ impl Approvals {
         if touched.is_some_and(|touched| touched >= asked.came) {
             return Err(Refused::InTheTerminal);
         }
-        if !asked.by_button() {
-            return Err(Refused::NotByButton);
-        }
         if self.in_dialog(pane, shown).is_none_or(|a| a.id != id) {
             return Err(Refused::NotInSight);
         }
@@ -139,13 +138,13 @@ impl App {
         pane: PaneId,
         agent: Option<&str>,
         asks: Asks,
-        whole: bool,
+        timeout: Option<u64>,
         subagent: Option<String>,
     ) {
         let elsewhere = !self.panes.contains_key(&pane) || self.foreign_hook(pane, agent).is_some();
         // The dialog of a subagent is not shown while its hook waits, so
         // the terminal would seem to do nothing.
-        if elsewhere || subagent.is_some() {
+        if elsewhere || subagent.is_some() || !by_button(&asks) {
             return self.let_go(id);
         }
         let Ok(token) = crate::remote::random_bytes() else {
@@ -157,7 +156,7 @@ impl App {
             pane,
             conn: id,
             asks,
-            whole,
+            timeout,
             came: Instant::now(),
             sight: Instant::now(),
         });
@@ -170,7 +169,7 @@ impl App {
         let shown = conversation::shown(&p.asked, &p.screen())?;
         let asked = self.approvals.in_dialog(pane, Some(shown))?;
         let touched = p.touched().is_some_and(|at| at >= asked.came);
-        (asked.by_button() && !touched).then_some(asked)
+        (!touched).then_some(asked)
     }
 
     /// Gives the user's answer to the request `id` of `pane`, and only that.
@@ -192,7 +191,6 @@ impl App {
                 match why {
                     Refused::Gone => "that request is no longer open, nothing sent",
                     Refused::InTheTerminal => "it is being answered in the terminal, nothing sent",
-                    Refused::NotByButton => "this one can only be answered in the terminal",
                     Refused::NotInSight => "its dialog is not on the screen now, nothing sent",
                 }
                 .to_owned()
@@ -267,7 +265,7 @@ mod tests {
                 input: format!("touch {id}"),
                 ..Asks::default()
             },
-            whole: true,
+            timeout: None,
             came,
             sight: came,
         }
@@ -334,25 +332,6 @@ mod tests {
         // Typed before it came: the prompt that led to it.
         open.add(asked("two", 12, later));
         assert_eq!(open.take(3, "two", Some(now), Some(&touch("two"))), Ok(12));
-    }
-
-    #[test]
-    fn no_button_for_what_is_not_shown_whole_or_is_no_yes_or_no() {
-        let now = Instant::now();
-        let mut open = Approvals::default();
-        let mut cut = asked("cut", 11, now);
-        cut.whole = false;
-        open.add(cut);
-        let mut question = asked("question", 12, now);
-        question.asks = serde_json::from_value(serde_json::json!({ "kind": "question" })).unwrap();
-        assert!(!question.asks.is_permission());
-        open.add(question);
-        for id in ["cut", "question"] {
-            let shown = open.open.iter().find(|a| a.id == id).unwrap().asks.clone();
-            let taken = open.take(3, id, None, Some(&shown));
-            assert_eq!(taken, Err(Refused::NotByButton));
-        }
-        assert_eq!(open.of(3).count(), 2, "both still wait in the terminal");
     }
 
     #[test]
@@ -441,7 +420,7 @@ mod tests {
             pane: 0,
             agent: None,
             asks: bash(command),
-            whole: true,
+            timeout: None,
             subagent: None,
         };
         app.handle(AppEvent::ClientMsg(id, ClientMsg::Request(ask)));
@@ -624,19 +603,61 @@ mod tests {
         assert!(told(&mut asks).is_null());
     }
 
-    /// Answers are for the hooks of the pane's own agent: a subagent's dialog
-    /// is not shown while its hook waits, and a pane that is gone has none.
+    /// Held is only what can be answered here; for all else its dialog must
+    /// not wait for a hook.
     #[test]
     fn who_cannot_be_answered_does_not_wait() {
         let mut app = blocked("nobody");
-        for (pane, subagent) in [(0, Some("Explore".to_owned())), (9, None)] {
+        let agent = || None::<String>;
+        let given = |tool: &str, input: serde_json::Value| {
+            let hook = serde_json::json!({ "hook_event_name": "PermissionRequest",
+                "tool_name": tool, "tool_input": input });
+            Asks::of_hook(&hook).unwrap()
+        };
+        let long = "echo ".repeat(1000);
+        let question = serde_json::json!({ "kind": "question", "tool": "Bash", "input": "a" });
+        let cases = [
+            ("a pane not here", 9, bash("a"), agent()),
+            ("a subagent", 0, bash("a"), Some("Explore".to_owned())),
+            (
+                "cut",
+                0,
+                given("Bash", serde_json::json!({ "command": long })),
+                agent(),
+            ),
+            (
+                "a file",
+                0,
+                given("Write", serde_json::json!({ "file_path": "a" })),
+                agent(),
+            ),
+            (
+                "MCP",
+                0,
+                given("mcp__x__run", serde_json::json!({ "command": "a" })),
+                agent(),
+            ),
+            (
+                "no command",
+                0,
+                given("Bash", serde_json::json!({ "x": "a" })),
+                agent(),
+            ),
+            (
+                "a question",
+                0,
+                serde_json::from_value(question).unwrap(),
+                agent(),
+            ),
+        ];
+        for (what, pane, asks, subagent) in cases {
             let (mut hook, server) = UnixStream::pair().unwrap();
             hook.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
             let id = app.next_client_id;
             app.connect(server).unwrap();
-            app.ask_leave(id, pane, None, Asks::default(), true, subagent);
-            assert!(told(&mut hook).is_null());
+            app.ask_leave(id, pane, None, asks, None, subagent);
+            assert_eq!(app.approvals.all().count(), 0, "{what}");
+            assert!(told(&mut hook).is_null(), "{what}");
         }
-        assert_eq!(app.approvals.all().count(), 0);
     }
 }

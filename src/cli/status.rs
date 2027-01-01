@@ -109,14 +109,18 @@ fn asks_leave(hook: &serde_json::Value, pane: PaneId) -> Option<Request> {
     if hook["hook_event_name"] != "PermissionRequest" {
         return None;
     }
+    let timeout = match &hook["tool_input"]["timeout"] {
+        serde_json::Value::Null => None,
+        // One that is no number cannot be told: the dialog decides.
+        given => Some(given.as_u64()?),
+    };
     let subagent = hook.get("agent_id").is_some_and(|id| !id.is_null());
     let kind = hook["agent_type"].as_str().unwrap_or("subagent");
     Some(Request::AskLeave {
         pane,
         agent: Some("claude".to_owned()),
         asks: crate::conversation::Asks::of_hook(hook)?,
-        // `Asks` does not say yet whether it was cut: no button till then.
-        whole: false,
+        timeout,
         subagent: subagent.then(|| kind.to_owned()),
     })
 }
@@ -321,6 +325,19 @@ mod tests {
         };
         let mut asks = hook("PermissionRequest");
         assert_eq!(of(asks.clone()), None);
+        let timeout = |given: serde_json::Value| {
+            let mut asks = asks.clone();
+            asks["tool_input"]["timeout"] = given;
+            asks_leave(&asks, 3)
+        };
+        assert!(matches!(
+            timeout(120_000.into()),
+            Some(Request::AskLeave {
+                timeout: Some(120_000),
+                ..
+            })
+        ));
+        assert!(timeout("for ever".into()).is_none());
         asks["agent_id"] = "a1".into();
         assert_eq!(of(asks.clone()).as_deref(), Some("subagent"));
         asks["agent_type"] = "Explore".into();

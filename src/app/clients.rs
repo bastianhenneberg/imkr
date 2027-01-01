@@ -130,11 +130,11 @@ impl App {
                     pane,
                     agent,
                     asks,
-                    whole,
+                    timeout,
                     subagent,
                 }),
             ) => {
-                self.ask_leave(id, pane, agent.as_deref(), asks, whole, subagent);
+                self.ask_leave(id, pane, agent.as_deref(), asks, timeout, subagent);
                 Ok(())
             }
             AppEvent::ClientMsg(id, ClientMsg::Input(bytes)) => {

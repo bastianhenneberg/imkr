@@ -1040,9 +1040,10 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         agent: Option<String>,
         asks: crate::conversation::Asks,
-        /// Nothing of what is asked was cut off in `asks`.
-        #[serde(default)]
-        whole: bool,
+        /// When its command would be ended, in milliseconds: the one thing it
+        /// is given that `asks` does not tell.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeout: Option<u64>,
         /// The kind of subagent that asks, `None` for the agent itself.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         subagent: Option<String>,
