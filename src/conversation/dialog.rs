@@ -22,7 +22,8 @@ const CODEX_ASKS: &str = "Would you like to run the following command?";
 
 /// The one of `asked` that the dialog on `screen` shows, if it can be told.
 pub fn shown<'a>(asked: &'a [Asks], screen: &Parser) -> Option<&'a Asks> {
-    if asked.is_empty() {
+    // Answered, its words can stand there still, in what the agent says.
+    if asked.is_empty() || !agent::in_dialog(screen) {
         return None;
     }
     let rows = Rows::of(screen);
@@ -31,9 +32,7 @@ pub fn shown<'a>(asked: &'a [Asks], screen: &Parser) -> Option<&'a Asks> {
         AskKind::Permission => rows.show_command(asks, asked),
         // Drawn with its marks turned into looks, so only the dialog counts.
         AskKind::Plan => rights.is_none() && rows.ask_for_a_plan(),
-        AskKind::Question if asks.questions.is_empty() => {
-            rights.is_none() && !asks.title.is_empty() && rows.hold(end_of(&asks.title))
-        }
+        AskKind::Question if asks.questions.is_empty() => rights.is_none() && rows.ask(&asks.title),
         AskKind::Question => rights.is_none() && asks.questions.iter().any(|q| rows.show(q)),
         AskKind::Unknown => false,
     });
@@ -74,9 +73,14 @@ enum Command {
 }
 
 impl Rows {
+    /// What its program shows now, however far the user scrolled up in it.
     fn of(screen: &Parser) -> Self {
         let (rows, cols) = screen.size();
-        let rows: Vec<String> = screen.rows(0, cols).take(usize::from(rows)).collect();
+        let top = screen.history_len();
+        let rows: Vec<String> = (top..top + usize::from(rows))
+            .filter_map(|row| screen.abs_row(row, 0, cols))
+            .map(|(row, _)| row.trim_end().to_owned())
+            .collect();
         let bare = bare(&rows.concat());
         Self {
             rows,
@@ -87,6 +91,13 @@ impl Rows {
 
     fn hold(&self, text: &str) -> bool {
         self.bare.contains(&bare(text))
+    }
+
+    /// Whether the dialog, what is under the last full line, holds `title`.
+    fn ask(&self, title: &str) -> bool {
+        let top = self.rows.iter().rposition(|row| is_line(row, '─'));
+        let dialog = &self.rows[top.map_or(0, |top| top + 1)..];
+        !title.is_empty() && bare(&dialog.concat()).contains(&bare(end_of(title)))
     }
 
     /// Claude Code (2.1.357): the question stands right under a full line, and
@@ -480,6 +491,12 @@ mod tests {
         let at = |text: &str| drawn(20, 30, text);
         let whole = "Ship it?\n\n❯ 1. Yes\n     why\n  2. No\n     why\n  3. Type something.";
         assert!(shown(&ship, &at(whole)).is_some());
+        // Answered, and the agent says it again.
+        let line = "─".repeat(30);
+        let said = "● Ship it?\n  1. Yes\n  2. No";
+        assert!(shown(&ship, &at(&format!("{said}\n esc to cancel"))).is_some());
+        let said = format!("{said}\n{line}\n❯\n{line}\n  ? for shortcuts");
+        assert_eq!(shown(&ship, &at(&said)), None);
         // "Yes" and "No" stand in nearly every dialog.
         let other = "⎿ Ship it?\nTrust it?\n❯ 1. Yes\n  2. No";
         assert_eq!(shown(&ship, &at(other)), None);
@@ -489,8 +506,9 @@ mod tests {
         let ticked = "Which?\n❯ 1. [ ] Red\n  2. [✔] Green\n  3. [x] Blue";
         assert!(shown(&which, &at(ticked)).is_some());
         // Its beginning is off the screen.
-        assert!(shown(&which, &at("  2. [ ] Green\n  3. [ ] Blue")).is_some());
-        assert_eq!(shown(&which, &at("  3. [ ] Blue")), None);
+        let end = "  2. [ ] Green\n  3. [ ] Blue\n esc to cancel";
+        assert!(shown(&which, &at(end)).is_some());
+        assert_eq!(shown(&which, &at("  3. [ ] Blue\n esc to cancel")), None);
     }
 
     /// A plan approved in this turn, and the words of its dialog in the text.
@@ -529,9 +547,17 @@ mod tests {
     #[test]
     fn a_message_is_looked_for_as_it_is() {
         let city = Asks::of_hook(&json!({"hook_event_name": "Notification",
-            "notification_type": "elicitation_dialog", "message": "Which city?"}));
+            "notification_type": "elicitation_dialog", "message": "Which city shall it be?"}));
         let city = [city.unwrap()];
-        assert!(shown(&city, &drawn(9, 30, "maps asks\nWhich\ncity?\n> ")).is_some());
-        assert_eq!(shown(&city, &drawn(9, 30, "Which folder?")), None);
+        let low = include_str!("../fixtures/claude-2.1.357/mcp-low.txt");
+        assert!(shown(&city, &drawn(12, 36, low)).is_some());
+        let other = low.replace("city", "folder");
+        assert_eq!(shown(&city, &drawn(12, 36, &other)), None);
+        // Answered, and said again by the agent: with no dialog, and above
+        // the next one.
+        let said = include_str!("../fixtures/claude-2.1.357/mcp-answered.txt");
+        assert_eq!(shown(&city, &drawn(40, 110, said)), None);
+        let next = format!("● Which city shall it be?\n{other}");
+        assert_eq!(shown(&city, &drawn(12, 36, &next)), None);
     }
 }

@@ -478,6 +478,14 @@ impl Parser {
         Some((self.line_text(line, from, to), self.line_wrapped(line)))
     }
 
+    /// What the program shows now, row by row, however far the user has
+    /// scrolled up, and whether a row goes on in the next.
+    pub fn live_rows(&self) -> impl Iterator<Item = (String, bool)> + '_ {
+        let (rows, cols) = self.size();
+        let top = self.history_len();
+        (top..top + usize::from(rows)).filter_map(move |row| self.abs_row(row, 0, cols))
+    }
+
     /// Like `abs_row`, with each cell's look: the text is appended to
     /// `text`, and for each cell how many chars it added, its style and the
     /// hyperlink it is part of to `cells`. Whether the row goes on in the

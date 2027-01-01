@@ -5,8 +5,14 @@
 - The phone apps could answer a permission dialog they did not show (#2099): while one of Claude Code's
   helper agents asked, a hook of another made the conversation say that nothing waits, and Enter there
   said yes. A dialog on the agent's screen now outweighs its hooks in `imkr conversation` and
-  `/api/conversation`. And in a narrow pane, where a dialog's question is broken in two rows, `imkr send`
-  typed into it for an agent, which it refuses everywhere else.
+  `/api/conversation`, known by its form and not by a list of questions: overwriting a file, changing a
+  notebook, leaving plan mode, an MCP server's question, a menu, Codex's "Implement this plan?". An agent
+  that only says "Do you want to proceed?" does not wait, and a question that was answered is not shown
+  again because the agent repeats it.
+- `imkr send` typed into some permission dialogs for an agent, which it refuses everywhere else (#2099):
+  overwriting a file, adding or deleting a notebook cell, trusting a repository together with the home
+  folder, any whose question is broken in two rows in a narrow pane, and any at all while somebody had
+  scrolled up in that pane.
 - imkr is now a library with a thin program, and its client can show a session on something other than a
   terminal: the base for the desktop app (#12303). Nothing changes in use.
 - A server on another machine could send the terminal to a session whose name led out of imkr's folder:

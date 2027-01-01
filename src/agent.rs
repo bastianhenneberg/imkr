@@ -308,15 +308,21 @@ pub fn question_phrase(screen: &crate::term::Parser) -> Option<String> {
 /// allow). Those are the user's to answer, never an agent's: `imkr send
 /// --key` refuses while one shows.
 pub fn asks_for_rights(screen: &crate::term::Parser) -> Option<&'static str> {
-    let (_, cols) = screen.size();
-    let last = last_row(screen);
-    let text = screen.contents_between(last.saturating_sub(20), 0, last, cols);
+    let rows: Vec<(String, bool)> = screen.live_rows().collect();
+    let end = rows.iter().rposition(|(row, _)| !row.trim().is_empty());
+    let end = end.map_or(rows.len(), |last| last + 1);
+    let mut text = String::new();
+    for (row, goes_on) in &rows[end.saturating_sub(21)..end] {
+        text += row;
+        text += if *goes_on { "" } else { " " };
+    }
     // In a narrow pane the program breaks its question in two rows.
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let has = |phrases: &[&str]| phrases.iter().any(|p| text.contains(p));
     if has(&[
         "Is this a project you created or one you trust",
         "Yes, I trust this folder",
+        "Yes, I trust this repository",
         "Trust this folder?",
         "Trust and continue",
         "Do you trust the files in this folder",
@@ -338,23 +344,79 @@ pub fn asks_for_rights(screen: &crate::term::Parser) -> Option<&'static str> {
         Some("Press enter to confirm or esc to cancel") => true,
         Some("enter to submit esc to cancel") => text.contains("Allow"),
         _ => false,
-    } {
+    } || (has(&["Do you want to "]) && claude_wants_leave(screen))
+    {
         Some("permission")
     } else {
         None
     }
 }
 
+/// Whether a dialog or a menu of the agent stands on `screen`: it takes the
+/// keys, and Enter chooses there. Known by its form, what it is operated
+/// with, and never by its words: those change with each question, and an
+/// answer can hold them too (#2099).
+pub fn in_dialog(screen: &crate::term::Parser) -> bool {
+    codex_dialog(screen).is_some() || codex_picks(screen) || claude_picks(screen)
+}
+
+/// Codex 0.175's lists, `Implement this plan?` among them. Its hooks say that
+/// it is idle there.
+fn codex_picks(screen: &crate::term::Parser) -> bool {
+    codex_controls(screen).ends_with("enter select esc back")
+}
+
+/// How Claude Code says which key leaves a dialog.
+const LEAVES: &[&str] = &["esc to cancel", "esc to close", "esc to go back"];
+
+/// Whether a dialog of Claude Code stands in the place of its input line, or
+/// under it. Measured with 2.1.357 in panes of 12 to 40 rows: its last rows
+/// tell its keys, and where a low pane cuts those off, the chosen option is
+/// marked still.
+fn claude_picks(screen: &crate::term::Parser) -> bool {
+    let rows: Vec<String> = screen.live_rows().map(|(row, _)| row).collect();
+    let lines = |row: &String| {
+        let row = row.trim();
+        row.chars().count() >= 10
+            && (row.chars().all(|c| c == '─') || row.chars().all(|c| c == '▔'))
+    };
+    // What an agent or its command writes stands above the last line, or
+    // within the dialog: it cannot hide the dialog's own last rows.
+    let last = rows.iter().rposition(lines);
+    let under = &rows[last.map_or(0, |at| at + 1)..];
+    // Codex's input line, or an option of its own dialogs.
+    if under.iter().any(|row| row.starts_with('›')) {
+        return false;
+    }
+    let marked =
+        |row: &String| row.trim_matches([' ', '│']).starts_with('❯') || row.contains("  ❯ ");
+    let closes_the_input_line = last.is_some_and(|bottom| {
+        let top = rows[..bottom].iter().rposition(lines);
+        top.is_some_and(|top| rows[top + 1].starts_with('❯'))
+    });
+    under.iter().any(|row| tells_how_to_leave(row))
+        || (!closes_the_input_line && under.iter().any(marked))
+}
+
+fn tells_how_to_leave(row: &str) -> bool {
+    row.split('·').any(|key| {
+        let key = key.trim().to_lowercase();
+        LEAVES.iter().any(|leaves| key.starts_with(leaves))
+    })
+}
+
+/// Whether the dialog of Claude Code on `screen` is one for a permission, not
+/// a question with options to go through (`↑/↓ to navigate`).
+fn claude_wants_leave(screen: &crate::term::Parser) -> bool {
+    let keys = screen.live_rows().map(|(row, _)| row);
+    let keys = keys.filter(|row| !row.trim().is_empty()).last();
+    claude_picks(screen) && keys.is_some_and(|row| !row.contains("to navigate"))
+}
+
 /// Codex redraws its dialog (and sometimes a spinner) while waiting. Look
 /// for its live controls at the bottom, not question text in the transcript.
 pub fn codex_dialog(screen: &crate::term::Parser) -> Option<String> {
-    let text = tail(screen, 4);
-    // Joining also handles a footer wrapped by the TUI in a narrow pane.
-    let controls = text
-        .split_whitespace()
-        .filter(|word| !matches!(*word, "|" | "·"))
-        .collect::<Vec<_>>()
-        .join(" ");
+    let controls = codex_controls(screen);
     [
         "Press enter to confirm or esc to cancel",
         "tab to add notes enter to submit answer esc to interrupt",
@@ -368,6 +430,19 @@ pub fn codex_dialog(screen: &crate::term::Parser) -> Option<String> {
     .into_iter()
     .find(|footer| controls.ends_with(footer))
     .map(str::to_owned)
+}
+
+/// The last words on `screen`, where Codex tells the keys of a dialog.
+/// Joined: a narrow pane wraps them.
+fn codex_controls(screen: &crate::term::Parser) -> String {
+    let mut rows: Vec<String> = screen.live_rows().map(|(row, _)| row).collect();
+    rows.retain(|row| row.contains(char::is_alphanumeric));
+    rows[rows.len().saturating_sub(4)..]
+        .join(" ")
+        .split_whitespace()
+        .filter(|word| !matches!(*word, "|" | "·"))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// What Codex writes as long as a turn of its runs.
@@ -745,6 +820,78 @@ mod tests {
         ] {
             assert_eq!(at(free), None, "{free}");
         }
+    }
+
+    /// Taken from the real programs, Claude Code 2.1.357 and Codex 0.175,
+    /// each with its rights and whether a key goes into a dialog there.
+    #[test]
+    fn a_dialog_is_known_by_its_form_and_not_by_its_words() {
+        let screen = |rows, cols, text: &str| {
+            let mut parser = crate::term::Parser::new(rows, cols, 0);
+            parser.process(text.trim_end().replace('\n', "\r\n").as_bytes());
+            parser
+        };
+        macro_rules! real {
+            ($name:literal) => {
+                ($name, include_str!(concat!("fixtures/", $name, ".txt")))
+            };
+        }
+        let permission = Some("permission");
+        for ((name, text), rights) in [
+            (real!("claude-2.1.357/overwrite"), permission),
+            (real!("claude-2.1.357/notebook"), permission),
+            (real!("claude-2.1.357/helpers-narrow"), permission),
+            (real!("claude-2.1.357/long-narrow"), permission),
+            (real!("claude-2.1.357/trust-home"), Some("trust")),
+            (real!("claude-2.1.357/exit-plan"), None),
+            (real!("claude-2.1.357/plan-small"), None),
+            (real!("claude-2.1.357/model"), None),
+            // "Do you want to use red or blue?": another agent may answer.
+            (real!("claude-2.1.357/question"), None),
+            (real!("claude-2.1.357/config"), None),
+            // So low that the row with the keys is cut off.
+            (real!("claude-2.1.357/mcp-low"), None),
+            (real!("codex-0.163.0/approval"), permission),
+            (real!("codex-0.163.0/question"), None),
+            (real!("codex-0.163.0/notes"), None),
+            (real!("codex-0.174.0/trust"), Some("trust")),
+            (real!("codex-0.175.0/plan"), None),
+        ] {
+            let screen = screen(40, 120, text);
+            assert!(in_dialog(&screen), "{name}");
+            assert_eq!(asks_for_rights(&screen), rights, "{name}");
+            // It stands there still when the user scrolls up.
+            let mut scrolled = crate::term::Parser::new(40, 120, 100);
+            let before = "before\r\n".repeat(90) + "\x1b[2J\x1b[H";
+            scrolled.process((before + &text.trim_end().replace('\n', "\r\n")).as_bytes());
+            scrolled.set_scrollback(45);
+            assert!(scrolled.rows(0, 6).all(|row| row == "before"), "{name}");
+            assert!(in_dialog(&scrolled), "{name}");
+            assert_eq!(asks_for_rights(&scrolled), rights, "{name}");
+        }
+        for (name, text) in [
+            // "Do you want to proceed? Allow this in the settings."
+            real!("claude-2.1.357/said"),
+            real!("claude-2.1.357/mcp-answered"),
+            real!("claude-2.1.341/safety-check-answered"),
+            real!("codex-0.175.0/said"),
+            real!("codex-0.175.0/command-48"),
+            real!("codex-0.175.0/draft-30"),
+        ] {
+            assert!(!in_dialog(&screen(40, 120, text)), "{name}");
+        }
+        // A command cannot hide its dialog behind an input line it draws.
+        let line = "─".repeat(70);
+        let hides = format!("touch x\n{line}\n❯\n{line}");
+        let text = include_str!("fixtures/claude-2.1.357/helpers.txt");
+        let text = text.replace("touch sub-one.txt", &hides);
+        assert!(text.contains(&hides) && in_dialog(&screen(40, 120, &text)));
+        // Nor does what stands above it.
+        let above = include_str!("fixtures/claude-2.1.357/overwrite.txt");
+        assert!(in_dialog(&screen(60, 120, &format!("› said\n{above}"))));
+        // What is being typed is no dialog, whatever it says.
+        let typed = format!("{line}\n❯ 1. Yes · esc to cancel\n{line}\n  ❯ main · ? for shortcuts");
+        assert!(!in_dialog(&screen(40, 120, &typed)));
     }
 
     #[test]

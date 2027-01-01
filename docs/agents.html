@@ -906,7 +906,9 @@ imkr conversation server:api/3 --json    # for programs, on any machine
   answer to its questions with their options, or a word on its plan. Its <code>cut</code> says how many
   characters are missing. <code>"state": "blocked"</code> without <code>asks</code>: only the screen knows what it asks.
   A dialog on the screen counts also when a later hook said something else, as when one helper agent
-  asks and another goes on.</li>
+  asks and another goes on. It is known by its form, the row with its keys (<code>esc to cancel</code>) or the
+  chosen option (<code>❯</code>) where the input line would be, so a menu such as <code>/model</code> counts too, and an
+  agent that only writes "Do you want to proceed?" does not.</li>
 <li>What only a newer imkr on another machine knows reads <code>unknown</code>: a <code>kind</code>, a <code>state</code>, a <code>by</code>.</li>
 </ul>
 <p>An agent without hooks, or one that names no transcript (pi), has <code>"source": "screen"</code>, no entries

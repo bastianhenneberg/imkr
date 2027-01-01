@@ -1,0 +1,9 @@
+
+  Calling probe · 21s…
+
+──────────────────────────────────
+  MCP server “…” requests you…
+  Which city shall it be?
+
+  ❯ City*:  Type something…
+    Accept    Decline
