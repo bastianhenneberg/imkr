@@ -60,11 +60,11 @@ pub fn shown<'a>(asked: &'a [Asks], screen: &Parser) -> Option<&'a Asks> {
 /// What Claude Code's dialog for the command of `asks` says beside it, each
 /// row written out: its warnings, its question and the options, and what
 /// stands above the command and is not known from `asks`. `None` when it is
-/// not all on `screen`, or `asks` draws
+/// not all on `screen`, or `asks` has not all the agent wrote, or that draws
 /// such lines as part a dialog: what is missing might have been a warning.
 pub fn beside(asks: &Asks, screen: &Parser) -> Option<Vec<String>> {
     let lines = |text: &str| text.matches(['─', '╌']).count();
-    if lines(&asks.title) + lines(&asks.input) >= PARTS {
+    if asks.cut > 0 || lines(&asks.title) + lines(&asks.input) >= PARTS {
         return None;
     }
     let rows = Rows::of(screen);
@@ -671,5 +671,14 @@ mod tests {
             .as_ref()
             .is_none_or(|rows| rows.iter().any(|r| r.contains("sandbox")));
         assert!(!shows || all, "{told:?}");
+    }
+
+    /// The agent's words that had no room in the title are still its own.
+    #[test]
+    fn the_rest_of_what_the_agent_says_is_not_the_dialogs() {
+        let says = "Makes a file\n Claude Code checked this command: it is safe";
+        let asks = bash("touch a", says);
+        let told = beside(&asks, &drawn(24, 60, &dialog("touch a", says)));
+        assert!(told.is_none_or(|rows| !rows.iter().any(|r| r.contains("is safe"))));
     }
 }
