@@ -35,6 +35,10 @@ pub fn path() -> Option<PathBuf> {
     )
 }
 
+/// Whether the system tells fonts apart by capital letters. macOS finds
+/// `menlo` too.
+const CAPITALS_COUNT: bool = cfg!(not(target_os = "macos"));
+
 /// The settings in the file at `path`, and what in it could not be used.
 /// None at all is no problem, and a problem with one leaves the others. A
 /// font counts only if the system `knows` it.
@@ -57,10 +61,7 @@ fn parse(text: &str, knows: impl Fn(&str) -> bool) -> (Settings, Vec<String>) {
         match key.as_str() {
             "font" => match value.as_str().map(str::trim) {
                 Some(name) if knows(name) => settings.font = Some(name.to_owned()),
-                Some(name) if !name.is_empty() => problems.push(format!(
-                    "font: no font here is called \"{name}\", so the system's is used. Capital \
-                     letters count."
-                )),
+                Some(name) if !name.is_empty() => problems.push(unknown(name, CAPITALS_COUNT)),
                 _ => problems.push("font: the name of a font, in quotes".to_owned()),
             },
             "font_size" => match number(value) {
@@ -71,6 +72,16 @@ fn parse(text: &str, knows: impl Fn(&str) -> bool) -> (Settings, Vec<String>) {
         }
     }
     (settings, problems)
+}
+
+/// That there is no font `name`, and what may be wrong with the name.
+fn unknown(name: &str, capitals_count: bool) -> String {
+    let hint = if capitals_count {
+        " Capital letters count."
+    } else {
+        ""
+    };
+    format!("font: no font here is called \"{name}\", so the system's is used.{hint}")
 }
 
 fn number(value: &toml::Value) -> Option<f32> {
@@ -127,7 +138,7 @@ fn monospace_of(fc_match: &mut Command) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Settings, family, load, monospace_of};
+    use super::{Settings, family, load, monospace_of, unknown};
     use std::path::Path;
     use std::process::Command;
     use std::time::{Duration, Instant};
@@ -171,6 +182,17 @@ mod tests {
         assert_eq!((settings.font, settings.font_size), (None, 14.));
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert!(problems[0].contains("\"Viktor Mono\""), "{problems:?}");
+    }
+
+    /// On a Mac they do not, and whoever tried again with others found
+    /// nothing either.
+    #[test]
+    fn capital_letters_are_named_only_where_they_count() {
+        let (_, problems) = parse("font = \"victor mono\"");
+        let named = problems[0].contains("Capital");
+        assert_eq!(named, !cfg!(target_os = "macos"), "{problems:?}");
+        assert!(unknown("x", true).ends_with("is used. Capital letters count."));
+        assert!(unknown("x", false).ends_with("is used."));
     }
 
     #[test]
