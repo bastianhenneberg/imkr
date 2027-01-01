@@ -4,7 +4,8 @@ imkr in a window of its own: the same sessions, keys and looks as in a terminal,
 window is a client of imkr's server like any other. Close it and the session goes on.
 
 An early version for Linux (Wayland and X11). It builds on macOS, where nobody has used it yet.
-There are no packages so far.
+There are no packages so far; `python3 package.py` makes an archive with the licence texts of
+everything in the program.
 
 ## Build and start
 
