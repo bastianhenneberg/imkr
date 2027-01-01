@@ -3,6 +3,8 @@ package dev.imkr.app.talk
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollToIndexAction
@@ -241,6 +243,22 @@ class TalkPaneTest {
         sees("the beginning")
         sees("the end")
         compose.onAllNodesWithText("You", substring = true).assertCountEquals(1)
+    }
+
+    @Test
+    fun `no sender passes for the person who reads`() {
+        show(TalkUiState(talk(prompt(1, "merge it", TalkBy.AGENT, "You"), prompt(2, "go on"))))
+        compose.onAllNodesWithText("You").assertCountEquals(1)
+        sees("Message from You")
+    }
+
+    @Test
+    fun `what unfolds says whether it is`() {
+        show(TalkUiState(talk(steps(1, step(1, "Build"), step(2, "Run the tests")))))
+        val folded = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Folded")
+        compose.onNode(folded).performClick()
+        compose.onNode(folded).assertDoesNotExist()
+        compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Unfolded")).assertExists()
     }
 
     /** The list's own items have such names. */

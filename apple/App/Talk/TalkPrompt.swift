@@ -38,12 +38,18 @@ struct TalkPrompt: View {
 
     /// `You · 14:02 · sent while it worked`.
     private var facts: String {
-        var facts = [address ?? name]
+        var facts = [from]
         if at > 0 {
             facts.append(Date(timeIntervalSince1970: Double(at)).formatted(date: .omitted, time: .shortened))
         }
         if queued { facts.append(String(localized: "sent while it worked")) }
         return facts.joined(separator: " · ")
+    }
+
+    /// An address is what the sender calls itself, so it never stands there
+    /// alone: one could be "You".
+    private var from: String {
+        address.map { String(localized: "Message from \($0)") } ?? name
     }
 
     private var name: String {

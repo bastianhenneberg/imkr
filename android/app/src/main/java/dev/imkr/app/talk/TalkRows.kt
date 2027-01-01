@@ -20,6 +20,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -76,7 +78,7 @@ private fun Prompt(
     Edged(color) {
         val facts =
             listOfNotNull(
-                prompt.address ?: stringResource(name(prompt.by)),
+                from(prompt),
                 clock(at),
                 stringResource(R.string.talk_queued).takeIf { prompt.queued },
             )
@@ -86,6 +88,17 @@ private fun Prompt(
         }
         val images = prompt.images.toInt()
         if (images > 0) Small(pluralStringResource(R.plurals.talk_images, images, images))
+    }
+}
+
+/** Who said it. An address is what the sender calls itself, so it never stands there alone: one could be "You". */
+@Composable
+private fun from(prompt: TalkWhat.Prompt): String {
+    val address = prompt.address
+    return if (address == null) {
+        stringResource(name(prompt.by))
+    } else {
+        stringResource(R.string.talk_from, address)
     }
 }
 
@@ -166,7 +179,9 @@ internal fun Modifier.foldable(
     onChange: (Boolean) -> Unit,
 ): Modifier {
     val label = stringResource(if (open) R.string.talk_fold else R.string.talk_open)
-    return clickable(onClickLabel = label, role = Role.Button) { onChange(!open) }
+    val state = stringResource(if (open) R.string.talk_unfolded else R.string.talk_folded)
+    return semantics { stateDescription = state }
+        .clickable(onClickLabel = label, role = Role.Button) { onChange(!open) }
 }
 
 /** The time of day at [seconds] since 1970, `null` when not known. */

@@ -195,6 +195,7 @@
     <string name="talk_older_failed">What was said before did not come: %1$s</string>
     <string name="talk_again">Try again</string>
     <string name="talk_you">You</string>
+    <string name="talk_from">Message from %1$s</string>
     <string name="talk_by_agent">Another agent</string>
     <string name="talk_by_job">A background job ended</string>
     <string name="talk_by_imkr">imkr</string>
@@ -212,6 +213,8 @@
     <string name="talk_all">Show all of it</string>
     <string name="talk_open">Open</string>
     <string name="talk_fold">Fold away</string>
+    <string name="talk_folded">Folded</string>
+    <string name="talk_unfolded">Unfolded</string>
     <plurals name="talk_steps">
         <item quantity="one">%1$d step</item>
         <item quantity="other">%1$d steps</item>

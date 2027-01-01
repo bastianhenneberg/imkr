@@ -33,6 +33,7 @@ struct TalkSteps: View {
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
+                .accessibilityValue(unfolded ? Text("Unfolded") : Text("Folded"))
                 .accessibilityHint(unfolded ? Text("Fold away") : Text("Open"))
                 .accessibilityIdentifier("talk.steps")
             }

@@ -28,6 +28,7 @@ struct TalkThought: View {
         }
         .buttonStyle(.plain)
         .disabled(whole)
+        .accessibilityValue(whole ? Text(verbatim: "") : unfolded ? Text("Unfolded") : Text("Folded"))
         .accessibilityHint(whole ? Text(verbatim: "") : unfolded ? Text("Fold away") : Text("Open"))
     }
 }
