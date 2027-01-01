@@ -6,7 +6,8 @@
   or cannot be read, nor the one here when the other is broken (#2067). Left out of the comparison,
   such a file passed for one whose settings you had all taken out. Now the sync stops before anything
   is written and names the file and the line. A config that is gone on one side comes back from the
-  other, as every other settings file does. If a config of yours lost settings in a sync, the old one
+  other, as every other settings file does. With an imkr up to 0.21.228 on the other machine, a config
+  that one does not send, because it is a link or unreadable, is named and left alone. If a config of yours lost settings in a sync, the old one
   is in `.sync-backup/` next to it.
 - **Changed:** `[push] ntfy`, `[push] webhook` and `[transcribe] url` take plain `http://` only to the
   machine itself (`localhost`, `127.0.0.1`) or an address in your VPN (100.64.0.0/10). To any other

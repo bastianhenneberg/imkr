@@ -176,6 +176,38 @@ fn a_broken_config_on_either_side_changes_neither() {
     assert!(!world.asked().contains("import"), "{}", world.asked());
 }
 
+/// Up to 0.21.228 a config that is a link into the dotfiles was left out of
+/// what a machine sends. Taken for missing, it was written over, whichever
+/// of the two started the sync.
+#[test]
+fn a_linked_config_beside_an_older_imkr_is_left_alone() {
+    // As 0.21.228 answers, its config being a link.
+    let world = World::new(
+        "linked",
+        "case \"$asked\" in\n*export*--links*) echo 'Error: usage: imkr settings sync' >&2; exit 1;;\n\
+         *export*) echo '[]';;\nesac",
+    );
+    world.write_config("session_banner = false\n");
+    let synced = world.imkr(&["settings", "sync", "far", "--yes"]);
+    let said = String::from_utf8_lossy(&synced.stdout).into_owned();
+    assert!(said.contains("config.toml: left alone"), "{said}");
+    assert!(!world.asked().contains("import"), "{}", world.asked());
+    // Nor does the next sync take it for one both had.
+    assert!(!world.dir.join(".sync-base").exists());
+
+    // What an older one asks for leaves out the link here, as before.
+    let config = world.dir.join("config.toml");
+    std::fs::rename(&config, world.dir.join("dotfile")).unwrap();
+    std::os::unix::fs::symlink(world.dir.join("dotfile"), &config).unwrap();
+    let sent = |args: &[&str]| {
+        let out = world.imkr(args);
+        assert!(out.status.success(), "{}", err(&out));
+        String::from_utf8_lossy(&out.stdout).contains("session_banner")
+    };
+    assert!(!sent(&["settings", "export"]));
+    assert!(sent(&["settings", "export", "--links"]));
+}
+
 /// #2069, without giving up #2065: a machine let in through the gate is
 /// heard after a rename, always under the name its login stands for, and
 /// its user's word goes no further than this machine.

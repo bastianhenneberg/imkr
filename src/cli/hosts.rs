@@ -293,14 +293,24 @@ fn settings_check() -> Result<()> {
 }
 
 /// `imkr settings <sync [--yes] [HOST…] | export | import | check>`: the settings
-/// shared with the other machines, see `settings`. `export` and `import`
-/// are what `sync` runs there; `check` is `settings_check`.
+/// shared with the other machines, see `settings`. `export` (`--links`: also
+/// files that are links) and `import` are what `sync` runs there; `check` is `settings_check`.
 pub fn settings(args: &[String]) -> Result<()> {
     const USAGE: &str = "usage: imkr settings sync [--yes] [HOST…] | imkr settings check";
     match args {
         [cmd] if cmd == "check" => settings_check(),
         [cmd] if cmd == "export" => {
-            println!("{}", serde_json::to_string(&crate::settings::collect()?)?);
+            println!(
+                "{}",
+                serde_json::to_string(&crate::settings::collect(false)?)?
+            );
+            Ok(())
+        }
+        [cmd, links] if cmd == "export" && links == "--links" => {
+            println!(
+                "{}",
+                serde_json::to_string(&crate::settings::collect(true)?)?
+            );
             Ok(())
         }
         [cmd] if cmd == "import" => {
@@ -345,18 +355,41 @@ pub fn settings(args: &[String]) -> Result<()> {
 /// after asking unless `yes`. Says in one line what happened.
 fn sync_settings_with(host: &str, yes: bool) -> Result<String> {
     use crate::settings::{Way, picked, plan};
-    let out = client::remote_output(host, &["settings", "export"], "")
-        .context("could not read its settings (is imkr there up to date? `imkr hosts sync`)")?;
+    let whole = client::remote_output(host, &["settings", "export", "--links"], "");
+    // An imkr up to 0.21.228 does not know that, nor says which files it
+    // leaves out.
+    let older = whole.as_ref().is_err_and(|e| {
+        e.downcast_ref::<client::RemoteRejected>()
+            .is_some_and(|said| said.0.contains("usage: imkr settings"))
+    });
+    let out = if older {
+        client::remote_output(host, &["settings", "export"], "")
+    } else {
+        whole
+    }
+    .context("could not read its settings (is imkr there up to date? `imkr hosts sync`)")?;
     let remote: Vec<crate::settings::Item> =
         serde_json::from_str(&out).context("its settings did not come as expected")?;
     // An older imkr there sends its files unchecked.
     crate::settings::check(&remote).with_context(|| format!("on {host}"))?;
-    let local = crate::settings::collect()?;
+    let mut local = crate::settings::collect(true)?;
+    let unsaid = if older {
+        crate::settings::leave_unsaid(&mut local, &remote)
+    } else {
+        Vec::new()
+    };
+    for path in &unsaid {
+        print_row!(
+            "{host:<20} {path}: left alone. imkr there is older and did not send one: it may be \
+             a link or unreadable. Update it first: imkr hosts sync"
+        );
+    }
     let base = crate::settings::base(host);
-    let (steps, undecided) = plan(&local, &remote, base.as_deref());
+    let (steps, mut undecided) = plan(&local, &remote, base.as_deref());
     for path in &undecided {
         print_row!("{host:<20} {path}: unresolved, left alone");
     }
+    undecided.extend(unsaid);
     if steps.is_empty() {
         if undecided.is_empty() {
             crate::settings::remember_base(host)?;

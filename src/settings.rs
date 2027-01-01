@@ -67,15 +67,31 @@ pub struct Step {
 /// The settings files here, as `imkr settings export` sends them. An error
 /// if one is there but cannot be read: left out, it would pass for one the
 /// user does not have, and a sync acts on that (#2067).
-pub fn collect() -> Result<Vec<Item>> {
+///
+/// A config or layouts that is a link into the user's dotfiles comes only
+/// with `links`: an imkr up to 0.21.228 leaves its own such file out, and
+/// with one from here it would write over it.
+pub fn collect(links: bool) -> Result<Vec<Item>> {
     let config = crate::config::path()?;
     let dir = config.parent().context("the config has no folder")?;
-    let mut items = collect_in(dir, &config)?;
+    let mut items = collect_in(dir, &config, links)?;
     if let Ok(store) = crate::account::Store::here() {
         items.extend(read_item(ACCOUNTS, &store.list_file())?);
     }
     check(&items)?;
     Ok(items)
+}
+
+/// Takes those of this machine's files out of `local` that an older imkr may
+/// have there and not say so (`remote`): a config that is a link or cannot be
+/// read. Taken for missing, it was written over.
+pub fn leave_unsaid(local: &mut Vec<Item>, remote: &[Item]) -> Vec<String> {
+    let unsaid = |item: &Item| {
+        [CONFIG, LAYOUTS, ACCOUNTS].contains(&&*item.path)
+            && !remote.iter().any(|there| there.path == item.path)
+    };
+    let left = local.extract_if(.., |item| unsaid(item));
+    left.map(|item| item.path).collect()
 }
 
 /// Whether the config and the account list among `items` are TOML: what is
@@ -133,11 +149,14 @@ fn read_item(path: &str, file: &Path) -> Result<Option<Item>> {
     }))
 }
 
-fn collect_in(dir: &Path, config: &Path) -> Result<Vec<Item>> {
+fn collect_in(dir: &Path, config: &Path, links: bool) -> Result<Vec<Item>> {
     let mut items = Vec::new();
-    // Either may be a link into the user's dotfiles.
-    items.extend(read_item(CONFIG, config)?);
-    items.extend(read_item(LAYOUTS, &dir.join(LAYOUTS))?);
+    for (path, file) in [(CONFIG, config), (LAYOUTS, &dir.join(LAYOUTS))] {
+        let meta = if_there(fs::symlink_metadata(file), file)?;
+        if links || meta.is_some_and(|m| m.is_file()) {
+            items.extend(read_item(path, file)?);
+        }
+    }
     for folder in ["templates", "plugins"] {
         let folder_here = dir.join(folder);
         let Some(entries) = if_there(fs::read_dir(&folder_here), &folder_here)? else {
@@ -500,7 +519,7 @@ pub fn remember_base(host: &str) -> Result<()> {
         .truncate(true)
         .mode(0o600)
         .open(&file)?
-        .write_all(serde_json::to_string(&collect()?)?.as_bytes())?;
+        .write_all(serde_json::to_string(&collect(true)?)?.as_bytes())?;
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(&file, fs::Permissions::from_mode(0o600))?;
     Ok(())
@@ -804,7 +823,7 @@ mod tests {
         assert_eq!(age, UNIX_EPOCH + Duration::from_secs(2_000_000));
         let backups: Vec<_> = fs::read_dir(root.join(".sync-backup")).unwrap().collect();
         assert_eq!(backups.len(), 1);
-        let collected = collect_in(&root, &config).unwrap();
+        let collected = collect_in(&root, &config, true).unwrap();
         assert_eq!(collected.len(), 2);
         let _ = fs::remove_dir_all(&root);
     }
@@ -823,13 +842,13 @@ mod tests {
     fn a_file_that_cannot_be_read_stops_the_sync() {
         let root = folder("settings-unreadable");
         let config = root.join("config.toml");
-        assert_eq!(collect_in(&root, &config).unwrap(), []);
+        assert_eq!(collect_in(&root, &config, true).unwrap(), []);
         fs::write(&config, "theme = \"a\"\n").unwrap();
         for file in ["config.toml", "layouts.json", "templates/a.toml"] {
             let file = root.join(file);
             let before = fs::read(&file).ok();
             fs::write(&file, b"theme = \"\xff\"\n").unwrap();
-            let why = format!("{:#}", collect_in(&root, &config).unwrap_err());
+            let why = format!("{:#}", collect_in(&root, &config, true).unwrap_err());
             assert!(why.contains(&file.display().to_string()), "{why}");
             match before {
                 Some(text) => fs::write(&file, text).unwrap(),
@@ -840,7 +859,7 @@ mod tests {
         let kept = root.join("dotfiles.toml");
         fs::rename(&config, &kept).unwrap();
         std::os::unix::fs::symlink(&kept, &config).unwrap();
-        assert_eq!(collect_in(&root, &config).unwrap().len(), 1);
+        assert_eq!(collect_in(&root, &config, true).unwrap().len(), 1);
         let _ = fs::remove_dir_all(&root);
     }
 
