@@ -60,6 +60,8 @@ enters once, in a terminal:
 wabe reporter add imkr --exe "$(command -v imkr)"
 ```
 
+`imkr wabe install` installs the Wabe (see [Install](install.md#the-wabe)); this entry stays with you.
+
 Until then the server log says once that the Wabe does not trust this imkr yet; the agents that
 already run appear there within a minute of the entry.
 

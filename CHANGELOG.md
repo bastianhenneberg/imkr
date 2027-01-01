@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- `imkr wabe install` installs or upgrades the Wabe on Linux (x86_64, systemd), and
+  `imkr hosts sync --wabe` does it on your other machines (#11838): it downloads the version this
+  imkr was built for, checks it against checksums compiled into imkr and runs the Wabe's own
+  `install.sh`, which puts the old version back if the new one does not answer. imkr installs no Wabe
+  without one of these commands; where none is there or it is too old, the `wabe:` line of the
+  installer, `imkr upgrade` and `imkr hosts sync` now names the first one. A machine that is only
+  paired cannot start it here.
+
 ## 0.21.228 — 2026-12-31
 
 - `imkr conversation ADDRESS` (#12203): what an agent and its user said, what the agent did and what

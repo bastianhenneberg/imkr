@@ -44,6 +44,26 @@ pub fn same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
     }
 }
 
+/// Whether `path` belongs to the user this process runs as: not so for the
+/// HOME that `sudo` may leave as it was.
+pub fn owned_by_us(path: &std::path::Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    let us = unsafe { libc::geteuid() };
+    std::fs::metadata(path).is_ok_and(|meta| meta.uid() == us)
+}
+
+/// Makes the file `path`, which must not exist yet, as a program: this
+/// account alone may read, write and run it.
+pub fn new_program(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o700)
+        .open(path)
+}
+
 /// Runs `cmd` in place of this process: the same process id, session and
 /// inherited files (a log on stderr stays the log). Returns only if that
 /// failed.

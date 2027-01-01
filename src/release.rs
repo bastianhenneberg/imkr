@@ -106,7 +106,9 @@ fn downloader() -> Result<&'static str> {
     bail!("needs curl or wget to download a release")
 }
 
-fn fetch(url: &str, into: Option<&Path>) -> Result<Vec<u8>> {
+/// Downloads `url`, over https only: into the file `into`, else what it
+/// gives back.
+pub fn fetch(url: &str, into: Option<&Path>) -> Result<Vec<u8>> {
     let mut cmd = match (downloader()?, into) {
         ("curl", Some(path)) => {
             let mut c = Command::new("curl");
@@ -194,7 +196,7 @@ pub fn upgrade(only: Option<String>) -> Result<()> {
         println!("imkr {here} is already the latest release");
         println!(
             "{}",
-            crate::wabe::installed().line(cfg!(target_os = "macos"))
+            crate::wabe::installed().line(crate::platform::WABE_SYSTEM)
         );
         // Sessions started before, or left out last time, move over now.
         let _ = crate::cli::update_to(std::env::current_exe()?, only);
@@ -265,21 +267,27 @@ fn verify_checksum(dir: &Path, archive_name: &str, url: &str) -> Result<()> {
     if fetch(url, Some(&sums)).is_err() {
         bail!("this release carries no checksum ({url}), nothing was replaced");
     }
+    if !sums_match(&sums)? {
+        bail!("checksum does not match, nothing was replaced");
+    }
+    println!("checksum ok");
+    Ok(())
+}
+
+/// Whether the files `sums` names, all beside it, have the sha256 it gives
+/// them (the format of `sha256sum`). An error if nothing here can tell.
+pub fn sums_match(sums: &Path) -> Result<bool> {
+    let dir = sums.parent().context("the checksums lie in no folder")?;
     for tool in [["sha256sum", "-c"], ["shasum", "-c"]] {
         let run = Command::new(tool[0])
             .arg(tool[1])
-            .arg(sums.file_name().unwrap())
+            .arg(sums)
             .current_dir(dir)
             .stdout(std::process::Stdio::null())
             .status();
-        match run {
-            Ok(status) if status.success() => {
-                println!("checksum ok");
-                return Ok(());
-            }
-            // The tool ran and said no — that is an answer, not a missing tool.
-            Ok(_) => bail!("checksum does not match, nothing was replaced"),
-            Err(_) => {}
+        // A tool that ran and said no is an answer, not a missing tool.
+        if let Ok(status) = run {
+            return Ok(status.success());
         }
     }
     bail!(

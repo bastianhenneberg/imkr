@@ -27,15 +27,42 @@ The installer, `imkr upgrade` and `imkr hosts sync` say in one line how the Wabe
 
 ```text
 wabe: 0.8.0 (~/.local/bin/wabe), new enough for imkr
-wabe: 0.7.4 (~/.local/bin/wabe) is older than the 0.8.0 imkr needs; imkr's agents are not reported to it until the Wabe is upgraded
-wabe: none here; imkr runs without it, its agents are not reported until a Wabe 0.8.0 or later is set up
+wabe: 0.7.4 (~/.local/bin/wabe) is older than the 0.8.0 imkr needs; imkr's agents are not reported to it until the Wabe is upgraded; `imkr wabe install` sets it up
+wabe: none here; imkr runs without it, its agents are not reported until a Wabe 0.8.0 or later is set up; `imkr wabe install` sets it up
 ```
 
 The Wabe is the `wabe` on the PATH, else `~/.local/bin/wabe`, asked with `wabe --version`;
-nothing else of it is touched. imkr installs and upgrades no Wabe yet: that takes the Wabe's own
-install path (a backup of its database, its service, a way back), which is still to come. On
-macOS the Wabe does not run yet, and the line says so. `imkr wabe` exits 1 when imkr's agents do
-not reach a Wabe, for scripts.
+nothing else of it is touched. `imkr wabe` exits 1 when imkr's agents do not reach a Wabe, for
+scripts.
+
+```bash
+imkr wabe install         # install or upgrade the Wabe on this machine
+imkr hosts sync --wabe    # the latest imkr on your other machines, then this on each of them
+```
+
+The Wabe is a service of its own that records the sessions, times and tokens of your agents, on this
+machine only ([its repository](https://github.com/bastianhenneberg/wabe)). So imkr installs it only
+when you run one of these two commands; the installer and `imkr upgrade` just name the first one.
+
+`imkr wabe install` downloads the version this imkr was built for (about 6 MB, from a release of its
+own in imkr's repository) and checks the program and its installer against checksums compiled into
+imkr. Only then does it run the Wabe's own `install.sh`, which puts the program into
+`~/.local/bin`, starts the user service `wabe.service`, and puts the old version back if the new one
+does not answer. Nothing needs root, and it refuses to run with `sudo` in your home. A Wabe that is
+as new as that or newer and answers is left alone, and nothing is downloaded. So is one that pacman
+installed or that lies elsewhere: the line then says which it is.
+
+The Wabe takes imkr's reports only once you have allowed it, in a terminal. After a first install
+the line names the command for that; imkr never runs it itself. Going back to the version before is
+up to you too, with `install.sh --back` from the Wabe's repository.
+
+It works on Linux on x86_64, glibc 2.34 or later, with `bash` and a systemd user session. On other
+processors the Wabe is not offered yet, and on macOS it does not run yet; the line says so. The exit
+code is 0 when a Wabe imkr can use is there afterwards, else 1.
+
+With `hosts sync --wabe` the row of each machine ends with its `wabe:` line, also where it failed; the
+exit code of the sync is about imkr only. It needs your own ssh login there: a machine that is only
+[paired](machines.md) may look (`imkr wabe`), not install.
 
 ## macOS
 
@@ -103,4 +130,9 @@ cargo test
 
 A tag `vX.Y.Z` matching the version in `Cargo.toml` builds the release binaries and attaches
 them to its GitHub release, which is where `install.sh` downloads from.
+The Wabe that `imkr wabe install` fetches is named by `wabe.pin`: version, commit and checksums. A tag
+`wabe-vX.Y.Z` builds it from that commit with the Wabe's own build script (`.github/workflows/wabe.yml`),
+compares it with the checksums and publishes it as a prerelease. It has to be there before imkr's
+release: `release.yml` stops otherwise. Started by hand, the workflow only builds and compares.
+
 A job GitHub cancels for want of a runner is rerun by the workflow `rerun unacquired`, up to a third attempt.

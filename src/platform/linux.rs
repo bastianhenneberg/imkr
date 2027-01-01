@@ -168,6 +168,26 @@ pub fn mounts() -> Vec<(PathBuf, String)> {
         .collect()
 }
 
+/// The system in the name of the Wabe's bundle, or why there is none for
+/// this machine.
+pub const WABE_SYSTEM: Result<&str, &str> = if cfg!(target_arch = "x86_64") {
+    Ok("x86_64-linux")
+} else {
+    Err("is not offered for this processor yet")
+};
+
+/// Whether the user's systemd answers, so that a user service can be
+/// installed: not so without systemd, or in a login it does not know.
+pub fn user_services() -> bool {
+    Command::new("systemctl")
+        .args(["--user", "show-environment"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
 /// A command that runs `program` in a systemd scope of its own, named
 /// `imkr-NAME-…`, under the user's `app.slice` — or `None` where the user's
 /// systemd is not there to ask (no `$XDG_RUNTIME_DIR/systemd/private`, no

@@ -256,11 +256,11 @@ const COMMANDS: &[Command] = &[
         &[],
         Nothing,
     ),
-    cmd(
+    with_subs(
         "wabe",
         "whether this machine's Wabe is there and new enough",
         &[],
-        Nothing,
+        &[sub("install", Nothing)],
     ),
     cmd("version", "the version", &[], Nothing),
     cmd(

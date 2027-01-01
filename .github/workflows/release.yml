@@ -32,6 +32,9 @@ jobs:
             echo "tag v$tag does not match Cargo.toml $version" >&2
             exit 1
           }
+      # `imkr wabe install` of this release would find nothing otherwise.
+      - name: the Wabe of wabe.pin is published
+        run: .github/scripts/wabe-bundle.sh check
       - run: rustup update stable --no-self-update
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings

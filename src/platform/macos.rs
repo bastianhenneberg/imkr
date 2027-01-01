@@ -309,6 +309,15 @@ pub fn remember_exe() {
     STARTED_FROM.get_or_init(exe_identity);
 }
 
+/// The system in the name of the Wabe's bundle, or why there is none for
+/// this machine.
+pub const WABE_SYSTEM: Result<&str, &str> = Err("does not run on macOS yet");
+
+/// Whether the user's systemd answers: there is none here.
+pub fn user_services() -> bool {
+    false
+}
+
 /// No systemd here: a server starts in its starter's process group, as
 /// it always did.
 pub fn in_own_scope(_program: &std::path::Path, _name: &str) -> Option<std::process::Command> {

@@ -1,0 +1,13 @@
+# The Wabe `imkr wabe install` installs, compiled into imkr (src/wabe/install.rs):
+# a bundle with other bytes is refused, wherever it came from. The workflow
+# wabe.yml builds the bundle from `commit` and compares it with the sums here.
+#
+# To raise it: change all four, have the bundle built and published (tag
+# wabe-vVERSION), then release imkr; release.yml checks that it is there.
+version = "0.15.0"
+# What the tag v0.15.0 of github.com/bastianhenneberg/wabe points to.
+commit = "9f1ef72b46f175d73f2210986505d3b226fd299c"
+# sha256 of `wabe` as deploy/build-release.sh builds it (x86_64), and of
+# packaging/install.sh.
+wabe = "9babf83452626076c9644f83f81ecfcc10376235abb3f1526155b183bc638e1d"
+install_sh = "1d8bb32a3fbee559807600d31150702ff706ac4a776b73f6a6db39b20bec6e0f"
