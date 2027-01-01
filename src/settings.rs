@@ -304,7 +304,8 @@ fn shared_table(item: Option<&Item>) -> toml::Table {
 /// wins; what both changed keeps this machine's value. Without a base, or
 /// with no config at all on one side, only missing keys travel and existing
 /// differences are reported as conflicts: a file that is gone, or has nothing
-/// in it, is not every setting taken out.
+/// in it, is not every setting taken out. Nor is one begun anew since: what it
+/// does not say counts as it was.
 fn config_steps(
     here: Option<&Item>,
     there: Option<&Item>,
@@ -316,6 +317,7 @@ fn config_steps(
     let says_something = |item: &&Item| item.text.parse().is_ok_and(|t: toml::Table| !t.is_empty());
     let (here, there) = (here.filter(says_something), there.filter(says_something));
     let (mine, theirs, base) = (shared_table(here), shared_table(there), shared_table(was));
+    let anew = [here, there].map(|item| item.is_some_and(|i| crate::config::begun_anew(&i.text)));
     if !synced || here.is_none() || there.is_none() {
         let why = match (here, there) {
             (None, _) => "only there",
@@ -342,11 +344,11 @@ fn config_steps(
             for_here.entry(key.clone()).or_insert_with(|| value.clone());
         }
         let mut steps = Vec::new();
-        for (way, merged, original) in [
-            (Way::Pull, for_here, &mine),
-            (Way::Push, for_there, &theirs),
+        for (way, merged, original, anew) in [
+            (Way::Pull, for_here, &mine, anew[0]),
+            (Way::Push, for_there, &theirs, anew[1]),
         ] {
-            if &merged != original {
+            if &merged != original || anew {
                 steps.push(Step {
                     path: CONFIG.to_owned(),
                     way,
@@ -357,14 +359,24 @@ fn config_steps(
         }
         return (steps, conflicts);
     }
-    let mut merged = mine.clone();
+    let as_it_was = |table: &toml::Table, anew: bool| {
+        let mut full = if anew {
+            base.clone()
+        } else {
+            toml::Table::new()
+        };
+        full.extend(table.clone());
+        full
+    };
+    let (from_here, from_there) = (as_it_was(&mine, anew[0]), as_it_was(&theirs, anew[1]));
+    let mut merged = from_here.clone();
     let mut taken = Vec::new();
     let mut kept = Vec::new();
-    let mut keys: Vec<&String> = mine.keys().chain(theirs.keys()).collect();
+    let mut keys: Vec<&String> = from_here.keys().chain(from_there.keys()).collect();
     keys.sort_unstable();
     keys.dedup();
     for key in keys {
-        let (m, t, b) = (mine.get(key), theirs.get(key), base.get(key));
+        let (m, t, b) = (from_here.get(key), from_there.get(key), base.get(key));
         if m == t {
             continue;
         }
@@ -380,19 +392,30 @@ fn config_steps(
     }
     let text = toml::to_string(&merged).unwrap_or_default();
     let mut steps = Vec::new();
-    if merged != mine {
+    // One begun anew is always written: it is a whole one again from here on.
+    let why = |anew: bool, changed: &str, keys: &[String]| {
+        let mut why = Vec::new();
+        if anew {
+            why.push("begun anew, the rest comes back".to_owned());
+        }
+        if !keys.is_empty() {
+            why.push(format!("{changed}: {}", keys.join(", ")));
+        }
+        why.join("; ")
+    };
+    if merged != mine || anew[0] {
         steps.push(Step {
             path: CONFIG.to_owned(),
             way: Way::Pull,
-            why: format!("changed there: {}", taken.join(", ")),
+            why: why(anew[0], "changed there", &taken),
             text: Some(text.clone()),
         });
     }
-    if merged != theirs {
+    if merged != theirs || anew[1] {
         steps.push(Step {
             path: CONFIG.to_owned(),
             way: Way::Push,
-            why: format!("changed here: {}", kept.join(", ")),
+            why: why(anew[1], "changed here", &kept),
             text: Some(text),
         });
     }
@@ -904,6 +927,50 @@ mod tests {
             assert_eq!(paths(&steps), [(CONFIG, way)]);
             assert_eq!(steps[0].text.as_deref(), Some("theme = \"dark\"\n"));
         }
+    }
+
+    /// #2093: one setting saved over an emptied config took all the others out
+    /// on the other machine.
+    #[test]
+    fn a_config_begun_anew_gets_the_rest_back() {
+        let was = "nerd_font = true\nscroll = 3\ntheme = \"dark\"\n";
+        let base = [item(CONFIG, 1, was)];
+        let anew = "# Begun anew by imkr: what is not set here was not taken out, a settings \
+                    sync brings it back.\nscroll = 5\n";
+        let anew = [item(CONFIG, 9, anew)];
+        // Meanwhile the other one took out one setting and changed one.
+        let other = [item(CONFIG, 5, "scroll = 3\ntheme = \"light\"\n")];
+        let whole = Some("scroll = 5\ntheme = \"light\"\n");
+        for (here, there) in [(&anew, &other), (&other, &anew)] {
+            let (steps, undecided) = plan(here, there, Some(&base));
+            assert!(undecided.is_empty(), "{undecided:?}");
+            assert_eq!(paths(&steps), [(CONFIG, Way::Pull), (CONFIG, Way::Push)]);
+            assert!(
+                steps.iter().all(|s| s.text.as_deref() == whole),
+                "{steps:?}"
+            );
+        }
+        // Without one to go by, as in any first sync; it is whole afterwards
+        // also if nothing was missing.
+        for (there, base) in [
+            (&other[..], None),
+            (&[item(CONFIG, 5, "scroll = 5\n")], None),
+        ] {
+            let (steps, _) = plan(&anew, there, base);
+            assert_eq!(steps[0].way, Way::Pull);
+        }
+        // Nothing missing: still written once, or what is taken out of it
+        // later would come back with every sync.
+        let same = [item(CONFIG, 5, "scroll = 5\n")];
+        let (steps, _) = plan(&anew, &same, Some(&same));
+        assert_eq!(paths(&steps), [(CONFIG, Way::Pull)]);
+        let (steps, _) = plan(&same, &anew, Some(&same));
+        assert_eq!(paths(&steps), [(CONFIG, Way::Push)]);
+        // Both begun anew: as they were.
+        let (steps, _) = plan(&anew, &anew, Some(&base));
+        let both = Some("nerd_font = true\nscroll = 5\ntheme = \"dark\"\n");
+        assert_eq!(steps.len(), 2);
+        assert!(steps.iter().all(|s| s.text.as_deref() == both), "{steps:?}");
     }
 
     /// #2093: as if every setting had been taken out there, the sync took

@@ -923,11 +923,32 @@ impl Config {
         if let Some(why) = &self.unread {
             bail!("{why}; repair it, then reload the config");
         }
-        if let Some(why) = read(path)?.and_then(|text| tolerant::parse(&text).0.unread) {
+        let before = read(path)?.unwrap_or_default();
+        if let Some(why) = tolerant::parse(&before).0.unread {
             bail!("{}: {why}; repair it first", path.display());
         }
-        replace(path, &toml::to_string_pretty(self)?)
+        // One with a bad line in it has settings too.
+        let said = before.parse::<toml::Table>().ok();
+        let Some(said) = said.filter(|said| said.is_empty() || begun_anew(&before)) else {
+            return replace(path, &toml::to_string_pretty(self)?);
+        };
+        let mut all = toml::Table::try_from(self)?;
+        let usual = toml::Table::try_from(Config::default())?;
+        all.retain(|key, value| said.contains_key(key) || usual.get(key) != Some(value));
+        replace(path, &format!("{ANEW}\n{}", toml::to_string_pretty(&all)?))
     }
+}
+
+/// First line of a config saved where there was none, or nothing in it. It
+/// says only what was set since: with every default in it, the next sync took
+/// them all for settings changed here and put them on the other machine, whose
+/// own ones were lost (#2093). Goes with that sync.
+const ANEW: &str =
+    "# Begun anew by imkr: what is not set here was not taken out, a settings sync brings it back.";
+
+/// Whether what the config `text` leaves out was never in it, see `ANEW`.
+pub fn begun_anew(text: &str) -> bool {
+    text.lines().next() == Some(ANEW)
 }
 
 /// Writes the settings file at `path` through a new one beside it: a crash on
@@ -1452,6 +1473,12 @@ mod tests {
         let (config, said) = Config::load_from(&path);
         assert!(said.is_some());
         config.save_to(&path).unwrap();
+        // Those at their default too: that may be what the user set.
+        let saved = fs::read_to_string(&path).unwrap();
+        assert!(
+            !begun_anew(&saved) && saved.contains("nerd_font"),
+            "{saved}"
+        );
     }
 
     /// #2093: cut off before it was written, the config was empty after a
@@ -1534,6 +1561,44 @@ mod tests {
         fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(written, [(Ok(()), true), (Ok(()), true)]);
         assert!(root || new.is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// #2093: one setting saved over an emptied config made it one of nothing
+    /// but defaults, which the next sync put on the other machine.
+    #[test]
+    fn a_config_begun_anew_says_only_what_was_set() {
+        let dir = crate::testdir::root().join("config-anew");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        let keys = || {
+            let text = fs::read_to_string(&path).unwrap();
+            let table: toml::Table = text.parse().unwrap();
+            (begun_anew(&text), table.keys().cloned().collect::<Vec<_>>())
+        };
+        for nothing in [None, Some(""), Some("# only a note\n")] {
+            let _ = fs::remove_file(&path);
+            if let Some(text) = nothing {
+                fs::write(&path, text).unwrap();
+            }
+            let mut config = Config::default();
+            let usual = config.nerd_font;
+            config.nerd_font = !usual;
+            config.save_to(&path).unwrap();
+            assert_eq!(keys(), (true, vec!["nerd_font".to_owned()]), "{nothing:?}");
+            // Set back it is still a choice of the user.
+            config.nerd_font = usual;
+            config.save_to(&path).unwrap();
+            assert_eq!(keys(), (true, vec!["nerd_font".to_owned()]), "{nothing:?}");
+        }
+        // Said further down it may be part of a value.
+        assert!(!begun_anew(&format!("name = \"\"\"\n{ANEW}\n\"\"\"\n")));
+        // One with settings in it is written in full, as ever.
+        fs::write(&path, "nerd_font = true\n").unwrap();
+        Config::default().save_to(&path).unwrap();
+        let (anew, all) = keys();
+        assert!(!anew && all.len() > 20, "{all:?}");
         let _ = fs::remove_dir_all(&dir);
     }
 

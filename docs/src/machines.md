@@ -339,6 +339,8 @@ An imkr up to 0.21.228 on the other machine does not say so, nor that its config
 dotfiles, say): what it did not send is left alone there and named, until imkr there is updated.
 Missing files are
 copied, the config too; a config with nothing in it counts as missing, not as every setting taken out.
+If you change a setting where the config is missing or empty, imkr writes only that one, below a line
+that says so; the next sync brings the others back.
 The replaced file is kept in `.sync-backup/` next to the config, and running sessions
 load the result. It lists what goes where and asks first (`--yes` does not); `imkr hosts sync`
 does it too, after the update, with the same confirmation. Without a terminal it leaves
