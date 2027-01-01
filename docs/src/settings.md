@@ -132,6 +132,12 @@ runs first does not use up the message meant for you. The server shows the first
 bar when it starts or reloads the config, and above the settings (`Ctrl+B` `,`). `imkr settings check` lists the lines every time and
 exits with an error while there are any.
 
+A file that cannot be read at all (not UTF-8, no permission), or is ignored as a whole because too
+much in it is broken, is said the same way. imkr then starts with the defaults, or keeps the settings
+it has if it was running, and saves nothing over the file: a change in the settings menu applies, but
+says *not saved*. Repair the file, then reload it with `Ctrl+B` `R`. The list of accounts is
+protected too: `imkr account add`, `rename`, `rm` and `default` stop with the reason.
+
 The sidebar's width can also be set by hand: drag its edge towards the panes with the mouse,
 or in the sidebar (`Ctrl+B e`) press Ctrl+←/→ for one column and Alt+←/→ for five. That
 width is kept in `sidebar.toml` in the state folder (`~/.local/state/imkr`), not in this

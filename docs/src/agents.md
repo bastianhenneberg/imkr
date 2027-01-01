@@ -695,7 +695,10 @@ goes for a session that is ended; its messages stay with it and go again if it i
 
 A message says who sent it, and the header comes from imkr: a message from a pane names that pane. From
 inside a pane imkr refuses `--from "the user …"`, so an agent does not write to another one as you, and
-a paired machine speaks only for the user at that machine. This is a guard rail, not a wall: every
+a paired machine speaks only for the user at that machine, also when it leaves `--from` out. The same
+goes for what it kept in its outbox for this one: its user counts under the name you reach the machine
+by here (`imkr hosts`), in any other user's name the message is not delivered, and `imkr mail` shows it
+with the reason. So add a machine under the name it has itself. This is a guard rail, not a wall: every
 program of your account can leave the variables of its pane or talk to imkr's socket itself.
 
 ### The message pane

@@ -179,7 +179,9 @@ If a machine you do not trust was ever paired, look through `~/.ssh/authorized_k
 did not write; imkr's own all start with `restrict,pty,command=`.
 
 A paired machine speaks for the user sitting at it, for nobody else: `imkr msg --from "the user at …"`
-is let through only with that machine's own name. After you renamed the machine, until this one hears
+is let through only with that machine's own name, and without `--from` the message is from that user
+too. A machine that goes by the same name as this one speaks for no user here: give one of them
+another `name` in its config. After you renamed the machine, until this one hears
 of it, the message comes under the name known here. It is not passed on to a third machine, which
 would take it for the word of the user here. Still, it can type into your agents with `imkr send`,
 and pass on the answers you give on a phone. Pair only machines you trust like this one.

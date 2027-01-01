@@ -21,6 +21,15 @@
   the user sitting at it.
 - A paired machine can no longer lock another one out by telling your machines its key under a second
   id, or as its own (#2066): a key stays with the first machine known with it.
+- A paired machine could still write to your agents as the user of this machine (#2065): by leaving
+  `--from` out, by calling itself by this machine's name, or from a pane of a session it had started
+  here. Its messages now count as that machine's user's, or as nobody's.
+- A machine this one asks for messages could hand over one in the name of any user, this machine's
+  included (#2076). Such a message is no longer delivered; `imkr mail` shows it with the reason.
+- A `config.toml` that cannot be read, such as one that is not UTF-8, passed for no config at all, and the
+  next change in the settings menu wrote the defaults over it (#2077). imkr now says so and never
+  saves over such a file; reloading it keeps the settings that apply. `imkr account add`, `rename`,
+  `rm` and `default` no longer replace a list of accounts they could not read.
 
 ## 0.21.228 — 2026-12-31
 
