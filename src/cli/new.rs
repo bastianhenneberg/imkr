@@ -44,7 +44,7 @@ pub fn new(args: &[String]) -> Result<()> {
     // `--new` / `--resume` say what happens when a session that does not
     // run has the name: never silently the old one.
     let start = take_flag(&mut options, "--start");
-    let reuse = match (
+    let mut reuse = match (
         take_flag(&mut options, "--new"),
         take_flag(&mut options, "--resume"),
     ) {
@@ -59,10 +59,16 @@ pub fn new(args: &[String]) -> Result<()> {
     let mut socket = protocol::socket_path()?;
     // A session that is there stays whose it is (#2106).
     if by.is_some() && std::env::var_os(crate::pairing::GATED_ENV).is_some() {
-        let runs = std::os::unix::net::UnixStream::connect(&socket).is_ok();
-        if !start || reuse == Some(Reuse::Resume) || (runs && reuse.is_none()) {
+        let name = protocol::session_name();
+        let is_there = std::os::unix::net::UnixStream::connect(&socket).is_ok()
+            || crate::persist::dormant_sessions(&[])
+                .iter()
+                .any(|d| d.name == name);
+        if !start || reuse == Some(Reuse::Resume) || (is_there && reuse.is_none()) {
             bail!("--by: a paired machine says that only of a session it starts anew");
         }
+        // Also if one of that name comes up meanwhile.
+        reuse = Some(Reuse::New);
     }
     let fresh = start && start_session(&mut socket, reuse, dir.as_deref())?;
     if let Some(unknown) = options.first() {

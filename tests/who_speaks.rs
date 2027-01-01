@@ -1434,7 +1434,8 @@ fn a_machine_leaves_nothing_here_for_later() {
     // A login shell without the system's profile, which may put its own
     // folders before the stand-ins.
     let git = format!("echo \"$*\" >> {}; exit 1", dir.join("git.asked").display());
-    for (tool, script) in [("login", "exec /bin/sh -c \"$2\""), ("git", &git)] {
+    let login = "[ \"$1\" = -lc ] || exec /bin/sh\nexec /bin/sh -c \"$2\"";
+    for (tool, script) in [("login", login), ("git", &git)] {
         let path = dir.join("bin").join(tool);
         std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -1503,6 +1504,16 @@ fn a_machine_leaves_nothing_here_for_later() {
             serde_json::from_str(&world.imkr(&["list", "--json"])).unwrap();
         (panes[0]["by"].clone(), panes[0]["keeper"] == true)
     };
+    // One the user closed, brought back from there.
+    world.imkr(&[
+        "-s", "off", "new", "--start", "--by", "here:k/0", "--", "true",
+    ]);
+    let all: serde_json::Value = serde_json::from_str(&world.imkr(&["hive", "snapshot"])).unwrap();
+    let mut off = all["sessions"]["off"].clone();
+    assert_eq!(off["layout"]["by"], "here:k/0", "{all}");
+    world.imkr(&["-s", "off", "kill-server"]);
+    off["layout"]["by"] = "bob:x/1".into();
+    off["layout"]["keeper"] = true.into();
     for (stands, its) in [("here:k/0", false), ("bobby:x/1", false), ("bob:x/1", true)] {
         world.imkr(&["set-parent", stands]);
         for (line, why) in [
@@ -1510,6 +1521,7 @@ fn a_machine_leaves_nothing_here_for_later() {
             ("-s default set-parent --none", "login of your own"),
             ("-s default new --by bob:k/0 -- true", "starts anew"),
             ("-s default new --start --by bob:k/0 -- true", "starts anew"),
+            ("-s off new --start --by bob:k/0 -- true", "starts anew"),
             (
                 "-s off new --start --resume --by bob:k/0 -- true",
                 "starts anew",
@@ -1524,6 +1536,13 @@ fn a_machine_leaves_nothing_here_for_later() {
             assert_eq!(session(), (stands.into(), marked));
         }
     }
+    let (ran, said) = asked("hive start", &serde_json::json!({ "off": off }).to_string());
+    let back: serde_json::Value =
+        serde_json::from_str(&world.imkr(&["-s", "off", "list", "--json"])).unwrap();
+    world.imkr(&["-s", "off", "kill-server"]);
+    assert!(ran, "{said}");
+    let stands = (&back[0]["by"], back[0]["keeper"] == true);
+    assert_eq!(stands, (&"here:k/0".into(), false), "{back}");
     let (ran, said) = asked("plugin add --yes https://far/x.git", "");
     assert!(!ran && !dir.join("git.asked").exists(), "{said}");
 }

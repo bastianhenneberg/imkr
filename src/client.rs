@@ -2502,6 +2502,16 @@ fn restore_session(session: &str, mut saved: crate::persist::HiveSession) -> Res
         .layout
         .by
         .filter(|by| crate::cli::started_for(by).is_ok_and(|at| at == *by));
+    // Nor does it change that of a session here, or whether it is a keeper's.
+    if std::env::var_os(crate::pairing::GATED_ENV).is_some()
+        && let Some(own) = crate::persist::dormant_sessions(&[])
+            .into_iter()
+            .find(|d| d.name == session)
+    {
+        saved.layout.by = own.layout.by;
+        saved.layout.keeper = own.layout.keeper;
+        saved.layout.unmarked = own.layout.unmarked;
+    }
     // Resolve on the destination machine, before writing a layout or
     // starting a server. Pane spawning itself never creates directories.
     for pane in saved.layout.panes.values() {
