@@ -871,7 +871,7 @@ quiet = 60     # nothing while you typed in that session in the last 60 seconds
 link = "http://100.64.56.232:4657"               # what a tap opens; else imkr remote's address
 ```
 
-Both addresses take `https://`. Plain `http://` works only to the machine itself (`localhost`,
+Both addresses have to begin with `https://` or `http://`. Plain `http://` works only to the machine itself (`localhost`,
 `127.0.0.1`) or into your VPN (100.64.0.0/10), by its address: anywhere else, your home network
 included, everyone on the way could read what your agents ask. An older config with such an address
 stays as it is, but nothing is sent there; `imkr settings check` names the line, and so does a

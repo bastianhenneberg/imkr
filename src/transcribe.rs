@@ -232,11 +232,11 @@ fn curl_config(setting: &Transcribe, url: &str, key: Option<&str>, within: Durat
     use std::fmt::Write as _;
     let mut config = format!(
         "silent\nshow-error\nproto = \"=http,https\"\nconnect-timeout = {}\nmax-time = {}\n\
-         max-filesize = {MAX_ANSWER}\nwrite-out = \"\\n%{{http_code}}\"\nurl = {}\n\
+         max-filesize = {MAX_ANSWER}\nwrite-out = \"\\n%{{http_code}}\"\n{}\
          header = \"Accept: application/json\"\n",
         CONNECT.as_secs_f32().min(within.as_secs_f32()),
         within.as_secs_f32(),
-        quote(url)
+        crate::curl::to(url)
     );
     if let Some(key) = key {
         let _ = writeln!(

@@ -13,7 +13,9 @@
   machine itself (`localhost`, `127.0.0.1`) or an address in your VPN (100.64.0.0/10). To any other
   address, one in your home network included, what your agents ask, your recordings and the API key
   went out readable. Such an address stays in the config, but nothing is sent there: a running session
-  and `imkr settings check` name its line. Use `https://` or the machine's 100.x address.
+  and `imkr settings check` name its line. Use `https://` or the machine's 100.x address. An address
+  without `http://` in front, which curl used to guess, is not used either. Plain `http://` now goes past
+  a proxy set in the environment (`http_proxy`), which could read it.
 - A mistake in the config kept a running `imkr remote` from following the VPN or a changed
   `remote_listen`. Now only one in the lines that say where to serve does.
 - `imkr spawn --host` and `imkr msg` say so when it is not known whether the bee started or the message

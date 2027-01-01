@@ -54,6 +54,10 @@ impl World {
 
     /// `imkr ARGS` outside any session, its stderr not a terminal.
     fn imkr(&self, args: &[&str]) -> Output {
+        self.imkr_with(&[], args)
+    }
+
+    fn imkr_with(&self, env: &[(&str, &str)], args: &[&str]) -> Output {
         let dir = &self.dir;
         let path = format!("{}:/usr/bin:/bin", dir.join("bin").display());
         let ssh = Command::new("sh")
@@ -78,6 +82,7 @@ impl World {
             .env("IMKR_SOCKET", dir.join("s.sock"))
             .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent")
             .env("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/nonexistent")
+            .envs(env.iter().copied())
             .stdin(std::process::Stdio::null())
             .output()
             .unwrap()
@@ -212,4 +217,36 @@ fn files_that_cannot_be_read_are_said_and_left() {
     assert!(listed.status.success());
     assert!(stderr(&listed).contains("accounts.toml"), "{listed:?}");
     assert_eq!(std::fs::read_to_string(&accounts).unwrap(), list);
+}
+
+/// Task #12228: plain http into the VPN went through the proxy of the
+/// environment, readable to it.
+#[test]
+fn a_push_within_reach_goes_past_the_proxy() {
+    let listen = || std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let (hook, proxy) = (listen(), listen());
+    let port = |l: &std::net::TcpListener| l.local_addr().unwrap().port();
+    let config = format!(
+        "notifications = \"off\"\n[push]\nwebhook = \" http://127.0.0.1:{}/hook\"\n",
+        port(&hook)
+    );
+    let world = World::new("proxy", &config);
+    let through = format!("http://127.0.0.1:{}", port(&proxy));
+    for listener in [&hook, &proxy] {
+        listener.set_nonblocking(true).unwrap();
+    }
+    let came = std::thread::scope(|scope| {
+        let pushing =
+            scope.spawn(|| world.imkr_with(&[("http_proxy", &through)], &["push", "test"]));
+        let mut came = [0, 0];
+        while !pushing.is_finished() {
+            for (listener, came) in [&hook, &proxy].iter().zip(&mut came) {
+                // Hung up on: curl need not wait for an answer.
+                *came += usize::from(listener.accept().is_ok());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        came
+    });
+    assert_eq!(came, [1, 0], "the hook, the proxy");
 }

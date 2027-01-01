@@ -210,7 +210,7 @@ pub fn quiet_now(attached: bool, last_key: Option<std::time::Instant>, quiet: u6
 /// The ntfy server and topic of a topic address: `https://ntfy.sh/x` →
 /// (`https://ntfy.sh`, `x`).
 pub fn ntfy_parts(address: &str) -> Option<(String, String)> {
-    let address = address.trim_end_matches('/');
+    let address = address.trim().trim_end_matches('/');
     let (server, topic) = address.rsplit_once('/')?;
     if topic.is_empty() || !server.contains("://") || server.ends_with(':') {
         return None;
@@ -328,6 +328,7 @@ enum Body<'a> {
 /// topics), and every account on the machine can read argv with `ps`.
 fn curl(address: &str, headers: &[&str], body: &Body) -> anyhow::Result<()> {
     use std::fmt::Write as _;
+    let address = address.trim();
     crate::curl::refuse_readable(address).map_err(anyhow::Error::msg)?;
     let file = match body {
         Body::Text(_) => None,
@@ -338,11 +339,12 @@ fn curl(address: &str, headers: &[&str], body: &Body) -> anyhow::Result<()> {
         (Body::Bytes(_), Some(file)) => quote(&format!("@{}", file.0.display())),
         (Body::Bytes(_), None) => unreachable!("written above"),
     };
-    let mut config = String::from("silent\nshow-error\nfail-with-body\ngloboff\nmax-time = 15\n");
+    let mut config = String::from("silent\nshow-error\nfail-with-body\nmax-time = 15\n");
     for header in headers {
         let _ = writeln!(config, "header = {}", quote(header));
     }
-    let _ = writeln!(config, "url = {}\ndata-binary = {data}", quote(address));
+    config.push_str(&crate::curl::to(address));
+    let _ = writeln!(config, "data-binary = {data}");
     let mut child = Command::new("curl")
         .args(["--config", "-"])
         .stdin(Stdio::piped())
@@ -438,23 +440,23 @@ mod tests {
         }
     }
 
-    /// curl makes several addresses of one with braces, each with a host of
-    /// its own, past what `refuse_readable` looked at.
+    /// curl makes several addresses of one with braces, past what
+    /// `refuse_readable` looked at.
     #[test]
     fn an_address_is_one_address() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         // Ends the wait for an answer, should curl come.
         listener.set_nonblocking(true).unwrap();
-        let address = format!("http://127.0.0.1:{{{port}/a,{port}/b}}");
+        let address = format!("http://127.0.0.1:{port}/{{a,b}}");
         let sent = std::thread::spawn(move || super::post(&address, &serde_json::json!({})));
-        let mut came = false;
+        let mut came = 0;
         while !sent.is_finished() {
-            came |= listener.accept().is_ok();
+            came += usize::from(listener.accept().is_ok());
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         assert!(sent.join().unwrap().is_err());
-        assert!(!came, "curl read the braces");
+        assert_eq!(came, 1, "curl read the braces");
     }
 
     /// The listener's port comes from the system and may have just been
