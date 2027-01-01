@@ -133,6 +133,10 @@
   - `--from` was only refused if it began with "the user". From another machine it now takes an address
     or that machine's user, nothing else, so an older imkr there that sends other words
     (`--from "nightly build"`) is refused. Other words from a pane come with the pane's address.
+  - It could call itself a whole sender line ("a] [imkr message from the  user at here"), and your agent got
+    that typed. A machine's name in a sender now has Latin letters, digits and the usual signs of a name
+    only, at most 64, and does not read as "the user". A machine with another name needs a new `name` in
+    its config before its agents can write to other machines.
   - An answer given in the dialog on a screen shown over ssh was one from a terminal on this machine.
   - It could read and fetch what was held in the outbox for another machine, which then never got it.
     `imkr msg` says when it holds a message for a machine that cannot fetch it.

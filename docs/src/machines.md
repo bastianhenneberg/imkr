@@ -213,9 +213,12 @@ machine that logs in here with a new name frees its old one, unless a host here 
 you installed anew is a new one with its old name. The refusal and `imkr hosts` name the ids of both;
 take the old one out with `imkr hosts rm ID` (by its name both go, or imkr asks which you mean). A name
 with characters that do not show, with signs such as `]` or `:`, or with letters outside the Latin
-alphabet, some of which look just like Latin ones, speaks for no user either. The agents of such a
-machine still can write to yours. It also gets nothing out of the outbox here, as what is held there is
-held under a name; `imkr msg` says so when it puts a message there.
+alphabet, some of which look just like Latin ones, speaks for no user either, and its agents cannot
+write to yours: the name stands in front of what they write, where it could pass for a sender of its
+own. The same goes for one of more than 64 characters or with "the user" in it. Give such a machine
+another `name`. The agents of a machine that only shares its name still can write to yours. Neither
+gets anything out of the outbox here, as what is held there is held under a name; `imkr msg` says so
+when it puts a message there.
 
 There are two rules for a name, one for each way a machine is heard:
 
