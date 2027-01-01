@@ -174,6 +174,34 @@ fn not_the_user(from: &str, inside_a_pane: bool, login: Option<&str>) -> Option<
     }
 }
 
+/// The name of the machine let in through `imkr gate` that this runs for;
+/// `None` without the gate, an error if it has no name of its own here.
+pub(crate) fn gated_name() -> Option<Result<String>> {
+    let id = std::env::var(crate::pairing::GATED_ENV).ok()?;
+    let (name, _) = crate::machines::names_around(&id);
+    Some(if name.is_empty() {
+        Err(anyhow::anyhow!(
+            "this machine knows no name of its own for yours, so it takes nothing for your word"
+        ))
+    } else {
+        Ok(name)
+    })
+}
+
+/// Where the user's own words come from that a command passes on: the
+/// device `by`, else this machine. A machine let in through the gate has
+/// only its own user, and a device only it knows is named with it.
+pub(crate) fn said_on(by: Option<String>) -> Result<String> {
+    let Some(login) = gated_name() else {
+        return Ok(by.unwrap_or_else(protocol::machine_name));
+    };
+    let login = login?;
+    Ok(match by {
+        Some(device) => format!("{device}, through {login}"),
+        None => login,
+    })
+}
+
 /// Why the answer of a user is refused from inside a pane: on the boards it
 /// counts as the user's own word.
 pub(crate) fn refuse_as_the_user(what: &str) -> Result<()> {

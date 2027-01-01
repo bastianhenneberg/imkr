@@ -460,9 +460,13 @@ pub fn cli(args: &[String]) -> Result<()> {
             }
             let id = parse_id(&rest.remove(0))?;
             let open = crate::cli::take_flag(&mut rest, "--open");
-            let by = crate::cli::take_value(&mut rest, "--by")?;
+            let mut by = crate::cli::take_value(&mut rest, "--by")?;
             if by.is_some() {
                 crate::cli::refuse_as_the_user("--by")?;
+            }
+            // Through the gate never without: the keeper hears whose it is.
+            if by.is_some() || crate::cli::gated_name().is_some() {
+                by = Some(crate::cli::said_on(by)?);
             }
             let answer = text_of(&mut rest)?;
             match by {

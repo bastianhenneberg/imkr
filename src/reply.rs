@@ -289,8 +289,7 @@ pub fn cli(args: &[String]) -> Result<()> {
         }
         "reply" | "re" => {
             crate::cli::refuse_as_the_user("`imkr answer reply`")?;
-            let by = crate::cli::take_value(&mut rest, "--by")?
-                .unwrap_or_else(crate::protocol::machine_name);
+            let by = crate::cli::said_on(crate::cli::take_value(&mut rest, "--by")?)?;
             let stdin = crate::cli::take_flag(&mut rest, "--stdin");
             if rest.is_empty() || (stdin && rest.len() > 1) {
                 bail!(USAGE);

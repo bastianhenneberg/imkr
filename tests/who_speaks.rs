@@ -6,10 +6,11 @@ use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 const BOB: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const NOBODY: &str = "dddddddddddddddddddddddddddddddd";
 
 struct World {
     dir: PathBuf,
@@ -51,7 +52,7 @@ impl World {
         // Short, as it holds the socket.
         let dir = PathBuf::from(format!("/tmp/imkr-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        for sub in ["bin", "home", "run", "state/imkr/machines"] {
+        for sub in ["bin", "home", "run/imkr", "state/imkr/machines"] {
             std::fs::create_dir_all(dir.join(sub)).unwrap();
         }
         let mode = |mode| std::fs::Permissions::from_mode(mode);
@@ -72,7 +73,7 @@ impl World {
         }
         std::fs::write(
             dir.join("config.toml"),
-            "name = \"here\"\nnotifications = \"off\"\nhosts = [\"far\"]\nbrain_inbox = false\n",
+            "name = \"here\"\nnotifications = \"off\"\nhosts = [\"far\"]\nbrain_inbox = false\nextra_agents = [\"cat\"]\n",
         )
         .unwrap();
         let register = serde_json::json!([
@@ -121,16 +122,22 @@ impl World {
         assert!(out.status.success(), "{args:?}: {out:?}");
         String::from_utf8_lossy(&out.stdout).into_owned()
     }
+
+    /// The same, asked by the machine `login` through the gate.
+    fn gated(&self, login: &str, args: &[&str]) -> Output {
+        command(&self.dir, env!("CARGO_BIN_EXE_imkr"))
+            .env("IMKR_GATED", login)
+            .args(args)
+            .output()
+            .unwrap()
+    }
 }
 
 impl World {
     /// Puts messages for pane 0 (session, text, sender) into the outbox the
     /// other machine answers with.
     fn hold(&self, messages: &[(Option<&str>, &str, &str)]) {
-        let at = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
+        let at = now();
         let held: Vec<_> = messages
             .iter()
             .map(|(session, text, from)| {
@@ -168,12 +175,19 @@ fn command(dir: &std::path::Path, program: &str) -> Command {
         .env("XDG_CONFIG_HOME", dir.join("xdg-config"))
         .env("XDG_RUNTIME_DIR", dir.join("run"))
         .env("IMKR_CONFIG", dir.join("config.toml"))
-        .env("IMKR_SOCKET", dir.join("s.sock"))
+        .env("IMKR_SOCKET", dir.join("run/imkr/default.sock"))
         .env("IMKR_AUTHORIZED_KEYS", dir.join("authorized_keys"))
         .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent")
         .env("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/nonexistent")
         .stdin(Stdio::null());
     command
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
 }
 
 fn until(what: &str, mut done: impl FnMut() -> bool) {
@@ -329,7 +343,6 @@ fn a_message_that_came_back_is_told() {
 fn a_session_too_old_for_the_note_still_does_not_get_the_message() {
     let world = World::beside("old", &[], &["far"]);
     let dir = world.dir.join("run/imkr");
-    std::fs::create_dir_all(&dir).unwrap();
     // Reads what it is asked and hangs up, as an older server does with a
     // request it cannot read.
     let old = UnixListener::bind(dir.join("old.sock")).unwrap();
@@ -392,4 +405,70 @@ fn a_machine_taken_out_leaves_the_host_to_the_one_that_has_its_name() {
     assert!(hosts().contains("bob"), "{}", hosts());
     let ids = std::fs::read_to_string(state.join("machines/ids.json")).unwrap();
     assert!(ids.contains("100.64.0.2"), "{ids}");
+}
+
+/// #2082: a paired machine that wrote to the keeper about an answer, or
+/// answered a question, did so as the user at this one.
+#[test]
+fn answers_through_the_gate_are_from_the_user_there() {
+    let world = World::new("answers", &[]);
+    // `cat` counts as an agent here: the keeper.
+    world.imkr(&["send", "--append", "--pane", "0", "cat"]);
+    until("the keeper runs", || {
+        world
+            .imkr(&["list", "--json"])
+            .contains("\"program\": \"cat\"")
+    });
+    world.imkr(&["answer", "add", "--q", "how far?", "done"]);
+    for n in ["one", "two", "three"] {
+        world.imkr(&["question", "add", n]);
+    }
+    for args in [
+        &["answer", "reply", "A1", "reply by bob"][..],
+        &["answer", "reply", "A1", "--by", "here", "reply by phone"],
+        &["question", "answer", "F1", "answer by bob"],
+        &[
+            "question",
+            "answer",
+            "F2",
+            "--open",
+            "--by",
+            "here",
+            "answer by phone",
+        ],
+    ] {
+        let out = world.gated(BOB, args);
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        // Who is not known has no user here.
+        let out = world.gated(NOBODY, args);
+        assert!(!out.status.success(), "{args:?}");
+    }
+    let log = world.imkr(&["mail", "--json"]);
+    let log: serde_json::Value = serde_json::from_str(&log).unwrap();
+    let told: Vec<(&str, &str)> = log["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n["what"] == "message")
+        .map(|n| (n["peer"].as_str().unwrap(), n["text"].as_str().unwrap()))
+        .collect();
+    let wanted = [
+        ("the user on bob", "reply by bob"),
+        ("the user on here, through bob", "reply by phone"),
+        (
+            "here:default/questions",
+            "(paired device bob): answer by bob",
+        ),
+        (
+            "here:default/questions",
+            "(paired device here, through bob): answer by phone",
+        ),
+    ];
+    assert_eq!(told.len(), wanted.len(), "{told:?}");
+    for ((peer, text), (from, said)) in told.iter().zip(wanted) {
+        assert!(*peer == from && text.contains(said), "{told:?}");
+    }
+    // The user here is still the user here.
+    world.imkr(&["answer", "reply", "A1", "by hand"]);
+    assert!(world.imkr(&["mail"]).contains("the user on here (for"));
 }
