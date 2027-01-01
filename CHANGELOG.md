@@ -3,8 +3,8 @@
 ## Unreleased
 
 - A tab a program prints is a gap again (#2090): imkr passed it on to your terminal, which left old
-  text in the gap and moved the rest of the line, also after an update, in a window of another
-  machine and on the phone.
+  text in the gap and moved the rest of the line. The same for the screen an update or a window of
+  another machine starts with. Lines further up in the history still move there.
 
 ## 0.21.228 — 2026-12-31
 
