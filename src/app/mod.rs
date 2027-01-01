@@ -2410,9 +2410,11 @@ mod tests {
 
     /// All output for the client at `far_end` up to the next `mark`. How
     /// long nothing comes tells no end: on a busy machine the thread that
-    /// writes may not run for that long.
+    /// writes may not run for that long. After a minute it is broken.
     fn read_to_mark(far_end: &mut std::os::unix::net::UnixStream) -> String {
         use crate::protocol::ServerMsg;
+        let broken = Some(std::time::Duration::from_secs(60));
+        far_end.set_read_timeout(broken).unwrap();
         let mut all = Vec::new();
         loop {
             match ServerMsg::read_from(far_end).unwrap() {
