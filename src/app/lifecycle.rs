@@ -253,6 +253,7 @@ impl App {
             attached: 0,
             origin: None,
             active: None,
+            approvals: super::approvals::Approvals::default(),
             taps: HashMap::new(),
             watchers: HashSet::new(),
             hosting: false,

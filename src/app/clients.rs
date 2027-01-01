@@ -124,6 +124,16 @@ impl App {
                 }
                 Ok(())
             }
+            AppEvent::ClientMsg(
+                id,
+                ClientMsg::Request(Request::AskLeave {
+                    pane,
+                    agent,
+                    asks,
+                    whole,
+                    subagent,
+                }),
+            ) => self.ask_leave(id, pane, agent.as_deref(), asks, whole, subagent),
             AppEvent::ClientMsg(id, ClientMsg::Input(bytes)) => {
                 if let Some(pane) = self.taps.get(&id).and_then(|p| self.panes.get_mut(p)) {
                     pane.note_input();
@@ -174,6 +184,7 @@ impl App {
             }
             AppEvent::ClientGone(id) => {
                 self.conns.remove(&id);
+                self.approvals.hung_up(id);
                 if let Some(inflow) = self.inflows.remove(&id) {
                     inflow.close();
                 }

@@ -12,17 +12,22 @@ use crate::protocol::Request;
 use super::codex_place::{Speaks, speaks_for};
 use super::{take_pane, take_value};
 
-/// `imkr status <working|blocked|idle|failed|clear> [--pane N]`
+/// `imkr status <working|blocked|idle|failed|clear> [--pane N] [--wait]`
 ///
 /// Meant for agent hooks, so it stays quiet and succeeds when it runs
 /// outside imkr or the server is gone: a hook must never break the agent.
+/// With `--wait` a permission request waits for the user's answer in imkr.
 pub fn status(args: &[String]) -> Result<()> {
     let mut rest = args.to_vec();
     let pane_given = rest.iter().any(|arg| arg == "--pane");
     let pane = take_pane(&mut rest)?;
     let from = take_value(&mut rest, "--agent")?;
+    let wait = super::take_flag(&mut rest, "--wait");
     let [state] = rest.as_slice() else {
-        bail!("usage: imkr status <working|blocked|idle|failed|clear> [--pane N] [--agent NAME]");
+        bail!(
+            "usage: imkr status <working|blocked|idle|failed|clear> [--pane N] [--agent NAME] \
+             [--wait]"
+        );
     };
     let state = match state.as_str() {
         "working" => Some(AgentState::Working),
@@ -88,7 +93,48 @@ pub fn status(args: &[String]) -> Result<()> {
     if let (Some(hook), Ok(taken)) = (&hook, &taken) {
         keep_answers(hook, taken);
     }
+    if let (true, Some(hook), Ok(_)) = (wait, &hook, &taken)
+        && let Some(ask) = asks_leave(hook, pane)
+        && let Ok(answer) = request(ask)
+        && let Some(json) = leave_json(&answer)
+    {
+        println!("{json}");
+    }
     Ok(())
+}
+
+/// What to ask the server for Claude Code's `PermissionRequest`, `None` for
+/// every other event. Codex's hooks and dialogs differ: not for them.
+fn asks_leave(hook: &serde_json::Value, pane: PaneId) -> Option<Request> {
+    if hook["hook_event_name"] != "PermissionRequest" {
+        return None;
+    }
+    let subagent = hook.get("agent_id").is_some_and(|id| !id.is_null());
+    let kind = hook["agent_type"].as_str().unwrap_or("subagent");
+    Some(Request::AskLeave {
+        pane,
+        agent: Some("claude".to_owned()),
+        asks: crate::conversation::Asks::of_hook(hook)?,
+        // `Asks` does not say yet whether it was cut: no button till then.
+        whole: false,
+        subagent: subagent.then(|| kind.to_owned()),
+    })
+}
+
+/// What the hook prints for the user's answer, measured with Claude Code
+/// 2.1.357. Without a clear yes or no it prints nothing, and the dialog in
+/// the terminal decides. Never `updatedInput` or `updatedPermissions`: a
+/// yes is for this one call, as it was shown.
+fn leave_json(answer: &serde_json::Value) -> Option<String> {
+    let decision = if answer["allow"].as_bool()? {
+        serde_json::json!({ "behavior": "allow" })
+    } else {
+        serde_json::json!({ "behavior": "deny", "message": "The user said no, in imkr." })
+    };
+    let out = serde_json::json!({
+        "hookSpecificOutput": { "hookEventName": "PermissionRequest", "decision": decision }
+    });
+    Some(out.to_string())
 }
 
 /// At the end of a keeper's turn: keeps what it told the user on its
@@ -228,6 +274,53 @@ fn ignore_hook(hook: &serde_json::Value, state: Option<AgentState>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_clear_answer_is_handed_to_the_agent() {
+        let said = |answer| leave_json(&answer).map(|json| serde_json::from_str(&json).unwrap());
+        let decision = |answer| -> Option<serde_json::Value> {
+            let json: serde_json::Value = said(answer)?;
+            assert_eq!(
+                json["hookSpecificOutput"]["hookEventName"],
+                "PermissionRequest"
+            );
+            Some(json["hookSpecificOutput"]["decision"].clone())
+        };
+        let yes = decision(serde_json::json!({ "allow": true })).unwrap();
+        assert_eq!(yes, serde_json::json!({ "behavior": "allow" }));
+        let no = decision(serde_json::json!({ "allow": false })).unwrap();
+        assert_eq!(no["behavior"], "deny");
+        for unclear in [
+            serde_json::json!({ "allow": null }),
+            serde_json::json!({}),
+            serde_json::json!({ "allow": "true" }),
+            serde_json::json!({ "allow": 1 }),
+        ] {
+            assert_eq!(decision(unclear), None);
+        }
+    }
+
+    #[test]
+    fn only_a_permission_request_waits_and_a_subagent_says_so() {
+        let hook = |event: &str| {
+            serde_json::json!({
+                "hook_event_name": event, "tool_name": "Bash", "tool_input": { "command": "ls" },
+            })
+        };
+        assert!(asks_leave(&hook("PreToolUse"), 3).is_none());
+        let of = |hook| match asks_leave(&hook, 3) {
+            Some(Request::AskLeave {
+                pane: 3, subagent, ..
+            }) => subagent,
+            other => panic!("{other:?}"),
+        };
+        let mut asks = hook("PermissionRequest");
+        assert_eq!(of(asks.clone()), None);
+        asks["agent_id"] = "a1".into();
+        assert_eq!(of(asks.clone()).as_deref(), Some("subagent"));
+        asks["agent_type"] = "Explore".into();
+        assert_eq!(of(asks).as_deref(), Some("Explore"));
+    }
 
     /// What the hooks print so an agent gets its messages without anything
     /// being typed into its input line. Measured against Claude

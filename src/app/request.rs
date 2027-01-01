@@ -121,7 +121,7 @@ fn foreign(hook: Option<&str>, pane: Option<&str>) -> bool {
 impl App {
     /// The agent of `pane` when a hook of `agent` is not its own and must
     /// change nothing there, see `foreign`.
-    fn foreign_hook(&self, pane: PaneId, agent: Option<&str>) -> Option<String> {
+    pub(super) fn foreign_hook(&self, pane: PaneId, agent: Option<&str>) -> Option<String> {
         let p = self.panes.get(&pane)?;
         if p.remote_agent().is_some() {
             return None;
@@ -455,6 +455,14 @@ impl App {
                     "name": protocol::session_name(),
                 }))
             }
+            // Answered on its connection, see `ask_leave`.
+            Request::AskLeave { .. } => Err("a hook asks on its own connection".into()),
+            Request::GiveLeave {
+                pane,
+                id,
+                allow,
+                by,
+            } => self.give_leave(pane, &id, allow, &by),
             Request::Notify { text, title, pane } => {
                 self.notify_request(text, title, pane);
                 Ok(serde_json::json!({ "notified": true }))

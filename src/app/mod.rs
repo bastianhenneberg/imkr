@@ -4,6 +4,7 @@
 
 mod accounts;
 mod agents;
+mod approvals;
 mod clients;
 mod commands;
 mod conversation;
@@ -37,6 +38,8 @@ mod sidebar_view;
 mod starts;
 mod wabe;
 mod windows;
+
+pub use approvals::WAITS as LEAVE_WAITS;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{self, Write};
@@ -1241,6 +1244,8 @@ pub struct App {
     conns: HashMap<ClientId, Connection>,
     /// How much of each connection waits in the queue, see `inflow`.
     inflows: HashMap<ClientId, std::sync::Arc<inflow::Inflow>>,
+    /// What agents ask leave for while their hooks wait.
+    approvals: approvals::Approvals,
     /// Connections showing a pane elsewhere, see `Request::Tap`.
     taps: HashMap<ClientId, PaneId>,
     /// Those of `taps` that only watch: their size is not the pane's.

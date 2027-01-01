@@ -1030,6 +1030,31 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         terminals: Vec<CodexTerminal>,
     },
+    /// An agent's hook asks for the user's leave (`PermissionRequest`) and
+    /// waits on this connection for `{"allow": bool}`. `{"allow": null}`:
+    /// nobody answers here, the agent's own dialog goes on. So does an older
+    /// server, by hanging up.
+    AskLeave {
+        pane: PaneId,
+        /// As in `Status`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent: Option<String>,
+        asks: crate::conversation::Asks,
+        /// Nothing of what is asked was cut off in `asks`.
+        #[serde(default)]
+        whole: bool,
+        /// The kind of subagent that asks, `None` for the agent itself.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        subagent: Option<String>,
+    },
+    /// The user's answer to the one request `id` of `pane`, as it was shown.
+    /// `by` is the device or terminal it was given on, for the log.
+    GiveLeave {
+        pane: PaneId,
+        id: String,
+        allow: bool,
+        by: String,
+    },
 }
 
 /// A Codex on a terminal, for `Request::CodexTurn`.
